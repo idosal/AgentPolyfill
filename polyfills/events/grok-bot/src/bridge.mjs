@@ -217,6 +217,8 @@ export async function startRuntime({ dir, config, env = process.env, post, retry
         if (retry && state.attempt) {
             delete state.attempt.held;
             delete state.attempt.ambiguous;
+            delete state.attempt.inFlight;
+            state.attempt.retryable = true;
         }
 
         const spool = new Spool(dir, SESSION);
@@ -228,7 +230,17 @@ export async function startRuntime({ dir, config, env = process.env, post, retry
         };
         for (const r of spool.all()) queue(r);
 
-        let held = !retry && !!state.attempt && (state.attempt.held === true || (state.attempt.ambiguous === true && holdOnAmbiguous));
+        // Preserve held attempts across restarts, legacy unresolved ledgers, and in-flight crashes in strict holdOnAmbiguous mode.
+        const shouldHoldOnStartup = a => {
+            if (!a) return false;
+            if (a.held === true) return true;
+            if (a.retryable === true) return false;
+            if (a.inFlight === true) return holdOnAmbiguous;
+            if (a.ambiguous === true) return holdOnAmbiguous;
+            // Legacy attempt shape ({first, last}) from earlier versions was always a held delivery.
+            return true;
+        };
+        let held = !retry && shouldHoldOnStartup(state.attempt);
 
         const pickBatch = () => {
             if (state.attempt) return { first: state.attempt.first, last: state.attempt.last };
@@ -263,6 +275,8 @@ export async function startRuntime({ dir, config, env = process.env, post, retry
                         const jitter = retryBaseMs >= 1000 ? Math.floor(Math.random() * Math.min(1000, backoff * 0.1)) : 0;
                         const waitMs = (isRoutineErr && e.retryAfterMs !== null) ? Math.max(e.retryAfterMs, 10) : backoff + jitter;
                         if (state.attempt) {
+                            state.attempt.retryable = true;
+                            state.attempt.inFlight = false;
                             state.attempt.ambiguous = ambiguous;
                             save();
                         }
@@ -280,6 +294,8 @@ export async function startRuntime({ dir, config, env = process.env, post, retry
                         nextRetryAt = null;
                         if (state.attempt) {
                             state.attempt.held = true;
+                            state.attempt.retryable = false;
+                            state.attempt.inFlight = false;
                             state.attempt.ambiguous = ambiguous;
                             save();
                         }
@@ -303,7 +319,7 @@ export async function startRuntime({ dir, config, env = process.env, post, retry
             // Reuse the exact batch on retry so Foxbot never sees a shifted range.
             const attempt = pickBatch();
             const batch = batchRef(attempt);
-            state.attempt = { first: attempt.first, last: attempt.last };
+            state.attempt = { first: attempt.first, last: attempt.last, inFlight: true, ambiguous: true };
             save();
             await dest.send(batch);
             state.through = attempt.last;

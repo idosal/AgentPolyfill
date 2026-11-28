@@ -176,24 +176,30 @@ for (const mode of ['push', 'poll']) {
 
 test('transient 503 and 429 errors auto-retry with backoff and reuse the exact batch reference', async t => {
     const w = world(t);
-    w.setFail(503);
-    await w.start();
+    const responses = [
+        () => Response.json({}, { status: 503 }),
+        () => Response.json({}, { status: 429, headers: { 'retry-after': '0' } }),
+        () => Response.json({ id: 'test-message-id' }, { status: 200 })
+    ];
+    const sent = [];
+    await w.start({
+        post: async (url, opts) => {
+            sent.push({ url: String(url), opts, body: JSON.parse(opts.body) });
+            const next = responses.shift();
+            return next ? next() : Response.json({ id: 'test-message-id' }, { status: 200 });
+        }
+    });
     w.emit('one');
-    await until(() => w.calls.length === 1);
-    assert.equal(w.runtime.status().held, false);
-    assert.equal(w.runtime.status().retrying, true);
-    // Switch to 429 with Retry-After: 0, then recover to 200 on the third attempt.
-    w.setFail(429, { 'retry-after': '0' });
-    await until(() => w.calls.length === 2);
-    assert.equal(w.calls[0].opts.body, w.calls[1].opts.body);
-    w.setFail(false);
     await until(() => w.acknowledged() === 1);
-    assert.equal(w.calls[0].opts.body, w.calls[2].opts.body);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[0].opts.body, sent[1].opts.body);
+    assert.equal(sent[0].opts.body, sent[2].opts.body);
+    assert.equal(w.runtime.status().held, false);
     assert.equal(w.runtime.status().retrying, false);
     assert.equal(w.runtime.status().lastError, null);
     w.emit('two');
     await until(() => w.acknowledged() === 2);
-    assert.equal(w.calls.at(-1).body.batch, w.ref('e2-e2'));
+    assert.equal(sent.at(-1).body.batch, w.ref('e2-e2'));
 });
 
 test('non-retryable 401 stays held after restart; explicit retry reuses the reference', async t => {
@@ -235,6 +241,31 @@ test('operator can confirm an ambiguous delivery when holdOnAmbiguous is enabled
     await sleep(1250);
     assert.equal(w.calls.length, 1);
     assert.equal(w.acknowledged(), 1);
+});
+
+test('crashed in-flight or legacy ambiguous attempt stays held on restart when holdOnAmbiguous is enabled', async t => {
+    const w = world(t);
+    w.config.holdOnAmbiguous = true;
+    await w.start();
+    w.emit('one');
+    await until(() => w.acknowledged() === 1);
+    await w.close();
+
+    // Simulate a crash mid-send (inFlight: true) and a legacy ledger ({first, last}) before restart.
+    const deliveryPath = join(w.dir, 'delivery.json');
+    for (const attempt of [{ first: 1, last: 1, inFlight: true, ambiguous: true }, { first: 1, last: 1 }]) {
+        const ledger = JSON.parse(readFileSync(deliveryPath, 'utf8'));
+        ledger.through = 0;
+        ledger.attempt = attempt;
+        writeFileSync(deliveryPath, JSON.stringify(ledger));
+
+        const before = w.calls.length;
+        await w.start();
+        await sleep(300);
+        assert.equal(w.runtime.status().held, true);
+        assert.equal(w.calls.length, before, 'must not auto-replay ambiguous attempt on restart');
+        await w.close();
+    }
 });
 
 test('Grok Bot requires a TLS endpoint and the documented 200 response', async () => {

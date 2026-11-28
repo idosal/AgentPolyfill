@@ -1,12 +1,16 @@
 // GrokEventsHub: single SQLite Durable Object that owns all watches, webhook hooks,
-// poll/renewal alarms, event storage, and Grok routine wake delivery with backoff retry.
+// poll/renewal alarms, event storage, OAuth token refresh, and Grok routine wake delivery.
 
 import { DurableObject } from 'cloudflare:workers';
 import { newWebhookSecret, randomBase64Url, randomHex, sha256Base64Url, verifyWebhook } from './crypto.ts';
 import {
+    EventsError,
+    HttpStatusError,
     isAuthenticatedServer,
     preStandardPolicy,
+    RpcError,
     UpstreamMcpClient,
+    validateEndpointUrl,
     type HeaderDeclaration,
     type Occurrence,
     type UpstreamServerConfig
@@ -16,6 +20,7 @@ import { handleMcpRequest, type ToolResult } from './mcp-server.ts';
 export interface HubEnv {
     HUB: DurableObjectNamespace<GrokEventsHub>;
     READER_KEY?: string;
+    ADMIN_KEY?: string;
     READER_ORIGIN?: string;
     GROK_ROUTINE_URL?: string;
     GROK_ROUTINE_KEY?: string;
@@ -33,11 +38,13 @@ export interface HubEnv {
     MIN_POLL_MS?: string;
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
+    MAX_PENDING_EVENTS?: string;
 }
 
 type WatchRow = {
     id: string;
     server: string;
+    server_url: string | null;
     event: string;
     arguments_json: string;
     note: string | null;
@@ -92,6 +99,9 @@ type ServerRow = {
     headers_json: string | null;
     refresh_token: string | null;
     token_endpoint: string | null;
+    revocation_endpoint: string | null;
+    requested_scope: string | null;
+    auth_status: string | null;
     client_id: string | null;
     expires_at_ms: number | null;
     updated_at: string;
@@ -115,6 +125,7 @@ const DEFAULT_DEMO_URL = 'https://event-feeds.idosalomon.workers.dev/mcp';
 const BATCH_RE = /^([0-9a-f]{32})\.e([1-9]\d{0,15})-e([1-9]\d{0,15})$/;
 const RECORD_ID_RE = /^e([1-9]\d{0,15})$/;
 const MAX_WAKE_EVENTS = 20;
+const MAX_BATCH_SPAN = MAX_WAKE_EVENTS * 2 + 10;
 const MAX_PAGE_BYTES = 48 * 1024;
 const SEEN_LIMIT = 500;
 const MAX_CURSOR = 16 * 1024;
@@ -127,11 +138,17 @@ const PRUNE_INTERVAL_MS = 6 * HOUR_MS;
 const RETENTION_DAYS = 14;
 const MIN_RETAINED_EVENTS = 1000;
 const REPLAY_TTL_S = 8 * 24 * 3600;
+const DEFAULT_MAX_PENDING_EVENTS = 5000;
+const TOKEN_REFRESH_LEAD_MS = 60_000;
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
     if (!value) return fallback;
     const n = Number(value);
     return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+function normalizeCursor(raw: unknown): string | null {
+    return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_CURSOR ? raw : null;
 }
 
 function canonicalJson(v: unknown): string {
@@ -191,22 +208,6 @@ function parseServers(env: HubEnv): Map<string, UpstreamServerConfig> {
     return out;
 }
 
-function scrubSecrets(text: string, env: HubEnv, servers: Map<string, UpstreamServerConfig>): string {
-    const secrets: string[] = [];
-    for (const s of [env.READER_KEY, env.GROK_ROUTINE_KEY, env.GROK_ROUTINE_URL]) {
-        if (s && s.length >= 6) secrets.push(s);
-    }
-    for (const cfg of servers.values()) {
-        if (cfg.bearer && cfg.bearer.length >= 6) secrets.push(cfg.bearer);
-        for (const v of Object.values(cfg.headers ?? {})) {
-            if (v.length >= 6) secrets.push(v);
-        }
-    }
-    let out = text;
-    for (const s of secrets) out = out.replaceAll(s, '[redacted]');
-    return out;
-}
-
 function formatEventRow(row: EventRow) {
     if (row.kind === 'notice') {
         return {
@@ -243,6 +244,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             CREATE TABLE IF NOT EXISTS watches (
                 id TEXT PRIMARY KEY,
                 server TEXT NOT NULL,
+                server_url TEXT,
                 event TEXT NOT NULL,
                 arguments_json TEXT NOT NULL,
                 note TEXT,
@@ -288,6 +290,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 headers_json TEXT,
                 refresh_token TEXT,
                 token_endpoint TEXT,
+                revocation_endpoint TEXT,
+                requested_scope TEXT,
+                auth_status TEXT,
                 client_id TEXT,
                 expires_at_ms INTEGER,
                 updated_at TEXT NOT NULL
@@ -306,12 +311,65 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 expires_at_ms INTEGER NOT NULL
             );
         `);
+        // Non-destructive schema upgrades for existing Durable Objects.
+        this.#ensureColumn('watches', 'server_url', 'TEXT');
+        this.#ensureColumn('servers', 'revocation_endpoint', 'TEXT');
+        this.#ensureColumn('servers', 'requested_scope', 'TEXT');
+        this.#ensureColumn('servers', 'auth_status', 'TEXT');
+
         if (!this.#getMeta('inbox')) this.#setMeta('inbox', randomHex(16));
         if (!this.#getMeta('through')) this.#setMeta('through', '0');
         if (!this.#getMeta('wakes')) this.#setMeta('wakes', '[]');
         if (!this.#getMeta('delivery_status')) {
             this.#setMeta('delivery_status', JSON.stringify({ lastWakeAt: null, lastError: null }));
         }
+    }
+
+    #ensureColumn(table: 'watches' | 'servers', column: string, definition: string): void {
+        const cols = this.#sql.exec<{ name: string }>(`PRAGMA table_info(${table})`).toArray();
+        if (!cols.some((c) => c.name === column)) {
+            this.#sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        }
+    }
+
+    #allowDevHttp(): boolean {
+        return this.env.MCP_EVENTS_DEV === '1';
+    }
+
+    #maxPendingEvents(): number {
+        return envInt(this.env.MAX_PENDING_EVENTS, DEFAULT_MAX_PENDING_EVENTS, 10, 100_000);
+    }
+
+    #scrub(text: string, servers: Map<string, UpstreamServerConfig>): string {
+        const secrets: string[] = [];
+        for (const s of [this.env.READER_KEY, this.env.ADMIN_KEY, this.env.GROK_ROUTINE_KEY, this.env.GROK_ROUTINE_URL]) {
+            if (s && s.length >= 6) secrets.push(s);
+        }
+        for (const cfg of servers.values()) {
+            if (cfg.bearer && cfg.bearer.length >= 6) secrets.push(cfg.bearer);
+            for (const v of Object.values(cfg.headers ?? {})) {
+                if (v.length >= 6) secrets.push(v);
+            }
+        }
+        const hookSecrets = this.#sql.exec<{ hook_secret: string | null }>(
+            'SELECT hook_secret FROM watches WHERE hook_secret IS NOT NULL'
+        ).toArray();
+        for (const row of hookSecrets) {
+            if (row.hook_secret && row.hook_secret.length >= 6) secrets.push(row.hook_secret);
+        }
+        let out = text;
+        for (const s of secrets) out = out.replaceAll(s, '[redacted]');
+        return out;
+    }
+
+    async #fetchNoRedirect(rawUrl: string, init: RequestInit, label: string): Promise<Response> {
+        const url = validateEndpointUrl(rawUrl, this.#allowDevHttp(), label);
+        const res = await fetch(url.href, { ...init, redirect: 'manual' });
+        if (res.status >= 300 && res.status < 400) {
+            await res.body?.cancel();
+            throw new HttpStatusError(res.status, `${label} returned HTTP ${res.status} redirect; redirects are not followed.`);
+        }
+        return res;
     }
 
     #getMeta(key: string): string | null {
@@ -415,7 +473,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             JSON.stringify(occ.data ?? {})
         );
         const seq = this.#sql.exec<{ seq: number }>('SELECT last_insert_rowid() AS seq').toArray()[0]!.seq;
-        const nextCursor = typeof occ.cursor === 'string' && occ.cursor.length <= MAX_CURSOR ? occ.cursor : watch.cursor;
+        const nextCursor = 'cursor' in occ ? normalizeCursor(occ.cursor) : watch.cursor;
         this.#sql.exec(
             'UPDATE watches SET events_count = events_count + 1, last_event_at = ?, cursor = ?, seen_json = ? WHERE id = ?',
             now,
@@ -447,18 +505,21 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const now = Date.now();
         const candidates: number[] = [];
 
-        // 1. Wake flush or retry
+        // 1. Wake flush or retry (park cleanly when routine credentials are not configured so alarms never spin)
+        const routineConfigured = this.#routineTarget() !== null;
         const attempt = this.#getAttempt();
         const pending = this.#pendingCount();
-        if (attempt && !attempt.held) {
-            candidates.push(Math.max(now + 10, attempt.nextRetryAt ?? now + 10));
-        } else if (!attempt && pending > 0) {
-            const batchDue = Number(this.#getMeta('batch_due_ms') ?? String(now + 50));
-            const gapMs = envInt(this.env.WAKE_GAP_S, 60, 1, 86400) * 1000;
-            const cap = envInt(this.env.WAKES_PER_HOUR, 6, 1, 3600);
-            const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-            const rateDue = Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
-            candidates.push(Math.max(now + 10, batchDue, rateDue));
+        if (routineConfigured) {
+            if (attempt && !attempt.held) {
+                candidates.push(Math.max(now + 10, attempt.nextRetryAt ?? now + 10));
+            } else if (!attempt && pending > 0) {
+                const batchDue = Number(this.#getMeta('batch_due_ms') ?? String(now + 50));
+                const gapMs = envInt(this.env.WAKE_GAP_S, 60, 1, 86400) * 1000;
+                const cap = envInt(this.env.WAKES_PER_HOUR, 6, 1, 3600);
+                const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
+                const rateDue = Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
+                candidates.push(Math.max(now + 10, batchDue, rateDue));
+            }
         }
 
         // 2. Active poll watches
@@ -491,15 +552,12 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const rawUrl = this.env.GROK_ROUTINE_URL?.trim();
         const key = this.env.GROK_ROUTINE_KEY?.trim();
         if (!rawUrl || !key) return null;
-        let url: URL;
         try {
-            url = new URL(rawUrl);
+            const url = validateEndpointUrl(rawUrl, this.#allowDevHttp(), 'GROK_ROUTINE_URL');
+            return { url, key };
         } catch {
             return null;
         }
-        const devLoopback = this.env.MCP_EVENTS_DEV === '1' && url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
-        if ((url.protocol !== 'https:' && !devLoopback) || url.username || url.password || url.hash) return null;
-        return { url, key };
     }
 
     async #flushWake(): Promise<void> {
@@ -524,7 +582,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (!target) {
             this.#setDeliveryStatus({
                 ...this.#getDeliveryStatus(),
-                lastError: 'GROK_ROUTINE_URL and GROK_ROUTINE_KEY are not configured.'
+                lastError: 'GROK_ROUTINE_URL and GROK_ROUTINE_KEY are not configured; delivery parked until configured.'
             });
             return;
         }
@@ -575,7 +633,6 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
 
         let response: Response;
         try {
-            // Cloudflare Workers fetch supports 'follow' | 'manual' (not 'error'); manual refuses redirects as non-200.
             response = await fetch(target.url.href, {
                 method: 'POST',
                 redirect: 'manual',
@@ -609,8 +666,168 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             scheduleRetry(msg, parseRetryAfter(response.headers.get('retry-after')));
         } else {
             this.#setAttempt({ first, last, held: true, retryAttempt: attempt.retryAttempt });
-            this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: `${msg} (delivery held; fix routine credentials/URL)` });
+            this.#setDeliveryStatus({
+                ...this.#getDeliveryStatus(),
+                lastError: `${msg} (delivery held for ${batch}; fix routine credentials/URL then run \`npm run setup -- retry\` or \`npm run setup -- accept ${batch}\`)`
+            });
         }
+    }
+
+    // ---- OAuth token refresh & server resolution -----------------------------------
+
+    async #revokeToken(endpoint: string, token: string, clientId: string): Promise<boolean> {
+        try {
+            const form = new URLSearchParams({ token, client_id: clientId });
+            const res = await this.#fetchNoRedirect(
+                endpoint,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+                    body: form.toString(),
+                    signal: AbortSignal.timeout(10_000)
+                },
+                'OAuth revocation endpoint'
+            );
+            await res.body?.cancel();
+            return res.ok;
+        } catch {
+            return false;
+        }
+    }
+
+    async #ensureFreshServer(
+        name: string,
+        cfg: UpstreamServerConfig,
+        forceRefresh = false
+    ): Promise<{ ok: true; cfg: UpstreamServerConfig } | { ok: false; error: string }> {
+        const row = this.#sql.exec<ServerRow>('SELECT * FROM servers WHERE name = ?', name).toArray()[0];
+        if (!row) return { ok: true, cfg };
+        if (row.auth_status === 'reauth_required' && !forceRefresh) {
+            return { ok: false, error: `OAuth sign-in for "${name}" expired or was revoked. Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
+        }
+        const needsRefresh =
+            forceRefresh ||
+            (typeof row.expires_at_ms === 'number' && row.expires_at_ms <= Date.now() + TOKEN_REFRESH_LEAD_MS);
+        if (!needsRefresh) return { ok: true, cfg };
+
+        if (!row.refresh_token || !row.token_endpoint || !row.client_id) {
+            this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+            return { ok: false, error: `OAuth access token for "${name}" expired (no refresh token). Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
+        }
+
+        try {
+            const form = new URLSearchParams({
+                grant_type: 'refresh_token',
+                refresh_token: row.refresh_token,
+                client_id: row.client_id,
+                resource: row.url
+            });
+            const tokRes = await this.#fetchNoRedirect(
+                row.token_endpoint,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+                    body: form.toString(),
+                    signal: AbortSignal.timeout(15_000)
+                },
+                'OAuth token endpoint'
+            );
+            if (!tokRes.ok) {
+                await tokRes.body?.cancel();
+                this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+                return { ok: false, error: `OAuth refresh for "${name}" failed (HTTP ${tokRes.status}). Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
+            }
+            const tok = (await tokRes.json()) as {
+                access_token?: string;
+                refresh_token?: string;
+                expires_in?: number;
+                scope?: string;
+            };
+            if (!tok.access_token) {
+                this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+                return { ok: false, error: `OAuth refresh for "${name}" returned no access_token.` };
+            }
+            // Enforce least-privilege scope on refresh as well.
+            if (row.requested_scope && typeof tok.scope === 'string' && tok.scope.trim()) {
+                const allowed = new Set(row.requested_scope.split(/\s+/).filter(Boolean));
+                const extra = tok.scope.split(/\s+/).filter((g) => g && !allowed.has(g));
+                if (extra.length) {
+                    if (row.revocation_endpoint) {
+                        await this.#revokeToken(row.revocation_endpoint, tok.access_token, row.client_id);
+                        if (tok.refresh_token) await this.#revokeToken(row.revocation_endpoint, tok.refresh_token, row.client_id);
+                    }
+                    this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+                    return { ok: false, error: `OAuth refresh for "${name}" returned broader scope "${tok.scope}" than requested "${row.requested_scope}". Re-authorize with Read only.` };
+                }
+            }
+            const nextRefresh = tok.refresh_token ?? row.refresh_token;
+            const nextExpires = typeof tok.expires_in === 'number' && Number.isFinite(tok.expires_in)
+                ? Date.now() + tok.expires_in * 1000
+                : null;
+            this.#sql.exec(
+                `UPDATE servers SET bearer = ?, refresh_token = ?, expires_at_ms = ?, auth_status = 'ok', updated_at = ? WHERE name = ?`,
+                tok.access_token,
+                nextRefresh,
+                nextExpires,
+                new Date().toISOString(),
+                name
+            );
+            return { ok: true, cfg: { ...cfg, bearer: tok.access_token } };
+        } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            return { ok: false, error: `OAuth refresh for "${name}" failed: ${detail}` };
+        }
+    }
+
+    #makeClient(serverName: string, cfg: UpstreamServerConfig): UpstreamMcpClient {
+        const allowPre = preStandardPolicy(this.env.MCP_EVENTS_PRE_STANDARD);
+        return new UpstreamMcpClient(serverName, cfg, allowPre(serverName), this.#allowDevHttp());
+    }
+
+    #endWatch(watch: WatchRow, reason: string, notify = true): void {
+        if (watch.hook_id) {
+            this.#sql.exec('DELETE FROM seen_deliveries WHERE hook_id = ?', watch.hook_id);
+        }
+        this.#sql.exec(
+            "UPDATE watches SET status = 'ended', error = ?, next_poll_ms = NULL, refresh_before_ms = NULL WHERE id = ?",
+            reason,
+            watch.id
+        );
+        if (notify) {
+            this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) stopped: ${reason}`);
+        }
+    }
+
+    async #retireServerWatches(serverName: string, reason: string, servers: Map<string, UpstreamServerConfig>): Promise<number> {
+        const active = this.#sql.exec<WatchRow>(
+            "SELECT * FROM watches WHERE server = ? AND status != 'ended'",
+            serverName
+        ).toArray();
+        if (!active.length) return 0;
+        const cfg = servers.get(serverName);
+        const origin = this.env.PUBLIC_ORIGIN?.trim() || this.#getMeta('public_origin');
+        for (const watch of active) {
+            if (watch.mode === 'webhook' && watch.hook_id && cfg && origin && (!watch.server_url || watch.server_url === cfg.url)) {
+                const client = this.#makeClient(serverName, cfg);
+                const wArgs = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
+                const headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
+                await client.unsubscribe(
+                    { name: watch.event, arguments: wArgs, delivery: { url: `${origin}/hooks/${watch.hook_id}` } },
+                    headers
+                ).catch(() => {});
+            }
+            this.#endWatch(watch, reason, true);
+        }
+        return active.length;
+    }
+
+    async #refreshWatchHeaders(watch: WatchRow, client: UpstreamMcpClient): Promise<HeaderDeclaration[] | null> {
+        const { eventTypes } = await client.listEventTypes();
+        const found = eventTypes.find((t) => t.name === watch.event);
+        if (!found || !found.delivery.includes(watch.mode)) return null;
+        this.#sql.exec('UPDATE watches SET headers_json = ? WHERE id = ?', JSON.stringify(found.headers), watch.id);
+        watch.headers_json = JSON.stringify(found.headers);
+        return found.headers;
     }
 
     async #pollDueWatches(servers: Map<string, UpstreamServerConfig>): Promise<void> {
@@ -619,38 +836,91 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             "SELECT * FROM watches WHERE status != 'ended' AND mode = 'poll' AND next_poll_ms IS NOT NULL AND next_poll_ms <= ?",
             now
         ).toArray();
-        const allowPre = preStandardPolicy(this.env.MCP_EVENTS_PRE_STANDARD);
         const minPollMs = envInt(this.env.MIN_POLL_MS, 5000, 20, 300_000);
+        const maxPending = this.#maxPendingEvents();
 
         for (const watch of due) {
-            const cfg = servers.get(watch.server);
-            if (!cfg) {
+            const rawCfg = servers.get(watch.server);
+            if (!rawCfg) {
+                this.#endWatch(watch, 'Server is no longer configured.');
+                continue;
+            }
+            if (watch.server_url && watch.server_url !== rawCfg.url) {
+                this.#endWatch(watch, 'Server endpoint URL changed since watch was created.');
+                continue;
+            }
+            if (this.#pendingCount() >= maxPending) {
                 this.#sql.exec(
-                    "UPDATE watches SET status = 'error', error = ?, next_poll_ms = ? WHERE id = ?",
-                    'Server is no longer configured.',
-                    now + 60_000,
+                    "UPDATE watches SET status = 'paused', error = ?, next_poll_ms = ? WHERE id = ?",
+                    'Backlog limit reached; pausing polls until routine drains pending events.',
+                    Date.now() + Math.max(minPollMs, 60_000),
                     watch.id
                 );
                 continue;
             }
-            const client = new UpstreamMcpClient(watch.server, cfg, allowPre(watch.server));
-            const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
-            const headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-            try {
-                const res = await client.poll(
-                    {
-                        name: watch.event,
-                        arguments: args,
-                        cursor: watch.cursor,
-                        ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
-                    },
-                    headers
+            const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+            if (!fresh.ok) {
+                this.#sql.exec(
+                    "UPDATE watches SET status = 'auth_error', error = ?, next_poll_ms = ? WHERE id = ?",
+                    this.#scrub(fresh.error, servers),
+                    Date.now() + 5 * 60_000,
+                    watch.id
                 );
-                if (res.truncated) {
+                continue;
+            }
+
+            let cfg = fresh.cfg;
+            const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
+            let headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
+            const requestedCursor = watch.cursor;
+
+            const doPoll = async (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) => {
+                const client = this.#makeClient(watch.server, activeCfg);
+                return {
+                    client,
+                    res: await client.poll(
+                        {
+                            name: watch.event,
+                            arguments: args,
+                            cursor: requestedCursor,
+                            ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
+                        },
+                        activeHeaders
+                    )
+                };
+            };
+
+            try {
+                let result;
+                try {
+                    result = await doPoll(cfg, headers);
+                } catch (err) {
+                    if (err instanceof HttpStatusError && err.status === 401) {
+                        const refreshed = await this.#ensureFreshServer(watch.server, cfg, true);
+                        if (refreshed.ok) {
+                            cfg = refreshed.cfg;
+                            result = await doPoll(cfg, headers);
+                        } else {
+                            throw new Error(refreshed.error);
+                        }
+                    } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
+                        const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
+                        if (!updated) {
+                            this.#endWatch(watch, `Event "${watch.event}" is no longer available via poll after rediscovery.`);
+                            continue;
+                        }
+                        headers = updated;
+                        result = await doPoll(cfg, headers);
+                    } else {
+                        throw err;
+                    }
+                }
+                const { res } = result;
+                if (res.truncated && requestedCursor !== null) {
                     this.#appendNotice(watch.id, `Replay window truncated on ${watch.server}/${watch.event}; some events may have been missed.`);
                 }
                 for (const occ of res.events) this.#appendEvent(watch, occ);
-                const nextCursor = typeof res.cursor === 'string' && res.cursor.length <= MAX_CURSOR ? res.cursor : watch.cursor;
+                const nextCursor = normalizeCursor(res.cursor);
                 const delay = res.hasMore
                     ? Math.min(minPollMs, 200)
                     : Math.max(minPollMs, Math.min(300_000, typeof res.nextPollMs === 'number' && Number.isFinite(res.nextPollMs) ? res.nextPollMs : DEFAULT_POLL_MS));
@@ -661,7 +931,18 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     watch.id
                 );
             } catch (err) {
-                const msg = scrubSecrets(err instanceof Error ? err.message : String(err), this.env, servers);
+                const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
+                if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
+                    this.#endWatch(watch, msg);
+                    continue;
+                }
+                if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
+                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    if (!updated) {
+                        this.#endWatch(watch, msg);
+                        continue;
+                    }
+                }
                 this.#sql.exec(
                     "UPDATE watches SET status = 'retrying', error = ?, next_poll_ms = ? WHERE id = ?",
                     msg,
@@ -678,32 +959,79 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             "SELECT * FROM watches WHERE status != 'ended' AND mode = 'webhook' AND refresh_before_ms IS NOT NULL AND refresh_before_ms <= ?",
             now
         ).toArray();
-        const allowPre = preStandardPolicy(this.env.MCP_EVENTS_PRE_STANDARD);
         const origin = this.env.PUBLIC_ORIGIN?.trim() || this.#getMeta('public_origin');
         if (!origin) return;
 
         for (const watch of due) {
-            const cfg = servers.get(watch.server);
-            if (!cfg || !watch.hook_id || !watch.hook_secret) continue;
-            const client = new UpstreamMcpClient(watch.server, cfg, allowPre(watch.server));
+            const rawCfg = servers.get(watch.server);
+            if (!rawCfg || !watch.hook_id || !watch.hook_secret) {
+                this.#endWatch(watch, 'Server is no longer configured.');
+                continue;
+            }
+            if (watch.server_url && watch.server_url !== rawCfg.url) {
+                this.#endWatch(watch, 'Server endpoint URL changed since watch was created.');
+                continue;
+            }
+            const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+            if (!fresh.ok) {
+                this.#sql.exec(
+                    "UPDATE watches SET status = 'auth_error', error = ?, refresh_before_ms = ? WHERE id = ?",
+                    this.#scrub(fresh.error, servers),
+                    Date.now() + 5 * 60_000,
+                    watch.id
+                );
+                continue;
+            }
+
+            let cfg = fresh.cfg;
             const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
-            const headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-            try {
-                const res = await client.subscribe(
+            let headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
+            const requestedCursor = watch.cursor;
+
+            const doRenew = async (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) => {
+                const client = this.#makeClient(watch.server, activeCfg);
+                return client.subscribe(
                     {
                         name: watch.event,
                         arguments: args,
-                        delivery: { mode: 'webhook', url: `${origin}/hooks/${watch.hook_id}`, secret: watch.hook_secret },
-                        cursor: watch.cursor,
+                        delivery: { mode: 'webhook', url: `${origin}/hooks/${watch.hook_id}`, secret: watch.hook_secret! },
+                        cursor: requestedCursor,
                         ttlMs: TTL_WEBHOOK_MS,
                         ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
                     },
-                    headers
+                    activeHeaders
                 );
-                if (res.truncated) {
+            };
+
+            try {
+                let res;
+                try {
+                    res = await doRenew(cfg, headers);
+                } catch (err) {
+                    if (err instanceof HttpStatusError && err.status === 401) {
+                        const refreshed = await this.#ensureFreshServer(watch.server, cfg, true);
+                        if (refreshed.ok) {
+                            cfg = refreshed.cfg;
+                            res = await doRenew(cfg, headers);
+                        } else {
+                            throw new Error(refreshed.error);
+                        }
+                    } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
+                        const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
+                        if (!updated) {
+                            this.#endWatch(watch, `Event "${watch.event}" is no longer available via webhook after rediscovery.`);
+                            continue;
+                        }
+                        headers = updated;
+                        res = await doRenew(cfg, headers);
+                    } else {
+                        throw err;
+                    }
+                }
+                if (res.truncated && requestedCursor !== null) {
                     this.#appendNotice(watch.id, `Webhook lease renewal on ${watch.server}/${watch.event} reported a replay gap.`);
                 }
-                const nextCursor = typeof res.cursor === 'string' && res.cursor.length <= MAX_CURSOR ? res.cursor : watch.cursor;
+                const nextCursor = normalizeCursor(res.cursor);
                 this.#sql.exec(
                     "UPDATE watches SET status = 'active', error = NULL, subscription_id = ?, cursor = ?, refresh_before_ms = ? WHERE id = ?",
                     res.id,
@@ -712,7 +1040,18 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     watch.id
                 );
             } catch (err) {
-                const msg = scrubSecrets(err instanceof Error ? err.message : String(err), this.env, servers);
+                const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
+                if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
+                    this.#endWatch(watch, msg);
+                    continue;
+                }
+                if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
+                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    if (!updated) {
+                        this.#endWatch(watch, msg);
+                        continue;
+                    }
+                }
                 this.#sql.exec(
                     "UPDATE watches SET status = 'retrying', error = ?, refresh_before_ms = ? WHERE id = ?",
                     msg,
@@ -756,6 +1095,40 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         return out;
     }
 
+    #serverInventory() {
+        const envServers = parseServers(this.env);
+        const oauthRows = this.#sql.exec<ServerRow>('SELECT * FROM servers ORDER BY name ASC').toArray();
+        const byName = new Map<string, {
+            name: string;
+            url: string;
+            source: 'built-in' | 'secret' | 'oauth';
+            authenticated: boolean;
+            authStatus?: string;
+            expiresAt?: string | null;
+            hasRefreshToken?: boolean;
+        }>();
+        for (const [name, cfg] of envServers.entries()) {
+            byName.set(name, {
+                name,
+                url: cfg.url,
+                source: name === 'demo' && cfg.url === DEFAULT_DEMO_URL && !isAuthenticatedServer(cfg) ? 'built-in' : 'secret',
+                authenticated: isAuthenticatedServer(cfg)
+            });
+        }
+        for (const r of oauthRows) {
+            byName.set(r.name, {
+                name: r.name,
+                url: r.url,
+                source: 'oauth',
+                authenticated: !!r.bearer,
+                authStatus: r.auth_status ?? 'ok',
+                expiresAt: typeof r.expires_at_ms === 'number' ? new Date(r.expires_at_ms).toISOString() : null,
+                hasRefreshToken: !!r.refresh_token
+            });
+        }
+        return [...byName.values()];
+    }
+
     override async alarm(): Promise<void> {
         if (this.env.MCP_EVENTS_OFF === '1') return;
         const servers = this.#allServers();
@@ -769,28 +1142,38 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     // ---- Incoming signed MCP webhook receiver --------------------------------------
 
     async #handleHook(hookId: string, request: Request): Promise<Response> {
-        const rows = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE hook_id = ?', hookId).toArray();
-        const watch = rows[0];
-        if (!watch || !watch.hook_secret) {
+        if (this.env.MCP_EVENTS_OFF === '1') {
+            return Response.json({ error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' }, { status: 503 });
+        }
+        const initialWatch = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE hook_id = ?', hookId).toArray()[0];
+        if (!initialWatch || !initialWatch.hook_secret) {
             return Response.json({ error: 'Unknown webhook address' }, { status: 404 });
         }
-        if (watch.status === 'ended') {
+        if (initialWatch.status === 'ended') {
             return Response.json({ error: 'Watch ended' }, { status: 410 });
         }
-        const raw = await request.text();
-        const verdict = await verifyWebhook(watch.hook_secret, request.headers, raw);
+        const rawBytes = new Uint8Array(await request.arrayBuffer());
+        const verdict = await verifyWebhook(initialWatch.hook_secret, request.headers, rawBytes);
         if (!verdict.ok) {
             return Response.json({ error: verdict.reason }, { status: verdict.stale ? 410 : 401 });
         }
+
         let body: Record<string, unknown>;
         try {
-            const parsed = JSON.parse(raw);
+            const rawText = new TextDecoder('utf-8', { fatal: true }).decode(rawBytes);
+            const parsed = JSON.parse(rawText);
             if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
                 return Response.json({ error: 'Expected JSON object' }, { status: 400 });
             }
             body = parsed as Record<string, unknown>;
         } catch {
-            return Response.json({ error: 'Invalid JSON' }, { status: 400 });
+            return Response.json({ error: 'Invalid UTF-8 or JSON payload' }, { status: 400 });
+        }
+
+        // Re-read watch state synchronously AFTER all awaits so concurrent deliveries share fresh status & seen_json.
+        const watch = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE hook_id = ?', hookId).toArray()[0];
+        if (!watch || watch.status === 'ended') {
+            return Response.json({ error: 'Watch ended' }, { status: 410 });
         }
 
         // SEP-3415 synchronous verification challenge: echo ONLY after signature verified above.
@@ -808,20 +1191,50 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return Response.json({ ok: true, duplicate: true }, { status: 200 });
         }
 
+        // Explicit backpressure if unacknowledged backlog hits cap.
+        if (body.type !== 'terminated' && this.#pendingCount() >= this.#maxPendingEvents()) {
+            return new Response(JSON.stringify({ error: 'Inbox backlog full; retry later.' }), {
+                status: 503,
+                headers: { 'content-type': 'application/json', 'retry-after': '60' }
+            });
+        }
+
         if (body.type === 'gap') {
-            const cursor = typeof body.cursor === 'string' && body.cursor.length <= MAX_CURSOR ? body.cursor : watch.cursor;
+            const cursor = normalizeCursor(body.cursor);
             this.#sql.exec('UPDATE watches SET cursor = ? WHERE id = ?', cursor, watch.id);
             this.#appendNotice(watch.id, `Replay gap reported on ${watch.server}/${watch.event}; some events may have been missed.`);
         } else if (body.type === 'terminated') {
-            this.#sql.exec("UPDATE watches SET status = 'ended', error = ? WHERE id = ?", 'Terminated by server.', watch.id);
-            this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) was terminated by the server.`);
+            const errObj = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown; message?: unknown }) : null;
+            const code = typeof errObj?.code === 'number' ? errObj.code : null;
+            const reasonStr = typeof body.reason === 'string' ? body.reason.toLowerCase() : '';
+            const fatal =
+                code === EventsError.Forbidden ||
+                code === EventsError.NotFound ||
+                code === EventsError.Unsupported ||
+                code === -32602 ||
+                reasonStr === 'forbidden' ||
+                reasonStr === 'deleted' ||
+                reasonStr === 'revoked';
+            if (fatal) {
+                const msg = typeof errObj?.message === 'string' ? errObj.message : `Terminated by server (${reasonStr || code}).`;
+                this.#endWatch(watch, msg, true);
+            } else {
+                const msg = typeof errObj?.message === 'string' ? errObj.message : 'Subscription terminated by server; scheduling renewal.';
+                this.#sql.exec(
+                    "UPDATE watches SET status = 'retrying', error = ?, refresh_before_ms = ? WHERE id = ?",
+                    msg,
+                    Date.now() + 5_000,
+                    watch.id
+                );
+                this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) terminated by server (${reasonStr || 'transient'}); attempting renewal.`);
+            }
         } else if (typeof body.eventId === 'string' && body.eventId.length > 0) {
             const occ: Occurrence = {
                 eventId: body.eventId,
                 name: typeof body.name === 'string' ? body.name : watch.event,
                 timestamp: typeof body.timestamp === 'string' ? body.timestamp : new Date().toISOString(),
                 data: typeof body.data === 'object' && body.data !== null && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : {},
-                cursor: typeof body.cursor === 'string' ? body.cursor : undefined
+                ...('cursor' in body ? { cursor: normalizeCursor(body.cursor) } : {})
             };
             this.#appendEvent(watch, occ);
         } else {
@@ -847,7 +1260,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         return {
             routineConfigured: !!this.#routineTarget(),
             pending: this.#pendingCount(),
+            maxPending: this.#maxPendingEvents(),
             held: !!attempt?.held,
+            heldBatch: attempt?.held ? this.#batchRef(attempt.first, attempt.last) : null,
             retrying: !!attempt && !attempt.held && (attempt.retryAttempt ?? 0) > 0,
             retryAttempt: attempt?.retryAttempt ?? 0,
             nextRetryAt: attempt?.nextRetryAt ? new Date(attempt.nextRetryAt).toISOString() : null,
@@ -859,9 +1274,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
 
     async #callTool(name: string, args: Record<string, unknown>, publicOrigin: string): Promise<ToolResult> {
         const servers = this.#allServers();
-        const allowPre = preStandardPolicy(this.env.MCP_EVENTS_PRE_STANDARD);
-        const ok = (text: string): ToolResult => ({ text: scrubSecrets(text, this.env, servers) });
-        const fail = (text: string): ToolResult => ({ isError: true, text: scrubSecrets(text, this.env, servers) });
+        const ok = (text: string): ToolResult => ({ text: this.#scrub(text, servers) });
+        const fail = (text: string): ToolResult => ({ isError: true, text: this.#scrub(text, servers) });
 
         try {
             if (name === 'read_batch') {
@@ -874,12 +1288,15 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const through = this.#getThrough();
                 const attempt = this.#getAttempt();
                 const allowed = last <= through || (attempt?.first === first && attempt.last === last);
-                if (!allowed || last < first) return fail('Batch or page unavailable for this inbox.');
+                if (!allowed || last < first || last - first + 1 > MAX_BATCH_SPAN) {
+                    return fail('Batch or page unavailable for this inbox.');
+                }
 
                 const rows = this.#sql.exec<EventRow>(
-                    'SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq ASC',
+                    'SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq ASC LIMIT ?',
                     first,
-                    last
+                    last,
+                    MAX_BATCH_SPAN
                 ).toArray();
                 if (!rows.length || rows[0]!.seq !== first || rows.at(-1)!.seq !== last) {
                     return fail('Batch or page unavailable for this inbox.');
@@ -917,14 +1334,34 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const available: unknown[] = [];
                 const unavailable: Array<{ name: string; why: string }> = [];
                 await Promise.all(
-                    targets.map(async ([serverName, cfg]) => {
-                        const client = new UpstreamMcpClient(serverName, cfg, allowPre(serverName));
+                    targets.map(async ([serverName, rawCfg]) => {
+                        const fresh = await this.#ensureFreshServer(serverName, rawCfg);
+                        if (!fresh.ok) {
+                            unavailable.push({ name: serverName, why: fresh.error });
+                            return;
+                        }
+                        let cfg = fresh.cfg;
                         try {
-                            const { declaration, eventTypes } = await client.listEventTypes();
+                            let res;
+                            try {
+                                res = await this.#makeClient(serverName, cfg).listEventTypes();
+                            } catch (err) {
+                                if (err instanceof HttpStatusError && err.status === 401) {
+                                    const refreshed = await this.#ensureFreshServer(serverName, cfg, true);
+                                    if (refreshed.ok) {
+                                        cfg = refreshed.cfg;
+                                        res = await this.#makeClient(serverName, cfg).listEventTypes();
+                                    } else {
+                                        throw new Error(refreshed.error);
+                                    }
+                                } else {
+                                    throw err;
+                                }
+                            }
                             available.push({
                                 server: serverName,
-                                declares: declaration,
-                                eventTypes: eventTypes.map((t) => ({
+                                declares: res.declaration,
+                                eventTypes: res.eventTypes.map((t) => ({
                                     name: t.name,
                                     description: t.description,
                                     delivery: t.delivery,
@@ -950,10 +1387,13 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const note = typeof args.note === 'string' ? args.note : null;
                 const maxAgeMs = typeof args.maxAgeMs === 'number' && Number.isInteger(args.maxAgeMs) && args.maxAgeMs > 0 ? args.maxAgeMs : null;
 
-                const cfg = servers.get(serverName);
-                if (!cfg) {
+                const rawCfg = servers.get(serverName);
+                if (!rawCfg) {
                     return fail(`Unknown server "${serverName}". Configured: ${[...servers.keys()].join(', ') || 'none'}`);
                 }
+                const fresh = await this.#ensureFreshServer(serverName, rawCfg);
+                if (!fresh.ok) return fail(fresh.error);
+                const cfg = fresh.cfg;
 
                 // Deduplicate identical active watches
                 const canonicalArgs = canonicalJson(watchArgs);
@@ -961,7 +1401,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     "SELECT * FROM watches WHERE status != 'ended' AND server = ? AND event = ?",
                     serverName,
                     eventName
-                ).toArray().find((w) => canonicalJson(JSON.parse(w.arguments_json || '{}')) === canonicalArgs);
+                ).toArray().find((w) => canonicalJson(JSON.parse(w.arguments_json || '{}')) === canonicalArgs && (!w.server_url || w.server_url === cfg.url));
                 if (existing) {
                     if (note !== null && existing.note !== note) {
                         this.#sql.exec('UPDATE watches SET note = ? WHERE id = ?', note, existing.id);
@@ -969,19 +1409,19 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     return ok(`Already watching ${existing.server} / ${existing.event} as ${existing.id} (${existing.mode}, status: ${existing.status}). Use unwatch_event ${existing.id} to stop it.`);
                 }
 
-                const client = new UpstreamMcpClient(serverName, cfg, allowPre(serverName));
+                const client = this.#makeClient(serverName, cfg);
                 const { eventTypes } = await client.listEventTypes();
                 const type = eventTypes.find((t) => t.name === eventName);
                 if (!type) {
                     return fail(`Server "${serverName}" has no event type "${eventName}". Available: ${eventTypes.map((t) => t.name).join(', ') || 'none'}`);
                 }
 
-                const authenticated = isAuthenticatedServer(cfg) || this.env.MCP_EVENTS_DEV === '1';
+                const authenticated = isAuthenticatedServer(cfg) || this.#allowDevHttp();
                 let mode: 'webhook' | 'poll';
                 if (type.delivery.includes('webhook') && authenticated) mode = 'webhook';
                 else if (type.delivery.includes('poll')) mode = 'poll';
                 else if (type.delivery.includes('webhook')) {
-                    return fail(`Event "${eventName}" requires webhook delivery with authenticated server credentials. Configure a bearer token for "${serverName}" in UPSTREAM_SERVERS.`);
+                    return fail(`Event "${eventName}" requires webhook delivery with authenticated server credentials. Connect "${serverName}" via \`npm run setup -- login\` or \`add-server\`.`);
                 } else {
                     return fail(`Event "${eventName}" supports only push (SSE) delivery, which requires the self-hosted Node bridge rather than the Cloudflare Worker.`);
                 }
@@ -995,10 +1435,11 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     const callbackUrl = `${publicOrigin}/hooks/${hookId}`;
                     // Persist hook BEFORE calling events/subscribe so synchronous verification challenge succeeds immediately!
                     this.#sql.exec(
-                        `INSERT INTO watches (id, server, event, arguments_json, note, mode, status, hook_id, hook_secret, headers_json, max_age_ms, created_at, seen_json)
-                         VALUES (?, ?, ?, ?, ?, 'webhook', 'starting', ?, ?, ?, ?, ?, '[]')`,
+                        `INSERT INTO watches (id, server, server_url, event, arguments_json, note, mode, status, hook_id, hook_secret, headers_json, max_age_ms, created_at, seen_json)
+                         VALUES (?, ?, ?, ?, ?, ?, 'webhook', 'starting', ?, ?, ?, ?, ?, '[]')`,
                         watchId,
                         serverName,
+                        cfg.url,
                         eventName,
                         JSON.stringify(watchArgs),
                         note,
@@ -1020,7 +1461,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                             },
                             type.headers
                         );
-                        const cursor = typeof sub.cursor === 'string' && sub.cursor.length <= MAX_CURSOR ? sub.cursor : null;
+                        const cursor = normalizeCursor(sub.cursor);
                         this.#sql.exec(
                             "UPDATE watches SET status = 'active', subscription_id = ?, cursor = ?, refresh_before_ms = ? WHERE id = ?",
                             sub.id,
@@ -1045,13 +1486,14 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         },
                         type.headers
                     );
-                    const cursor = typeof initial.cursor === 'string' && initial.cursor.length <= MAX_CURSOR ? initial.cursor : null;
+                    const cursor = normalizeCursor(initial.cursor);
                     const delay = Math.max(minPollMs, Math.min(300_000, typeof initial.nextPollMs === 'number' && Number.isFinite(initial.nextPollMs) ? initial.nextPollMs : DEFAULT_POLL_MS));
                     this.#sql.exec(
-                        `INSERT INTO watches (id, server, event, arguments_json, note, mode, status, cursor, headers_json, next_poll_ms, max_age_ms, created_at, seen_json)
-                         VALUES (?, ?, ?, ?, ?, 'poll', 'active', ?, ?, ?, ?, ?, '[]')`,
+                        `INSERT INTO watches (id, server, server_url, event, arguments_json, note, mode, status, cursor, headers_json, next_poll_ms, max_age_ms, created_at, seen_json)
+                         VALUES (?, ?, ?, ?, ?, ?, 'poll', 'active', ?, ?, ?, ?, ?, '[]')`,
                         watchId,
                         serverName,
+                        cfg.url,
                         eventName,
                         JSON.stringify(watchArgs),
                         note,
@@ -1072,20 +1514,39 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const watchId = typeof args.watch === 'string' ? args.watch.trim() : '';
                 const watch = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE id = ?', watchId).toArray()[0];
                 if (!watch) return fail(`No watch by ID "${watchId}".`);
+                let unsubWarning = '';
                 if (watch.mode === 'webhook' && watch.hook_id) {
-                    const cfg = servers.get(watch.server);
+                    const rawCfg = servers.get(watch.server);
                     const origin = this.env.PUBLIC_ORIGIN?.trim() || this.#getMeta('public_origin') || publicOrigin;
-                    if (cfg && origin) {
-                        const client = new UpstreamMcpClient(watch.server, cfg, allowPre(watch.server));
+                    if (rawCfg && origin && (!watch.server_url || watch.server_url === rawCfg.url)) {
+                        const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+                        const cfg = fresh.ok ? fresh.cfg : rawCfg;
+                        const client = this.#makeClient(watch.server, cfg);
                         const wArgs = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
                         const headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-                        await client.unsubscribe({ name: watch.event, arguments: wArgs, delivery: { url: `${origin}/hooks/${watch.hook_id}` } }, headers).catch(() => {});
+                        const unsubParams = { name: watch.event, arguments: wArgs, delivery: { url: `${origin}/hooks/${watch.hook_id}` } };
+                        try {
+                            await client.unsubscribe(unsubParams, headers);
+                        } catch (err) {
+                            if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
+                                const updated = await this.#refreshWatchHeaders(watch, client).catch(() => null);
+                                if (updated) {
+                                    await client.unsubscribe(unsubParams, updated).catch((retryErr) => {
+                                        unsubWarning = ` (remote unsubscribe failed after header refresh: ${retryErr instanceof Error ? retryErr.message : String(retryErr)})`;
+                                    });
+                                } else {
+                                    unsubWarning = ' (remote unsubscribe skipped: event type disappeared on rediscovery)';
+                                }
+                            } else {
+                                unsubWarning = ` (remote unsubscribe warning: ${err instanceof Error ? err.message : String(err)})`;
+                            }
+                        }
                     }
                     this.#sql.exec('DELETE FROM seen_deliveries WHERE hook_id = ?', watch.hook_id);
                 }
                 this.#sql.exec('DELETE FROM watches WHERE id = ?', watchId);
                 await this.#scheduleNextAlarm();
-                return ok(`Stopped ${watch.id} (${watch.server} / ${watch.event}).`);
+                return ok(`Stopped ${watch.id} (${watch.server} / ${watch.event})${unsubWarning}.`);
             }
 
             if (name === 'list_watches') {
@@ -1158,30 +1619,47 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
         let target: URL;
         try {
-            target = new URL(rawUrl);
-        } catch {
-            return Response.json({ error: 'Invalid server URL.' }, { status: 400 });
-        }
-        const devLoopback = this.env.MCP_EVENTS_DEV === '1' && target.protocol === 'http:' && (target.hostname === '127.0.0.1' || target.hostname === 'localhost');
-        if (target.protocol !== 'https:' && !devLoopback) {
-            return Response.json({ error: 'Server URL must use https://.' }, { status: 400 });
+            target = validateEndpointUrl(rawUrl, this.#allowDevHttp(), 'Server URL');
+        } catch (err) {
+            return Response.json({ error: err instanceof Error ? err.message : 'Invalid server URL.' }, { status: 400 });
         }
 
-        // Discover OAuth metadata (RFC 9728 protected resource -> RFC 8414 authorization server).
-        let authServerOrigin = target.origin;
+        // Discover OAuth metadata (RFC 9728 protected resource -> RFC 8414 authorization server), without following redirects.
+        let authServerUrl = new URL(target.origin);
         try {
-            const pr = await fetch(`${target.origin}/.well-known/oauth-protected-resource`, { signal: AbortSignal.timeout(10_000) });
+            const pr = await this.#fetchNoRedirect(
+                `${target.origin}/.well-known/oauth-protected-resource`,
+                { signal: AbortSignal.timeout(10_000) },
+                'OAuth protected resource metadata'
+            );
             if (pr.ok) {
                 const prJson = (await pr.json()) as { authorization_servers?: unknown };
                 if (Array.isArray(prJson.authorization_servers) && typeof prJson.authorization_servers[0] === 'string') {
-                    authServerOrigin = prJson.authorization_servers[0].replace(/\/$/, '');
+                    authServerUrl = validateEndpointUrl(
+                        prJson.authorization_servers[0].replace(/\/$/, ''),
+                        this.#allowDevHttp(),
+                        'OAuth authorization server'
+                    );
                 }
             }
-        } catch {
-            // fall back to target.origin
+        } catch (err) {
+            if (err instanceof HttpStatusError) {
+                return Response.json({ error: err.message }, { status: 502 });
+            }
+            // fall back to target.origin when protected resource doc is absent
         }
 
-        const metaRes = await fetch(`${authServerOrigin}/.well-known/oauth-authorization-server`, { signal: AbortSignal.timeout(10_000) });
+        const authServerOrigin = authServerUrl.origin;
+        let metaRes: Response;
+        try {
+            metaRes = await this.#fetchNoRedirect(
+                `${authServerOrigin}/.well-known/oauth-authorization-server`,
+                { signal: AbortSignal.timeout(10_000) },
+                'OAuth authorization server metadata'
+            );
+        } catch (err) {
+            return Response.json({ error: err instanceof Error ? err.message : 'OAuth metadata fetch failed.' }, { status: 502 });
+        }
         if (!metaRes.ok) {
             return Response.json({ error: `Could not read OAuth metadata from ${authServerOrigin} (HTTP ${metaRes.status}).` }, { status: 502 });
         }
@@ -1196,19 +1674,52 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return Response.json({ error: 'Upstream OAuth server does not advertise dynamic client registration.' }, { status: 400 });
         }
 
+        // Validate every metadata-supplied URL & issuer against our HTTPS/no-userinfo policy before calling or storing.
+        let authorizeEndpoint: URL;
+        let tokenEndpoint: URL;
+        let registrationEndpoint: URL;
+        let revocationEndpoint: URL | null = null;
+        let validatedIssuer: string | null = null;
+        try {
+            if (meta.issuer) {
+                const issUrl = validateEndpointUrl(meta.issuer, this.#allowDevHttp(), 'OAuth issuer');
+                if (issUrl.origin !== authServerOrigin) {
+                    return Response.json({ error: `OAuth metadata issuer origin (${issUrl.origin}) does not match discovery origin (${authServerOrigin}).` }, { status: 502 });
+                }
+                validatedIssuer = meta.issuer;
+            }
+            authorizeEndpoint = validateEndpointUrl(meta.authorization_endpoint, this.#allowDevHttp(), 'OAuth authorization_endpoint');
+            tokenEndpoint = validateEndpointUrl(meta.token_endpoint, this.#allowDevHttp(), 'OAuth token_endpoint');
+            registrationEndpoint = validateEndpointUrl(meta.registration_endpoint, this.#allowDevHttp(), 'OAuth registration_endpoint');
+            if (meta.revocation_endpoint) {
+                revocationEndpoint = validateEndpointUrl(meta.revocation_endpoint, this.#allowDevHttp(), 'OAuth revocation_endpoint');
+            }
+        } catch (err) {
+            return Response.json({ error: err instanceof Error ? err.message : 'Invalid OAuth metadata URL.' }, { status: 502 });
+        }
+
         const redirectUri = `${publicOrigin}/oauth/callback`;
-        const regRes = await fetch(meta.registration_endpoint, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-                client_name: 'MCP Events for Grok Bot',
-                redirect_uris: [redirectUri],
-                grant_types: ['authorization_code'],
-                response_types: ['code'],
-                token_endpoint_auth_method: 'none'
-            }),
-            signal: AbortSignal.timeout(10_000)
-        });
+        let regRes: Response;
+        try {
+            regRes = await this.#fetchNoRedirect(
+                registrationEndpoint.href,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({
+                        client_name: 'MCP Events for Grok Bot',
+                        redirect_uris: [redirectUri],
+                        grant_types: ['authorization_code', 'refresh_token'],
+                        response_types: ['code'],
+                        token_endpoint_auth_method: 'none'
+                    }),
+                    signal: AbortSignal.timeout(10_000)
+                },
+                'OAuth registration endpoint'
+            );
+        } catch (err) {
+            return Response.json({ error: err instanceof Error ? err.message : 'OAuth registration failed.' }, { status: 502 });
+        }
         if (!regRes.ok) {
             return Response.json({ error: `Dynamic OAuth client registration failed (HTTP ${regRes.status}).` }, { status: 502 });
         }
@@ -1230,30 +1741,29 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             name,
             target.href,
             scope,
-            meta.token_endpoint,
-            meta.revocation_endpoint ?? null,
-            meta.issuer ?? null,
+            tokenEndpoint.href,
+            revocationEndpoint?.href ?? null,
+            validatedIssuer,
             reg.client_id,
             codeVerifier,
             redirectUri,
             expiresAtMs
         );
 
-        const authorize = new URL(meta.authorization_endpoint);
-        authorize.searchParams.set('response_type', 'code');
-        authorize.searchParams.set('client_id', reg.client_id);
-        authorize.searchParams.set('redirect_uri', redirectUri);
-        authorize.searchParams.set('code_challenge', codeChallenge);
-        authorize.searchParams.set('code_challenge_method', 'S256');
-        authorize.searchParams.set('state', state);
-        authorize.searchParams.set('resource', target.href);
-        if (scope) authorize.searchParams.set('scope', scope);
+        authorizeEndpoint.searchParams.set('response_type', 'code');
+        authorizeEndpoint.searchParams.set('client_id', reg.client_id);
+        authorizeEndpoint.searchParams.set('redirect_uri', redirectUri);
+        authorizeEndpoint.searchParams.set('code_challenge', codeChallenge);
+        authorizeEndpoint.searchParams.set('code_challenge_method', 'S256');
+        authorizeEndpoint.searchParams.set('state', state);
+        authorizeEndpoint.searchParams.set('resource', target.href);
+        if (scope) authorizeEndpoint.searchParams.set('scope', scope);
 
         return Response.json({
             name,
             url: target.href,
             scope,
-            authorizeUrl: authorize.href,
+            authorizeUrl: authorizeEndpoint.href,
             expiresAt: new Date(expiresAtMs).toISOString()
         });
     }
@@ -1290,12 +1800,21 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             code_verifier: pending.code_verifier,
             resource: pending.url
         });
-        const tokRes = await fetch(pending.token_endpoint, {
-            method: 'POST',
-            headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-            body: form.toString(),
-            signal: AbortSignal.timeout(15_000)
-        });
+        let tokRes: Response;
+        try {
+            tokRes = await this.#fetchNoRedirect(
+                pending.token_endpoint,
+                {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+                    body: form.toString(),
+                    signal: AbortSignal.timeout(15_000)
+                },
+                'OAuth token endpoint'
+            );
+        } catch (err) {
+            return this.#html(502, 'Token exchange failed', err instanceof Error ? err.message : 'Token exchange failed.');
+        }
         if (!tokRes.ok) {
             return this.#html(502, 'Token exchange failed', `Upstream token endpoint returned HTTP ${tokRes.status}.`);
         }
@@ -1309,50 +1828,111 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return this.#html(502, 'Token exchange failed', 'Upstream returned no access_token.');
         }
 
-        // Enforce least-privilege scope: if a specific scope was requested (e.g. orchestration:read), refuse broader grants and revoke them!
+        // Enforce least-privilege scope: if a specific scope was requested (e.g. orchestration:read), refuse broader grants and attempt revocation!
         if (pending.requested_scope && typeof tok.scope === 'string' && tok.scope.trim()) {
             const allowed = new Set(pending.requested_scope.split(/\s+/).filter(Boolean));
             const granted = tok.scope.split(/\s+/).filter(Boolean);
             const extra = granted.filter((g) => !allowed.has(g));
             if (extra.length) {
+                let accessRevoked = false;
+                let refreshRevoked = !tok.refresh_token;
                 if (pending.revocation_endpoint) {
-                    const rev = new URLSearchParams({ token: tok.access_token, client_id: pending.client_id });
-                    await fetch(pending.revocation_endpoint, {
-                        method: 'POST',
-                        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-                        body: rev.toString(),
-                        signal: AbortSignal.timeout(10_000)
-                    }).catch(() => {});
+                    accessRevoked = await this.#revokeToken(pending.revocation_endpoint, tok.access_token, pending.client_id);
+                    if (tok.refresh_token) {
+                        refreshRevoked = await this.#revokeToken(pending.revocation_endpoint, tok.refresh_token, pending.client_id);
+                    }
                 }
+                const fullyRevoked = accessRevoked && refreshRevoked;
+                if (fullyRevoked) {
+                    return this.#html(
+                        403,
+                        'Grant too broad — rejected and revoked',
+                        `Requested "${pending.requested_scope}", but the server granted "${tok.scope}". The issued token${tok.refresh_token ? 's were' : ' was'} not saved and revocation was confirmed by the server. Retry and choose Read only.`
+                    );
+                }
+                const detail = pending.revocation_endpoint
+                    ? 'Revocation could not be confirmed by the server.'
+                    : 'The server does not advertise an OAuth revocation endpoint.';
                 return this.#html(
                     403,
-                    'Grant too broad — revoked',
-                    `Requested "${pending.requested_scope}", but the server granted "${tok.scope}". The token was automatically revoked and not saved. Retry and choose Read only.`
+                    'Grant too broad — rejected (revocation unconfirmed)',
+                    `Requested "${pending.requested_scope}", but the server granted "${tok.scope}". The token was NOT saved. ${detail} Please revoke the grant manually in your provider settings, then retry and choose Read only.`
                 );
             }
+        }
+
+        // If replacing an existing server with a different endpoint URL, retire watches bound to the old endpoint.
+        const existingServers = this.#allServers();
+        const prev = existingServers.get(pending.name);
+        if (prev && prev.url !== pending.url) {
+            await this.#retireServerWatches(pending.name, 'Server endpoint changed during OAuth re-login.', existingServers);
         }
 
         const expiresAtMs = typeof tok.expires_in === 'number' && Number.isFinite(tok.expires_in)
             ? Date.now() + tok.expires_in * 1000
             : null;
         this.#sql.exec(
-            `INSERT OR REPLACE INTO servers (name, url, bearer, refresh_token, token_endpoint, client_id, expires_at_ms, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT OR REPLACE INTO servers (name, url, bearer, refresh_token, token_endpoint, revocation_endpoint, requested_scope, auth_status, client_id, expires_at_ms, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)`,
             pending.name,
             pending.url,
             tok.access_token,
             tok.refresh_token ?? null,
             pending.token_endpoint,
+            pending.revocation_endpoint,
+            pending.requested_scope,
             pending.client_id,
             expiresAtMs,
             new Date().toISOString()
         );
+        await this.#scheduleNextAlarm();
 
         return this.#html(
             200,
             `Connected "${pending.name}"`,
             `Your Grok Bot MCP Events Worker can now watch events from "${pending.name}"${tok.scope ? ` (scope: ${tok.scope})` : ''}. You can close this tab and ask Foxbot to call list_event_types.`
         );
+    }
+
+    // ---- Operator delivery recovery endpoints --------------------------------------
+
+    async #handleDeliveryRetry(): Promise<Response> {
+        const attempt = this.#getAttempt();
+        if (attempt) {
+            this.#setAttempt({ first: attempt.first, last: attempt.last, held: false, retryAttempt: 0, nextRetryAt: Date.now() });
+        }
+        this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
+        await this.#flushWake();
+        await this.#scheduleNextAlarm();
+        return Response.json({ ok: true, delivery: this.#deliveryHealth() });
+    }
+
+    async #handleDeliveryAccept(request: Request): Promise<Response> {
+        let body: { batch?: unknown };
+        try {
+            body = (await request.json()) as { batch?: unknown };
+        } catch {
+            return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
+        }
+        const batch = typeof body.batch === 'string' ? body.batch.trim() : '';
+        const attempt = this.#getAttempt();
+        if (!attempt) {
+            return Response.json({ error: 'No pending or held wake attempt to acknowledge.' }, { status: 409 });
+        }
+        const expected = this.#batchRef(attempt.first, attempt.last);
+        if (batch !== expected) {
+            return Response.json({ error: `Batch mismatch. Current held batch is "${expected}".`, expected }, { status: 409 });
+        }
+        this.#setThrough(attempt.last);
+        const now = Date.now();
+        const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
+        wakes.push(now);
+        this.#setWakes(wakes);
+        this.#setAttempt(null);
+        this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+        this.#setDeliveryStatus({ lastWakeAt: new Date(now).toISOString(), lastError: null });
+        await this.#scheduleNextAlarm();
+        return Response.json({ ok: true, accepted: batch, delivery: this.#deliveryHealth() });
     }
 
     override async fetch(request: Request): Promise<Response> {
@@ -1378,10 +1958,26 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return this.#handleOAuthCallback(request);
         }
 
-        if (url.pathname.startsWith('/servers/') && request.method === 'DELETE') {
-            const name = decodeURIComponent(url.pathname.slice('/servers/'.length));
+        if (url.pathname === '/admin/servers' && request.method === 'GET') {
+            return Response.json({ servers: this.#serverInventory(), delivery: this.#deliveryHealth() });
+        }
+
+        if ((url.pathname.startsWith('/admin/servers/') || url.pathname.startsWith('/servers/')) && request.method === 'DELETE') {
+            const prefix = url.pathname.startsWith('/admin/servers/') ? '/admin/servers/' : '/servers/';
+            const name = decodeURIComponent(url.pathname.slice(prefix.length));
+            const servers = this.#allServers();
+            const retiredWatches = await this.#retireServerWatches(name, `Server "${name}" was removed.`, servers);
             this.#sql.exec('DELETE FROM servers WHERE name = ?', name);
-            return Response.json({ ok: true, removed: name });
+            await this.#scheduleNextAlarm();
+            return Response.json({ ok: true, removed: name, retiredWatches });
+        }
+
+        if (url.pathname === '/admin/delivery/retry' && request.method === 'POST') {
+            return this.#handleDeliveryRetry();
+        }
+
+        if (url.pathname === '/admin/delivery/accept' && request.method === 'POST') {
+            return this.#handleDeliveryAccept(request);
         }
 
         if (url.pathname.startsWith('/hooks/')) {

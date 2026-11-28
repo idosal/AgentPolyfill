@@ -1,6 +1,6 @@
 // SEP-3415 Streamable HTTP MCP Events client for Cloudflare Workers.
-// Handles initialize + Mcp-Session-Id, JSON and SSE responses, routing headers (Mcp-Name / Mcp-Param-*),
-// and pre-standard top-level `events` servers when permitted by MCP_EVENTS_PRE_STANDARD.
+// Handles MCP 2026-07-28 (`server/discover` + `_meta` + `Mcp-Method`) and legacy `initialize` + `Mcp-Session-Id`,
+// JSON and SSE responses, routing headers (Mcp-Name / Mcp-Param-*), manual redirect refusal, and pre-standard servers.
 
 import { bytesToBase64 } from './crypto.ts';
 
@@ -60,6 +60,15 @@ export class RpcError extends Error {
     }
 }
 
+export class HttpStatusError extends Error {
+    readonly status: number;
+    constructor(status: number, message: string) {
+        super(message);
+        this.name = 'HttpStatusError';
+        this.status = status;
+    }
+}
+
 export const EventsError = {
     NotFound: -32023,
     Forbidden: -32024,
@@ -68,6 +77,26 @@ export const EventsError = {
     CallbackEndpointError: -32027,
     HeaderMismatch: -32020
 } as const;
+
+export function validateEndpointUrl(raw: string, allowDevHttp: boolean, label = 'Endpoint URL'): URL {
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        throw new Error(`${label} is not a valid URL.`);
+    }
+    if (url.username || url.password || url.hash) {
+        throw new Error(`${label} must not contain credentials or a URL fragment.`);
+    }
+    const devLoopback =
+        allowDevHttp &&
+        url.protocol === 'http:' &&
+        (url.hostname === '127.0.0.1' || url.hostname === 'localhost');
+    if (url.protocol !== 'https:' && !devLoopback) {
+        throw new Error(`${label} must use https://.`);
+    }
+    return url;
+}
 
 export function preStandardPolicy(value: string | undefined): (server: string) => boolean {
     const v = (value ?? '').trim();
@@ -174,7 +203,7 @@ async function readTextCapped(res: Response, limit = MAX_RESPONSE_BYTES): Promis
     return new TextDecoder().decode(merged);
 }
 
-function parseJsonRpcResponse(contentType: string, raw: string, expectedId: number): unknown {
+function extractMessages(contentType: string, raw: string): unknown[] {
     const ct = contentType.split(';')[0]!.trim().toLowerCase();
     const messages: unknown[] = [];
     if (ct === 'text/event-stream') {
@@ -193,11 +222,34 @@ function parseJsonRpcResponse(contentType: string, raw: string, expectedId: numb
                 // ignore non-JSON SSE comments/keepalives
             }
         }
-    } else {
+    } else if (raw.trim()) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) messages.push(...parsed);
         else messages.push(parsed);
     }
+    return messages;
+}
+
+function tryExtractRpcError(contentType: string, raw: string, expectedId?: number): RpcError | null {
+    try {
+        const messages = extractMessages(contentType, raw);
+        const match = messages.find((m) => {
+            if (typeof m !== 'object' || m === null) return false;
+            const rec = m as { id?: unknown; error?: unknown };
+            if (!rec.error || typeof rec.error !== 'object') return false;
+            return expectedId === undefined || rec.id === expectedId || rec.id === null || rec.id === undefined;
+        }) as { error?: { code?: unknown; message?: unknown } } | undefined;
+        if (!match?.error) return null;
+        const code = typeof match.error.code === 'number' ? match.error.code : -32000;
+        const message = typeof match.error.message === 'string' && match.error.message ? match.error.message : `JSON-RPC error ${code}`;
+        return new RpcError(code, message);
+    } catch {
+        return null;
+    }
+}
+
+function parseJsonRpcResponse(contentType: string, raw: string, expectedId: number): unknown {
+    const messages = extractMessages(contentType, raw);
     const match = messages.find((m) => typeof m === 'object' && m !== null && (m as { id?: unknown }).id === expectedId) as
         | { result?: unknown; error?: { code?: number; message?: string } }
         | undefined;
@@ -226,16 +278,23 @@ export class UpstreamMcpClient {
     readonly name: string;
     readonly cfg: UpstreamServerConfig;
     readonly allowPreStandard: boolean;
+    readonly allowDevHttp: boolean;
     #nextId = 1;
     session?: SessionInfo;
 
-    constructor(name: string, cfg: UpstreamServerConfig, allowPreStandard: boolean) {
+    constructor(name: string, cfg: UpstreamServerConfig, allowPreStandard: boolean, allowDevHttp = false) {
         this.name = name;
         this.cfg = cfg;
         this.allowPreStandard = allowPreStandard;
+        this.allowDevHttp = allowDevHttp;
     }
 
-    async #post(body: unknown, extraHeaders: Record<string, string> = {}, expectResponse = true): Promise<{ res: Response; raw: string }> {
+    async #post(
+        body: { id?: number; method: string; [k: string]: unknown },
+        extraHeaders: Record<string, string> = {},
+        expectResponse = true
+    ): Promise<{ res: Response; raw: string }> {
+        const url = validateEndpointUrl(this.cfg.url, this.allowDevHttp, `Upstream server "${this.name}" URL`);
         const headers: Record<string, string> = {
             ...authHeaders(this.cfg),
             'content-type': 'application/json',
@@ -245,19 +304,27 @@ export class UpstreamMcpClient {
         if (this.session?.sessionId) headers['mcp-session-id'] = this.session.sessionId;
         if (this.session?.protocolVersion) headers['mcp-protocol-version'] = this.session.protocolVersion;
 
-        const res = await fetch(this.cfg.url, {
+        // Manual redirect mode prevents Cloudflare Workers from forwarding Bearer/Cookie headers across origins.
+        const res = await fetch(url.href, {
             method: 'POST',
+            redirect: 'manual',
             headers,
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
+        if (res.status >= 300 && res.status < 400) {
+            await res.body?.cancel();
+            throw new HttpStatusError(res.status, `Upstream returned HTTP ${res.status} redirect; redirects are not followed.`);
+        }
         if (!expectResponse) {
             await res.body?.cancel();
             return { res, raw: '' };
         }
         const raw = await readTextCapped(res);
         if (!res.ok) {
-            throw new Error(`HTTP ${res.status} from upstream MCP server`);
+            const rpcErr = tryExtractRpcError(res.headers.get('content-type') ?? 'application/json', raw, body.id);
+            if (rpcErr) throw rpcErr;
+            throw new HttpStatusError(res.status, `HTTP ${res.status} from upstream MCP server`);
         }
         return { res, raw };
     }
@@ -302,8 +369,13 @@ export class UpstreamMcpClient {
                 outsideTheSpec
             };
             return this.session;
-        } catch {
-            // Older servers (2025-11-25 or pre-standard) use `initialize`; fall back below.
+        } catch (err) {
+            // Only fall back to legacy `initialize` when the server clearly rejects the 2026-07-28 discovery method/version.
+            // Never swallow auth failures (401/403), redirects (3xx), or transient/network errors.
+            const shouldFallback =
+                (err instanceof RpcError && (err.code === -32601 || err.code === -32600 || err.code === -32602)) ||
+                (err instanceof HttpStatusError && (err.status === 400 || err.status === 404 || err.status === 405 || err.status === 501));
+            if (!shouldFallback) throw err;
         }
 
         const id = this.#nextId++;

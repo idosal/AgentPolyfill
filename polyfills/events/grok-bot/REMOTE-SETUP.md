@@ -72,7 +72,7 @@ bash -c '
 2. Tell Foxbot in chat:
    > Call `list_event_types` on **MCP Events**, then call `watch_event` on server `demo` for event `demo.button` with arguments `{"channel": "<YOUR_CHANNEL>"}` and note `"Report button presses"`.
 3. Press the demo button **once** and wait (don't message Foxbot).
-4. Foxbot wakes up automatically from the webhook, calls `read_batch`, and reports `demo.button` / `press-1`.
+4. **Acceptance check:** Confirm that Foxbot wakes unattended, calls `read_batch` on the **MCP Events** connector, and reports `demo.button` / `press-1` — not just that the routine accepted the webhook POST.
 
 ---
 
@@ -105,14 +105,14 @@ Dynamic watches persist across restarts in `$HOME/.grok-events/`. Ask Foxbot `"W
 
 ## 6. Run 24/7 with Docker
 
-For reliable overnight wakes while your laptop and Grok's VM sleep, run the included [Dockerfile](Dockerfile) and [docker-compose.example.yml](docker-compose.example.yml) on any always-on Linux host (VPS, homelab, Fly.io, etc.):
+For reliable overnight wakes while your laptop and Grok's VM sleep, run the included [Dockerfile](Dockerfile) and [docker-compose.example.yml](docker-compose.example.yml) on any always-on Linux host (VPS, homelab, Fly.io, etc.). Keep your profile data and `.env` **outside** the Git checkout:
 
 ```sh
-cp docker-compose.example.yml docker-compose.yml
-mkdir -p data && chmod 700 data
-GROK_EVENTS_HOME="$PWD/data" node plugin/dist/bridge.mjs init
-# Edit data/config.json to add your servers, set GROK_ROUTINE_URL / GROK_ROUTINE_KEY in .env
-docker compose up -d
+mkdir -m 700 -p "$HOME/.grok-events-docker"
+GROK_EVENTS_HOME="$HOME/.grok-events-docker" node plugin/dist/bridge.mjs init
+cp docker-compose.example.yml "$HOME/.grok-events-docker/docker-compose.yml"
+# Point the compose volume at $HOME/.grok-events-docker and set GROK_ROUTINE_URL / GROK_ROUTINE_KEY in $HOME/.grok-events-docker/.env (chmod 600)
+docker compose -f "$HOME/.grok-events-docker/docker-compose.yml" up -d
 ```
 
 Point your reverse proxy or named Cloudflare Tunnel at `http://127.0.0.1:8787` (`/mcp` for Grok, `/health` for health checks).

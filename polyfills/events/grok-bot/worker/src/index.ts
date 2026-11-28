@@ -1,10 +1,16 @@
 // Cloudflare Worker entrypoint for MCP Events (SEP-3415) on Grok Bot.
 //
 // Endpoints:
-//   GET  /healthz                                 liveness check
-//   GET  /.well-known/mcp-webhook-receiver.json   SEP-3415 receiver discovery
-//   POST /hooks/<hookId>                          signed MCP Events webhook deliveries & verification challenges
-//   POST /mcp                                     authenticated Streamable HTTP MCP server for Grok Bot
+//   GET    /healthz                                 liveness check
+//   GET    /.well-known/mcp-webhook-receiver.json   SEP-3415 receiver discovery
+//   POST   /hooks/<hookId>                          signed MCP Events webhook deliveries & verification challenges
+//   POST   /mcp                                     Grok Bot Streamable HTTP MCP server (READER_KEY)
+//   POST   /oauth/start                             start OAuth 2.1 + PKCE login for an upstream server (ADMIN_KEY)
+//   GET    /oauth/callback                          OAuth 2.1 redirect callback
+//   GET    /admin/servers                           list effective upstream servers without tokens (ADMIN_KEY)
+//   DELETE /admin/servers/<name>                    remove an OAuth server and retire its watches (ADMIN_KEY)
+//   POST   /admin/delivery/retry                    clear held flag and retry current wake batch (ADMIN_KEY)
+//   POST   /admin/delivery/accept                   acknowledge exact held wake batch and resume (ADMIN_KEY)
 
 import { sameText } from './crypto.ts';
 import type { HubEnv } from './hub.ts';
@@ -21,12 +27,57 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
     });
 }
 
+async function readBytesCapped(request: Request, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
+    if (!request.body) return new Uint8Array(new ArrayBuffer(0));
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) {
+            await reader.cancel();
+            return null;
+        }
+        chunks.push(value);
+    }
+    const merged = new Uint8Array(new ArrayBuffer(total));
+    let offset = 0;
+    for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.byteLength;
+    }
+    return merged;
+}
+
+async function authorize(request: Request, env: HubEnv, secretName: 'READER_KEY' | 'ADMIN_KEY'): Promise<Response | null> {
+    const originHeader = request.headers.get('origin');
+    const allowedOrigin = env.READER_ORIGIN?.trim();
+    if (originHeader !== null && (!allowedOrigin || originHeader !== allowedOrigin)) {
+        return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } });
+    }
+    const key = env[secretName]?.trim();
+    if (!key || key.length < 32) {
+        return json(503, { error: `${secretName} secret is not configured. Run \`npm run setup\`.` });
+    }
+    const auth = request.headers.get('authorization') ?? '';
+    if (!(await sameText(auth, 'Bearer ' + key))) {
+        return new Response(null, {
+            status: 401,
+            headers: { 'www-authenticate': 'Bearer', 'cache-control': 'no-store' }
+        });
+    }
+    return null;
+}
+
 export default {
     async fetch(request: Request, env: HubEnv): Promise<Response> {
         const url = new URL(request.url);
+        const off = env.MCP_EVENTS_OFF === '1';
 
         if (url.pathname === '/healthz' && request.method === 'GET') {
-            return json(200, { ok: true, off: env.MCP_EVENTS_OFF === '1' });
+            return json(200, { ok: true, off });
         }
 
         if (url.pathname === '/.well-known/mcp-webhook-receiver.json' && request.method === 'GET') {
@@ -34,43 +85,59 @@ export default {
         }
 
         if (url.pathname.startsWith('/hooks/')) {
+            if (off) return json(503, { error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' });
             if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
             const hookId = url.pathname.slice('/hooks/'.length);
             if (!HOOK_RE.test(hookId)) return json(404, { error: 'Not found' });
-            const len = Number(request.headers.get('content-length') ?? '0');
-            if (len > MAX_HOOK_BYTES) return json(413, { error: 'Payload too large' });
-            const raw = await request.text();
-            if (new TextEncoder().encode(raw).byteLength > MAX_HOOK_BYTES) {
+            const rawLen = request.headers.get('content-length');
+            if (rawLen !== null && Number(rawLen) > MAX_HOOK_BYTES) {
+                return json(413, { error: 'Payload too large' });
+            }
+            const bytes = await readBytesCapped(request, MAX_HOOK_BYTES);
+            if (bytes === null) {
                 return json(413, { error: 'Payload too large' });
             }
             const stub = env.HUB.get(env.HUB.idFromName('default'));
-            return stub.fetch(new Request(request.url, { method: 'POST', headers: request.headers, body: raw }));
+            return stub.fetch(new Request(request.url, { method: 'POST', headers: request.headers, body: bytes }));
         }
 
         if (url.pathname === '/oauth/callback') {
+            if (off) return json(503, { error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' });
             if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
             const stub = env.HUB.get(env.HUB.idFromName('default'));
             return stub.fetch(request);
         }
 
-        if (url.pathname === '/mcp' || url.pathname === '/oauth/start' || url.pathname.startsWith('/servers/')) {
-            const originHeader = request.headers.get('origin');
-            const allowedOrigin = env.READER_ORIGIN?.trim();
-            if (originHeader !== null && (!allowedOrigin || originHeader !== allowedOrigin)) {
-                return new Response(null, { status: 403, headers: { 'cache-control': 'no-store' } });
+        if (url.pathname === '/mcp') {
+            const denied = await authorize(request, env, 'READER_KEY');
+            if (denied) return denied;
+            if (request.method !== 'POST') {
+                return new Response(null, { status: 405, headers: { allow: 'POST', 'cache-control': 'no-store' } });
             }
-            const key = env.READER_KEY?.trim();
-            if (!key || key.length < 32) {
-                return json(503, { error: 'READER_KEY secret is not configured. Run `npm run setup`.' });
+            const stub = env.HUB.get(env.HUB.idFromName('default'));
+            return stub.fetch(request);
+        }
+
+        const isAdminRoute =
+            url.pathname === '/oauth/start' ||
+            url.pathname === '/admin/servers' ||
+            url.pathname.startsWith('/admin/servers/') ||
+            url.pathname.startsWith('/servers/') ||
+            url.pathname === '/admin/delivery/retry' ||
+            url.pathname === '/admin/delivery/accept';
+
+        if (isAdminRoute) {
+            const denied = await authorize(request, env, 'ADMIN_KEY');
+            if (denied) return denied;
+            if (off && url.pathname === '/oauth/start') {
+                return json(503, { error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' });
             }
-            const auth = request.headers.get('authorization') ?? '';
-            if (!(await sameText(auth, 'Bearer ' + key))) {
-                return new Response(null, {
-                    status: 401,
-                    headers: { 'www-authenticate': 'Bearer', 'cache-control': 'no-store' }
-                });
-            }
-            const expectedMethod = url.pathname.startsWith('/servers/') ? 'DELETE' : 'POST';
+            const expectedMethod =
+                url.pathname === '/admin/servers'
+                    ? 'GET'
+                    : url.pathname.startsWith('/admin/servers/') || url.pathname.startsWith('/servers/')
+                        ? 'DELETE'
+                        : 'POST';
             if (request.method !== expectedMethod) {
                 return new Response(null, { status: 405, headers: { allow: expectedMethod, 'cache-control': 'no-store' } });
             }
