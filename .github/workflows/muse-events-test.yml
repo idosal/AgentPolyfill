@@ -1,0 +1,30 @@
+name: "mcp-events for Muse"
+
+on:
+  push:
+    paths:
+      - "polyfills/events/muse/**"
+      - ".github/workflows/muse-events-test.yml"
+  pull_request:
+    paths:
+      - "polyfills/events/muse/**"
+      - ".github/workflows/muse-events-test.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: polyfills/events/muse
+
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

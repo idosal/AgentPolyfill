@@ -581,6 +581,16 @@ details:
   server with the user's sign-in, which a scope declared by the plugin would
   narrow.
 
+### In Muse
+
+- A documented external wake interface could accept an authenticated request
+  containing an opaque inbox reference and start a worker in a chosen chat.
+  The [experimental Muse adapter](../polyfills/events/muse) uses a native
+  polling hook to avoid scheduled model turns. Delivery depends on the hook
+  scheduler and the worker's connector access, including after VM suspension.
+- Native SEP-3415 support could discover and watch Events on a connector's
+  authenticated connection, eliminating the separate Cloudflare OAuth sign-in.
+
 ## What these changes don't cover
 
 - **Events:** a public address for webhook delivery, and sessions that run
