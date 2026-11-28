@@ -190,8 +190,54 @@ async function verifyStaticSecretTarget(local) {
 
 const [cmd, ...rest] = process.argv.slice(2);
 
+if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    console.log([
+        'MCP Events for Muse — Cloudflare Worker setup CLI',
+        '',
+        'Usage:',
+        '  npm run setup                                        Deploy/update Worker, store READER_KEY & ADMIN_KEY, verify endpoints',
+        '  npm run setup -- prompt [--interval S] [origin]      Print (and copy on macOS) the Muse connector & hook setup prompt (default 60s)',
+        '  npm run setup -- reader-key                          Copy raw READER_KEY to the macOS clipboard',
+        '  npm run setup -- wake-on | wake-off                  Enable or disable the public /wake signal endpoint',
+        '  npm run setup -- login <name> <https-url> [scope]    Connect an OAuth 2.1 MCP server (e.g. T3 Code) via browser sign-in',
+        '  npm run setup -- add-server <name> <https-url>       Add/update a static upstream MCP server in UPSTREAM_SERVERS',
+        '  npm run setup -- list-servers                        List effective servers and delivery/acknowledgment status',
+        '  npm run setup -- remove-server <name>                Retire watches and remove a configured server',
+        '  npm run setup -- retry                               Clear a held batch and reoffer it on /wake',
+        '  npm run setup -- accept <INBOX.eFIRST-eLAST>         Acknowledge the exact held batch and resume delivery',
+        '  npm run setup -- --rotate                            Rotate both keys (--rotate-reader / --rotate-admin for one)'
+    ].join('\n'));
+    process.exit(0);
+}
+
 if (cmd === 'prompt') {
-    const raw = rest[0] ?? loadLocal().url;
+    let intervalSecs = 60;
+    let originArg;
+    for (let i = 0; i < rest.length; i++) {
+        const arg = rest[i];
+        if (arg === '--interval') {
+            const val = rest[++i];
+            const parsed = Number(val);
+            if (!val || !Number.isInteger(parsed) || parsed < 5 || parsed > 3600) {
+                fail('Expected --interval to be an integer between 5 and 3600 seconds.');
+            }
+            intervalSecs = parsed;
+        } else if (arg?.startsWith('--interval=')) {
+            const val = arg.slice('--interval='.length);
+            const parsed = Number(val);
+            if (!val || !Number.isInteger(parsed) || parsed < 5 || parsed > 3600) {
+                fail('Expected --interval to be an integer between 5 and 3600 seconds.');
+            }
+            intervalSecs = parsed;
+        } else if (arg?.startsWith('-')) {
+            fail(`Unknown prompt option: ${arg}. Usage: npm run setup -- prompt [--interval 5-3600] [worker-origin]`);
+        } else if (!originArg) {
+            originArg = arg;
+        } else {
+            fail('Usage: npm run setup -- prompt [--interval 5-3600] [worker-origin]');
+        }
+    }
+    const raw = originArg ?? loadLocal().url;
     if (!raw) fail('Run setup first or pass the HTTPS Worker origin to the prompt command.');
     let origin;
     try {
@@ -210,7 +256,7 @@ if (cmd === 'prompt') {
         '   If any permission is needed for the worker to read or acknowledge its inbox, show me the normal approval controls.',
         '',
         '2. Create the Bash file ~/hooks/scripts/mcp-events.sh with the exact contents below. Use your native event hook.',
-        '   Register it as mcp-events, with poll_interval_secs 60, script_timeout_secs 20, and the worker instruction below.',
+        `   Register it as mcp-events, with poll_interval_secs ${intervalSecs}, script_timeout_secs 20, and the worker instruction below.`,
         '   Dry-run it, report the decision, and leave it disabled if it cannot reach the URL. Enable it after a successful idle check.',
         '   Keep the current chat as the delivery destination.',
         '',
@@ -223,7 +269,7 @@ if (cmd === 'prompt') {
         '```'
     ].join('\n');
     console.log(prompt);
-    if (copyClipboard(prompt)) console.error('Copied the setup prompt to your clipboard.');
+    if (copyClipboard(prompt)) console.error(`\n✓ Copied the Muse setup prompt (${intervalSecs}s poll interval) to your clipboard.`);
     process.exit(0);
 }
 
@@ -287,6 +333,7 @@ if (cmd === 'login') {
     }
     console.log(`Open this URL in any browser to connect "${name}":\n\n  ${body.authorizeUrl}\n`);
     console.log('Approve access there; the Worker will store the token directly (no copy-paste needed).');
+    console.log(`Next: run \`npm run setup -- list-servers\`, then ask Muse to call list_event_types for "${name}".`);
     process.exit(0);
 }
 
@@ -427,7 +474,12 @@ if (unauth !== 401 || authTools !== (off ? 0 : 8) || readerDeniedAdmin !== 401 |
 console.log(`✓ verified live Worker: /healthz=200, /mcp=401/200 (${authTools} tools), /admin/servers=401(reader)/200(admin)`);
 
 const copied = copyClipboard(readerKey);
-console.log('Generate the Muse connector and hook instructions with npm run setup -- prompt.');
+console.log('\nNext steps in Muse (2 minutes, one-time):');
+console.log('1. Generate and copy the Muse setup prompt:');
+console.log('   npm run setup -- prompt');
+console.log('2. Paste it into your Muse chat. When Muse asks for the connector key:');
 console.log(copied
-    ? 'The raw reader key was copied to your clipboard. To copy it again after the setup prompt, run npm run setup -- reader-key.'
-    : `Retrieve readerKey privately from ${stateFile} when Muse shows its secure credential field.`);
+    ? '   Run `npm run setup -- reader-key` to copy the raw reader key again (it was just copied now).'
+    : `   Retrieve readerKey privately from ${stateFile} and enter it in Muse's secure credential field.`);
+console.log('3. Once Muse confirms the idle hook dry-run and MCP tools work, enable wakes:');
+console.log('   npm run setup -- wake-on');

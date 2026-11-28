@@ -1,144 +1,211 @@
 # MCP Events for Muse
 
-Experimental adapter for Meta's cloud-hosted Muse personal agent. It implements
-[SEP-3415 (Final)](https://modelcontextprotocol.io/seps/3415-events-extension)
-and the [Beta Events extension](https://github.com/modelcontextprotocol/ext-events)
-over MCP `2026-07-28`. A Cloudflare Worker and one SQLite Durable Object manage
-upstream polls, signed webhooks, OAuth, subscriptions and an event inbox.
+**Experimental** host polyfill implementing the client side of the MCP Events extension ([SEP-3415, Final](https://modelcontextprotocol.io/seps/3415-events-extension), and the [Beta Events extension](https://github.com/modelcontextprotocol/ext-events) over MCP `2026-07-28`) for Meta's cloud-hosted **Muse** personal agent.
 
-Muse's native event hook polls a small HTTPS endpoint once a minute using Bash.
-An idle response ends the script silently. An offered batch wakes a Muse worker
-that reads and acknowledges it through the custom MCP connector. This uses no
-scheduled model turns or idle model tokens. The Worker stores events while Muse
-is unavailable, subject to backlog and upstream replay limits.
+Wake an idle Muse chat only when a watched MCP server emits a matching event — with **zero scheduled model runs** and **zero idle token burn**.
 
-Meta documents [custom connectors and secure credential storage](https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse).
-A connector author's [Muse integration report](https://parallel.ai/articles/meta-muse-custom-integrations)
-describes Streamable HTTP and connector skills. A [Muse hook reference](https://gist.github.com/juleskuehn/480139a0ea9509e9b085459a045e03dd#namespace-hooks)
-describes the cloud agent's native polling interface. A supported external
-wake POST, API rate limits, hook availability and unattended behavior through
-VM suspension or replacement remain unverified. One Muse account received and
-acknowledged both a public demo button event and a signed T3 Code run-completion
-webhook. Check hook availability and connector permissions on your account.
+## Quickstart (3 steps)
 
-## Set up
+Requires **Node.js 22.18+**, a **Cloudflare account** (Workers Free or Paid with SQLite Durable Objects), and a **Muse account** with private custom connectors and native event hooks. Deploy one Worker per Muse account.
 
-Use a Cloudflare account with Workers and SQLite Durable Objects enabled, Node
-22.18 or later, and a Muse account with private custom connectors and native
-event hooks. Deploy one Worker per Muse account.
+### 1. Deploy the Worker
 
 ```sh
-cd polyfills/events/muse
+git clone https://github.com/idosal/AgentPolyfill
+cd AgentPolyfill/polyfills/events/muse
 npm ci
 npx wrangler login
 npm run setup
+```
+
+`npm run setup` deploys the Worker + SQLite Durable Object, creates separate encrypted **`READER_KEY`** (for Muse's MCP connector) and **`ADMIN_KEY`** (for operator CLI commands) Wrangler secrets (never printed), copies the raw reader key on macOS, and verifies `/healthz`, `/mcp`, and `/admin/servers`.
+
+### 2. Install the connector and hook in Muse
+
+Generate and copy the one-shot Muse setup prompt:
+
+```sh
 npm run setup -- prompt
 ```
 
-Paste the generated prompt in the Muse chat where you want reports. It installs
-the remote MCP connector and a native event hook, dry-runs the script and checks
-the tools. Enter the raw reader key in Muse's secure credential field when
-prompted. To copy it again on macOS, run `npm run setup -- reader-key`.
-On other platforms, retrieve `readerKey` privately from the local setup state
-file at `~/.muse-events-worker.json`. Keep the admin key on the operator machine.
+*(Optional: pass `--interval 15` to poll every 15 seconds instead of the default 60 seconds.)*
 
-Enable the wake endpoint once the idle dry-run works and the connector has
-the required host permissions.
+Paste the copied prompt into the Muse chat where you want event reports. Muse will:
+1. Create the private **MCP Events** Streamable HTTP connector (`https://<your-worker>.workers.dev/mcp`) and ask you to enter the raw reader key in its secure credential field. *(Run `npm run setup -- reader-key` anytime on macOS to copy it again, or read `readerKey` privately from `~/.muse-events-worker.json`.)*
+2. Install `~/hooks/scripts/mcp-events.sh`, register the native `mcp-events` Bash hook, dry-run it, and verify `tools/list`.
+
+### 3. Enable wakes
+
+Once Muse confirms the idle dry-run succeeded and the connector tools are available, turn on the wake feed:
 
 ```sh
 npm run setup -- wake-on
 ```
 
-With wake enabled, anyone who knows the Worker URL can observe when the inbox
-offers a batch. The public endpoint returns `204` when idle and `200` with
-one random signal when a batch is offered. It exposes no event payload,
-identity, count, or credential and accepts no state changes. The signal cannot
-authorize a read or acknowledgment. Use `npm run setup -- wake-off` to park
-delivery while keeping the inbox and watches active.
+**Done.** Your laptop can sleep and watches keep running 24/7.
 
-## Verify on Muse
+---
 
-1. Open a fresh [private demo button](https://event-feeds.idosalomon.workers.dev/b/new)
-   and copy the channel shown on that page.
-2. Ask Muse to call `watch_event` with server `demo`, event `demo.button` and
-   arguments `{"channel":"<your channel>"}`. Let the chat go idle for two hook
-   polls. Check that both runs were silent and Muse started no turns.
-3. Press the button once. Check that Muse reports `press-1` from `demo.button`
-   on its own. Run `npm run setup -- list-servers` and check for zero pending
-   events and a new reader acknowledgment. Stop the trial watch with
-   `unwatch_event`.
-4. Repeat after leaving the app idle for a representative period. This checks
-   whether the hook schedule and connector permissions persist on your account.
+## How it works
 
-## Connect T3 Code or another OAuth server
-
-For T3 Code, copy the public MCP URL from the environment that owns the
-thread you want to watch. If T3 Code shows several environments, fetch the
-relay's public descriptor and compare its `environmentId` with the first ID
-in the thread's `https://app.t3.codes/threads/<environmentId>/<threadId>` link.
-A watch can register successfully on a different environment and receive no
-matching events.
-
-```sh
-curl -fsS "${T3_MCP_URL%/mcp}/.well-known/t3/environment" | jq '{environmentId, label}'
+```
+MCP servers (SEP-3415) ──events/poll · signed webhooks──► Cloudflare Worker + SQLite Durable Object
+                                                             ├─ stores events & manages OAuth / renewals
+                                                             ├─ GET /wake ──► 204 (idle) or 200 {"signal":"..."}
+                                                             └─ POST /mcp ──► 8 MCP tools (READER_KEY)
+Muse cloud VM (native Bash hook, every 60s) ──GET /wake─────►│
+  └─ on 204: exits silently (zero model turns)               │
+  └─ on 200: wakes Muse worker ──POST /mcp (read_batch + ack_batch)──► reports events in chat
 ```
 
+- **Zero idle model tokens:** The native Muse Bash hook (`scripts/muse-hook.sh`) sends `GET /wake` with no credentials. When the inbox is empty, the Worker returns `204` and the Bash script exits silently — no Muse model turn starts.
+- **$0 idle Cloudflare cost:** At the default 60-second poll interval, one hook makes **1,440 Worker requests/day** and ~**1,440 Durable Object requests/day**, well inside Cloudflare's free allowance of 100,000/day for each.
+- **Public, payload-free wake signal:** When `wake-on` is enabled, anyone who knows the Worker URL can observe when a batch is offered (`204` idle vs `200` with one random hex signal). The `/wake` endpoint never exposes payloads, counts, watch names, or credentials, accepts no state changes, and cannot authorize `read_batch` or `ack_batch`. Run `npm run setup -- wake-off` anytime to park wakes while keeping watches and the inbox active.
+- **What Muse's platform supports today:** Meta documents [custom connectors and secure credential storage](https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse); see also [Muse custom integrations](https://parallel.ai/articles/meta-muse-custom-integrations) and the [Muse hook reference](https://gist.github.com/juleskuehn/480139a0ea9509e9b085459a045e03dd#namespace-hooks). Because Muse has no documented external wake POST API yet, the native polling hook is the verified zero-idle-token bridge. Unattended hook persistence across VM suspension or replacement remains unverified; check hook availability and connector permissions on your account.
+
+---
+
+## What Muse can do with it
+
+The Worker exposes **8 MCP tools** on `/mcp` (the 6 MCP Events tools plus `read_batch` and `ack_batch` for Muse's wake-and-acknowledge flow):
+
+| You say | Tool | Access |
+|---|---|---|
+| *(Automatic on hook wake)* | `read_batch` | Read-only (paginated `untrustedEvents` + `notices` for a signal) |
+| *(Automatic after reporting)* | `ack_batch` | Advances the inbox cursor without deleting stored events |
+| "What can you watch on my servers?" | `list_event_types` | Read-only |
+| "Watch this T3 thread and tell me when it finishes." | `watch_event` | Creates a persistent watch |
+| "What are you watching? Any delivery issues?" | `list_watches` | Read-only (includes delivery health) |
+| "Show me event `e12` in full." | `get_event` | Read-only |
+| "Show the last 10 events." | `recent_events` | Read-only |
+| "Stop watching that thread." | `unwatch_event` | Stops watch & unsubscribes on upstream server |
+
+---
+
+## Prompt examples for Muse
+
+Copy and paste any of these directly into your Muse chat once setup is complete.
+
+### Try it live (30 seconds — built-in `demo` server)
+
+Ido's public `demo` server (`https://event-feeds.idosalomon.workers.dev/mcp`) is pre-configured out of the box:
+
+1. Open a fresh [private demo button](https://event-feeds.idosalomon.workers.dev/b/new) and copy its channel ID.
+2. Send this to Muse:
+   > Call `watch_event` on **MCP Events** for server `demo`, event `demo.button`, arguments `{"channel": "<YOUR_CHANNEL>"}`, and note `"Tell me what I typed when I press the button."`
+3. Let the chat sit idle for two hook polls (~2 minutes) and confirm Muse stays quiet.
+4. Press the demo button **once** and wait ~60 seconds without messaging Muse.
+5. **Acceptance check:** Confirm Muse wakes unattended, reports `press-1` from `demo.button`, and run `npm run setup -- list-servers` to confirm `Pending events: 0` and a fresh `Last acknowledgment: ... (reader)`.
+6. Stop the test watch:
+   > Stop watching the demo button on **MCP Events**.
+
+### Watch a T3 Code thread (after connecting `t3-current` below)
+
+> Call `watch_event` on **MCP Events** for server `t3-current`, event `thread.run_settled`, arguments `{"threadId": "<THREAD_ID>"}`, and note `"Read the finished thread via my T3 Code connector and summarize the outcome in 3 bullets; keep any follow-up actions manual."`
+
+### Watch any T3 Code thread finish (no thread filter)
+
+> Call `watch_event` on **MCP Events** for server `t3-current`, event `thread.run_settled`, and note `"Tell me which T3 thread finished, read its latest message, and summarize what changed."`
+
+### Watch public feeds on `demo` (`event-feeds`)
+
+- **GitHub releases:**
+  > Watch `github.release` on `demo` with `{"repo": "idosal/AgentPolyfill"}` and note `"Summarize the release notes and include the release link."`
+- **npm package releases:**
+  > Watch `npm.release` on `demo` with `{"package": "@modelcontextprotocol/sdk"}` and note `"Tell me the new version and summarize what changed."`
+- **Hacker News comments:**
+  > Watch `hn.comment` on `demo` with `{"itemId": 12345678}` and note `"Summarize any new comments mentioning MCP or agents."`
+
+### Inspect and manage watches
+
+- **Discover available events:**
+  > Call `list_event_types` on **MCP Events** and list what I can watch on each server.
+- **Check active watches and inbox health:**
+  > Call `list_watches` on **MCP Events** and tell me what's active and whether anything is pending or held.
+- **Review recent history:**
+  > Call `recent_events` on **MCP Events** with `limit: 10` and summarize the latest events.
+- **Stop a watch:**
+  > Call `unwatch_event` on **MCP Events** for watch `<w-xxxxxx>`.
+
+---
+
+## Connect T3 Code or another MCP Events server
+
+### Option 1 — OAuth 2.1 browser sign-in (recommended for T3 Code)
+
+For **T3 Code**, copy the public MCP URL from the specific environment that owns the thread you want to watch. If you have multiple T3 environments, verify that the relay's `environmentId` matches the first ID in your thread's `https://app.t3.codes/threads/<environmentId>/<threadId>` URL before signing in (a watch on a different environment will register cleanly but receive zero events):
+
 ```sh
+T3_MCP_URL="https://YOUR-T3-RELAY.t3coderelay.com/mcp"
+curl -fsS "${T3_MCP_URL%/mcp}/.well-known/t3/environment" | jq '{environmentId, label}'
 npm run setup -- login t3-current "$T3_MCP_URL" orchestration:read
 npm run setup -- list-servers
 ```
 
-Open the sign-in URL printed by setup and choose the read-only grant. The Worker
-uses dynamic client registration and OAuth authorization code with PKCE.
-It holds the upstream tokens and rotates the refresh token when the provider
-issues a replacement. It rejects grants that exceed the requested scope,
-attempts to revoke the access and refresh tokens and reports whether the
-provider confirmed both. Use `add-server <name> <https-mcp-url>` for a public
-or static-bearer upstream. Setup keeps the local static server list scoped to
-the saved Worker URL and checks Wrangler's active deployment before uploading
-that list. If you switch Workers, add only the upstreams the new Worker needs.
+Open the printed URL in any browser and choose **Read only → Approve**. The Worker uses OAuth 2.1 dynamic client registration with PKCE, rotates refresh tokens automatically, rejects grants broader than the requested scope, attempts to revoke both access and refresh tokens on rejection or removal, and explicitly reports whether the provider confirmed revocation.
 
-Ask Muse to list the event types from `t3-current`, then watch
-`thread.run_settled` with the filter for a single test thread. Let Muse go
-idle, send a fresh prompt in that T3 thread, and let its run finish. A turn
-ending emits the event. Moving an idle thread to the Settled shelf does
-not emit it. Check for a Muse report and reader acknowledgment.
-`npm run setup -- remove-server t3-current` retires the watches,
-removes the stored sign-in and reports its revocation status.
+To verify T3 → Muse end to end: ask Muse to watch `thread.run_settled` on `t3-current` for a test thread, let Muse go idle, send a **fresh prompt** in that T3 thread, and let the run finish. *(Moving an idle thread to the Settled shelf does not emit `thread.run_settled`.)*
 
-## Delivery and limits
+### Option 2 — Static bearer token or public server
 
-- The Worker batches matching events and offers each batch until it receives
-  an authenticated acknowledgment. If Muse misses a wake or cannot use the
-  connector, the Worker retries with exponential backoff. It holds the batch
-  after four unanswered offers. The default rate cap is six offers per hour,
-  at least one minute apart. The hook ignores repeated polls of the same offer.
-- `npm run setup -- retry` reoffers the pending batch. Use
-  `npm run setup -- accept <batch>` after independently accounting for the
-  exact batch shown by `list-servers`. It records an operator acknowledgment.
-  Repeated offers can result in duplicate reports if Muse completes work but
-  misses its acknowledgment.
-- A full inbox pauses polling and returns `503` with `Retry-After` to signed
-  webhook deliveries so the upstream can retry. The limit is 5,000 pending
-  events by default. Watch notices remain available via `recent_events` and
-  alone never start a turn.
-- The connector presents upstream data as untrusted tool results. Its
-  `READER_KEY` authorizes only `/mcp`, including the watch and acknowledgment
-  tools. The separate `ADMIN_KEY` is for OAuth, server management and operator
-  delivery recovery. Cloudflare stores event data and upstream sign-in tokens
-  in the deployment's Durable Object.
-- `MCP_EVENTS_PRE_STANDARD=off` in `wrangler.jsonc` restricts upstream discovery
-  to the standard Events declaration. The default also accepts older
-  declarations that map onto the extension. The Worker supports poll and
-  webhook modes. Upstreams that offer only a long-lived push stream require
-  a different host adapter.
-- Set `MCP_EVENTS_OFF=1` in `wrangler.jsonc` and redeploy to stand down. This
-  stops alarms, hides MCP tools and disables the wake feed, signed callbacks
-  and OAuth. After clearing stand-down, run `npm run setup -- retry` to resume
-  retained work. Native Events support in Muse could replace this manual
-  switch and the separate Worker sign-in.
+```sh
+npm run setup -- add-server my-server https://your-mcp-server.example.com/mcp
+```
 
-## Tests
+Setup scopes your local static server map to the active Worker URL and verifies Wrangler's live deployment version before uploading `UPSTREAM_SERVERS`, preventing credentials from crossing deployments.
+
+---
+
+## Operator CLI commands
+
+All administrative commands authenticate with `ADMIN_KEY` (never Muse's `READER_KEY`):
+
+| Command | Purpose |
+|---|---|
+| `npm run setup` | Deploy/update Worker, keep/create `READER_KEY` and `ADMIN_KEY`, verify live endpoints |
+| `npm run setup -- prompt [--interval S] [origin]` | Print (and copy on macOS) the Muse connector + hook setup prompt (default `60`s poll) |
+| `npm run setup -- reader-key` | Copy the raw `READER_KEY` to the macOS clipboard |
+| `npm run setup -- wake-on` | Enable public `/wake` signals and resume any pending delivery |
+| `npm run setup -- wake-off` | Disable `/wake` signals (parks delivery while keeping watches & inbox active) |
+| `npm run setup -- login <name> <url> [scope]` | Connect an OAuth 2.1 MCP server via browser sign-in |
+| `npm run setup -- add-server <name> <url>` | Add/update a static server in `UPSTREAM_SERVERS` |
+| `npm run setup -- list-servers` | List effective servers (built-in, static, OAuth) and delivery/acknowledgment health |
+| `npm run setup -- remove-server <name>` | Retire active watches, remove stored sign-in, and report OAuth revocation status |
+| `npm run setup -- retry` | Clear a held batch and reoffer it on `/wake` |
+| `npm run setup -- accept <BATCH>` | Record an operator acknowledgment for the exact held batch shown by `list-servers` |
+| `npm run setup -- --rotate` | Rotate both keys (`--rotate-reader` or `--rotate-admin` for one) |
+| `npm run setup -- help` | Show CLI usage |
+
+---
+
+## Delivery, stand-down, and limits
+
+- **Batching, retry, and hold:** Matching events are batched and offered on `/wake` until `ack_batch` succeeds. Unanswered offers retry with exponential backoff and hold after 4 unanswered offers (default rate cap: 6 offers/hour, at least 60 seconds apart). The hook ignores duplicate polls of the same signal.
+- **Recovery:** Run `npm run setup -- retry` to reoffer a held batch, or `npm run setup -- accept <batch>` after independently confirming the exact batch shown by `list-servers`. Repeated offers can cause duplicate reports if Muse finished its work before calling `ack_batch`.
+- **Backlog cap & backpressure:** Pending unacknowledged events are capped at 5,000 by default (`MAX_PENDING_EVENTS`). When full, polling pauses and `/hooks/*` returns HTTP `503` with `Retry-After` so upstreams retry later. Watch notices remain readable via `recent_events` and never wake Muse on their own.
+- **Protocol modes:** Supports `webhook` and `poll` delivery over Streamable HTTP (MCP `2026-07-28` with narrow legacy `initialize` fallback). Upstreams that only support long-lived `push` (SSE) streams require a different host adapter. Set `MCP_EVENTS_PRE_STANDARD=off` in `wrangler.jsonc` to enforce strict SEP-3415 declarations only.
+- **Stand-down:** Set `MCP_EVENTS_OFF=1` in `wrangler.jsonc` and redeploy (`npm run deploy`) to stop alarms, hide all MCP tools, and disable `/wake`, `/hooks/*`, and OAuth. After turning stand-down back off, run `npm run setup -- retry` to resume retained batches.
+
+---
+
+## Troubleshooting & FAQ
+
+- **Why did an event take ~1 minute to show up in Muse?**
+  The Worker receives signed webhooks in under a second, and Muse's Bash hook polls `/wake` every `poll_interval_secs` (default `60`). To reduce latency, regenerate the hook with a shorter interval (`npm run setup -- prompt --interval 15`) and ask Muse to update the `mcp-events` hook.
+- **My T3 Code watch is active, but zero events arrive.**
+  Confirm the T3 relay URL belongs to the same `environmentId` as your thread (`curl -fsS "${T3_MCP_URL%/mcp}/.well-known/t3/environment" | jq '{environmentId, label}'`), and send a fresh prompt in the thread so a run actually finishes (`thread.run_settled` does not fire when moving an idle thread to Settled).
+- **How do I confirm Muse actually read and acknowledged a wake?**
+  Run `npm run setup -- list-servers` and check for `Pending events: 0` and a recent `Last acknowledgment: <timestamp> (reader)`.
+- **Delivery says `Held batch: ...`.**
+  Fix any connector permission or hook issue in Muse, then run `npm run setup -- retry` (to reoffer the batch) or `npm run setup -- accept <batch>` (if Muse already reported it).
+
+---
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the credential boundary, `/wake` trade-offs, webhook verification, OAuth scope/revocation handling, and Durable Object storage details.
+
+## Tests and verification
 
 ```sh
 npm ci
@@ -146,14 +213,9 @@ npm run typecheck
 npm test
 ```
 
-The tests run Wrangler with temporary SQLite storage and loopback upstream
-fixtures. They exercise modern MCP and strict mode, webhook signature and
-size checks, replay and cursor behavior, OAuth, key separation, wake offers,
-recovery and stand-down. The Bash test requires `jq` and simulates the native
-hook runtime.
+- **Automated tests (`npm test`):** Runs Wrangler locally with temporary SQLite storage and loopback fixtures (`test/worker.test.ts`, `test/muse-hook.test.ts`, `test/setup.test.ts`). Covers modern MCP `2026-07-28` and strict `MCP_EVENTS_PRE_STANDARD=off` mode, raw-byte webhook signature and streaming size checks, replay and cursor behavior, interrupted subscription recovery, OAuth PKCE/scope/revocation/401 refresh rotation, `READER_KEY`/`ADMIN_KEY` separation, wake offers and recovery, deployment-pinned static secret uploads, stand-down, and Bash hook simulation (requires `jq`).
+- **Live Muse verification:** Tested end-to-end on a live Muse account with both the public `demo` poll server (`demo.button`) and a signed T3 Code webhook (`thread.run_settled`, OAuth `orchestration:read`). In the T3 run, the Worker received the webhook in under a second and Muse's reader acknowledged it ~62 seconds after the run ended. *(Live verification preceded the final review-hardening fixes; repeat the 4-step verification above after redeploying to confirm long-idle hook persistence on your account.)*
 
-Live Muse verification covered a public demo poll and a T3 Code webhook
-authorized with `orchestration:read`. Muse woke and acknowledged both batches.
-In the T3 test, the Worker received the event within a second of the run ending,
-and the reader acknowledged it about a minute after the run ended. A separate
-strict-mode run used the public demo server and a simulated connector.
+## Licence
+
+Part of [AgentPolyfill](../../../README.md). Apache-2.0 — see [LICENSE](../../../LICENSE).

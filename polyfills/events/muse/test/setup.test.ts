@@ -87,3 +87,27 @@ globalThis.fetch = async (url, options) => {
         new: { url: 'https://new-upstream.example/mcp', bearer: 'new-fixture-token' }
     });
 });
+
+test('setup help and prompt --interval support custom poll intervals and reject invalid values', () => {
+    const setup = new URL('../scripts/setup.mjs', import.meta.url).pathname;
+    const help = spawnSync(process.execPath, [setup, 'help'], { encoding: 'utf8', timeout: 5_000 });
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /npm run setup -- prompt \[--interval S\]/);
+    assert.match(help.stdout, /wake-on \| wake-off/);
+
+    const prompt = spawnSync(process.execPath, [setup, 'prompt', '--interval', '15', 'https://example-muse.workers.dev'], {
+        encoding: 'utf8',
+        timeout: 5_000
+    });
+    assert.equal(prompt.status, 0, prompt.stderr);
+    assert.match(prompt.stdout, /poll_interval_secs 15/);
+    assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/mcp/);
+    assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/wake/);
+
+    const bad = spawnSync(process.execPath, [setup, 'prompt', '--interval', '2', 'https://example-muse.workers.dev'], {
+        encoding: 'utf8',
+        timeout: 5_000
+    });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /between 5 and 3600/);
+});
