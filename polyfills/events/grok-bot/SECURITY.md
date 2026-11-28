@@ -15,7 +15,7 @@ This document covers both Grok Bot polyfill implementations in this folder: the 
 
 ### Self-hosted Node bridge (`src/`, `plugin/dist/bridge.mjs`)
 
-- Keep the profile directory (`GROK_EVENTS_HOME`, mode `0700`), `reader.key` (mode `0600`), event spool, routine URL, routine key, and upstream source credentials private and outside any Git checkout or Docker build context. Run only trusted stdio commands.
+- Keep the profile directory (`GROK_EVENTS_HOME`, mode `0700`), `reader.key` (mode `0600`), event spool, routine URL, routine key, and upstream source credentials private and outside any Git checkout. Run only trusted stdio commands.
 - `watch_event` and `unwatch_event` can only subscribe to servers explicitly configured by the operator in `config.json`. The connector cannot add new upstream URLs or stdio commands at runtime.
 
 ## Transport, webhooks, and DNS rebinding protection

@@ -1,8 +1,0 @@
-node_modules
-data
-.env
-docker-compose.yml
-worker
-test
-src
-*.md

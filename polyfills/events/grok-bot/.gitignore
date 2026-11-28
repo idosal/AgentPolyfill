@@ -1,4 +1,1 @@
-node_modules/
-data/
-.env
-docker-compose.yml
+/node_modules/

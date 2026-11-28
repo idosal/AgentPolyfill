@@ -8,12 +8,12 @@ This directory provides **two distinct implementations** so you can choose the d
 
 | Form | Implementation | Best for |
 |---|---|---|
-| **[Cloudflare Worker](worker/README.md)** *(recommended)* | Standalone Workers-native client, webhook receiver, OAuth 2.1 PKCE manager, and Durable Object Alarm scheduler (`worker/src/`) | 24/7 remote HTTP servers using `webhook` or `poll` delivery (including OAuth servers like T3 Code and Ido's demo server) with zero Docker, localhost, or tunnels |
-| **Self-hosted Node bridge** (`plugin/dist/bridge.mjs`) | Uses the shared [`../core`](../core) Events client and watcher (`src/`) | Local `stdio` MCP servers, `push`-only (long-lived SSE) servers, or local-disk/Docker deployments |
+| **[Cloudflare Worker](worker/README.md)** *(recommended)* | Standalone Workers-native client, webhook receiver, OAuth 2.1 PKCE manager, and Durable Object Alarm scheduler (`worker/src/`) | 24/7 remote HTTP servers using `webhook` or `poll` delivery (including OAuth servers like T3 Code and Ido's demo server) with zero localhost or tunnels |
+| **Self-hosted Node bridge** (`plugin/dist/bridge.mjs`) | Uses the shared [`../core`](../core) Events client and watcher (`src/`) | Local `stdio` MCP servers or `push`-only (long-lived SSE) servers |
 
 ---
 
-## Recommended: Cloudflare Worker (zero Docker, zero localhost, 24/7)
+## Recommended: Cloudflare Worker (zero localhost, 24/7)
 
 Deploy one Worker + SQLite Durable Object to your own Cloudflare account (same deployment pattern as the [Claude Code relay](../claude-code/mod/relay), though the Worker implements its own Events client rather than acting as a passive mailbox):
 
@@ -35,12 +35,7 @@ Full guide, OAuth server sign-in (`npm run setup -- login`), and operator comman
 
 ## Alternative: Self-hosted Node bridge (for local `stdio` or `push`-only servers)
 
-If you need local `stdio` MCP servers or `push`-only (long-lived SSE) servers, use the self-hosted Node bridge (`plugin/dist/bridge.mjs`):
-
-- **[Self-hosted Node setup guide](REMOTE-SETUP.md)**
-- **[Docker setup](docker-compose.example.yml)**
-
-With Node.js 22.18 or newer, the bundled CLI `plugin/dist/bridge.mjs` is self-contained and needs no dependency install:
+If you need local `stdio` MCP servers or `push`-only (long-lived SSE) servers, use the self-hosted Node bridge (`plugin/dist/bridge.mjs`). With Node.js 22.18 or newer, the bundled CLI is self-contained and needs no dependency install:
 
 ```sh
 node plugin/dist/bridge.mjs init
@@ -111,7 +106,7 @@ Grok Bot ─────────── Remote HTTPS MCP (/mcp) ────�
 | `GROK_ROUTINE_URL` | *(required)* | Grok Bot routine webhook **POST to** HTTPS URL. |
 | `GROK_ROUTINE_KEY` | *(required)* | Grok Bot routine webhook **key** (sent as `Authorization: Bearer`). |
 | `GROK_EVENTS_READER_KEY` | `<home>/reader.key` | Bearer secret required by Grok's Remote HTTPS MCP connector (32+ chars). |
-| `GROK_EVENTS_READER_HOST` | `127.0.0.1` | Bind address for `/mcp` and `/health` (set `0.0.0.0` in Docker/containers). |
+| `GROK_EVENTS_READER_HOST` | `127.0.0.1` | Bind address for `/mcp` and `/health`. |
 | `GROK_EVENTS_READER_PORT` | `8787` (or `PORT`) | Listen port for `/mcp` and `/health`. |
 | `GROK_EVENTS_READER_ORIGIN` | *(unset)* | Optional public `https://` origin allowed in browser `Origin` headers. When unset, all requests bearing an `Origin` header are rejected (`403`) while non-browser MCP clients remain reachable. |
 | `MCP_EVENTS_OFF` | *(unset)* | Set `1` to stand down cleanly (no upstream connections, no watches, zero MCP tools). |

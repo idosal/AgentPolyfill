@@ -1,6 +1,6 @@
 # MCP Events for Grok Bot (Cloudflare Worker)
 
-A single Cloudflare Worker + SQLite Durable Object that polyfills **MCP Events ([SEP-3415, Final](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md))** for Grok Bot — **zero Docker, zero localhost, zero tunnels, zero laptop running**.
+A single Cloudflare Worker + SQLite Durable Object that polyfills **MCP Events ([SEP-3415, Final](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md))** for Grok Bot — **zero localhost, zero tunnels, zero laptop running**.
 
 Because Grok Bot runs in xAI's cloud and suspends its VM when idle, this Worker runs 24/7 on your own Cloudflare account:
 - Receives signed MCP Events **webhooks** directly at `/hooks/<hookId>` (answering synchronous SEP-3415 verification challenges, verifying Standard Webhooks HMAC-SHA256 over exact received bytes, and renewing leases automatically).
