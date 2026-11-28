@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Single Cloudflare Worker + SQLite Durable Object host polyfill for Muse.
+  // Run `npm run setup` to deploy and get your Muse connector URL.
+  "name": "mcp-events-muse",
+  "main": "src/index.ts",
+  "version_metadata": { "binding": "WORKER_VERSION" },
+  "compatibility_date": "2026-11-19",
+  "durable_objects": {
+    "bindings": [
+      { "name": "HUB", "class_name": "MuseEventsHub" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["MuseEventsHub"] }
+  ],
+  "vars": {
+    // Set "1" to stand down cleanly once Muse adds native support.
+    "MCP_EVENTS_OFF": "",
+    // Set "off" for strict SEP-3415 only, or a comma-separated list of pre-standard server names.
+    "MCP_EVENTS_PRE_STANDARD": "",
+    // Optional public https:// origin allowed in browser Origin headers; unset rejects all browser Origin headers.
+    "READER_ORIGIN": ""
+  },
+  // Keep request logs off so webhook URLs and bearer headers are never logged.
+  "observability": { "enabled": false },
+  "send_metrics": false,
+  "workers_dev": true,
+  "preview_urls": false,
+  "dev": { "ip": "127.0.0.1", "port": 8798 }
+
+  // Secrets (set via `npm run setup` or `wrangler secret put`, never committed here):
+  //   READER_KEY        32+ char bearer token for the Muse custom MCP connector
+  //   ADMIN_KEY         Separate 32+ char bearer token for OAuth and operator endpoints
+  //   MUSE_WAKE_SIGNALS "1" opts into the public, payload-free wake signal endpoint
+  //   UPSTREAM_SERVERS  JSON map of named upstream MCP servers: {"demo":{"url":"..."},"t3":{"url":"...","bearer":"..."}}
+}

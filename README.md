@@ -100,6 +100,7 @@ Claude Code 2.1.332+ includes native Skills in beta. [Migrating from the older p
 The Antigravity App renders MCP Apps natively. Copilot CLI advertises Skills and its VS Code integration enables Apps. [Copilot compatibility notes](polyfills/events/copilot/README.md#skills-and-apps-in-copilot).
 
 [T3 Code](docs/t3-code.md) uses the underlying agent’s plugins and has a dedicated Events adapter for Codex threads.
+[Muse's experimental Events adapter](polyfills/events/muse) uses Cloudflare Workers and a native Muse hook. Live tests covered a public poll and a signed T3 Code webhook.
 
 ## Compatibility and security
 

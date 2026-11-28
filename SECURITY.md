@@ -26,6 +26,9 @@ Code closes, until no thread has a watch, and wakes a thread with T3 Code's
 `t3 thread send`. The turn it starts runs in the thread's own permission
 mode. It reads no stored credentials, Codex's or T3 Code's.
 
+For Meta's cloud-hosted Muse personal agent, see [mcp-events for Muse](polyfills/events/muse/SECURITY.md)
+(Cloudflare Worker + Durable Object with a credential-free native Muse polling hook).
+
 These are third-party plugins and extensions that run with your permissions
 in each host.
 
