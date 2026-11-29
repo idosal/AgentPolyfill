@@ -6,7 +6,8 @@
 //
 //   node model/conform.mjs [traces per init: default 300 of wake.qnt, relay.qnt and wakeCodex.qnt, 40 of delivery.qnt]
 //
-// Needs Quint 0.34.0 (QUINT, default `npx --yes @informalsystems/quint@0.34.0`), and Everystate 0.4.2. Works in a temporary folder, removed after.
+// Needs Quint 0.34.0 (QUINT, default `npx --yes @informalsystems/quint@0.34.0`) and Everystate.
+// The generated traces and replay modules live in a temporary folder.
 // This samples one direction only: what Quint can do, TLA+ can do. For the other, each
 // counterexample TLC found on 0.5.0's models, and on wakeCodex.qnt, was replayed as a scenario in
 // the Quint file, and Quint reproduced it; the rest is by reading.
@@ -101,6 +102,7 @@ try {
     }
     execSync(`${quint} test ${path.join(HERE, m.qnt)} --max-samples 1 --seed 7 --backend typescript --out-itf ${path.join(out, "test_{test}_{seq}.itf.json")}`, { stdio: "ignore" });
     const traces = fs.readdirSync(out).filter((f) => f.endsWith(".itf.json")).sort().map((f) => ({ name: f, states: JSON.parse(fs.readFileSync(path.join(out, f), "utf8")).states }));
+    if (!traces.length) throw new Error(`Quint produced no traces for ${m.qnt}`);
     // What Quint's init variants choose is a constant in TLA+ and a field of the state in Quint:
     // one Everystate run for each set of values.
     const groups = new Map();
