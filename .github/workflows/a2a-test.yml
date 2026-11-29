@@ -8,7 +8,6 @@ on:
       - 'polyfills/server-cards/antigravity/src/gate.ts'
       - '.github/workflows/a2a-test.yml'
       - 'tools/formal-verification/**'
-      - 'tools/muse-grok/model/everystate.mjs'
   pull_request:
     paths:
       - '.agents/plugins/marketplace.json'
@@ -17,7 +16,6 @@ on:
       - 'polyfills/server-cards/antigravity/src/gate.ts'
       - '.github/workflows/a2a-test.yml'
       - 'tools/formal-verification/**'
-      - 'tools/muse-grok/model/everystate.mjs'
 permissions:
   contents: read
 jobs:

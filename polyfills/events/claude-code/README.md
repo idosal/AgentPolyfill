@@ -565,7 +565,7 @@ claude --plugin-dir mod   # run it from this checkout
 - `npm run conformance` runs the upstream conformance suite's Events client
   scenarios against the client, from a checkout of the suite
   ([`docs/conformance.md`](docs/conformance.md)). [`model/README.md`](model/README.md)
-  says how to run the model's checks (TLC: `node model/check.mjs`).
+  says how to run the model's checks with Everystate (`node model/check.mjs`).
 - To release, change the version in `mod/.claude-plugin/plugin.json`,
   `package.json` and `src/version.ts`, rebuild, and merge to `main`. The
   marketplace installs this folder from `main`, and Claude Code updates an

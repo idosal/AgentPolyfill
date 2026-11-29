@@ -13,7 +13,7 @@ The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `
 
 **What has been checked, exactly.**
 
-- **TLC 1.7.4** (`node model/check.mjs`) visits every state of the TLA+ models that is
+- **Everystate** (`node model/check.mjs`) visits every state of the TLA+ models that is
   reachable within each configuration's bounds, breadth first, and checks the invariants in
   each (some are also kept to part of the model: two configurations that must find a
   violation, and one of the Codex model, [said below](#wakecodexqnt-checked)).
@@ -25,7 +25,7 @@ The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `
   simulator, which samples runs. Simulation is not exhaustive at any bound.
 - **That the TLA+ models are the Quint models**, in part. `node model/conform.mjs` replays
   traces Quint generates (random runs from every init, and every scenario) in the TLA+ models
-  with TLC: all 3,357 traces (603 of `wake.qnt`, 333 of `delivery.qnt`, 1,204 of `relay.qnt`,
+  with Everystate. In the original TLC run, all 3,357 traces (603 of `wake.qnt`, 333 of `delivery.qnt`, 1,204 of `relay.qnt`,
   1,217 of `wakeCodex.qnt`; 122,601 steps) are behaviours of the TLA+ models. That checks one direction (what Quint can do, TLA+ can do), on
   samples. For the other, each counterexample TLC gives
   is also a scenario in the Quint file, and Quint reproduces it;
@@ -37,8 +37,9 @@ The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `
 Run them, from `polyfills/events/claude-code`:
 
 ```bash
-TLA2TOOLS=/path/to/tla2tools.jar node model/check.mjs     # TLC 1.7.4 (checked on Java 21)
-TLA2TOOLS=/path/to/tla2tools.jar node model/conform.mjs   # also needs Quint (QUINT=...)
+npm ci --prefix ../../../tools/formal-verification --ignore-scripts
+node model/check.mjs
+node model/conform.mjs  # also needs Quint 0.34.0
 quint test model/delivery.qnt --backend typescript         # the counterexamples, as scenarios
 quint run model/delivery.qnt --init webhook --invariant Safety --max-samples 20000 --max-steps 60 --backend typescript
 quint test model/wake.qnt --backend typescript

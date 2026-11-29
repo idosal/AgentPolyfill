@@ -11,6 +11,8 @@ host are welcome.
   [listed in the community directory](#listing-a-polyfill-in-the-community-directory)
   instead.
 
+For each new polyfill or host adapter, add its formal verification coverage and run the family suite. [Everystate instructions and coverage](tools/formal-verification/README.md)
+
 ## Adding a polyfill
 
 ### 1. Meet the contract

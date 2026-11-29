@@ -51,6 +51,8 @@ polyfill either moves to the new revision or says it hasn't.
 - The upstream MCP conformance suite, where it has client scenarios for the
   extension.
 
+Each family and host adapter registers its bounded Everystate coverage. Identify the modeled behavior, its implementation and a host regression. A shared model can cover adapters that implement the same behavior. [Formal verification](../tools/formal-verification/README.md)
+
 ## 4. It stands down
 
 When the host supports the extension natively, the polyfill does nothing: no

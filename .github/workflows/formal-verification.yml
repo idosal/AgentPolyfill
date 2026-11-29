@@ -1,0 +1,41 @@
+name: Formal verification
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      families: ${{ steps.coverage.outputs.families }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - id: coverage
+        run: |
+          families=$(node tools/formal-verification/run.mjs --list)
+          echo "families=$families" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: inventory
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        family: ${{ fromJSON(needs.inventory.outputs.families) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - run: npm ci --prefix tools/formal-verification --ignore-scripts --no-audit --no-fund
+      - name: Check bounded models and implementation traces
+        env:
+          FAMILY: ${{ matrix.family }}
+          MODEL_WORKERS: "4"
+        run: node tools/formal-verification/run.mjs "$FAMILY"

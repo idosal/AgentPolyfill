@@ -209,6 +209,8 @@ not a stand-down.
 - **Upstream conformance:** if the MCP conformance suite has client scenarios
   for the extension, run them; if it has none, the README says so.
 
+For this repository, register formal coverage for every family and host form in `tools/formal-verification/coverage.json`. Use Everystate, state the bounds and expected properties, and exercise the modeled behavior through the implementation. Reuse a family model where its assumptions hold for the new host.
+
 Report what was verified and what was not, separately.
 
 ## The host

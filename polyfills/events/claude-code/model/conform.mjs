@@ -1,18 +1,18 @@
 // Checks that the TLA+ models in this folder say what the Quint models say, on samples: Quint
 // generates traces of wake.qnt, delivery.qnt, relay.qnt and wakeCodex.qnt (random runs of each
-// init, and the scenarios of `quint test`), and TLC replays every one in Wake.tla, Delivery.tla,
+// init, and the scenarios of `quint test`), and Everystate replays every one in Wake.tla, Delivery.tla,
 // Relay.tla or WakeCodex.tla. Each trace's first state must be an initial state there and each
-// step a step of Next there, or TLC stops at the first one that is not and this prints it.
+// step a step of Next there, or Everystate stops at the first one that is not and this prints it.
 //
 //   node model/conform.mjs [traces per init: default 300 of wake.qnt, relay.qnt and wakeCodex.qnt, 40 of delivery.qnt]
 //
-// Needs Quint 0.34.0 (QUINT, default `npx --yes @informalsystems/quint@0.34.0`), Java and
-// tla2tools.jar (JAVA, TLA2TOOLS, as for check.mjs). Works in a temporary folder, removed after.
+// Needs Quint 0.34.0 (QUINT, default `npx --yes @informalsystems/quint@0.34.0`), and Everystate 0.4.2. Works in a temporary folder, removed after.
 // This samples one direction only: what Quint can do, TLA+ can do. For the other, each
 // counterexample TLC found on 0.5.0's models, and on wakeCodex.qnt, was replayed as a scenario in
 // the Quint file, and Quint reproduced it; the rest is by reading.
 
-import { execSync, spawnSync } from "node:child_process";
+import { execSync } from "node:child_process";
+import { checkModel } from "../../../../tools/formal-verification/check.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,12 +20,6 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const quint = process.env.QUINT ?? "npx --yes @informalsystems/quint@0.34.0";
-const java = process.env.JAVA ?? "java";
-const jar = process.env.TLA2TOOLS ?? path.join(HERE, "tla2tools.jar");
-if (!fs.existsSync(jar)) {
-  console.error(`no tla2tools.jar at ${jar} (set TLA2TOOLS)`);
-  process.exit(2);
-}
 const perInit = process.argv[2] ? Number(process.argv[2]) : undefined;
 
 // The Quint model, its TLA+ module, the variables, the constants Quint fixes (as TLC writes
@@ -108,7 +102,7 @@ try {
     execSync(`${quint} test ${path.join(HERE, m.qnt)} --max-samples 1 --seed 7 --backend typescript --out-itf ${path.join(out, "test_{test}_{seq}.itf.json")}`, { stdio: "ignore" });
     const traces = fs.readdirSync(out).filter((f) => f.endsWith(".itf.json")).sort().map((f) => ({ name: f, states: JSON.parse(fs.readFileSync(path.join(out, f), "utf8")).states }));
     // What Quint's init variants choose is a constant in TLA+ and a field of the state in Quint:
-    // one TLC run for each set of values.
+    // one Everystate run for each set of values.
     const groups = new Map();
     for (const t of traces) {
       const g = m.group(t.states[0]);
@@ -131,25 +125,19 @@ try {
       );
       fs.writeFileSync(path.join(out, `${name}.cfg`), `INIT TInit\nNEXT TNext\nCONSTANTS\n${Object.entries({ ...m.constants, ...constants }).map(([k, v]) => `    ${k} = ${v}`).join("\n")}\n`);
       fs.copyFileSync(path.join(HERE, `${m.module}.tla`), path.join(out, `${m.module}.tla`));
-      // Deadlock checking on: a trace that stops matching leaves TLC in a state with no step.
-      const meta = path.join(out, `meta-${name}`);
-      const r = spawnSync(java, ["-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "auto", "-metadir", meta, "-config", `${name}.cfg`, `${name}.tla`], { cwd: out, encoding: "utf8", maxBuffer: 1 << 28 });
-      fs.rmSync(meta, { recursive: true, force: true });
-      const text = r.stdout + r.stderr;
-      // Each state of each trace is one state (k, i, ...) of this module: all of them reached, and
-      // no deadlock, is every trace matched from its first state to its last.
-      const reached = Number(/([\d,]+) distinct states found/.exec(text)?.[1]?.replace(/,/g, "") ?? -1);
+      // Deadlock checking on: a trace that stops matching leaves Everystate in a state with no step.
+      const result = checkModel(out, `${name}.tla`, `${name}.cfg`, { checkDeadlock: true });
+      const reached = result.distinct;
       const states = group.reduce((n, t) => n + t.states.length, 0);
-      const ok = /Model checking completed\. No error has been found/.test(text) && reached === states;
+      const ok = result.verdict === "holds" && reached === states;
       console.log(`${ok ? "ok  " : "FAIL"} ${m.module} (${label}): ${group.length} Quint traces, ${states - group.length} steps${ok ? ", each a behaviour of the TLA+ model" : ""}`);
       if (!ok) {
         failed++;
         if (reached !== states) console.log(`  ${reached} of the traces' ${states} states reached (a first state that is not an initial state is never reached)`);
-        const last = text.split("\n").filter((l) => /^\/\\ [ki] = /.test(l)).slice(-2).join(" ");
-        if (last) console.log(`  the first step that is not one: ${last} (k: the trace, i: the state it got to)`);
-        console.log(text.split("\n").filter((l) => /Error|error|Exception|deadlock/i.test(l)).slice(0, 6).join("\n"));
+        if (result.trace) console.log(result.trace.at(-1));
       }
     }
+    fs.rmSync(out, { recursive: true, force: true });
   }
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
