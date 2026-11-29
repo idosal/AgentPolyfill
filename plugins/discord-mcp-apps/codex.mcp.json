@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "discord-viewer": {
+      "command": "node",
+      "args": [
+        "./mcp-stdio.mjs",
+        "codex"
+      ],
+      "cwd": ".",
+      "env_vars": [
+        "CODEX_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "AGENTPOLYFILL_DISCORD_SESSION",
+        "DISCORD_APPS_CHANNEL_FILE",
+        "MCP_APPS_CLI_CHROME",
+        "AGENTPOLYFILL_DISCORD_BOT_TOKEN"
+      ]
+    }
+  }
+}

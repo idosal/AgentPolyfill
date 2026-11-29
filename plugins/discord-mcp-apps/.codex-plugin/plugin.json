@@ -1,0 +1,19 @@
+{
+  "name": "discord-mcp-apps",
+  "version": "0.4.15",
+  "description": "Open the MCP Apps from your agent's configured servers inside your own Discord Activity.",
+  "author": {
+    "name": "AgentPolyfill"
+  },
+  "license": "Apache-2.0",
+  "mcpServers": "./codex.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Discord MCP Apps",
+    "shortDescription": "Open your agent’s MCP Apps in Discord",
+    "logo": "./.claude-plugin/icon.png",
+    "developerName": "AgentPolyfill",
+    "category": "Developer Tools"
+  },
+  "onboardingSkill": "./skills/connect-discord/SKILL.md"
+}

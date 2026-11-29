@@ -1,0 +1,12 @@
+{
+  "name": "agentpolyfill-discord",
+  "owner": {
+    "name": "AgentPolyfill"
+  },
+  "plugins": [
+    {
+      "name": "discord-mcp-apps",
+      "source": "./plugins/discord-mcp-apps"
+    }
+  ]
+}

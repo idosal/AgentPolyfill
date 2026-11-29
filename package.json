@@ -1,0 +1,17 @@
+{
+  "name": "discord-mcp-apps",
+  "version": "0.4.15",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "pi": {
+    "extensions": [
+      "./plugins/discord-mcp-apps/pi.ts"
+    ],
+    "skills": [
+      "./plugins/discord-mcp-apps/skills"
+    ]
+  }
+}

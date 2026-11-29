@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "discord-viewer": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp-stdio.mjs",
+        "claude-code"
+      ],
+      "env": {
+        "AGENTPOLYFILL_DISCORD_HOST_TOKEN": "${user_config.botToken}",
+        "AGENTPOLYFILL_DISCORD_HOST_PROJECT": "${user_config.projectPath}"
+      }
+    }
+  }
+}

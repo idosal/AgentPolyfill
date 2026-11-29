@@ -1,0 +1,19 @@
+{
+  "name": "agentpolyfill-discord",
+  "owner": {
+    "name": "AgentPolyfill"
+  },
+  "plugins": [
+    {
+      "name": "discord-mcp-apps",
+      "source": {
+        "source": "local",
+        "path": "./plugins/discord-mcp-apps"
+      },
+      "policy": {
+        "installation": "AVAILABLE"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
