@@ -33,7 +33,9 @@ export class Delivery {
     readonly #values: boolean;
 
     /** `values`: put a few short payload fields in the lines (MCP_EVENTS_WAKE_VALUES=1). */
-    constructor(spool: Spool, o: { values?: boolean } = {}) {
+    readonly #visible?: (row: SpoolRecord) => boolean;
+    constructor(spool: Spool, o: { values?: boolean; visible?: (row: SpoolRecord) => boolean } = {}) {
+        this.#visible = o.visible;
         this.#values = o.values === true;
         this.#spool = spool;
         this.#posFile = join(spool.dir, 'delivered.pos');
@@ -95,7 +97,8 @@ export class Delivery {
             for (const line of buf.subarray(0, whole).toString('utf8').split('\n').slice(0, -1)) {
                 if (!line.trim()) continue;
                 try {
-                    records.push(JSON.parse(line) as SpoolRecord);
+                    const row = JSON.parse(line) as SpoolRecord;
+                    if (!this.#visible || this.#visible(row)) records.push(row);
                 } catch {
                     records.push(undefined); // not a record (or the tail of one passed over): shown as skipped
                 }

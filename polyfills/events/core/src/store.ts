@@ -341,6 +341,7 @@ export function pruneSessions(base: string, keep: string, maxAgeMs = 14 * 24 * 6
 }
 
 export type SpoolRecord = {
+    publisherGrant?: string;
     id: string;
     kind: 'event' | 'notice';
     receivedAt: string;
@@ -364,6 +365,7 @@ export class Spool {
     readonly file: string;
     /** Called after each record is on disk (the helper uses it to tell Claude Code that events wait). */
     onAppend?: (rec: SpoolRecord) => void;
+    visible?: (row: SpoolRecord) => boolean;
     #seq = 0;
     #bytes = 0;
 
@@ -421,7 +423,7 @@ export class Spool {
         return readFileSync(this.file, 'utf8')
             .split('\n')
             .filter(Boolean)
-            .map((l) => JSON.parse(l) as SpoolRecord);
+            .map((l) => JSON.parse(l) as SpoolRecord).filter(r => !this.visible || this.visible(r));
     }
 
     get(id: string): SpoolRecord | undefined {

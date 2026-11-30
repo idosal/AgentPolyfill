@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "source": "local",
+  "plugins": [
+    {
+      "name": "ard-discovery",
+      "version": "0.1.1",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/ard/codex/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:bc34052dbfb9a7d62e7274d020f20732783ed9d25087e34c458ffa51a0df287a"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-server-cards",
+      "version": "0.1.1",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/server-cards/codex/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:fde0f6adc01c800bed6620b66740c9d27c2e9e50a3632e28a2f216d7768601dd"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-skill-reference",
+      "version": "0.4.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/skills/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:e9ab3fcdc75ad31441f11160d96c84abebb68bfb2430283d5b4b7c82d7ced883"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-event-monitor",
+      "version": "0.2.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/events/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:535c19e6233883e97121b16e8c7dbe9a5edf21c3c9881f4184eb1f87467a6937"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-task-monitor",
+      "version": "0.1.2",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/tasks/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:83e095cc0f9de442fdb9cc753202dd12afce8cc499576e2f39c1d6d1088fcab5"
+      },
+      "availability": {
+        "status": "available"
+      }
+    }
+  ]
+}

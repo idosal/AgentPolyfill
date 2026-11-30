@@ -163,12 +163,18 @@ export async function runHeadersHelper(helper: HeadersHelper, name: string, url:
     return parsed as Record<string, string>;
 }
 
-export function fingerprintOf(cfg: UpstreamConfig): string {
+export type PublisherAccess = {
+    id: string; url: string;
+    check(): unknown;
+    fetch: typeof fetch;
+};
+export function fingerprintOf(cfg: UpstreamConfig, grantId?: string): string {
     const id = isHttp(cfg) ? { url: cfg.url } : { command: cfg.command, args: cfg.args ?? [], cwd: cfg.cwd ?? null };
-    return createHash('sha256').update(JSON.stringify(id)).digest('hex').slice(0, 24);
+    return createHash('sha256').update(JSON.stringify(grantId ? {id, grantId} : id)).digest('hex').slice(0, 24);
 }
 
 export class EventsConnection {
+    readonly publisherAccess?: PublisherAccess;
     readonly name: string;
     readonly cfg: UpstreamConfig;
     readonly fingerprint: string;
@@ -196,11 +202,14 @@ export class EventsConnection {
      */
     readonly preStandard: boolean;
 
-    constructor(name: string, cfg: UpstreamConfig, o: { preStandard?: boolean } = {}) {
+    constructor(name: string, cfg: UpstreamConfig, o: { preStandard?: boolean; publisherAccess?: PublisherAccess } = {}) {
         this.preStandard = o.preStandard === true;
         this.name = name;
         this.cfg = cfg;
-        this.fingerprint = fingerprintOf(cfg);
+        this.publisherAccess = o.publisherAccess;
+        if (o.publisherAccess && (!isHttp(cfg) || cfg.url !== o.publisherAccess.url || cfg.headersHelper || Object.keys(cfg.headers ?? {}).length))
+            throw new LocalError('Use the exact authorized publisher without other credentials.');
+        this.fingerprint = fingerprintOf(cfg, o.publisherAccess?.id);
     }
 
     get origin(): string {
@@ -259,7 +268,7 @@ export class EventsConnection {
      * so webhook delivery is used only on such a connection.
      */
     get authenticated(): boolean {
-        return isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
+        return !!this.publisherAccess || isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
     }
 
     /** Whether the server is a local process spoken to over stdio (not Streamable HTTP). */
@@ -346,7 +355,7 @@ export class EventsConnection {
             secrets.add(...Object.values(headers));
         }
         const transport = isHttp(cfg)
-            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) })
+            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) })
             : new StdioClientTransport({
                   command: cfg.command,
                   args: cfg.args ?? [],
