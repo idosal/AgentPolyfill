@@ -121,6 +121,18 @@
     {
       "file": "events-deploys.mp4",
       "from": "polyfills/events/claude-code/docs/media/demo.mp4"
+    },
+    {
+      "file": "tasks-codex.mp4",
+      "from": "docs/media/demos/tasks-codex.mp4"
+    },
+    {
+      "file": "tasks-codex.jpg",
+      "from": "docs/media/demos/tasks-codex.jpg"
+    },
+    {
+      "file": "a2a-codex-marketplace.mp4",
+      "from": "docs/media/demos/a2a-codex-marketplace.mp4"
     }
   ],
   "derived": [
@@ -129,6 +141,12 @@
       "from": "polyfills/events/claude-code/docs/media/demo.mp4",
       "kind": "poster",
       "at": 19
+    },
+    {
+      "file": "a2a-codex-marketplace.jpg",
+      "from": "docs/media/demos/a2a-codex-marketplace.mp4",
+      "kind": "poster",
+      "at": 21
     }
   ]
 }

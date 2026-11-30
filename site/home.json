@@ -11,12 +11,15 @@
         "OpenCode",
         "Antigravity",
         "Copilot CLI",
-        "Hermes"
+        "Hermes",
+        "T3 Code (Codex)",
+        "Muse Code",
+        "Grok Bot"
       ],
       "line": "Watch an MCP server for events such as failed deployments or new releases.",
       "cut": "events",
       "alt": "Claude Code watches a Cloudflare Worker. When the Worker throws a JSON parsing error, the idle session wakes and reports the error.",
-      "note": "T3 Code and Muse Code have their own adapters. For Grok Bot, a watcher on your own machine sends alerts to a Grok routine.",
+      "note": "Muse Code can wake an idle terminal; the private-ticket trial still needed a follow-up to show the ticket. In Grok Bot, a watcher delivers alerts to a routine.",
       "link": "/guide/events"
     },
     {
@@ -28,12 +31,14 @@
         "Pi",
         "OpenCode",
         "Antigravity",
-        "Hermes"
+        "Hermes",
+        "Muse Code",
+        "Grok Bot (experimental)"
       ],
       "line": "List skills an MCP server publishes and load their instructions and files on demand.",
       "cut": "skills",
       "alt": "Codex lists skills from Hugging Face. The user approves loading huggingface-local-models, and Codex recommends Q4_K_M for a 7B model on a 16 GB Mac.",
-      "note": "Claude Code includes native Skills in beta from 2.1.332. Copilot CLI advertises native Skills support. Muse Code lists publisher skills through its own plugin. Grok Bot support is experimental.",
+      "note": "Muse Code lists publisher skills in its skill picker. Grok Bot read a public guide on retry with approval on the owner’s Mac. Claude Code has native beta support. Copilot CLI advertises native support.",
       "link": "/guide/skills"
     },
     {
@@ -48,12 +53,14 @@
         "OpenCode",
         "Antigravity",
         "Copilot CLI",
-        "Hermes"
+        "Hermes",
+        "Muse Code",
+        "Grok Bot"
       ],
-      "line": "Find the MCP servers a domain publishes and add a selected server to your host.",
+      "line": "Find the MCP servers a domain publishes and review a connection before adding it.",
       "cut": "server-cards",
       "alt": "Claude Code and Codex each list the servers published by neon.com. The user selects Neon Docs and approves adding it to the host configuration.",
-      "note": "Muse Code gives you the command that adds a server. For Grok Bot, a local helper prepares connector details for the owner to review.",
+      "note": "Muse Code prepares an install command. The Grok Bot helper prepares connector settings or an installation draft for the owner.",
       "link": "/guide/server-cards"
     },
     {
@@ -67,7 +74,34 @@
       "line": "Use an MCP tool’s interface inline in the terminal with the mouse and keyboard.",
       "cut": "apps",
       "alt": "Claude Code displays DOOM, a CPU chart and a draggable 3D model inline. A terminal without image support displays the chart with text characters.",
-      "link": "/guide/apps"
+      "link": "/guide/apps",
+      "note": "Cursor IDE, the Antigravity App and T3 Code have native app surfaces. Copilot’s app surface is in VS Code."
+    },
+    {
+      "name": "Tasks",
+      "plugin": "mcp-tasks",
+      "spec": "MCP Tasks, SEP-2663",
+      "hosts": [
+        "Codex",
+        "Pi",
+        "OpenCode",
+        "Hermes",
+        "Copilot CLI",
+        "T3 Code (Pi)",
+        "Muse Code",
+        "Grok Bot"
+      ],
+      "line": "Start a long-running MCP tool and retrieve its result in the same conversation.",
+      "note": "Muse Code and Grok Bot can start approved jobs and check their status. In the Grok Bot trial, two job questions were declined before they appeared in chat. Copilot CLI has an opt-in fallback. Eligible Claude Code profiles support Tasks natively.",
+      "recording": {
+        "src": "/media/tasks-codex.mp4",
+        "poster": "/media/tasks-codex.jpg",
+        "width": 1280,
+        "height": 720,
+        "seconds": 10
+      },
+      "alt": "Codex approves a report, wakes when the job finishes and retrieves the result.",
+      "link": "/guide/tasks"
     }
   ],
   "beyond": [
@@ -82,13 +116,41 @@
         "OpenCode",
         "Antigravity",
         "Copilot CLI",
-        "Hermes"
+        "Hermes",
+        "Muse Code",
+        "Grok Bot"
       ],
-      "line": "Discover servers through a domain’s `ard.json` or search an ARD registry.",
+      "line": "Find servers in a domain’s ard.json directory or search an ARD registry.",
       "cut": "ard",
       "alt": "Claude Code lists the MCP server published by buildkite.com. The user approves searching a local registry, which returns servers from Buildkite and Netlify.",
       "link": "/guide/ard",
-      "note": "Registry searches send your query to the registry you choose and require approval. Muse Code and Grok Bot look up a domain’s directory only, with no registry search."
+      "note": "Muse Code and Grok Bot support domain lookups only. Registry searches on supported hosts ask before sharing your query."
+    },
+    {
+      "name": "A2A delegation",
+      "plugin": "a2a",
+      "spec": "Agent2Agent 1.0",
+      "hosts": [
+        "Claude Code",
+        "Codex",
+        "Pi",
+        "T3 Code (Pi)",
+        "OpenCode",
+        "Hermes",
+        "Copilot CLI",
+        "Antigravity CLI"
+      ],
+      "line": "Delegate work to a named agent, answer its questions and receive the result in your chat.",
+      "note": "The interactive runs used Claude Code’s terminal, the Hermes gateway, the Copilot CLI fallback and active Antigravity CLI turns. Muse Code and Grok Bot have no A2A adapter.",
+      "recording": {
+        "src": "/media/a2a-codex-marketplace.mp4",
+        "poster": "/media/a2a-codex-marketplace.jpg",
+        "width": 960,
+        "height": 668,
+        "seconds": 26
+      },
+      "alt": "Codex connects to a paired agent, asks for two file permissions and returns BLUE GREEN.",
+      "link": "/guide/a2a"
     }
   ]
 }

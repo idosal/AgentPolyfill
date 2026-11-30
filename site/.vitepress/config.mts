@@ -12,7 +12,7 @@ const ogVersion = createHash('sha256')
   .slice(0, 12)
 const ogImage = `${site}/og.jpg?v=${ogVersion}`
 const description =
-  'Plugins for MCP Events, Skills, Server Cards, Apps and Tasks, with optional Agentic Resource Discovery.'
+  'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery and A2A delegation.'
 
 export default defineConfig({
   lang: 'en',
@@ -32,7 +32,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill: polyfills for agent protocols. Bring more of MCP to the clients you already use. Plugins add Apps, Skills, Events, Server Cards and ARD to Claude Code and Codex.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Run background tasks, load publisher skills and delegate work from your agent. An MCP App runs alongside the headline.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],

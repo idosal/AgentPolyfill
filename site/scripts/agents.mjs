@@ -31,8 +31,8 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // line in llms.txt.
 const SECTIONS = [
   ['Start', ['guide/introduction', 'guide/getting-started']],
-  ['Polyfills for MCP extensions', ['guide/events', 'guide/skills', 'guide/server-cards', 'guide/apps', 'guide/tasks']],
-  ['Beyond MCP', ['guide/a2a', 'guide/ard']],
+  ['Polyfills for MCP extensions', home.polyfills.map(({ link }) => link.slice(1))],
+  ['Beyond MCP', home.beyond.map(({ link }) => link.slice(1))],
   ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security']],
   ['Project', ['about']],
@@ -192,13 +192,16 @@ function homeMarkdown() {
   const installGuide = /^## Install$[\s\S]*?(?=^## (?!#)|^---$)/m.exec(pageMarkdown('guide/getting-started'))
   if (!installGuide) fail('getting-started.md needs an Install section')
   const cards = [...home.polyfills, ...home.beyond].map((entry) => {
-    const cut = media.cuts.find((video) => video.name === entry.cut)
+    const video = entry.recording
+      ? { file: entry.recording.src.replace(/^\/media\//, ''), seconds: entry.recording.seconds }
+      : media.cuts.find((cut) => cut.name === entry.cut)
+    if (!video) fail(`missing home page recording for ${entry.name}`)
     return [
       `## ${entry.name}`,
       `${entry.line} ${entry.note ?? ''}`.trim(),
       `Plugin: \`${entry.plugin}\`. Hosts: ${entry.hosts.join(', ')}. Specification: ${entry.spec}.`,
       `[Setup and examples](${resolveLink(entry.link, 'index')})`,
-      videoLine({ ...cut, description: entry.alt }),
+      videoLine({ ...video, description: entry.alt }),
     ].join('\n\n')
   })
   return [

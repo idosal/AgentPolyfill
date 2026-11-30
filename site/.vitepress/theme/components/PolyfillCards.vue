@@ -3,7 +3,7 @@ import Recording from './Recording.vue'
 import home from '../../../home.json'
 
 // Home page cards are shared with the Markdown export.
-// group="beyond" shows the polyfills for drafts outside MCP.
+// group="beyond" shows protocol integrations outside MCP.
 const props = defineProps<{ group?: 'mcp' | 'beyond' }>()
 const polyfills = props.group === 'beyond' ? home.beyond : home.polyfills
 </script>
@@ -11,7 +11,7 @@ const polyfills = props.group === 'beyond' ? home.beyond : home.polyfills
 <template>
   <div class="ap-cards" :class="{ single: polyfills.length === 1 }">
     <article v-for="p in polyfills" :key="p.name" class="card">
-      <Recording :cut="p.cut" :alt="p.alt" :autoplay="false" />
+      <Recording v-bind="p.recording" :cut="p.cut" :alt="p.alt" :autoplay="false" />
       <div class="body">
         <h3><a :href="p.link">{{ p.name }}</a></h3>
         <p class="spec"><span class="whole">{{ p.spec }}</span> · <template v-for="(host, index) in p.hosts" :key="host"><span class="whole">{{ host }}</span>{{ index < p.hosts.length - 1 ? ', ' : '' }}</template></p>
