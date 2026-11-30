@@ -19,12 +19,12 @@ try {
         return { name: installed.id, version: installed.version, install: { transport: 'local-path', source },
             integrity: { digest: installed.package_sha256 }, availability: { status: 'available' } };
     });
-    const path = join(root, 'marketplace.json');
+    const path = join(root, 'muse-marketplace.json');
     const contents = JSON.stringify({ schemaVersion: 1, source: 'local', plugins }, null, 2) + '\n';
     if (process.argv.includes('--check')) {
-        if (readFileSync(path, 'utf8') !== contents) throw Error('Rebuild marketplace.json with this command without --check.');
+        if (readFileSync(path, 'utf8') !== contents) throw Error('Rebuild muse-marketplace.json with this command without --check.');
     } else writeFileSync(path, contents);
-    const { marketplace } = muse('marketplace', 'add', 'agent-polyfill', root);
+    const { marketplace } = muse('marketplace', 'add', 'agent-polyfill', path);
     if (marketplace.plugin_count !== plugins.length || marketplace.skipped.length) throw Error('Incomplete Muse marketplace');
     for (const plugin of plugins) {
         const { installed } = muse('install', plugin.name + '@agent-polyfill');

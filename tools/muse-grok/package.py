@@ -17,7 +17,7 @@ GROK_FILES = [
 
 def kit_files():
     paths = [
-        Path("LICENSE"), Path("SECURITY.md"), Path("tools/formal-verification/package.json"), Path("tools/formal-verification/package-lock.json"), Path("docs/muse-grok.md"),
+        Path("LICENSE"), Path("SECURITY.md"), Path("muse-marketplace.json"), Path("tools/formal-verification/package.json"), Path("tools/formal-verification/package-lock.json"), Path("docs/muse-grok.md"),
         Path("tools/muse-grok/skill-trace.mjs"), Path("tools/muse-grok/grok-draft.ts"), Path("tools/muse-grok/config.ts"), Path("tools/muse-grok/install-muse.mjs"), Path("tools/muse-grok/package.py"), Path("tools/muse-grok/select-muse-sources.mjs"),
         Path("polyfills/tasks/codex/test/fixture-tasks-server.mjs"),
         Path("polyfills/events/grok-bot/dist/watch.mjs"),

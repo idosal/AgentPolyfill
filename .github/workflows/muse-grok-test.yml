@@ -7,7 +7,7 @@ on:
       - 'polyfills/server-cards/**'
       - 'polyfills/skills/**'
       - 'polyfills/tasks/**'
-      - 'marketplace.json'
+      - 'muse-marketplace.json'
       - '.agents/plugins/marketplace.json'
       - 'tools/bundle-notices.mjs'
       - 'tools/muse-grok/**'

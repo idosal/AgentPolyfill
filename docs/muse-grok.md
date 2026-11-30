@@ -46,7 +46,7 @@ The Muse recordings used local Qwen 3.5 2B, a standing instruction to use the re
 From the repository root, add the catalog once. For example, to add Skills and Events:
 
 ```sh
-muse plugins marketplace add agent-polyfill "$PWD"
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
 muse plugins install mcp-skill-reference@agent-polyfill
 muse plugins approve mcp-skill-reference
 muse plugins install mcp-event-monitor@agent-polyfill
