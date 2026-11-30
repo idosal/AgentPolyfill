@@ -14,7 +14,7 @@ const polyfills = props.group === 'beyond' ? home.beyond : home.polyfills
       <Recording :cut="p.cut" :alt="p.alt" :autoplay="false" />
       <div class="body">
         <h3><a :href="p.link">{{ p.name }}</a></h3>
-        <p class="spec"><span class="whole">{{ p.spec }}</span> · <span class="whole">{{ p.hosts.join(', ') }}</span></p>
+        <p class="spec"><span class="whole">{{ p.spec }}</span> · <template v-for="(host, index) in p.hosts" :key="host"><span class="whole">{{ host }}</span>{{ index < p.hosts.length - 1 ? ', ' : '' }}</template></p>
         <p class="line">{{ p.line }}</p>
         <p v-if="p.note" class="note">{{ p.note }}</p>
         <a class="more" :href="p.link" :aria-label="`The ${p.name} guide`">Guide <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" /></svg></a>

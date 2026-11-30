@@ -12,7 +12,7 @@ const ogVersion = createHash('sha256')
   .slice(0, 12)
 const ogImage = `${site}/og.jpg?v=${ogVersion}`
 const description =
-  'Plugins for MCP Events, Skills, Server Cards and Apps, with optional Agentic Resource Discovery.'
+  'Plugins for MCP Events, Skills, Server Cards, Apps and Tasks, with optional Agentic Resource Discovery.'
 
 export default defineConfig({
   lang: 'en',

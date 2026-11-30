@@ -42,6 +42,8 @@ codex plugin add mcp-tasks@agent-polyfill
 codex plugin add ard-discovery@agent-polyfill
 ```
 
+For [A2A delegation](./a2a), also run `codex plugin add a2a@agent-polyfill`.
+
 ### Cursor IDE
 
 Install Server Cards from a clone with Node.js 20+ available to Cursor. From the repository root on macOS or Linux, run
@@ -84,7 +86,12 @@ opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/server-car
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'
 ```
 
+The plugins run in OpenCode’s server, which loads them for the terminal UI and
+for OpenCode Desktop. Events and Skills were also checked in Desktop. Server
+Cards and ARD were not.
+
 For Tasks, use OpenCode 2.4.1+ and [load the plugin from a clone](./tasks#opencode).
+Tasks was checked in the terminal and in OpenCode Desktop 2.4.2.
 
 ### Antigravity
 
@@ -147,6 +154,8 @@ plugins:
         servers: [huggingface]
 ```
 
+For Tasks, [copy the local plugin into your profile](./tasks#hermes).
+
 ### T3 Code
 
 Install plugins for the underlying agent. For Events in a Codex thread,
@@ -160,6 +169,68 @@ codex mcp add mcp-events-t3 -- node "$PWD/AgentPolyfill/polyfills/events/t3/plug
 Select **Restart agent session** in T3 Code. The [adapter README](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/t3)
 covers thread wake-ups and removal.
 
+For Tasks, choose Pi as the thread’s provider and install the
+[Pi Tasks extension](./tasks#t3-code-with-pi).
+
+### Muse Code
+
+Install from a clone with Node.js 22.18+ on `PATH`. Tested with Muse Code
+1.4.25. This setup is for Muse Code. From the repository root, add the
+catalog once, then install and approve each plugin you want:
+
+```sh
+git clone https://github.com/idosal/AgentPolyfill.git
+cd AgentPolyfill
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-skill-reference@agent-polyfill
+muse plugins approve mcp-skill-reference
+```
+
+| Feature | Install name |
+|---|---|
+| Skills | `mcp-skill-reference` |
+| Events | `mcp-event-monitor` |
+| Tasks | `mcp-task-monitor` |
+| Server Cards | `mcp-server-cards` |
+| ARD | `ard-discovery` |
+
+To install and approve all five at once, run
+`node tools/muse-grok/install-muse.mjs all --approve` from the same folder.
+Keep the clone in a stable folder, and start a new trusted session after
+approving. Tasks starts with an empty allowlist: [choose its jobs](./tasks#muse-code).
+The [Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#install-in-muse)
+covers the install kit, updates and private publishers.
+
+### Grok Bot
+
+Install the Skills and Tasks connectors through Grok Bot’s **Connect apps**.
+Set up the Events watcher separately and link it to a Grok routine. The
+commands below use a repository clone and Node.js 22.18+.
+The Tasks and Skills trials used Grok Bot 1.3.0.
+
+- **Events.** A watcher on your own machine sends alerts to a webhook-only
+  Grok routine. Create its profile:
+
+  ```sh
+  node polyfills/events/grok-bot/dist/watch.mjs init
+  ```
+
+  Add the routine’s URL and key to `~/.grok-events/routine.json`, choose a
+  source in `config.json`, then run
+  `node polyfills/events/grok-bot/dist/watch.mjs once` to try one alert.
+  [Events in Grok Bot](./events#in-grok-bot).
+
+- **Tasks.** Run the bundled Tasks server for an allowlist of jobs and add it
+  in **Connect apps → Add a custom connector**. [Tasks in Grok Bot](./tasks#grok-bot).
+- **Server Cards and ARD.** A local helper reads a domain’s catalog and prints
+  the connector details for you to review and enter in Grok.
+
+  ```sh
+  node polyfills/server-cards/grok-bot/skills/server-card-connector/scripts/card-to-connector.mjs buildkite.com --ard
+  ```
+
+- **Skills.** Experimental. [Skills in Grok Bot](./skills#in-grok-bot).
+
 ## First run
 
 With Server Cards installed, ask **What MCP servers does neon.com publish?**
@@ -171,6 +242,7 @@ The host handles the connection and any required sign-in.
 | [Events](./events#try-it) | Create a demo button and have the agent report what you typed when you press it. |
 | [Skills](./skills#try-it) | Load Hugging Face’s local-model skill to choose a quantization for a 7B model. |
 | [Apps](./apps#try-it) | Open a game from the arcade MCP server in the Claude Code terminal. |
+| [Tasks](./tasks#try-it) | Start a task-capable tool, keep working, and read the result when it finishes. |
 | [A2A delegation](./a2a) | Connect a named agent, review its questions, and receive its result in the originating chat. |
 | [ARD](./ard#try-it) | Look up the MCP servers Buildkite publishes through its domain. |
 
@@ -205,7 +277,7 @@ it, `/plugin uninstall mcp-skills@agent-polyfill` removes it
 ([Skills](./skills#claude-code)).
 
 In Codex, remove the plugin: `codex plugin remove mcp-events@agent-polyfill`,
-and the same for `mcp-skills`, `mcp-server-cards`, `mcp-tasks` and `ard-discovery`.
+and the same for `mcp-skills`, `mcp-server-cards`, `mcp-tasks`, `ard-discovery` and `a2a`.
 
 **Cursor IDE.** To remove the local plugin, move the `mcp-server-cards` folder out of `~/.cursor/plugins/local/` and restart Cursor. Manage any servers you previously installed separately in **Customize → MCPs**.
 
@@ -251,6 +323,7 @@ the plugin option `{"off": true}`), or remove the plugin with
 | Skills | `MCP_SKILLS_OFF=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/skills/opencode/plugin'` |
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/server-cards/opencode/plugin'` |
 | ARD discovery | `ARD_DISCOVERY_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'` |
+| Tasks | `MCP_TASKS_OFF=1` | Take its path out of `plugins` |
 
 A folder you added to `plugins` yourself is removed by taking its entry out.
 
@@ -337,3 +410,20 @@ Disabling either leaves added servers in `mcp_servers` in `config.yaml`.
 Ask the plugin to remove an unchanged entry it added, or use
 `hermes mcp remove <name>`, then `/reload-mcp`. Removal leaves environment
 variables and OAuth tokens alone.
+
+In Muse Code, use the install name from the table above:
+
+| | Off without uninstalling | Remove with its data |
+|---|---|---|
+| Any of the five | `muse plugins disable <name>` | `muse plugins remove <name> --delete-data` |
+
+`MCP_SERVER_CARDS_DISABLED` has no effect in Muse, which passes no
+environment variables to that plugin. Before removing Skills, run
+`node tools/muse-grok/select-muse-sources.mjs skills --clear` to remove the
+skill entries it generated. A server you added with `muse mcp add` stays until
+`muse mcp remove <name>`.
+
+In Grok Bot, remove each connector you added in **Connect apps**, then stop
+the service behind it. Stop the Events watcher; if it starts at login, run
+`node polyfills/events/grok-bot/dist/watch.mjs login disable`. To turn off a private Events login,
+see [signing in to a private publisher](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#sign-in-to-a-private-events-publisher-on-macos).

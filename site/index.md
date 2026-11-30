@@ -3,7 +3,7 @@ layout: home
 markdownStyles: false
 titleTemplate: false
 title: AgentPolyfill
-description: "Plugins for MCP Events, Skills, Server Cards and Apps, with optional Agentic Resource Discovery."
+description: "Plugins for MCP Events, Skills, Server Cards, Apps and Tasks, with optional Agentic Resource Discovery."
 hero:
   name: AgentPolyfill
   text: Polyfills for agent protocols
@@ -33,6 +33,7 @@ hero:
 <section>
   <h2>The polyfills</h2>
   <p class="lede">Choose an extension to see its supported hosts, install command and examples.</p>
+  <p class="lede"><a href="/guide/tasks">MCP Tasks</a> starts a long-running tool and checks on it in Codex, Pi, OpenCode, Hermes, Copilot CLI, T3 Code with Pi, Muse Code and Grok Bot. The <a href="/guide/introduction#the-polyfills">host support table</a> lists every host and extension.</p>
   <PolyfillCards />
   <h3 class="beyond">Beyond MCP</h3>
   <PolyfillCards group="beyond" />

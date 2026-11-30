@@ -35,7 +35,21 @@ codex plugin add mcp-skills@agent-polyfill
 
 **Cursor** · Server Cards runs in the Cursor IDE with Node.js 20+. [Install the local plugin](polyfills/server-cards/codex/README.md#cursor-ide).
 
-The [installation guide](https://agentpolyfill.com/guide/getting-started) covers prerequisites, setup and removal for each host.
+**Pi** · With Pi 1.6.0 and Node.js 22+, one command installs Apps, Events, Skills, Server Cards and Tasks.
+
+```sh
+pi install git:github.com/idosal/AgentPolyfill
+```
+
+**Muse Code** · From the root of a clone, with Node.js 22.18+, add the local catalog, then install and approve the plugins you want. [All five install names](https://agentpolyfill.com/guide/getting-started#muse-code).
+
+```sh
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-skill-reference@agent-polyfill
+muse plugins approve mcp-skill-reference
+```
+
+The [installation guide](https://agentpolyfill.com/guide/getting-started) covers prerequisites, setup and removal for each host, including OpenCode, Antigravity, Copilot CLI, Hermes, T3 Code and Grok Bot.
 
 ## Try it
 
@@ -80,7 +94,7 @@ codex mcp add huggingface --url https://huggingface.co/mcp
 Approve the `huggingface-local-models` skill when prompted. Codex loads it
 from Hugging Face and uses its reference files to answer.
 
-[Muse Code and Grok Bot](docs/muse-grok.md) have adapters for Skills, Tasks, Events, Server Cards and ARD. The guide describes what each host can do and includes recordings.
+[Muse Code and Grok Bot](docs/muse-grok.md) have adapters for Skills, Tasks, Events, Server Cards and ARD. The guide describes what each host can do and includes recordings. Muse Personal Agent and Grok Build were not tested.
 
 ## Polyfills
 
@@ -93,7 +107,7 @@ Select a host adapter for its install commands, examples and limits.
 | [**Skills**](https://agentpolyfill.com/guide/skills) | Load a skill from Hugging Face to choose a model quantization. | [Codex](polyfills/skills/codex) · [Pi](polyfills/skills/pi) · [OpenCode](polyfills/skills/opencode) · [Antigravity](polyfills/skills/antigravity) · [Hermes](polyfills/skills/hermes) · [Muse Code](docs/muse-grok.md#install-in-muse) · [Grok Bot (experimental discovery)](docs/muse-grok.md#set-up-grok-bot) |
 | [**Server Cards**](https://agentpolyfill.com/guide/server-cards) | Find the MCP servers published by `neon.com` and add Neon Docs. | [Claude Code](polyfills/server-cards/claude-code) · [Codex](polyfills/server-cards/codex) · [Cursor IDE](polyfills/server-cards/codex/README.md#cursor-ide) · [Pi](polyfills/server-cards/pi) · [OpenCode](polyfills/server-cards/opencode) · [Antigravity](polyfills/server-cards/antigravity) · [Copilot CLI](polyfills/server-cards/copilot) · [Hermes](polyfills/server-cards/hermes) · [Muse Code](docs/muse-grok.md#install-in-muse) · [Grok Bot (reviewed setup)](docs/muse-grok.md#set-up-grok-bot) |
 | [**A2A delegation**](polyfills/a2a) | Delegate work to a configured Agent2Agent peer, answer its questions, and receive the result in the same chat. | [Codex Desktop demo](polyfills/a2a#codex-desktop-demo) · [Verified hosts](polyfills/a2a#host-verification) |
-| [**Tasks**](https://agentpolyfill.com/guide/tasks) | Start a long-running MCP tool and return to the session when it finishes or needs input. | [Codex](polyfills/tasks/codex) · [Pi](polyfills/tasks/pi) · [T3 Code with Pi](polyfills/tasks/t3) · [Copilot CLI (opt-in fallback)](polyfills/tasks/copilot) · [OpenCode terminal and Desktop](polyfills/tasks/opencode) · [Hermes](polyfills/tasks/hermes)  · [Native support](polyfills/tasks/host-coverage.md) · [Muse Code](docs/muse-grok.md#install-in-muse) · [Grok Bot (enabled jobs)](docs/muse-grok.md#set-up-grok-bot) |
+| [**Tasks**](https://agentpolyfill.com/guide/tasks) | Start a long-running MCP tool and return to the session when it finishes or needs input. | [Codex](polyfills/tasks/codex) · [Pi](polyfills/tasks/pi) · [T3 Code with Pi](polyfills/tasks/t3) · [Copilot CLI (opt-in fallback)](polyfills/tasks/copilot) · [OpenCode terminal and Desktop](polyfills/tasks/opencode) · [Hermes](polyfills/tasks/hermes) · [Native support](polyfills/tasks/host-coverage.md) · [Muse Code](docs/muse-grok.md#install-in-muse) · [Grok Bot (enabled jobs)](docs/muse-grok.md#set-up-grok-bot) |
 | [**ARD**](https://agentpolyfill.com/guide/ard) | Find Buildkite’s MCP server by domain or search an ARD registry. | [Claude Code](polyfills/ard/claude-code) · [Codex](polyfills/ard/codex) · [Pi](polyfills/ard/pi) · [OpenCode](polyfills/ard/opencode) · [Antigravity](polyfills/ard/antigravity) · [Copilot CLI](polyfills/ard/copilot) · [Hermes](polyfills/ard/hermes) · [Muse Code](docs/muse-grok.md#install-in-muse) · [Grok Bot (directory lookup)](docs/muse-grok.md#set-up-grok-bot) |
 
 Agentic Resource Discovery (ARD) is a separate draft protocol. Its plugin asks before sending your query to a registry.

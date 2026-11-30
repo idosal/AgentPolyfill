@@ -34,6 +34,12 @@ The forms fill these gaps:
   a plugin holding a Copilot extension, so it needs experimental mode.
 - **Hermes:** The plugin delivers webhook, push and poll events to the watching
   session. Servers configured with `events: true` use Hermes’s native webhook delivery.
+- **Muse Code:** a plugin that waits for one event, wakes the terminal for an
+  alert, or collects recurring notices for your next message.
+  [In Muse Code](#in-muse-code).
+- **Grok Bot:** a watcher on your own machine sends alerts to a webhook-only
+  Grok routine. Nothing is installed on the Bot’s computer.
+  [In Grok Bot](#in-grok-bot).
 
 <Recording
   cut="events"
@@ -76,9 +82,21 @@ copilot plugin install mcp-events@agent-polyfill
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 ```
 
+```bash [Muse Code]
+# From the root of a clone
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-event-monitor@agent-polyfill
+muse plugins approve mcp-event-monitor
+```
+
+```bash [Grok Bot]
+# From the root of a clone, on the machine that runs the watcher
+node polyfills/events/grok-bot/dist/watch.mjs init
+```
+
 :::
 
-For webhook delivery, see [relay setup](#webhook-delivery-the-relay). The Pi command installs Events, Skills and Server Cards together.
+For webhook delivery, see [relay setup](#webhook-delivery-the-relay). The Pi command installs Apps, Events, Skills, Server Cards and Tasks together. Grok Bot also needs a routine; see [In Grok Bot](#in-grok-bot).
 
 See [Getting started](./getting-started) for host prerequisites and configuration.
 
@@ -343,6 +361,63 @@ Saved watches resume from their cursors at the first session or turn after
 a gateway restart. Checked in Hermes v0.23.4: the hosted button demo by poll,
 and a watch and a wake through Hermes's shared gateway, which the TUI and
 Desktop attach to.
+
+### In Muse Code
+
+Approve the plugin, including its prompt hook, and open a new trusted session.
+By default it watches the public AgentPolyfill feed. Ask "Watch the publicFeed
+source for the next hn.story and tell me when it arrives." For recurring
+notices from one of your own Muse connections, select it first, for example
+`node tools/muse-grok/select-muse-sources.mjs events tickets`.
+
+For a recurring or private watch, Muse shows the server, event type and
+filters with a short confirmation phrase. Type that phrase to start the
+watch. The plugin can:
+
+- **Wait for one event,** up to 30 seconds, in the current turn.
+- **Wake the terminal for one alert,** through Muse’s own `monitor` tool. Keep
+  the terminal open. A session started with `--disable-shell` can’t attach
+  the monitor.
+- **Collect recurring notices,** which arrive with your next message.
+
+The wake carries no publisher text; Muse reads the event with the plugin’s
+inbox tool. The short wait and the terminal alert need an event type that
+can be polled with empty arguments.
+
+Checked in Muse Code 1.4.25. With a local model, a short wait reported a new
+ticket’s exact title, though some runs used the wrong event name. With a
+scripted model, two successive messages each received a recurring notice. An
+approved private watch woke an idle terminal, but in that trial Muse ended
+its turn without showing the ticket.
+[Private watch recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-events-wake.mp4)
+· [Muse Events setup and private publishers](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#watch-an-event).
+
+### In Grok Bot
+
+Grok Bot gets events from a watcher you run on your own machine. Create a
+webhook-only routine for your Bot, and give it an instruction such as “Report
+each source, watch and ticket ID in the webhook as a short message here.”
+After `init`, copy the routine’s **POST to** URL and **key** into
+`~/.grok-events/routine.json`, choose your source and watch in `config.json`,
+then try one alert:
+
+```bash
+node polyfills/events/grok-bot/dist/watch.mjs once
+```
+
+For continued alerts, run `follow` instead of `once`, or
+`node polyfills/events/grok-bot/dist/watch.mjs login enable` to start it at
+login on a Mac. The webhook carries the source, watch and event or ticket
+identifiers, and a short title only if you opt in; other event fields stay on
+your machine. A send whose outcome is uncertain is held for you to review.
+Treat the routine URL and key as credentials.
+[Grok Events SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/grok-bot/SECURITY.md).
+
+Checked in a signed-in Grok Bot: the Bot posted two separate ticket alerts
+from the packaged watcher, one before and one after a restart, with one
+publisher login. The tickets came from a local test publisher.
+[Routine alerts recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-events.mp4)
+· [Grok Events setup](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot).
 
 ## What Claude can do with it
 

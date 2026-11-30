@@ -41,6 +41,8 @@ Codex Desktop, Pi, the Pi provider in T3, the OpenCode session API, the Hermes g
 
 For a native Tasks client, add `--tasks native`. To disconnect an agent, run `./polyfills/a2a/agents HOST remove NAME`. See the [Tasks guide](/guide/tasks) for the background job and session behavior on each host.
 
+A2A delegation has no Muse Code or Grok Bot setup. It is separate from [ARD discovery](/guide/ard), which finds MCP servers rather than delegating work.
+
 ## Operating a connection
 
 Keep the checkout at a stable path. Repeat the installer once per host profile after updating the checkout, then restart the host or gateway. Rotate a bearer credential using its owner-only token file. Editing an agent to use a different destination clears its credential reference. Keep the existing routing database when resuming pending jobs. If delivery was interrupted, check the agent before submitting the request again.

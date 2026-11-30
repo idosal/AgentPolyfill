@@ -2,6 +2,8 @@
 
 Install the plugins you want in Muse Code and open a trusted session. In Grok Bot, Tasks uses an account-wide connector, Events uses a local watcher and a routine, and Server Cards and ARD share a discovery helper. The Skills companion is experimental.
 
+This guide covers Muse Code and Grok Bot. Muse Personal Agent and Grok Build were not tested. In both hosts, Tasks starts, checks and cancels allowlisted jobs. A watcher that reports when a job finishes, and answering a job’s questions, are outside this release. The Grok Server Cards and ARD helper prepares connector details or a draft message; installing the connector is a separate step in Grok. ARD here means domain lookup only. A2A delegation has no Muse Code or Grok Bot setup.
+
 | Feature | Muse Code | Grok Bot |
 | --- | --- | --- |
 | Skills | Connect a compatible HTTP publisher in Muse. Its guides appear in the native skill list. A normal question selected the right guide from two, asked before the file was read and returned the guide’s unique answer. [Recorded run](media/demos/muse-grok/muse-skills.mp4) | A public publisher was discovered after Connect apps. The first prompt expired. On retry, approval released the guide and Grok returned its packing code. A separate reader login worked with Hugging Face. The fresh-chat test with only the Connect apps login failed before approval. [Public trial](media/demos/muse-grok/grok-skills-public-retry.mp4) |

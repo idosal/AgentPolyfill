@@ -17,8 +17,19 @@ separately from each host’s approval, transport and delivery behavior.
 
 For Codex, see the adapter results for [Events](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/codex),
 [Skills](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/codex),
-[Server Cards](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/codex) and
+[Server Cards](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/codex),
+[Tasks](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/codex/docs/conformance.md) and
 [ARD](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/codex).
+The Tasks clients share one set of
+[client rules](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/core/docs/client-rules.md);
+[Remaining Tasks hosts](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/host-coverage.md)
+records the checks in each other host.
+
+Muse Code runs the Codex Server Cards and ARD code unchanged, in bundles of
+its own; their conformance notes for [Server Cards](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/muse/docs/conformance.md)
+and [ARD](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/muse/docs/conformance.md)
+list where Muse differs. The [Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#security-and-verification)
+describes the other integrations’ checks.
 
 ## What each one has been checked against
 
@@ -52,13 +63,15 @@ the Server Cards discovery doc.
 | Skills | 53 rules met, 6 met with a stated exception, 1 not applicable, none unmet. The official suite's four SEP-2640 client scenarios pass against the Pi form's client. X8 is met, including codemode's nested calls. [Conformance](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/pi/docs/conformance.md). | Hugging Face's public server: two skills loaded after approval, reference files read, and an answer from them; each `SKILL.md` previewed before loading. |
 | Server Cards | Shared rules and Pi-specific tests; S-3, comparison with the live server, is not met. No upstream Server Card scenarios were run. [Conformance](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/pi/docs/conformance.md). | neon.com's catalog listed; the add question answered "Add it"; Neon Docs saved in `mcp.json` and connected for the session. |
 | ARD (v0.91 draft, beyond MCP) | Shared ARD and Server Cards rules, with Pi's questions and add flow covered by the form's tests. No upstream ARD conformance run. [Conformance](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/pi/docs/conformance.md). | buildkite.com's `ard.json` read, and a search of the repository's demo registry approved before sending. Adding is checked by the form's tests only. |
-| Apps | No Pi form is built or tested. | None. |
+| Apps | MCP Apps 2026-01-26, Stable, area by area, with the evidence for each and the remaining limits, for the interactive Node builds of Pi 1.6.0, 1.6.1 and 1.7.0. The suite has no client scenarios for MCP Apps. [COMPLIANCE.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/pi/COMPLIANCE.md). | In Kitty on macOS: a Three.js fixture under the restrictive default policy (Pi 1.6.0), the upstream clock example with an approved refresh (Pi 1.6.1), and DOOM from the hosted Arcade server in graphics and in character cells (Pi 1.6.1). A scripted local model chose the tools. |
+| Tasks | SEP-2663 at revision 2026-07-28, with the shared client rules and Pi's adapter. [Conformance](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/pi/docs/conformance.md). | In RPC mode and the interactive terminal: a start approved and one declined, an idle follow-up, and a task form answered. Over Streamable HTTP, FastMCP 4.2.6: a task started, a wake on completion, the result read and an in-task form answered. |
 
 The Events end-to-end result is not a full conformance pass: one unevaluable
 check makes the poll scenario report a failure even though none of its checks
 failed. The shared-client run covers all 17 checks. The third column was
-checked in Pi's RPC mode. Not checked: how the selectors appear in the
-terminal UI.
+checked in Pi's RPC mode, except Apps, which needs the interactive terminal,
+and Tasks, which was also checked there. Not checked: how the Events, Skills,
+Server Cards and ARD selectors appear in the terminal UI.
 
 ### OpenCode
 

@@ -1,5 +1,5 @@
 ---
-description: mcp-apps-cli renders MCP Apps inline in the Claude Code terminal, with mouse and keyboard. Graphics in iTerm2, kitty and Ghostty, character cells elsewhere.
+description: mcp-apps-cli renders MCP Apps inline in the Claude Code terminal, with mouse and keyboard. Graphics in iTerm2, kitty and Ghostty, character cells elsewhere. Pi has its own Apps adapter.
 ---
 
 # Apps
@@ -23,9 +23,20 @@ Apps (`io.modelcontextprotocol/ui`) as published in `specification/2026-01-26`
 
 ## Pi
 
-In Pi 1.6.0 or 1.6.1, install the Pi package and run `/mcp-app` for renderer setup.
-After setup, use the same command after calling an app-enabled MCP tool. The terminal renders the original result
-and accepts keyboard input. [Setup and supported interactions](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/pi).
+In the interactive Node builds of Pi 1.6.0, 1.6.1 or 1.7.0, with Chrome or
+Chromium installed, install the Apps-only release and restart Pi:
+
+```sh
+pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.0
+```
+
+If you already use the full Pi package, run `/mcp-app` for the renderer setup
+instead. After setup, use `/mcp-app` after calling an app-enabled MCP tool.
+Pi asks before inspecting the app and again before sharing the tool’s input
+and result. In fullscreen mode, the view takes clicks, drags, scrolling and
+keys, in full-color graphics where Pi’s terminal image renderer is available
+and in colored character cells elsewhere.
+[Setup, supported interactions and walkthroughs](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/pi).
 
 ## Install
 

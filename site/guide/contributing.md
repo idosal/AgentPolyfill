@@ -107,7 +107,7 @@ Install instructions depend on the host:
 - **Claude Code:** `/plugin install <plugin> --marketplace idosal/AgentPolyfill`.
 - **Codex:** `codex plugin marketplace add idosal/AgentPolyfill && codex plugin add <plugin>@agent-polyfill`.
 - **Pi:** lead with `pi install git:github.com/idosal/AgentPolyfill`, which
-  installs Events, Skills and Server Cards together. Keep the clone path,
+  installs Apps, Events, Skills, Server Cards and Tasks together. Keep the clone path,
   `pi install ./polyfills/<extension>/pi/extension`, as the alternative for
   one form. ARD is installed separately from a clone because its search
   sends your request's words to a registry after asking each time, the same

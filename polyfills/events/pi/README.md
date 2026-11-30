@@ -21,7 +21,7 @@ Details are in [Spec and conformance](#spec-and-conformance).
 
 ## Install
 
-Install the Pi forms of Events, Skills and Server Cards together:
+Install the Pi forms of Apps, Events, Skills, Server Cards and Tasks together:
 
 ```bash
 pi install git:github.com/idosal/AgentPolyfill
