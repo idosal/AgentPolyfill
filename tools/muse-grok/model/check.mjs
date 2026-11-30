@@ -1,0 +1,67 @@
+import { checkModel } from './everystate.mjs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const models = [
+    ['RoutineDelivery', ['NoAutomaticReplay', 'ExactRetryBody', 'OnlyAcceptedReads', 'UnsentRetained'],
+        { 'automatic-retry': 'NoAutomaticReplay', 'rebuilt-retry': 'ExactRetryBody', 'read-held': 'OnlyAcceptedReads' }],
+    ['TaskHandles', ['EnabledOnly', 'BoundHandle'], {
+        'global-allowlist': 'EnabledOnly', 'expired-handle': 'BoundHandle', 'wrong-publisher': 'BoundHandle' }],
+    ['DiscoveryHandoff', ['DiscoveredEndpoint', 'ReadOnlyPlan'], {
+        'unseen-endpoint': 'DiscoveredEndpoint', 'apply-plan': 'ReadOnlyPlan' }],
+    ['SavedPublisherRecovery', ['FreshRoute'], {
+        'keep-removed': 'FreshRoute', 'route-from-hint': 'FreshRoute', 'trust-old-address': 'FreshRoute' }],
+    ['RememberPublisher', ['ConfirmedCache', 'ValidRoute'], {
+        'keep-cancelled': 'ConfirmedCache', 'ignore-origin': 'ConfirmedCache', 'activate-on-restart': 'ValidRoute' }],
+    ['SkillApproval', ['ScopedVerifiedFile'], {
+        'other-session': 'ScopedVerifiedFile', 'wrong-source': 'ScopedVerifiedFile',
+        'unlisted-file': 'ScopedVerifiedFile', 'unchecked-bytes': 'ScopedVerifiedFile' }],
+    ['NativeSkillRead', ['SingleRequest','ApprovedBytes','LiveRead'], { 'reuse':'SingleRequest','other-file':'ApprovedBytes','stale':'ApprovedBytes','late-click':'LiveRead','old-route':'LiveRead' }],
+    ['AttachedMonitor', ['ApprovedPolling', 'UnreadFeedHeld', 'ScopedSingleRead'], {
+        'early-poll': 'ApprovedPolling', 'close-on-send': 'UnreadFeedHeld', 'ignore-revocation': 'ScopedSingleRead' }],
+    ['WatchConfirmation', ['OneUseAtNamedEndpoint'], {
+        'ignore-endpoint': 'OneUseAtNamedEndpoint', 'keep-confirmation': 'OneUseAtNamedEndpoint' }]
+];
+const cwd = mkdtempSync(join(tmpdir(), 'host-kit-models-'));
+try {
+    for (const [model, invariants, faults] of models) {
+        writeFileSync(join(cwd, model + '.tla'), readFileSync(new URL(model + '.tla', import.meta.url)));
+        for (const [fault, expected] of [['none', null], ...Object.entries(faults)]) {
+            const config = model + '-' + fault + '.cfg';
+            writeFileSync(join(cwd, config), ['INIT Init', 'NEXT Next', 'CONSTANT Fault = "' + fault + '"',
+                'INVARIANT ' + invariants.join(' '), 'CHECK_DEADLOCK FALSE', ''].join('\n'));
+            const count = checkModel(cwd, model, config, expected);
+            console.log(model + ' / ' + fault + ' — ' + (expected ? 'detected ' + expected : 'all invariants hold') +
+                ' (' + count + ' distinct states)');
+        }
+    }
+    writeFileSync(join(cwd, 'EventsGrant.tla'), readFileSync(new URL('EventsGrant.tla', import.meta.url)));
+    const grantConfig = readFileSync(new URL('EventsGrant.cfg', import.meta.url), 'utf8');
+    for (const [name, contents, expected] of [
+        ['normal', grantConfig, null],
+        ['disabled-check', grantConfig.replace('CheckAuthorization = TRUE', 'CheckAuthorization = FALSE'), 'NoUnauthorizedDelivery'],
+        ['delivery-witness', grantConfig.replace('INVARIANT NoUnauthorizedDelivery', 'INVARIANT NoUnauthorizedDelivery NeverDelivers'), 'NeverDelivers']
+    ]) {
+        const file = 'EventsGrant-' + name + '.cfg';
+        writeFileSync(join(cwd, file), contents);
+        console.log('EventsGrant / ' + name + ' (' + checkModel(cwd, 'EventsGrant', file, expected) + ' distinct states)');
+    }
+    // Replay the same ordered actions asserted by the packaged watcher test. The model must reach
+    // the final observation as well as satisfy the ordinary safety invariants on the way.
+    const trace = JSON.parse(readFileSync(new URL('lost-ack.json', import.meta.url)));
+    const next = trace.map((action, i) => {
+        if (!['Append', 'Reserve', 'Post', 'Crash', 'Restart', 'Accept', 'Read'].includes(action)) throw Error('Unknown trace action');
+        return `    \\/ /\\ step = ${i} /\\ ${action} /\\ step' = step + 1`;
+    }).join('\n');
+    const replay = ['---- MODULE LostAckReplay ----', 'EXTENDS RoutineDelivery', 'VARIABLE step',
+        'Start == Init /\\ step = 0', 'Advance ==', next,
+        `Unreached == ~(step = ${trace.length} /\\ through = 2 /\\ {1} \\in exposed)`, '===='].join('\n');
+    writeFileSync(join(cwd, 'LostAckReplay.tla'), replay);
+    writeFileSync(join(cwd, 'LostAckReplay.cfg'), 'INIT Start\nNEXT Advance\nCONSTANT Fault = "none"\nINVARIANT NoAutomaticReplay ExactRetryBody OnlyAcceptedReads UnsentRetained Unreached\nCHECK_DEADLOCK FALSE\n');
+    checkModel(cwd, 'LostAckReplay', 'LostAckReplay.cfg', 'Unreached');
+    console.log('Lost-ack replay reached the operator-confirmed first batch and accepted second batch.');
+
+} finally {
+    rmSync(cwd, { recursive: true, force: true });
+}

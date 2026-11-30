@@ -1,22 +1,31 @@
-import { build } from 'esbuild';
-import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = fileURLToPath(new URL('.', import.meta.url));
-// A fixed working directory and a pinned esbuild keep paths and output stable.
-await build({
-    absWorkingDir: root,
-    entryPoints: ["src/bridge.mjs"],
-    entryNames: '[name]',
-    outExtension: { '.js': '.mjs' },
-    outdir: process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'plugin', 'dist'),
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    bundle: true,
-    minify: true,
-    sourcemap: false,
-    // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
-    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
-    logLevel: 'info'
-});
+const dir = fileURLToPath(new URL('.', import.meta.url));
+export async function buildGrok(build, check = false) {
+    const result = await build({
+        absWorkingDir: dir,
+        entryPoints: ['src/cli.mjs'],
+        platform: 'node',
+        target: 'node22',
+        format: 'esm',
+        bundle: true,
+        minify: true,
+        preserveSymlinks: true,
+        write: false,
+        banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' }
+    });
+    const output = result.outputFiles[0].text;
+    for (const file of ['dist/watch.mjs', 'plugin/dist/bridge.mjs']) {
+        const path = resolve(dir, file);
+        if (check) {
+            if (readFileSync(path, 'utf8') !== output) throw Error('Rebuild ' + file);
+        } else {
+            mkdirSync(dirname(path), { recursive: true });
+            writeFileSync(path, output);
+        }
+    }
+}
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
+    await buildGrok((await import('esbuild')).build, process.argv.includes('--check'));

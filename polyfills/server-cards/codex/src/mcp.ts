@@ -11,6 +11,8 @@ export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '202
 export type Elicited = { action: 'accept' | 'decline' | 'cancel'; content?: Record<string, unknown> }
 
 export type CallContext = {
+  /** Ends when this HTTP caller disconnects. */
+  signal?: AbortSignal
   /** The client said it can show a form (MCP elicitation, form mode). */
   canElicit: boolean
   /** Ask the person, through the client's form. Rejects if the client fails. */

@@ -155,6 +155,8 @@ export type ConnectionOptions = {
     client: { name: string; version: string };
     /** Why a server that refused for want of credentials is left alone, in the adapter's own words. */
     signInNote?: string;
+    /** A host-owned, resource-bound transport for a separately authorized publisher. */
+    fetch?: typeof fetch;
 };
 
 export class Connection implements Wire {
@@ -247,7 +249,7 @@ export class Connection implements Wire {
         const client = new Client({ ...this.options.client }, { capabilities: {}, versionNegotiation: { mode } } as never);
         const cfg = this.cfg;
         const transport = isHttp(cfg)
-            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch()) })
+            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) })
             : new StdioClientTransport({
                   command: cfg.command,
                   args: cfg.args ?? [],

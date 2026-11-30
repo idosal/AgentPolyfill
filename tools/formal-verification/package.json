@@ -1,0 +1,7 @@
+{
+  "name": "mcpolyfill-formal-verification",
+  "private": true,
+  "dependencies": {
+    "everystate": "0.4.2"
+  }
+}

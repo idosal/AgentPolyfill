@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "name": "mcp-skill-reference",
+  "displayName": "MCP Skills reference",
+  "version": "0.4.0",
+  "description": "List publisher skills in Muse and read their verified guides and supporting files.",
+  "capabilities": {
+    "mcpServers": [
+      {
+        "id": "skills",
+        "transport": "stdio",
+        "command": [
+          "node",
+          "dist/server.mjs",
+          "--native-catalog"
+        ]
+      }
+    ],
+    "skills": [
+      {
+        "id": "mcp-skills-guide",
+        "path": "skills/skills/SKILL.md",
+        "enabledDefault": true
+      }
+    ],
+    "hooks": [
+      {
+        "id": "refresh-publisher-skills",
+        "event": "SessionStart",
+        "command": ["node", "dist/server.mjs", "--session-native-list"],
+        "timeoutMs": 30000
+      },
+      {
+        "id": "user-prompt-submit",
+        "event": "UserPromptSubmit",
+        "command": [
+          "node",
+          "dist/user-prompt-submit.mjs"
+        ],
+        "timeoutMs": 2000
+      },
+      {
+        "id": "native-skill-read",
+        "event": "PostToolUse",
+        "command": [
+          "node",
+          "dist/native-open.mjs"
+        ],
+        "timeoutMs": 2000
+      }
+    ]
+  },
+  "compat": {
+    "source": "native",
+    "manifestDir": ".muse-plugin"
+  }
+}
