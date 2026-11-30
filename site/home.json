@@ -108,7 +108,7 @@
     {
       "name": "ARD discovery",
       "plugin": "ard-discovery",
-      "spec": "Agentic Resource Discovery v0.91, a draft outside MCP",
+      "spec": "Agentic Resource Discovery v0.91, draft",
       "hosts": [
         "Claude Code",
         "Codex",

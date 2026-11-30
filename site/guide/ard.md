@@ -1,5 +1,5 @@
 ---
-description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, a draft outside MCP) for MCP servers. Install, search approval and limits are listed per host. It's installed separately.
+description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install, search approval and limits are listed per host. It's installed separately.
 ---
 
 # ARD discovery

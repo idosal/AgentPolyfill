@@ -3,9 +3,7 @@ import Recording from './Recording.vue'
 import home from '../../../home.json'
 
 // Home page cards are shared with the Markdown export.
-// group="beyond" shows protocol integrations outside MCP.
-const props = defineProps<{ group?: 'mcp' | 'beyond' }>()
-const polyfills = props.group === 'beyond' ? home.beyond : home.polyfills
+const polyfills = [...home.polyfills, ...home.beyond]
 </script>
 
 <template>

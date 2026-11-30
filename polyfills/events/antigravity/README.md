@@ -384,5 +384,6 @@ runs are not part of this form's local suite.
 
 Apache-2.0, part of [AgentPolyfill](../../../README.md). See
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt) for bundled
-dependencies. This community plugin is not affiliated with Google or the MCP
-project.
+dependencies. AgentPolyfill is an independent community project with no
+affiliation to the maintainers of supported protocols or the vendors of
+supported hosts.

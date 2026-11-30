@@ -31,8 +31,7 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // line in llms.txt.
 const SECTIONS = [
   ['Start', ['guide/introduction', 'guide/getting-started']],
-  ['Polyfills for MCP extensions', home.polyfills.map(({ link }) => link.slice(1))],
-  ['Beyond MCP', home.beyond.map(({ link }) => link.slice(1))],
+  ['Polyfills', [...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1))],
   ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security']],
   ['Project', ['about']],

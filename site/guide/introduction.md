@@ -18,7 +18,7 @@ extension can work with that host without changing its code.
 - **[ARD](./ard)** — Look up a domain’s `ard.json` or search an Agentic Resource Discovery registry.
 - **[A2A delegation](./a2a)** — Hand work to a named Agent2Agent peer and receive its result in the same chat.
 
-ARD and A2A are separate protocols outside MCP. ARD finds MCP servers: domain
+ARD finds MCP servers: domain
 lookups read a public catalog, and registry searches send the query to your
 chosen registry after approval. A2A delegates work to another agent.
 

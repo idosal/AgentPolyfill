@@ -32,7 +32,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Run background tasks, load publisher skills and delegate work from your agent. An MCP App runs alongside the headline.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Run the latest agent protocols and extensions in the clients you already use, before they support them. An MCP App runs alongside the headline.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],
@@ -76,20 +76,13 @@ export default defineConfig({
         text: 'Polyfills',
         activeMatch: '^/guide/(events|apps|skills|server-cards|ard|a2a|tasks)',
         items: [
-          {
-            text: 'MCP extensions',
-            items: [
-              { text: 'Events', link: '/guide/events' },
-              { text: 'Skills', link: '/guide/skills' },
-              { text: 'Server Cards', link: '/guide/server-cards' },
-              { text: 'Apps', link: '/guide/apps' },
-              { text: 'Tasks', link: '/guide/tasks' },
-            ],
-          },
-          {
-            text: 'Beyond MCP',
-            items: [{ text: 'A2A delegation', link: '/guide/a2a' }, { text: 'ARD discovery', link: '/guide/ard' }],
-          },
+          { text: 'Events', link: '/guide/events' },
+          { text: 'Skills', link: '/guide/skills' },
+          { text: 'Server Cards', link: '/guide/server-cards' },
+          { text: 'Apps', link: '/guide/apps' },
+          { text: 'Tasks', link: '/guide/tasks' },
+          { text: 'A2A delegation', link: '/guide/a2a' },
+          { text: 'ARD discovery', link: '/guide/ard' },
         ],
       },
       {
@@ -122,11 +115,9 @@ export default defineConfig({
             { text: 'Server Cards', link: '/guide/server-cards' },
             { text: 'Apps', link: '/guide/apps' },
             { text: 'Tasks', link: '/guide/tasks' },
+            { text: 'A2A delegation', link: '/guide/a2a' },
+            { text: 'ARD discovery', link: '/guide/ard' },
           ],
-        },
-        {
-          text: 'Beyond MCP',
-          items: [{ text: 'A2A delegation', link: '/guide/a2a' }, { text: 'ARD discovery', link: '/guide/ard' }],
         },
         {
           text: 'Build',

@@ -306,4 +306,5 @@ against public servers.
 
 [Apache-2.0](../../../LICENSE). Bundled dependencies and their licences are
 listed in [plugin/THIRD_PARTY_LICENSES.txt](plugin/THIRD_PARTY_LICENSES.txt).
-This community plugin is not affiliated with Google or the MCP project.
+AgentPolyfill is an independent community project with no affiliation to the
+maintainers of supported protocols or the vendors of supported hosts.
