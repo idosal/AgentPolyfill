@@ -6,7 +6,7 @@ Adds Skills over MCP to Grok Bot, and offers MCP Events when you ask for them. T
 
 ## MCP Events
 
-Grok's routines can be woken only by a remote connector or a webhook, so MCP Events needs one more piece. When you ask Grok to tell you when something happens on an MCP server, it offers three:
+For an MCP server, Grok's routines can be woken only by watching a remote connector or by a webhook, so MCP Events needs one more piece. When you ask Grok to tell you when something happens on an MCP server, it offers three:
 
 | Option | Runs | Who handles your events | Publisher sign-ins (Hugging Face jobs) | Setup |
 |---|---|---|---|---|
