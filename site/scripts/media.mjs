@@ -4,11 +4,10 @@
 //
 // Two kinds of video:
 //   - "launch" and "cuts": the launch video and one cut per polyfill, rendered
-//     outside the repository. They
-//     stay out of git. Each is recorded in media.json with its SHA-256; a build
-//     uses the local file, or downloads it from the release named in
-//     media.json ("release" + file name) and checks it. Their posters are
-//     committed.
+//     outside the repository and committed in public/media/. Each is recorded
+//     in media.json with its SHA-256; a build uses the committed file, or, if
+//     it is missing, downloads it from the release named in media.json
+//     ("release" + file name) and checks it. Their posters are committed too.
 //   - "copy" and "derived": recordings already in the repository (paths
 //     relative to its root), copied unchanged, with a poster frame each
 //     (committed).
@@ -170,7 +169,7 @@ function encodeVideo(video, input, kind) {
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   console.log(`media: ${video.file}, ${video.width}x${video.height}, ${video.seconds} s, ${mb(video.bytes)}, from ${video.master}`)
   console.log(`media: poster ${video.poster} at ${video.posterAt} s (change posterAt in media.json, then node scripts/media.mjs posters)`)
-  console.log('media: media.json updated. For builds on other machines: node scripts/media.mjs release')
+  console.log(`media: media.json updated. Commit public/media/${video.file} with it.`)
 }
 
 // The launch video at 720p for small screens: the same cut, about a third of

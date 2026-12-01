@@ -1,6 +1,6 @@
 # The website (site/): builds it with VitePress and checks every internal link
 # and asset. Runs only when the site, or a recording it shows, changes.
-# Deploying is done by hand for now (`npm run deploy` in site/).
+# Cloudflare Workers Builds deploys it from main (see site/wrangler.jsonc).
 
 name: site
 
@@ -39,13 +39,5 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
       - run: npm ci
-      # The launch video and the polyfill cuts are not in git. A build downloads
-      # them from the release named in site/media.json and checks each SHA-256;
-      # here a missing one is a warning, and the link check lists it instead of
-      # failing. Every page, poster and other link is still checked.
       - run: npm run build
-        env:
-          SITE_MEDIA: optional
       - run: npm run check:links
-        env:
-          SITE_MEDIA: optional

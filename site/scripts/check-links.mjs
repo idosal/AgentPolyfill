@@ -6,8 +6,8 @@
 //                                                page and asset must answer 200
 //
 // Links to other sites are listed, not fetched (GitHub links answer 404 while the
-// repository is private). With SITE_MEDIA=optional (CI), the launch video and the
-// cuts, which are not in git (see media.json), are listed if missing, not failed.
+// repository is private). With SITE_MEDIA=optional, the launch video and the
+// cuts (see media.json) are listed if missing, not failed.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
