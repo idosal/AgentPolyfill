@@ -1,29 +1,27 @@
 {
-  // AgentPolyfill Events Cloud: hosted, multi-tenant MCP Events for Grok Bot.
+  // AgentPolyfill Events Cloud: hosted MCP Events for Grok Bot, with nothing to connect.
   // Deploy on a Workers Paid account that holds nothing else, with billing notifications on.
   "name": "agentpolyfill-events-cloud",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-30",
-  // Outbound fetches reach only the public internet: no add_server to internal addresses.
+  // Outbound fetches reach only the public internet: a watch can't name an internal address.
   "compatibility_flags": ["global_fetch_strictly_public"],
-  "durable_objects": { "bindings": [{ "name": "TENANTS", "class_name": "Tenant" }] },
+  "durable_objects": { "bindings": [{ "name": "KEYS", "class_name": "Tenant" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tenant"] }],
-  // OAuth grants and clients (workers-oauth-provider). Create with `wrangler kv namespace create OAUTH_KV`.
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_KV_ID" }],
   "ratelimits": [
-    { "name": "RL_SIGNIN", "namespace_id": "1101", "simple": { "limit": 20, "period": 60 } },
-    { "name": "RL_MCP", "namespace_id": "1102", "simple": { "limit": 120, "period": 60 } }
+    // New watch keys, for everyone together: Grok's requests come from a few shared addresses.
+    { "name": "RL_NEW_KEY", "namespace_id": "1103", "simple": { "limit": 300, "period": 60 } },
+    // Requests per watch key (and listing event types, per address).
+    { "name": "RL_KEY", "namespace_id": "1104", "simple": { "limit": 120, "period": 60 } }
   ],
   "vars": {
-    // This deployment's https origin. Tokens are bound to PUBLIC_URL + "/mcp".
-    "PUBLIC_URL": "",
     // Refuse requests when a rate limit can't be checked.
     "REQUIRE_LIMITS": "1",
     "OPERATOR": "Ido Salomon (https://github.com/idosal)",
     "ABUSE_CONTACT": "https://github.com/idosal/AgentPolyfill/security/advisories/new",
     "MCP_EVENTS_PRE_STANDARD": ""
   },
-  // Secrets: TENANT_COOKIE_SECRET (32+ random bytes) remembers a browser's account across reconnects.
+  // Watch keys are capabilities: keep request logs off.
   "observability": { "enabled": false },
   "send_metrics": false,
   "dev": { "ip": "127.0.0.1", "port": 8799 }

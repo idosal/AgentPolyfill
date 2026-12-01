@@ -4,15 +4,12 @@
   "version": "0.1.0",
   "type": "module",
   "license": "Apache-2.0",
-  "description": "Hosted, multi-tenant MCP Events hub for Grok Bot (AgentPolyfill Events Cloud).",
+  "description": "Hosted MCP Events for Grok Bot (AgentPolyfill Events Cloud): nothing to connect.",
   "scripts": {
-    "dev": "wrangler dev --local --local-protocol https",
+    "dev": "wrangler dev --local",
     "typecheck": "tsc --noEmit -p .",
     "e2e": "node test/e2e.mjs",
     "deploy": "wrangler deploy"
-  },
-  "dependencies": {
-    "@cloudflare/workers-oauth-provider": "^1.2.3"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261119.1",
