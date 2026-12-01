@@ -1,7 +1,7 @@
 {
   "name": "agentpolyfill-grok-bot",
   "version": "0.1.0",
-  "description": "Skills over MCP and MCP Events for Grok Bot, in one install. Grok reads a publisher's MCP skills after one Allow in chat, and a routine tells you when a watched MCP event happens, such as a Hugging Face Job finishing. Both connectors run on the Bot's own computer.",
+  "description": "Skills over MCP and MCP Events for Grok Bot, in one install. Grok reads a publisher's own MCP skill after one Allow in chat, and tells you when something you asked about happens on an MCP server.",
   "author": {
     "name": "Ido Salomon",
     "url": "https://github.com/idosal"
