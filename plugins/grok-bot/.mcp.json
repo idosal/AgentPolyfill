@@ -1,12 +1,18 @@
 {
   "mcpServers": {
     "agentpolyfill-skills": {
-      "command": "npx",
-      "args": ["-y", "agentpolyfill-grok@0.1.0", "skills"]
+      "command": "sh",
+      "args": [
+        "-c",
+        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" skills; else exec npx -y agentpolyfill-grok@0.1.0 skills; fi"
+      ]
     },
     "agentpolyfill-tasks": {
-      "command": "npx",
-      "args": ["-y", "agentpolyfill-grok@0.1.0", "tasks"],
+      "command": "sh",
+      "args": [
+        "-c",
+        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" tasks; else exec npx -y agentpolyfill-grok@0.1.0 tasks; fi"
+      ],
       "env": {
         "TASKS_PUBLISHER": "${TASKS_PUBLISHER}",
         "TASKS_TOOL": "${TASKS_TOOL}",
