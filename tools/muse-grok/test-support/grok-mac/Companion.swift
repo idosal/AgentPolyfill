@@ -11,6 +11,8 @@ final class Companion: NSObject, NSApplicationDelegate {
     var status = NSTextField(wrappingLabelWithString: "Starting the reader…")
     var refresh = NSButton()
     var copyKey = NSButton()
+    var chatApproval = NSButton()
+    var chatPreference: String { "publicChatApproval:" + profile.path }
     var clipboard: Process?
     var listening = false
     var observerIssue: String?
@@ -39,7 +41,11 @@ final class Companion: NSObject, NSApplicationDelegate {
         refresh.isEnabled = false
         copyKey.isEnabled = false
         let buttons = NSStackView(views: [refresh, copyKey])
-        let layout = NSStackView(views: [buttons, status])
+        chatApproval = NSButton(checkboxWithTitle: "I set Read public skill to Needs approval in Grok", target: self, action: #selector(updateChatApproval))
+        chatApproval.toolTip = "Use Grok's approval card for public guides. Turn this off to ask on this Mac."
+        chatApproval.state = UserDefaults.standard.bool(forKey: chatPreference) ? .on : .off
+        chatApproval.isEnabled = false
+        let layout = NSStackView(views: [buttons, chatApproval, status])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 16
@@ -112,7 +118,11 @@ final class Companion: NSObject, NSApplicationDelegate {
             partial.removeSubrange(...end)
             if line.hasPrefix("Listening on 127.0.0.1:") {
                 listening = true
-                if !probe { copyKey.isEnabled = true }
+                if !probe {
+                    copyKey.isEnabled = true
+                    chatApproval.isEnabled = true
+                    updateChatApproval()
+                }
                 check()
             } else if line.hasPrefix("{\"event\":\"grok-client-capabilities\",") {
                 FileHandle.standardError.write(Data((line + "\n").utf8))
@@ -143,6 +153,15 @@ final class Companion: NSObject, NSApplicationDelegate {
                 status.stringValue = lines.joined(separator: "\n")
             }
         }
+    }
+    @objc func updateChatApproval() {
+        guard listening else { return }
+        let enabled = chatApproval.state == .on
+        let command = enabled ? "public-chat-approval-on" : "public-chat-approval-off"
+        do {
+            try input.fileHandleForWriting.write(contentsOf: Data((command + "\n").utf8))
+            UserDefaults.standard.set(enabled, forKey: chatPreference)
+        } catch { stopped("The reader is unavailable. Reopen the app.") }
     }
     @objc func check() {
         guard listening else { return }

@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const models = [
+    ['GrokPublicSkillRead', ['ApprovedCurrentFile', 'AtMostOneRead'], {
+        'host-forwards-denial': 'ApprovedCurrentFile', 'stale-manifest': 'ApprovedCurrentFile',
+        'lost-route': 'ApprovedCurrentFile', 'replay': 'AtMostOneRead' }],
     ['RoutineDelivery', ['NoAutomaticReplay', 'ExactRetryBody', 'OnlyAcceptedReads', 'UnsentRetained'],
         { 'automatic-retry': 'NoAutomaticReplay', 'rebuilt-retry': 'ExactRetryBody', 'read-held': 'OnlyAcceptedReads' }],
     ['TaskHandles', ['EnabledOnly', 'BoundHandle'], {

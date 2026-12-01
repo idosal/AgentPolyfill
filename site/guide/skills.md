@@ -301,8 +301,13 @@ the owner’s Mac:
    the reader.
 2. Save the general `agentpolyfill-connected-guides` skill in Grok once, and
    add the reader as a custom remote connector with the key the app gives you.
-3. Add publishers in **Connect apps** as usual. When Grok picks a guide, the
-   Mac asks **Read once** for that publisher and file.
+3. To approve public guides in Grok, set **Read public skill → Needs approval**
+   in the connector's tool permissions, then check the matching box in the companion.
+4. Add publishers in **Connect apps** as usual. When Grok picks an eligible public
+   guide, its approval card can show the publisher and files under **Details**.
+   Protected publishers using the reader's own login still ask on the Mac.
+
+[Watch the in-chat read in Grok Bot 1.4.0](https://github.com/idosal/AgentPolyfill/blob/main/docs/media/demos/muse-grok/grok-skills-in-chat.mp4). The test publisher offered two guides. Declining produced zero file reads. On the retry, allowing the read fetched only the camera guide. The last part of the video shows the saved approval and answer.
 
 Checked in Grok Bot 1.3.0: Grok chose a new public publisher’s guide on the
 first question. The first approval expired; on the retry, one approved read

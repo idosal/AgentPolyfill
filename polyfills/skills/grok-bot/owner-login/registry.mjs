@@ -91,6 +91,8 @@ export function ownerRoutes(config, readGrant, transport = fetch, desktop = desk
         }
         return saved;
     }
+    // Only observed anonymous public-network routes can delegate a file read to Grok.
+    const publicForChat = route => route?.desktop === true && !route.profile && !new URL(route.resource).search;
     const identityOf = route => route.profile?.key ?? route.identity ?? route.resource;
     return {
         async discoveredLabels() {
@@ -99,6 +101,9 @@ export function ownerRoutes(config, readGrant, transport = fetch, desktop = desk
         },
         title(label) {
             return routes().get(label)?.title;
+        },
+        publicForChat(label) {
+            return publicForChat(routes().get(label));
         },
         catalogOrigin(label) {
             return routes().get(label)?.catalogOrigin;
@@ -119,11 +124,11 @@ export function ownerRoutes(config, readGrant, transport = fetch, desktop = desk
             if (!route) throw Error('Publisher removed or unavailable.');
             return route.resource;
         },
-        async fetch(label, expected, identity, input, init = {}) {
+        async fetch(label, expected, identity, input, init = {}, publicOnly = false) {
             const route = routes().get(label);
             const target = input instanceof Request ? input.url : String(input);
             if (
-                !route ||
+                !route || (publicOnly && !publicForChat(route)) ||
                 expected !== route.resource ||
                 target !== expected ||
                 identity !== identityOf(route)

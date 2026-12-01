@@ -21,7 +21,8 @@ This experimental Mac app runs the reader and observes saved publishers in Grok.
 1. Open **AgentPolyfill Connected Guides**. For a source build, install the Xcode command-line tools and run the command below from the kit root. The source build uses an ad-hoc signature for local testing. Grant the app's discovery helper Accessibility when macOS asks.
 2. Save the general **agentpolyfill-connected-guides** skill in Grok once. Its text is in `polyfills/skills/grok-bot/skills/agentpolyfill-connected-guides/SKILL.md`. Add **AgentPolyfill Connected Guides** as a custom remote connector using the public HTTPS address. Click **Copy connector key** in the Mac app and paste the value into Grok's custom `Authorization` header within 90 seconds. Grok makes this connector available account-wide.
 3. Open the full installed plugin list in Grok. Add a publisher in **Connect apps** normally. Keep Grok in front while the helper checks the saved connector. **Check publishers** in the Mac app shows the verified host, the number of discoverable skills, or the catalog error. The check reads metadata only.
-4. Ask your question. If Grok selects a guide, the Mac asks **Read once** for the exact publisher and file. A read also checks the saved connection and the file digest. A protected catalog may report that the reader needs its own authorization.
+4. In the Grok connector's **Tool permissions**, expand the tool group and set **Read public skill → Needs approval**. In the companion, check **I set Read public skill to Needs approval in Grok**. This enables in-chat reads for eligible public publishers discovered through Connect apps. The setting covers every such publisher on that connector.
+5. Ask your question. Grok selects a guide and shows its permission card. **Details** shows the publisher, skill URI and any supporting file. **Not now** withholds the files. **Allow** reads that selection once. With the companion option off, or when the reader uses a saved publisher login, the owner sees **Read once** on the Mac. A read also checks the saved connection and the file digest. A protected catalog may report that the reader needs its own authorization.
 
 ```sh
 mkdir -p "$HOME/Applications"
@@ -34,6 +35,14 @@ The default profile is `~/Library/Application Support/AgentPolyfill/grok-publish
 After a restart, open the full installed list. The helper rechecks remembered publishers against their connected rows. If Grok leaves a details panel open without a return control, return to the list so it can check the next publisher. An exact saved URL or a verified public manifest can restore a route. The helper discards a changed saved address. A removal observed in the full list, lease expiry after eight hours, or caller disconnect cancels a pending read. Open the saved row to renew a lease. Use one Grok account per reader because the helper cannot detect every account switch or removal while the list is closed.
 
 Eligible addresses include public HTTPS hosts at `/mcp`, `/api/mcp`, and supported versioned paths such as `/api/v2/mcp` and `/mcp/v3`, with an optional trailing slash and the exact `?login` flag. The reader rejects redirects and nonpublic resolved addresses. The flag selects the publisher endpoint. Access still depends on the authorization available to the reader.
+
+[Watch a public skill read in Grok Bot 1.4.0](../../../docs/media/demos/muse-grok/grok-skills-in-chat.mp4). The live segment shows the declined read. The final segment opens the saved approval and answer from the same conversation. The test publisher recorded zero reads on decline, then one read of the camera guide on approval.
+
+### Run a dedicated public reader
+
+For a standalone reader, put only operator-approved anonymous publishers in a sources file, set its connector key in `AGENTPOLYFILL_TOKEN`, and launch the bundled reader with `--http --config FILE --grok-chat-approval`. Set **Read public skill → Needs approval** in Grok before using it. The connector trusts Grok to enforce this setting. Anyone with the connector key can call it directly. Keep private endpoints and saved logins on the owner-approved path.
+
+Grok can list skill descriptions and prepare a read without fetching any instruction files. The prepared request expires in five minutes, identifies the exact publisher, guide and optional listed reference, and checks the route and manifest again when used. A changed guide requires a new request. Grok can also ask a conversational question before showing its permission card. The file read waits for the permission card.
 
 ## Configure the reader’s own login
 

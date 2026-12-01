@@ -277,6 +277,8 @@ test('two publishers retain independent names, lifetimes and approvals across re
         const labels = await routes.discoveredLabels();
         const first = labels.find(l => routes.resource(l) === a);
         const second = labels.find(l => routes.resource(l) === b);
+        assert.equal(routes.publicForChat(first), true);
+        assert.equal(routes.publicForChat('missing'), false);
         assert.equal(routes.title(first), 'Studio');
         assert.equal(routes.title(second), 'Book Bindery');
         const one = routes.signal(first), two = routes.signal(second);

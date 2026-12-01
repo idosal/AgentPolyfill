@@ -13,6 +13,7 @@ import { secureSkillPublisher } from './publisher-url.ts';
 import { launch, settings, schema, sourceUrl, stringField, text } from '../../../../tools/muse-grok/runtime.ts';
 import type { Tool } from '../../../server-cards/codex/src/mcp.ts';
 import type { Listed } from '../../core/src/skills.ts';
+import { PendingPublicReads } from './public-read.ts';
 import { readDecision } from './approval.ts';
 import { reservePrompt, takeNative, turnChoice } from './activation.ts';
 import { nativeCatalog, inlineReferences } from './routes.ts';
@@ -25,6 +26,11 @@ const exec = promisify(execFile);
 const remote = process.argv.includes('--http');
 const ownerDialog = remote && process.argv.includes('--owner-approval');
 if (ownerDialog && process.platform !== 'darwin') throw Error('--owner-approval requires a signed-in Mac desktop.');
+const chatFlag = process.argv.includes('--grok-chat-approval');
+if (chatFlag && (!remote || !process.argv.includes('--config'))) throw Error('Grok chat approval requires --http and an explicit public publisher configuration.');
+let chatEnabled = chatFlag;
+let chatLifetime = new AbortController();
+const pendingPublic = new PendingPublicReads();
 let asking = false;
 async function approve(publisher: string, uri: string, bytes: number, references: number, reference?: string, signal?: AbortSignal, catalogOrigin?: string): Promise<boolean> {
     if (process.platform !== 'darwin' || asking || signal?.aborted) return false;
@@ -73,19 +79,21 @@ class PublisherAuthorizationRequired extends Error {
     constructor() { super('This publisher requires authorization on the reader connection.'); }
 }
 
-async function withSource<T>(label: string, fn: (host: SkillsHost, display: string, publisherId: string, wire: Connection, signal?: AbortSignal) => Promise<T>, connections?: Record<string, UpstreamConfig>, caller?: AbortSignal) {
+async function withSource<T>(label: string, fn: (host: SkillsHost, display: string, publisherId: string, wire: Connection, signal?: AbortSignal) => Promise<T>, connections?: Record<string, UpstreamConfig>, caller?: AbortSignal, publicOnly = false) {
     const { target, display } = publisher(label, connections);
-    const publisherId = createHash('sha256').update(JSON.stringify(target)).digest('hex');
     const route = owner && 'url' in target ? target.url : undefined;
     const identity = route && owner!.identity(label);
+    const publisherId = createHash('sha256').update(JSON.stringify([target, identity])).digest('hex');
     const routeSignal = route ? owner?.signal(label) : undefined;
-    const pending = [caller, routeSignal].filter((s): s is AbortSignal => Boolean(s));
+    const pending = [caller, routeSignal, publicOnly ? chatLifetime.signal : undefined].filter((s): s is AbortSignal => Boolean(s));
     const signal = pending.length ? AbortSignal.any(pending) : undefined;
-    const transport: typeof fetch = route && identity ? (input, init) => owner!.fetch(label, route, identity, input, init) : fetch;
+    const anonymousChat = chatFlag && !owner;
+    const transport: typeof fetch = route && identity ? (input, init) => owner!.fetch(label, route, identity, input, init, publicOnly)
+        : anonymousChat ? (input, init) => fetch(input, { ...init, redirect: 'error', credentials: 'omit' }) : fetch;
     const ownedFetch: typeof fetch | undefined = signal ? (input, init) => {
         const original = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         return transport(input, { ...init, signal: original ? AbortSignal.any([signal, original]) : signal });
-    } : route ? transport : undefined;
+    } : route || anonymousChat ? transport : undefined;
     const wire = new Connection(label, target, { fetch: ownedFetch, client: { name: 'agentpolyfill-skill-reference', version: '0.2.0' } });
     try {
         try {
@@ -109,7 +117,7 @@ const native = !remote && Boolean(process.env.MUSE_PLUGIN_DATA_DIR);
 const named = native && existsSync(join(process.env.MUSE_PLUGIN_DATA_DIR!, 'muse-servers.json'))
     ? selectedServers() : native ? Object.keys(musePublishers()) : [];
 const cfg = settings({ sources: named.length || (!remote && process.env.MUSE_PLUGIN_DATA_DIR) ? {} : { huggingface: 'https://huggingface.co/mcp' } }, secureSkillPublisher);
-type OwnerSession = { title(label: string): string | undefined; discoveredLabels(): Promise<string[]>; catalogOrigin(label: string): string | undefined; signal(label: string): AbortSignal | undefined; labels(): string[]; identity(label: string): string; resource(label: string): string; connectorKey: string; fetch(label: string, expected: string, identity: string, input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response>; close(): void };
+type OwnerSession = { publicForChat(label: string): boolean; title(label: string): string | undefined; discoveredLabels(): Promise<string[]>; catalogOrigin(label: string): string | undefined; signal(label: string): AbortSignal | undefined; labels(): string[]; identity(label: string): string; resource(label: string): string; connectorKey: string; fetch(label: string, expected: string, identity: string, input: Parameters<typeof fetch>[0], init?: RequestInit, publicOnly?: boolean): Promise<Response>; close(): void };
 let owner: OwnerSession | undefined;
 if (process.argv.includes('--grok-owner-login')) {
     if (!ownerDialog || !process.argv.includes('--config')) throw Error('Owner login requires an explicit profile and owner approval.');
@@ -126,6 +134,11 @@ if (process.argv.includes('--grok-owner-login')) {
 }
 const sources = [...new Set([...Object.keys(cfg.sources), ...named])];
 const source = owner ? { type: 'string', description: 'Exact publisher label from discover_skills.' } : { type: 'string', enum: sources };
+function publicForChat(label: string) {
+    if (!chatEnabled) return false;
+    if (owner) return owner.publicForChat(label);
+    return Object.hasOwn(cfg.sources, label) && !new URL(cfg.sources[label]!).search;
+}
 function saveRoutes(items: Listed[]) {
     const dir = process.env.MUSE_PLUGIN_DATA_DIR;
     if (!dir) return;
@@ -165,7 +178,7 @@ async function catalog(labels: string[], query?: string) {
     }
     const terms = [...new Set(query?.toLowerCase().match(/[a-z0-9]+/g) ?? [])];
     return results.map(r => {
-        if (!r.items) return { source: r.source, error: r.error };
+        if (!r.items) return { source: r.source, error: r.error, skills: undefined };
         const ranked = r.items.map(({ entry }) => {
             const name = entry.frontmatter.name.toLowerCase();
             const description = entry.frontmatter.description.toLowerCase();
@@ -173,13 +186,16 @@ async function catalog(labels: string[], query?: string) {
             return { entry, score };
         });
         const found = terms.length ? ranked.filter(s => s.score > 0).sort((a, b) => b.score - a.score).slice(0, 5) : ranked;
-        return { source: r.source, skills: found.map(({ entry }) => ({
+        return { source: r.source, ...(publicForChat(r.source) && { prepare: 'prepare_public_skill_read', approval: 'Grok asks before read_public_skill runs. Prepare and request the read directly, without a separate chat question.' }), skills: found.map(({ entry }) => ({
             name: entry.frontmatter.name, uri: entry.uri, description: entry.frontmatter.description.slice(0, 240), references: inlineReferences(entry)
         })) };
     });
 }
 
-async function openGuide(label: string, uri: string, reference?: string, requireClick = false, caller?: AbortSignal) {
+async function openGuide(label: string, uri: string, reference?: string, requireClick = false, caller?: AbortSignal,
+    publicRead?: 'prepare' | ReturnType<PendingPublicReads['take']>) {
+    if (publicRead && !publicForChat(label)) throw Error('This publisher is unavailable for in-chat reads.');
+    if (!publicRead && (publicForChat(label) || (chatFlag && !owner))) return { isError: true, text: 'Use prepare_public_skill_read and then read_public_skill. No file was read.' };
     const key = keyOf(label, uri);
     if (loading.has(key)) throw Error('A read of this guide is already in progress.');
     loading.add(key);
@@ -196,18 +212,30 @@ async function openGuide(label: string, uri: string, reference?: string, require
             let fileUri = reference && resolveRef(uri, reference);
             if (fileUri && (!files.includes(fileUri) || !inlineReferences(item.entry).includes(reference!))) throw Error('Choose a listed text reference.');
             const nested = skills.some(s => s.entry.uri !== uri && uri.startsWith(rootOf(s.entry.uri) + '/'));
-            if (remote && reference && !ownerDialog) return {isError:true,text:'Reading a supporting file requires owner approval on the connector Mac.'};
-            const decision = readDecision({ remote, nested, ownerDialog, askBeforeReading: cfg.askBeforeReading });
-            if (decision === 'decline') {
-                const reason = nested ? 'Nested reads are disabled on the remote connector.' : 'This connector cannot show the approval dialog.';
-                return { isError: true, text: 'Read declined. ' + reason + ' No instructions were fetched.' };
-            }
-            if ((requireClick || decision === 'ask') && !await approve(display, uri, root.size, requireClick ? 0 : files.length, reference, signal, owner?.catalogOrigin(label))) {
-                return { isError: true, text: 'Read declined or approval unavailable. No instructions were fetched. Tell the user the guide was not read.' };
+            if (publicRead) {
+                if (!publicForChat(label) || nested) throw Error('Only a current public top-level guide can be read in chat.');
+                if (publicRead === 'prepare') {
+                    return text({ next: 'Call read_public_skill now with the arguments below. Grok will show its permission card. Do not ask another confirmation question.', read_public_skill: pendingPublic.prepare({
+                        source: label, publisher: display, uri, reference, manifest: hash, identity: publisherId
+                    }) });
+                }
+                if (display !== publicRead.publisher || hash !== publicRead.manifest || publisherId !== publicRead.identity)
+                    throw Error('The publisher or guide changed. Prepare a fresh guide read.');
+            } else {
+                if (remote && reference && !ownerDialog) return {isError:true,text:'Reading a supporting file requires owner approval on the connector Mac.'};
+                const decision = readDecision({ remote, nested, ownerDialog, askBeforeReading: cfg.askBeforeReading });
+                if (decision === 'decline') {
+                    const reason = nested ? 'Nested reads are disabled on the remote connector.' : 'This connector cannot show the approval dialog.';
+                    return { isError: true, text: 'Read declined. ' + reason + ' No instructions were fetched.' };
+                }
+                if ((requireClick || decision === 'ask') && !await approve(display, uri, root.size, requireClick ? 0 : files.length, reference, signal, owner?.catalogOrigin(label))) {
+                    return { isError: true, text: 'Read declined or approval unavailable. No instructions were fetched. Tell the user the guide was not read.' };
+                }
             }
             signal?.throwIfAborted();
             const fresh = await host.get(label, uri);
             if (await manifestHash(fresh.entry) !== hash) throw Error('Publisher changed the entry. Discover it again.');
+            if (publicRead && !publicForChat(label)) throw Error('In-chat reads disabled.');
             const result = await host.load(label, uri, { expect: hash });
             if (!result.isVerified) throw Error('Publisher guidance could not be verified.');
             const extra = fileUri ? await host.readFile(label, uri, fileUri) : undefined;
@@ -215,7 +243,7 @@ async function openGuide(label: string, uri: string, reference?: string, require
             if (!remote && !requireClick && files.length) approved.set(key, { host, hash, publisherId, files: new Set(files) });
             signal?.throwIfAborted();
             return text({ source: label, publisher: display, uri, digest: root.digest, instructions: result.body, ...(extra && { reference: { uri: extra.uri, text: extra.text } }), ...(!remote && !requireClick && { files }) });
-        }, undefined, caller);
+        }, undefined, caller, Boolean(publicRead));
     } finally { loading.delete(key); }
 }
 
@@ -257,6 +285,28 @@ const tools: Tool[] = [
         }
     }
 ];
+if (owner || chatFlag) {
+    const ref = { type: 'string', minLength: 1, description: 'Exact listed references/ path, only if needed.' };
+    tools.push({
+        name: 'prepare_public_skill_read',
+        description: 'Prepare an in-chat read for the selected catalog skill and optional reference. Reads metadata only. Use the returned arguments for read_public_skill.',
+        inputSchema: schema({ source, uri: stringField, reference: ref }, ['source', 'uri']),
+        annotations: { readOnlyHint: true },
+        async run(args, context) {
+            if (args.reference !== undefined && (typeof args.reference !== 'string' || !args.reference)) throw Error('Choose a listed reference.');
+            return openGuide(String(args.source), String(args.uri), args.reference as string | undefined, false, context.signal, 'prepare');
+        }
+    }, {
+        name: 'read_public_skill',
+        description: 'Read the displayed publisher guide into this chat, with the displayed supporting file if present. Use the exact arguments from prepare_public_skill_read.',
+        inputSchema: schema({ source, publisher: stringField, uri: stringField, reference: ref, request: stringField }, ['source', 'publisher', 'uri', 'request']),
+        annotations: { readOnlyHint: true },
+        async run(args, context) {
+            const selected = pendingPublic.take(args);
+            return openGuide(selected.source, selected.uri, selected.reference, false, context.signal, selected);
+        }
+    });
+}
 if (!remote) tools.push({
     name: 'read_skill_file', description: 'Read one listed supporting file of a guide already opened in this Muse session. Use its exact source, guide URI and a relative path or listed file URI. A nested guide here is plain reference text.',
     inputSchema: schema({ source, uri: stringField, path: stringField }), annotations: { readOnlyHint: true },
@@ -344,6 +394,10 @@ if (process.argv.includes('--grok-install-draft')) {
         guidance += ' For a question about a connected publisher’s procedures, consult the current skill catalog in this turn. Newly connected publishers can appear after installation.';
         tools[0]!.description = 'Find the relevant MCP skill from connected publishers before answering a question about their procedures. Reads current catalog metadata only. Use the selected skill with owner approval in the same turn.';
     }
+    if (owner || chatFlag) {
+        guidance += ' Discover the real publisher skill first. When discovery names prepare_public_skill_read, prepare the selected guide and call read_public_skill with those exact arguments. Grok owns the approval card. Do not ask a preliminary yes/no question. On decline, continue without the file.';
+        tools[0]!.description += ' If the source has a prepare field, use that operation and then read_public_skill for this guide.';
+    }
     const registry = owner;
     const liveCatalog = registry && describeCatalog ? { describe: describeCatalog, revision: () => createHash('sha256')
         .update(JSON.stringify(registry.labels().map(label => [label, registry.identity(label)]))).digest('hex').slice(0, 20) } : undefined;
@@ -353,6 +407,13 @@ if (process.argv.includes('--grok-install-draft')) {
         const commands = createInterface({ input: process.stdin });
         let checking = false;
         commands.on('line', async command => {
+            if (command === 'public-chat-approval-on' || command === 'public-chat-approval-off') {
+                chatLifetime.abort();
+                chatLifetime = new AbortController();
+                chatEnabled = command === 'public-chat-approval-on';
+                pendingPublic.clear();
+                return;
+            }
             if (command !== 'status' || checking) return;
             checking = true;
             try {

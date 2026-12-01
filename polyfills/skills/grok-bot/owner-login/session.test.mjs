@@ -179,6 +179,11 @@ test('one running connector follows independent public and signed-in publishers,
     attach('blue', b);
     cfg.sources.public = 'https://third.example/mcp';
     for (const label of router.labels()) {
+        assert.equal(router.publicForChat(label), false);
+        await assert.rejects(router.fetch(label, router.resource(label), router.identity(label), router.resource(label), {}, true));
+    }
+    assert.deepEqual(seen, []);
+    for (const label of router.labels()) {
         const resource = router.resource(label);
         await router.fetch(label, resource, router.identity(label), resource, {
             headers: { authorization: 'never-forward-this' }

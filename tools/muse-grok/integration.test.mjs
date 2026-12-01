@@ -19,6 +19,7 @@ import { securePublisher } from './config.ts';
 import { secureSkillPublisher } from '../../polyfills/skills/muse/src/publisher-url.ts';
 import { cardDraft, taskDraft } from './grok-draft.ts';
 import { actions as approvalActions } from './skill-trace.mjs';
+import { PendingPublicReads } from '../../polyfills/skills/muse/src/public-read.ts';
 import { readDecision } from '../../polyfills/skills/muse/src/approval.ts';
 
 test('skill approval policy names who decides before a file may be fetched', () => {
@@ -181,6 +182,56 @@ test('catalogs preserve identity and only read the selected verified root', { ti
     await assert.rejects(call('read_skill',{source:'local',uri:b.uri}));
     await assert.rejects(call('read_skill',{source:'unconfigured',uri:a.uri}));
 });
+test('prepared public reads expire and switching off in-chat reads clears outstanding requests', () => {
+    let now = 0;
+    const pending = new PendingPublicReads(() => now);
+    const selection = { source: 'public', publisher: 'https://shop.example/mcp', uri: 'skill://shop/SKILL.md', manifest: 'manifest', identity: 'current' };
+    const expired = pending.prepare(selection);
+    now = 300_000;
+    assert.throws(() => pending.take(expired));
+    const disabled = pending.prepare(selection);
+    pending.clear();
+    assert.throws(() => pending.take(disabled));
+});
+
+test('Grok public skill preparation releases no files and each prepared read is exact and single use', { timeout: 30000 }, async () => {
+    const dir = scratch(), path = join(dir, 'catalog'), log = join(dir, 'reads');
+    const ref = 'references/queue.md';
+    const guide = skill('shop/camera', { [ref]: 'repair counter' }), other = skill('shop/printer'), nested = skill('shop/camera/nested');
+    const publish = (selected) => writeFileSync(path, JSON.stringify(scenarioOf([selected, other, nested])));
+    publish(guide);
+    const url = await publisher('polyfills/skills/core/test-fixtures/fixture-skills-server.ts', { FIXTURE_SCENARIO: path, FIXTURE_LOG: log });
+    const config = join(dir, 'reader.json');
+    writeFileSync(config, JSON.stringify({ sources: { shop: url } }));
+    const call = await plugin('skills', {}, true, {}, ['--config', config, '--grok-chat-approval']);
+    const selection = { source: 'shop', uri: guide.uri };
+    const prepare = async (args) => (await call('prepare_public_skill_read', args)).read_public_skill;
+    const read = (args) => call('read_public_skill', args);
+    const reads = () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse).filter(m => m.method === 'resources/read').map(m => m.params.uri);
+    assert.equal((await call('discover_skills'))[0].prepare, 'prepare_public_skill_read');
+    const first = await prepare(selection);
+    assert.equal(first.publisher, url);
+    assert.equal(first.uri, guide.uri);
+    await assert.rejects(call('read_skill', selection));
+    await assert.rejects(prepare({ ...selection, uri: nested.uri }));
+    await assert.rejects(prepare({ ...selection, reference: '../other.txt' }));
+    for (const changed of [{ publisher: 'https://example.com/mcp' }, { source: 'other' }, { uri: other.uri }, { reference: ref }])
+        await assert.rejects(read({ ...first, ...changed }));
+    assert.deepEqual(reads(), []);
+    publish(skill('shop/camera', { [ref]: 'changed counter' }));
+    await assert.rejects(read(first));
+    publish(guide);
+    await assert.rejects(read(first));
+    assert.deepEqual(reads(), []);
+    const next = await prepare(selection);
+    const results = await Promise.allSettled([read(next), read(next)]);
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+    assert.deepEqual(reads(), [guide.uri]);
+    const withRef = await read(await prepare({ ...selection, reference: ref }));
+    assert.equal(withRef.reference.text, 'repair counter');
+    assert.deepEqual(reads(), [guide.uri, guide.uri, guide.root + '/' + ref]);
+});
+
 test('Muse uses only selected connections and binds a guide approval to its publisher', { timeout: 30000 }, async () => {
     const dir = scratch(), src = join(dir, 'catalog'), log = join(dir, 'reads');
     const guide = skill('queue-guide', { 'ref.txt': 'shared queue' });
