@@ -9,7 +9,8 @@ def exercise(package, url, serve, env, count):
     setup = subprocess.run([sys.executable, str(package / "configure.py"), "grok-bot", "--name", "swatch",
                             "--url", url, "--serve-credentials", str(serve)], env=env, check=True,
                            capture_output=True, text=True)
-    assert "Needs approval" in setup.stderr
+    assert "Settings → Permissions → Always ask" in setup.stderr
+    assert "swatch calls delegate, reply_to_agent, or cancel_delegation" in setup.stderr
     entry = json.loads(setup.stdout)
     command = [entry["command"], *entry["args"]]
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}

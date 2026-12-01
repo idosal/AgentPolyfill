@@ -297,7 +297,7 @@ def main():
     parser.add_argument("--state-dir", type=Path, help="Private directory for task handles and reply receipts")
     host = parser.add_mutually_exclusive_group()
     host.add_argument("--antigravity", action="store_true", help="Use active-turn forms in Antigravity when Tasks is unavailable")
-    host.add_argument("--grok-bot", action="store_true", help="Serve ordinary MCP tools on Grok's Command connector. Set delegate, reply_to_agent and cancel_delegation to Needs approval in Grok.")
+    host.add_argument("--grok-bot", action="store_true", help="Serve ordinary MCP tools on Grok's Command connector. Use Grok Settings → Permissions → Always ask to review sends, replies and cancellations.")
     parser.add_argument("--approval-hook", nargs=2, metavar=("NODE", "SCRIPT"), help="Use the installed Antigravity permission hook")
     parser.add_argument("--agent-name", help="Antigravity MCP server name")
     auth = parser.add_mutually_exclusive_group()

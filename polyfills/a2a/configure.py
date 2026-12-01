@@ -496,9 +496,12 @@ def main():
             url = args.url.rstrip("/")
             key = hashlib.sha256(url.encode()).hexdigest()
             state = Path.home() / ".local/state/agentpolyfill-a2a/grok-bot" / name / key
-            print("On this Bot computer, use the following Command connector in Connect apps. "
-                  "It is account-wide. Set delegate, reply_to_agent and cancel_delegation to Needs approval "
-                  "before use. Removing the connector stops access.", file=sys.stderr)
+            print("Add this account-wide Command connector in Connect apps. Before delegating, open "
+                  "Settings → Permissions → Always ask and add this rule using the connector's display name:\n"
+                  f"Always ask me before {name} calls delegate, reply_to_agent, or cancel_delegation. "
+                  "Show the message or answer and wait for my approval each time.\n"
+                  "On the first delegation, expand Details and check the destination and message before choosing Allow. "
+                  "To uninstall, remove the connector and its rule.", file=sys.stderr)
             print(json.dumps({"name": name, "command": sys.executable, "args": [
                 "-m", "agentpolyfill_a2a.server", "--grok-bot", "--url", url, "--state-dir", str(state),
                 *credential_args(args.serve_credentials, args.bearer_file)]}, indent=2))
