@@ -1,12 +1,13 @@
 ---
 name: server-card-connector
-description: Read an MCP server's Server Card (SEP-2127) from a domain or a card URL and tell the user exactly what to paste into Grok Bot's "Add a custom connector" (URL, headers, OAuth client id). Use when the user wants to connect an MCP server by its domain or website, asks how to add a server they found, or gives a link to a server card or an AI Catalog.
+description: Look up MCP Server Cards (SEP-2127) or an ARD directory for a domain. Use when the user asks what servers a website publishes, gives a card or catalog URL, or wants to prepare a Grok Bot connector.
 ---
 
 # Add an MCP server from its Server Card
 
-Grok Bot has no API that adds a connector, so the user (or you, if they ask) fills in
-*Connect apps → Add a custom connector → Remote HTTPS*. A Server Card says what goes there.
+Look up the domain and show the user what it publishes. Discovery prepares the settings for an account-wide connector.
+
+When several servers match the request, show their names and identifiers using Grok’s chat choice buttons. For a required public input with a fixed list, such as a region, show the listed values the same way. Wait for the user’s selection. If they skip, decline or leave the question unanswered, stop at discovery. Only ask for a public value in ordinary chat when the input is free text.
 
 ## With the script (preferred)
 
@@ -17,9 +18,8 @@ Run it with Node 20 or newer:
 node scripts/card-to-connector.mjs <domain or URL>
 ```
 
-- With several servers on a domain it lists them: run again with `--server <identifier>`.
-- If the card leaves an input open that is not a secret (a workspace id, a region), it says so: ask
-  the user for the value and run again with `--set name=value`.
+- Pass the chosen server’s exact identifier with `--server <identifier>`.
+- Pass a chosen public input with `--set name=value`. If the publisher no longer offers that choice, show the current options and wait for a new selection.
 - Use `--ard` for a known domain’s ARD directory and ARD links. The same selection and connector handoff apply.
 - `--json` gives the same answer as JSON.
 
@@ -27,11 +27,12 @@ It sends GET requests only, follows no redirect off https, and never asks for a 
 
 ## By hand (no script)
 
-1. Fetch `https://<domain>/.well-known/ai-catalog.json`. Each entry whose `type` is
+1. Fetch `https://<domain>/.well-known/ai-catalog.json`. For ARD, also check
+   `/.well-known/ard.json` and the domain’s `rel="ard"` links. Each entry whose `type` is
    `application/mcp-server-card+json` is a server; its `url` is the card (or the card is inline in
    `data`). A card is JSON with `$schema`, `name`, `version`, `description` and `remotes`.
 2. Pick the remote whose `type` is `streamable-http`. Its `url` is the connector URL; `{name}` parts
-   in it are inputs: use each input's `value` or `default`, or ask the user.
+   in it are inputs. Use a published public value or default, and ask only for missing public inputs. Leave secret inputs for the owner.
 3. Each entry in the remote's `headers` is a header to add: `name`, and `value` with its `{name}`
    parts filled the same way. An input or header with `isSecret: true` is a secret.
 4. For the OAuth client id, fetch `<origin>/.well-known/oauth-protected-resource<path of the URL>`.
@@ -51,7 +52,4 @@ point out anything odd, such as a URL on a different domain from the one the use
 URL, or a private address (Grok Bot calls connectors from Cursor's servers, so the server has to be
 public and https).
 
-If the user asks you to add it, you can add a connector by its URL; give them the headers to enter
-when Grok Bot asks for them.
-
-For a public credential-free endpoint, the helper accepts `--draft-for BOT_UUID`. Give the owner the proposed configuration and its Grok draft link. The owner reviews the message and chooses Send. Use the connector form for credentials or OAuth.
+A selection completes the lookup. If the user asks to install a public, credential-free Streamable HTTP endpoint, use `--draft-for BOT_UUID` when the helper and Bot ID are available. Give the owner the proposed endpoint and the draft link. The owner reviews the draft and chooses Send to request installation. For headers, secrets, OAuth or a setup the helper cannot draft, have the owner review and save the settings in **Connect apps → Add a custom connector**.

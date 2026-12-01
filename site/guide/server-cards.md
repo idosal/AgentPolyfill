@@ -104,7 +104,7 @@ Nothing to set up. Start your host:
 - **Copilot CLI:** `copilot`.
 - **Hermes:** `hermes`.
 - **Muse Code:** a new trusted Muse session.
-- **Grok Bot:** run the helper above in a terminal instead of asking.
+- **Grok Bot:** ask the private team discovery skill if installed, or run the terminal helper above.
 
 Ask:
 
@@ -312,10 +312,11 @@ Check what access a server grants against the publisher’s own documentation.
 
 ### In Grok Bot
 
-There is no plugin in Grok. A helper you run in a terminal reads the
-domain’s catalog and prints the suggested connector name, remote URL, header
-names and OAuth settings. Use `--server <identifier>` to pick one of several
-entries. Then install it in Grok yourself:
+The private team discovery skill instructs Grok to offer matching servers
+and listed public values as chat choices. You can stop at the choice. The standalone
+terminal helper also reads the catalog and prints the suggested name,
+remote URL, header names and OAuth settings. Use `--server <identifier>`
+to pick an entry in the terminal. To install the connector:
 
 - **By hand.** Open **Connect apps → Add a custom connector** and enter the
   details. Enter any secret directly in that form.

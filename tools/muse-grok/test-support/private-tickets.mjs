@@ -13,7 +13,7 @@ export async function privateTickets(tls) {
     const receipts = [];
     let revocationAvailable = true;
     let eventTypes = ['ticket.created'];
-    const counts = { consents: 0, refreshes: 0, polls: 0, initialPolls: 0, revocations: [] };
+    const counts = { consents: 0, tokenRequests: 0, refreshes: 0, polls: 0, initialPolls: 0, revocations: [] };
     const s = createServer(tls, async (req, res) => {
         const json = (obj, status = 200) => {
             res.writeHead(status, { 'content-type': 'application/json' });
@@ -88,6 +88,7 @@ export async function privateTickets(tls) {
                 return res.end();
             }
             if (pathname === '/token') {
+                counts.tokenRequests++;
                 const f = new URLSearchParams(body);
                 assert.equal(f.get('resource'), resource);
                 assert.ok(clients.has(f.get('client_id')));

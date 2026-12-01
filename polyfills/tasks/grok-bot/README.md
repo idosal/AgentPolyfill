@@ -2,6 +2,8 @@
 
 Grok can start an allowed job, check its status, and cancel it. With `--chat-choices`, a running job can ask you to pick one option in the chat. Set **Reply to task choice → Needs approval** to review the answer before Grok sends it to the publisher. Use this for ordinary preferences such as ink color or file format.
 
+Denying **Reply to task choice** withholds the answer. The job can stay pending. To require approval for starting a job, set **Needs approval** on both `run_task` and each named job tool that can start it. Set it on `cancel_task` to review cancellation.
+
 [Set up the Tasks connector](../../../docs/muse-grok.md#set-up-grok-bot) or [read the Tasks guide](https://agentpolyfill.com/guide/tasks#grok-bot).
 
 Both recordings use the same connector in Grok Bot 1.4.0 for macOS.
