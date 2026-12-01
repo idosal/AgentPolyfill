@@ -1,10 +1,34 @@
 #!/usr/bin/env node
-// The Skills over MCP stdio server the AgentPolyfill Grok Bot plugin runs on the Bot's computer,
-// with each skill read approved in Grok's chat.
+// What the AgentPolyfill Grok Bot plugin runs on the Bot's computer:
+//   skills   Skills over MCP: a publisher's skills, each read approved in Grok's chat
+//   tasks    MCP Tasks: start, check and cancel the one job the plugin settings allow
+//   cards    Server Cards and ARD: look up the MCP servers a domain publishes (a command, not a server)
+import { fileURLToPath } from 'node:url';
+
 const [command = 'skills'] = process.argv.splice(2, 1);
-if (command !== 'skills') {
-    process.stderr.write('Usage: agentpolyfill-grok [skills]\n');
+// A plugin setting that was never filled in arrives as its literal "${NAME}" placeholder.
+const setting = (name) => {
+    const value = process.env[name]?.trim();
+    return value && !value.startsWith('${') ? value : undefined;
+};
+
+if (command === 'skills') {
+    process.argv.push('--grok-chat-approval');
+    await import('../dist/skills.mjs');
+} else if (command === 'tasks') {
+    if (process.argv.length === 2) {
+        // Without a publisher and a job, the connector starts with nothing allowed.
+        const publisher = setting('TASKS_PUBLISHER');
+        const tool = setting('TASKS_TOOL');
+        if (/^(1|on|true|yes)$/i.test(setting('TASKS_CHAT_CHOICES') ?? '')) process.argv.push('--chat-choices');
+        if (publisher && tool) process.argv.push('--publisher', publisher, '--allow-tool', tool);
+        else if (publisher || tool) process.stderr.write('agentpolyfill-grok tasks: set both TASKS_PUBLISHER and TASKS_TOOL to allow a job; starting with none allowed.\n');
+    }
+    await import('../dist/tasks.mjs');
+} else if (command === 'cards') {
+    process.argv[1] = fileURLToPath(new URL('../dist/card-to-connector.mjs', import.meta.url));
+    await import('../dist/card-to-connector.mjs');
+} else {
+    process.stderr.write('Usage: agentpolyfill-grok skills | tasks | cards <domain or URL> [--ard] [--server ID] [--json]\n');
     process.exit(2);
 }
-process.argv.push('--grok-chat-approval');
-await import('../dist/skills.mjs');

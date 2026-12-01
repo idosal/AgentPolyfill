@@ -3,6 +3,15 @@
     "agentpolyfill-skills": {
       "command": "npx",
       "args": ["-y", "agentpolyfill-grok@0.1.0", "skills"]
+    },
+    "agentpolyfill-tasks": {
+      "command": "npx",
+      "args": ["-y", "agentpolyfill-grok@0.1.0", "tasks"],
+      "env": {
+        "TASKS_PUBLISHER": "${TASKS_PUBLISHER}",
+        "TASKS_TOOL": "${TASKS_TOOL}",
+        "TASKS_CHAT_CHOICES": "${TASKS_CHAT_CHOICES}"
+      }
     }
   }
 }

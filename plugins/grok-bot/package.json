@@ -1,7 +1,7 @@
 {
   "name": "agentpolyfill-grok",
   "version": "0.1.0",
-  "description": "Skills over MCP for Grok Bot: the stdio server the AgentPolyfill Grok Bot plugin runs on the Bot's computer.",
+  "description": "Skills over MCP, MCP Tasks, and Server Cards and ARD discovery for Grok Bot: what the AgentPolyfill Grok Bot plugin runs on the Bot's computer.",
   "type": "module",
   "bin": {
     "agentpolyfill-grok": "bin/agentpolyfill-grok.mjs"

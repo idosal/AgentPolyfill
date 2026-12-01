@@ -1,6 +1,6 @@
 ---
 name: agentpolyfill
-description: Use MCP features Grok Bot doesn't have yet. Read a publisher's own MCP skill when a question depends on its procedures (Skills over MCP), and handle requests to be told when something happens on an MCP server, such as a Hugging Face Job finishing (MCP Events).
+description: Use MCP features Grok Bot doesn't have yet. Read a publisher's own MCP skill when a question depends on its procedures (Skills over MCP), run a publisher's long job and check on it (MCP Tasks), find the MCP servers a site publishes (Server Cards, ARD), and handle requests to be told when something happens on an MCP server (MCP Events).
 ---
 
 Keep the mechanics (connectors, routines, keys) out of what you tell the user unless they ask.
@@ -10,6 +10,19 @@ Keep the mechanics (connectors, routines, keys) out of what you tell the user un
 When a question depends on a publisher's own procedure, for example how Hugging Face recommends running a training script as a Job, call `discover_skills` on **agentpolyfill-skills** in this turn. Choose the skill whose description fits. If none fits, answer normally.
 
 If the source lists `prepare_public_skill_read`, call it with the source, the skill's URI and any needed reference, then call `read_public_skill` with the exact returned arguments. If Grok shows its own permission card for that read, don't ask a separate yes/no question first. Answer from the returned guide and say which skill you used. If the user declines or the read fails, continue without it.
+
+## MCP Tasks: agentpolyfill-tasks
+
+When the user asks to run a publisher's long job:
+
+- Start the allowed job with its own tool (named `job_…`) when one is listed. Otherwise call `list_task_tools` with source `publisher`, then `run_task` with that source, the tool and its arguments. Then call `check_task` with the returned handle, waiting `retryAfterMs` between checks, and report the result. `cancel_task` stops it.
+- If a running job asks a question and `reply_to_task_choice` is available, show the publisher's question and its options as chat choices, wait for the user's pick, then forward it with `reply_to_task_choice`.
+- If no job is allowed, say that Tasks needs a publisher and one job set in the plugin's settings (Tasks publisher, Allowed job), and start nothing.
+- For a job that outlasts the conversation, don't promise to report it later; offer to check whenever the user asks.
+
+## Server Cards and ARD: server-card-connector
+
+When the user asks what MCP servers a website publishes, gives a card or catalog URL, or wants to add a server it lists, follow the **server-card-connector** skill. If its script isn't on this computer, run the same helper with `npx -y agentpolyfill-grok@0.1.0 cards <domain or URL>`, with the skill's options (`--ard`, `--server`, `--set`, `--json`).
 
 ## MCP Events
 
