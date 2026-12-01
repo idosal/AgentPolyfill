@@ -38,7 +38,7 @@
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:e9ab3fcdc75ad31441f11160d96c84abebb68bfb2430283d5b4b7c82d7ced883"
+        "digest": "sha256:2bb2dd34b9f20378b3140fc89279358f171b4232492b8c70c727311b35f7f889"
       },
       "availability": {
         "status": "available"
