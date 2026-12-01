@@ -8,7 +8,7 @@ Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelconte
 2. **The bot keeps the key in a routine.** It creates one routine, "AgentPolyfill events", with a **Watch an app** trigger on this connector that calls `check_events` with `{"key": "<key>"}`. Grok stores the key in the trigger and passes it on every check.
 3. **Grok runs the routine when something is new.** `check_events` polls each watch once (`events/poll`, within a 20 s budget) and returns the events received in the last day. Grok's trigger starts a run only for event ids it hasn't seen before, so the bot speaks up once per event, and a check made by hand never hides an event from the routine.
 
-Nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events. A key unused for 30 days is deleted with everything it holds.
+Nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events, encrypted (see [Trust](#trust)). A key unused for 30 days is deleted with everything it holds.
 
 The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../worker/src/mcp-client.ts`](../worker/src/mcp-client.ts), [`../worker/src/mcp-server.ts`](../worker/src/mcp-server.ts)). The rate limiting is the Claude Code public relay's ([`../../claude-code/mod/relay/src/limits.ts`](../../claude-code/mod/relay/src/limits.ts)).
 
@@ -46,7 +46,11 @@ New keys are limited for everyone together because Grok's requests come from a f
 
 ## Trust
 
-A watch key is a bearer secret: whoever has it can read that key's watches and events. Grok keeps it in the routine's trigger. Whoever operates a deployment can read the watches and events stored for every key; the front page says who the operator is (`OPERATOR`) and where to report misuse (`ABUSE_CONTACT`). For data nobody else can read, run your own Worker ([`../worker`](../worker)).
+**Stored data is encrypted per key.** Each watch's server, event, arguments, note and cursor, and each received event, are sealed with AES-256-GCM under a key derived (HKDF-SHA-256) from the watch key. The hub never stores the watch key: its Durable Object is named by the key's SHA-256 hash, and each call derives the storage key again from the key it carries. Storage holds only watch ids, timestamps, keyed event fingerprints and ciphertext, so reading it, by the operator or anyone else, shows none of what a user watches.
+
+**In transit, the hub sees the data.** While it handles a check it decrypts the watches, calls the publishers and returns the events, so whoever controls the running code could read them then. Request logs are off (`observability` disabled), and the code is open. For events no one else ever handles, run your own copy (below), your own Events Worker ([`../worker`](../worker)), or the Events bridge on your own computer ([`..`](..)).
+
+A watch key is a bearer secret: whoever has it can read that key's watches and events. Grok keeps it in the routine's trigger. The front page says who the operator is (`OPERATOR`) and where to report misuse (`ABUSE_CONTACT`).
 
 ## Deploy
 
@@ -57,7 +61,9 @@ npm install
 npm run deploy
 ```
 
-Set `OPERATOR` and `ABUSE_CONTACT` in `wrangler.jsonc` to the operator's own. The plugin's connector URL is the deployment's `https://…/mcp`.
+Set `OPERATOR` and `ABUSE_CONTACT` in `wrangler.jsonc` to the operator's own. The add-on's connector URL is the deployment's `https://…/mcp`.
+
+The hub needs no secrets or other storage, so anyone can run their own copy the same way and add its `https://…/mcp` URL in Grok Bot as a Remote HTTPS custom connector with no headers. Then no one else handles their events.
 
 ## Develop
 

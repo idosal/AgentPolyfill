@@ -3,6 +3,10 @@
 // A watch key is a capability. The bot gets one from its first watch_event and keeps it in its
 // "Watch an app" routine, which passes it to check_events on every poll. Nobody signs in.
 //
+// Everything a user's watches say is stored encrypted (AES-GCM) under a key derived from their
+// watch key, which this hub never stores: the object is named by the watch key's hash, and each
+// call brings the derived key with it. Storage alone shows only ids, timestamps and ciphertext.
+//
 // Nothing polls on a timer. checkEvents polls each watch once, within a time budget, keeps what
 // is new, and returns every event received in the last day. Grok's trigger starts a run only for
 // event ids it hasn't seen, so a check made by hand never hides an event from the routine. A key
@@ -56,6 +60,32 @@ export async function eventTypes(c: UpstreamMcpClient): Promise<EventType[]> {
     return (await c.listEventTypes()).eventTypes;
 }
 
+// ---- Encryption at rest -------------------------------------------------------------------------
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+async function aes(secret: Uint8Array): Promise<CryptoKey> {
+    if (!(secret instanceof Uint8Array) || secret.byteLength !== 32) throw new Error('Missing storage key.');
+    return crypto.subtle.importKey('raw', new Uint8Array(secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(key: CryptoKey, value: unknown): Promise<string> {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(value))));
+    return b64(iv) + '.' + b64(sealed);
+}
+async function unseal<T>(key: CryptoKey, text: string): Promise<T> {
+    const [iv, body] = text.split('.');
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv!) }, key, unb64(body!));
+    return JSON.parse(new TextDecoder().decode(plain)) as T;
+}
+/** A stable, keyed id for an event, so a repeat is skipped without storing the publisher's id in the clear. */
+async function eventRowId(secret: Uint8Array, eventId: string): Promise<string> {
+    const k = await crypto.subtle.importKey('raw', new Uint8Array(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode('event:' + eventId)));
+    return [...mac.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export class Tenant extends DurableObject<Env> {
     #sql: SqlStorage;
 
@@ -66,17 +96,29 @@ export class Tenant extends DurableObject<Env> {
     }
 
     #schema() {
-        this.#sql.exec(`CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, server TEXT NOT NULL, event TEXT NOT NULL,
-                args TEXT NOT NULL, note TEXT, cursor TEXT, created TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, received INTEGER NOT NULL, body TEXT NOT NULL);
+        this.#sql.exec(`CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, created TEXT NOT NULL, sealed TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS event (id TEXT PRIMARY KEY, watch TEXT NOT NULL, received INTEGER NOT NULL, sealed TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
     }
 
-    #watches(): Watch[] {
-        return this.#sql.exec('SELECT * FROM watches ORDER BY created').toArray().map((r: Row) => ({
-            id: String(r.id), server: String(r.server), event: String(r.event), args: JSON.parse(String(r.args)),
-            note: r.note === null ? null : String(r.note), cursor: r.cursor === null ? null : String(r.cursor), created: String(r.created),
-        }));
+    async #watches(key: CryptoKey): Promise<Watch[]> {
+        const rows = this.#sql.exec('SELECT id, created, sealed FROM watch ORDER BY created').toArray();
+        return Promise.all(rows.map(async (r: Row) => ({ ...(await unseal<Omit<Watch, 'id' | 'created'>>(key, String(r.sealed))), id: String(r.id), created: String(r.created) })));
+    }
+
+    async #insert(key: CryptoKey, w: Watch) {
+        const { id, created, ...secret } = w;
+        this.#sql.exec('INSERT INTO watch (id, created, sealed) VALUES (?, ?, ?)', id, created, await seal(key, secret));
+    }
+
+    /** Re-seal an existing watch. A watch removed while a check was polling stays removed. */
+    async #update(key: CryptoKey, w: Watch) {
+        const { id, created: _created, ...secret } = w;
+        this.#sql.exec('UPDATE watch SET sealed = ? WHERE id = ?', await seal(key, secret), id);
+    }
+
+    #count(): number {
+        return Number(this.#sql.exec('SELECT count(*) AS n FROM watch').one().n);
     }
 
     async #touch() {
@@ -94,26 +136,27 @@ export class Tenant extends DurableObject<Env> {
         await this.#touch();
     }
 
-    async watchEvent(server: string, event: string, args: Record<string, unknown>, note: string | null) {
+    async watchEvent(secret: Uint8Array, server: string, event: string, args: Record<string, unknown>, note: string | null) {
+        const key = await aes(secret);
         await this.#touch();
-        if (this.#watches().length >= MAX_WATCHES) throw new Error('Too many watches. Remove one with unwatch_event.');
+        if (this.#count() >= MAX_WATCHES) throw new Error('Too many watches. Remove one with unwatch_event.');
         const c = client(server, this.env);
         const type = (await eventTypes(c)).find((t) => t.name === event);
         if (!type) throw new Error(`${server} has no event "${event}". Call list_event_types.`);
         if (!type.delivery.includes('poll')) throw new Error(`"${event}" is not offered by polling, which this hub uses.`);
         const first = await c.poll({ name: event, arguments: args, cursor: null }, type.headers);
         const watch: Watch = { id: 'w-' + crypto.randomUUID().slice(0, 8), server, event, args, note, cursor: first.cursor ?? null, created: new Date().toISOString() };
-        this.#sql.exec('INSERT INTO watches (id, server, event, args, note, cursor, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            watch.id, server, event, JSON.stringify(args), note, watch.cursor, watch.created);
+        await this.#insert(key, watch);
         return { watch: watch.id, alreadyHappened: first.events.map((e) => report(watch, e)) };
     }
 
-    async checkEvents() {
+    async checkEvents(secret: Uint8Array) {
+        const key = await aes(secret);
         await this.#touch();
         const started = Date.now();
         const errors: string[] = [];
         const types = new Map<string, EventType[]>();
-        for (const w of this.#watches()) {
+        for (const w of await this.#watches(key)) {
             if (Date.now() - started > CHECK_BUDGET_MS) {
                 errors.push(`${w.id}: not checked this time (time budget)`);
                 continue;
@@ -127,30 +170,33 @@ export class Tenant extends DurableObject<Env> {
                 const now = Date.now();
                 for (const e of r.events) {
                     const item = report(w, e);
-                    this.#sql.exec('INSERT OR IGNORE INTO events (id, received, body) VALUES (?, ?, ?)', item.eventId, now, JSON.stringify(item));
+                    this.#sql.exec('INSERT OR IGNORE INTO event (id, watch, received, sealed) VALUES (?, ?, ?, ?)',
+                        await eventRowId(secret, item.eventId), w.id, now, await seal(key, item));
                 }
-                if (r.cursor !== undefined) this.#sql.exec('UPDATE watches SET cursor = ? WHERE id = ?', r.cursor, w.id);
+                if (r.cursor !== undefined) await this.#update(key, { ...w, cursor: r.cursor });
             } catch (e) {
                 errors.push(`${w.id}: ${e instanceof RpcError || e instanceof Error ? e.message : String(e)}`);
             }
         }
-        this.#sql.exec('DELETE FROM events WHERE received < ?', Date.now() - KEEP_MS);
-        this.#sql.exec('DELETE FROM events WHERE id NOT IN (SELECT id FROM events ORDER BY received DESC LIMIT ?)', KEEP_EVENTS);
-        const events = this.#sql.exec('SELECT body FROM events ORDER BY received, id').toArray().map((r: Row) => JSON.parse(String(r.body)) as Reported);
+        this.#sql.exec('DELETE FROM event WHERE received < ?', Date.now() - KEEP_MS);
+        this.#sql.exec('DELETE FROM event WHERE id NOT IN (SELECT id FROM event ORDER BY received DESC LIMIT ?)', KEEP_EVENTS);
+        const rows = this.#sql.exec('SELECT sealed FROM event ORDER BY received, rowid').toArray();
+        const events = await Promise.all(rows.map((r: Row) => unseal<Reported>(key, String(r.sealed))));
         return { events, ...(errors.length ? { errors } : {}) };
     }
 
-    async listWatches() {
+    async listWatches(secret: Uint8Array) {
+        const key = await aes(secret);
         await this.#touch();
-        return this.#watches().map(({ id, server, event, args, note, created }) => ({ id, server, event, arguments: args, note, created }));
+        return (await this.#watches(key)).map(({ id, server, event, args, note, created }) => ({ id, server, event, arguments: args, note, created }));
     }
 
     async unwatch(id: string) {
         await this.#touch();
-        const before = this.#watches().length;
-        this.#sql.exec('DELETE FROM watches WHERE id = ?', id);
-        this.#sql.exec('DELETE FROM events WHERE id LIKE ?', id + ':%');
-        return before === this.#watches().length ? 'No such watch.' : 'Stopped.';
+        const before = this.#count();
+        this.#sql.exec('DELETE FROM watch WHERE id = ?', id);
+        this.#sql.exec('DELETE FROM event WHERE watch = ?', id);
+        return before === this.#count() ? 'No such watch.' : 'Stopped.';
     }
 
     /** "Delete my data": every watch, cursor and event this key holds; the key stops working. */
