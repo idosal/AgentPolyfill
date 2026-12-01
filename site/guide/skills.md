@@ -307,7 +307,20 @@ the owner’s Mac:
    guide, its approval card can show the publisher and files under **Details**.
    Protected publishers using the reader's own login still ask on the Mac.
 
-[Watch the in-chat read in Grok Bot 1.4.0](https://github.com/idosal/AgentPolyfill/blob/main/docs/media/demos/muse-grok/grok-skills-in-chat.mp4). The test publisher offered two guides. Declining produced zero file reads. On the retry, allowing the read fetched only the camera guide. The last part of the video shows the saved approval and answer.
+In Grok Bot 1.4.0, the test publisher offered two guides. Choosing **Not now**
+prevented any file read. Choosing **Allow** on the retry let Grok read only the
+camera guide.
+
+<Recording
+  src="/media/grok-skills-in-chat.mp4"
+  poster="/media/grok-skills-in-chat.jpg"
+  :width="648"
+  :height="544"
+  :autoplay="false"
+  :loop="false"
+  alt="Grok picks Northline Workshop’s camera returns guide and asks permission to read it in chat."
+  caption="The recording shows the live denial, then the saved one-time approval and Grok’s answer."
+/>
 
 Checked in Grok Bot 1.3.0: Grok chose a new public publisher’s guide on the
 first question. The first approval expired; on the retry, one approved read

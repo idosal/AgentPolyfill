@@ -149,6 +149,14 @@
     {
       "file": "grok-tasks-report.jpg",
       "from": "docs/media/demos/muse-grok/grok-tasks-report.jpg"
+    },
+    {
+      "file": "grok-skills-in-chat.mp4",
+      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.mp4"
+    },
+    {
+      "file": "grok-skills-in-chat.jpg",
+      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.jpg"
     }
   ],
   "derived": [

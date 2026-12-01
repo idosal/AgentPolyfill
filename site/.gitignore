@@ -7,6 +7,7 @@ public/media/*.mp4
 public/media/tasks-codex.jpg
 public/media/grok-tasks-badge.jpg
 public/media/grok-tasks-report.jpg
+public/media/grok-skills-in-chat.jpg
 # The launch video and the polyfill cuts ("launch" and "cuts" in media.json) are
 # committed, so Cloudflare can build the site from git alone.
 !public/media/launch.mp4
