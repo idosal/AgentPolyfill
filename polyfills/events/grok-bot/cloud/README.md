@@ -41,7 +41,7 @@ New keys are limited for everyone together because Grok's requests come from a f
 
 - **No credentials for publishers.** Only servers that offer Events without sign-in. Hugging Face's MCP server offers Events only to a signed-in user, so Hugging Face job events are not available through this hub.
 - **Poll delivery only.** Event types offered only by webhook or push are refused.
-- **Latency is Grok's.** Grok decides how often the trigger checks; in one test the bot reported an event about 11 minutes after it happened.
+- **Latency is the trigger's interval.** Grok's "Watch an app" trigger checks every 10 minutes unless the routine asks for another interval; in one test the bot reported an event about 11 minutes after it happened. The trigger works only in the user's own chat with a personal Bot, and must be the routine's only trigger.
 - **Tool changes need care.** Grok keeps a connector's tool list from when it was added and checks calls against it. Change tools only compatibly, or serve an incompatible version at a new URL.
 
 ## Trust
