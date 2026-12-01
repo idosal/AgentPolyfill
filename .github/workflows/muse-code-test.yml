@@ -44,6 +44,7 @@ jobs:
           for dir in skills/codex skills/core tasks/core events/core events/codex events/muse ard/codex server-cards/codex; do
             npm ci --prefix "polyfills/$dir"
           done
+          npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
       - name: Verify Muse plugin bundles and notices
         run: |
           for feature in skills tasks events; do

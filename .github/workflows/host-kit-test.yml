@@ -57,6 +57,7 @@ jobs:
           for dir in skills/codex skills/core tasks/core events/core events/codex events/muse server-cards/codex; do
             npm ci --prefix "polyfills/$dir"
           done
+          npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
       - name: Typecheck the shared runtime and verify the bundled routine
         run: |
           polyfills/skills/codex/node_modules/.bin/tsc -p tools/muse-grok
