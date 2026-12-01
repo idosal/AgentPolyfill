@@ -9,7 +9,8 @@
   "files": [
     "bin",
     "dist",
-    "THIRD_PARTY_LICENSES.txt"
+    "THIRD_PARTY_LICENSES.txt",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.18"

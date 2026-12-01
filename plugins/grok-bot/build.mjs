@@ -21,3 +21,11 @@ for (const [name, dir, entry] of entries) {
         writeFileSync(out, text);
     }
 }
+// The bundle carries the same third-party code as the Muse Skills server, so it ships the same notices.
+for (const [from, to] of [['polyfills/skills/muse/plugin/THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_LICENSES.txt'], ['LICENSE', 'LICENSE']]) {
+    const text = readFileSync(resolve(root, from), 'utf8');
+    const out = resolve(root, 'plugins/grok-bot', to);
+    if (process.argv.includes('--check')) {
+        if (readFileSync(out, 'utf8') !== text) throw Error('Rebuild ' + out);
+    } else writeFileSync(out, text);
+}
