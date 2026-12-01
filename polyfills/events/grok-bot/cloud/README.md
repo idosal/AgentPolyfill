@@ -1,6 +1,6 @@
 # AgentPolyfill Events Cloud
 
-Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The AgentPolyfill plugin itself keeps events on the Bot's computer and reports them when the user next writes; the optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user without being asked. Grok offers the add-on alongside the user's own Events Worker ([`../worker`](../worker)), which nobody else can see into.
+Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user about an event without being asked. When a user asks for events, the AgentPolyfill plugin offers this add-on alongside two options nobody else can see into: the user's own Events Worker ([`../worker`](../worker)) and the Events bridge on their own computer ([`..`](..)).
 
 ## How it works
 
