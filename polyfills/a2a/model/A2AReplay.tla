@@ -1,6 +1,6 @@
 ---- MODULE A2AReplay ----
 EXTENDS Naturals
-CONSTANTS Correlated, RemoteDedup
+CONSTANTS Correlated, RemoteDedup, ClaimBeforeSend
 Q == 1..2
 VARIABLES pending, phase, captured, receipts, seen, effects, mismatched
 vars == <<pending, phase, captured, receipts, seen, effects, mismatched>>
@@ -13,7 +13,8 @@ Init == /\ pending = 1 /\ phase = "idle" /\ captured = 0
 \* An old or already-receipted form yields an acknowledgement without a send (stuttering).
 ReadAnswer(q) == /\ phase = "idle" /\ pending = q /\ q \notin receipts
                  /\ phase' = "checked" /\ captured' = q
-                 /\ UNCHANGED <<pending, receipts, seen, effects, mismatched>>
+                 /\ receipts' = IF ClaimBeforeSend THEN receipts \cup {q} ELSE receipts
+                 /\ UNCHANGED <<pending, seen, effects, mismatched>>
 
 \* The remote status is independent of the adapter's transaction. At 3 it is terminal.
 Advance == /\ pending \in Q /\ pending' = pending + 1

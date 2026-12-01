@@ -19,6 +19,7 @@ from .agent import AdapterError, Agent, limit_response
 from .tasks import content, question, snapshot
 from .antigravity import Foreground, RESUME
 from .reviewed import ANSWER, CONFIRM, Reviewed
+from .grok import GrokConnector
 
 REV = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
@@ -85,7 +86,7 @@ class Adapter:
             self.db.execute("INSERT INTO tasks VALUES (:handle,:endpoint,:remote,:context,:created)", record)
         return {**snapshot(task, record, self.agent.structured), "resultType": "task"}
 
-    async def update(self, record, responses):
+    async def update(self, record, responses, *, claim_before_send=False):
         if not isinstance(responses, dict):
             raise AdapterError("Expected inputResponses.")
         # Different stdio processes can back the same session after a restart.
@@ -96,6 +97,8 @@ class Adapter:
             if task.id != record["remote"] or task.context_id != record["context"]:
                 raise AdapterError("The agent returned a different task or context.")
             if task.status.state not in (a2a.TASK_STATE_INPUT_REQUIRED, a2a.TASK_STATE_AUTH_REQUIRED):
+                if claim_before_send:
+                    raise AdapterError("The agent is no longer waiting for this reply.")
                 return {}
             q = question(task, self.agent.structured)
             receipt = (record["handle"], q.key)
@@ -103,11 +106,18 @@ class Adapter:
                 q.key not in responses
                 or self.db.execute("SELECT 1 FROM answers WHERE handle=? AND question=?", receipt).fetchone()
             ):
+                if claim_before_send:
+                    raise AdapterError("The question changed or this answer was already attempted. Check the delegation.")
                 return {}
             if not isinstance(responses[q.key], dict):
                 raise AdapterError("Expected an elicitation response.")
             reply = q.reply(task, responses[q.key])
             if reply is not None:
+                if claim_before_send:
+                    # Grok can retry a tool call after a disconnect. Keep the receipt even
+                    # if the peer accepted the reply and its acknowledgement was lost.
+                    self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
+                    self.db.commit()
                 result = await self.agent.send(reply)
                 kind = result.WhichOneof("payload")
                 if kind == "task":
@@ -123,7 +133,8 @@ class Adapter:
                     raise AdapterError(
                         "The agent did not acknowledge the continuation on the original task.", -32603
                     )
-            self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
+            if not claim_before_send or reply is None:
+                self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
         return {}
 
     async def dispatch(self, method, params):
@@ -171,14 +182,7 @@ class Adapter:
             if params.get("name") != "delegate":
                 raise AdapterError("Unknown tool.")
             return await self.start(params.get("arguments"))
-        handle = params.get("taskId")
-        if not isinstance(handle, str):
-            raise AdapterError("Expected a task handle.")
-        record = self.db.execute(
-            "SELECT * FROM tasks WHERE handle=? AND endpoint=?", (handle, self.agent.url)
-        ).fetchone()
-        if not record:
-            raise AdapterError("Unknown task for this agent.")
+        record = self.task_record(params.get("taskId"))
         if method == "tasks/get":
             task = await self.agent.get(record["remote"])
             return snapshot(task, record, self.agent.structured)
@@ -186,6 +190,16 @@ class Adapter:
             return await self.update(record, params.get("inputResponses"))
         await self.agent.cancel(record["remote"])
         return {}
+
+    def task_record(self, handle):
+        if not isinstance(handle, str):
+            raise AdapterError("Expected a task handle.")
+        record = self.db.execute(
+            "SELECT * FROM tasks WHERE handle=? AND endpoint=?", (handle, self.agent.url)
+        ).fetchone()
+        if not record:
+            raise AdapterError("Unknown task for this agent.")
+        return record
 
 
 async def serve(adapter):
@@ -269,7 +283,7 @@ async def run(args):
         adapter = Adapter(Agent(http, args.url, args.serve_credentials, args.bearer_env, args.bearer_file), args.state_dir, args.antigravity,
                           [*args.approval_hook, "redeem", args.agent_name, str(args.state_dir)] if args.approval_hook else None)
         try:
-            await serve(adapter)
+            await serve(GrokConnector(adapter) if args.grok_bot else adapter)
         finally:
             adapter.db.close()
 
@@ -280,10 +294,10 @@ def main():
     parser.add_argument("--codex-plugin-config", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--disabled", action="store_true", help="Stand down without opening the agent or task store")
     parser.add_argument("--url", required=True, help="Configured A2A agent base URL")
-    parser.add_argument(
-        "--state-dir", type=Path, default=Path.home() / ".local" / "state" / "agentpolyfill-a2a"
-    )
-    parser.add_argument("--antigravity", action="store_true", help="Use active-turn forms in Antigravity when Tasks is unavailable")
+    parser.add_argument("--state-dir", type=Path, help="Private directory for task handles and reply receipts")
+    host = parser.add_mutually_exclusive_group()
+    host.add_argument("--antigravity", action="store_true", help="Use active-turn forms in Antigravity when Tasks is unavailable")
+    host.add_argument("--grok-bot", action="store_true", help="Serve ordinary MCP tools on Grok's Command connector. Set delegate, reply_to_agent and cancel_delegation to Needs approval in Grok.")
     parser.add_argument("--approval-hook", nargs=2, metavar=("NODE", "SCRIPT"), help="Use the installed Antigravity permission hook")
     parser.add_argument("--agent-name", help="Antigravity MCP server name")
     auth = parser.add_mutually_exclusive_group()
@@ -294,7 +308,12 @@ def main():
     auth.add_argument(
         "--serve-credentials", metavar="PATH", help="Use this a2a-serve executable's credential helper"
     )
-    asyncio.run(run(parser.parse_args()))
+    args = parser.parse_args()
+    if args.state_dir is None:
+        args.state_dir = Path.home() / ".local" / "state" / "agentpolyfill-a2a"
+        if args.grok_bot:
+            args.state_dir /= "grok-bot"
+    asyncio.run(run(args))
 
 
 if __name__ == "__main__":

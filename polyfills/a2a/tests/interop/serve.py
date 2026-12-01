@@ -11,6 +11,7 @@ import time
 import tomllib
 
 from codex_chat import exercise_chat
+from grok_command import exercise as exercise_grok
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -74,7 +75,7 @@ def marketplace_directory(source, env, home):
     return [directory["command"], str(root / directory["args"][0])]
 
 
-def exercise(serve, base, marketplace=None):
+def exercise(serve, base, marketplace=None, grok=False):
     work, home = base / "agent", base / "home"
     work.mkdir()
     home.mkdir()
@@ -117,6 +118,9 @@ def exercise(serve, base, marketplace=None):
         invitation = json.loads(cli("pair", "invite", "test-caller", "-o", "json"))
         cli("pair", "join", url, invitation["code"])
         package = Path(__file__).resolve().parents[2]
+        if grok:
+            exercise_grok(package, url, serve, env, remote_count)
+            return
         def configured(name):
             profile = tomllib.loads((home / ".codex/config.toml").read_text())["mcp_servers"]
             entry = profile[name]
@@ -221,7 +225,9 @@ def exercise(serve, base, marketplace=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("serve", type=Path)
-    parser.add_argument("--marketplace", help="Install from this local path or public owner/repo")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--marketplace", help="Install from this local path or public owner/repo")
+    mode.add_argument("--grok", action="store_true", help="Use the Grok Command connector")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="a2a-", dir=os.environ.get("A2A_TEST_TMP", "/tmp")) as directory:
-        exercise(args.serve.resolve(strict=True), Path(directory).resolve(), args.marketplace)
+        exercise(args.serve.resolve(strict=True), Path(directory).resolve(), args.marketplace, args.grok)
