@@ -3,8 +3,13 @@
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2023", "DOM"],
-    "types": ["node"],
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
     "strict": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
@@ -12,5 +17,8 @@
     "verbatimModuleSyntax": true,
     "noEmit": true
   },
-  "include": ["worker-configuration.d.ts", "src/**/*.ts", "../worker/src/mcp-client.ts", "../worker/src/mcp-server.ts", "../worker/src/crypto.ts"]
+  "include": [
+    "worker-configuration.d.ts",
+    "src/**/*.ts"
+  ]
 }

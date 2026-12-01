@@ -1,6 +1,8 @@
 {
-  // AgentPolyfill Events Cloud: hosted MCP Events for Grok Bot, with nothing to connect.
-  // Deploy on a Workers Paid account that holds nothing else, with billing notifications on.
+  // AgentPolyfill Events Cloud: MCP Events for Grok Bot, with nothing to connect.
+  // This file deploys your own copy (npm run deploy, or Cloudflare's Deploy button). The public
+  // instance uses wrangler.hosted.jsonc. A copy anyone else uses belongs on a Workers Paid account
+  // that holds nothing else, with billing notifications on.
   "name": "agentpolyfill-events-cloud",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-30",
@@ -17,8 +19,9 @@
   "vars": {
     // Refuse requests when a rate limit can't be checked.
     "REQUIRE_LIMITS": "1",
-    "OPERATOR": "Ido Salomon (https://github.com/idosal)",
-    "ABUSE_CONTACT": "https://github.com/idosal/AgentPolyfill/security/advisories/new",
+    // Said on the front page. Set both if others will use your copy.
+    "OPERATOR": "",
+    "ABUSE_CONTACT": "",
     "MCP_EVENTS_PRE_STANDARD": ""
   },
   // Watch keys are capabilities: keep request logs off.

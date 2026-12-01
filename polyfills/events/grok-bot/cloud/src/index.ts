@@ -9,8 +9,8 @@
 // Fused from the self-hosted Grok Worker (its SEP-3415 client and MCP server) and the Claude Code
 // public relay (its rate limits and capability-key model).
 
-import { handleMcpRequest, type ToolDefinition, type ToolResult } from '../../worker/src/mcp-server.ts';
-import { allowed, senderKey } from '../../../claude-code/mod/relay/src/limits.ts';
+import { handleMcpRequest, type ToolDefinition, type ToolResult } from './shared/mcp-server.ts';
+import { allowed, senderKey } from './shared/limits.ts';
 import { Tenant, BUILTIN_SERVERS, client, eventTypes, type Env } from './tenant.ts';
 
 export { Tenant };
@@ -138,8 +138,8 @@ export default {
             return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentPolyfill Events Cloud</title>
 <style>body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#1b1f23}small{color:#57606a}</style>
 <h1>AgentPolyfill Events Cloud</h1><p>MCP Events for Grok Bot, part of the AgentPolyfill plugin.</p>
-<p><small>Operated by ${esc(env.OPERATOR ?? 'AgentPolyfill')}. Watches and events are stored encrypted under a key derived from each user's watch key, which is never stored; the running service handles them in transit. A key unused for 30 days is deleted.
-Report misuse: ${esc(env.ABUSE_CONTACT ?? 'https://github.com/idosal/AgentPolyfill')}.</small></p>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+<p><small>${env.OPERATOR ? `Operated by ${esc(env.OPERATOR)}.` : 'A copy run by whoever deployed it.'} Watches and events are stored encrypted under a key derived from each user's watch key, which is never stored; the running service handles them in transit. A key unused for 30 days is deleted.${env.ABUSE_CONTACT ? `
+Report misuse: ${esc(env.ABUSE_CONTACT)}.` : ''}</small></p>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         return new Response('Not found', { status: 404 });
     },

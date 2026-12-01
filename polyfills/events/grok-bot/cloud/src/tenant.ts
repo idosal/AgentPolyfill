@@ -13,7 +13,7 @@
 // unused for 30 days is deleted with everything it holds.
 
 import { DurableObject } from 'cloudflare:workers';
-import { RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType } from '../../worker/src/mcp-client.ts';
+import { RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType } from './shared/mcp-client.ts';
 
 export type Env = {
     KEYS: DurableObjectNamespace<Tenant>;

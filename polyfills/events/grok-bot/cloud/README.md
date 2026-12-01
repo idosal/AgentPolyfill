@@ -1,6 +1,6 @@
 # AgentPolyfill Events Cloud
 
-Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user about an event without being asked. When a user asks for events, the AgentPolyfill plugin offers this add-on alongside two options nobody else can see into: the user's own Events Worker ([`../worker`](../worker)) and the Events bridge on their own computer ([`..`](..)).
+Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user about an event without being asked. When a user asks for events, the AgentPolyfill plugin offers this add-on as the fallback to options nobody else can see into: [their own copy of this Worker](#run-your-own-copy), one click to deploy; their own Events Worker ([`../worker`](../worker)), for publishers that need a sign-in; and the Events bridge on their own computer ([`..`](..)).
 
 ## How it works
 
@@ -10,7 +10,7 @@ Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelconte
 
 Nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events, encrypted (see [Trust](#trust)). A key unused for 30 days is deleted with everything it holds.
 
-The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../worker/src/mcp-client.ts`](../worker/src/mcp-client.ts), [`../worker/src/mcp-server.ts`](../worker/src/mcp-server.ts)). The rate limiting is the Claude Code public relay's ([`../../claude-code/mod/relay/src/limits.ts`](../../claude-code/mod/relay/src/limits.ts)).
+The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../worker/src/mcp-client.ts`](../worker/src/mcp-client.ts), [`../worker/src/mcp-server.ts`](../worker/src/mcp-server.ts)). The rate limiting is the Claude Code public relay's ([`../../claude-code/mod/relay/src/limits.ts`](../../claude-code/mod/relay/src/limits.ts)). Both are copied into `src/shared/` (see [Develop](#develop)).
 
 ## Tools
 
@@ -48,29 +48,30 @@ New keys are limited for everyone together because Grok's requests come from a f
 
 **Stored data is encrypted per key.** Each watch's server, event, arguments, note and cursor, and each received event, are sealed with AES-256-GCM under a key derived (HKDF-SHA-256) from the watch key. The hub never stores the watch key: its Durable Object is named by the key's SHA-256 hash, and each call derives the storage key again from the key it carries. Storage holds only watch ids, timestamps, keyed event fingerprints and ciphertext, so reading it, by the operator or anyone else, shows none of what a user watches.
 
-**In transit, the hub sees the data.** While it handles a check it decrypts the watches, calls the publishers and returns the events, so whoever controls the running code could read them then. Request logs are off (`observability` disabled), and the code is open. For events no one else ever handles, run your own copy (below), your own Events Worker ([`../worker`](../worker)), or the Events bridge on your own computer ([`..`](..)).
+**In transit, the hub sees the data.** While it handles a check it decrypts the watches, calls the publishers and returns the events, so whoever controls the running code could read them then. Request logs are off (`observability` disabled), and the code is open. For events no one else ever handles, [run your own copy](#run-your-own-copy), your own Events Worker ([`../worker`](../worker)), or the Events bridge on your own computer ([`..`](..)).
 
 A watch key is a bearer secret: whoever has it can read that key's watches and events. Grok keeps it in the routine's trigger. The front page says who the operator is (`OPERATOR`) and where to report misuse (`ABUSE_CONTACT`).
 
-## Deploy
+## Run your own copy
 
-Deploy on a Workers Paid account that holds nothing else, with billing notifications on. Requests the Worker refuses still count against the account's quotas.
+The private way to use it: only you handle your events. It needs no secrets or other storage.
 
-```sh
-npm install
-npm run deploy
-```
+1. [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud) Cloudflare copies this folder into a repository of yours and deploys it. Or, from a checkout: `npm install && npm run deploy`.
+2. In Grok Bot: **Connect apps → Add a custom connector → Remote HTTPS**, with your copy's `https://…/mcp` URL and no headers.
+3. Ask Grok to tell you when something happens. It sets up the watch and the routine itself.
 
-Set `OPERATOR` and `ABUSE_CONTACT` in `wrangler.jsonc` to the operator's own. The add-on's connector URL is the deployment's `https://…/mcp`.
+Your copy's front page says nothing about an operator unless you set `OPERATOR` and `ABUSE_CONTACT` in `wrangler.jsonc`; set them if others will use it, and keep such a copy on a Workers Paid account that holds nothing else, with billing notifications on. Requests the Worker refuses still count against the account's quotas.
 
-The hub needs no secrets or other storage, so anyone can run their own copy the same way and add its `https://…/mcp` URL in Grok Bot as a Remote HTTPS custom connector with no headers. Then no one else handles their events.
+The public instance, which the optional AgentPolyfill Events Cloud add-on connects to, deploys from `wrangler.hosted.jsonc`: `npm run deploy:hosted`.
 
 ## Develop
+
+This folder builds on its own: the modules it shares with the self-hosted Worker and the Claude Code relay are copied into `src/shared/` by `npm run sync`, and `npm run check` fails when a copy has drifted from its original.
 
 ```sh
 npm run dev                                   # http://127.0.0.1:8799
 HUB_URL=http://127.0.0.1:8799 npm run e2e     # presses real buttons on the public demo feed
-npm run typecheck
+npm run check
 ```
 
 To try it from Grok Bot, put a tunnel in front of it (`cloudflared tunnel --url http://127.0.0.1:8799`) and add `https://<tunnel-host>/mcp` as a Remote HTTPS custom connector with no headers.

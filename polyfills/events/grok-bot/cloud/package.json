@@ -8,8 +8,11 @@
   "scripts": {
     "dev": "wrangler dev --local",
     "typecheck": "tsc --noEmit -p .",
+    "sync": "node sync-shared.mjs",
+    "check": "node sync-shared.mjs --check && tsc --noEmit -p .",
     "e2e": "node test/e2e.mjs",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "deploy:hosted": "wrangler deploy -c wrangler.hosted.jsonc"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261119.1",
