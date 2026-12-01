@@ -20,7 +20,7 @@ const hosts = [
       'codex plugin add mcp-tasks@agent-polyfill',
     ].join('\n'),
     label: 'Install Events, Skills, Server Cards and Tasks in Codex',
-    note: 'Use Codex 0.172 or newer and Node.js 20+. ARD and A2A are available separately.',
+    note: 'Use Codex 0.172 or newer and Node.js 20+. ARD is available separately.',
   },
   {
     id: 'pi', name: 'Pi', command: 'pi install git:github.com/idosal/AgentPolyfill',
@@ -34,7 +34,7 @@ const hosts = [
   { id: 'antigravity', name: 'Google Antigravity', note: 'Install plugins with the Antigravity CLI. The App and CLI share installed plugins.' },
   { id: 'github-copilot-cli', name: 'GitHub Copilot CLI', note: 'Register a local marketplace and select your plugins. Events and the Tasks fallback use experimental mode.' },
   { id: 'hermes-agent', name: 'Hermes Agent', note: 'Install the plugins on the Hermes gateway and choose the servers each one may use.' },
-  { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks and A2A.' },
+  { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks.' },
 ]
 
 const { frontmatter } = useData()

@@ -15,9 +15,6 @@ plugin finds servers in two ways:
 - **By task.** It asks an ARD registry for a server that can do something, in
   plain words.
 
-ARD only finds MCP servers. To hand work to another agent, see
-[A2A delegation](./a2a), a separate protocol.
-
 <Recording
   cut="ard"
   alt="Claude Code lists the MCP server published by buildkite.com. The user approves searching a local registry, which returns servers from Buildkite and Netlify."

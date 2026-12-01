@@ -360,7 +360,7 @@ in this session. A URL is never taken from the conversation.
   - ARD, which is in [`ard-discovery`](../../ard/claude-code/README.md).
   - Verifying AI Catalog trust manifests and signatures. No card is ever
     called verified.
-  - Agent skills, A2A cards and other artifact types in the same catalogs.
+  - Agent skills and other artifact types in the same catalogs.
     They are counted, not used.
   - Local (stdio) servers, which cards don't describe.
 

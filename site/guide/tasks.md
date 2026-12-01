@@ -14,8 +14,7 @@ The Codex, Pi, OpenCode, Hermes and T3 Code with Pi integrations, and Copilot
 CLI’s opt-in fallback, return to the session when a task finishes or needs
 input. Muse Code and Grok Bot start, check and cancel allowlisted jobs.
 Grok can also collect a single-choice preference during a job. Ask for
-the status to get the result. [A2A delegation](./a2a) uses the same Tasks
-client.
+the status to get the result.
 
 ## Install
 

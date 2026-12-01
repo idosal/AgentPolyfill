@@ -125,32 +125,6 @@
       "alt": "Claude Code lists the MCP server published by buildkite.com. The user approves searching a local registry, which returns servers from Buildkite and Netlify.",
       "link": "/guide/ard",
       "note": "Muse Code and Grok Bot support domain lookups only. Registry searches on supported hosts ask before sharing your query."
-    },
-    {
-      "name": "A2A delegation",
-      "plugin": "a2a",
-      "spec": "Agent2Agent 1.0",
-      "hosts": [
-        "Claude Code",
-        "Codex",
-        "Pi",
-        "T3 Code (Pi)",
-        "OpenCode",
-        "Hermes",
-        "Copilot CLI",
-        "Antigravity CLI"
-      ],
-      "line": "Delegate work to a named agent, answer its questions and receive the result in your chat.",
-      "note": "The interactive runs used Claude Code’s terminal, the Hermes gateway, the Copilot CLI fallback and active Antigravity CLI turns. Muse Code and Grok Bot have no A2A adapter.",
-      "recording": {
-        "src": "/media/a2a-codex-marketplace.mp4",
-        "poster": "/media/a2a-codex-marketplace.jpg",
-        "width": 960,
-        "height": 668,
-        "seconds": 26
-      },
-      "alt": "Codex connects to a paired agent, asks for two file permissions and returns BLUE GREEN.",
-      "link": "/guide/a2a"
     }
   ]
 }

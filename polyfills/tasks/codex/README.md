@@ -57,9 +57,6 @@ local task state is in `~/.codex/mcp-tasks/`.
 
 ## How it works
 
-To delegate to an A2A agent through this same Tasks client, configure the
-[first-party A2A adapter](../../../servers/a2a-tasks/README.md) as a stdio server.
-
 ### From install to the first task
 
 | Step | What you see | If it is missing or declined |

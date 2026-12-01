@@ -2,7 +2,7 @@
 
 Install the plugins you want in Muse Code and open a trusted session. In Grok Bot, Tasks uses an account-wide connector, Events uses a local watcher and a routine, and Server Cards and ARD share a discovery helper. The Skills companion is experimental.
 
-This guide covers Muse Code and Grok Bot. Muse Personal Agent and Grok Build were not tested. In both hosts, Tasks starts, checks and cancels allowlisted jobs. The Grok Tasks reader has an opt-in mode for jobs that ask a single-choice preference. Completion still requires a status check. The Grok Server Cards and ARD helper prepares connector details or a draft message; installing the connector is a separate step in Grok. ARD here means domain lookup only. A2A delegation has no Muse Code or Grok Bot setup.
+This guide covers Muse Code and Grok Bot. Muse Personal Agent and Grok Build were not tested. In both hosts, Tasks starts, checks and cancels allowlisted jobs. The Grok Tasks reader has an opt-in mode for jobs that ask a single-choice preference. Completion still requires a status check. The Grok Server Cards and ARD helper prepares connector details or a draft message; installing the connector is a separate step in Grok. ARD here means domain lookup only.
 
 | Feature | Muse Code | Grok Bot |
 | --- | --- | --- |

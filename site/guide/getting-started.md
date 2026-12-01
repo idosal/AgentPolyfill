@@ -42,7 +42,6 @@ codex plugin add mcp-tasks@agent-polyfill
 codex plugin add ard-discovery@agent-polyfill
 ```
 
-For [A2A delegation](./a2a), also run `codex plugin add a2a@agent-polyfill`.
 
 ### Cursor IDE
 
@@ -243,7 +242,6 @@ The host handles the connection and any required sign-in.
 | [Skills](./skills#try-it) | Load Hugging Face’s local-model skill to choose a quantization for a 7B model. |
 | [Apps](./apps#try-it) | Open a game from the arcade MCP server in the Claude Code terminal. |
 | [Tasks](./tasks#try-it) | Start a task-capable tool, keep working, and read the result when it finishes. |
-| [A2A delegation](./a2a) | Connect a named agent, review its questions, and receive its result in the originating chat. |
 | [ARD](./ard#try-it) | Look up the MCP servers Buildkite publishes through its domain. |
 
 ## Servers behind a sign-in
@@ -277,7 +275,7 @@ it, `/plugin uninstall mcp-skills@agent-polyfill` removes it
 ([Skills](./skills#claude-code)).
 
 In Codex, remove the plugin: `codex plugin remove mcp-events@agent-polyfill`,
-and the same for `mcp-skills`, `mcp-server-cards`, `mcp-tasks`, `ard-discovery` and `a2a`.
+and the same for `mcp-skills`, `mcp-server-cards`, `mcp-tasks` and `ard-discovery`.
 
 **Cursor IDE.** To remove the local plugin, move the `mcp-server-cards` folder out of `~/.cursor/plugins/local/` and restart Cursor. Manage any servers you previously installed separately in **Customize → MCPs**.
 

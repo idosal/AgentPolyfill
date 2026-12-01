@@ -3,7 +3,7 @@ layout: home
 markdownStyles: false
 titleTemplate: false
 title: AgentPolyfill
-description: "Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery and A2A delegation."
+description: "Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery."
 hero:
   name: AgentPolyfill
   text: Polyfills for agent protocols

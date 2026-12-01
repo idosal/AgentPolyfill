@@ -12,7 +12,7 @@ const ogVersion = createHash('sha256')
   .slice(0, 12)
 const ogImage = `${site}/og.jpg?v=${ogVersion}`
 const description =
-  'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery and A2A delegation.'
+  'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery.'
 
 export default defineConfig({
   lang: 'en',
@@ -74,14 +74,13 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security)' },
       {
         text: 'Polyfills',
-        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|a2a|tasks)',
+        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks)',
         items: [
           { text: 'Events', link: '/guide/events' },
           { text: 'Skills', link: '/guide/skills' },
           { text: 'Server Cards', link: '/guide/server-cards' },
           { text: 'Apps', link: '/guide/apps' },
           { text: 'Tasks', link: '/guide/tasks' },
-          { text: 'A2A delegation', link: '/guide/a2a' },
           { text: 'ARD discovery', link: '/guide/ard' },
         ],
       },
@@ -115,7 +114,6 @@ export default defineConfig({
             { text: 'Server Cards', link: '/guide/server-cards' },
             { text: 'Apps', link: '/guide/apps' },
             { text: 'Tasks', link: '/guide/tasks' },
-            { text: 'A2A delegation', link: '/guide/a2a' },
             { text: 'ARD discovery', link: '/guide/ard' },
           ],
         },

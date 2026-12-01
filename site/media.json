@@ -131,10 +131,6 @@
       "from": "docs/media/demos/tasks-codex.jpg"
     },
     {
-      "file": "a2a-codex-marketplace.mp4",
-      "from": "docs/media/demos/a2a-codex-marketplace.mp4"
-    },
-    {
       "file": "grok-tasks-badge.mp4",
       "from": "docs/media/demos/muse-grok/grok-tasks-badge.mp4"
     },
@@ -165,12 +161,6 @@
       "from": "polyfills/events/claude-code/docs/media/demo.mp4",
       "kind": "poster",
       "at": 19
-    },
-    {
-      "file": "a2a-codex-marketplace.jpg",
-      "from": "docs/media/demos/a2a-codex-marketplace.mp4",
-      "kind": "poster",
-      "at": 21
     }
   ]
 }
