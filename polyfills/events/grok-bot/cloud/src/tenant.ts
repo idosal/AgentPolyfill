@@ -30,9 +30,10 @@ const MAX_SERVERS = 16;
 const MAX_EVENT_BYTES = 2048;
 const MAX_NEW_EVENTS = 100;
 const CHECK_BUDGET_MS = 20_000;
+// Public publishers only: this hub holds no credentials, so servers that offer Events only after
+// sign-in (Hugging Face's, for one) are for the local mode or a Worker of your own.
 export const BUILTIN_SERVERS: Record<string, string> = {
     demo: 'https://event-feeds.idosalomon.workers.dev/mcp',
-    huggingface: 'https://huggingface.co/mcp',
 };
 
 export class Tenant extends DurableObject<Env> {
