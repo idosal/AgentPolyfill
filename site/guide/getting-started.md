@@ -206,7 +206,7 @@ covers the install kit, updates and private publishers.
 Install the Skills and Tasks connectors through Grok Bot’s **Connect apps**.
 Set up the Events watcher separately and link it to a Grok routine. The
 commands below use a repository clone and Node.js 22.18+.
-The Tasks and Skills trials used Grok Bot 1.3.0.
+The Skills and basic Tasks trials used Grok Bot 1.3.0. The interactive Tasks recordings used 1.4.0 for macOS.
 
 - **Events.** A watcher on your own machine sends alerts to a webhook-only
   Grok routine. Create its profile:
@@ -221,7 +221,7 @@ The Tasks and Skills trials used Grok Bot 1.3.0.
   [Events in Grok Bot](./events#in-grok-bot).
 
 - **Tasks.** Run the bundled Tasks server for an allowlist of jobs and add it
-  in **Connect apps → Add a custom connector**. [Tasks in Grok Bot](./tasks#grok-bot).
+  in **Connect apps → Add a custom connector**. The [Grok Tasks setup](./tasks#grok-bot) includes walkthroughs for a [badge proof](./tasks#badge-proof) and [report export](./tasks#report-export).
 - **Server Cards and ARD.** A local helper reads a domain’s catalog and prints
   the connector details for you to review and enter in Grok.
 

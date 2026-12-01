@@ -92,7 +92,7 @@
         "Grok Bot"
       ],
       "line": "Start a long-running MCP tool and retrieve its result in the same conversation.",
-      "note": "Muse Code and Grok Bot can start approved jobs and check their status. In the Grok Bot trial, two job questions were declined before they appeared in chat. Copilot CLI has an opt-in fallback. Eligible Claude Code profiles support Tasks natively.",
+      "note": "Muse Code and Grok Bot can start approved jobs and check their status. Grok Bot can also collect a single-choice preference in chat when the connector owner enables it. Copilot CLI has an opt-in fallback. Eligible Claude Code profiles support Tasks natively.",
       "recording": {
         "src": "/media/tasks-codex.mp4",
         "poster": "/media/tasks-codex.jpg",

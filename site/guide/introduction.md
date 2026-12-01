@@ -45,7 +45,7 @@ A dash means AgentPolyfill has no integration for that host. It says nothing abo
 ## Muse Code and Grok Bot
 
 These integrations were tested in Muse Code 1.4.25 and in a signed-in Grok
-Bot (version 1.3.0 for the Tasks and Skills runs). Muse Personal Agent and
+Bot (1.3.0 for Skills and the basic Tasks run, 1.4.0 for task choices). Muse Personal Agent and
 Grok Build are separate products outside the scope of these trials.
 
 - **Muse Code** installs five local plugins from a clone. Publisher skills
@@ -64,7 +64,7 @@ Grok Build are separate products outside the scope of these trials.
   a separate step in Grok.
 - **Tasks in both** starts, checks and cancels allowlisted jobs. Completion
   requires a status check. Grok’s optional chat buttons let you pick a
-  preference while a job is running, such as a report’s file format.
+  preference while a job is running. [Watch the report export](./tasks#report-export).
 
 The [Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md)
 has the full setup, test record and recordings.

@@ -158,12 +158,37 @@ reader command. Enable only jobs whose answers are ordinary preferences.
 Set **Reply to task choice → Needs approval** in the connector’s tool
 permissions if you want to review each answer before Grok forwards it.
 
-On Grok Bot 1.4.0 for macOS, one Remote HTTPS connector displayed a badge
-publisher’s Blue and Green buttons, then a report publisher’s PDF and CSV
-buttons. Both test jobs finished with the selected value. This supports one
-required string choice from a publisher’s list. Other forms stay pending.
-The selection travels through a tool call, so it cannot authenticate who
-clicked. In a separate test, Grok declined native MCP form requests.
+Both demos used one Remote HTTPS connector in Grok Bot 1.4.0 for macOS
+with **Needs approval** enabled. The reader supports one required string
+choice from the publisher’s list. Other forms stay pending. A forwarded
+choice cannot authenticate who clicked. Grok declined native MCP forms
+in a separate test.
+
+#### Badge proof
+
+<Recording
+  src="/media/grok-tasks-badge.mp4"
+  poster="/media/grok-tasks-badge.jpg"
+  :width="1280"
+  :height="720"
+  :autoplay="false"
+  :loop="false"
+  caption="The badge publisher logged the same receipt that Grok returned."
+  alt="Grok offers blue or green ink, asks before forwarding Blue, and returns the print job’s receipt."
+/>
+
+#### Report export
+
+<Recording
+  src="/media/grok-tasks-report.mp4"
+  poster="/media/grok-tasks-report.jpg"
+  :width="1280"
+  :height="720"
+  :autoplay="false"
+  :loop="false"
+  caption="FastMCP 4.2.6 served this job through the same connector."
+  alt="Grok offers PDF or CSV, asks before forwarding CSV, and shows the FastMCP sample job’s completion message."
+/>
 
 ## Try it
 

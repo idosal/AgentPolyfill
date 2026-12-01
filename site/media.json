@@ -133,6 +133,22 @@
     {
       "file": "a2a-codex-marketplace.mp4",
       "from": "docs/media/demos/a2a-codex-marketplace.mp4"
+    },
+    {
+      "file": "grok-tasks-badge.mp4",
+      "from": "docs/media/demos/muse-grok/grok-tasks-badge.mp4"
+    },
+    {
+      "file": "grok-tasks-badge.jpg",
+      "from": "docs/media/demos/muse-grok/grok-tasks-badge.jpg"
+    },
+    {
+      "file": "grok-tasks-report.mp4",
+      "from": "docs/media/demos/muse-grok/grok-tasks-report.mp4"
+    },
+    {
+      "file": "grok-tasks-report.jpg",
+      "from": "docs/media/demos/muse-grok/grok-tasks-report.jpg"
     }
   ],
   "derived": [
