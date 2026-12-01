@@ -1,0 +1,11 @@
+{
+  "name": "agentpolyfill-grok",
+  "version": "0.1.0",
+  "description": "Skills over MCP and MCP Events for Grok Bot: the stdio servers the AgentPolyfill Grok Bot plugin runs on the Bot's computer.",
+  "type": "module",
+  "bin": { "agentpolyfill-grok": "bin/agentpolyfill-grok.mjs" },
+  "files": ["bin", "dist", "THIRD_PARTY_LICENSES.txt"],
+  "engines": { "node": ">=22.18" },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/idosal/AgentPolyfill"
+}
