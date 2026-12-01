@@ -1,0 +1,12 @@
+{
+  "name": "agentpolyfill-grok-bot-events-cloud",
+  "version": "0.1.0",
+  "description": "Optional add-on to AgentPolyfill for Grok Bot: MCP Events alerts without asking, through AgentPolyfill Events Cloud, a hosted service. Its operator can see the watches and events it handles. For alerts nobody else can see, run your own Events Worker instead.",
+  "author": {
+    "name": "Ido Salomon",
+    "url": "https://github.com/idosal"
+  },
+  "homepage": "https://agentpolyfill.com",
+  "repository": "https://github.com/idosal/AgentPolyfill",
+  "license": "Apache-2.0"
+}

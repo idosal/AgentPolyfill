@@ -5,8 +5,9 @@
       "args": ["-y", "agentpolyfill-grok@0.1.0", "skills"]
     },
     "agentpolyfill-events": {
-      "type": "http",
-      "url": "https://agentpolyfill-events-cloud.idosalomon.workers.dev/mcp"
+      "command": "npx",
+      "args": ["-y", "agentpolyfill-grok@0.1.0", "events"],
+      "env": { "HF_TOKEN": "${HF_TOKEN}" }
     }
   }
 }

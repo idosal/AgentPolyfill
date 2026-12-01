@@ -1,4 +1,4 @@
-// Bundles the Skills over MCP stdio server into dist/. Run from the repository root: node plugins/grok-bot/build.mjs [--check]
+// Bundles the two stdio servers into dist/. Run from the repository root: node plugins/grok-bot/build.mjs [--check]
 import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -7,6 +7,7 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const { build } = createRequire(resolve(root, 'polyfills/skills/codex/package.json'))('esbuild');
 const entries = [
     ['skills', 'polyfills/skills/muse', 'src/reference.ts'],
+    ['events', 'polyfills/events/grok-bot', 'src/pull.ts'],
 ];
 for (const [name, dir, entry] of entries) {
     const out = resolve(root, 'plugins/grok-bot/dist', name + '.mjs');

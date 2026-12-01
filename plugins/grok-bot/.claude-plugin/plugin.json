@@ -1,12 +1,12 @@
 {
   "name": "agentpolyfill-grok-bot",
   "version": "0.1.0",
-  "description": "Skills over MCP and MCP Events for Grok Bot, in one install. Grok reads a publisher's own MCP skill after one Allow in chat, and tells you when something you asked about happens on an MCP server.",
+  "description": "Skills over MCP and MCP Events for Grok Bot, in one install, running on the Bot's own computer. Grok reads a publisher's own MCP skill when a question depends on it, and watches MCP events for you, reporting them the next time you write.",
   "author": {
     "name": "Ido Salomon",
     "url": "https://github.com/idosal"
   },
-  "homepage": "https://agentpolyfill.com/guide/getting-started#grok-bot",
+  "homepage": "https://agentpolyfill.com",
   "repository": "https://github.com/idosal/AgentPolyfill",
   "license": "Apache-2.0"
 }
