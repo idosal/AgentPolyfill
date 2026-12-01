@@ -2,7 +2,7 @@
 
 Install the plugins you want in Muse Code and open a trusted session. In Grok Bot, Tasks uses an account-wide connector, Events uses a local watcher and a routine, and Server Cards and ARD share a discovery helper. The Skills companion is experimental.
 
-This guide covers Muse Code and Grok Bot. Muse Personal Agent and Grok Build were not tested. In both hosts, Tasks starts, checks and cancels allowlisted jobs. A watcher that reports when a job finishes, and answering a job’s questions, are outside this release. The Grok Server Cards and ARD helper prepares connector details or a draft message; installing the connector is a separate step in Grok. ARD here means domain lookup only. A2A delegation has no Muse Code or Grok Bot setup.
+This guide covers Muse Code and Grok Bot. Muse Personal Agent and Grok Build were not tested. In both hosts, Tasks starts, checks and cancels allowlisted jobs. The Grok Tasks reader has an opt-in mode for jobs that ask a single-choice preference. Completion still requires a status check. The Grok Server Cards and ARD helper prepares connector details or a draft message; installing the connector is a separate step in Grok. ARD here means domain lookup only. A2A delegation has no Muse Code or Grok Bot setup.
 
 | Feature | Muse Code | Grok Bot |
 | --- | --- | --- |
@@ -210,7 +210,7 @@ cat "$portfile"
 
 A fresh session exposes each enabled job with its publisher’s input schema when startup discovery succeeds. Generic start and status tools remain available. Ask it to run the demo’s `slow` job with text `Blue lantern` and check the result. Stop the fixture afterward with `kill "$fixture_pid"`. The connector verifies the upstream Tasks extension on protocol revision 2026-07-28 or later. An allowlist grants access to the chosen tool’s argument surface. Choose public or genuinely read-only jobs appropriate for everyone with access to the connector.
 
-Handles last for this process, subject to the publisher’s TTL, a one-hour local limit, and at most ten minutes of terminal-result retention. Polling honors the publisher’s suggested interval. A publisher can return an immediate result or require input. The adapter reports the latter and offers cancellation. It does not answer embedded input requests, resume after a restart, or wake the conversation when a task finishes. [Tasks extension](https://tasks.extensions.modelcontextprotocol.io/seps/2663-tasks-extension)
+Handles last for this process, subject to the publisher’s TTL, a one-hour local limit, and at most ten minutes of terminal-result retention. Polling honors the publisher’s suggested interval. A publisher can return an immediate result or require input. By default the adapter reports that input is needed and offers cancellation. For single-choice preferences in Grok, see the option below. Restarting the process ends access to its handles. [Tasks extension](https://tasks.extensions.modelcontextprotocol.io/seps/2663-tasks-extension)
 
 **Read a specific reference in Muse.** Ask a normal question in a fresh trusted session. Muse sees the selected publishers’ native skills. A local hint can point the model to a matching name. When Muse opens that entry, it sees the available filenames. One shared reader accepts the native selection and a file number. Zero requests the main guide alone. Choosing a supporting file requests it together with the guide in a single Mac dialog. Accepting reads and verifies the selected files. Declining reads neither. The same skill can prompt once per turn. On follow-ups the agent can use files already in the conversation. The model decides whether to open a skill and which file to request.
 
@@ -252,6 +252,16 @@ your_read_only_tool
 ```
 
 Choose a tool whose operation you have reviewed. The allowlist limits which job can start. Its publisher still determines what that job does. The connector can check or cancel jobs it started. Each connector is available account-wide. Open a fresh conversation after saving and ask for a job and its receipt. An outstanding handle belongs to the running process and expires if Grok replaces that process. Remove the connector before removing the extracted folder. This setup requires Grok to retain the folder and reuse the process across job calls. The earlier Grok receipt documented above used Remote HTTPS.
+
+**Let a running job ask for a preference in Grok.** Add `--chat-choices` to the Tasks command above or to the remote reader's startup arguments. Use a dedicated allowlist of jobs whose answers are ordinary preferences, such as a color or export format. In Connect apps, open the connector’s tool permissions and set **Reply to task choice → Needs approval** to review each answer before it is sent.
+
+When the job pauses, the reader gives Grok the publisher’s question and option labels. Grok can show them as buttons in the conversation. After you choose one, Grok calls the reader to forward your selection. The reader checks the question again and sends the original value to the same running job. For example, **Spreadsheet (CSV)** can be displayed in chat while the publisher receives `csv`. No publisher-specific reply tool is needed.
+
+This mode accepts one required string field per form, with `enum`, `enum` plus `enumNames`, or titled `oneOf` constants. Up to 12 distinct, single-line labels are supported. The limits are 500 characters for the question, 128 for the field, label and value, and 64 submissions per job. Other input shapes stay pending. A changed question needs a fresh selection. If the network loses an acknowledgement, check the job’s status. The reader holds the attempted answer against replay.
+
+Grok controls how it displays the question and passes the selected label back through a tool call. The publisher gets a task answer without proof of who clicked. Keep security approvals, account changes and sensitive inputs on a trusted confirmation surface. Native MCP forms and ordinary tool calls outside a running task use separate paths.
+
+On December 1, 2026, the signed-in `agentpolyfill` Bot on Grok Bot 1.4.0 ran two synthetic jobs through one Remote HTTPS connector. An unchanged Node test publisher asked for badge ink. Grok displayed Blue and Green, asked permission to forward Blue, and returned the publisher’s receipt `1db3f5808c`. A second publisher used FastMCP 4.2.6 with a test report tool. Grok displayed Portable document (PDF) and Spreadsheet (CSV), asked permission to forward the spreadsheet choice, and returned “Report ready in csv format.” The report fixture returns a status message. Both selections were made in the chat. The packaged reader also passed the FastMCP report test over stdio. The live chat recordings cover Grok on macOS.
 
 **Events.** Set up one webhook-only routine and a private watcher profile from the [Grok Events setup guide](../polyfills/events/grok-bot/README.md). Run the watcher on your machine. Use the same profile for a single alert and for recurring alerts.
 

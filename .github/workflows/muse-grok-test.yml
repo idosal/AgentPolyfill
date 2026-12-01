@@ -74,6 +74,7 @@ jobs:
       - name: Verify bundles, types and discovery tests
         run: |
           node --test tools/muse-grok/catalog-stream.test.mjs polyfills/skills/grok-bot/catalog-hints.test.mjs
+          node --test tools/muse-grok/chat-choices.test.mjs
           node tools/muse-grok/build.mjs --check
           node tools/bundle-notices.mjs polyfills/skills/muse --esbuild-from polyfills/skills/codex --plugin plugin --entry src/reference.ts --entry src/suggest.ts --entry src/native-open.ts --bundle 'dist/{server,user-prompt-submit,native-open}.mjs' --check
           node tools/bundle-notices.mjs polyfills/tasks/muse --esbuild-from polyfills/skills/codex --plugin plugin --entry src/tasks.ts --bundle dist/server.mjs --check

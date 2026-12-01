@@ -397,6 +397,81 @@ test('packaged reader replays the scoped approval and changed-manifest trace', a
 });
 
 const fastMcpUrl = process.env.MUSE_GROK_FASTMCP_URL;
+test('the packaged reader refreshes before delivery and holds a write with a lost acknowledgement', { timeout: 15000 }, async () => {
+    const timestamp = new Date().toISOString();
+    let value = 'original';
+    const writes = [];
+    const state = () => ({ taskId: 'test-report', status: 'input_required', createdAt: timestamp, lastUpdatedAt: timestamp,
+        ttlMs: 60000, pollIntervalMs: 250, inputRequests: { format: { method: 'elicitation/create', params: {
+            message: 'Pick a report format', requestedSchema: { type: 'object', required: ['output'],
+                properties: { output: { type: 'string', oneOf: [{ title: 'Preferred format', const: value }] } } }
+        } } } });
+    const server = createServer(async (req, res) => {
+        if (req.method !== 'POST') return res.writeHead(405).end();
+        let data = ''; for await (const chunk of req) data += chunk;
+        const { method, params, id } = JSON.parse(data);
+        if (id === undefined) return res.writeHead(202).end();
+        let result = { resultType: 'complete' };
+        switch (method) {
+            case 'server/discover': Object.assign(result, { supportedVersions: ['2026-07-28'], capabilities: {
+                tools: {}, extensions: { 'io.modelcontextprotocol/tasks': {} } }, ttlMs: 0, cacheScope: 'private' }); break;
+            case 'tools/list': result.tools = [{ name: 'report', inputSchema: { type: 'object', properties: {} } }]; break;
+            case 'tools/call': result = { ...state(), resultType: 'task' }; break;
+            case 'tasks/get': Object.assign(result, state()); break;
+            case 'tasks/update': writes.push(params.inputResponses); res.destroy(); return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    });
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    jobs.push(() => { server.closeAllConnections(); return new Promise(ok => server.close(ok)); });
+    const path = join(scratch(), 'sources.json');
+    writeFileSync(path, JSON.stringify({ sources: { test: 'http://127.0.0.1:' + server.address().port + '/mcp' }, tools: { test: ['report'] } }));
+    const call = await plugin('tasks', {}, true, {}, ['--config', path, '--chat-choices']);
+    const initial = await call('run_task', { source: 'test', tool: 'report', arguments: {} });
+    const answer = { handle: initial.handle, question_id: initial.question_id, choice: 'Preferred format' };
+    value = 'changed';
+    await assert.rejects(call('reply_to_task_choice', answer));
+    assert.deepEqual(writes, []);
+    const current = await call('check_task', { handle: initial.handle });
+    assert.ok(current.question_id && current.question_id !== initial.question_id);
+    answer.question_id = current.question_id;
+    await assert.rejects(call('reply_to_task_choice', answer));
+    await assert.rejects(call('reply_to_task_choice', answer));
+    assert.deepEqual(writes, [{ format: { action: 'accept', content: { output: 'changed' } } }]);
+});
+
+test('a packaged reader forwards one displayed FastMCP choice to the same report job', { skip: !fastMcpUrl, timeout: 45000 }, async () => {
+    const config = { sources: { reports: fastMcpUrl }, tools: { reports: ['export_report'] } };
+    const path = join(scratch(), 'sources.json');
+    writeFileSync(path, JSON.stringify(config));
+    const disabled = await plugin('tasks', config, true);
+    assert.ok(!disabled.tools.some(t => t.name === 'reply_to_task_choice'));
+    for (const remote of [false, true]) {
+        const call = await plugin('tasks', config, remote, {}, ['--config', path, '--chat-choices']);
+        const job = call.tools.find(t => t.name.startsWith('job_reports_export_report_'));
+        const { handle } = await call(job.name);
+        async function waitForState(wanted) {
+            for (let n = 0; n < 20; n++) {
+                const state = await call('check_task', { handle });
+                if (state.status === wanted) return state;
+                assert.notEqual(state.status, 'failed');
+                await delay(Math.max(250, state.retryAfterMs));
+            }
+            assert.fail('Timed out waiting for ' + wanted);
+        }
+        const question = await waitForState('input_required');
+        assert.equal(question.question, 'Which file format would you like for your report?');
+        assert.deepEqual(question.choices, ['Portable document (PDF)', 'Spreadsheet (CSV)']);
+        const answer = { handle, question_id: question.question_id, choice: question.choices[1] };
+        await assert.rejects(call('reply_to_task_choice', { ...answer, choice: 'csv' }));
+        const replies = await Promise.allSettled([call('reply_to_task_choice', answer), call('reply_to_task_choice', answer)]);
+        assert.equal(replies.filter(r => r.status === 'fulfilled' && r.value.answerDelivered).length, 1);
+        assert.equal(replies.filter(r => r.status === 'rejected').length, 1);
+        assert.match(JSON.stringify((await waitForState('completed')).result), /Report ready in csv format/);
+        await assert.rejects(call('reply_to_task_choice', answer));
+    }
+});
+
 test('the packaged Tasks adapters finish a job on FastMCP over both transports', { skip: !fastMcpUrl, timeout: 45000 }, async () => {
     const config = { sources: { arithmetic: fastMcpUrl }, tools: { arithmetic: ['slow_add'] } };
     for (const remote of [false, true]) {

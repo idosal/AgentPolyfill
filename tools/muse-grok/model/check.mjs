@@ -8,6 +8,8 @@ const models = [
         { 'automatic-retry': 'NoAutomaticReplay', 'rebuilt-retry': 'ExactRetryBody', 'read-held': 'OnlyAcceptedReads' }],
     ['TaskHandles', ['EnabledOnly', 'BoundHandle'], {
         'global-allowlist': 'EnabledOnly', 'expired-handle': 'BoundHandle', 'wrong-publisher': 'BoundHandle' }],
+    ['TaskChoice', ['FreshQuestion', 'AtMostOnce'], {
+        'skip-refresh': 'FreshQuestion', 'reuse': 'AtMostOnce', 'claim-after-ack': 'AtMostOnce' }],
     ['DiscoveryHandoff', ['DiscoveredEndpoint', 'ReadOnlyPlan'], {
         'unseen-endpoint': 'DiscoveredEndpoint', 'apply-plan': 'ReadOnlyPlan' }],
     ['SavedPublisherRecovery', ['FreshRoute'], {
@@ -36,6 +38,8 @@ try {
                 ' (' + count + ' distinct states)');
         }
     }
+    writeFileSync(join(cwd, 'choice-witness.cfg'), 'INIT Init\nNEXT Next\nCONSTANT Fault = "none"\nINVARIANT NeverAnswered\nCHECK_DEADLOCK FALSE\n');
+    checkModel(cwd, 'TaskChoice', 'choice-witness.cfg', 'NeverAnswered');
     writeFileSync(join(cwd, 'EventsGrant.tla'), readFileSync(new URL('EventsGrant.tla', import.meta.url)));
     const grantConfig = readFileSync(new URL('EventsGrant.cfg', import.meta.url), 'utf8');
     for (const [name, contents, expected] of [

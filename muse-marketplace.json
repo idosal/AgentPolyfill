@@ -60,13 +60,13 @@
     },
     {
       "name": "mcp-task-monitor",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "install": {
         "transport": "local-path",
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:83e095cc0f9de442fdb9cc753202dd12afce8cc499576e2f39c1d6d1088fcab5"
+        "digest": "sha256:a92d3cb79cce984d0d4f79ad9272b4f59a539af9516cb5e9621652d8e9fbd29b"
       },
       "availability": {
         "status": "available"
