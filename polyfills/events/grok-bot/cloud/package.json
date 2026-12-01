@@ -1,0 +1,16 @@
+{
+  "name": "agentpolyfill-events-cloud",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Hosted, multi-tenant MCP Events hub for Grok Bot (AgentPolyfill Events Cloud).",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test --no-warnings test/*.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": { "@cloudflare/workers-oauth-provider": "^1.2.3" },
+  "devDependencies": { "@cloudflare/workers-types": "^5.20261119.1", "typescript": "~5.9.3", "wrangler": "^4.165.0" }
+}
