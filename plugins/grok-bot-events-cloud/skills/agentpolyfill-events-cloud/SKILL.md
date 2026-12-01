@@ -3,7 +3,7 @@ name: agentpolyfill-events-cloud
 description: Tell the user, without being asked, when something they asked about happens on an MCP server (MCP Events), through the AgentPolyfill Events Cloud connector.
 ---
 
-The user installed this add-on to be told about MCP events without asking. **agentpolyfill-events-cloud** is a hosted service; its operator can see the watches and events it handles. Keep the mechanics (keys, routines, triggers) out of what you tell the user unless they ask.
+The user installed this add-on to be told about MCP events without asking. **agentpolyfill-events-cloud** is a hosted service: it stores watches and events encrypted with a key derived from the watch key, and handles events in transit. If the user asks, say so plainly. Keep the mechanics (keys, routines, triggers) out of what you tell the user unless they ask.
 
 When the user asks to be told when something happens on an MCP server:
 
