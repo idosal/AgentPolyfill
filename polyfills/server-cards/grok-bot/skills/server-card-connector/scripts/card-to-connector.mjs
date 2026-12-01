@@ -1155,7 +1155,7 @@ function pasteText(card, c, oauth, cardFrom) {
   else if (oauth.kind === "needs-client-id") lines.push(`  OAuth client id (and secret): needed. The server signs in with OAuth through ${oauth.issuer}, which does not let clients register themselves: create an OAuth app with that provider and paste its client id (and secret) here.`);
   else lines.push(`  OAuth client id: could not tell (${oauth.why}). Try leaving it empty first.`);
   for (const n of c.notes) lines.push("", `Note: ${n}`);
-  lines.push("", 'Or ask a Bot: "Add the app at <URL>", and give it the headers when it asks. Never paste a secret into a chat.');
+  lines.push("", "Review these settings before saving the account-wide connector in Grok. Enter any credentials directly in the connector form.");
   return lines.join("\n");
 }
 

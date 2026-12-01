@@ -431,6 +431,12 @@ test('the packaged reader only forwards a current choice once, while the origina
     const start = () => call('run_task', { source: 'test', tool: 'report', arguments: {} });
     const initial = await start();
     const answer = { handle: initial.handle, question_id: initial.question_id, choice: 'Preferred format' };
+    // A host denial withholds the reply tool call. Even a fresh status poll must leave the publisher waiting.
+    await delay(initial.retryAfterMs + 1);
+    const pending = await call('check_task', { handle: initial.handle });
+    assert.equal(pending.status, 'input_required');
+    assert.equal(pending.question_id, initial.question_id);
+    assert.deepEqual(writes, []);
     value = 'changed';
     await assert.rejects(call('reply_to_task_choice', answer));
     assert.deepEqual(writes, []);
@@ -713,6 +719,7 @@ test('Grok installation drafts contain only reviewed parameters and wait for Sen
     const id='00000000-0000-4000-8000-000000000001', url='https://publisher.example/mcp', c={url,headers:[],urlSecrets:[]};
     const draft=cardDraft(id,c,{kind:'none'});const parsed=new URL(draft.link);
     assert.equal(parsed.protocol,'grokbot:');assert.equal(parsed.pathname,'/v1/prompt');assert.equal(parsed.searchParams.get('text'),draft.text);
+    assert.deepEqual([...parsed.searchParams.keys()].sort(), ['id', 'text']);
     assert.equal(parsed.searchParams.get('id'),id);assert.ok(draft.text.includes(url));
     assert.throws(()=>cardDraft(id,{...c,headers:[{}]},{kind:'none'}));
     assert.throws(()=>cardDraft(id,{...c,url:url+'?key=private'},{kind:'none'}));

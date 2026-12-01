@@ -190,9 +190,25 @@ async function verify() {
         peer,
         connected = false;
     try {
+        const target = destination({ GROK_ROUTINE_FILE: file }).identity;
+        let deniedStore;
+        await assert.rejects(runEventsLogin(['connect', name, f.resource], async url => {
+            deniedStore = keychain(accountProfile(registry().accounts[name]));
+            const callback = new URL(url.searchParams.get('redirect_uri'));
+            callback.searchParams.set('state', url.searchParams.get('state'));
+            callback.searchParams.set('error', 'access_denied');
+            assert.equal((await fetch(callback)).status, 200);
+        }), /authorization was declined/);
+        assert.equal(await deniedStore.read(), undefined);
+        assert.equal(registry().accounts[name], undefined);
+        assert.equal(approvedSources('grok', grok, target).size, 0);
+        await assert.rejects(owner('allow', name, 'grok'), /Connect this publisher account first/);
+        assert.equal(f.counts.tokenRequests, 0);
+        assert.equal(f.counts.polls, 0);
+        assert.deepEqual(receipts, []);
+        console.log('Publisher declined sign-in. No token request, saved login, destination grant, poll or routine delivery.');
         await connect();
         connected = true;
-        const target = destination({ GROK_ROUTINE_FILE: file }).identity;
         assert.equal(approvedSources('muse', muse, 'muse').size, 0);
         assert.equal(approvedSources('grok', grok, target).size, 0);
         await owner('allow', name, 'grok');

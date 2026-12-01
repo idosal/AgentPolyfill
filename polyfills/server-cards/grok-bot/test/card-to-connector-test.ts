@@ -12,6 +12,7 @@ const SCRIPT = fileURLToPath(new URL('../skills/server-card-connector/scripts/ca
 const SCHEMA = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json'
 const card = (extra: Record<string, unknown>) => ({ $schema: SCHEMA, name: 'com.example/tickets', version: '1.2.0', description: 'Support tickets.', title: 'Example Tickets', ...extra })
 
+const requests: { method?: string; path?: string }[] = []
 let origin = ''
 let server: ReturnType<typeof createServer>
 
@@ -38,12 +39,16 @@ before(async () => {
       ]
     }),
     '/open.json': card({ name: 'com.example/open', title: 'Open', remotes: [{ type: 'streamable-http', url: `${o}/{workspace}/mcp`, variables: { workspace: { isRequired: true, description: 'Your workspace id' } } }] }),
+    '/regions.json': card({ remotes: [{ type: 'streamable-http', url: `${o}/{region}/mcp`, variables: {
+      region: { isRequired: true, choices: ['eu', 'us'] }
+    } }] }),
     '/unavailable.json': card({ name: 'com.example/unavailable', title: 'Unavailable', remotes: [{ type: 'streamable-http', url: `${o}/unavailable/mcp` }] }),
     '/oauth.json': card({ name: 'com.example/oauth', title: 'OAuthy', remotes: [{ type: 'streamable-http', url: `${o}/oauth/mcp` }] }),
     '/.well-known/oauth-protected-resource/oauth/mcp': { resource: `${o}/oauth/mcp`, authorization_servers: [`${o}/auth`] },
     '/.well-known/oauth-authorization-server/auth': { issuer: `${o}/auth`, authorization_endpoint: `${o}/auth/authorize`, token_endpoint: `${o}/auth/token`, registration_endpoint: `${o}/auth/register` }
   })
   server = createServer((req, res) => {
+    requests.push({ method: req.method, path: req.url })
     if (req.url === '/.well-known/oauth-protected-resource/unavailable/mcp') { res.writeHead(503).end(); return }
     const body = routes(origin)[req.url ?? '']
     if (body === undefined) return void res.writeHead(404).end()
@@ -63,11 +68,19 @@ const run = (...args: string[]) =>
   )
 
 describe('card-to-connector', () => {
-  test('a domain with two servers: it says which there are', async () => {
-    const r = await run(origin)
-    assert.equal(r.code, 0, r.out)
-    assert.match(r.out, /2 servers found; run again with --server/)
-    assert.match(r.out, /urn:air:localhost:tickets: Example Tickets, Support tickets\./)
+  test('card and ARD lookups stop at matching servers even when a draft was requested', async () => {
+    for (const args of [[], ['--ard']]) {
+      const start = requests.length
+      const r = await run(origin, ...args, '--draft-for', '01234567-1234-1234-1234-123456789abc')
+      assert.equal(r.code, 0, r.out)
+      assert.match(r.out, /servers found; run again with --server/)
+      assert.match(r.out, /urn:air:localhost:tickets: Example Tickets, Support tickets\./)
+      if (args.length) assert.match(r.out, /urn:air:localhost:ard-only/)
+      assert.doesNotMatch(r.out, /grokbot:|Set up this account-wide/)
+      const lookups = requests.slice(start)
+      assert.ok(lookups.length > 0)
+      assert.ok(lookups.every(req => req.method === 'GET' && !req.path?.endsWith('/mcp')))
+    }
   })
 
   test('one server: the URL, a plain header as it is, a secret header to type, and the OAuth answer', async () => {
@@ -98,6 +111,23 @@ describe('card-to-connector', () => {
     const j = JSON.parse(second.out)
     assert.equal(j.connector.url, `${origin}/acme/mcp`)
     assert.deepEqual(j.connector.headers, [])
+  })
+
+  test('a missing public preference stops at discovery until an offered value is supplied', async () => {
+    const url = origin + '/regions.json'
+    const start = requests.length
+    const first = await run(url, '--draft-for', '01234567-1234-1234-1234-123456789abc')
+    assert.equal(first.code, 1)
+    assert.match(first.out, /one of: eu, us/)
+    assert.doesNotMatch(first.out, /grokbot:/)
+    assert.deepEqual(requests.slice(start), [{ method: 'GET', path: '/regions.json' }])
+
+    const invalid = await run(url, '--set', 'region=unknown')
+    assert.equal(invalid.code, 1)
+    const selected = await run(url, '--set', 'region=eu', '--json')
+    assert.equal(selected.code, 0, selected.out)
+    assert.equal(JSON.parse(selected.out).connector.url, origin + '/eu/mcp')
+    assert.ok(requests.slice(start).every(req => req.method === 'GET' && req.path !== '/eu/mcp'))
   })
 
   test('an ARD-only entry produces the connector fields', async () => {

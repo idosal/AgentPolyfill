@@ -327,9 +327,9 @@ Buildkite server and its connection options reported.
 
 ### In Grok Bot
 
-Domain lookup only, through the same terminal helper as Server Cards: add
-`--ard` to read the domain’s ARD directory and links as well. There is no
-registry search. The helper prepares connector details or a draft message;
+The Server Cards team skill also handles ARD domain lookups and offers the
+same chat choices. In the terminal, add `--ard` to the helper to read the
+domain’s ARD directory and links. This adapter supports domain lookup only. The helper prepares connector details or a draft message;
 installing the connector is a separate step in Grok, as described in
 [Server Cards](./server-cards#in-grok-bot). The recording uses a local
 directory fixture.
