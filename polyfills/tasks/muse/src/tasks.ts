@@ -128,6 +128,11 @@ const directJobs = (await Promise.all(labels.map(jobTools))).flat();
 async function refresh(e: RecordEntry) {
     const state = await e.wire.getTask(e.state.taskId, e.state.status);
     if ('invalid' in state) throw Error('The publisher returned invalid task state.');
+    if (Date.parse(state.createdAt) !== Date.parse(e.state.createdAt)) {
+        e.expires = 0;
+        await e.wire.close();
+        throw Error('The publisher reused the task ID. This handle has expired.');
+    }
     remember(e, state);
 }
 const reply: Tool = {
@@ -196,6 +201,9 @@ launch('mcp-task-monitor', instructions, [
             if (TERMINAL.has(e.state.status)) return result(handle, e);
             if (e.busy) throw Error('A task request is in progress.');
             e.busy = true;
+            // Once cancellation is requested, even a delayed or lost acknowledgement
+            // must not let an earlier chat selection resume the job.
+            e.choices = undefined;
             try { await e.wire.cancelTask(e.state.taskId); return text({ handle, cancellationRequested: true }); }
             finally { e.busy = false; }
         }

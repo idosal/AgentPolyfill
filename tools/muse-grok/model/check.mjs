@@ -9,7 +9,7 @@ const models = [
     ['TaskHandles', ['EnabledOnly', 'BoundHandle'], {
         'global-allowlist': 'EnabledOnly', 'expired-handle': 'BoundHandle', 'wrong-publisher': 'BoundHandle' }],
     ['TaskChoice', ['FreshQuestion', 'AtMostOnce'], {
-        'skip-refresh': 'FreshQuestion', 'reuse': 'AtMostOnce', 'claim-after-ack': 'AtMostOnce' }],
+        'skip-refresh': 'FreshQuestion', 'ignore-cancel': 'FreshQuestion', 'reuse': 'AtMostOnce', 'claim-after-ack': 'AtMostOnce' }],
     ['DiscoveryHandoff', ['DiscoveredEndpoint', 'ReadOnlyPlan'], {
         'unseen-endpoint': 'DiscoveredEndpoint', 'apply-plan': 'ReadOnlyPlan' }],
     ['SavedPublisherRecovery', ['FreshRoute'], {

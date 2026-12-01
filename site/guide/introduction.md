@@ -62,8 +62,9 @@ Grok Build are separate products outside the scope of these trials.
   before and after a restart. For Server Cards and ARD, a local helper
   prepares connector details or a draft message. Installing the connector is
   a separate step in Grok.
-- **Tasks in both** starts allowlisted jobs and checks or cancels them. Neither
-  host is woken when a job finishes, and neither answers a job’s questions.
+- **Tasks in both** starts, checks and cancels allowlisted jobs. Completion
+  requires a status check. Grok’s optional chat buttons let you pick a
+  preference while a job is running, such as a report’s file format.
 
 The [Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md)
 has the full setup, test record and recordings.

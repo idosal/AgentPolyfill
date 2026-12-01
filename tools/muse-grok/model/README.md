@@ -23,6 +23,8 @@ node tools/muse-grok/skill-trace.mjs
 
 The runner exits unsuccessfully on a parsing error, timeout, unexpected violation, missing counterexample or incorrect tool version.
 
+`TaskChoice` models one pending preference on one task. The publisher can change its question or lose the acknowledgement after receiving an answer. A cancellation request closes the reader's answer path even while the publisher still shows the old question. Everystate checks freshness and single delivery, detects four intentionally broken variants, and confirms that a valid answer can reach the publisher. The packaged integration tests exercise the corresponding connector calls.
+
 The lost-acknowledgment trace in `lost-ack.json` is shared with the packaged watcher test. Everystate checks that this sequence can reach an accepted second batch with the first batch readable. The CLI test runs the real watcher process, accepts a request on a loopback receiver, withholds its response, kills the sender, and compares the observable ownership, held batch, queue, reads and POSTs through restart and operator confirmation. It covers that concrete schedule.
 
 `RememberPublisher.tla` checks the URL handoff over two public origins. A cache entry requires matching entered and installed origins. A route requires a current inspection after restart. The three injected faults retain canceled input, skip the origin check, or activate from disk at startup. The model starts from observed form and inventory transitions. Accessibility timing, exact field selection, and filesystem permissions are covered separately by the Swift tests and require real-host verification.

@@ -397,12 +397,13 @@ test('packaged reader replays the scoped approval and changed-manifest trace', a
 });
 
 const fastMcpUrl = process.env.MUSE_GROK_FASTMCP_URL;
-test('the packaged reader refreshes before delivery and holds a write with a lost acknowledgement', { timeout: 15000 }, async () => {
-    const timestamp = new Date().toISOString();
+test('the packaged reader only forwards a current choice once, while the original task is live', { timeout: 15000 }, async () => {
+    let timestamp = new Date().toISOString();
+    let ttlMs = 60000;
     let value = 'original';
     const writes = [];
     const state = () => ({ taskId: 'test-report', status: 'input_required', createdAt: timestamp, lastUpdatedAt: timestamp,
-        ttlMs: 60000, pollIntervalMs: 250, inputRequests: { format: { method: 'elicitation/create', params: {
+        ttlMs, pollIntervalMs: 250, inputRequests: { format: { method: 'elicitation/create', params: {
             message: 'Pick a report format', requestedSchema: { type: 'object', required: ['output'],
                 properties: { output: { type: 'string', oneOf: [{ title: 'Preferred format', const: value }] } } }
         } } } });
@@ -427,7 +428,8 @@ test('the packaged reader refreshes before delivery and holds a write with a los
     const path = join(scratch(), 'sources.json');
     writeFileSync(path, JSON.stringify({ sources: { test: 'http://127.0.0.1:' + server.address().port + '/mcp' }, tools: { test: ['report'] } }));
     const call = await plugin('tasks', {}, true, {}, ['--config', path, '--chat-choices']);
-    const initial = await call('run_task', { source: 'test', tool: 'report', arguments: {} });
+    const start = () => call('run_task', { source: 'test', tool: 'report', arguments: {} });
+    const initial = await start();
     const answer = { handle: initial.handle, question_id: initial.question_id, choice: 'Preferred format' };
     value = 'changed';
     await assert.rejects(call('reply_to_task_choice', answer));
@@ -437,6 +439,19 @@ test('the packaged reader refreshes before delivery and holds a write with a los
     answer.question_id = current.question_id;
     await assert.rejects(call('reply_to_task_choice', answer));
     await assert.rejects(call('reply_to_task_choice', answer));
+    const reply = ({ handle, question_id }) => call('reply_to_task_choice', { handle, question_id, choice: 'Preferred format' });
+    const cancelled = await start();
+    await call('cancel_task', { handle: cancelled.handle });
+    // The test publisher still reports input_required after acknowledging the cancellation.
+    await assert.rejects(reply(cancelled));
+    assert.equal((await call('check_task', { handle: cancelled.handle })).question_id, undefined);
+    const recycled = await start();
+    timestamp = new Date(Date.parse(timestamp) + 1).toISOString();
+    await assert.rejects(reply(recycled));
+    await assert.rejects(call('check_task', { handle: recycled.handle }));
+    const expired = await start();
+    ttlMs = 0;
+    await assert.rejects(reply(expired));
     assert.deepEqual(writes, [{ format: { action: 'accept', content: { output: 'changed' } } }]);
 });
 

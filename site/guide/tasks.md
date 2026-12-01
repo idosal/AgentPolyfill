@@ -12,8 +12,9 @@ for MCP revision 2026-07-28. The server also needs to advertise the extension.
 
 The Codex, Pi, OpenCode, Hermes and T3 Code with Pi integrations, and Copilot
 CLI’s opt-in fallback, return to the session when a task finishes or needs
-input. Muse Code and Grok Bot start, check and cancel allowlisted jobs; ask
-for the status to get the result. [A2A delegation](./a2a) uses the same Tasks
+input. Muse Code and Grok Bot start, check and cancel allowlisted jobs.
+Grok can also collect a single-choice preference during a job. Ask for
+the status to get the result. [A2A delegation](./a2a) uses the same Tasks
 client.
 
 ## Install
@@ -146,17 +147,23 @@ Add a custom connector → Remote HTTPS**, enter the URL ending in `/mcp`, and
 add the header `Authorization: Bearer <token>`. For a public publisher, a
 **Command** connector on the Bot’s computer is also documented.
 
-Ask for a job and its receipt, then ask again for its status. The connector
-can start, check and cancel jobs it started. It doesn’t answer a job’s
-questions, and Grok isn’t woken when a job finishes. Checked in Grok Bot
-1.3.0 with Remote HTTPS: the Bot returned 85 and the publisher’s job receipt.
+Ask for a job and its receipt. Grok can check or cancel jobs it started.
+Completion requires a status check. In a Remote HTTPS test on Grok Bot
+1.3.0, the Bot returned 85 and the publisher’s job receipt.
 [Grok job recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-tasks.mp4)
 · [Grok Tasks setup](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#set-up-grok-bot).
 
-In a separate test of interactive Tasks, Grok Bot advertised MCP form elicitation.
-The connector sent two questions. Grok returned `decline` for both, and neither
-question appeared in the chat. Answering a running job’s questions inside
-Grok Bot remains unverified.
+To let a job ask for a color or file format, add `--chat-choices` to the
+reader command. Enable only jobs whose answers are ordinary preferences.
+Set **Reply to task choice → Needs approval** in the connector’s tool
+permissions if you want to review each answer before Grok forwards it.
+
+On Grok Bot 1.4.0 for macOS, one Remote HTTPS connector displayed a badge
+publisher’s Blue and Green buttons, then a report publisher’s PDF and CSV
+buttons. Both test jobs finished with the selected value. This supports one
+required string choice from a publisher’s list. Other forms stay pending.
+The selection travels through a tool call, so it cannot authenticate who
+clicked. In a separate test, Grok declined native MCP form requests.
 
 ## Try it
 

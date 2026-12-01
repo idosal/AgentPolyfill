@@ -117,6 +117,8 @@ jobs:
           python3 tools/muse-grok/package.py --kit "$RUNNER_TEMP/rebuilt.zip"
           cmp "$RUNNER_TEMP/kit.zip" "$RUNNER_TEMP/rebuilt.zip"
           unzip -q "$RUNNER_TEMP/kit.zip" -d "$RUNNER_TEMP/extracted"
+          npm ci --prefix "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/formal-verification" --ignore-scripts
+          node "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/muse-grok/model/check.mjs"
           python3 "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/muse-grok/package.py" "$RUNNER_TEMP/team.zip"
           unzip -t "$RUNNER_TEMP/team.zip"
           GROK_TEST_CLI="$RUNNER_TEMP/extracted/agentpolyfill-hosts/polyfills/events/grok-bot/dist/watch.mjs" node --test polyfills/events/grok-bot/test/cli.test.mjs

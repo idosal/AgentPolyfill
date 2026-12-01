@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatChoices } from '../../polyfills/tasks/muse/src/chat-choices.ts';
+import { readTask } from '../../polyfills/tasks/core/src/protocol.ts';
 
 const makeRequest = (field = 'ink', rule = { type: 'string', enum: ['Blue', 'Green'] }) => ({
     method: 'elicitation/create',
@@ -9,6 +10,17 @@ const makeRequest = (field = 'ink', rule = { type: 'string', enum: ['Blue', 'Gre
     } }
 });
 const waiting = inputRequests => ({ status: 'input_required', inputRequests });
+
+test('publisher-assigned request keys survive decoding as ordinary dictionary entries', () => {
+    const date = '2026-12-01T00:00:00Z';
+    const state = readTask({ taskId: 'example', createdAt: date, lastUpdatedAt: date, ttlMs: 10000,
+        ...waiting({ ['__proto__']: makeRequest('orientation') }) });
+    const choices = new ChatChoices();
+    choices.observe(state);
+    const responses = choices.take(choices.display().question_id, 'Blue');
+    assert.deepEqual(Object.keys(responses), ['__proto__']);
+    assert.deepEqual(responses['__proto__'].content, { orientation: 'Blue' });
+});
 
 test('exact labels answer their original field and each distinct pending key only once', () => {
     const choices = new ChatChoices();
