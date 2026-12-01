@@ -22,7 +22,13 @@ try {
     const path = join(root, 'muse-marketplace.json');
     const contents = JSON.stringify({ schemaVersion: 1, source: 'local', plugins }, null, 2) + '\n';
     if (process.argv.includes('--check')) {
-        if (readFileSync(path, 'utf8') !== contents) throw Error('Rebuild muse-marketplace.json with this command without --check.');
+        const saved = readFileSync(path, 'utf8');
+        if (saved !== contents) {
+            const entries = JSON.parse(saved).plugins;
+            const changed = plugins.filter(p => entries?.find(entry => entry.name === p.name)?.integrity?.digest !== p.integrity.digest);
+            const reason = changed.length ? 'Package fingerprint changed: ' + changed.map(p => p.name).join(', ') + '.' : 'Marketplace metadata changed.';
+            throw Error(reason + ' Run node tools/muse-grok/marketplace.mjs and commit muse-marketplace.json.');
+        }
     } else writeFileSync(path, contents);
     const { marketplace } = muse('marketplace', 'add', 'agent-polyfill', path);
     if (marketplace.plugin_count !== plugins.length || marketplace.skipped.length) throw Error('Incomplete Muse marketplace');
