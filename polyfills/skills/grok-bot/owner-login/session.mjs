@@ -224,7 +224,7 @@ export async function discover(profile, transport = fetch) {
     const {advertised} = await protectedMetadata(profile.resource,transport,profile.events === true);
     if (advertised.resource !== profile.resource || !advertised.authorization_servers?.includes(profile.issuer))
         throw Error('Publisher did not confirm the configured resource and issuer.');
-    if (advertised.scopes_supported && profile.scope.split(' ').some((s) => !advertised.scopes_supported.includes(s)))
+    if (advertised.scopes_supported && profile.scope.split(' ').filter(Boolean).some((s) => !advertised.scopes_supported.includes(s)))
         throw Error('Publisher did not advertise the selected scopes.');
     const meta = await discoverAuthorizationServerMetadata(profile.issuer, {
         fetchFn: guardedFetch(issuerOrigin, 'GET', undefined, transport)
@@ -243,7 +243,8 @@ export function acceptedTokens(profile, tokens) {
         tokens.token_type?.toLowerCase() !== 'bearer'
     )
         throw Error('This connector requires a bearer token.');
-    if (tokens.scope && tokens.scope.split(' ').some((s) => !profile.scope.split(' ').includes(s)))
+    // No scope asked for, because the publisher names none: what it grants is its default.
+    if (profile.scope && tokens.scope && tokens.scope.split(' ').some((s) => !profile.scope.split(' ').includes(s)))
         throw Error('Publisher granted scopes beyond the selected set.');
     const expires = tokens.expires_in;
     if (expires !== undefined && (!Number.isFinite(expires) || expires <= 0)) throw Error('Invalid token lifetime.');
@@ -336,7 +337,7 @@ export async function authorizedSession(profile, store, transport = fetch) {
                     clientInformation: record.client,
                     refreshToken: stale.refresh,
                     resource: new URL(profile.resource),
-                    scope: profile.scope,
+                    scope: profile.scope || undefined,
                     fetchFn: guardedFetch(origin, 'POST', endpoint, transport)
                 });
                 const renewed = acceptedTokens(profile, tokens);

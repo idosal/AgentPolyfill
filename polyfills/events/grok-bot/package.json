@@ -7,7 +7,7 @@
   "engines": { "node": ">=22.18" },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs mac/test/*.test.mjs"
   },
   "devDependencies": { "esbuild": "0.28.2" }
 }

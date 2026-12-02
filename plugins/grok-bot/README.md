@@ -10,16 +10,19 @@ Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MC
 
 ## MCP Events
 
-For an MCP server, Grok's routines can be woken only by watching a remote connector or by a webhook, so MCP Events needs one more piece. When you ask Grok to tell you when something happens on an MCP server, it offers these:
+For an MCP server, Grok's routines can be woken only by watching a remote connector or by a webhook, so MCP Events needs one more piece, the Events Cloud. When you ask Grok to tell you when something happens on an MCP server, it offers two ways to have one:
 
-| Option | Runs | Who handles your events | Publisher sign-ins (Hugging Face jobs) | Setup |
-|---|---|---|---|---|
-| Your own Events Cloud | Your Cloudflare account | Only you | No | Deploy button, then add its URL as a custom connector ([guide](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy)) |
-| Your own Events Worker | Your Cloudflare account | Only you | Yes | Deploy and link once ([guide](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/worker)) |
-| The Events bridge | Your own computer, while it is on, behind an HTTPS tunnel | Only you | Yes | Run and link once ([guide](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot)) |
-| AgentPolyfill Events Cloud (fallback) | A hosted service ([optional add-on](../grok-bot-events-cloud)) | The service, in transit; it stores them encrypted with your routine's key | No | Install the add-on |
+| Option | Runs | Who handles your events | Setup |
+|---|---|---|---|
+| Your own Events Cloud | Your Cloudflare account | Only you | Deploy button, then add its URL as a custom connector ([guide](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy)) |
+| AgentPolyfill Events Cloud | A hosted service ([optional add-on](../grok-bot-events-cloud)) | The service, in transit; it stores them encrypted with your routine's key | Install the add-on |
 
-Each wakes Grok when an event arrives: your own Worker and the bridge through a webhook routine, Events Cloud (yours or the hosted one) through a "Watch an app" routine. In one Events Cloud test the bot reported an event about 11 minutes after it happened.
+Either one works with any MCP server that offers events when asked:
+
+- **No login needed:** nothing more to do.
+- **Login needed, such as Hugging Face Jobs:** Grok gives you one command for your Mac. You sign in once on the server's own page. The login stays in your Mac's Keychain and never goes to Grok or the Events Cloud. These events arrive while your Mac is on ([how it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac)).
+
+Grok checks for new events every 10 minutes unless you ask for another interval.
 
 ## Install
 

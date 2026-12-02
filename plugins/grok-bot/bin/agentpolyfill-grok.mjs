@@ -3,6 +3,8 @@
 //   skills   Skills over MCP: a publisher's skills, each read approved in Grok's chat
 //   tasks    MCP Tasks: start, check and cancel a publisher's long jobs (or only the one the settings allow)
 //   discovery   Server Cards and ARD: find the MCP servers a website publishes
+// and, on the user's own Mac:
+//   events   MCP Events on servers that need a login: sign in once, kept in the Keychain
 
 const [command = 'skills'] = process.argv.splice(2, 1);
 // A plugin setting that was never filled in arrives as its literal "${NAME}" placeholder.
@@ -30,7 +32,12 @@ if (command === 'skills') {
     await import('../dist/tasks.mjs');
 } else if (command === 'discovery') {
     await import('../dist/discovery.mjs');
+} else if (command === 'events') {
+    // Node warns that its SQLite module, used here only for a lock, is experimental.
+    const warn = process.emitWarning;
+    process.emitWarning = (w, ...rest) => (String(w).includes('SQLite') ? undefined : warn.call(process, w, ...rest));
+    await import('../dist/events.mjs');
 } else {
-    process.stderr.write('Usage: agentpolyfill-grok skills | tasks | discovery\n');
+    process.stderr.write('Usage: agentpolyfill-grok skills | tasks | discovery | events\n');
     process.exit(2);
 }

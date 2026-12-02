@@ -30,10 +30,9 @@ When the user asks what MCP servers a website publishes, gives a card or catalog
 When the user asks to be told when something happens on an MCP server:
 
 - If **agentpolyfill-events-cloud** or the user's own Events connector is connected, follow that connector's instructions. Each sets up a routine that tells the user without being asked.
-- Otherwise, say that Grok can't be woken by MCP events yet without one more piece, and offer these. Set up none unless the user asks:
-  1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers. It works with servers that need no sign-in: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
-  2. **Their own Events Worker**: also private, and for servers that need their sign-in, such as Hugging Face jobs. A one-time deploy and link: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/worker
-  3. **The Events bridge on their own computer**: private, with their own sign-ins. It works only while that computer is on, and it needs an HTTPS tunnel: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot
-  4. **As a fallback, the AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, that the service still handles their events while passing them along, and that it only works with servers that need no sign-in, so not Hugging Face jobs.
+- Otherwise, say that Grok can't be woken by MCP events yet without one more piece, the Events Cloud, and offer these two. Set up neither unless the user asks:
+  1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
+  2. **The AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
+- Both also work with servers that need the user's own login, such as Hugging Face: the user signs in once on their Mac, the login stays in its Keychain, and events arrive while that Mac is on.
 
 Until one is set up, don't promise to report an event later. Offer to check its status whenever the user asks, for a Hugging Face Job with the Hugging Face connector.

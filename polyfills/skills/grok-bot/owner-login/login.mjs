@@ -111,7 +111,7 @@ export async function login(profile, store, { transport = fetch, open = openBrow
         if (!method) throw Error('No supported token endpoint authentication method.');
         const client = profile.clientId ? {client_id: profile.clientId, token_endpoint_auth_method: 'none'} : await registerClient(profile.issuer, {
             metadata,
-            scope: profile.scope,
+            scope: profile.scope || undefined,
             clientMetadata: {
                 client_name: clientName,
                 application_type: 'native',
@@ -126,7 +126,7 @@ export async function login(profile, store, { transport = fetch, open = openBrow
             metadata,
             clientInformation: client,
             redirectUrl: new URL(callback.url),
-            scope: profile.scope,
+            scope: profile.scope || undefined,
             state,
             resource: new URL(profile.resource)
         };

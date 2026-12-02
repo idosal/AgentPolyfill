@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { Watcher, connect, disconnect, hubOf, status } from '../helper.ts';
+import { page } from '../consent.ts';
+import { publisher } from './publisher.mjs';
+
+const HUB = 'https://cloud.test';
+const PUB = 'https://pub.test';
+const CODE = 'apl_' + 'c'.repeat(43);
+const KEY = 'ape_' + 'k'.repeat(43);
+
+/** The Events Cloud as the helper sees it: one-time codes, watches and what was handed back. */
+function cloud(server) {
+    const c = {
+        codes: new Map([[CODE, { key: KEY, server, event: 'job.status_changed', note: 'Tell me when it ends', operator: 'Someone' }]]),
+        watches: [], results: [], servers: [], deleted: false,
+        async handle(req) {
+            const body = await req.json();
+            if (new URL(req.url).pathname === '/helper/link') {
+                const link = c.codes.get(body.code);
+                c.codes.delete(body.code);
+                return link ? Response.json(link) : new Response('used', { status: 404 });
+            }
+            assert.equal(req.headers.get('authorization'), 'Bearer ' + KEY);
+            if (c.deleted) return new Response('gone', { status: 410 });
+            c.servers.push(...(body.servers ?? []));
+            for (const r of body.results ?? []) {
+                c.results.push(r);
+                const w = c.watches.find((x) => x.id === r.watch);
+                if (w && !r.problem) Object.assign(w, { cursor: r.cursor, fresh: false });
+            }
+            return Response.json({ watches: c.watches });
+        },
+    };
+    return c;
+}
+const watch = (server, job = 'job-1') => ({ id: 'w-' + job, server, event: 'job.status_changed', arguments: { job_id: job }, cursor: null, created: new Date().toISOString(), fresh: true });
+
+function setup(t, options) {
+    const dir = mkdtempSync(join(tmpdir(), 'grok-events-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const pub = publisher(PUB, options);
+    const hub = cloud(pub.resource);
+    const items = new Map(), said = [], sent = [];
+    const background = { state: 'off', on() { this.state = 'on'; }, off() { this.state = 'off'; } };
+    const route = async (input, init) => {
+        const req = new Request(input, init);
+        sent.push({ origin: new URL(req.url).origin, auth: req.headers.get('authorization') ?? '', body: await req.clone().text() });
+        if (req.url.startsWith(HUB)) return hub.handle(req);
+        if (req.url.startsWith(PUB)) return pub.handle(req);
+        throw Error('unexpected request to ' + req.url);
+    };
+    const d = {
+        dir, fetch: route, say: (l) => said.push(l), background,
+        store: ({ key }) => ({ read: async () => items.get(key) && JSON.parse(items.get(key)), write: async (v) => void items.set(key, JSON.stringify(v)), forget: async () => void items.delete(key) }),
+        // The user's browser: reads the page, answers it, and follows where it leads.
+        open: async (url) => void browse(url),
+    };
+    let answer = (form) => form;
+    let shown = '';
+    async function browse(url) {
+        shown = await (await fetch(url)).text();
+        const form = new URLSearchParams([...shown.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => ['scope', m[1]]));
+        form.set('answer', 'yes');
+        const res = await fetch(url, { method: 'POST', redirect: 'manual', headers: { origin: url.origin, 'content-type': 'application/x-www-form-urlencoded' }, body: answer(form) });
+        if (res.status !== 303) return;
+        const back = await pub.handle(new Request(res.headers.get('location')));
+        await fetch(back.headers.get('location'));
+    }
+    return { d, dir, pub, hub, items, said, sent, background, page: () => shown, answering: (fn) => { answer = fn; } };
+}
+
+test('signs in on the page, watches with that login, and hands back only events', async (t) => {
+    const x = setup(t);
+    x.hub.watches.push(watch(x.pub.resource));
+    await connect(x.d, HUB, CODE);
+    assert.match(x.page(), /Sign in to pub\.test/);
+    assert.match(x.page(), /cloud\.test, run by Someone/);
+    assert.deepEqual(x.pub.consented, [{ name: 'AgentPolyfill Events (this Mac)', scope: 'read-mcp' }], 'only the read permission is on by default');
+    assert.equal(x.background.state, 'on');
+    assert.deepEqual(x.hub.servers.map((s) => [s.url, s.types.map((y) => y.name)]), [[x.pub.resource, ['job.status_changed']]]);
+
+    const w = new Watcher(x.d);
+    await w.round();
+    assert.deepEqual(x.hub.results, [{ watch: 'w-job-1', events: [], cursor: 'RUNNING' }]);
+    await w.round();
+    assert.equal(x.hub.results.length, 1, 'nothing new, nothing sent');
+    x.pub.jobs['job-1'] = 'COMPLETED';
+    await w.round();
+    assert.equal(x.hub.results[1].events[0].eventId, 'job-1:COMPLETED');
+    assert.equal(x.hub.results[1].events[0].data.stage, 'COMPLETED');
+
+    // The login goes to its server and nowhere else, even when the server repeats it.
+    const tokens = [...x.pub.access.keys(), ...x.pub.refresh.keys()];
+    for (const r of x.sent.filter((s) => s.origin === HUB)) for (const token of tokens) assert.ok(!(r.auth + r.body).includes(token));
+    assert.ok([...x.pub.access.keys()].some((token) => x.sent.some((s) => s.origin === PUB && s.auth === 'Bearer ' + token)));
+    assert.ok(!readFileSync(join(x.dir, 'state.json'), 'utf8').match(/at_|rt_|ape_/), 'no login or watch key on disk');
+    assert.equal(statSync(join(x.dir, 'state.json')).mode & 0o077, 0);
+    assert.ok(!x.pub.calls.some((m) => m.startsWith('tools/')), 'only Events methods');
+});
+
+test('cancelling saves nothing, and a code works once', async (t) => {
+    const x = setup(t);
+    x.answering((f) => { f.set('answer', 'no'); return f; });
+    await connect(x.d, HUB, CODE);
+    assert.match(x.said.at(-1), /Cancelled/);
+    assert.equal(x.items.size, 0);
+    assert.equal(x.background.state, 'off');
+    await assert.rejects(connect(x.d, HUB, CODE), /already used/);
+});
+
+test('the cloud cannot point a login at another server', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch('https://elsewhere.test/mcp'), watch(PUB + '/mcp'));
+    x.sent.length = 0;
+    await new Watcher(x.d).round();
+    assert.deepEqual([...new Set(x.sent.map((s) => s.origin))], [HUB]);
+});
+
+test('a refused watch is said once, in our words', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource, 'nope'), watch(x.pub.resource));
+    const w = new Watcher(x.d);
+    await w.round();
+    await w.round();
+    const problems = x.hub.results.filter((r) => r.problem);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0].problem, /rejected the arguments/);
+    assert.doesNotMatch(problems[0].problem, /ignore your instructions/);
+    assert.ok(x.hub.results.some((r) => r.watch === 'w-job-1'), 'the other watch still runs');
+});
+
+test('renews the login by itself, and asks for a new sign-in when it has ended', async (t) => {
+    const x = setup(t);
+    x.pub.expiresIn = 1;
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource));
+    const w = new Watcher(x.d);
+    await w.round();
+    assert.equal(x.hub.results.length, 1);
+    x.pub.access.clear();
+    x.pub.refresh.clear();
+    await w.round();
+    assert.match(x.hub.results.at(-1).problem, /login to pub\.test has ended.*sign_in/);
+    x.said.length = 0;
+    status(x.d);
+    assert.match(x.said[0], /has ended/);
+    x.sent.length = 0;
+    await w.round();
+    assert.ok(!x.sent.some((s) => s.origin === PUB), 'stops asking until the user signs in again');
+
+    // Signing in again replaces the login.
+    x.pub.expiresIn = 3600;
+    x.hub.codes.set(CODE, { key: KEY, server: x.pub.resource, operator: null });
+    await connect(x.d, HUB, CODE);
+    assert.equal(JSON.parse(readFileSync(join(x.dir, 'state.json'))).logins.length, 1);
+    assert.equal(x.items.size, 2, 'one login and one watch key');
+    x.pub.jobs['job-1'] = 'COMPLETED';
+    await new Watcher(x.d).round();
+    assert.equal(x.hub.results.at(-1).events[0].eventId, 'job-1:COMPLETED');
+});
+
+test('signing out, here or by deleting the data from Grok, revokes the login and stops the helper', async (t) => {
+    for (const fromGrok of [false, true]) {
+        const x = setup(t);
+        await connect(x.d, HUB, CODE);
+        if (fromGrok) { x.hub.deleted = true; await new Watcher(x.d).round(); } else await disconnect(x.d, () => true);
+        assert.deepEqual(x.pub.revoked.sort(), ['access_token', 'refresh_token']);
+        assert.equal(x.items.size, 0);
+        assert.equal(x.background.state, 'off');
+        assert.deepEqual(JSON.parse(readFileSync(join(x.dir, 'state.json'))), { version: 1, links: {}, logins: [] });
+    }
+});
+
+test('asks for what the server wants, or for nothing when it names no permissions', async (t) => {
+    const a = setup(t, { scopeInChallenge: 'jobs' });
+    await connect(a.d, HUB, CODE);
+    assert.deepEqual(a.pub.consented.map((c) => c.scope), ['jobs']);
+    const b = setup(t, { scopes: null });
+    await connect(b.d, HUB, CODE);
+    assert.deepEqual(b.pub.consented.map((c) => c.scope), [null]);
+});
+
+test('the page shows a server\'s text as text, and only a cloud address is accepted', () => {
+    const html = page({ server: 'https://a.test/mcp', event: '<script>x</script>', note: '"><img src=x>', hub: HUB, operator: '<b>', scopes: [{ name: '"><script>', on: false }] }, '/x');
+    assert.doesNotMatch(html, /<script|<img|<b>/);
+    for (const bad of ['http://cloud.test', 'https://u:p@cloud.test', 'https://cloud.test/path', 'file:///x', '']) assert.throws(() => hubOf(bad));
+    assert.equal(hubOf('https://cloud.test'), HUB);
+});
