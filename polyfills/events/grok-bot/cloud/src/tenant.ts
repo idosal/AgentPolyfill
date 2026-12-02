@@ -11,9 +11,13 @@
 // is new, and returns every event received in the last day. Grok's trigger starts a run only for
 // event ids it hasn't seen, so a check made by hand never hides an event from the routine. A key
 // unused for 30 days is deleted with everything it holds.
+//
+// A server that needs a sign-in is watched from the user's Mac instead: their login stays in its
+// Keychain, and a helper there calls sync() to collect those watches and hand back their events.
+// No login ever reaches this hub.
 
 import { DurableObject } from 'cloudflare:workers';
-import { RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType } from './shared/mcp-client.ts';
+import { HttpStatusError, RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType } from './shared/mcp-client.ts';
 
 export type Env = {
     KEYS: DurableObjectNamespace<Tenant>;
@@ -28,7 +32,15 @@ export type Env = {
 };
 
 type Row = Record<string, SqlStorageValue>;
-type Watch = { id: string; server: string; event: string; args: Record<string, unknown>; note: string | null; cursor: string | null; created: string };
+type Watch = { id: string; server: string; event: string; args: Record<string, unknown>; note: string | null; cursor: string | null; created: string;
+    /** Watched from the user's Mac, with the login in its Keychain. `waiting` until the Mac has checked it once: for the user to sign in, or just for its next round. */
+    mac?: boolean; waiting?: 'sign-in' | 'first check' };
+type MacServer = { url: string; types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[] };
+/** What the Mac helper sends: results for its watches, and the event types of servers it is signed in to. */
+export type Sync = {
+    results?: { watch?: unknown; events?: unknown; cursor?: unknown; problem?: unknown }[];
+    servers?: { url?: unknown; types?: unknown }[];
+};
 export type Reported = { eventId: string; watch: string; note: string | null; server: string; event: string; timestamp: string; untrustedData: string };
 
 const MAX_WATCHES = 32;
@@ -37,18 +49,38 @@ const KEEP_EVENTS = 100;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 const CHECK_BUDGET_MS = 20_000;
+const LINK_MS = 15 * 60 * 1000;
+const MAC_SEEN_EVERY_MS = 10 * 60 * 1000;
+const MAC_AWAY_MS = 24 * 60 * 60 * 1000;
+const MAX_TYPES_BYTES = 64 * 1024;
 
-// Publishers that offer Events without sign-in. Any other public one can be named by its https URL.
+// Servers known by name. Any other can be named by its https URL. Hugging Face offers events only
+// at its signed-in address.
 export const BUILTIN_SERVERS: Record<string, string> = {
     demo: 'https://event-feeds.idosalomon.workers.dev/mcp',
+    huggingface: 'https://huggingface.co/mcp?login',
 };
 
 export function serverUrl(server: string, allowHttp: boolean): string {
     const known = BUILTIN_SERVERS[server];
     if (known) return known;
     if (!/^https?:\/\//.test(server)) throw new Error(`Unknown server "${server}". Built in: ${Object.keys(BUILTIN_SERVERS).join(', ')}; or give a public server's https URL.`);
-    return validateEndpointUrl(server, allowHttp, 'Server URL').href;
+    const { href } = validateEndpointUrl(server, allowHttp, 'Server URL');
+    return href === 'https://huggingface.co/mcp' ? BUILTIN_SERVERS.huggingface! : href;
 }
+
+/** Whether a failed call failed for want of a sign-in. A 401 that carries a JSON-RPC error arrives as that error, so ask again. */
+export async function needsSignIn(e: unknown, url: string): Promise<boolean> {
+    if (e instanceof HttpStatusError) return e.status === 401;
+    if (!(e instanceof RpcError)) return false;
+    const res = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'events/list' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/list', params: {} }) }).catch(() => undefined);
+    await res?.body?.cancel();
+    return res?.status === 401;
+}
+export const shown = (types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[]) =>
+    JSON.stringify(types.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, arguments: t.inputSchema })));
 
 export function client(server: string, env: Env): UpstreamMcpClient {
     const allowHttp = env.DEV_ALLOW_HTTP === '1';
@@ -65,16 +97,16 @@ export async function eventTypes(c: UpstreamMcpClient): Promise<EventType[]> {
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-async function aes(secret: Uint8Array): Promise<CryptoKey> {
+export async function aes(secret: Uint8Array): Promise<CryptoKey> {
     if (!(secret instanceof Uint8Array) || secret.byteLength !== 32) throw new Error('Missing storage key.');
     return crypto.subtle.importKey('raw', new Uint8Array(secret), 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
-async function seal(key: CryptoKey, value: unknown): Promise<string> {
+export async function seal(key: CryptoKey, value: unknown): Promise<string> {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(value))));
     return b64(iv) + '.' + b64(sealed);
 }
-async function unseal<T>(key: CryptoKey, text: string): Promise<T> {
+export async function unseal<T>(key: CryptoKey, text: string): Promise<T> {
     const [iv, body] = text.split('.');
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv!) }, key, unb64(body!));
     return JSON.parse(new TextDecoder().decode(plain)) as T;
@@ -98,6 +130,7 @@ export class Tenant extends DurableObject<Env> {
     #schema() {
         this.#sql.exec(`CREATE TABLE IF NOT EXISTS watch (id TEXT PRIMARY KEY, created TEXT NOT NULL, sealed TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS event (id TEXT PRIMARY KEY, watch TEXT NOT NULL, received INTEGER NOT NULL, sealed TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS server (id TEXT PRIMARY KEY, sealed TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
     }
 
@@ -117,18 +150,36 @@ export class Tenant extends DurableObject<Env> {
         this.#sql.exec('UPDATE watch SET sealed = ? WHERE id = ?', await seal(key, secret), id);
     }
 
+    async #keep(secret: Uint8Array, key: CryptoKey, item: Reported) {
+        this.#sql.exec('INSERT OR IGNORE INTO event (id, watch, received, sealed) VALUES (?, ?, ?, ?)',
+            await eventRowId(secret, item.eventId), item.watch, Date.now(), await seal(key, item));
+    }
+
+    #meta(k: string): string | undefined {
+        const v = this.#sql.exec('SELECT v FROM meta WHERE k = ?', k).toArray()[0]?.v;
+        return v === undefined ? undefined : String(v);
+    }
+    #setMeta(k: string, v: string) {
+        this.#sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v);
+    }
+
+    /** Servers the user's Mac is signed in to, with their event types. */
+    async #macServers(key: CryptoKey): Promise<MacServer[]> {
+        return Promise.all(this.#sql.exec('SELECT sealed FROM server').toArray().map((r: Row) => unseal<MacServer>(key, String(r.sealed))));
+    }
+
     #count(): number {
         return Number(this.#sql.exec('SELECT count(*) AS n FROM watch').one().n);
     }
 
     async #touch() {
-        this.#sql.exec(`INSERT INTO meta (k, v) VALUES ('lastUsed', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, new Date().toISOString());
+        this.#setMeta('lastUsed', new Date().toISOString());
         await this.ctx.storage.setAlarm(Date.now() + IDLE_MS);
     }
 
     /** A key that was never handed out, or was deleted, holds nothing: refuse it rather than open it. */
     exists(): boolean {
-        return this.#sql.exec(`SELECT 1 FROM meta WHERE k = 'created'`).toArray().length > 0;
+        return this.#meta('created') !== undefined;
     }
 
     async create() {
@@ -140,14 +191,83 @@ export class Tenant extends DurableObject<Env> {
         const key = await aes(secret);
         await this.#touch();
         if (this.#count() >= MAX_WATCHES) throw new Error('Too many watches. Remove one with unwatch_event.');
-        const c = client(server, this.env);
-        const type = (await eventTypes(c)).find((t) => t.name === event);
-        if (!type) throw new Error(`${server} has no event "${event}". Call list_event_types.`);
-        if (!type.delivery.includes('poll')) throw new Error(`"${event}" is not offered by polling, which this hub uses.`);
-        const first = await c.poll({ name: event, arguments: args, cursor: null }, type.headers);
-        const watch: Watch = { id: 'w-' + crypto.randomUUID().slice(0, 8), server, event, args, note, cursor: first.cursor ?? null, created: new Date().toISOString() };
-        await this.#insert(key, watch);
-        return { watch: watch.id, alreadyHappened: first.events.map((e) => report(watch, e)) };
+        const watch: Watch = { id: 'w-' + crypto.randomUUID().slice(0, 8), server, event, args, note, cursor: null, created: new Date().toISOString() };
+        const offered = (types: { name: string; delivery: string[] }[]) => {
+            const type = types.find((t) => t.name === event);
+            if (!type) throw new Error(`${server} has no event "${event}". It offers: ${types.map((t) => t.name).join(', ') || 'none'}.`);
+            if (!type.delivery.includes('poll')) throw new Error(`"${event}" is not offered by polling, which this hub uses.`);
+        };
+        const url = serverUrl(server, this.env.DEV_ALLOW_HTTP === '1');
+        const signedIn = (await this.#macServers(key)).find((s) => s.url === url);
+        if (signedIn) {
+            offered(signedIn.types);
+            await this.#insert(key, { ...watch, mac: true, waiting: 'first check' });
+            return { watch: watch.id, alreadyHappened: [] as Reported[], needsSignIn: false };
+        }
+        try {
+            const c = client(server, this.env);
+            const types = await eventTypes(c);
+            offered(types);
+            const first = await c.poll({ name: event, arguments: args, cursor: null }, types.find((t) => t.name === event)!.headers);
+            await this.#insert(key, { ...watch, cursor: first.cursor ?? null });
+            return { watch: watch.id, alreadyHappened: first.events.map((e) => report(watch, e)), needsSignIn: false };
+        } catch (e) {
+            if (!(await needsSignIn(e, url))) throw e;
+            // The Mac checks the event's name once the user has signed in there.
+            await this.#insert(key, { ...watch, mac: true, waiting: 'sign-in' });
+            return { watch: watch.id, alreadyHappened: [] as Reported[], needsSignIn: true };
+        }
+    }
+
+    /** The event types of a server the user's Mac is signed in to, if it is. */
+    async macEventTypes(secret: Uint8Array, url: string): Promise<string | undefined> {
+        const found = (await this.#macServers(await aes(secret))).find((s) => s.url === url);
+        return found && shown(found.types);
+    }
+
+    /**
+     * The Mac helper's one call: what its watches found, then the watches it should run next. It only
+     * ever asks servers the user signed in to on that Mac, whatever is listed here.
+     */
+    async sync(secret: Uint8Array, body: Sync) {
+        const key = await aes(secret);
+        const seen = Date.parse(this.#meta('macSeen') ?? '');
+        if (!(Date.now() - seen < MAC_SEEN_EVERY_MS)) this.#setMeta('macSeen', new Date().toISOString());
+        for (const s of (Array.isArray(body.servers) ? body.servers : []).slice(0, 16)) {
+            if (typeof s?.url !== 'string' || !Array.isArray(s.types)) continue;
+            const types = s.types.filter((t) => t && typeof t.name === 'string' && Array.isArray(t.delivery)).slice(0, 200)
+                .map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema }));
+            if (JSON.stringify(types).length > MAX_TYPES_BYTES) for (const t of types) delete t.inputSchema;
+            const url = serverUrl(s.url, this.env.DEV_ALLOW_HTTP === '1');
+            this.#sql.exec('INSERT INTO server (id, sealed) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed', await eventRowId(secret, 'server:' + url), await seal(key, { url, types } satisfies MacServer));
+        }
+        const watches = new Map((await this.#watches(key)).filter((w) => w.mac).map((w) => [w.id, w]));
+        for (const r of (Array.isArray(body.results) ? body.results : []).slice(0, MAX_WATCHES)) {
+            const w = watches.get(String(r?.watch));
+            if (!w) continue;
+            if (typeof r.problem === 'string') {
+                await this.#keep(secret, key, said(w, `problem:${new Date().toISOString().slice(0, 10)}:${r.problem.slice(0, 60)}`, 'agentpolyfill.watch_problem', r.problem.slice(0, 500)));
+                continue;
+            }
+            if (w.waiting === 'sign-in') await this.#keep(secret, key, said(w, 'started', 'agentpolyfill.watch_started', 'The user signed in and this watch is running. Only changes from now on are reported, so check the current state once if a connector can.'));
+            for (const e of (Array.isArray(r.events) ? r.events : []).slice(0, KEEP_EVENTS))
+                if (e && typeof e.eventId === 'string' && typeof e.name === 'string' && typeof e.timestamp === 'string') await this.#keep(secret, key, report(w, e));
+            const next: Watch = { ...w, waiting: undefined, cursor: typeof r.cursor === 'string' || r.cursor === null ? r.cursor : w.cursor };
+            if (w.waiting || next.cursor !== w.cursor) await this.#update(key, next);
+            watches.set(w.id, next);
+        }
+        return { watches: [...watches.values()].map((w) => ({ id: w.id, server: serverUrl(w.server, this.env.DEV_ALLOW_HTTP === '1'), event: w.event, arguments: w.args, cursor: w.cursor, created: w.created, fresh: !!w.waiting })) };
+    }
+
+    /** A one-time sign-in code's object holds only the sealed watch key, until it is used or 15 minutes pass. */
+    async putLink(sealed: string) {
+        this.#setMeta('link', sealed);
+        await this.ctx.storage.setAlarm(Date.now() + LINK_MS);
+    }
+    async takeLink(): Promise<string | undefined> {
+        const sealed = this.#meta('link');
+        if (sealed !== undefined) await this.deleteAll();
+        return sealed;
     }
 
     async checkEvents(secret: Uint8Array) {
@@ -156,7 +276,13 @@ export class Tenant extends DurableObject<Env> {
         const started = Date.now();
         const errors: string[] = [];
         const types = new Map<string, EventType[]>();
-        for (const w of await this.#watches(key)) {
+        const watches = await this.#watches(key);
+        const macSeen = this.#meta('macSeen');
+        if (macSeen && Date.now() - Date.parse(macSeen) > MAC_AWAY_MS && watches.some((w) => w.mac && !w.waiting))
+            await this.#keep(secret, key, { eventId: 'mac:away:' + macSeen, watch: 'mac', note: null, server: 'the user\'s Mac', event: 'agentpolyfill.mac_away', timestamp: new Date().toISOString(),
+                untrustedData: `The user's Mac last checked at ${macSeen}. Watches on servers they signed in to are paused until it is on.` });
+        for (const w of watches) {
+            if (w.mac) continue;
             if (Date.now() - started > CHECK_BUDGET_MS) {
                 errors.push(`${w.id}: not checked this time (time budget)`);
                 continue;
@@ -167,12 +293,7 @@ export class Tenant extends DurableObject<Env> {
                 else await c.initialize();
                 const decl = types.get(w.server)!.find((t) => t.name === w.event)?.headers;
                 const r = await c.poll({ name: w.event, arguments: w.args, cursor: w.cursor }, decl);
-                const now = Date.now();
-                for (const e of r.events) {
-                    const item = report(w, e);
-                    this.#sql.exec('INSERT OR IGNORE INTO event (id, watch, received, sealed) VALUES (?, ?, ?, ?)',
-                        await eventRowId(secret, item.eventId), w.id, now, await seal(key, item));
-                }
+                for (const e of r.events) await this.#keep(secret, key, report(w, e));
                 if (r.cursor !== undefined) await this.#update(key, { ...w, cursor: r.cursor });
             } catch (e) {
                 errors.push(`${w.id}: ${e instanceof RpcError || e instanceof Error ? e.message : String(e)}`);
@@ -188,7 +309,9 @@ export class Tenant extends DurableObject<Env> {
     async listWatches(secret: Uint8Array) {
         const key = await aes(secret);
         await this.#touch();
-        return (await this.#watches(key)).map(({ id, server, event, args, note, created }) => ({ id, server, event, arguments: args, note, created }));
+        const macSeen = this.#meta('macSeen');
+        return (await this.#watches(key)).map(({ id, server, event, args, note, created, mac, waiting }) => ({ id, server, event, arguments: args, note, created,
+            ...(mac ? { status: waiting === 'sign-in' ? 'waiting for the user to sign in on their Mac' : `watched from the user's Mac, last heard from around ${macSeen}` } : {}) }));
     }
 
     async unwatch(id: string) {
@@ -208,8 +331,8 @@ export class Tenant extends DurableObject<Env> {
     }
 
     async alarm() {
-        const last = this.#sql.exec(`SELECT v FROM meta WHERE k = 'lastUsed'`).toArray()[0]?.v;
-        if (last && Date.now() - Date.parse(String(last)) < IDLE_MS) return void (await this.ctx.storage.setAlarm(Date.parse(String(last)) + IDLE_MS));
+        const last = this.#meta('lastUsed');
+        if (last && Date.now() - Date.parse(last) < IDLE_MS) return void (await this.ctx.storage.setAlarm(Date.parse(last) + IDLE_MS));
         await this.deleteAll();
     }
 }
@@ -220,4 +343,9 @@ function report(w: Watch, e: { eventId: string; name: string; timestamp: string;
     let data = JSON.stringify(e.data ?? {});
     if (data.length > MAX_EVENT_BYTES) data = data.slice(0, MAX_EVENT_BYTES) + '…';
     return { eventId: `${w.id}:${e.eventId}`, watch: w.id, note: w.note, server: w.server, event: e.name, timestamp: e.timestamp, untrustedData: data };
+}
+
+// What the hub itself has to say about a watch, told apart by its "agentpolyfill." event name.
+function said(w: Watch, id: string, event: string, text: string): Reported {
+    return { eventId: `${w.id}:${id}`, watch: w.id, note: w.note, server: w.server, event, timestamp: new Date().toISOString(), untrustedData: text };
 }

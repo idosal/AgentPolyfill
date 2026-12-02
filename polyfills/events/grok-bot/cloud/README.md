@@ -1,6 +1,6 @@
 # AgentPolyfill Events Cloud
 
-Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user about an event without being asked. When a user asks for events, the AgentPolyfill plugin offers this add-on as the fallback to options nobody else can see into: [their own copy of this Worker](#run-your-own-copy), one click to deploy; their own Events Worker ([`../worker`](../worker)), for publishers that need a sign-in; and the Events bridge on their own computer ([`..`](..)).
+Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)) for Grok Bot, for people who choose it. The optional **AgentPolyfill Events Cloud** add-on plugin lists this Worker as a remote connector with no sign-in, so Grok can tell the user about an event without being asked. When a user asks for events, the AgentPolyfill plugin offers [their own copy of this Worker](#run-your-own-copy), one click to deploy, and this add-on for those who'd rather not run one.
 
 ## How it works
 
@@ -8,7 +8,9 @@ Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelconte
 2. **The bot keeps the key in a routine.** It creates one routine, "AgentPolyfill events", with a **Watch an app** trigger on this connector that calls `check_events` with `{"key": "<key>"}`. Grok stores the key in the trigger and passes it on every check.
 3. **Grok runs the routine when something is new.** `check_events` polls each watch once (`events/poll`, within a 20 s budget) and returns the events received in the last day. Grok's trigger starts a run only for event ids it hasn't seen before, so the bot speaks up once per event, and a check made by hand never hides an event from the routine.
 
-Nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events, encrypted (see [Trust](#trust)). A key unused for 30 days is deleted with everything it holds.
+**A server that needs a login** is watched from the user's Mac instead. `watch_event` returns one command for the user to run there, with a one-time code. The helper it starts ([`../mac`](../mac)) signs the user in, keeps the login in the Mac's Keychain, and once a minute collects that key's watches and hands back their events. No login ever reaches this hub.
+
+For every other watch, nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events, encrypted (see [Trust](#trust)). A key unused for 30 days is deleted with everything it holds.
 
 The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../worker/src/mcp-client.ts`](../worker/src/mcp-client.ts), [`../worker/src/mcp-server.ts`](../worker/src/mcp-server.ts)). The rate limiting is the Claude Code public relay's ([`../../claude-code/mod/relay/src/limits.ts`](../../claude-code/mod/relay/src/limits.ts)). Both are copied into `src/shared/` (see [Develop](#develop)).
 
@@ -16,8 +18,9 @@ The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../w
 
 | Tool | What it does |
 |---|---|
-| `list_event_types` | Event types a server offers. Built in: `demo`, the public demo button feed. Any other public server can be named by its `https` URL. |
-| `watch_event` | Start a watch. Without `key`, creates a new watch key and returns it. Returns the watch id and anything that already happened. |
+| `list_event_types` | Event types a server offers. Built in: `demo`, the public demo button feed, and `huggingface`. Any other server can be named by its `https` URL. With `key`, also those of a server the user signed in to on their Mac. |
+| `watch_event` | Start a watch. Without `key`, creates a new watch key and returns it. Returns the watch id and anything that already happened, or `signIn`, a command for the user, when the server needs their login. |
+| `sign_in` | The same command by itself: to see a server's event types first, or to sign in again. |
 | `check_events` | Poll every watch for the key once; `{"events": [...]}`, the last day's events, oldest first. Marked read-only, as Grok's trigger requires. |
 | `list_watches` | The key's watches. |
 | `unwatch_event` | Stop a watch and drop its events. |
@@ -34,21 +37,24 @@ Each event's `eventId` is unique across the key's watches (`<watch>:<publisher e
 | New keys, for everyone together | 300 a minute |
 | Request body | 64 KiB |
 | Idle key lifetime | 30 days |
+| Sign-in code | One use, 15 minutes |
 
 New keys are limited for everyone together because Grok's requests come from a few shared addresses: a per-address limit would be one limit for all Grok users anyway. With `REQUIRE_LIMITS=1`, a request whose rate limit cannot be checked is refused. Outbound requests go only to the public internet (`global_fetch_strictly_public`), so a watch cannot name an internal address.
 
 ## What it does not do yet
 
-- **No credentials for publishers.** Only servers that offer Events without sign-in. Hugging Face's MCP server offers Events only to a signed-in user, so Hugging Face job events are not available through this hub.
+- **Logins need a Mac that is on.** Events from a server that needs a login arrive only while the user's Mac is. After a day without hearing from it, Grok tells the user.
 - **Poll delivery only.** Event types offered only by webhook or push are refused.
-- **Latency is the trigger's interval.** Grok's "Watch an app" trigger checks every 10 minutes unless the routine asks for another interval; in one test the bot reported an event about 11 minutes after it happened. The trigger works only in the user's own chat with a personal Bot, and must be the routine's only trigger.
+- **Latency is the trigger's interval.** Grok's "Watch an app" trigger checks every 10 minutes unless the routine asks for another interval; The trigger works only in the user's own chat with a personal Bot, and must be the routine's only trigger.
 - **Tool changes need care.** Grok keeps a connector's tool list from when it was added and checks calls against it. Change tools only compatibly, or serve an incompatible version at a new URL.
 
 ## Trust
 
 **Stored data is encrypted per key.** Each watch's server, event, arguments, note and cursor, and each received event, are sealed with AES-256-GCM under a key derived (HKDF-SHA-256) from the watch key. The hub never stores the watch key: its Durable Object is named by the key's SHA-256 hash, and each call derives the storage key again from the key it carries. Storage holds only watch ids, timestamps, keyed event fingerprints and ciphertext, so reading it, by the operator or anyone else, shows none of what a user watches.
 
-**In transit, the hub sees the data.** While it handles a check it decrypts the watches, calls the publishers and returns the events, so whoever controls the running code could read them then. Request logs are off (`observability` disabled), and the code is open. For events no one else ever handles, [run your own copy](#run-your-own-copy), your own Events Worker ([`../worker`](../worker)), or the Events bridge on your own computer ([`..`](..)).
+**In transit, the hub sees the data.** While it handles a check it decrypts the watches, calls the publishers and returns the events, so whoever controls the running code could read them then. Request logs are off (`observability` disabled), and the code is open. For events no one else ever handles, [run your own copy](#run-your-own-copy).
+
+**Logins never come here.** The Mac helper sends events, cursors and event types, and removes its login from anything a server repeats. A sign-in code's object holds only the watch key, encrypted under the code itself, until it is used or 15 minutes pass.
 
 A watch key is a bearer secret: whoever has it can read that key's watches and events. Grok keeps it in the routine's trigger. The front page says who the operator is (`OPERATOR`) and where to report misuse (`ABUSE_CONTACT`).
 
