@@ -18,6 +18,13 @@
         "TASKS_TOOL": "${TASKS_TOOL}",
         "TASKS_CHAT_CHOICES": "${TASKS_CHAT_CHOICES}"
       }
+    },
+    "agentpolyfill-discovery": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" discovery; else exec npx -y agentpolyfill-grok@0.1.0 discovery; fi"
+      ]
     }
   }
 }

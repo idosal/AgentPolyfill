@@ -2,8 +2,7 @@
 // What the AgentPolyfill Grok Bot plugin runs on the Bot's computer:
 //   skills   Skills over MCP: a publisher's skills, each read approved in Grok's chat
 //   tasks    MCP Tasks: start, check and cancel a publisher's long jobs (or only the one the settings allow)
-//   cards    Server Cards and ARD: look up the MCP servers a domain publishes (a command, not a server)
-import { fileURLToPath } from 'node:url';
+//   discovery   Server Cards and ARD: find the MCP servers a website publishes
 
 const [command = 'skills'] = process.argv.splice(2, 1);
 // A plugin setting that was never filled in arrives as its literal "${NAME}" placeholder.
@@ -29,10 +28,9 @@ if (command === 'skills') {
         }
     }
     await import('../dist/tasks.mjs');
-} else if (command === 'cards') {
-    process.argv[1] = fileURLToPath(new URL('../dist/card-to-connector.mjs', import.meta.url));
-    await import('../dist/card-to-connector.mjs');
+} else if (command === 'discovery') {
+    await import('../dist/discovery.mjs');
 } else {
-    process.stderr.write('Usage: agentpolyfill-grok skills | tasks | cards <domain or URL> [--ard] [--server ID] [--json]\n');
+    process.stderr.write('Usage: agentpolyfill-grok skills | tasks | discovery\n');
     process.exit(2);
 }

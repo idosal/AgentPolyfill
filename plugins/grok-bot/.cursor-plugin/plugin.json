@@ -15,12 +15,12 @@
       "TASKS_PUBLISHER": {
         "type": "string",
         "title": "Tasks publisher",
-        "description": "Optional. The https URL of an MCP server that offers MCP Tasks and needs no sign-in. Leave empty to keep Tasks off."
+        "description": "Optional. To limit Tasks to one job: the https URL of an MCP server that offers MCP Tasks and needs no sign-in. Leave empty to let Grok use any public publisher you name, with each start reviewed."
       },
       "TASKS_TOOL": {
         "type": "string",
         "title": "Allowed job",
-        "description": "Optional. The one job tool on that publisher that Grok may start. Choose one whose effects you have reviewed."
+        "description": "Optional, with Tasks publisher: the one job tool Grok may start there. Choose one whose effects you have reviewed."
       },
       "TASKS_CHAT_CHOICES": {
         "type": "string",
