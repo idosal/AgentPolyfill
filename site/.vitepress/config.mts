@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
 
 const repo = 'https://github.com/idosal/AgentPolyfill'
@@ -11,6 +11,16 @@ const ogVersion = createHash('sha256')
   .digest('hex')
   .slice(0, 12)
 const ogImage = `${site}/og.jpg?v=${ogVersion}`
+// A recording from the repository keeps its file name when it is recorded
+// again, so Recording.vue puts its hash in the URL, as it does for the cuts: a
+// browser, or the video Worker's cache in a data centre, that kept the old one
+// fetches the new one. scripts/media.mjs copies these files in before a build.
+const mediaDir = new URL('../public/media/', import.meta.url)
+const mediaVersions = Object.fromEntries(
+  readdirSync(mediaDir)
+    .filter((file) => /\.(mp4|jpg)$/.test(file))
+    .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
+)
 const description =
   'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery.'
 
@@ -46,7 +56,10 @@ export default defineConfig({
 
   // The community directory lives at the repository's root
   // (../community/polyfills.json); let the dev server read it.
-  vite: { server: { fs: { allow: ['..'] } } },
+  vite: {
+    server: { fs: { allow: ['..'] } },
+    define: { __MEDIA_VERSIONS__: JSON.stringify(mediaVersions) },
+  },
 
   // Each page's Markdown copy, written by scripts/agents.mjs after the build.
   transformHead({ pageData, assets }) {
