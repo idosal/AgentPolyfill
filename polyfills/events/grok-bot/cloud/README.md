@@ -8,7 +8,7 @@ Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelconte
 2. **The bot keeps the key in a routine.** It creates one routine, "AgentPolyfill events", with a **Watch an app** trigger on this connector that calls `check_events` with `{"key": "<key>"}`. Grok stores the key in the trigger and passes it on every check.
 3. **Grok runs the routine when something is new.** `check_events` polls each watch once (`events/poll`, within a 20 s budget) and returns the events received in the last day. Grok's trigger starts a run only for event ids it hasn't seen before, so the bot speaks up once per event, and a check made by hand never hides an event from the routine.
 
-**A server that needs a login** is watched from the user's Mac instead. `watch_event` returns one command for the user to run there, with a one-time code. The helper it starts ([`../mac`](../mac)) signs the user in, keeps the login in the Mac's Keychain, and once a minute collects that key's watches and hands back their events. No login ever reaches this hub.
+**A server that needs a login** is watched from the user's Mac instead. `watch_event` returns one command with a one-time code. Grok runs it on that Mac once the user allows it, so there is nothing to copy. The helper it starts ([`../mac`](../mac)) signs the user in, keeps the login in the Mac's Keychain, and once a minute collects that key's watches and hands back their events. No login ever reaches this hub.
 
 For every other watch, nothing runs on a timer: the hub reaches publishers only when the routine checks. Stop the routine and that key's traffic stops. One SQLite Durable Object per key holds its watches, cursors and recent events, encrypted (see [Trust](#trust)). A key unused for 30 days is deleted with everything it holds.
 
@@ -19,8 +19,8 @@ The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../w
 | Tool | What it does |
 |---|---|
 | `list_event_types` | Event types a server offers. Built in: `demo`, the public demo button feed, and `huggingface`. Any other server can be named by its `https` URL. With `key`, also those of a server the user signed in to on their Mac. |
-| `watch_event` | Start a watch. Without `key`, creates a new watch key and returns it. Returns the watch id and anything that already happened, or `signIn`, a command for the user, when the server needs their login. |
-| `sign_in` | The same command by itself: to see a server's event types first, or to sign in again. |
+| `watch_event` | Start a watch. Without `key`, creates a new watch key and returns it. Returns the watch id and anything that already happened, or `signIn`, what Grok runs on the user's Mac, when the server needs their login. |
+| `sign_in` | The same sign-in by itself: to see a server's event types first, or to sign in again. |
 | `check_events` | Poll every watch for the key once; `{"events": [...]}`, the last day's events, oldest first. Marked read-only, as Grok's trigger requires. |
 | `list_watches` | The key's watches. |
 | `unwatch_event` | Stop a watch and drop its events. |
