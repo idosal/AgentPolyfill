@@ -20,8 +20,9 @@ describe('the plugin folder', () => {
         try {
             const r = spawnSync(process.execPath, [join(ROOT, 'build.mjs'), dir], { encoding: 'utf8', timeout: 30000 });
             assert.equal(r.status, 0, r.stderr);
-            assert.deepEqual(readdirSync(join(PLUGIN, 'dist')), ['helper.js']);
-            assert.ok(readFileSync(join(dir, 'helper.js')).equals(readFileSync(join(PLUGIN, 'dist', 'helper.js'))), 'plugin/dist/helper.js is stale: run npm run build');
+            assert.deepEqual(readdirSync(join(PLUGIN, 'dist')).sort(), ['helper.js', 'package.json']);
+            assert.deepEqual(readdirSync(dir).sort(), ['helper.js', 'package.json']);
+            for (const f of ['helper.js', 'package.json']) assert.ok(readFileSync(join(dir, f)).equals(readFileSync(join(PLUGIN, 'dist', f))), `plugin/dist/${f} is stale: run npm run build`);
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
@@ -77,8 +78,9 @@ registerHooks({ resolve(specifier, context, next) {
 `
         );
         const w = world();
-        // What .mcp.json says: `node ./dist/helper.js`, in the plugin's folder.
-        const h = new Helper({ ...w.env(), NODE_OPTIONS: `--import=${pathToFileURL(guard).href}` }, join(installed, 'dist', 'helper.js'));
+        // What .mcp.json says: `node ./dist/helper.js`, in the plugin's folder. Node before 20.19 takes a .js
+        // file for CommonJS unless a package.json says otherwise, so this Node isn't let work it out either.
+        const h = new Helper({ ...w.env(), NODE_OPTIONS: `--no-experimental-detect-module --import=${pathToFileURL(guard).href}` }, join(installed, 'dist', 'helper.js'));
         try {
             await h.initialize();
             const r = await h.call('list_event_types', {}, newThread());

@@ -4,6 +4,7 @@
 # or in the Codex marketplace file:
 # - the client rules, the stubs, the config reader and the bundled plugin server
 #   (and that it is what src/ builds), with a typecheck, on Linux, macOS and Windows;
+# - a copy of the plugin started on Node 20, the oldest it supports;
 # - the plugin's manifests are valid JSON, and the Codex marketplace lists it.
 
 name: "mcp-skills (Codex): tests"
@@ -34,6 +35,10 @@ concurrency:
   group: codex-skills-test-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Node 20's tarball, checked against the hash nodejs.org publishes for it (SHASUMS256.txt).
+  NODE20_SHA256: 4543670b589593f8fa5f106111fd5139081da42bb165a9239f05195e405f240a
+
 defaults:
   run:
     working-directory: polyfills/skills/codex
@@ -61,6 +66,28 @@ jobs:
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --check
       - run: npm test
+
+  node20:
+    name: the bundle on Node 20
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Start a copy of the plugin on Node 20 and list its tools
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/node20.tar.xz" https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz
+          echo "$NODE20_SHA256  $RUNNER_TEMP/node20.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/node20.tar.xz" -C "$RUNNER_TEMP"
+          # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
+          cp -R mod "$RUNNER_TEMP/installed"
+          mkdir -p "$RUNNER_TEMP/home/codex"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | HOME="$RUNNER_TEMP/home" CODEX_HOME="$RUNNER_TEMP/home/codex" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" "$RUNNER_TEMP/installed/dist/helper.js" > "$RUNNER_TEMP/out.jsonl"
+          cat "$RUNNER_TEMP/out.jsonl"
+          grep -q '"protocolVersion":"2025-06-18"' "$RUNNER_TEMP/out.jsonl"
+          grep -q '"name":"list_skills"' "$RUNNER_TEMP/out.jsonl"
 
   manifests:
     name: manifests and the Codex marketplace

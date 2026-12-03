@@ -2,16 +2,18 @@
 // core (../core) inside it, so the installed plugin folder runs on its own with no
 // node_modules. mod/dist/ is committed; test/helper-test.ts fails when it is stale.
 import { build } from 'esbuild';
+import { writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const outdir = process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'mod', 'dist');
 // A fixed working directory and a pinned esbuild keep paths and output stable.
 await build({
     absWorkingDir: root,
     entryPoints: ['src/helper.ts'],
     entryNames: '[name]',
-    outdir: process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'mod', 'dist'),
+    outdir,
     platform: 'node',
     format: 'esm',
     // Node 20 is the oldest the MCP SDK runs on.
@@ -23,3 +25,6 @@ await build({
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
     logLevel: 'info'
 });
+// The installed folder has no package.json above dist/, and Node before 20.19 (or 22.7) takes a .js file
+// for CommonJS without one.
+await writeFile(join(outdir, 'package.json'), '{ "type": "module" }\n');
