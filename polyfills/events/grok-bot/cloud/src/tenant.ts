@@ -69,15 +69,22 @@ export function serverUrl(server: string, allowHttp: boolean): string {
     return href === 'https://huggingface.co/mcp' ? BUILTIN_SERVERS.huggingface! : href;
 }
 
-/** Whether a failed call failed for want of a sign-in. A 401 that carries a JSON-RPC error arrives as that error, so ask again. */
+/**
+ * Whether a failed call failed for want of a sign-in. A 401 that carries a JSON-RPC error arrives as
+ * that error, and a busy server may answer 429 before it says 401, so ask again.
+ */
 export async function needsSignIn(e: unknown, url: string): Promise<boolean> {
-    if (e instanceof HttpStatusError) return e.status === 401;
-    if (!(e instanceof RpcError)) return false;
-    const res = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000),
-        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'events/list' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/list', params: {} }) }).catch(() => undefined);
-    await res?.body?.cancel();
-    return res?.status === 401;
+    if (e instanceof HttpStatusError && e.status !== 429) return e.status === 401;
+    if (!(e instanceof HttpStatusError || e instanceof RpcError)) return false;
+    for (let tries = 0; tries < 4; tries++) {
+        if (tries) await new Promise((r) => setTimeout(r, 500 * tries));
+        const res = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000),
+            headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'events/list' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'events/list', params: {} }) }).catch(() => undefined);
+        await res?.body?.cancel();
+        if (res?.status !== 429) return res?.status === 401;
+    }
+    return false;
 }
 export const shown = (types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[]) =>
     JSON.stringify(types.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, arguments: t.inputSchema })));
