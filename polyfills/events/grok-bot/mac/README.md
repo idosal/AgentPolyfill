@@ -4,8 +4,8 @@ Grok can't lend its own sign-in to an extension, and a login shouldn't pass thro
 
 ## How it works
 
-1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with one command.
-2. The user runs it in Terminal: `npx -y agentpolyfill-grok@0.1.0 events connect <events cloud> <one-time code>`.
+1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with one command: `npx -y agentpolyfill-grok@0.1.0 events connect <events cloud> <one-time code>`.
+2. Grok asks to run it on the user's Mac, through the Grok Bot app there, and they choose **Allow**. There is nothing to copy.
 3. A page opens on their Mac. It says what will be watched, what the login may do, where it is kept and where the events go. They continue to the server's own sign-in page.
 4. The helper runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened. Grok's routine reports it.
 
@@ -22,10 +22,12 @@ Later watches on the same server need no new sign-in. The Mac has to be on and a
 - The login is separate from one the user has in Grok, under the client name "AgentPolyfill Events (this Mac)". Signing out of one doesn't end the other.
 - Only permissions the user leaves ticked are asked for. A login that comes back with more is refused and revoked.
 - The helper sends a server only `server/discover`, `events/list` and `events/poll`, and only to the address the user signed in to. The Events Cloud can't point a login at another server.
-- The code in the command works once, for 15 minutes. Run it only if you just asked Grok for it.
+- The code in the command works once, for 15 minutes. Allow it only if you just asked Grok for it. **Allow once** is enough: later watches and checks run no command. Grok sees what the command prints, which names the server and never includes a login.
 - Like any item a Node program keeps in the Keychain, the login can be read by other programs running as the same user through the same Node.
 
 ## Commands
+
+Ask Grok to sign out, or run these yourself:
 
 ```sh
 npx -y agentpolyfill-grok events status                 # the servers this Mac is signed in to
@@ -38,6 +40,7 @@ npx -y agentpolyfill-grok events run                    # watch in this window i
 ## Limits
 
 - **macOS, with Node 22.18 or newer.**
+- **Grok Bot's app open on that Mac while signing in**, with its "Execution on this computer" setting not set to never. Without it, the user can run the command in Terminal. Afterwards the helper runs on its own.
 - **Servers that let an app register itself** (OAuth dynamic client registration) and deliver events when asked (`poll`). Servers that only send webhooks aren't supported.
 - **Hugging Face's `jobs` permission** also allows running Jobs; it has no read-only version. The helper only reads their status.
 - If a host let an extension use its own connection, none of this would be needed: see [host change 1](../../../../docs/host-changes.md).

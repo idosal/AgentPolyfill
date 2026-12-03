@@ -33,6 +33,6 @@ When the user asks to be told when something happens on an MCP server:
 - Otherwise, say that Grok can't be woken by MCP events yet without one more piece, the Events Cloud, and offer these two. Set up neither unless the user asks:
   1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
   2. **The AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
-- Both also work with servers that need the user's own login, such as Hugging Face: the user signs in once on their Mac, the login stays in its Keychain, and events arrive while that Mac is on.
+- Both also work with servers that need the user's own login, such as Hugging Face: the user allows Grok to open the sign-in on their Mac and signs in once, the login stays in its Keychain, and events arrive while that Mac is on.
 
 Until one is set up, don't promise to report an event later. Offer to check its status whenever the user asks, for a Hugging Face Job with the Hugging Face connector.

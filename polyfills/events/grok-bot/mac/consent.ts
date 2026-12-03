@@ -71,13 +71,13 @@ export async function ask(a: Ask, open: (url: URL) => Promise<void>, timeoutMs =
                     server.close();
                 },
                 fail() {
-                    if (!res.headersSent) send(res, 200, '<p>The sign-in could not start. Terminal says why. You can close this tab.');
+                    if (!res.headersSent) send(res, 200, '<p>The sign-in could not start. Grok can tell you why. You can close this tab.');
                     server.close();
                 },
             });
         });
     });
-    const timer = setTimeout(() => { answered = true; server.close(); reject(Error('Nobody answered the sign-in page within five minutes. Ask Grok for a new command.')); }, timeoutMs);
+    const timer = setTimeout(() => { answered = true; server.close(); reject(Error('Nobody answered the sign-in page within five minutes. Ask Grok to start it again.')); }, timeoutMs);
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

@@ -89,10 +89,11 @@ export function hubOf(value: string): string {
 }
 async function cloud(d: Deps, hub: string, path: string, body: unknown, key?: string): Promise<any> {
     const res = await d.fetch(hub + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
-        headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body) });
+        headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body) })
+        .catch((cause) => { throw Error('Could not reach the Events Cloud.', { cause }); });
     const text = await res.text();
     if (res.status === 410) throw new Gone('This watch key was deleted.');
-    if (res.status === 404 && path === '/helper/link') throw Error('This code was already used or is older than 15 minutes. Ask Grok for a new one.');
+    if (res.status === 404 && path === '/helper/link') throw Error('This code was already used or is older than 15 minutes. Ask Grok to start the sign-in again.');
     if (!res.ok) throw Error(`The Events Cloud answered HTTP ${res.status}.`);
     return JSON.parse(text);
 }
@@ -211,7 +212,7 @@ export class Watcher {
                 await this.#close(l.id);
                 if (!signedOut(e)) { this.d.say(`${host}: could not connect, trying again in a minute.`); continue; }
                 // Say so once, and stop asking: only a new sign-in helps.
-                for (const w of mine) results.push({ watch: w.id, problem: `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and give them the new command.` });
+                for (const w of mine) results.push({ watch: w.id, problem: `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and follow its result.` });
                 await changeState(this.d.dir, (s) => { for (const x of s.logins) if (x.id === l.id) x.ended = true; });
             }
         }
@@ -301,8 +302,8 @@ export async function connect(d: Deps, hubArg: string, code: string): Promise<vo
     }
     for (const old of replaced) await signOut(d, old);
     d.background.on();
-    d.say(`Signed in to ${url.host}. Grok will tell you when something happens, while this Mac is on. You can close this window.`);
-    d.say('To sign out: npx -y agentpolyfill-grok events disconnect');
+    d.say(`Signed in to ${url.host}. Grok will tell you when something happens, while this Mac is on.`);
+    d.say('To sign out later, ask Grok, or run: npx -y agentpolyfill-grok events disconnect');
 }
 
 async function signOut(d: Deps, l: Login): Promise<string> {
@@ -395,7 +396,7 @@ export function keychainStore(dir: string, from: string = import.meta.url): Deps
     };
 }
 
-const USAGE = `Usage: agentpolyfill-grok events connect <url> <code>   sign in to a server, with the command Grok gave you
+const USAGE = `Usage: agentpolyfill-grok events connect <url> <code>   sign in to a server, with the code the Events Cloud gave Grok
        agentpolyfill-grok events status                  the servers this Mac is signed in to
        agentpolyfill-grok events disconnect [server]     sign out, of one server or all
        agentpolyfill-grok events run                     watch in this window instead of in the background`;

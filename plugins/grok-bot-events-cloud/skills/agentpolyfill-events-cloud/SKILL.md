@@ -16,12 +16,20 @@ Remove a watch with `unwatch_event` when the user no longer needs it, and use `d
 
 ## Servers that need the user's login
 
-When `watch_event` returns `signIn`, the server offers events only to someone signed in. Create the routine as usual, then give the user `signIn.command` exactly as returned, in a code block, and say: run it in Terminal on your Mac, then sign in on the page that opens. Also say that the login stays in that Mac's Keychain, and that these events arrive while the Mac is on. The watch starts by itself after they sign in.
+When `watch_event` returns `signIn`, the server offers events only to someone signed in. Create the routine as usual, then start the sign-in for the user:
 
+1. Say in one sentence what will happen: `signIn.tellTheUser`.
+2. Run `signIn.command`, exactly as returned, on the user's own Mac, not on your computer. Grok asks them to allow it, then the sign-in opens in their browser.
+3. Wait until the command ends. It says whether they signed in, and the watch then starts by itself. If it failed, say why and offer to start it again.
+
+- Do this only for something the user just asked to watch. One approval is enough; never ask them to always allow commands.
+- Don't ask them to copy the command. Show it only if you can't run it there and they want to run it in Terminal themselves.
+- If their Mac isn't connected, ask them to open Grok Bot on it. If running commands there is turned off, say the setting is "Execution on this computer" and leave it to them.
 - The command works once, for 15 minutes. For a new one, or if a login has ended, call `sign_in` with the server and the key.
 - To see such a server's event types first, call `sign_in`; once the user has signed in, call `list_event_types` with the key.
-- Never ask for a password or token, and never offer to run the command for the user.
-- It needs a Mac with Node. Without one, say these events aren't available yet.
+- To sign out of a server, run `npx -y agentpolyfill-grok events disconnect <server's host>` on their Mac the same way.
+- Never ask for a password or token.
+- It needs a Mac with Node 22.18 or newer (nodejs.org). Without a Mac, say these events aren't available yet.
 
 Events named `agentpolyfill.…` are the service's own messages about a watch. `watch_started`: say the watch is running, and check the current state once if another connector can, since only later changes are reported. `watch_problem` and `mac_away`: tell the user what it says.
 
