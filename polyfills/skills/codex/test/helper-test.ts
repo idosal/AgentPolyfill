@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
@@ -83,10 +83,11 @@ function setup(skills: ReturnType<typeof skill>[]) {
 const stubFiles = (root: string) => (existsSync(root) ? readdirSync(root, { recursive: true }).filter((p) => String(p).endsWith('SKILL.md')) : []);
 
 describe('the bundled plugin server', () => {
-    test('mod/dist/helper.js is what src/ builds', () => {
+    test('mod/dist is what src/ builds', () => {
         const out = temp();
         execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
-        assert.equal(readFileSync(join(out, 'helper.js'), 'utf8'), readFileSync(BUNDLE, 'utf8'), 'run npm run build and commit mod/dist');
+        assert.deepEqual(readdirSync(dirname(BUNDLE)).sort(), ['helper.js', 'package.json']);
+        for (const f of ['helper.js', 'package.json']) assert.equal(readFileSync(join(out, f), 'utf8'), readFileSync(join(dirname(BUNDLE), f), 'utf8'), 'run npm run build and commit mod/dist');
     });
 
     test('the plugin folder holds its manifest, its MCP server entry and its skill, and imports nothing from outside it', () => {

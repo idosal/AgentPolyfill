@@ -11,14 +11,14 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { MOD, ROOT, temp, waitFor } from './harness.ts';
 
-const names = ['helper.js'];
+const names = ['helper.js', 'package.json'];
 
 test('committed bundles are byte-identical to a fresh build', () => {
     const dir = temp('mcp-events-build-');
     try {
         const result = spawnSync(process.execPath, [join(ROOT, 'build.mjs'), dir], { encoding: 'utf8', timeout: 30000 });
         assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(readdirSync(join(MOD, 'dist')).sort(), names, 'mod/dist/ holds just the helper bundle, without a sourcemap');
+        assert.deepEqual(readdirSync(join(MOD, 'dist')).sort(), names, 'mod/dist/ holds just the helper bundle, without a sourcemap, and what says it is an ES module');
         assert.deepEqual(readdirSync(dir).sort(), names);
         for (const name of names) {
             assert.ok(readFileSync(join(dir, name)).equals(readFileSync(join(MOD, 'dist', name))), `${name} is stale: run npm run build`);
@@ -83,8 +83,9 @@ registerHooks({ resolve(specifier, context, next) {
         const module = readFileSync(join(installed, 'hooks', 'register.ts'), 'utf8');
         assert.match(module, /\$\{\$\.plugin\.root\}\/dist\/helper\.js/, 'the hooks module starts the bundled helper');
 
-        // What the hooks module runs: `node --no-warnings <root>/dist/helper.js`.
-        child = spawn(process.execPath, ['--import', pathToFileURL(guard).href, '--no-warnings', join(installed, 'dist', 'helper.js')], { cwd: installed, env, stdio: ['ignore', 'pipe', 'pipe'] });
+        // What the hooks module runs: `node --no-warnings <root>/dist/helper.js`. Node before 20.19 takes a .js
+        // file for CommonJS unless a package.json says otherwise, so this Node isn't let work it out either.
+        child = spawn(process.execPath, ['--no-experimental-detect-module', '--import', pathToFileURL(guard).href, '--no-warnings', join(installed, 'dist', 'helper.js')], { cwd: installed, env, stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         child.stdout!.on('data', (b) => (stdout += b));

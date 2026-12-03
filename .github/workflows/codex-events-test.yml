@@ -80,13 +80,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start plugin/dist/helper.js on Node 20 and list its tools
+      - name: Start a copy of the plugin on Node 20 and list its tools
         run: |
           curl -fsSL https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz | tar -xJ -C "$RUNNER_TEMP"
+          # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
+          cp -R plugin "$RUNNER_TEMP/installed"
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | CODEX_HOME="$RUNNER_TEMP/codex-home" MCP_EVENTS_STATE="$RUNNER_TEMP/state" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" plugin/dist/helper.js > "$RUNNER_TEMP/out.jsonl"
+            | CODEX_HOME="$RUNNER_TEMP/codex-home" MCP_EVENTS_STATE="$RUNNER_TEMP/state" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" "$RUNNER_TEMP/installed/dist/helper.js" > "$RUNNER_TEMP/out.jsonl"
           cat "$RUNNER_TEMP/out.jsonl"
           grep -q '"protocolVersion":"2025-06-18"' "$RUNNER_TEMP/out.jsonl"
           grep -q '"name":"watch_event"' "$RUNNER_TEMP/out.jsonl"

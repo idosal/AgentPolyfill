@@ -25,6 +25,12 @@ after(() => running.forEach((c) => c.kill()));
 const CODEX_ENV = ['PATH', 'USER', 'SHELL', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'SystemRoot', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT'];
 const codexEnv = (home: string): Record<string, string> => ({ ...Object.fromEntries(CODEX_ENV.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))), HOME: home, USERPROFILE: home });
 
+/**
+ * `node ./dist/helper.js`, as .mcp.json says. Node before 20.19 takes a .js file for CommonJS unless a
+ * package.json says otherwise, so this Node isn't let work it out either.
+ */
+const START = ['--no-experimental-detect-module', './dist/helper.js'];
+
 /** Every SKILL.md under a folder, as paths relative to it. */
 const skillFiles = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).filter((p) => p.endsWith('SKILL.md')) : []);
 /** The served stubs in the skill roots Codex reads for this home: the user's and the plugin's. */
@@ -65,7 +71,7 @@ describe('installed by Codex', () => {
         install();
         // Started as Codex starts it: from the installed folder, with a small environment, no overrides.
         const env = codexEnv(home);
-        const helper = spawn(process.execPath, ['./dist/helper.js'], { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
+        const helper = spawn(process.execPath, START, { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
         running.push(helper);
         helper.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'codex-mcp-client', version: '0.172.0' } } })}\n`);
         await until(() => servedStubs(home, codexHome).length === 1);
@@ -90,7 +96,7 @@ describe('installed by Codex', () => {
         const installed = join(codexHome, 'plugins', 'cache', 'agent-polyfill', 'mcp-skills', VERSION);
         cpSync(join(ROOT, 'mod'), installed, { recursive: true });
         const env = codexEnv(home);
-        const helper = spawn(process.execPath, ['./dist/helper.js'], { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
+        const helper = spawn(process.execPath, START, { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
         running.push(helper);
         let buf = '';
         const answers = new Map<number, (m: Json) => void>();

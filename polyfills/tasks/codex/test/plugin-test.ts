@@ -3,16 +3,28 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { cpSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT, temp } from './harness.ts';
 import { VERSION } from '../src/version.ts';
 
-test('plugin/dist/helper.js is what the sources build to', () => {
+test('plugin/dist is what the sources build to', () => {
     const out = temp();
     execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
-    assert.equal(readFileSync(join(out, 'helper.js'), 'utf8'), readFileSync(join(ROOT, 'plugin', 'dist', 'helper.js'), 'utf8'), 'run npm run build');
+    assert.deepEqual(readdirSync(join(ROOT, 'plugin', 'dist')).sort(), ['helper.js', 'package.json']);
+    for (const f of ['helper.js', 'package.json']) assert.equal(readFileSync(join(out, f), 'utf8'), readFileSync(join(ROOT, 'plugin', 'dist', f), 'utf8'), 'run npm run build');
+});
+
+test('a copy of the plugin folder on its own starts, also where Node does not detect ES modules', () => {
+    // Codex installs plugin/ and nothing above it. Node before 20.19 takes a .js file for CommonJS unless a
+    // package.json says otherwise, so this Node isn't let work it out either.
+    const home = temp();
+    const installed = join(home, 'mcp-tasks');
+    cpSync(join(ROOT, 'plugin'), installed, { recursive: true });
+    const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0.172.0' } } };
+    const out = execFileSync(process.execPath, ['--no-experimental-detect-module', './dist/helper.js'], { cwd: installed, input: `${JSON.stringify(initialize)}\n`, encoding: 'utf8', timeout: 20000, env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home } });
+    assert.match(out, /"protocolVersion":"2025-06-18"/);
 });
 
 test('the manifests agree on the version and the server', () => {
