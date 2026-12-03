@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Watcher, connect, disconnect, hubOf, status } from '../helper.ts';
+import { Watcher, connect, disconnect, hubOf, loginItem, status } from '../helper.ts';
 import { page } from '../consent.ts';
 import { publisher } from './publisher.mjs';
 
@@ -212,4 +212,20 @@ test('the page shows a server\'s text as text, and only a cloud address is accep
     assert.doesNotMatch(html, /<script|<img|<b>/);
     for (const bad of ['http://cloud.test', 'https://u:p@cloud.test', 'https://cloud.test/path', 'file:///x', '']) assert.throws(() => hubOf(bad));
     assert.equal(hubOf('https://cloud.test'), HUB);
+});
+
+test('the helper removes its own files, and no other copy\'s login item', (t) => {
+    const home = mkdtempSync(join(tmpdir(), 'grok-events-'));
+    const before = process.env.HOME;
+    process.env.HOME = home;
+    t.after(() => { process.env.HOME = before; rmSync(home, { recursive: true, force: true }); });
+    const dir = join(home, 'mine'), agents = join(home, 'Library', 'LaunchAgents');
+    mkdirSync(dir);
+    mkdirSync(agents, { recursive: true });
+    for (const f of ['events.mjs', `keyring-${process.arch}.node`, 'state.json']) writeFileSync(join(dir, f), '');
+    const other = `<string>${join(home, 'other', 'events.mjs')}</string>`;
+    writeFileSync(join(agents, 'org.agentpolyfill.grok-events.plist'), other);
+    loginItem(dir, join(dir, 'events.mjs')).off();
+    assert.deepEqual(readdirSync(dir), ['state.json']);
+    assert.equal(readFileSync(join(agents, 'org.agentpolyfill.grok-events.plist'), 'utf8'), other);
 });

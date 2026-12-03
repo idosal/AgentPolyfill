@@ -4,10 +4,10 @@ Grok can't lend its own sign-in to an extension, and a login shouldn't pass thro
 
 ## How it works
 
-1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with one command: `npx -y agentpolyfill-grok@0.1.0 events connect <events cloud> <one-time code>`.
-2. Grok asks to run it on the user's Mac, through the Grok Bot app there, and they choose **Allow**. There is nothing to copy.
+1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with a one-time code.
+2. Grok copies the helper from the [AgentPolyfill plugin](../../../../plugins/grok-bot) to the user's Mac and runs it there with the code, through the Grok Bot app. The user chooses **Allow** for each. There is nothing to download, and nothing for them to copy.
 3. A page opens on their Mac. It says what will be watched, what the login may do, where it is kept and where the events go. They continue to the server's own sign-in page.
-4. The helper runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened. Grok's routine reports it.
+4. The helper installs itself and runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened. Grok's routine reports it.
 
 Later watches on the same server need no new sign-in. The Mac has to be on and awake for events to arrive; after a sleep, the helper continues from where it was.
 
@@ -22,7 +22,8 @@ Later watches on the same server need no new sign-in. The Mac has to be on and a
 - The login is separate from one the user has in Grok, under the client name "AgentPolyfill Events (this Mac)". Signing out of one doesn't end the other.
 - Only permissions the user leaves ticked are asked for. A login that comes back with more is refused and revoked.
 - The helper sends a server only `server/discover`, `events/list` and `events/poll`, and only to the address the user signed in to. The Events Cloud can't point a login at another server.
-- The code in the command works once, for 15 minutes. Allow it only if you just asked Grok for it. **Allow once** is enough: later watches and checks run no command. Grok sees what the command prints, which names the server and never includes a login.
+- The helper is the plugin's own file. The Events Cloud supplies its address and the code, and the plugin's skill tells Grok to run nothing else it returns.
+- The code works once, for 15 minutes. Allow the sign-in only if you just asked Grok for it. **Allow once** is enough: later watches and checks run no command. Grok sees what the command prints, which names the server and never includes a login.
 - Like any item a Node program keeps in the Keychain, the login can be read by other programs running as the same user through the same Node.
 
 ## Commands
@@ -30,9 +31,10 @@ Later watches on the same server need no new sign-in. The Mac has to be on and a
 Ask Grok to sign out, or run these yourself:
 
 ```sh
-npx -y agentpolyfill-grok events status                 # the servers this Mac is signed in to
-npx -y agentpolyfill-grok events disconnect             # sign out of all of them, or add a server's name for one
-npx -y agentpolyfill-grok events run                    # watch in this window instead of in the background
+cd ~/"Library/Application Support/AgentPolyfill/Grok Events"
+node events.mjs status          # the servers this Mac is signed in to
+node events.mjs disconnect      # sign out of all of them, or add a server's name for one
+node events.mjs run             # watch in this window instead of in the background
 ```
 
 `disconnect` removes the login from the Keychain, asks the server to revoke it, and removes the background item when no login is left. Deleting the data from Grok (`delete_my_data`) does the same within a minute.
@@ -40,7 +42,7 @@ npx -y agentpolyfill-grok events run                    # watch in this window i
 ## Limits
 
 - **macOS, with Node 22.18 or newer.**
-- **Grok Bot's app open on that Mac while signing in**, with its "Execution on this computer" setting not set to never. Without it, the user can run the command in Terminal. Afterwards the helper runs on its own.
+- **Grok Bot's app open on that Mac while signing in**, with its "Execution on this computer" setting not set to never. Afterwards the helper runs on its own.
 - **Servers that let an app register itself** (OAuth dynamic client registration) and deliver events when asked (`poll`). Servers that only send webhooks aren't supported.
 - **Hugging Face's `jobs` permission** also allows running Jobs; it has no read-only version. The helper only reads their status.
 - If a host let an extension use its own connection, none of this would be needed: see [host change 1](../../../../docs/host-changes.md).
@@ -53,4 +55,4 @@ PORT=8791 ORIGIN=https://<tunnel> node mac/test/publisher.mjs  # a test server t
 HUB_URL=https://<events cloud> PUBLISHER_URL=https://<tunnel> node mac/test/e2e.mjs
 ```
 
-The plugin's package carries it as `dist/events.mjs`, built by `node plugins/grok-bot/build.mjs`.
+`node plugins/grok-bot/build.mjs` builds it as one file, with the Keychain module for both kinds of Mac inside: `plugins/grok-bot/skills/agentpolyfill/scripts/events-helper.mjs`.

@@ -1,6 +1,6 @@
 # AgentPolyfill for Grok Bot (prototype)
 
-Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MCP Events when you ask for them. Everything in the plugin runs on the Bot's own computer, so installing it sends nothing to any AgentPolyfill service.
+Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MCP Events when you ask for them. The plugin carries everything it runs, and all of it runs on the Bot's own computer, so installing it downloads nothing else and sends nothing to any AgentPolyfill service. The one exception is a small helper for MCP Events, which Grok adds to your Mac only if you sign in to a server there.
 
 | Feature | In the plugin | What Grok does |
 |---|---|---|
@@ -20,7 +20,7 @@ For an MCP server, Grok's routines can be woken only by watching a remote connec
 Either one works with any MCP server that offers events when asked:
 
 - **No login needed:** nothing more to do.
-- **Login needed, such as Hugging Face Jobs:** Grok asks to open the sign-in on your Mac. You choose **Allow** and sign in once on the server's own page. The login stays in your Mac's Keychain and never goes to Grok or the Events Cloud. These events arrive while your Mac is on ([how it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac)).
+- **Login needed, such as Hugging Face Jobs:** Grok asks to add a small helper from this plugin to your Mac and run it. You choose **Allow** for each and sign in once on the server's own page. The login stays in your Mac's Keychain and never goes to Grok or the Events Cloud. These events arrive while your Mac is on ([how it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac)).
 
 Grok checks for new events every 10 minutes unless you ask for another interval.
 

@@ -1,17 +1,17 @@
 {
   "mcpServers": {
     "agentpolyfill-skills": {
-      "command": "sh",
+      "command": "node",
       "args": [
-        "-c",
-        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" skills; else exec npx -y agentpolyfill-grok@0.1.0 skills; fi"
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "skills"
       ]
     },
     "agentpolyfill-tasks": {
-      "command": "sh",
+      "command": "node",
       "args": [
-        "-c",
-        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" tasks; else exec npx -y agentpolyfill-grok@0.1.0 tasks; fi"
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "tasks"
       ],
       "env": {
         "TASKS_PUBLISHER": "${TASKS_PUBLISHER}",
@@ -20,10 +20,10 @@
       }
     },
     "agentpolyfill-discovery": {
-      "command": "sh",
+      "command": "node",
       "args": [
-        "-c",
-        "p=\"${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs\"; if [ -f \"$p\" ]; then exec node \"$p\" discovery; else exec npx -y agentpolyfill-grok@0.1.0 discovery; fi"
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "discovery"
       ]
     }
   }

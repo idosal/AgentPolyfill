@@ -4,6 +4,6 @@ Install this add-on, next to the AgentPolyfill plugin, to have Grok tell you abo
 
 **It is hosted, so it is optional.** What it stores, your watches and recent events, is encrypted with a key derived from the private key in your routine, which the service never stores. It still handles your events while it passes them along. To keep them entirely your own, run [your own copy of the service](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy), one click to deploy, instead of installing this.
 
-**Servers that need a login**, such as Hugging Face: Grok asks to open the sign-in on your Mac. You choose **Allow** and sign in once on the server's own page. The login stays in your Mac's Keychain and is never sent to this service or to Grok; only the events are. They arrive while your Mac is on. [How it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac).
+**Servers that need a login**, such as Hugging Face: Grok asks to add the AgentPolyfill plugin's sign-in helper to your Mac and run it. You choose **Allow** for each and sign in once on the server's own page. The login stays in your Mac's Keychain and is never sent to this service or to Grok; only the events are. They arrive while your Mac is on. [How it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac).
 
 The service: [`polyfills/events/grok-bot/cloud`](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud).

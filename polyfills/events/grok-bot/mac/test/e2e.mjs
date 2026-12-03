@@ -7,6 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
@@ -36,9 +37,11 @@ assert.equal(hub, new URL(HUB).origin);
 step(`Grok asked to watch a server that needs a login, and got: ${w.signIn.command.replace(code, 'apl_…')}`);
 assert.match((await grok('list_watches', { key: w.key }))[0].status, /waiting for the user to sign in/);
 
+assert.equal((await fetch(PUB + '/stage/job-1/RUNNING')).status, 200);
+
 const dir = mkdtempSync(join(tmpdir(), 'grok-events-e2e-'));
 const d = {
-    dir, fetch, store: keychainStore(dir, new URL('../../../../skills/grok-bot/owner-login/package.json', import.meta.url).href), say: (l) => console.log('   helper:', l), background: { on() {}, off() {} },
+    dir, fetch, store: keychainStore(dir, () => readFileSync(createRequire(new URL('../../../../skills/grok-bot/owner-login/package.json', import.meta.url)).resolve(`@napi-rs/keyring-darwin-${process.arch}`))), say: (l) => console.log('   helper:', l), background: { on() {}, off() {} },
     open: async (url) => void (async () => {
         const html = await (await fetch(url)).text();
         const form = new URLSearchParams([...html.matchAll(/name="scope" value="([^"]+)" checked/g)].map((m) => ['scope', m[1]]));
@@ -55,12 +58,12 @@ try {
 
     // The login item runs a copy of the bundle beside its Keychain module, with almost no environment.
     const copy = join(dir, 'events.mjs');
-    copyFileSync(fileURLToPath(new URL('../../../../../plugins/grok-bot/dist/events.mjs', import.meta.url)), copy);
+    copyFileSync(fileURLToPath(new URL('../../../../../plugins/grok-bot/skills/agentpolyfill/scripts/events-helper.mjs', import.meta.url)), copy);
     child = spawn(process.execPath, [copy, 'run'], { env: { HOME: homedir(), AGENTPOLYFILL_EVENTS_HOME: dir }, stdio: ['ignore', 'inherit', 'inherit'] });
     const started = await until('the watch to start', async () => (await grok('check_events', { key: w.key })).events.find((e) => e.event === 'agentpolyfill.watch_started'));
     step(`the packaged helper picked the watch up; Grok hears: ${started.untrustedData}`);
 
-    await fetch(PUB + '/stage/job-1/COMPLETED');
+    assert.equal((await fetch(PUB + '/stage/job-1/COMPLETED')).status, 200);
     const done = await until('the event', async () => (await grok('check_events', { key: w.key })).events.find((e) => e.event === 'job.status_changed'));
     assert.equal(JSON.parse(done.untrustedData).stage, 'COMPLETED');
     assert.match(done.untrustedData, /redacted/, 'the token this server echoes was removed on the Mac');

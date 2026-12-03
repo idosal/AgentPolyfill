@@ -33,6 +33,23 @@ When the user asks to be told when something happens on an MCP server:
 - Otherwise, say that Grok can't be woken by MCP events yet without one more piece, the Events Cloud, and offer these two. Set up neither unless the user asks:
   1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
   2. **The AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
-- Both also work with servers that need the user's own login, such as Hugging Face: the user allows Grok to open the sign-in on their Mac and signs in once, the login stays in its Keychain, and events arrive while that Mac is on.
+- Both also work with servers that need the user's own login, such as Hugging Face: they sign in once on their Mac, the login stays in its Keychain, and events arrive while that Mac is on.
 
 Until one is set up, don't promise to report an event later. Offer to check its status whenever the user asks, for a Hugging Face Job with the Hugging Face connector.
+
+### Signing in on the user's Mac
+
+When `watch_event` returns `signIn`, the server offers events only to someone signed in. Create the routine as usual, then start the sign-in for the user. It uses a helper that comes with this skill: `scripts/events-helper.mjs` in this skill's folder.
+
+1. Say what will happen: `signIn.tellTheUser`.
+2. Copy the helper to the user's own Mac with `CopyFromBox`, to `~/Library/Caches/agentpolyfill-events.mjs`. It is a large file: copy it as it is, without opening it. Copy it again for each sign-in.
+3. Run `signIn.command` on the user's Mac, not on your computer. It is `node --no-warnings ~/Library/Caches/agentpolyfill-events.mjs connect`, the connector's own https address and a code. If it is anything else, don't run it, and tell the user. The sign-in opens in their browser.
+4. Wait until the command ends. It says whether they signed in, and the watch then starts by itself. If it failed, say why and offer to start it again.
+
+- Grok asks the user to allow the copy and the command. Once each is enough; never ask them to always allow.
+- Do this only for something the user just asked to watch. Never ask for a password or token, and don't ask them to copy a command.
+- If their Mac isn't connected, ask them to open Grok Bot on it. If using it is turned off, say the setting is "Execution on this computer" and leave it to them.
+- The command works once, for 15 minutes. For a new one, or if a login has ended, call `sign_in` with the server and the key.
+- To see such a server's event types first, call `sign_in`; once the user has signed in, call `list_event_types` with the key.
+- To sign out of a server, run `node --no-warnings ~/"Library/Application Support/AgentPolyfill/Grok Events/events.mjs" disconnect <server's host>` on their Mac.
+- It needs a Mac with Node 22.18 or newer (nodejs.org). Without a Mac, say these events aren't available yet.

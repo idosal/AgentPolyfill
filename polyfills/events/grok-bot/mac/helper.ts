@@ -303,7 +303,7 @@ export async function connect(d: Deps, hubArg: string, code: string): Promise<vo
     for (const old of replaced) await signOut(d, old);
     d.background.on();
     d.say(`Signed in to ${url.host}. Grok will tell you when something happens, while this Mac is on.`);
-    d.say('To sign out later, ask Grok, or run: npx -y agentpolyfill-grok events disconnect');
+    d.say(`To sign out later, ask Grok, or run: node "${ownCopy(d.dir)}" disconnect`);
 }
 
 async function signOut(d: Deps, l: Login): Promise<string> {
@@ -335,6 +335,9 @@ export function status(d: Deps): void {
 // ---- Keeping it running: a login item that starts a copy of this file --------------------------
 
 const LABEL = 'org.agentpolyfill.grok-events';
+const ownCopy = (dir: string) => join(dir, 'events.mjs');
+/** Where Grok puts the plugin's copy of this file to start a sign-in: a folder every Mac has. */
+const brought = () => join(homedir(), 'Library', 'Caches', 'agentpolyfill-events.mjs');
 const nativeBinding = (dir: string) => join(dir, `keyring-${process.arch}.node`);
 const xml = (v: string) => v.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -344,8 +347,9 @@ export function loginItem(dir: string, self: string): Deps['background'] {
     const ctl = (...args: string[]) => spawnSync('/bin/launchctl', args, { encoding: 'utf8', timeout: 10_000 }).status === 0;
     return {
         on() {
-            const copy = join(dir, 'events.mjs');
+            const copy = ownCopy(dir);
             if (self !== copy) { copyFileSync(self, copy); chmodSync(copy, 0o600); }
+            if (self === brought()) rmSync(self);
             mkdirSync(join(homedir(), 'Library', 'LaunchAgents'), { recursive: true });
             writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -358,15 +362,15 @@ export function loginItem(dir: string, self: string): Deps['background'] {
             ctl('bootout', `${domain}/${LABEL}`);
             // A job that was just stopped may take a moment to leave.
             for (let i = 0; i < 20 && !ctl('bootstrap', domain, plist); i++) {
-                if (i === 19) throw Error('Signed in, but macOS did not start the helper. Run: npx -y agentpolyfill-grok events run');
+                if (i === 19) throw Error(`Signed in, but macOS did not start the helper. Run: node "${copy}" run`);
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
             }
         },
         off() {
             // Only the login item that runs this folder's copy.
-            const installed = existsSync(plist) && readFileSync(plist, 'utf8').includes(`<string>${xml(join(dir, 'events.mjs'))}</string>`);
+            const installed = existsSync(plist) && readFileSync(plist, 'utf8').includes(`<string>${xml(ownCopy(dir))}</string>`);
             if (installed) rmSync(plist);
-            rmSync(join(dir, 'events.mjs'), { force: true });
+            rmSync(ownCopy(dir), { force: true });
             rmSync(nativeBinding(dir), { force: true });
             // Last: when the helper itself is the caller, this ends it.
             if (installed) ctl('bootout', `${domain}/${LABEL}`);
@@ -374,39 +378,33 @@ export function loginItem(dir: string, self: string): Deps['background'] {
     };
 }
 
-/** The Keychain, through the same small native module from npx and from the login item's copy. */
-export function keychainStore(dir: string, from: string = import.meta.url): Deps['store'] {
-    const require = createRequire(from);
-    const binding = nativeBinding(dir);
+/** The Keychain, through a small native module. It comes inside this file, and macOS loads it only from its own. */
+export function keychainStore(dir: string, native: () => Uint8Array): Deps['store'] {
     let Entry: unknown;
     return (item) => {
         if (!Entry) {
-            let source: string | undefined;
-            try { source = createRequire(require.resolve('@napi-rs/keyring')).resolve(`@napi-rs/keyring-darwin-${process.arch}`); } catch { /* the login item's copy has only the binding */ }
-            if (source) {
-                mkdirSync(dir, { recursive: true, mode: 0o700 });
-                const tmp = binding + '.' + randomUUID();
-                copyFileSync(source, tmp);
-                chmodSync(tmp, 0o600);
-                renameSync(tmp, binding);
-            }
-            Entry = require(binding).AsyncEntry;
+            const binding = nativeBinding(dir);
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
+            const tmp = binding + '.' + randomUUID();
+            writeFileSync(tmp, native(), { flag: 'wx', mode: 0o600 });
+            renameSync(tmp, binding);
+            Entry = createRequire(import.meta.url)(binding).AsyncEntry;
         }
         return keychain(item, Entry) as Store;
     };
 }
 
-const USAGE = `Usage: agentpolyfill-grok events connect <url> <code>   sign in to a server, with the code the Events Cloud gave Grok
-       agentpolyfill-grok events status                  the servers this Mac is signed in to
-       agentpolyfill-grok events disconnect [server]     sign out, of one server or all
-       agentpolyfill-grok events run                     watch in this window instead of in the background`;
+const USAGE = `connect <url> <code>   sign in to a server, with the code the Events Cloud gave Grok
+status                 the servers this Mac is signed in to
+disconnect [server]    sign out, of one server or all
+run                    watch in this window instead of in the background`;
 
-export async function main(argv: string[], self: string): Promise<void> {
+export async function main(argv: string[], self: string, native: () => Uint8Array): Promise<void> {
     const [action, ...args] = argv;
     if (process.platform !== 'darwin') throw Error('Signing in needs macOS: the login is kept in its Keychain.');
     const dir = defaultDir();
     const foreground = args.includes('--foreground');
-    const d: Deps = { dir, fetch, open: openBrowser, store: keychainStore(dir), say: (line) => console.log(line),
+    const d: Deps = { dir, fetch, open: openBrowser, store: keychainStore(dir, native), say: (line) => console.log(line),
         background: foreground ? { on() {}, off() {} } : loginItem(dir, self) };
     const rest = args.filter((a) => a !== '--foreground');
     if (action === 'connect' && rest.length === 2) {

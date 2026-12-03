@@ -1,7 +1,7 @@
 {
   "name": "agentpolyfill-grok-bot-events-cloud",
   "version": "0.1.0",
-  "description": "Optional add-on to AgentPolyfill for Grok Bot: MCP Events alerts without asking, through AgentPolyfill Events Cloud, a hosted service. What it stores is encrypted with a key only your routine holds; it still handles your events while passing them along. To keep them entirely your own, run your own Events Worker instead.",
+  "description": "Optional add-on to AgentPolyfill for Grok Bot: MCP Events alerts without asking, through AgentPolyfill Events Cloud, a hosted service. What it stores is encrypted with a key only your routine holds; it still handles your events while passing them along. To keep them entirely your own, run your own Events Cloud instead.",
   "author": {
     "name": "Ido Salomon",
     "url": "https://github.com/idosal"
