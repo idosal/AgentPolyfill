@@ -102,6 +102,27 @@ test('signs in on the page, watches with that login, and hands back only events'
     assert.ok(!x.pub.calls.some((m) => m.startsWith('tools/')), 'only Events methods');
 });
 
+test('a server that refuses some requests as too many is asked again', async (t) => {
+    const x = setup(t);
+    const steady = x.d.fetch;
+    let busy = 0;
+    // As huggingface.co does: a 429 page now and then, whatever the request.
+    x.d.fetch = async (input, init) => {
+        const url = new Request(input, init).url;
+        return url.startsWith(PUB) && busy++ % 2 === 0 ? new Response('<!doctype html>', { status: 429 }) : steady(input, init);
+    };
+    x.hub.watches.push(watch(x.pub.resource));
+    await connect(x.d, HUB, CODE);
+    await new Watcher(x.d).round();
+    assert.deepEqual(x.hub.results, [{ watch: 'w-job-1', events: [], cursor: 'RUNNING' }]);
+
+    const y = setup(t);
+    const down = y.d.fetch;
+    y.d.fetch = async (input, init) => (new Request(input, init).url.startsWith(PUB) ? new Response('', { status: 429 }) : down(input, init));
+    await assert.rejects(connect(y.d, HUB, CODE), /pub\.test is busy \(HTTP 429\)\. Try again in a minute\./);
+    assert.equal(y.items.size, 0);
+});
+
 test('cancelling saves nothing, and a code works once', async (t) => {
     const x = setup(t);
     x.answering((f) => { f.set('answer', 'no'); return f; });

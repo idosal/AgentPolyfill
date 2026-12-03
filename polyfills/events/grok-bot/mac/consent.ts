@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 
 export type Ask = { server: string; event?: string; note?: string | null; hub: string; operator: string | null; scopes: { name: string; about?: string; on: boolean }[] };
 /** The user's answer. `go` sends the same tab on to the server's own sign-in page; `fail` says why that can't happen. */
-export type Answer = { scopes: string[]; go(url: URL): Promise<void>; fail(): void };
+export type Answer = { scopes: string[]; go(url: URL): Promise<void>; fail(why: string): void };
 
 const esc = (v: string) => v.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -70,8 +70,8 @@ export async function ask(a: Ask, open: (url: URL) => Promise<void>, timeoutMs =
                     res.end();
                     server.close();
                 },
-                fail() {
-                    if (!res.headersSent) send(res, 200, '<p>The sign-in could not start. Grok can tell you why. You can close this tab.');
+                fail(why) {
+                    if (!res.headersSent) send(res, 200, `<p>The sign-in could not start. ${esc(why)} You can close this tab.`);
                     server.close();
                 },
             });

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { login as signIn, openBrowser } from '../../../skills/grok-bot/owner-login/login.mjs';
-import { acquireProfile, authorizedSession, keychain, lockProfile, protectedMetadata } from '../../../skills/grok-bot/owner-login/session.mjs';
+import { acquireProfile, authorizedSession, keychain, lockProfile, patient, protectedMetadata } from '../../../skills/grok-bot/owner-login/session.mjs';
 import { revokePublisherGrant } from '../../../skills/grok-bot/owner-login/revocation.mjs';
 import { EventsConnection, EventsError, errorCode, type Occurrence } from '../../core/src/events-client.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -101,11 +101,11 @@ async function cloud(d: Deps, hub: string, path: string, body: unknown, key?: st
 // ---- Asking a server -----------------------------------------------------------------------------
 
 async function connection(d: Deps, l: Login): Promise<EventsConnection> {
-    const session = await authorizedSession(profileOf(l), d.store(profileOf(l)), (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const session = await authorizedSession(profileOf(l), d.store(profileOf(l)), patient((async (input: RequestInfo | URL, init?: RequestInit) => {
         const bearer = new Headers(init?.headers).get('authorization');
         if (bearer) secrets.add(bearer, bearer.slice('Bearer '.length));
         return d.fetch(input, init);
-    }) as typeof fetch);
+    }) as typeof fetch));
     const conn = new EventsConnection(new URL(l.url).host, { url: l.url }, { preStandard: true, publisherAccess: { id: l.id, url: l.url, check() {}, fetch: session.fetch as typeof fetch } });
     await conn.connect(TIMEOUT_MS);
     if (!conn.declaration) {
@@ -280,7 +280,7 @@ export async function connect(d: Deps, hubArg: string, code: string): Promise<vo
     try {
         await signIn(profile, store, { transport: d.fetch, open: answer.go, clientName: 'AgentPolyfill Events (this Mac)', onUnstored: async (record: unknown) => d.say(await revokePublisherGrant(profile, record, d.fetch)) });
     } catch (e) {
-        answer.fail();
+        answer.fail((e as Error).message);
         throw e;
     }
     let replaced: Login[] = [];

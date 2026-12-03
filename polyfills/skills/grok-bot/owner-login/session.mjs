@@ -111,7 +111,26 @@ function allowedURL(input, origin) {
     return url;
 }
 
+/**
+ * Some publishers refuse a request now and then although the next one works (HTTP 429). A refused
+ * request was not acted on, so ask again, for a few seconds at most.
+ */
+export function patient(transport = fetch, pause = 500) {
+    if (transport.patient) return transport;
+    const ask = async (input, init) => {
+        for (let tries = 0; ; tries++) {
+            const result = await transport(input instanceof Request ? input.clone() : input, init);
+            const asked = Number(result.headers.get('retry-after')) * 1000 || 0;
+            if (result.status !== 429 || tries === 3 || asked > 10000) return result;
+            await result.body?.cancel();
+            await delay(Math.max(asked, pause * 2 ** tries), undefined, { signal: init?.signal ?? undefined });
+        }
+    };
+    return Object.assign(ask, { patient: true });
+}
+
 export function guardedFetch(origin, method, exact, transport = fetch) {
+    transport = patient(transport);
     return async (input, init = {}) => {
         const url = allowedURL(input instanceof Request ? input.url : input, origin);
         if ((init.method ?? 'GET').toUpperCase() !== method || (exact && url.href !== exact))
@@ -179,6 +198,7 @@ async function discoveryResult(response) {
 }
 
 export async function protectedMetadata(resource, transport = fetch, forEvents = false) {
+    transport = patient(transport);
     const version = '2026-07-28';
     const metadata = {
         'io.modelcontextprotocol/protocolVersion':version,
@@ -200,6 +220,10 @@ export async function protectedMetadata(resource, transport = fetch, forEvents =
             challenge = extractWWWAuthenticateParams(probe);
             await probe.body?.cancel();
             break;
+        }
+        if (probe.status === 429 || probe.status >= 500) {
+            await probe.body?.cancel();
+            throw Error(new URL(resource).host + ' is busy (HTTP ' + probe.status + '). Try again in a minute.');
         }
         if (method === 'server/discover' && probe.ok) {
             // Only send Events methods to publishers that declare the extension.
