@@ -16,7 +16,7 @@ const KEY = 'ape_' + 'k'.repeat(43);
 function cloud(server) {
     const c = {
         codes: new Map([[CODE, { key: KEY, server, event: 'job.status_changed', note: 'Tell me when it ends', operator: 'Someone' }]]),
-        watches: [], results: [], servers: [], deleted: false,
+        watches: [], results: [], servers: [], signedOut: [], deleted: false,
         async handle(req) {
             const body = await req.json();
             if (new URL(req.url).pathname === '/helper/link') {
@@ -27,6 +27,7 @@ function cloud(server) {
             assert.equal(req.headers.get('authorization'), 'Bearer ' + KEY);
             if (c.deleted) return new Response('gone', { status: 410 });
             c.servers.push(...(body.servers ?? []));
+            c.signedOut.push(...(body.signedOut ?? []));
             for (const r of body.results ?? []) {
                 c.results.push(r);
                 const w = c.watches.find((x) => x.id === r.watch);
@@ -168,6 +169,7 @@ test('renews the login by itself, and asks for a new sign-in when it has ended',
     x.pub.refresh.clear();
     await w.round();
     assert.match(x.hub.results.at(-1).problem, /login to pub\.test has ended.*sign_in/);
+    assert.deepEqual(x.hub.signedOut, [x.pub.resource]);
     x.said.length = 0;
     status(x.d);
     assert.match(x.said[0], /has ended/);
@@ -192,6 +194,7 @@ test('signing out, here or by deleting the data from Grok, revokes the login and
         await connect(x.d, HUB, CODE);
         if (fromGrok) { x.hub.deleted = true; await new Watcher(x.d).round(); } else await disconnect(x.d, () => true);
         assert.deepEqual(x.pub.revoked.sort(), ['access_token', 'refresh_token']);
+        assert.deepEqual(x.hub.signedOut, fromGrok ? [] : [x.pub.resource], 'the cloud knows the next watch needs a new sign-in');
         assert.equal(x.items.size, 0);
         assert.equal(x.background.state, 'off');
         assert.deepEqual(JSON.parse(readFileSync(join(x.dir, 'state.json'))), { version: 1, links: {}, logins: [] });

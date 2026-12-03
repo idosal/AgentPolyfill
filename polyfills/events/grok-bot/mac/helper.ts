@@ -185,6 +185,7 @@ export class Watcher {
         const { watches } = (await cloud(this.d, hub, '/helper/sync', {}, key)) as { watches: Watch[] };
         const results: Result[] = [];
         const servers: ReturnType<typeof typesOf>[] = [];
+        const signedOutOf: string[] = [];
         for (const l of logins) {
             const mine = watches.filter((w) => w.server === l.url);
             if (!mine.length) continue;
@@ -213,10 +214,11 @@ export class Watcher {
                 if (!signedOut(e)) { this.d.say(`${host}: could not connect, trying again in a minute.`); continue; }
                 // Say so once, and stop asking: only a new sign-in helps.
                 for (const w of mine) results.push({ watch: w.id, problem: `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and follow its result.` });
+                signedOutOf.push(l.url);
                 await changeState(this.d.dir, (s) => { for (const x of s.logins) if (x.id === l.id) x.ended = true; });
             }
         }
-        if (results.length || servers.length) await cloud(this.d, hub, '/helper/sync', { results, servers }, key);
+        if (results.length || servers.length || signedOutOf.length) await cloud(this.d, hub, '/helper/sync', { results, servers, signedOut: signedOutOf }, key);
     }
 
     #once(what: string): boolean {
@@ -315,13 +317,20 @@ async function signOut(d: Deps, l: Login): Promise<string> {
 
 /** Signs out of the chosen servers, forgets a link that has none left, and stops the helper when nothing is. */
 export async function disconnect(d: Deps, which: (l: Login) => boolean, dropLink?: string): Promise<void> {
-    const gone = readState(d.dir).logins.filter(which);
+    const before = readState(d.dir);
+    const gone = before.logins.filter(which);
     // Forgotten here first, so the running helper stops using them before the server is asked to end them.
     const left = await changeState(d.dir, (s) => {
         s.logins = s.logins.filter((l) => !gone.some((g) => g.id === l.id));
         for (const link of Object.keys(s.links)) if (link === dropLink || !s.logins.some((l) => l.link === link)) delete s.links[link];
     });
     for (const l of gone) d.say(`${new URL(l.url).host}: signed out on this Mac. ${await signOut(d, l)}`);
+    // The cloud is told, so the next watch on that server asks for a new sign-in.
+    for (const link of new Set(gone.map((l) => l.link))) {
+        const key = link === dropLink ? undefined : (await d.store(keyItem(link)).read().catch(() => undefined))?.key;
+        if (key) await cloud(d, before.links[link]!.hub, '/helper/sync', { signedOut: gone.filter((l) => l.link === link).map((l) => l.url) }, key)
+            .catch((e) => e instanceof Gone || d.say('The Events Cloud could not be told. To watch something there again, ask Grok to sign in first.'));
+    }
     for (const link of new Set([...gone.map((l) => l.link), ...(dropLink ? [dropLink] : [])])) if (!left.links[link]) await d.store(keyItem(link)).forget().catch(() => {});
     if (!Object.keys(left.links).length) d.background.off();
 }
