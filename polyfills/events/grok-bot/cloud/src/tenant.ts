@@ -36,10 +36,11 @@ type Watch = { id: string; server: string; event: string; args: Record<string, u
     /** Watched from the user's Mac, with the login in its Keychain. `waiting` until the Mac has checked it once: for the user to sign in, or just for its next round. */
     mac?: boolean; waiting?: 'sign-in' | 'first check' };
 type MacServer = { url: string; types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[] };
-/** What the Mac helper sends: results for its watches, and the event types of servers it is signed in to. */
+/** What the Mac helper sends: results for its watches, the event types of servers it is signed in to, and servers it no longer is. */
 export type Sync = {
     results?: { watch?: unknown; events?: unknown; cursor?: unknown; problem?: unknown }[];
     servers?: { url?: unknown; types?: unknown }[];
+    signedOut?: unknown[];
 };
 export type Reported = { eventId: string; watch: string; note: string | null; server: string; event: string; timestamp: string; untrustedData: string };
 
@@ -249,6 +250,15 @@ export class Tenant extends DurableObject<Env> {
             this.#sql.exec('INSERT INTO server (id, sealed) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed', await eventRowId(secret, 'server:' + url), await seal(key, { url, types } satisfies MacServer));
         }
         const watches = new Map((await this.#watches(key)).filter((w) => w.mac).map((w) => [w.id, w]));
+        for (const url of (Array.isArray(body.signedOut) ? body.signedOut : []).slice(0, 16)) {
+            this.#sql.exec('DELETE FROM server WHERE id = ?', await eventRowId(secret, 'server:' + url));
+            for (const w of watches.values()) {
+                if (w.waiting === 'sign-in' || serverUrl(w.server, this.env.DEV_ALLOW_HTTP === '1') !== url) continue;
+                const next: Watch = { ...w, waiting: 'sign-in' };
+                await this.#update(key, next);
+                watches.set(w.id, next);
+            }
+        }
         for (const r of (Array.isArray(body.results) ? body.results : []).slice(0, MAX_WATCHES)) {
             const w = watches.get(String(r?.watch));
             if (!w) continue;
