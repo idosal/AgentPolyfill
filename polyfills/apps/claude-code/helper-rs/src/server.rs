@@ -250,6 +250,15 @@ async fn route(helper: &Arc<Helper>, path: &str, input: Value) -> Option<Result<
         "/open", "/input", "/shown", "/activity", "/resize", "/reply", "/theme", "/args", "/result", "/cancel", "/inline-png",
         "/refresh", "/close", "/locate", "/mode",
     ];
+    // Every request from the mod carries the servers the person listed under
+    // "Own sign-in (OAuth)": the helper's token is used for those only, and a
+    // name taken off the list loses its connection before anything else is
+    // done, whichever route says so (a reply to an app that is already open
+    // too, not only the routes that name a server).
+    if let Some(listed) = input.get("ownSignInServers").and_then(Value::as_array) {
+        let listed = listed.iter().filter_map(Value::as_str).map(str::to_string).collect();
+        helper.mcp.set_own_sign_in_servers(&listed).await;
+    }
     Some(match path {
         "/ping" => Ok(helper.views.ping().await),
         // Whether app views have a browser to run in, and which.
@@ -268,7 +277,10 @@ async fn route(helper: &Arc<Helper>, path: &str, input: Value) -> Option<Result<
             let refresh = input.get("refresh").and_then(Value::as_bool).unwrap_or(false);
             match helper.mcp.discover(&server, refresh).await {
                 Ok(found) => {
-                    let mut answer = json!({ "ok": true });
+                    let mut answer = json!({ "ok": true, "ownSignIn": helper.mcp.uses_own_sign_in(&server) });
+                    if let Some(note) = helper.mcp.own_sign_in_note(&server) {
+                        answer["ownSignInNote"] = json!(note);
+                    }
                     if let (Value::Object(a), Value::Object(f)) = (&mut answer, found) {
                         a.extend(f);
                     }

@@ -3,6 +3,7 @@
 import type { EngineInterface, On } from 'claude-code'
 import type { HelperEndpoint, HelperMessage, UiTool, View } from './state'
 import { allowDownload, allowTool, appMessage, onNotify, openLink, plainText } from './consent'
+import { ownSignIn, ownSignInServers } from './settings'
 import { allowedForSession, discovered, earlyCalls, isLive, linksAllowed, messagesAllowed, modelContext, ranCalls, seenCalls, state, views } from './state'
 import { loadRowsSeen, paneId, restoreViews, saveViews, setDisplay, showPicture, sleepWhenAnswered, trimClosed } from './views'
 
@@ -154,11 +155,32 @@ async function watchServer($: EngineInterface, server: string) {
 /** The routes that name a server, and so wait for Claude Code's verdict on it. */
 const SERVER_ROUTES = new Set(['/discover', '/prewarm', '/open'])
 
+/** For each server discovered, whether it was listed under "Own sign-in (OAuth)" then. */
+const discoveredOwnSignIn = new Map<string, boolean>()
+
 export function discover($: EngineInterface, server: string) {
+  // What a server listed under the other choice is read again: signed in, it
+  // may list other apps (the helper forgets its own copy the same way).
+  const own = ownSignIn(server)
+  if (discoveredOwnSignIn.get(server) !== own) discovered.delete(server)
   let found = discovered.get(server)
   if (!found) {
+    discoveredOwnSignIn.set(server, own)
     found = helper($, '/discover', { server }).then((answer) => {
       if (!answer.ok) throw new Error(String(answer.error))
+      // Once a session for each server, as the relay is announced.
+      if (answer.ownSignIn === true) {
+        $.ui.log(
+          `mcp-apps-cli: ${server}: using the helper's own sign-in (not Claude Code's). Sign out: mcp-apps-cli-helper signout ${server}`,
+          { to: 'debug' },
+        )
+      }
+      // A login still read from a store other than the one that is set (a
+      // plain file, say, after the setting moved to the Keychain): said where
+      // the person sees it, with what moves it.
+      if (typeof answer.ownSignInNote === 'string') {
+        $.ui.toast(`${plainText(server)}: ${plainText(answer.ownSignInNote).slice(0, 240)}`)
+      }
       const tools = (answer.tools ?? {}) as Record<string, UiTool>
       state.serversWithApps.set(server, Object.keys(tools).length > 0)
       const definitions = (answer.definitions ?? {}) as Record<string, { annotations?: { readOnlyHint?: unknown } }>
@@ -224,6 +246,11 @@ async function request($: EngineInterface, route: string, body: unknown) {
     throw new Error(`Claude Code is not using an MCP server named ${JSON.stringify(plainText(server))} in this session`)
   }
   const where = await startHelper($)
+  // The servers the person listed under "Own sign-in (OAuth)", with every
+  // request: the helper uses its own sign-in for those only, and a name taken
+  // off the list loses its signed-in connection at the next request of any
+  // kind, a reply to an app that is already open included.
+  if (body && typeof body === 'object' && !Array.isArray(body)) body = { ...body, ownSignInServers: ownSignInServers() }
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-mcp-apps-cli-token': where.token }
   const init =
     'socketPath' in where

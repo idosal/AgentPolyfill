@@ -96,6 +96,62 @@ server's headers never reach another host that way.
 The plugin never reads Claude Code's stored credentials (the keychain, OAuth
 tokens). It reads the same MCP configuration files Claude Code reads.
 
+Off by default, per server (the **Own sign-in (OAuth)** setting), and only on
+macOS for now, the person can have the helper sign in to a server itself
+(`signin <server>`): authorization code with PKCE, to a loopback address of the
+helper's own, for a server it may already use and only over `https` or to the
+person's own machine. It is a separate grant, which Claude Code's `/mcp` and an
+organisation's MCP sign-in settings don't see. Before anything is kept, the
+person answers a consent page the helper serves on a loopback address of its
+own (a random port, a token against forged requests, a check of the `Host` and
+`Origin` headers, closed after the answer or after five minutes), or, with
+`--no-browser`, the same summary and a `y/N/?` question in the terminal (and
+no browser is opened for the server's page either: its address is printed).
+That loopback server reads small requests only (a declared length over 64 KB
+ends the request), and takes the return from the server's sign-in page only
+with the `state` this sign-in sent: any other request is refused and changes
+nothing, and the tab is told it worked only after the code was exchanged and
+the tokens kept. `signin` refuses, before it asks or sends anything, a server
+its connection would not use the sign-in for (not streamable HTTP, an
+`Authorization` header of the person's own, a plain `http` address elsewhere).
+What the server publishes about itself is fetched, before consent, from its
+own origin only (the authorization server's metadata alone may be elsewhere:
+`https`, public addresses only), following no redirect. The tokens, and the client
+the server registered, are kept where the person set (one global setting, `MCP_APPS_CLI_TOKEN_STORE`): the macOS Keychain
+(called directly through Security.framework; the default), or a file encrypted
+with a passphrase (AES-256-GCM, key from PBKDF2-HMAC-SHA256 with 600,000
+rounds, a fresh salt and nonce for each write) in a folder only they can open
+(`~/.cache/mcp-apps-cli/oauth/`). A plain file, not encrypted, is an explicit
+option only (`--token-store file`), where the file's mode is what protects it,
+as for the view stores. One entry for each server and address, so a token is
+sent only to the address it was issued for. There is no silent fall back from
+one store to another. A session's helper opens an encrypted file with the
+passphrase in `MCP_APPS_CLI_PASSPHRASE`: it takes the variable out of its own
+environment as it starts, before it starts anything else, so no process it
+starts (a stdio MCP server, Chrome, the person's browser) is handed it, and
+keeps it in memory for as long as it runs (a refreshed token is written
+again). Any other program started from the environment the person set it in,
+Claude Code's own MCP servers included, can read it there and so open the
+file: the encrypted file protects the tokens at rest, and is not the
+Keychain's equal. A
+connection that carries a token follows no redirect, and says once a session,
+in the debug log, that it is using its own sign-in. `signout <server>` asks the
+server to revoke the tokens where it offers that (RFC 7009) and deletes them.
+A running helper reads the kept login for each request and holds no copy of
+it, so it stops with the deletion; a refresh and `signout` hold the same lock
+on a file beside the logins, so a token being refreshed is never written back
+after it, and two sessions never spend the same rotating refresh token. A
+login that can't be read, or that the server didn't revoke, is left in place
+(`--local` deletes it without asking the server; `--url <address>` reaches the
+login of a server that has left the configuration, sending nothing). A new
+sign-in revokes the login it replaces.
+Taking the server off the setting stops the use of its tokens at once: the mod
+sends the list with every request to the helper, whichever it is for, and the
+helper closes the signed-in connection (one still being made included) and
+forgets what the server listed over it before doing anything else. These are the
+helper's own tokens, issued to it by the server: Claude Code's are still never
+read.
+
 ## What an app may do, and when you're asked
 
 Each view runs in a sandboxed iframe in a dedicated headless Chrome, under the
