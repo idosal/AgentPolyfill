@@ -8,6 +8,7 @@
 //   POST   /oauth/start                             start OAuth 2.1 + PKCE login for an upstream server (ADMIN_KEY)
 //   GET    /oauth/callback                          OAuth 2.1 redirect callback
 //   GET    /admin/servers                           list effective upstream servers without tokens (ADMIN_KEY)
+//   GET    /admin/traces                            show recent delivery hops (ADMIN_KEY)
 //   DELETE /admin/servers/<name>                    remove an OAuth server and retire its watches (ADMIN_KEY)
 //   POST   /admin/delivery/retry                    clear held flag and retry current wake batch (ADMIN_KEY)
 //   POST   /admin/delivery/accept                   acknowledge exact held wake batch and resume (ADMIN_KEY)
@@ -61,6 +62,8 @@ async function authorize(request: Request, env: HubEnv, secretName: 'READER_KEY'
     if (!key || key.length < 32) {
         return json(503, { error: `${secretName} secret is not configured. Run \`npm run setup\`.` });
     }
+    const otherKey = secretName === 'ADMIN_KEY' ? env.READER_KEY : env.ADMIN_KEY;
+    if (key === otherKey?.trim()) return json(503, { error: 'Configure distinct reader and admin keys.' });
     const auth = request.headers.get('authorization') ?? '';
     if (!(await sameText(auth, 'Bearer ' + key))) {
         return new Response(null, {
@@ -77,7 +80,8 @@ export default {
         const off = env.MCP_EVENTS_OFF === '1';
 
         if (url.pathname === '/healthz' && request.method === 'GET') {
-            return json(200, { ok: true, off });
+            const version = env.WORKER_VERSION?.id;
+            return json(200, { ok: true, off }, version ? { 'x-worker-version': version } : {});
         }
 
         if (url.pathname === '/.well-known/mcp-webhook-receiver.json' && request.method === 'GET') {
@@ -121,6 +125,7 @@ export default {
         const isAdminRoute =
             url.pathname === '/oauth/start' ||
             url.pathname === '/admin/servers' ||
+            url.pathname === '/admin/traces' ||
             url.pathname.startsWith('/admin/servers/') ||
             url.pathname.startsWith('/servers/') ||
             url.pathname === '/admin/delivery/retry' ||
@@ -133,7 +138,7 @@ export default {
                 return json(503, { error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' });
             }
             const expectedMethod =
-                url.pathname === '/admin/servers'
+                url.pathname === '/admin/servers' || url.pathname === '/admin/traces'
                     ? 'GET'
                     : url.pathname.startsWith('/admin/servers/') || url.pathname.startsWith('/servers/')
                         ? 'DELETE'

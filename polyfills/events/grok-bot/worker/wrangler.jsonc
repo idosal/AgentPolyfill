@@ -5,6 +5,7 @@
   "name": "mcp-events-grok-bot",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-19",
+  "version_metadata": { "binding": "WORKER_VERSION" },
   "durable_objects": {
     "bindings": [
       { "name": "HUB", "class_name": "GrokEventsHub" }

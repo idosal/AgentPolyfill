@@ -11,6 +11,7 @@
 //   npm run setup -- add-server <name> <url>     Add/update a static upstream MCP server (optional hidden bearer token)
 //   npm run setup -- remove-server <name>        Remove an upstream MCP server and retire its watches
 //   npm run setup -- list-servers                List effective upstream servers and delivery health (never prints tokens)
+//   npm run setup -- traces                      Show recent delivery hops (no payloads or credentials)
 //   npm run setup -- retry                       Clear a held wake delivery and retry the current batch
 //   npm run setup -- accept <BATCH>              Acknowledge the exact held wake batch and resume delivery
 //
@@ -136,8 +137,6 @@ if (cmd === 'prompt') {
 }
 
 if (!existsSync(wrangler)) fail('wrangler is not installed yet. Run `npm install` in this folder first.');
-if (run(['whoami']).status !== 0) fail('wrangler is not signed in to Cloudflare. Run `npx wrangler login`, then try again.');
-
 if (cmd === 'list-servers') {
     const local = loadLocal();
     if (local.url && local.adminKey) {
@@ -176,6 +175,20 @@ if (cmd === 'list-servers') {
     }
     process.exit(0);
 }
+
+if (cmd === 'traces') {
+    const local = requireAdminState();
+    const res = await fetch(`${local.url}/admin/traces`, {
+        headers: { authorization: 'Bearer ' + local.adminKey }
+    }).catch(() => null);
+    if (!res) fail('Could not reach the Worker trace endpoint.');
+    if (!res.ok) fail(`Could not read Worker traces (HTTP ${res.status}).`);
+    const { traces } = await res.json();
+    console.log(JSON.stringify(traces, null, 2));
+    process.exit(0);
+}
+
+if (run(['whoami']).status !== 0) fail('wrangler is not signed in to Cloudflare. Run `npx wrangler login`, then try again.');
 
 if (cmd === 'add-server') {
     const [name, url] = rest;

@@ -13,12 +13,14 @@ import {
     validateEndpointUrl,
     type HeaderDeclaration,
     type Occurrence,
+    type SessionInfo,
     type UpstreamServerConfig
 } from './mcp-client.ts';
 import { handleMcpRequest, type ToolResult } from './mcp-server.ts';
 
 export interface HubEnv {
     HUB: DurableObjectNamespace<GrokEventsHub>;
+    WORKER_VERSION?: WorkerVersionMetadata;
     READER_KEY?: string;
     ADMIN_KEY?: string;
     READER_ORIGIN?: string;
@@ -39,6 +41,7 @@ export interface HubEnv {
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
     MAX_PENDING_EVENTS?: string;
+    WEBHOOK_START_TIMEOUT_MS?: string;
 }
 
 type WatchRow = {
@@ -107,6 +110,10 @@ type ServerRow = {
     updated_at: string;
 };
 
+type ServerAuth = { ok: true; cfg: UpstreamServerConfig } | { ok: false; error: string };
+type CachedSession = { key: string; session: SessionInfo };
+type TraceHop = 'webhook' | 'poll' | 'routine_post' | 'wake_delivery' | 'read_batch';
+
 type OAuthPendingRow = {
     state: string;
     name: string;
@@ -140,6 +147,9 @@ const MIN_RETAINED_EVENTS = 1000;
 const REPLAY_TTL_S = 8 * 24 * 3600;
 const DEFAULT_MAX_PENDING_EVENTS = 5000;
 const TOKEN_REFRESH_LEAD_MS = 60_000;
+const WEBHOOK_START_TIMEOUT_MS = 90_000;
+const POLL_TIMEOUT_MS = 8_000;
+const TRACE_LIMIT = 100;
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
     if (!value) return fallback;
@@ -149,6 +159,28 @@ function envInt(value: string | undefined, fallback: number, min: number, max: n
 
 function normalizeCursor(raw: unknown): string | null {
     return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_CURSOR ? raw : null;
+}
+
+function nextUpdatedAt(previous?: string): string {
+    const last = previous ? Date.parse(previous) : NaN;
+    return new Date(Math.max(Date.now(), Number.isFinite(last) ? last + 1 : 0)).toISOString();
+}
+
+// A poll can stop waiting for a shared refresh without aborting the token rotation.
+async function withinDeadline<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+    let abort: () => void = () => {};
+    try {
+        return await Promise.race([
+            operation,
+            new Promise<never>((_, reject) => {
+                abort = () => reject(signal.reason);
+                if (signal.aborted) abort();
+                else signal.addEventListener('abort', abort, { once: true });
+            })
+        ]);
+    } finally {
+        signal.removeEventListener('abort', abort);
+    }
 }
 
 function canonicalJson(v: unknown): string {
@@ -232,6 +264,9 @@ function formatEventRow(row: EventRow) {
 
 export class GrokEventsHub extends DurableObject<HubEnv> {
     readonly #sql: SqlStorage;
+    readonly #refreshing = new Map<string, Promise<ServerAuth>>();
+    readonly #sessions = new Map<string, CachedSession>();
+    #flushing = false;
 
     constructor(ctx: DurableObjectState, env: HubEnv) {
         super(ctx, env);
@@ -283,6 +318,17 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 signed_at INTEGER NOT NULL,
                 PRIMARY KEY (hook_id, delivery_id)
             );
+            CREATE TABLE IF NOT EXISTS traces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                hop TEXT NOT NULL,
+                server TEXT,
+                watch_id TEXT,
+                event_id TEXT,
+                batch TEXT,
+                status TEXT NOT NULL,
+                detail TEXT
+            );
             CREATE TABLE IF NOT EXISTS servers (
                 name TEXT PRIMARY KEY,
                 url TEXT NOT NULL,
@@ -323,6 +369,20 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (!this.#getMeta('delivery_status')) {
             this.#setMeta('delivery_status', JSON.stringify({ lastWakeAt: null, lastError: null }));
         }
+        void ctx.blockConcurrencyWhile(async () => {
+            const recovered = this.#sql.exec<{ id: string }>(
+                "UPDATE watches SET refresh_before_ms = ? WHERE status = 'starting' AND mode = 'webhook' AND refresh_before_ms IS NULL RETURNING id",
+                Date.now()
+            ).toArray();
+            const attempt = this.#getAttempt();
+            // Retire attempts persisted by older versions that could queue a notice-only wake.
+            const noticeOnly = attempt && !this.#sql.exec(
+                "SELECT seq FROM events WHERE kind = 'event' AND seq BETWEEN ? AND ? LIMIT 1", attempt.first, attempt.last
+            ).toArray().length;
+            if (noticeOnly) this.#setAttempt(null);
+            if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+            if (recovered.length || noticeOnly) await this.#scheduleNextAlarm();
+        });
     }
 
     #ensureColumn(table: 'watches' | 'servers', column: string, definition: string): void {
@@ -437,24 +497,37 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         return `${this.#getInbox()}.e${first}-e${last}`;
     }
 
+    #trace(hop: TraceHop, status: string, fields: {
+        watch?: WatchRow; record?: number; batch?: string; detail?: string;
+    } = {}): void {
+        // Use internal record IDs, fixed statuses, and numeric details. Upstream messages and IDs can carry secrets.
+        this.#sql.exec(
+            'INSERT INTO traces (ts, hop, server, watch_id, event_id, batch, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            new Date().toISOString(), hop, fields.watch?.server ?? null, fields.watch?.id ?? null,
+            fields.record === undefined ? null : `e${fields.record}`, fields.batch ?? null, status, fields.detail ?? null
+        );
+        this.#sql.exec(
+            'DELETE FROM traces WHERE id < (SELECT id FROM traces ORDER BY id DESC LIMIT 1 OFFSET ?)',
+            TRACE_LIMIT - 1
+        );
+    }
+
     #pendingCount(): number {
         const through = this.#getThrough();
-        const rows = this.#sql.exec<{ c: number }>('SELECT COUNT(*) AS c FROM events WHERE seq > ?', through).toArray();
+        const rows = this.#sql.exec<{ c: number }>("SELECT COUNT(*) AS c FROM events WHERE kind = 'event' AND seq > ?", through).toArray();
         return rows[0]?.c ?? 0;
     }
 
-    #appendNotice(watchId: string | null, text: string): number {
+    #appendNotice(watchId: string | null, text: string): void {
         const now = new Date().toISOString();
         this.#sql.exec(
             'INSERT INTO events (kind, watch_id, received_at, text) VALUES (?, ?, ?, ?)',
             'notice', watchId, now, text
         );
-        const seq = this.#sql.exec<{ seq: number }>('SELECT last_insert_rowid() AS seq').toArray()[0]!.seq;
-        this.#markBatchWindow();
-        return seq;
     }
 
     #appendEvent(watch: WatchRow, occ: Occurrence): number | null {
+        if (!occ || typeof occ.eventId !== 'string' || !occ.eventId) return null;
         const seen: string[] = JSON.parse(watch.seen_json || '[]');
         if (seen.includes(occ.eventId)) return null;
         seen.push(occ.eventId);
@@ -490,11 +563,24 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     }
 
     #markBatchWindow(): void {
-        const batchMs = envInt(this.env.BATCH_MS, 1000, 10, 60_000);
-        const existing = Number(this.#getMeta('batch_due_ms') ?? '0');
-        if (!existing || existing < Date.now()) {
+        const batchMs = envInt(this.env.BATCH_MS, 250, 10, 60_000);
+        if (!this.#getMeta('batch_due_ms')) {
             this.#setMeta('batch_due_ms', String(Date.now() + batchMs));
         }
+    }
+
+    #wakeRateDue(wakes: number[]): number {
+        const gapMs = envInt(this.env.WAKE_GAP_S, 10, 1, 86400) * 1000;
+        const cap = envInt(this.env.WAKES_PER_HOUR, 60, 1, 3600);
+        return Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
+    }
+
+    #nextWakeAt(now: number): number | null {
+        if (!this.#routineTarget()) return null;
+        const attempt = this.#getAttempt();
+        if (attempt?.held || (!attempt && this.#pendingCount() === 0)) return null;
+        const due = attempt ? attempt.nextRetryAt ?? 0 : Number(this.#getMeta('batch_due_ms') ?? '0');
+        return Math.max(due, this.#wakeRateDue(this.#getWakes().filter((t) => t > now - HOUR_MS)));
     }
 
     async #scheduleNextAlarm(): Promise<void> {
@@ -506,21 +592,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const candidates: number[] = [];
 
         // 1. Wake flush or retry (park cleanly when routine credentials are not configured so alarms never spin)
-        const routineConfigured = this.#routineTarget() !== null;
-        const attempt = this.#getAttempt();
-        const pending = this.#pendingCount();
-        if (routineConfigured) {
-            if (attempt && !attempt.held) {
-                candidates.push(Math.max(now + 10, attempt.nextRetryAt ?? now + 10));
-            } else if (!attempt && pending > 0) {
-                const batchDue = Number(this.#getMeta('batch_due_ms') ?? String(now + 50));
-                const gapMs = envInt(this.env.WAKE_GAP_S, 60, 1, 86400) * 1000;
-                const cap = envInt(this.env.WAKES_PER_HOUR, 6, 1, 3600);
-                const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-                const rateDue = Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
-                candidates.push(Math.max(now + 10, batchDue, rateDue));
-            }
-        }
+        const wakeAt = this.#nextWakeAt(now);
+        if (wakeAt !== null) candidates.push(Math.max(now + 10, wakeAt));
 
         // 2. Active poll watches
         const polls = this.#sql.exec<{ m: number | null }>(
@@ -561,6 +634,16 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     }
 
     async #flushWake(): Promise<void> {
+        if (this.#flushing) return;
+        this.#flushing = true;
+        try {
+            await this.#flushWakeOnce();
+        } finally {
+            this.#flushing = false;
+        }
+    }
+
+    async #flushWakeOnce(): Promise<void> {
         const now = Date.now();
         const existingAttempt = this.#getAttempt();
         if (existingAttempt?.held) return;
@@ -572,11 +655,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const batchDue = Number(this.#getMeta('batch_due_ms') ?? '0');
         if (!existingAttempt && batchDue > now) return;
 
-        const gapMs = envInt(this.env.WAKE_GAP_S, 60, 1, 86400) * 1000;
-        const cap = envInt(this.env.WAKES_PER_HOUR, 6, 1, 3600);
         const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-        const rateDue = Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
-        if (now < rateDue) return;
+        if (now < this.#wakeRateDue(wakes)) return;
 
         const target = this.#routineTarget();
         if (!target) {
@@ -594,10 +674,15 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             last = existingAttempt.last;
         } else {
             const through = this.#getThrough();
+            const firstEvent = this.#sql.exec<{ seq: number }>(
+                "SELECT seq FROM events WHERE kind = 'event' AND seq > ? ORDER BY seq LIMIT 1", through
+            ).toArray()[0];
+            if (!firstEvent) return;
+            // Anchor the bounded batch around an event even if many older notices accumulated.
+            const start = Math.max(through + 1, firstEvent.seq - MAX_WAKE_EVENTS);
             const rows = this.#sql.exec<{ seq: number; kind: string }>(
-                'SELECT seq, kind FROM events WHERE seq > ? ORDER BY seq ASC LIMIT ?',
-                through,
-                MAX_WAKE_EVENTS * 2
+                'SELECT seq, kind FROM events WHERE seq >= ? AND seq < ? ORDER BY seq ASC',
+                start, start + MAX_BATCH_SPAN
             ).toArray();
             if (!rows.length) return;
             first = rows[0]!.seq;
@@ -620,8 +705,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         this.#setAttempt(attempt);
         const batch = this.#batchRef(first, last);
 
-        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 10_000, 10, 300_000);
-        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 300_000, 10, 3600_000);
+        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 5_000, 10, 300_000);
+        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 120_000, 10, 3600_000);
 
         const scheduleRetry = (errorMsg: string, retryAfterMs: number | null) => {
             const nextCount = (attempt.retryAttempt ?? 0) + 1;
@@ -629,8 +714,11 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             const waitMs = retryAfterMs !== null ? Math.max(retryAfterMs, 10) : backoff;
             this.#setAttempt({ first, last, retryAttempt: nextCount, nextRetryAt: Date.now() + waitMs });
             this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: errorMsg });
+            this.#trace('wake_delivery', 'retry', { batch, detail: `delay_ms=${waitMs}` });
         };
 
+        this.#trace('routine_post', 'attempt', { batch });
+        const startedAt = Date.now();
         let response: Response;
         try {
             response = await fetch(target.url.href, {
@@ -643,19 +731,20 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 },
                 body: JSON.stringify({ source: 'mcp-events', batch })
             });
-        } catch (err) {
-            const detail = err instanceof Error ? err.message : String(err);
-            scheduleRetry(`Routine request failed (${detail}).`, null);
+        } catch {
+            this.#trace('routine_post', 'request_failed', { batch, detail: `latency_ms=${Date.now() - startedAt}` });
+            scheduleRetry('Routine request failed.', null);
             return;
         }
-        await response.body?.cancel();
+        this.#trace('routine_post', String(response.status), { batch, detail: `latency_ms=${Date.now() - startedAt}` });
+        void response.body?.cancel().catch(() => {});
 
         if (response.status === 200) {
             this.#setThrough(last);
             wakes.push(Date.now());
             this.#setWakes(wakes);
             this.#setAttempt(null);
-            this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+            if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
             this.#setDeliveryStatus({ lastWakeAt: new Date().toISOString(), lastError: null });
             return;
         }
@@ -666,6 +755,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             scheduleRetry(msg, parseRetryAfter(response.headers.get('retry-after')));
         } else {
             this.#setAttempt({ first, last, held: true, retryAttempt: attempt.retryAttempt });
+            this.#trace('wake_delivery', 'held', { batch, detail: `http_status=${response.status}` });
             this.#setDeliveryStatus({
                 ...this.#getDeliveryStatus(),
                 lastError: `${msg} (delivery held for ${batch}; fix routine credentials/URL then run \`npm run setup -- retry\` or \`npm run setup -- accept ${batch}\`)`
@@ -699,19 +789,44 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         name: string,
         cfg: UpstreamServerConfig,
         forceRefresh = false
-    ): Promise<{ ok: true; cfg: UpstreamServerConfig } | { ok: false; error: string }> {
+    ): Promise<ServerAuth> {
         const row = this.#sql.exec<ServerRow>('SELECT * FROM servers WHERE name = ?', name).toArray()[0];
-        if (!row) return { ok: true, cfg };
-        if (row.auth_status === 'reauth_required' && !forceRefresh) {
+        if (!row) {
+            const staticCfg = parseServers(this.env).get(name);
+            return staticCfg?.url === cfg.url
+                ? { ok: true, cfg: staticCfg }
+                : { ok: false, error: 'Server configuration changed. Try again.' };
+        }
+        if (row.url !== cfg.url) return { ok: false, error: 'Server configuration changed. Try again.' };
+        if (row.auth_status === 'reauth_required') {
             return { ok: false, error: `OAuth sign-in for "${name}" expired or was revoked. Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
         }
-        const needsRefresh =
-            forceRefresh ||
-            (typeof row.expires_at_ms === 'number' && row.expires_at_ms <= Date.now() + TOKEN_REFRESH_LEAD_MS);
-        if (!needsRefresh) return { ok: true, cfg };
+        const key = JSON.stringify([name, row.updated_at]);
+        const running = this.#refreshing.get(key);
+        if (running) return running;
+        const stale = row.expires_at_ms !== null && row.expires_at_ms <= Date.now() + TOKEN_REFRESH_LEAD_MS;
+        const bearer = row.bearer ?? undefined;
+        // A 401 for the previous bearer can arrive after another request finished refreshing.
+        if (forceRefresh ? cfg.bearer !== bearer : !stale) {
+            return { ok: true, cfg: { ...cfg, bearer } };
+        }
+        const refresh = this.#refreshServer(row, cfg);
+        this.#refreshing.set(key, refresh);
+        try {
+            return await refresh;
+        } finally {
+            this.#refreshing.delete(key);
+        }
+    }
 
+    async #refreshServer(row: ServerRow, cfg: UpstreamServerConfig): Promise<ServerAuth> {
+        const { name, updated_at } = row;
+        const requireSignIn = () => this.#sql.exec(
+            "UPDATE servers SET auth_status = 'reauth_required' WHERE name = ? AND updated_at = ?",
+            name, updated_at
+        );
         if (!row.refresh_token || !row.token_endpoint || !row.client_id) {
-            this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+            requireSignIn();
             return { ok: false, error: `OAuth access token for "${name}" expired (no refresh token). Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
         }
 
@@ -734,7 +849,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             );
             if (!tokRes.ok) {
                 await tokRes.body?.cancel();
-                this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+                if ([400, 401, 403].includes(tokRes.status)) requireSignIn();
                 return { ok: false, error: `OAuth refresh for "${name}" failed (HTTP ${tokRes.status}). Re-run \`npm run setup -- login ${name} ${row.url}\`.` };
             }
             const tok = (await tokRes.json()) as {
@@ -743,8 +858,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 expires_in?: number;
                 scope?: string;
             };
-            if (!tok.access_token) {
-                this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+            if (typeof tok.access_token !== 'string' || !tok.access_token) {
+                requireSignIn();
                 return { ok: false, error: `OAuth refresh for "${name}" returned no access_token.` };
             }
             // Enforce least-privilege scope on refresh as well.
@@ -756,22 +871,26 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         await this.#revokeToken(row.revocation_endpoint, tok.access_token, row.client_id);
                         if (tok.refresh_token) await this.#revokeToken(row.revocation_endpoint, tok.refresh_token, row.client_id);
                     }
-                    this.#sql.exec("UPDATE servers SET auth_status = 'reauth_required', updated_at = ? WHERE name = ?", new Date().toISOString(), name);
+                    requireSignIn();
                     return { ok: false, error: `OAuth refresh for "${name}" returned broader scope "${tok.scope}" than requested "${row.requested_scope}". Re-authorize with Read only.` };
                 }
             }
-            const nextRefresh = tok.refresh_token ?? row.refresh_token;
+            const nextRefresh = typeof tok.refresh_token === 'string' && tok.refresh_token ? tok.refresh_token : row.refresh_token;
             const nextExpires = typeof tok.expires_in === 'number' && Number.isFinite(tok.expires_in)
                 ? Date.now() + tok.expires_in * 1000
                 : null;
-            this.#sql.exec(
-                `UPDATE servers SET bearer = ?, refresh_token = ?, expires_at_ms = ?, auth_status = 'ok', updated_at = ? WHERE name = ?`,
+            const updated = this.#sql.exec<{ name: string }>(
+                `UPDATE servers SET bearer = ?, refresh_token = ?, expires_at_ms = ?, auth_status = 'ok', updated_at = ?
+                 WHERE name = ? AND updated_at = ? RETURNING name`,
                 tok.access_token,
                 nextRefresh,
                 nextExpires,
-                new Date().toISOString(),
-                name
-            );
+                nextUpdatedAt(updated_at),
+                name,
+                updated_at
+            ).toArray();
+            if (!updated.length) return { ok: false, error: 'OAuth sign-in changed while refreshing. Try again.' };
+            this.#sessions.delete(name);
             return { ok: true, cfg: { ...cfg, bearer: tok.access_token } };
         } catch (err) {
             const detail = err instanceof Error ? err.message : String(err);
@@ -779,12 +898,36 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
-    #makeClient(serverName: string, cfg: UpstreamServerConfig): UpstreamMcpClient {
+    #makeClient(serverName: string, cfg: UpstreamServerConfig, signal?: AbortSignal): UpstreamMcpClient {
         const allowPre = preStandardPolicy(this.env.MCP_EVENTS_PRE_STANDARD);
-        return new UpstreamMcpClient(serverName, cfg, allowPre(serverName), this.#allowDevHttp());
+        return new UpstreamMcpClient(serverName, cfg, allowPre(serverName), this.#allowDevHttp(), signal);
+    }
+
+    async #withSession<T>(
+        name: string, cfg: UpstreamServerConfig, call: (client: UpstreamMcpClient) => Promise<T>, signal?: AbortSignal
+    ): Promise<T> {
+        const authHash = await sha256Base64Url(canonicalJson([cfg.bearer ?? null, cfg.headers ?? {}]));
+        signal?.throwIfAborted();
+        const key = JSON.stringify([cfg.url, authHash]);
+        const previous = this.#sessions.get(name);
+        const client = this.#makeClient(name, cfg, signal);
+        if (previous?.key === key) client.session = previous.session;
+        try {
+            return await call(client);
+        } finally {
+            // A late error for an older session must leave a replacement session intact.
+            if (this.#sessions.get(name) === previous) {
+                if (client.session?.declaration && client.session !== previous?.session) {
+                    this.#sessions.set(name, { key, session: client.session });
+                } else if (previous?.key === key && !client.session) {
+                    this.#sessions.delete(name);
+                }
+            }
+        }
     }
 
     #endWatch(watch: WatchRow, reason: string, notify = true): void {
+        if (!this.#currentWatch(watch.id)) return;
         if (watch.hook_id) {
             this.#sql.exec('DELETE FROM seen_deliveries WHERE hook_id = ?', watch.hook_id);
         }
@@ -798,6 +941,10 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
+    #currentWatch(watchId: string): WatchRow | undefined {
+        return this.#sql.exec<WatchRow>("SELECT * FROM watches WHERE id = ? AND status != 'ended'", watchId).toArray()[0];
+    }
+
     async #retireServerWatches(serverName: string, reason: string, servers: Map<string, UpstreamServerConfig>): Promise<number> {
         const active = this.#sql.exec<WatchRow>(
             "SELECT * FROM watches WHERE server = ? AND status != 'ended'",
@@ -806,6 +953,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (!active.length) return 0;
         const cfg = servers.get(serverName);
         const origin = this.env.PUBLIC_ORIGIN?.trim() || this.#getMeta('public_origin');
+        for (const watch of active) this.#endWatch(watch, reason);
         for (const watch of active) {
             if (watch.mode === 'webhook' && watch.hook_id && cfg && origin && (!watch.server_url || watch.server_url === cfg.url)) {
                 const client = this.#makeClient(serverName, cfg);
@@ -816,7 +964,6 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     headers
                 ).catch(() => {});
             }
-            this.#endWatch(watch, reason, true);
         }
         return active.length;
     }
@@ -825,131 +972,151 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const { eventTypes } = await client.listEventTypes();
         const found = eventTypes.find((t) => t.name === watch.event);
         if (!found || !found.delivery.includes(watch.mode)) return null;
-        this.#sql.exec('UPDATE watches SET headers_json = ? WHERE id = ?', JSON.stringify(found.headers), watch.id);
-        watch.headers_json = JSON.stringify(found.headers);
+        this.#sql.exec("UPDATE watches SET headers_json = ? WHERE id = ? AND status != 'ended'", JSON.stringify(found.headers), watch.id);
         return found.headers;
     }
 
     async #pollDueWatches(servers: Map<string, UpstreamServerConfig>): Promise<void> {
-        const now = Date.now();
         const due = this.#sql.exec<WatchRow>(
             "SELECT * FROM watches WHERE status != 'ended' AND mode = 'poll' AND next_poll_ms IS NOT NULL AND next_poll_ms <= ?",
-            now
+            Date.now()
         ).toArray();
-        const minPollMs = envInt(this.env.MIN_POLL_MS, 5000, 20, 300_000);
+        const minPollMs = envInt(this.env.MIN_POLL_MS, 3000, 20, 300_000);
         const maxPending = this.#maxPendingEvents();
 
-        for (const watch of due) {
-            const rawCfg = servers.get(watch.server);
-            if (!rawCfg) {
-                this.#endWatch(watch, 'Server is no longer configured.');
-                continue;
+        // A healthy poll can deliver its batch while another poll still has an open request.
+        const waiting = new AbortController();
+        let wake: Promise<void> | undefined;
+        const onAppend = () => {
+            const now = Date.now();
+            const dueAt = this.#nextWakeAt(now);
+            if (!wake && dueAt !== null) {
+                wake = scheduler.wait(Math.max(0, dueAt - now), { signal: waiting.signal })
+                    .then(() => this.#flushWake(), () => {});
             }
-            if (watch.server_url && watch.server_url !== rawCfg.url) {
-                this.#endWatch(watch, 'Server endpoint URL changed since watch was created.');
-                continue;
-            }
-            if (this.#pendingCount() >= maxPending) {
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'paused', error = ?, next_poll_ms = ? WHERE id = ?",
-                    'Backlog limit reached; pausing polls until routine drains pending events.',
-                    Date.now() + Math.max(minPollMs, 60_000),
-                    watch.id
-                );
-                continue;
-            }
-            const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+        };
+        await Promise.allSettled(due.map((watch) => this.#pollWatch(watch, servers, minPollMs, maxPending, onAppend)));
+        waiting.abort();
+        await wake;
+    }
+
+    async #pollWatch(
+        watch: WatchRow, servers: Map<string, UpstreamServerConfig>, minPollMs: number, maxPending: number,
+        onAppend: () => void
+    ): Promise<void> {
+        const rawCfg = servers.get(watch.server);
+        if (!rawCfg) return this.#endWatch(watch, 'Server is no longer configured.');
+        if (watch.server_url && watch.server_url !== rawCfg.url) {
+            return this.#endWatch(watch, 'Server endpoint URL changed since watch was created.');
+        }
+        const capacity = maxPending - this.#pendingCount();
+        const pauseForBacklog = () => this.#sql.exec(
+            "UPDATE watches SET status = 'paused', error = ?, next_poll_ms = ? WHERE id = ? AND status != 'ended'",
+            'Backlog limit reached; pausing polls until routine drains pending events.',
+            Date.now() + Math.max(minPollMs, 60_000), watch.id
+        );
+        if (capacity <= 0) {
+            pauseForBacklog();
+            return;
+        }
+
+        const signal = AbortSignal.timeout(POLL_TIMEOUT_MS);
+        let cfg = rawCfg;
+        const rediscover = () => this.#withSession(
+            watch.server, cfg, (client) => this.#refreshWatchHeaders(watch, client), signal
+        );
+        try {
+            const fresh = await withinDeadline(this.#ensureFreshServer(watch.server, cfg), signal);
+            const snapshot = this.#currentWatch(watch.id);
+            if (!snapshot) return;
             if (!fresh.ok) {
                 this.#sql.exec(
                     "UPDATE watches SET status = 'auth_error', error = ?, next_poll_ms = ? WHERE id = ?",
-                    this.#scrub(fresh.error, servers),
-                    Date.now() + 5 * 60_000,
-                    watch.id
+                    this.#scrub(fresh.error, servers), Date.now() + 5 * 60_000, watch.id
                 );
-                continue;
+                return;
             }
 
-            let cfg = fresh.cfg;
-            const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
-            let headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-            const requestedCursor = watch.cursor;
+            cfg = fresh.cfg;
+            const args = JSON.parse(snapshot.arguments_json || '{}') as Record<string, unknown>;
+            const headers = JSON.parse(snapshot.headers_json || '[]') as HeaderDeclaration[];
+            const requestedCursor = snapshot.cursor;
+            const doPoll = (activeHeaders: HeaderDeclaration[]) => this.#withSession(
+                watch.server, cfg, (client) => client.poll(
+                    {
+                        name: snapshot.event,
+                        arguments: args,
+                        cursor: requestedCursor,
+                        ...(snapshot.max_age_ms ? { maxAgeMs: snapshot.max_age_ms } : {}),
+                        maxEvents: capacity
+                    },
+                    activeHeaders
+                ), signal
+            );
 
-            const doPoll = async (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) => {
-                const client = this.#makeClient(watch.server, activeCfg);
-                return {
-                    client,
-                    res: await client.poll(
-                        {
-                            name: watch.event,
-                            arguments: args,
-                            cursor: requestedCursor,
-                            ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
-                        },
-                        activeHeaders
-                    )
-                };
-            };
-
+            let res;
             try {
-                let result;
-                try {
-                    result = await doPoll(cfg, headers);
-                } catch (err) {
-                    if (err instanceof HttpStatusError && err.status === 401) {
-                        const refreshed = await this.#ensureFreshServer(watch.server, cfg, true);
-                        if (refreshed.ok) {
-                            cfg = refreshed.cfg;
-                            result = await doPoll(cfg, headers);
-                        } else {
-                            throw new Error(refreshed.error);
-                        }
-                    } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
-                        const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
-                        if (!updated) {
-                            this.#endWatch(watch, `Event "${watch.event}" is no longer available via poll after rediscovery.`);
-                            continue;
-                        }
-                        headers = updated;
-                        result = await doPoll(cfg, headers);
-                    } else {
-                        throw err;
-                    }
-                }
-                const { res } = result;
-                if (res.truncated && requestedCursor !== null) {
-                    this.#appendNotice(watch.id, `Replay window truncated on ${watch.server}/${watch.event}; some events may have been missed.`);
-                }
-                for (const occ of res.events) this.#appendEvent(watch, occ);
-                const nextCursor = normalizeCursor(res.cursor);
-                const delay = res.hasMore
-                    ? Math.min(minPollMs, 200)
-                    : Math.max(minPollMs, Math.min(300_000, typeof res.nextPollMs === 'number' && Number.isFinite(res.nextPollMs) ? res.nextPollMs : DEFAULT_POLL_MS));
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'active', error = NULL, cursor = ?, next_poll_ms = ? WHERE id = ?",
-                    nextCursor,
-                    Date.now() + delay,
-                    watch.id
-                );
+                res = await doPoll(headers);
             } catch (err) {
-                const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
-                if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
-                    this.#endWatch(watch, msg);
-                    continue;
+                if (err instanceof HttpStatusError && err.status === 401) {
+                    const refreshed = await withinDeadline(this.#ensureFreshServer(watch.server, cfg, true), signal);
+                    if (!refreshed.ok) throw new Error(refreshed.error);
+                    cfg = refreshed.cfg;
+                    if (!this.#currentWatch(watch.id)) return;
+                    res = await doPoll(headers);
+                } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
+                    const updated = await rediscover();
+                    if (!updated) return this.#endWatch(watch, 'Event is no longer available via poll after rediscovery.');
+                    if (!this.#currentWatch(watch.id)) return;
+                    res = await doPoll(updated);
+                } else {
+                    throw err;
                 }
-                if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
-                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
-                    if (!updated) {
-                        this.#endWatch(watch, msg);
-                        continue;
-                    }
-                }
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'retrying', error = ?, next_poll_ms = ? WHERE id = ?",
-                    msg,
-                    Date.now() + Math.max(minPollMs, 30_000),
-                    watch.id
-                );
             }
+
+            signal.throwIfAborted();
+            const current = this.#currentWatch(watch.id);
+            if (!current) return;
+            if (res.events.length > maxPending - this.#pendingCount()) {
+                pauseForBacklog();
+                return;
+            }
+            if (res.truncated && requestedCursor !== null) {
+                this.#appendNotice(watch.id, `Replay window truncated on ${watch.server}/${watch.event}; some events may have been missed.`);
+            }
+            const cursorUnchanged = current.cursor === requestedCursor && current.events_count === snapshot.events_count;
+            const savedCursor = current.cursor;
+            let appended = false;
+            for (const occ of res.events) {
+                const record = this.#appendEvent(current, occ);
+                if (record === null) continue;
+                this.#trace('poll', 'appended', { watch: current, record });
+                appended = true;
+            }
+            const nextCursor = cursorUnchanged ? normalizeCursor(res.cursor) : savedCursor;
+            const delay = res.hasMore
+                ? Math.min(minPollMs, 200)
+                : Math.max(minPollMs, Math.min(300_000, typeof res.nextPollMs === 'number' && Number.isFinite(res.nextPollMs) ? res.nextPollMs : DEFAULT_POLL_MS));
+            this.#sql.exec(
+                "UPDATE watches SET status = 'active', error = NULL, cursor = ?, next_poll_ms = ? WHERE id = ?",
+                nextCursor, Date.now() + delay, watch.id
+            );
+            if (appended) onAppend();
+        } catch (err) {
+            const msg = signal.aborted
+                ? `Poll exceeded ${POLL_TIMEOUT_MS} ms.`
+                : this.#scrub(err instanceof Error ? err.message : String(err), servers);
+            if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
+                return this.#endWatch(watch, msg);
+            }
+            if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
+                const updated = await rediscover().catch(() => null);
+                if (!updated && !signal.aborted) return this.#endWatch(watch, msg);
+            }
+            this.#sql.exec(
+                "UPDATE watches SET status = 'retrying', error = ?, next_poll_ms = ? WHERE id = ? AND status != 'ended'",
+                msg, Date.now() + Math.max(minPollMs, 30_000), watch.id
+            );
         }
     }
 
@@ -959,10 +1126,15 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             "SELECT * FROM watches WHERE status != 'ended' AND mode = 'webhook' AND refresh_before_ms IS NOT NULL AND refresh_before_ms <= ?",
             now
         ).toArray();
+        for (const watch of due) {
+            if (watch.status === 'starting') this.#endWatch(watch, 'Webhook subscription did not finish before its recovery deadline.');
+        }
         const origin = this.env.PUBLIC_ORIGIN?.trim() || this.#getMeta('public_origin');
         if (!origin) return;
 
-        for (const watch of due) {
+        for (const candidate of due) {
+            const watch = this.#currentWatch(candidate.id);
+            if (!watch || watch.refresh_before_ms !== candidate.refresh_before_ms) continue;
             const rawCfg = servers.get(watch.server);
             if (!rawCfg || !watch.hook_id || !watch.hook_secret) {
                 this.#endWatch(watch, 'Server is no longer configured.');
@@ -973,6 +1145,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 continue;
             }
             const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+            const snapshot = this.#currentWatch(watch.id);
+            if (!snapshot || snapshot.refresh_before_ms !== watch.refresh_before_ms) continue;
             if (!fresh.ok) {
                 this.#sql.exec(
                     "UPDATE watches SET status = 'auth_error', error = ?, refresh_before_ms = ? WHERE id = ?",
@@ -984,13 +1158,12 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             }
 
             let cfg = fresh.cfg;
-            const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
-            let headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-            const requestedCursor = watch.cursor;
+            const args = JSON.parse(snapshot.arguments_json || '{}') as Record<string, unknown>;
+            let headers = JSON.parse(snapshot.headers_json || '[]') as HeaderDeclaration[];
+            const requestedCursor = snapshot.cursor;
 
-            const doRenew = async (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) => {
-                const client = this.#makeClient(watch.server, activeCfg);
-                return client.subscribe(
+            const doRenew = (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) =>
+                this.#withSession(watch.server, activeCfg, (client) => client.subscribe(
                     {
                         name: watch.event,
                         arguments: args,
@@ -1000,7 +1173,10 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
                     },
                     activeHeaders
-                );
+                ));
+            const currentRenewal = () => {
+                const current = this.#currentWatch(watch.id);
+                return current?.refresh_before_ms === watch.refresh_before_ms ? current : undefined;
             };
 
             try {
@@ -1012,12 +1188,14 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         const refreshed = await this.#ensureFreshServer(watch.server, cfg, true);
                         if (refreshed.ok) {
                             cfg = refreshed.cfg;
+                            if (!currentRenewal()) continue;
                             res = await doRenew(cfg, headers);
                         } else {
                             throw new Error(refreshed.error);
                         }
                     } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
                         const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
+                        if (!currentRenewal()) continue;
                         if (!updated) {
                             this.#endWatch(watch, `Event "${watch.event}" is no longer available via webhook after rediscovery.`);
                             continue;
@@ -1028,10 +1206,14 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         throw err;
                     }
                 }
+                const current = currentRenewal();
+                if (!current) continue;
                 if (res.truncated && requestedCursor !== null) {
                     this.#appendNotice(watch.id, `Webhook lease renewal on ${watch.server}/${watch.event} reported a replay gap.`);
                 }
-                const nextCursor = normalizeCursor(res.cursor);
+                const nextCursor = current.cursor === requestedCursor && current.events_count === snapshot.events_count
+                    ? normalizeCursor(res.cursor)
+                    : current.cursor;
                 this.#sql.exec(
                     "UPDATE watches SET status = 'active', error = NULL, subscription_id = ?, cursor = ?, refresh_before_ms = ? WHERE id = ?",
                     res.id,
@@ -1040,6 +1222,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     watch.id
                 );
             } catch (err) {
+                if (!currentRenewal()) continue;
                 const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
                 if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
                     this.#endWatch(watch, msg);
@@ -1047,6 +1230,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 }
                 if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
                     const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    if (!currentRenewal()) continue;
                     if (!updated) {
                         this.#endWatch(watch, msg);
                         continue;
@@ -1131,12 +1315,17 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
 
     override async alarm(): Promise<void> {
         if (this.env.MCP_EVENTS_OFF === '1') return;
-        const servers = this.#allServers();
-        await this.#pollDueWatches(servers);
-        await this.#renewDueWebhooks(servers);
-        await this.#flushWake();
-        this.#pruneOldData();
-        await this.#scheduleNextAlarm();
+        try {
+            await this.#flushWake();
+            await this.#pollDueWatches(this.#allServers());
+            await this.#flushWake();
+            await this.#scheduleNextAlarm();
+            await this.#renewDueWebhooks(this.#allServers());
+            await this.#flushWake();
+            this.#pruneOldData();
+        } finally {
+            await this.#scheduleNextAlarm();
+        }
     }
 
     // ---- Incoming signed MCP webhook receiver --------------------------------------
@@ -1155,6 +1344,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const rawBytes = new Uint8Array(await request.arrayBuffer());
         const verdict = await verifyWebhook(initialWatch.hook_secret, request.headers, rawBytes);
         if (!verdict.ok) {
+            this.#trace('webhook', 'invalid_signature', { watch: initialWatch });
             return Response.json({ error: verdict.reason }, { status: verdict.stale ? 410 : 401 });
         }
 
@@ -1163,21 +1353,24 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             const rawText = new TextDecoder('utf-8', { fatal: true }).decode(rawBytes);
             const parsed = JSON.parse(rawText);
             if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                this.#trace('webhook', 'invalid_payload', { watch: initialWatch });
                 return Response.json({ error: 'Expected JSON object' }, { status: 400 });
             }
             body = parsed as Record<string, unknown>;
         } catch {
+            this.#trace('webhook', 'invalid_payload', { watch: initialWatch });
             return Response.json({ error: 'Invalid UTF-8 or JSON payload' }, { status: 400 });
         }
 
         // Re-read watch state synchronously AFTER all awaits so concurrent deliveries share fresh status & seen_json.
-        const watch = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE hook_id = ?', hookId).toArray()[0];
-        if (!watch || watch.status === 'ended') {
+        const watch = this.#currentWatch(initialWatch.id);
+        if (!watch) {
             return Response.json({ error: 'Watch ended' }, { status: 410 });
         }
 
         // SEP-3415 synchronous verification challenge: echo ONLY after signature verified above.
         if (body.type === 'verification') {
+            this.#trace('webhook', 'verification', { watch });
             return Response.json({ challenge: typeof body.challenge === 'string' ? body.challenge : undefined }, { status: 200 });
         }
 
@@ -1188,11 +1381,13 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             verdict.id
         ).toArray();
         if (already.length) {
+            this.#trace('webhook', 'duplicate', { watch });
             return Response.json({ ok: true, duplicate: true }, { status: 200 });
         }
 
         // Explicit backpressure if unacknowledged backlog hits cap.
-        if (body.type !== 'terminated' && this.#pendingCount() >= this.#maxPendingEvents()) {
+        if (body.type !== 'terminated' && body.type !== 'gap' && this.#pendingCount() >= this.#maxPendingEvents()) {
+            this.#trace('webhook', 'backlog_full', { watch });
             return new Response(JSON.stringify({ error: 'Inbox backlog full; retry later.' }), {
                 status: 503,
                 headers: { 'content-type': 'application/json', 'retry-after': '60' }
@@ -1203,7 +1398,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             const cursor = normalizeCursor(body.cursor);
             this.#sql.exec('UPDATE watches SET cursor = ? WHERE id = ?', cursor, watch.id);
             this.#appendNotice(watch.id, `Replay gap reported on ${watch.server}/${watch.event}; some events may have been missed.`);
+            this.#trace('webhook', 'gap', { watch });
         } else if (body.type === 'terminated') {
+            this.#trace('webhook', 'terminated', { watch });
             const errObj = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown; message?: unknown }) : null;
             const code = typeof errObj?.code === 'number' ? errObj.code : null;
             const reasonStr = typeof body.reason === 'string' ? body.reason.toLowerCase() : '';
@@ -1236,8 +1433,10 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 data: typeof body.data === 'object' && body.data !== null && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : {},
                 ...('cursor' in body ? { cursor: normalizeCursor(body.cursor) } : {})
             };
-            this.#appendEvent(watch, occ);
+            const record = this.#appendEvent(watch, occ);
+            this.#trace('webhook', record === null ? 'duplicate' : 'appended', { watch, record: record ?? undefined });
         } else {
+            this.#trace('webhook', 'invalid_payload', { watch });
             return Response.json({ error: 'Unrecognized webhook payload' }, { status: 400 });
         }
 
@@ -1282,14 +1481,18 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const batch = typeof args.batch === 'string' ? args.batch : '';
                 const offset = typeof args.offset === 'number' && Number.isInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
                 const match = BATCH_RE.exec(batch);
-                if (!match || match[1] !== this.#getInbox()) return fail('Batch or page unavailable for this inbox.');
+                const unavailable = () => {
+                    this.#trace('read_batch', 'unavailable');
+                    return fail('Batch or page unavailable for this inbox.');
+                };
+                if (!match || match[1] !== this.#getInbox()) return unavailable();
                 const first = Number(match[2]);
                 const last = Number(match[3]);
                 const through = this.#getThrough();
                 const attempt = this.#getAttempt();
                 const allowed = last <= through || (attempt?.first === first && attempt.last === last);
                 if (!allowed || last < first || last - first + 1 > MAX_BATCH_SPAN) {
-                    return fail('Batch or page unavailable for this inbox.');
+                    return unavailable();
                 }
 
                 const rows = this.#sql.exec<EventRow>(
@@ -1299,15 +1502,16 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     MAX_BATCH_SPAN
                 ).toArray();
                 if (!rows.length || rows[0]!.seq !== first || rows.at(-1)!.seq !== last) {
-                    return fail('Batch or page unavailable for this inbox.');
+                    return unavailable();
                 }
                 const events = rows.filter((r) => r.kind === 'event').map(formatEventRow);
                 const notices = rows.filter((r) => r.kind === 'notice').map(formatEventRow);
                 if (events.length === 0) {
-                    if (offset !== 0 || notices.length === 0) return fail('Batch or page unavailable for this inbox.');
+                    if (offset !== 0 || notices.length === 0) return unavailable();
+                    this.#trace('read_batch', 'ok', { batch, detail: 'offset=0' });
                     return ok(JSON.stringify({ batch, untrustedEvents: [], notices, nextOffset: null }));
                 }
-                if (offset >= events.length) return fail('Batch or page unavailable for this inbox.');
+                if (offset >= events.length) return unavailable();
                 const page: unknown[] = [];
                 let bytes = 0;
                 for (const item of events.slice(offset)) {
@@ -1317,6 +1521,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     bytes += len;
                 }
                 const end = offset + page.length;
+                this.#trace('read_batch', 'ok', { batch, detail: `offset=${offset}` });
                 return ok(JSON.stringify({
                     batch,
                     untrustedEvents: page,
@@ -1344,13 +1549,13 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         try {
                             let res;
                             try {
-                                res = await this.#makeClient(serverName, cfg).listEventTypes();
+                                res = await this.#withSession(serverName, cfg, (client) => client.listEventTypes());
                             } catch (err) {
                                 if (err instanceof HttpStatusError && err.status === 401) {
                                     const refreshed = await this.#ensureFreshServer(serverName, cfg, true);
                                     if (refreshed.ok) {
                                         cfg = refreshed.cfg;
-                                        res = await this.#makeClient(serverName, cfg).listEventTypes();
+                                        res = await this.#withSession(serverName, cfg, (client) => client.listEventTypes());
                                     } else {
                                         throw new Error(refreshed.error);
                                     }
@@ -1409,8 +1614,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     return ok(`Already watching ${existing.server} / ${existing.event} as ${existing.id} (${existing.mode}, status: ${existing.status}). Use unwatch_event ${existing.id} to stop it.`);
                 }
 
-                const client = this.#makeClient(serverName, cfg);
-                const { eventTypes } = await client.listEventTypes();
+                const { eventTypes } = await this.#withSession(serverName, cfg, (client) => client.listEventTypes());
                 const type = eventTypes.find((t) => t.name === eventName);
                 if (!type) {
                     return fail(`Server "${serverName}" has no event type "${eventName}". Available: ${eventTypes.map((t) => t.name).join(', ') || 'none'}`);
@@ -1433,10 +1637,12 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     const hookId = randomHex(16);
                     const hookSecret = newWebhookSecret();
                     const callbackUrl = `${publicOrigin}/hooks/${hookId}`;
-                    // Persist hook BEFORE calling events/subscribe so synchronous verification challenge succeeds immediately!
+                    const startTimeout = envInt(this.env.WEBHOOK_START_TIMEOUT_MS, WEBHOOK_START_TIMEOUT_MS, 100, 600_000);
+                    const recoveryAt = Date.now() + startTimeout;
+                    // Persist verification credentials and the recovery deadline before contacting upstream.
                     this.#sql.exec(
-                        `INSERT INTO watches (id, server, server_url, event, arguments_json, note, mode, status, hook_id, hook_secret, headers_json, max_age_ms, created_at, seen_json)
-                         VALUES (?, ?, ?, ?, ?, ?, 'webhook', 'starting', ?, ?, ?, ?, ?, '[]')`,
+                        `INSERT INTO watches (id, server, server_url, event, arguments_json, note, mode, status, hook_id, hook_secret, headers_json, refresh_before_ms, max_age_ms, created_at, seen_json)
+                         VALUES (?, ?, ?, ?, ?, ?, 'webhook', 'starting', ?, ?, ?, ?, ?, ?, '[]')`,
                         watchId,
                         serverName,
                         cfg.url,
@@ -1446,11 +1652,13 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         hookId,
                         hookSecret,
                         JSON.stringify(type.headers),
+                        recoveryAt,
                         maxAgeMs,
                         nowIso
                     );
+                    await this.#scheduleNextAlarm();
                     try {
-                        const sub = await client.subscribe(
+                        const sub = await this.#withSession(serverName, cfg, (client) => client.subscribe(
                             {
                                 name: eventName,
                                 arguments: watchArgs,
@@ -1460,32 +1668,46 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                                 ...(maxAgeMs ? { maxAgeMs } : {})
                             },
                             type.headers
-                        );
-                        const cursor = normalizeCursor(sub.cursor);
-                        this.#sql.exec(
-                            "UPDATE watches SET status = 'active', subscription_id = ?, cursor = ?, refresh_before_ms = ? WHERE id = ?",
-                            sub.id,
-                            cursor,
-                            computeRefreshAt(sub.refreshBefore),
-                            watchId
-                        );
+                        ));
+                        const current = this.#currentWatch(watchId);
+                        if (!current) {
+                            await this.#withSession(serverName, cfg, (client) => client.unsubscribe(
+                                { name: eventName, arguments: watchArgs, delivery: { url: callbackUrl } }, type.headers
+                            )).catch(() => {});
+                            return fail('The watch ended before its subscription finished.');
+                        }
+                        if (current.status === 'starting' && current.refresh_before_ms === recoveryAt) {
+                            const cursor = current.events_count > 0 || current.cursor !== null ? current.cursor : normalizeCursor(sub.cursor);
+                            this.#sql.exec(
+                                "UPDATE watches SET status = 'active', subscription_id = ?, cursor = ?, refresh_before_ms = ? WHERE id = ?",
+                                sub.id, cursor, computeRefreshAt(sub.refreshBefore), watchId
+                            );
+                        }
                     } catch (err) {
-                        this.#sql.exec('DELETE FROM watches WHERE id = ?', watchId);
+                        this.#sql.exec("DELETE FROM watches WHERE id = ? AND status = 'starting' AND refresh_before_ms = ?", watchId, recoveryAt);
+                        await this.#scheduleNextAlarm();
                         throw err;
                     }
                     await this.#scheduleNextAlarm();
                     return ok(`Watching ${serverName} / ${eventName} as ${watchId} via signed webhook. Matching events will wake your Grok Bot webhook routine, which reads them via read_batch. Stop with unwatch_event ${watchId}.`);
                 } else {
-                    const minPollMs = envInt(this.env.MIN_POLL_MS, 5000, 20, 300_000);
-                    const initial = await client.poll(
+                    const minPollMs = envInt(this.env.MIN_POLL_MS, 3000, 20, 300_000);
+                    const capacity = this.#maxPendingEvents() - this.#pendingCount();
+                    if (capacity <= 0) return fail('The inbox is full. Drain pending events before starting a poll watch.');
+                    const signal = AbortSignal.timeout(POLL_TIMEOUT_MS);
+                    const initial = await this.#withSession(serverName, cfg, (client) => client.poll(
                         {
                             name: eventName,
                             arguments: watchArgs,
                             cursor: null,
+                            maxEvents: capacity,
                             ...(maxAgeMs ? { maxAgeMs } : {})
                         },
                         type.headers
-                    );
+                    ), signal);
+                    if (initial.events.length > this.#maxPendingEvents() - this.#pendingCount()) {
+                        return fail('The inbox filled during the first poll. Drain pending events and try again.');
+                    }
                     const cursor = normalizeCursor(initial.cursor);
                     const delay = Math.max(minPollMs, Math.min(300_000, typeof initial.nextPollMs === 'number' && Number.isFinite(initial.nextPollMs) ? initial.nextPollMs : DEFAULT_POLL_MS));
                     this.#sql.exec(
@@ -1504,7 +1726,11 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         nowIso
                     );
                     const row = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE id = ?', watchId).toArray()[0]!;
-                    for (const occ of initial.events) this.#appendEvent(row, occ);
+                    for (const occ of initial.events) {
+                        const record = this.#appendEvent(row, occ);
+                        if (record !== null) this.#trace('poll', 'appended', { watch: row, record });
+                    }
+                    this.#sql.exec('UPDATE watches SET cursor = ? WHERE id = ?', cursor, watchId);
                     await this.#scheduleNextAlarm();
                     return ok(`Watching ${serverName} / ${eventName} as ${watchId} via poll (every ${Math.round(delay / 1000)}s, zero idle model tokens). Matching events will wake your Grok Bot webhook routine, which reads them via read_batch. Stop with unwatch_event ${watchId}.`);
                 }
@@ -1514,6 +1740,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 const watchId = typeof args.watch === 'string' ? args.watch.trim() : '';
                 const watch = this.#sql.exec<WatchRow>('SELECT * FROM watches WHERE id = ?', watchId).toArray()[0];
                 if (!watch) return fail(`No watch by ID "${watchId}".`);
+                this.#sql.exec('DELETE FROM watches WHERE id = ?', watchId);
                 let unsubWarning = '';
                 if (watch.mode === 'webhook' && watch.hook_id) {
                     const rawCfg = servers.get(watch.server);
@@ -1544,7 +1771,6 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     }
                     this.#sql.exec('DELETE FROM seen_deliveries WHERE hook_id = ?', watch.hook_id);
                 }
-                this.#sql.exec('DELETE FROM watches WHERE id = ?', watchId);
                 await this.#scheduleNextAlarm();
                 return ok(`Stopped ${watch.id} (${watch.server} / ${watch.event})${unsubWarning}.`);
             }
@@ -1871,6 +2097,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const expiresAtMs = typeof tok.expires_in === 'number' && Number.isFinite(tok.expires_in)
             ? Date.now() + tok.expires_in * 1000
             : null;
+        const previousRow = this.#sql.exec<Pick<ServerRow, 'updated_at'>>(
+            'SELECT updated_at FROM servers WHERE name = ?', pending.name
+        ).toArray()[0];
         this.#sql.exec(
             `INSERT OR REPLACE INTO servers (name, url, bearer, refresh_token, token_endpoint, revocation_endpoint, requested_scope, auth_status, client_id, expires_at_ms, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, 'ok', ?, ?, ?)`,
@@ -1883,8 +2112,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             pending.requested_scope,
             pending.client_id,
             expiresAtMs,
-            new Date().toISOString()
+            nextUpdatedAt(previousRow?.updated_at)
         );
+        this.#sessions.delete(pending.name);
         await this.#scheduleNextAlarm();
 
         return this.#html(
@@ -1897,9 +2127,11 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     // ---- Operator delivery recovery endpoints --------------------------------------
 
     async #handleDeliveryRetry(): Promise<Response> {
+        if (this.#flushing) return Response.json({ error: 'A wake request is in progress.' }, { status: 409 });
         const attempt = this.#getAttempt();
         if (attempt) {
             this.#setAttempt({ first: attempt.first, last: attempt.last, held: false, retryAttempt: 0, nextRetryAt: Date.now() });
+            this.#trace('wake_delivery', 'admin_retry', { batch: this.#batchRef(attempt.first, attempt.last) });
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
         await this.#flushWake();
@@ -1915,6 +2147,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
         }
         const batch = typeof body.batch === 'string' ? body.batch.trim() : '';
+        if (this.#flushing) return Response.json({ error: 'A wake request is in progress.' }, { status: 409 });
         const attempt = this.#getAttempt();
         if (!attempt) {
             return Response.json({ error: 'No pending or held wake attempt to acknowledge.' }, { status: 409 });
@@ -1929,8 +2162,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         wakes.push(now);
         this.#setWakes(wakes);
         this.#setAttempt(null);
-        this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+        if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
         this.#setDeliveryStatus({ lastWakeAt: new Date(now).toISOString(), lastError: null });
+        this.#trace('wake_delivery', 'admin_accept', { batch });
         await this.#scheduleNextAlarm();
         return Response.json({ ok: true, accepted: batch, delivery: this.#deliveryHealth() });
     }
@@ -1962,12 +2196,18 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             return Response.json({ servers: this.#serverInventory(), delivery: this.#deliveryHealth() });
         }
 
+        if (url.pathname === '/admin/traces' && request.method === 'GET') {
+            const traces = this.#sql.exec('SELECT * FROM traces ORDER BY id DESC LIMIT ?', TRACE_LIMIT).toArray();
+            return Response.json({ traces }, { headers: { 'cache-control': 'no-store' } });
+        }
+
         if ((url.pathname.startsWith('/admin/servers/') || url.pathname.startsWith('/servers/')) && request.method === 'DELETE') {
             const prefix = url.pathname.startsWith('/admin/servers/') ? '/admin/servers/' : '/servers/';
             const name = decodeURIComponent(url.pathname.slice(prefix.length));
             const servers = this.#allServers();
             const retiredWatches = await this.#retireServerWatches(name, `Server "${name}" was removed.`, servers);
             this.#sql.exec('DELETE FROM servers WHERE name = ?', name);
+            this.#sessions.delete(name);
             await this.#scheduleNextAlarm();
             return Response.json({ ok: true, removed: name, retiredWatches });
         }

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -22,9 +23,9 @@ async function freePort(): Promise<number> {
     return port;
 }
 
-async function until(fn: () => boolean, timeoutMs = 15_000): Promise<void> {
+async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 15_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
-    while (!fn()) {
+    while (!(await fn())) {
         if (Date.now() >= deadline) throw new Error('Timed out waiting for condition');
         await sleep(30);
     }
@@ -57,6 +58,11 @@ type MockModernUpstream = {
     failPollWithForbidden: boolean;
     failUnsubWithHeaderMismatchOnce: boolean;
     redirectNext: boolean;
+    discoveries: number;
+    stalledPolls: number;
+    abortedPolls: number;
+    stallPollChannel?: string;
+    waitForSubscribe?: Promise<void>;
     sendWebhook: (
         subIndex: number,
         payload: Record<string, unknown>,
@@ -86,7 +92,10 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
         clearCursorOnNextPoll: false,
         failPollWithForbidden: false,
         failUnsubWithHeaderMismatchOnce: false,
-        redirectNext: false
+        redirectNext: false,
+        discoveries: 0,
+        stalledPolls: 0,
+        abortedPolls: 0
     };
 
     const srv = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -116,6 +125,7 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
         assert.equal(meta?.['io.modelcontextprotocol/protocolVersion'], '2026-07-28', 'must include _meta protocolVersion');
 
         if (msg.method === 'server/discover') {
+            state.discoveries++;
             return reply({
                 protocolVersion: '2026-07-28',
                 capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
@@ -169,6 +179,7 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
             assert.equal(echoed.challenge, challenge, 'verification challenge must echo exact challenge');
             const id = 'sub_' + (subscriptions.length + 1);
             subscriptions.push({ id, url: p.delivery.url, secret: p.delivery.secret, name: p.name, args: p.arguments });
+            await state.waitForSubscribe;
             return reply({ id, cursor: 'c0', refreshBefore: new Date(Date.now() + 3600_000).toISOString() });
         }
         if (msg.method === 'events/unsubscribe') {
@@ -189,6 +200,11 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
             assert.equal(req.headers['mcp-name'], p.name);
             assert.equal(req.headers['mcp-param-channel'], String(p.arguments.channel));
             pollCursorsSeen.push(p.cursor ?? null);
+            if (p.arguments.channel === state.stallPollChannel && state.stallPollChannel !== undefined) {
+                state.stalledPolls++;
+                res.once('close', () => { state.abortedPolls++; });
+                return;
+            }
             if (state.failPollWithForbidden) {
                 return replyErr(-32024, 'Forbidden by upstream', 403);
             }
@@ -216,6 +232,11 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
         set failUnsubWithHeaderMismatchOnce(v: boolean) { state.failUnsubWithHeaderMismatchOnce = v; },
         get redirectNext() { return state.redirectNext; },
         set redirectNext(v: boolean) { state.redirectNext = v; },
+        get discoveries() { return state.discoveries; },
+        get stalledPolls() { return state.stalledPolls; },
+        get abortedPolls() { return state.abortedPolls; },
+        set stallPollChannel(v: string | undefined) { state.stallPollChannel = v; },
+        set waitForSubscribe(v: Promise<void> | undefined) { state.waitForSubscribe = v; },
         url: `http://127.0.0.1:${port}/mcp`,
         async sendWebhook(subIndex, payload, opts = {}) {
             const sub = subscriptions[subIndex]!;
@@ -289,6 +310,10 @@ async function startMockOAuthServer() {
     let expiresIn = 1;
     let activeToken = 'tok_initial_1';
     let refreshCount = 0;
+    let validRefreshToken = 'ref_initial_1';
+    let refreshDelayMs = 0;
+    let rejectBearer: string | undefined;
+    let rejectedBearerCount = 0;
     const mcpAuthHeadersSeen: string[] = [];
 
     const srv = createServer(async (req, res) => {
@@ -320,6 +345,7 @@ async function startMockOAuthServer() {
             const form = new URLSearchParams(await readBody(req));
             const grant = form.get('grant_type');
             if (grant === 'authorization_code') {
+                validRefreshToken = 'ref_initial_1';
                 res.writeHead(200, { 'content-type': 'application/json' });
                 res.end(JSON.stringify({
                     access_token: activeToken,
@@ -331,11 +357,17 @@ async function startMockOAuthServer() {
             }
             if (grant === 'refresh_token') {
                 refreshCount++;
+                if (form.get('refresh_token') !== validRefreshToken) {
+                    res.writeHead(400, { 'content-type': 'application/json' }).end('{"error":"invalid_grant"}');
+                    return;
+                }
+                validRefreshToken = `ref_rotated_${refreshCount}`;
+                if (refreshDelayMs) await sleep(refreshDelayMs);
                 activeToken = `tok_refreshed_${refreshCount}`;
                 res.writeHead(200, { 'content-type': 'application/json' });
                 res.end(JSON.stringify({
                     access_token: activeToken,
-                    refresh_token: `ref_rotated_${refreshCount}`,
+                    refresh_token: validRefreshToken,
                     expires_in: 3600,
                     scope: 'orchestration:read'
                 }));
@@ -354,6 +386,14 @@ async function startMockOAuthServer() {
         if (u.pathname === '/mcp') {
             const auth = req.headers.authorization ?? '';
             mcpAuthHeadersSeen.push(auth);
+            if (auth === rejectBearer) {
+                rejectedBearerCount++;
+                // Both early 401s overlap, while the last arrives after the successful rotation.
+                if (rejectedBearerCount === 3) await sleep(refreshDelayMs * 2);
+                res.writeHead(401, { 'content-type': 'application/json' });
+                res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'expired token' }, id: null }));
+                return;
+            }
             if (auth !== `Bearer ${activeToken}`) {
                 res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"unauthorized"}');
                 return;
@@ -383,6 +423,10 @@ async function startMockOAuthServer() {
         revokedTokens,
         mcpAuthHeadersSeen,
         get refreshCount() { return refreshCount; },
+        rejectCurrentBearer(delayMs: number) {
+            rejectBearer = `Bearer ${activeToken}`;
+            refreshDelayMs = delayMs;
+        },
         setConfig(opts: { advertiseRevocation?: boolean; grantScope?: string; expiresIn?: number }) {
             if (opts.advertiseRevocation !== undefined) advertiseRevocation = opts.advertiseRevocation;
             if (opts.grantScope !== undefined) grantScope = opts.grantScope;
@@ -402,7 +446,7 @@ type MockRoutine = {
 async function startMockRoutine(): Promise<MockRoutine> {
     const calls: MockRoutine['calls'] = [];
     let queue: Array<{ status: number; retryAfter?: string }> = [];
-    const srv: Server = createServer(async (req, res) => {
+    const srv = createServer(async (req, res) => {
         const raw = await readBody(req);
         calls.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
         const next = queue.shift();
@@ -425,9 +469,12 @@ async function startMockRoutine(): Promise<MockRoutine> {
     };
 }
 
-async function startWorker(vars: Record<string, string>): Promise<{ origin: string; stop: () => Promise<void> }> {
-    const port = await freePort();
-    const persist = mkdtempSync(join(tmpdir(), 'grok-worker-test-'));
+async function startWorker(vars: Record<string, string>, options: { port?: number; persist?: string } = {}) {
+    const port = options.port ?? await freePort();
+    const persist = options.persist ?? mkdtempSync(join(tmpdir(), 'grok-worker-test-'));
+    const cleanup = () => {
+        if (!options.persist) rmSync(persist, { recursive: true, force: true });
+    };
     const args = ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', persist, '--log-level', 'error'];
     for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);
     const child: ChildProcess = spawn(wranglerBin, args, {
@@ -452,18 +499,41 @@ async function startWorker(vars: Record<string, string>): Promise<{ origin: stri
     const r = await fetch(`${origin}/healthz`).catch(() => null);
     if (!r || r.status !== 200) {
         child.kill('SIGKILL');
-        rmSync(persist, { recursive: true, force: true });
+        cleanup();
         throw new Error(`wrangler dev failed to start: ${stderr}`);
     }
     return {
         origin,
         async stop() {
+            if (child.exitCode !== null || child.signalCode !== null) return cleanup();
+            const exited = once(child, 'exit');
             child.kill('SIGTERM');
-            await Promise.race([once(child, 'exit'), sleep(3000)]);
-            if (child.exitCode === null) child.kill('SIGKILL');
-            rmSync(persist, { recursive: true, force: true });
+            await Promise.race([exited, sleep(3000, undefined, { ref: false })]);
+            if (child.exitCode === null && child.signalCode === null) {
+                child.kill('SIGKILL');
+                await exited;
+            }
+            cleanup();
         }
     };
+}
+
+function editLocalHub(persist: string, edit: (db: DatabaseSync) => void) {
+    const files = readdirSync(persist, { recursive: true, encoding: 'utf8' })
+        .filter((path) => path.includes('GrokEventsHub') && path.endsWith('.sqlite'));
+    let edited = 0;
+    for (const file of files) {
+        const db = new DatabaseSync(join(persist, file));
+        try {
+            if (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watches'").get()) {
+                edit(db);
+                edited++;
+            }
+        } finally {
+            db.close();
+        }
+    }
+    assert.equal(edited, 1);
 }
 
 async function mcpCall(origin: string, token: string, method: string, params: Record<string, unknown> = {}) {
@@ -490,6 +560,11 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     let oauthSrv: Awaited<ReturnType<typeof startMockOAuthServer>>;
     let routine: MockRoutine;
     let worker: { origin: string; stop: () => Promise<void> };
+    const adminHeaders = { authorization: 'Bearer ' + adminKey };
+    const readerHeaders = { authorization: 'Bearer ' + readerKey };
+    const listWatches = async (origin = worker.origin) => JSON.parse(
+        (await callTool(origin, readerKey, 'list_watches')).content[0]!.text
+    ) as { watches: Array<{ id: string; status: string; events: number; error?: string }>; delivery: { pending: number } };
 
     before(async () => {
         upstream = await startModernUpstream();
@@ -521,7 +596,9 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     });
 
     test('auth separation (READER_KEY vs ADMIN_KEY), origin guard, and tool listing', async () => {
-        assert.deepEqual(await (await fetch(`${worker.origin}/healthz`)).json(), { ok: true, off: false });
+        const health = await fetch(`${worker.origin}/healthz`);
+        assert.deepEqual(await health.json(), { ok: true, off: false });
+        assert.ok(health.headers.get('x-worker-version'));
         assert.deepEqual(await (await fetch(`${worker.origin}/.well-known/mcp-webhook-receiver.json`)).json(), { receivers: ['/hooks/'] });
 
         // READER_KEY must NOT access admin routes; ADMIN_KEY must NOT access /mcp.
@@ -558,6 +635,20 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         const list = await mcpCall(worker.origin, readerKey, 'tools/list');
         const names = (list.result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
         assert.deepEqual(names, ['read_batch', 'list_event_types', 'watch_event', 'unwatch_event', 'list_watches', 'get_event', 'recent_events']);
+    });
+
+    test('equal reader and admin keys disable both protected routes', async () => {
+        const badWorker = await startWorker({ READER_KEY: readerKey, ADMIN_KEY: readerKey });
+        try {
+            const mcp = await fetch(`${badWorker.origin}/mcp`, { method: 'POST', headers: readerHeaders, body: '{}' });
+            const traces = await fetch(`${badWorker.origin}/admin/traces`, { headers: readerHeaders });
+            for (const res of [mcp, traces]) {
+                assert.equal(res.status, 503);
+                assert.match((await res.text()), /distinct reader and admin keys/);
+            }
+        } finally {
+            await badWorker.stop();
+        }
     });
 
     test('modern 2026-07-28 webhook: challenge, raw timestamp check, dedupe, 503/429 retry, HeaderMismatch unwatch, and redirect refusal', async () => {
@@ -615,7 +706,63 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         assert.equal(upstream.unsubscribed.length, 1);
     });
 
+    test('admin traces distinguish routine acceptance from batch reads and retain the last 100 redacted entries', async () => {
+        const url = `${worker.origin}/admin/traces`;
+        assert.equal((await fetch(url, { headers: readerHeaders })).status, 401);
+        assert.equal((await fetch(url, { method: 'POST', headers: adminHeaders })).status, 405);
+        const res = await fetch(url, { headers: adminHeaders });
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+        const raw = await res.text();
+        type Trace = { id: number; hop: string; batch: string | null; status: string; detail: string; event_id: string };
+        const { traces } = JSON.parse(raw) as { traces: Trace[] };
+        const batch = routine.calls[0]!.body.batch;
+        const posted = traces.find((r) => r.hop === 'routine_post' && r.batch === batch && r.status === '200');
+        const read = traces.find((r) => r.hop === 'read_batch' && r.batch === batch && r.status === 'ok');
+        assert.ok(posted && read && posted.id < read.id);
+        assert.match(posted.detail, /^latency_ms=\d+$/);
+        assert.ok(traces.some((r) => r.hop === 'wake_delivery' && r.status === 'retry'));
+        assert.ok(traces.some((r) => r.hop === 'webhook' && r.status === 'appended' && /^e\d+$/.test(r.event_id)));
+        for (const secret of [readerKey, adminKey, routineKey, routine.url, 'upstream-secret-token', 'abc123', 'dep-1', 'msg_deploy_1']) {
+            assert.equal(raw.includes(secret), false);
+        }
+        for (let i = 0; i < 11; i++) {
+            await Promise.all(Array.from({ length: 10 }, () => callTool(worker.origin, readerKey, 'read_batch', { batch: 'private-input' })));
+        }
+        const capped = await (await fetch(url, { headers: adminHeaders })).json() as { traces: Trace[] };
+        assert.equal(capped.traces.length, 100);
+        assert.ok(capped.traces.every((r, i) => r.status === 'unavailable' && r.batch === null && (i === 0 || r.id < capped.traces[i - 1]!.id)));
+    });
+
+    test('notices stay readable without waking the routine and ride with a later real event', async () => {
+        const subIndex = upstream.subscriptions.length;
+        const watched = await callTool(worker.origin, readerKey, 'watch_event', {
+            server: 'mock', event: 'deploy.finished', arguments: { env: 'notices' }
+        });
+        assert.ok(!watched.isError, watched.content[0]!.text);
+        const watchId = /w-[0-9a-f]{6}/.exec(watched.content[0]!.text)![0]!;
+        const before = routine.calls.length;
+        for (let i = 0; i < 45; i++) {
+            assert.equal((await upstream.sendWebhook(subIndex, { type: 'gap', cursor: 'gap-' + i })).status, 200);
+        }
+        await sleep(1150); // Beyond the configured wake gap and batch window.
+        assert.equal(routine.calls.length, before);
+        assert.equal((await listWatches()).delivery.pending, 0);
+        const recent = await callTool(worker.origin, readerKey, 'recent_events', { watch: watchId });
+        assert.match(recent.content[0]!.text, /Replay gap reported/);
+
+        assert.equal((await upstream.sendWebhook(subIndex, { name: 'deploy.finished', eventId: 'after-notices' })).status, 200);
+        await until(() => routine.calls.length === before + 1);
+        const delivered = await callTool(worker.origin, readerKey, 'read_batch', { batch: routine.calls.at(-1)!.body.batch });
+        const batch = JSON.parse(delivered.content[0]!.text) as { untrustedEvents: Array<{ eventId: string }>; notices: unknown[] };
+        assert.deepEqual(batch.untrustedEvents.map((e) => e.eventId), ['after-notices']);
+        assert.ok(batch.notices.length > 0);
+        await callTool(worker.origin, readerKey, 'unwatch_event', { watch: watchId });
+    });
+
     test('poll delivery honors supplied cursor, clears null cursor, stops on Forbidden, and recovers from 401 held batch via /admin/delivery/*', async () => {
+        const discoveries = upstream.discoveries;
+        const pollCount = upstream.pollCursorsSeen.length;
         const watched = await callTool(worker.origin, readerKey, 'watch_event', {
             server: 'mock',
             event: 'demo.button',
@@ -628,6 +775,8 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         // Clear cursor on next poll -> Worker must send `cursor: null` on the subsequent poll!
         upstream.clearCursorOnNextPoll = true;
         await until(() => upstream.pollCursorsSeen.filter((c) => c === null).length >= 2);
+        await until(() => upstream.pollCursorsSeen.length >= pollCount + 4);
+        assert.equal(upstream.discoveries, discoveries, 'periodic polls reuse the negotiated session');
 
         // Force a 401 from routine so delivery is held, then recover via /admin/delivery/retry.
         const beforeHold = routine.calls.length;
@@ -747,6 +896,116 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         assert.equal(delBody.retiredWatches, 1);
         const afterDelHook = await upstream.sendWebhook(subIdx, { eventId: 'after-del', name: 'deploy.finished', data: {} });
         assert.equal(afterDelHook.status, 410);
+    });
+
+    test('concurrent 401s and a late 401 share one single-use OAuth refresh', async () => {
+        const oldCount = oauthSrv.refreshCount;
+        oauthSrv.rejectCurrentBearer(180);
+        const results = await Promise.all(Array.from(
+            { length: 3 },
+            () => callTool(worker.origin, readerKey, 'list_event_types', { server: 'oauth-test' })
+        ));
+        for (const result of results) {
+            assert.match(result.content[0]!.text, /thread\.run_settled/);
+            assert.match(result.content[0]!.text, /"unavailable": \[\]/);
+        }
+        assert.equal(oauthSrv.refreshCount, oldCount + 1);
+    });
+
+    test('a timed-out starting subscription retires its hook and cleans up a late subscribe response', async () => {
+        const mock = await startModernUpstream();
+        const local = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey,
+            UPSTREAM_SERVERS: JSON.stringify({ mock: { url: mock.url } }),
+            NO_DEFAULT_DEMO: '1', MCP_EVENTS_DEV: '1', WEBHOOK_START_TIMEOUT_MS: '300'
+        });
+        let finishSubscribe = () => {};
+        mock.waitForSubscribe = new Promise<void>((resolve) => { finishSubscribe = resolve; });
+        const pending = callTool(local.origin, readerKey, 'watch_event', {
+            server: 'mock', event: 'deploy.finished', arguments: { env: 'interrupt' }
+        });
+        try {
+            await until(() => mock.subscriptions.length === 1);
+            const starting = await listWatches(local.origin);
+            assert.equal(starting.watches[0]?.status, 'starting');
+            await until(async () => (await listWatches(local.origin)).watches[0]?.status === 'ended');
+            assert.equal((await mock.sendWebhook(0, { eventId: 'too-late', name: 'deploy.finished' })).status, 410);
+            finishSubscribe();
+            const result = await pending;
+            assert.ok(result.isError);
+            assert.match(result.content[0]!.text, /ended before its subscription finished/);
+            assert.deepEqual(mock.unsubscribed, [mock.subscriptions[0]!.url]);
+        } finally {
+            finishSubscribe();
+            await pending.catch(() => {});
+            await local.stop();
+            await mock.close();
+        }
+    });
+
+    test('startup recovery schedules cancellation of a legacy starting webhook with no deadline', async () => {
+        const persist = mkdtempSync(join(tmpdir(), 'grok-worker-legacy-'));
+        const vars = { READER_KEY: readerKey, ADMIN_KEY: adminKey, NO_DEFAULT_DEMO: '1' };
+        let local = await startWorker(vars, { persist });
+        try {
+            await listWatches(local.origin);
+            await local.stop();
+            editLocalHub(persist, (db) => db.prepare(`
+                INSERT INTO watches (id, server, event, arguments_json, mode, status, hook_id, hook_secret, headers_json, created_at, seen_json)
+                VALUES ('w-123456', 'legacy', 'deploy.finished', '{}', 'webhook', 'starting', ?, ?, '[]', ?, '[]')
+            `).run('b'.repeat(32), 'whsec_' + randomBytes(32).toString('base64'), new Date().toISOString()));
+            local = await startWorker(vars, { persist });
+            await until(async () => (await listWatches(local.origin)).watches[0]?.status === 'ended');
+            const [watch] = (await listWatches(local.origin)).watches;
+            assert.match(watch!.error!, /recovery deadline/);
+            assert.equal((await fetch(`${local.origin}/hooks/${'b'.repeat(32)}`, { method: 'POST' })).status, 410);
+            assert.equal((await listWatches(local.origin)).delivery.pending, 0);
+        } finally {
+            await local.stop();
+            rmSync(persist, { recursive: true, force: true });
+        }
+    });
+
+    test('due polls append healthy events while a stalled upstream is cut off after eight seconds', async () => {
+        const persist = mkdtempSync(join(tmpdir(), 'grok-worker-parallel-'));
+        const fast = await startModernUpstream();
+        const slow = await startModernUpstream();
+        const parallelRoutine = await startMockRoutine();
+        const vars = {
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, NO_DEFAULT_DEMO: '1', MCP_EVENTS_DEV: '1', MIN_POLL_MS: '300000',
+            GROK_ROUTINE_URL: parallelRoutine.url, GROK_ROUTINE_KEY: routineKey,
+            UPSTREAM_SERVERS: JSON.stringify({ slow: { url: slow.url }, fast: { url: fast.url } })
+        };
+        let local = await startWorker(vars, { persist });
+        try {
+            for (const server of ['slow', 'fast']) {
+                const watch = await callTool(local.origin, readerKey, 'watch_event', {
+                    server, event: 'demo.button', arguments: { channel: server }
+                });
+                assert.ok(!watch.isError, watch.content[0]!.text);
+            }
+            await local.stop();
+            // Give both watches the same due time after restarting the isolated Worker.
+            editLocalHub(persist, (db) => db.prepare('UPDATE watches SET next_poll_ms = ?').run(Date.now()));
+            slow.stallPollChannel = 'slow';
+            fast.pollEvents.push({ eventId: 'fast-1', name: 'demo.button', timestamp: new Date().toISOString(), data: {} });
+            local = await startWorker(vars, { persist });
+            assert.equal((await fetch(`${local.origin}/admin/delivery/retry`, { method: 'POST', headers: adminHeaders })).status, 200);
+            await until(() => slow.stalledPolls === 1, 4000);
+            await until(async () => (await listWatches(local.origin)).watches.some((w) => w.events === 1), 4000);
+            await until(() => parallelRoutine.calls.length === 1, 4000);
+            assert.equal(slow.abortedPolls, 0, 'the healthy watch finishes while the slow request remains open');
+            const trace = await (await fetch(`${local.origin}/admin/traces`, { headers: adminHeaders })).json() as {
+                traces: Array<{ hop: string; server: string; status: string }>;
+            };
+            assert.ok(trace.traces.some((r) => r.hop === 'poll' && r.server === 'fast' && r.status === 'appended'));
+            await until(() => slow.abortedPolls === 1, 10_000);
+            await until(async () => (await listWatches(local.origin)).watches.some((w) => w.error === 'Poll exceeded 8000 ms.'));
+        } finally {
+            await local.stop();
+            await Promise.all([fast.close(), slow.close(), parallelRoutine.close()]);
+            rmSync(persist, { recursive: true, force: true });
+        }
     });
 
     test('MCP_EVENTS_PRE_STANDARD=off rejects pre-standard servers, and MCP_EVENTS_OFF=1 blocks hooks & OAuth', async () => {
