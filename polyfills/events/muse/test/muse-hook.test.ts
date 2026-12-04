@@ -21,7 +21,7 @@ test('Muse hook stays silent on idle, rejects untrusted responses, and wakes onc
         'set -euo pipefail',
         '[[ "$1" == --disable && "${*: -1}" == "' + url + '" ]]',
         '[[ " $* " == *" --proto =https "* && " $* " != *" --location "* ]]',
-        '[[ " $* " == *" --max-time 22 "* && " $* " == *" --get --data-urlencode wait=${MUSE_WAKE_WAIT:-15} "* ]]',
+        '[[ " $* " == *" --max-time 22 "* && " $* " == *" --get --data-urlencode wait=${MUSE_WAKE_WAIT:-0} "* ]]',
         'while [[ "$1" != --output ]]; do shift; done',
         'printf "%s" "$MOCK_BODY" > "$2"',
         'printf "%s" "$MOCK_STATUS"'

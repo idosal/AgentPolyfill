@@ -93,6 +93,17 @@ export default {
             if (!canOfferMuseWake(env)) {
                 return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
             }
+            const rawWait = url.searchParams.get('wait') ?? '0';
+            if (!/^(?:[0-9]|1[0-9]|20)$/.test(rawWait)) {
+                return json(400, { error: 'wait must be an integer between 0 and 20 seconds.' });
+            }
+            if (env.WAKE_KV) {
+                const signal = await env.WAKE_KV.get('wake_signal');
+                const headers = { 'cache-control': 'no-store' };
+                return signal && HOOK_RE.test(signal)
+                    ? Response.json({ signal }, { headers })
+                    : new Response(null, { status: 204, headers });
+            }
             return env.HUB.get(env.HUB.idFromName('default')).fetch(request, { signal: request.signal });
         }
 

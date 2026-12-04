@@ -14,7 +14,7 @@ fi
 trap 'rm -f "$body"' EXIT
 
 if ! status=$(curl --disable --silent --proto '=https' --max-time 22 --max-filesize 1024 \
-    --get --data-urlencode "wait=${MUSE_WAKE_WAIT:-15}" --output "$body" --write-out '%{http_code}' -- "$wake_url"); then
+    --get --data-urlencode "wait=${MUSE_WAKE_WAIT:-0}" --output "$body" --write-out '%{http_code}' -- "$wake_url"); then
     silent "MCP Events signal check failed"
     exit 0
 fi

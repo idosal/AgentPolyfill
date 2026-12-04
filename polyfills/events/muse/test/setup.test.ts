@@ -108,18 +108,18 @@ test('setup help and prompt --interval support custom poll intervals and reject 
         timeout: 5_000
     });
     assert.equal(prompt.status, 0, prompt.stderr);
-    assert.match(prompt.stdout, /poll_interval_secs 15/);
+    assert.match(prompt.stdout, /poll_interval_secs 30/);
     assert.match(prompt.stdout, /script_timeout_secs 25/);
     assert.match(prompt.stdout, /--max-time 22/);
     assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/mcp/);
     assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/wake/);
 
-    const custom = spawnSync(process.execPath, [setup, 'prompt', '--interval', '30', 'https://example-muse.workers.dev'], {
+    const custom = spawnSync(process.execPath, [setup, 'prompt', '--interval', '15', 'https://example-muse.workers.dev'], {
         encoding: 'utf8',
         timeout: 5_000
     });
     assert.equal(custom.status, 0, custom.stderr);
-    assert.match(custom.stdout, /poll_interval_secs 30/);
+    assert.match(custom.stdout, /poll_interval_secs 15/);
 
     const bad = spawnSync(process.execPath, [setup, 'prompt', '--interval', '2', 'https://example-muse.workers.dev'], {
         encoding: 'utf8',

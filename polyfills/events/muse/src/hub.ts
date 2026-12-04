@@ -20,6 +20,8 @@ import { BATCH_RE, handleMcpRequest, type ToolResult } from './mcp-server.ts';
 
 export interface HubEnv {
     HUB: DurableObjectNamespace<MuseEventsHub>;
+    /** Optional KV namespace for serving GET /wake statelessly without waking the Durable Object. */
+    WAKE_KV?: KVNamespace;
     READER_KEY?: string;
     ADMIN_KEY?: string;
     READER_ORIGIN?: string;
@@ -658,6 +660,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 });
                 this.#trace('delivery', 'held', { batch });
             });
+            this.#syncWakeKv(null);
             return;
         }
 
@@ -680,7 +683,16 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             this.#trace('wake_offer', 'created', { batch });
             if (this.#wakeWaiters.size) this.#trace('wake_delivered', 'delivered', { batch });
         });
+        this.#syncWakeKv(signal);
         for (const finish of this.#wakeWaiters.keys()) finish(signal);
+    }
+
+    #syncWakeKv(signal: string | null): void {
+        const kv = this.env.WAKE_KV;
+        if (!kv) return;
+        this.ctx.waitUntil(
+            (signal ? kv.put('wake_signal', signal) : kv.delete('wake_signal')).catch(() => {})
+        );
     }
 
     #expireWakeWaiters(now: number): void {
@@ -726,6 +738,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             });
             this.#trace('batch_ack', 'acknowledged', { batch: this.#batchRef(attempt.first, attempt.last), detail: by });
         });
+        this.#syncWakeKv(null);
     }
 
     // ---- OAuth token refresh & server resolution -----------------------------------
@@ -2146,6 +2159,8 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
         this.#advanceWakeOffer();
+        const current = this.#getAttempt();
+        this.#syncWakeKv(current && !current.held ? current.signals.at(-1) ?? null : null);
         await this.#scheduleNextAlarm();
         return Response.json({ ok: true, delivery: this.#deliveryHealth() });
     }

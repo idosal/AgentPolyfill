@@ -214,7 +214,7 @@ if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
 }
 
 if (cmd === 'prompt') {
-    let intervalSecs = 15;
+    let intervalSecs = 30;
     let originArg;
     for (let i = 0; i < rest.length; i++) {
         const arg = rest[i];
