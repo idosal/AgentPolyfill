@@ -28,7 +28,7 @@ Generate and copy the one-shot Muse setup prompt:
 npm run setup -- prompt
 ```
 
-*(Optional: pass `--interval 15` to poll every 15 seconds instead of the default 60 seconds.)*
+The hook polls every 15 seconds by default. Use `--interval S` to customize the interval.
 
 Paste the copied prompt into the Muse chat where you want event reports. Muse will:
 1. Create the private **MCP Events** Streamable HTTP connector (`https://<your-worker>.workers.dev/mcp`) and ask you to enter the raw reader key in its secure credential field. *(Run `npm run setup -- reader-key` anytime on macOS to copy it again, or read `readerKey` privately from `~/.muse-events-worker.json`.)*
@@ -53,13 +53,12 @@ MCP servers (SEP-3415) ──events/poll · signed webhooks──► Cloudflare 
                                                              ├─ stores events & manages OAuth / renewals
                                                              ├─ GET /wake ──► 204 (idle) or 200 {"signal":"..."}
                                                              └─ POST /mcp ──► 8 MCP tools (READER_KEY)
-Muse cloud VM (native Bash hook, every 60s) ──GET /wake─────►│
+Muse cloud VM (native Bash hook, every 15s) ──GET /wake?wait=15─►│
   └─ on 204: exits silently (zero model turns)               │
   └─ on 200: wakes Muse worker ──POST /mcp (read_batch + ack_batch)──► reports events in chat
 ```
 
-- **Zero idle model tokens:** The native Muse Bash hook (`scripts/muse-hook.sh`) sends `GET /wake` with no credentials. When the inbox is empty, the Worker returns `204` and the Bash script exits silently — no Muse model turn starts.
-- **$0 idle Cloudflare cost:** At the default 60-second poll interval, one hook makes **1,440 Worker requests/day** and ~**1,440 Durable Object requests/day**, well inside Cloudflare's free allowance of 100,000/day for each.
+- **Zero idle model tokens:** The Bash hook sends `GET /wake?wait=15` with no credentials. It wakes Muse when a signal is offered and exits silently on a `204` timeout. Set `MUSE_WAKE_WAIT=0` on the hook to use immediate checks.
 - **Public, payload-free wake signal:** When `wake-on` is enabled, anyone who knows the Worker URL can observe when a batch is offered (`204` idle vs `200` with one random hex signal). The `/wake` endpoint never exposes payloads, counts, watch names, or credentials, accepts no state changes, and cannot authorize `read_batch` or `ack_batch`. Run `npm run setup -- wake-off` anytime to park wakes while keeping watches and the inbox active.
 - **What Muse's platform supports today:** Meta documents [custom connectors and secure credential storage](https://muse.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse); see also [Muse custom integrations](https://parallel.ai/articles/meta-muse-custom-integrations) and the [Muse hook reference](https://gist.github.com/juleskuehn/480139a0ea9509e9b085459a045e03dd#namespace-hooks). Because Muse has no documented external wake POST API yet, the native polling hook is the verified zero-idle-token bridge. Unattended hook persistence across VM suspension or replacement remains unverified; check hook availability and connector permissions on your account.
 
@@ -71,8 +70,8 @@ The Worker exposes **8 MCP tools** on `/mcp` (the 6 MCP Events tools plus `read_
 
 | You say | Tool | Access |
 |---|---|---|
-| *(Automatic on hook wake)* | `read_batch` | Read-only (paginated `untrustedEvents` + `notices` for a signal) |
-| *(Automatic after reporting)* | `ack_batch` | Advances the inbox cursor without deleting stored events |
+| *(Automatic on hook wake)* | `read_batch` | Reads paginated `untrustedEvents` and `notices` for a signal, with optional final-page acknowledgment |
+| *(Automatic after reporting)* | `ack_batch` | Advances the inbox cursor by signal or exact batch reference |
 | "What can you watch on my servers?" | `list_event_types` | Read-only |
 | "Watch this T3 thread and tell me when it finishes." | `watch_event` | Creates a persistent watch |
 | "What are you watching? Any delivery issues?" | `list_watches` | Read-only (includes delivery health) |
@@ -93,8 +92,8 @@ Ido's public `demo` server (`https://event-feeds.idosalomon.workers.dev/mcp`) is
 1. Open a fresh [private demo button](https://event-feeds.idosalomon.workers.dev/b/new) and copy its channel ID.
 2. Send this to Muse:
    > Call `watch_event` on **MCP Events** for server `demo`, event `demo.button`, arguments `{"channel": "<YOUR_CHANNEL>"}`, and note `"Tell me what I typed when I press the button."`
-3. Let the chat sit idle for two hook polls (~2 minutes) and confirm Muse stays quiet.
-4. Press the demo button **once** and wait ~60 seconds without messaging Muse.
+3. Let the chat sit idle for two hook polls and confirm Muse stays quiet.
+4. Press the demo button **once** and wait for Muse to report it.
 5. **Acceptance check:** Confirm Muse wakes unattended, reports `press-1` from `demo.button`, and run `npm run setup -- list-servers` to confirm `Pending events: 0` and a fresh `Last acknowledgment: ... (reader)`.
 6. Stop the test watch:
    > Stop watching the demo button on **MCP Events**.
@@ -163,13 +162,14 @@ All administrative commands authenticate with `ADMIN_KEY` (never Muse's `READER_
 | Command | Purpose |
 |---|---|
 | `npm run setup` | Deploy/update Worker, keep/create `READER_KEY` and `ADMIN_KEY`, verify live endpoints |
-| `npm run setup -- prompt [--interval S] [origin]` | Print (and copy on macOS) the Muse connector + hook setup prompt (default `60`s poll) |
+| `npm run setup -- prompt [--interval S] [origin]` | Print (and copy on macOS) the Muse connector + hook setup prompt (default 15-second poll) |
 | `npm run setup -- reader-key` | Copy the raw `READER_KEY` to the macOS clipboard |
 | `npm run setup -- wake-on` | Enable public `/wake` signals and resume any pending delivery |
 | `npm run setup -- wake-off` | Disable `/wake` signals (parks delivery while keeping watches & inbox active) |
 | `npm run setup -- login <name> <url> [scope]` | Connect an OAuth 2.1 MCP server via browser sign-in |
 | `npm run setup -- add-server <name> <url>` | Add/update a static server in `UPSTREAM_SERVERS` |
 | `npm run setup -- list-servers` | List effective servers (built-in, static, OAuth) and delivery/acknowledgment health |
+| `npm run setup -- traces` | List up to 100 redacted delivery traces via `GET /admin/traces` |
 | `npm run setup -- remove-server <name>` | Retire active watches, remove stored sign-in, and report OAuth revocation status |
 | `npm run setup -- retry` | Clear a held batch and reoffer it on `/wake` |
 | `npm run setup -- accept <BATCH>` | Record an operator acknowledgment for the exact held batch shown by `list-servers` |
@@ -180,7 +180,8 @@ All administrative commands authenticate with `ADMIN_KEY` (never Muse's `READER_
 
 ## Delivery, stand-down, and limits
 
-- **Batching, retry, and hold:** Matching events are batched and offered on `/wake` until `ack_batch` succeeds. Unanswered offers retry with exponential backoff and hold after 4 unanswered offers (default rate cap: 6 offers/hour, at least 60 seconds apart). The hook ignores duplicate polls of the same signal.
+- **Batching, retry, and hold:** Matching events are batched for 250 ms by default. New batches count toward a cap of 60 per hour, with at least 10 seconds between offers. Unanswered offers retry with exponential backoff starting at 30 seconds, capped at 5 minutes, and hold after 4 unanswered offers. The hook ignores repeat reads of the same signal.
+- **Auto-acknowledgment:** Pass `ack: true` to `read_batch` or set `AUTO_ACK_ON_READ=1` on the Worker to acknowledge as soon as the final page is read. This advances delivery before Muse finishes its report. The generated hook instructions use explicit acknowledgment after preparing the report.
 - **Recovery:** Run `npm run setup -- retry` to reoffer a held batch, or `npm run setup -- accept <batch>` after independently confirming the exact batch shown by `list-servers`. Repeated offers can cause duplicate reports if Muse finished its work before calling `ack_batch`.
 - **Backlog cap & backpressure:** Pending unacknowledged events are capped at 5,000 by default (`MAX_PENDING_EVENTS`). When full, polling pauses and `/hooks/*` returns HTTP `503` with `Retry-After` so upstreams retry later. Watch notices remain readable via `recent_events` and never wake Muse on their own.
 - **Protocol modes:** Supports `webhook` and `poll` delivery over Streamable HTTP (MCP `2026-07-28` with narrow legacy `initialize` fallback). Upstreams that only support long-lived `push` (SSE) streams require a different host adapter. Set `MCP_EVENTS_PRE_STANDARD=off` in `wrangler.jsonc` to enforce strict SEP-3415 declarations only.
@@ -190,8 +191,8 @@ All administrative commands authenticate with `ADMIN_KEY` (never Muse's `READER_
 
 ## Troubleshooting & FAQ
 
-- **Why did an event take ~1 minute to show up in Muse?**
-  The Worker receives signed webhooks in under a second, and Muse's Bash hook polls `/wake` every `poll_interval_secs` (default `60`). To reduce latency, regenerate the hook with a shorter interval (`npm run setup -- prompt --interval 15`) and ask Muse to update the `mcp-events` hook.
+- **Why did an event take longer to show up in Muse?**
+  Existing hooks keep their installed settings. Run `npm run setup -- prompt` and apply it in Muse to install the 15-second long-poll hook. For a poll watch, upstream polling cadence also affects delivery latency.
 - **My T3 Code watch is active, but zero events arrive.**
   Confirm the T3 relay URL belongs to the same `environmentId` as your thread (`curl -fsS "${T3_MCP_URL%/mcp}/.well-known/t3/environment" | jq '{environmentId, label}'`), and send a fresh prompt in the thread so a run actually finishes (`thread.run_settled` does not fire when moving an idle thread to Settled).
 - **How do I confirm Muse actually read and acknowledged a wake?**

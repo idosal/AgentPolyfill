@@ -4,11 +4,12 @@
 //   GET    /healthz                                 liveness check
 //   GET    /.well-known/mcp-webhook-receiver.json   SEP-3415 receiver discovery
 //   POST   /hooks/<hookId>                          signed MCP Events webhook deliveries & verification challenges
-//   GET    /wake                                    public opt-in signal for the Muse hook (no event contents)
+//   GET    /wake?wait=0..20                         public opt-in signal for the Muse hook (no event contents)
 //   POST   /mcp                                     Muse Streamable HTTP MCP server (READER_KEY)
 //   POST   /oauth/start                             start OAuth 2.1 + PKCE login for an upstream server (ADMIN_KEY)
 //   GET    /oauth/callback                          OAuth 2.1 redirect callback
 //   GET    /admin/servers                           list effective upstream servers without tokens (ADMIN_KEY)
+//   GET    /admin/traces                            list recent redacted delivery traces (ADMIN_KEY)
 //   DELETE /admin/servers/<name>                    remove an OAuth server and retire its watches (ADMIN_KEY)
 //   POST   /admin/delivery/retry                    clear held flag and retry current wake batch (ADMIN_KEY)
 //   POST   /admin/delivery/accept                   acknowledge exact held wake batch and resume (ADMIN_KEY)
@@ -92,7 +93,7 @@ export default {
             if (!canOfferMuseWake(env)) {
                 return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
             }
-            return env.HUB.get(env.HUB.idFromName('default')).fetch(request);
+            return env.HUB.get(env.HUB.idFromName('default')).fetch(request, { signal: request.signal });
         }
 
         if (url.pathname.startsWith('/hooks/')) {
@@ -132,6 +133,7 @@ export default {
         const isAdminRoute =
             url.pathname === '/oauth/start' ||
             url.pathname === '/admin/servers' ||
+            url.pathname === '/admin/traces' ||
             url.pathname.startsWith('/admin/servers/') ||
             url.pathname === '/admin/delivery/retry' ||
             url.pathname === '/admin/delivery/accept';
@@ -143,7 +145,7 @@ export default {
                 return json(503, { error: 'MCP Events is standing down (MCP_EVENTS_OFF=1).' });
             }
             const expectedMethod =
-                url.pathname === '/admin/servers'
+                url.pathname === '/admin/servers' || url.pathname === '/admin/traces'
                     ? 'GET'
                     : url.pathname.startsWith('/admin/servers/')
                         ? 'DELETE'

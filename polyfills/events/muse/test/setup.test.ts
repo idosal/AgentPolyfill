@@ -46,6 +46,9 @@ globalThis.fetch = async (url, options) => {
     if (target.pathname === '/admin/servers' && auth === 'Bearer ' + state.adminKey) {
         return Response.json({}, { headers: { 'x-muse-worker-version': 'live-version' } });
     }
+    if (target.pathname === '/admin/traces' && auth === 'Bearer ' + state.adminKey) {
+        return Response.json({ traces: [{ id: 1, hop: 'wake_offer', status: 'created' }] });
+    }
     if (target.pathname === '/mcp' && auth === 'Bearer ' + state.readerKey) {
         return Response.json({ result: { tools: Array(8).fill({}) } });
     }
@@ -78,6 +81,11 @@ globalThis.fetch = async (url, options) => {
     assert.equal(saved.url, newUrl);
     assert.deepEqual(saved.servers, {});
 
+    const traces = run('live-version', ['traces']);
+    assert.equal(traces.status, 0, traces.stderr);
+    assert.deepEqual(JSON.parse(traces.stdout), { traces: [{ id: 1, hop: 'wake_offer', status: 'created' }] });
+    assert.ok(!traces.stdout.includes(saved.adminKey));
+
     const added = run('live-version', add);
     assert.equal(added.status, 0, added.stderr);
     const calls = readFileSync(callsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
@@ -95,14 +103,23 @@ test('setup help and prompt --interval support custom poll intervals and reject 
     assert.match(help.stdout, /npm run setup -- prompt \[--interval S\]/);
     assert.match(help.stdout, /wake-on \| wake-off/);
 
-    const prompt = spawnSync(process.execPath, [setup, 'prompt', '--interval', '15', 'https://example-muse.workers.dev'], {
+    const prompt = spawnSync(process.execPath, [setup, 'prompt', 'https://example-muse.workers.dev'], {
         encoding: 'utf8',
         timeout: 5_000
     });
     assert.equal(prompt.status, 0, prompt.stderr);
     assert.match(prompt.stdout, /poll_interval_secs 15/);
+    assert.match(prompt.stdout, /script_timeout_secs 25/);
+    assert.match(prompt.stdout, /--max-time 22/);
     assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/mcp/);
     assert.match(prompt.stdout, /https:\/\/example-muse\.workers\.dev\/wake/);
+
+    const custom = spawnSync(process.execPath, [setup, 'prompt', '--interval', '30', 'https://example-muse.workers.dev'], {
+        encoding: 'utf8',
+        timeout: 5_000
+    });
+    assert.equal(custom.status, 0, custom.stderr);
+    assert.match(custom.stdout, /poll_interval_secs 30/);
 
     const bad = spawnSync(process.execPath, [setup, 'prompt', '--interval', '2', 'https://example-muse.workers.dev'], {
         encoding: 'utf8',

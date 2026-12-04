@@ -69,6 +69,14 @@ export class HttpStatusError extends Error {
     }
 }
 
+export class McpProtocolError extends Error {}
+
+export function invalidatesMcpSession(error: unknown): boolean {
+    return error instanceof McpProtocolError ||
+        (error instanceof HttpStatusError && [400, 401, 404, 405, 406, 410, 415, 426].includes(error.status)) ||
+        (error instanceof RpcError && [-32700, -32600, -32601, -32022].includes(error.code));
+}
+
 export const EventsError = {
     NotFound: -32023,
     Forbidden: -32024,
@@ -249,15 +257,21 @@ function tryExtractRpcError(contentType: string, raw: string, expectedId?: numbe
 }
 
 function parseJsonRpcResponse(contentType: string, raw: string, expectedId: number): unknown {
-    const messages = extractMessages(contentType, raw);
+    let messages: unknown[];
+    try {
+        messages = extractMessages(contentType, raw);
+    } catch {
+        throw new McpProtocolError('Upstream returned invalid JSON-RPC data.');
+    }
     const match = messages.find((m) => typeof m === 'object' && m !== null && (m as { id?: unknown }).id === expectedId) as
         | { result?: unknown; error?: { code?: number; message?: string } }
         | undefined;
-    if (!match) throw new Error('Upstream returned no JSON-RPC response for request.');
+    if (!match) throw new McpProtocolError('Upstream returned no JSON-RPC response for request.');
     if (match.error) {
         const code = typeof match.error.code === 'number' ? match.error.code : -32000;
         throw new RpcError(code, match.error.message || `JSON-RPC error ${code}`);
     }
+    if (!('result' in match)) throw new McpProtocolError('Upstream JSON-RPC response is missing a result.');
     return match.result;
 }
 
@@ -280,6 +294,7 @@ export class UpstreamMcpClient {
     readonly allowPreStandard: boolean;
     readonly allowDevHttp: boolean;
     #nextId = 1;
+    #initializing?: Promise<SessionInfo>;
     session?: SessionInfo;
 
     constructor(name: string, cfg: UpstreamServerConfig, allowPreStandard: boolean, allowDevHttp = false) {
@@ -292,7 +307,8 @@ export class UpstreamMcpClient {
     async #post(
         body: { id?: number; method: string; [k: string]: unknown },
         extraHeaders: Record<string, string> = {},
-        expectResponse = true
+        expectResponse = true,
+        signal?: AbortSignal
     ): Promise<{ res: Response; raw: string }> {
         const url = validateEndpointUrl(this.cfg.url, this.allowDevHttp, `Upstream server "${this.name}" URL`);
         const headers: Record<string, string> = {
@@ -310,7 +326,7 @@ export class UpstreamMcpClient {
             redirect: 'manual',
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+            signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
         if (res.status >= 300 && res.status < 400) {
             await res.body?.cancel();
@@ -319,6 +335,11 @@ export class UpstreamMcpClient {
         if (res.status === 401) {
             await res.body?.cancel();
             throw new HttpStatusError(401, 'HTTP 401 from upstream MCP server');
+        }
+        // Streamable HTTP uses 404 to signal that a previously issued session expired.
+        if (res.status === 404 && this.session?.sessionId) {
+            await res.body?.cancel();
+            throw new HttpStatusError(404, 'Upstream MCP session expired (HTTP 404).');
         }
         if (!expectResponse) {
             await res.body?.cancel();
@@ -348,15 +369,27 @@ export class UpstreamMcpClient {
         return {};
     }
 
-    async initialize(): Promise<SessionInfo> {
+    async initialize(signal?: AbortSignal): Promise<SessionInfo> {
+        if (this.#initializing) return this.#initializing;
         if (this.session) return this.session;
+        const pending = this.#initialize(signal);
+        this.#initializing = pending;
+        try {
+            return await pending;
+        } finally {
+            this.#initializing = undefined;
+        }
+    }
 
+    async #initialize(signal?: AbortSignal): Promise<SessionInfo> {
         // Try MCP 2026-07-28 (`server/discover` + per-request _meta envelope + Mcp-Method header) first.
         try {
             const id = this.#nextId++;
             const { res, raw } = await this.#post(
                 { jsonrpc: '2.0', id, method: 'server/discover', params: { _meta: V2026_META } },
-                { 'mcp-protocol-version': FIRST_REVISION, 'mcp-method': 'server/discover' }
+                { 'mcp-protocol-version': FIRST_REVISION, 'mcp-method': 'server/discover' },
+                true,
+                signal
             );
             const result = parseJsonRpcResponse(res.headers.get('content-type') ?? 'application/json', raw, id) as {
                 protocolVersion?: string;
@@ -392,7 +425,7 @@ export class UpstreamMcpClient {
                 capabilities: { extensions: { [EVENTS_EXTENSION]: {} } },
                 clientInfo: CLIENT_INFO
             }
-        });
+        }, {}, true, signal);
         const result = parseJsonRpcResponse(res.headers.get('content-type') ?? 'application/json', raw, id) as {
             protocolVersion?: string;
             capabilities?: Record<string, unknown>;
@@ -408,12 +441,12 @@ export class UpstreamMcpClient {
             outsideTheSpec
         };
         // Send notifications/initialized best-effort per Streamable HTTP spec.
-        await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, {}, false).catch(() => {});
+        await this.#post({ jsonrpc: '2.0', method: 'notifications/initialized' }, {}, false, signal).catch(() => {});
         return this.session;
     }
 
-    async #request(method: string, params: Record<string, unknown>, extraHeaders: Record<string, string> = {}): Promise<unknown> {
-        const s = await this.initialize();
+    async #request(method: string, params: Record<string, unknown>, extraHeaders: Record<string, string> = {}, signal?: AbortSignal): Promise<unknown> {
+        const s = await this.initialize(signal);
         if (!s.declaration) {
             throw new Error(s.outsideTheSpec || 'Server does not advertise MCP Events.');
         }
@@ -421,7 +454,7 @@ export class UpstreamMcpClient {
         const wireParams = s.mode === 'v2026' ? { ...params, _meta: V2026_META } : params;
         const wireHeaders = s.mode === 'v2026' ? { 'mcp-method': method, ...extraHeaders } : extraHeaders;
         try {
-            const { res, raw } = await this.#post({ jsonrpc: '2.0', id, method, params: wireParams }, wireHeaders);
+            const { res, raw } = await this.#post({ jsonrpc: '2.0', id, method, params: wireParams }, wireHeaders, true, signal);
             return parseJsonRpcResponse(res.headers.get('content-type') ?? 'application/json', raw, id);
         } catch (err) {
             if (err instanceof RpcError && s.declaration === 'pre-standard' && err.code <= -32011 && err.code >= -32015) {
@@ -431,13 +464,13 @@ export class UpstreamMcpClient {
         }
     }
 
-    async listEventTypes(): Promise<{ declaration: 'extensions' | 'pre-standard'; eventTypes: EventType[] }> {
-        const s = await this.initialize();
+    async listEventTypes(signal?: AbortSignal): Promise<{ declaration: 'extensions' | 'pre-standard'; eventTypes: EventType[] }> {
+        const s = await this.initialize(signal);
         if (!s.declaration) throw new Error(s.outsideTheSpec || 'Server does not advertise MCP Events.');
         const out: EventType[] = [];
         let cursor: string | undefined;
         for (let page = 0; page < 20; page++) {
-            const res = (await this.#request('events/list', cursor ? { cursor } : {})) as {
+            const res = (await this.#request('events/list', cursor ? { cursor } : {}, {}, signal)) as {
                 events?: Array<{ name?: unknown; description?: unknown; delivery?: unknown; inputSchema?: unknown; payloadSchema?: unknown }>;
                 nextCursor?: unknown;
             };
@@ -469,10 +502,11 @@ export class UpstreamMcpClient {
 
     async poll(
         p: { name: string; arguments: Record<string, unknown>; cursor: string | null; maxAgeMs?: number; maxEvents?: number },
-        declarations?: HeaderDeclaration[]
+        declarations?: HeaderDeclaration[],
+        signal?: AbortSignal
     ): Promise<{ events: Occurrence[]; cursor?: string | null; truncated?: boolean; hasMore?: boolean; nextPollMs?: number }> {
         const routing = buildRoutingHeaders(p.name, p.arguments, declarations);
-        const res = (await this.#request('events/poll', p, routing)) as {
+        const res = (await this.#request('events/poll', p, routing, signal)) as {
             events?: Occurrence[];
             cursor?: string | null;
             truncated?: boolean;

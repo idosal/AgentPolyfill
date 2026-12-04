@@ -6,6 +6,7 @@ import { newWebhookSecret, randomBase64Url, randomHex, sha256Base64Url, verifyWe
 import {
     EventsError,
     HttpStatusError,
+    invalidatesMcpSession,
     isAuthenticatedServer,
     preStandardPolicy,
     RpcError,
@@ -15,7 +16,7 @@ import {
     type Occurrence,
     type UpstreamServerConfig
 } from './mcp-client.ts';
-import { handleMcpRequest, type ToolResult } from './mcp-server.ts';
+import { BATCH_RE, handleMcpRequest, type ToolResult } from './mcp-server.ts';
 
 export interface HubEnv {
     HUB: DurableObjectNamespace<MuseEventsHub>;
@@ -33,6 +34,7 @@ export interface HubEnv {
     NO_DEFAULT_DEMO?: string;
     PUBLIC_ORIGIN?: string;
     BATCH_MS?: string;
+    AUTO_ACK_ON_READ?: string;
     WAKE_GAP_S?: string;
     WAKES_PER_HOUR?: string;
     MIN_POLL_MS?: string;
@@ -144,6 +146,8 @@ const DAY_MS = 24 * HOUR_MS;
 const TTL_WEBHOOK_MS = 24 * HOUR_MS;
 const MAX_REFRESH_WAIT_MS = HOUR_MS;
 const DEFAULT_POLL_MS = 15_000;
+const MIN_POLL_MS = 3_000;
+const POLL_TIMEOUT_MS = 8_000;
 const PRUNE_INTERVAL_MS = 6 * HOUR_MS;
 const RETENTION_DAYS = 14;
 const MIN_RETAINED_EVENTS = 1000;
@@ -153,11 +157,30 @@ const TOKEN_REFRESH_LEAD_MS = 60_000;
 const WEBHOOK_START_TIMEOUT_MS = 90_000;
 
 type ServerAuth = { ok: true; cfg: UpstreamServerConfig } | { ok: false; error: string };
+type WakeWaiter = (signal: string | null) => void;
+type TraceHop = 'webhook' | 'poll' | 'wake_offer' | 'wake_delivered' | 'batch_read' | 'batch_ack' | 'delivery' | 'watch';
+type TraceStatus = 'received' | 'verification' | 'duplicate' | 'appended' | 'created' | 'delivered' | 'page' | 'final' |
+    'acknowledged' | 'held' | 'paused' | 'auth_error' | 'retrying' | 'ended' | 'error';
+type TraceFields = {
+    watch?: Pick<WatchRow, 'server' | 'id'>;
+    seq?: number;
+    batch?: string;
+    detail?: 'reader' | 'operator' | 'timeout' | 'backlog' | 'terminated' | 'invalid_payload';
+};
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
     if (!value) return fallback;
     const n = Number(value);
     return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+function abortable<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+        void operation.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
 }
 
 function normalizeCursor(raw: unknown): string | null {
@@ -238,6 +261,8 @@ function formatEventRow(row: EventRow) {
 export class MuseEventsHub extends DurableObject<HubEnv> {
     readonly #sql: SqlStorage;
     readonly #refreshing = new Map<string, Promise<ServerAuth>>();
+    readonly #pollClients = new Map<string, { url: string; authHash: string; client: UpstreamMcpClient }>();
+    readonly #wakeWaiters = new Map<WakeWaiter, number>();
 
     constructor(ctx: DurableObjectState, env: HubEnv) {
         super(ctx, env);
@@ -284,6 +309,17 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 text TEXT
             );
             CREATE INDEX IF NOT EXISTS event_sequences ON events(seq) WHERE kind = 'event';
+            CREATE TABLE IF NOT EXISTS traces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts TEXT NOT NULL,
+                hop TEXT NOT NULL,
+                server TEXT,
+                watch_id TEXT,
+                event_id TEXT,
+                batch TEXT,
+                status TEXT NOT NULL,
+                detail TEXT
+            );
             CREATE TABLE IF NOT EXISTS seen_deliveries (
                 hook_id TEXT NOT NULL,
                 delivery_id TEXT NOT NULL,
@@ -355,6 +391,17 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
     #maxPendingEvents(): number {
         return envInt(this.env.MAX_PENDING_EVENTS, DEFAULT_MAX_PENDING_EVENTS, 10, 100_000);
+    }
+
+    #trace(hop: TraceHop, status: TraceStatus, fields: TraceFields = {}): void {
+        // Store local record IDs and fixed status values. Upstream IDs and error text can contain arbitrary data.
+        const { watch, seq, batch, detail } = fields;
+        this.#sql.exec(
+            'INSERT INTO traces (ts, hop, server, watch_id, event_id, batch, status, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            new Date().toISOString(), hop, watch?.server ?? null, watch?.id ?? null,
+            seq === undefined ? null : `e${seq}`, batch ?? null, status, detail ?? null
+        );
+        this.#sql.exec('DELETE FROM traces WHERE id <= (SELECT id FROM traces ORDER BY id DESC LIMIT 1 OFFSET 100)');
     }
 
     #scrub(text: string, servers: Map<string, UpstreamServerConfig>): string {
@@ -506,16 +553,30 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         watch.seen_json = JSON.stringify(seen);
         watch.events_count++;
         watch.last_event_at = now;
+        this.#trace(watch.mode === 'poll' ? 'poll' : 'webhook', watch.mode === 'poll' ? 'appended' : 'received', { watch, seq });
         this.#markBatchWindow();
         return seq;
     }
 
     #markBatchWindow(): void {
-        const batchMs = envInt(this.env.BATCH_MS, 1000, 10, 60_000);
+        const batchMs = envInt(this.env.BATCH_MS, 250, 10, 60_000);
         const existing = Number(this.#getMeta('batch_due_ms') ?? '0');
         if (!existing) {
-            this.#setMeta('batch_due_ms', String(Date.now() + batchMs));
+            const due = Date.now() + batchMs;
+            this.#setMeta('batch_due_ms', String(due));
+            if (this.#wakeDue(Date.now(), this.#getAttempt()) === due) {
+                // An existing alarm can be awaiting a slow upstream. Keep the batch window independent of it.
+                // The persisted alarm also covers object restarts.
+                this.ctx.waitUntil(this.#offerAfterBatchWindow(due));
+            }
         }
+    }
+
+    async #offerAfterBatchWindow(due: number): Promise<void> {
+        await scheduler.wait(Math.max(0, due - Date.now()));
+        if (Number(this.#getMeta('batch_due_ms')) !== due) return;
+        this.#advanceWakeOffer();
+        await this.#scheduleNextAlarm();
     }
 
     async #scheduleNextAlarm(): Promise<void> {
@@ -561,10 +622,12 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         if (attempt?.signals.length === MAX_WAKE_OFFERS) return attempt.nextRetryAt;
 
         const due = attempt?.nextRetryAt ?? Number(this.#getMeta('batch_due_ms') ?? '0');
-        const gapMs = envInt(this.env.WAKE_GAP_S, 60, 1, 86400) * 1000;
-        const cap = envInt(this.env.WAKES_PER_HOUR, 6, 1, 3600);
+        const gapMs = envInt(this.env.WAKE_GAP_S, 10, 1, 86400) * 1000;
+        const cap = envInt(this.env.WAKES_PER_HOUR, 60, 1, 3600);
         const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-        return Math.max(due, (wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
+        const lastOffer = Number(this.#getMeta('last_wake_ms') ?? wakes.at(-1) ?? 0);
+        const hourDue = !attempt?.signals.length && wakes.length >= cap ? wakes[0]! + HOUR_MS : 0;
+        return Math.max(due, lastOffer + gapMs, hourDue);
     }
 
     #advanceWakeOffer(): void {
@@ -586,33 +649,67 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         }
 
         if (attempt.signals.length === MAX_WAKE_OFFERS) {
-            this.#setAttempt({ ...attempt, held: true });
             const batch = this.#batchRef(attempt.first, attempt.last);
-            this.#setDeliveryStatus({
-                ...this.#getDeliveryStatus(),
-                lastError: `Muse did not acknowledge batch ${batch}. Check the hook and connector, then use setup retry or accept.`
+            this.ctx.storage.transactionSync(() => {
+                this.#setAttempt({ ...attempt, held: true });
+                this.#setDeliveryStatus({
+                    ...this.#getDeliveryStatus(),
+                    lastError: `Muse did not acknowledge batch ${batch}. Check the hook and connector, then use setup retry or accept.`
+                });
+                this.#trace('delivery', 'held', { batch });
             });
             return;
         }
 
-        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 180_000, 10, 300_000);
-        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 1_200_000, 10, 3600_000);
+        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 30_000, 10, 300_000);
+        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 300_000, 10, 3600_000);
         const wait = Math.min(retryMaxMs, retryBaseMs * 2 ** attempt.signals.length);
         const signal = randomHex(16);
+        const batch = this.#batchRef(attempt.first, attempt.last);
+        this.#expireWakeWaiters(now);
         this.ctx.storage.transactionSync(() => {
             this.#setAttempt({
                 ...attempt,
                 signals: [...attempt.signals, signal],
                 nextRetryAt: now + wait
             });
-            this.#setWakes([...this.#getWakes().filter((time) => time > now - HOUR_MS), now]);
+            if (attempt.signals.length === 0) {
+                this.#setWakes([...this.#getWakes().filter((time) => time > now - HOUR_MS), now]);
+            }
+            this.#setMeta('last_wake_ms', String(now));
+            this.#trace('wake_offer', 'created', { batch });
+            if (this.#wakeWaiters.size) this.#trace('wake_delivered', 'delivered', { batch });
         });
+        for (const finish of this.#wakeWaiters.keys()) finish(signal);
     }
 
-    #wakeSignal(): Response {
-        const attempt = this.#getAttempt();
-        const signal = canOfferMuseWake(this.env) && !attempt?.held ? attempt?.signals.at(-1) : undefined;
+    #expireWakeWaiters(now: number): void {
+        for (const [finish, expiresAt] of this.#wakeWaiters) {
+            if (expiresAt <= now) finish(null);
+        }
+    }
+
+    async #wakeSignal(wait: number, abort: AbortSignal): Promise<Response> {
         const headers = { 'cache-control': 'no-store' };
+        const attempt = this.#getAttempt();
+        const enabled = canOfferMuseWake(this.env);
+        let signal = enabled && !attempt?.held ? attempt?.signals.at(-1) ?? null : null;
+        if (!signal && wait > 0 && enabled && !abort.aborted) {
+            const now = Date.now();
+            this.#expireWakeWaiters(now);
+            signal = await new Promise<string | null>((resolve) => {
+                const finish: WakeWaiter = (value) => {
+                    clearTimeout(timer);
+                    abort.removeEventListener('abort', cancel);
+                    this.#wakeWaiters.delete(finish);
+                    resolve(value);
+                };
+                const cancel = () => finish(null);
+                const timer = setTimeout(cancel, wait * 1000);
+                this.#wakeWaiters.set(finish, now + wait * 1000);
+                abort.addEventListener('abort', cancel, { once: true });
+            });
+        }
         return signal ? Response.json({ signal }, { headers }) : new Response(null, { status: 204, headers });
     }
 
@@ -627,6 +724,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 lastAcknowledgedBy: by,
                 lastError: null
             });
+            this.#trace('batch_ack', 'acknowledged', { batch: this.#batchRef(attempt.first, attempt.last), detail: by });
         });
     }
 
@@ -784,6 +882,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             watch.id
         ).toArray();
         if (!ended.length) return;
+        this.#trace('watch', 'ended', { watch });
         if (watch.hook_id) {
             this.#sql.exec('DELETE FROM seen_deliveries WHERE hook_id = ?', watch.hook_id);
         }
@@ -828,148 +927,178 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         return active.length;
     }
 
-    async #refreshWatchHeaders(watch: WatchRow, client: UpstreamMcpClient): Promise<HeaderDeclaration[] | null> {
-        const { eventTypes } = await client.listEventTypes();
+    async #refreshWatchHeaders(watch: WatchRow, client: UpstreamMcpClient, signal?: AbortSignal): Promise<HeaderDeclaration[] | null> {
+        const { eventTypes } = await client.listEventTypes(signal);
+        signal?.throwIfAborted();
         const found = eventTypes.find((t) => t.name === watch.event);
         if (!found || !found.delivery.includes(watch.mode)) return null;
-        this.#sql.exec('UPDATE watches SET headers_json = ? WHERE id = ?', JSON.stringify(found.headers), watch.id);
-        watch.headers_json = JSON.stringify(found.headers);
+        if (this.#currentWatch(watch.id)) {
+            this.#sql.exec('UPDATE watches SET headers_json = ? WHERE id = ?', JSON.stringify(found.headers), watch.id);
+        }
         return found.headers;
     }
 
+    async #pollClient(server: string, cfg: UpstreamServerConfig, signal: AbortSignal): Promise<UpstreamMcpClient> {
+        const authHash = await sha256Base64Url(canonicalJson([cfg.bearer ?? '', cfg.headers ?? {}]));
+        signal.throwIfAborted();
+        const cached = this.#pollClients.get(server);
+        if (cached?.url === cfg.url && cached.authHash === authHash) return cached.client;
+
+        const client = this.#makeClient(server, cfg);
+        this.#pollClients.set(server, { url: cfg.url, authHash, client });
+        return client;
+    }
+
+    #setPollIssue(
+        watch: WatchRow,
+        status: 'paused' | 'auth_error' | 'retrying',
+        error: string,
+        delay: number,
+        detail?: TraceFields['detail']
+    ): void {
+        this.#sql.exec(
+            'UPDATE watches SET status = ?, error = ?, next_poll_ms = ? WHERE id = ?',
+            status, error, Date.now() + delay, watch.id
+        );
+        this.#trace('poll', status, { watch, detail });
+    }
+
     async #pollDueWatches(servers: Map<string, UpstreamServerConfig>): Promise<void> {
-        const now = Date.now();
         const due = this.#sql.exec<WatchRow>(
             "SELECT * FROM watches WHERE status != 'ended' AND mode = 'poll' AND next_poll_ms IS NOT NULL AND next_poll_ms <= ?",
-            now
+            Date.now()
         ).toArray();
-        const minPollMs = envInt(this.env.MIN_POLL_MS, 5000, 20, 300_000);
+        const results = await Promise.allSettled(due.map((watch) => this.#pollWatch(watch, servers)));
+        for (const [index, result] of results.entries()) {
+            if (result.status === 'fulfilled') continue;
+            const current = this.#currentWatch(due[index]!.id);
+            if (current) this.#setPollIssue(current, 'retrying', 'Unexpected poll failure.', 30_000);
+        }
+    }
+
+    async #pollWatch(watch: WatchRow, servers: Map<string, UpstreamServerConfig>): Promise<void> {
+        const rawCfg = servers.get(watch.server);
+        if (!rawCfg || (watch.server_url && watch.server_url !== rawCfg.url)) {
+            this.#endWatch(watch, 'Server was removed or its endpoint URL changed.');
+            return;
+        }
+        const minPollMs = envInt(this.env.MIN_POLL_MS, MIN_POLL_MS, 20, 300_000);
         const maxPending = this.#maxPendingEvents();
+        const capacity = maxPending - this.#pendingCount();
+        if (capacity <= 0) {
+            this.#setPollIssue(watch, 'paused', 'Backlog limit reached; pausing polls until Muse acknowledges pending events.',
+                Math.max(minPollMs, 60_000), 'backlog');
+            return;
+        }
 
-        for (const watch of due) {
-            const rawCfg = servers.get(watch.server);
-            if (!rawCfg) {
-                this.#endWatch(watch, 'Server is no longer configured.');
-                continue;
-            }
-            if (watch.server_url && watch.server_url !== rawCfg.url) {
-                this.#endWatch(watch, 'Server endpoint URL changed since watch was created.');
-                continue;
-            }
-            const capacity = maxPending - this.#pendingCount();
-            if (capacity <= 0) {
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'paused', error = ?, next_poll_ms = ? WHERE id = ?",
-                    'Backlog limit reached; pausing polls until Muse acknowledges pending events.',
-                    Date.now() + Math.max(minPollMs, 60_000),
-                    watch.id
-                );
-                continue;
-            }
-            const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
+        const signal = AbortSignal.timeout(POLL_TIMEOUT_MS);
+        const requestedCursor = watch.cursor;
+        let cfg = rawCfg;
+        try {
+            const fresh = await abortable(this.#ensureFreshServer(watch.server, cfg), signal);
+            const active = this.#currentWatch(watch.id);
+            if (!active) return;
             if (!fresh.ok) {
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'auth_error', error = ?, next_poll_ms = ? WHERE id = ? AND status != 'ended'",
-                    this.#scrub(fresh.error, servers),
-                    Date.now() + 5 * 60_000,
-                    watch.id
-                );
-                continue;
+                this.#setPollIssue(active, 'auth_error', this.#scrub(fresh.error, servers), 5 * 60_000);
+                return;
             }
 
-            let cfg = fresh.cfg;
-            const args = JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>;
-            let headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
-            const requestedCursor = watch.cursor;
-
-            const doPoll = async (activeCfg: UpstreamServerConfig, activeHeaders: HeaderDeclaration[]) => {
-                const client = this.#makeClient(watch.server, activeCfg);
-                return {
-                    client,
-                    res: await client.poll(
-                        {
-                            name: watch.event,
-                            arguments: args,
-                            cursor: requestedCursor,
-                            maxEvents: Math.min(capacity, 100),
-                            ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
-                        },
-                        activeHeaders
-                    )
-                };
+            cfg = fresh.cfg;
+            const params = {
+                name: watch.event,
+                arguments: JSON.parse(watch.arguments_json || '{}') as Record<string, unknown>,
+                cursor: requestedCursor,
+                maxEvents: Math.min(capacity, 100),
+                ...(watch.max_age_ms ? { maxAgeMs: watch.max_age_ms } : {})
+            };
+            const headers = JSON.parse(watch.headers_json || '[]') as HeaderDeclaration[];
+            let reusedSession = false;
+            const poll = async (activeHeaders: HeaderDeclaration[]) => {
+                const client = await this.#pollClient(watch.server, cfg, signal);
+                reusedSession = client.session !== undefined;
+                try {
+                    return await client.poll(params, activeHeaders, signal);
+                } catch (error) {
+                    if ((!client.session || invalidatesMcpSession(error)) && this.#pollClients.get(watch.server)?.client === client) {
+                        this.#pollClients.delete(watch.server);
+                    }
+                    throw error;
+                }
             };
 
+            let result;
             try {
-                let result;
-                try {
-                    result = await doPoll(cfg, headers);
-                } catch (err) {
-                    if (err instanceof HttpStatusError && err.status === 401) {
-                        const refreshed = await this.#ensureFreshServer(watch.server, cfg, true);
-                        if (refreshed.ok) {
-                            cfg = refreshed.cfg;
-                            result = await doPoll(cfg, headers);
-                        } else {
-                            throw new Error(refreshed.error);
-                        }
-                    } else if (err instanceof RpcError && err.code === EventsError.HeaderMismatch) {
-                        const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
-                        if (!updated) {
-                            this.#endWatch(watch, `Event "${watch.event}" is no longer available via poll after rediscovery.`);
-                            continue;
-                        }
-                        headers = updated;
-                        result = await doPoll(cfg, headers);
-                    } else {
-                        throw err;
+                result = await poll(headers);
+            } catch (error) {
+                signal.throwIfAborted();
+                if (!this.#currentWatch(watch.id)) return;
+                if (error instanceof HttpStatusError && error.status === 401) {
+                    const refreshed = await abortable(this.#ensureFreshServer(watch.server, cfg, true), signal);
+                    const current = this.#currentWatch(watch.id);
+                    if (!current) return;
+                    if (!refreshed.ok) {
+                        this.#setPollIssue(current, 'auth_error', this.#scrub(refreshed.error, servers), 5 * 60_000);
+                        return;
                     }
-                }
-                const { res } = result;
-                const current = this.#currentWatch(watch.id);
-                if (!current) continue;
-                if (res.events.length > maxPending - this.#pendingCount()) {
-                    this.#sql.exec(
-                        "UPDATE watches SET status = 'paused', error = ?, next_poll_ms = ? WHERE id = ?",
-                        'Poll result exceeds available inbox capacity.',
-                        Date.now() + Math.max(minPollMs, 60_000),
-                        watch.id
-                    );
-                    continue;
-                }
-                if (res.truncated && requestedCursor !== null) {
-                    this.#appendNotice(watch.id, `Replay window truncated on ${watch.server}/${watch.event}; some events may have been missed.`);
-                }
-                for (const occ of res.events) this.#appendEvent(current, occ);
-                const nextCursor = normalizeCursor(res.cursor);
-                const delay = res.hasMore
-                    ? Math.min(minPollMs, 200)
-                    : Math.max(minPollMs, Math.min(300_000, typeof res.nextPollMs === 'number' && Number.isFinite(res.nextPollMs) ? res.nextPollMs : DEFAULT_POLL_MS));
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'active', error = NULL, cursor = ?, next_poll_ms = ? WHERE id = ?",
-                    nextCursor,
-                    Date.now() + delay,
-                    watch.id
-                );
-            } catch (err) {
-                const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
-                if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
-                    this.#endWatch(watch, msg);
-                    continue;
-                }
-                if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
-                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    cfg = refreshed.cfg;
+                    result = await poll(headers);
+                } else if (error instanceof RpcError && error.code === EventsError.HeaderMismatch) {
+                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg), signal);
+                    const current = this.#currentWatch(watch.id);
+                    if (!current) return;
                     if (!updated) {
-                        this.#endWatch(watch, msg);
-                        continue;
+                        this.#endWatch(current, `Event "${current.event}" is no longer available via poll after rediscovery.`);
+                        return;
                     }
+                    result = await poll(updated);
+                } else if (reusedSession && invalidatesMcpSession(error)) {
+                    result = await poll(headers);
+                } else {
+                    throw error;
                 }
-                this.#sql.exec(
-                    "UPDATE watches SET status = 'retrying', error = ?, next_poll_ms = ? WHERE id = ? AND status != 'ended'",
-                    msg,
-                    Date.now() + Math.max(minPollMs, 30_000),
-                    watch.id
-                );
             }
+
+            signal.throwIfAborted();
+            const current = this.#currentWatch(watch.id);
+            if (!current) return;
+            if (result.events.length > maxPending - this.#pendingCount()) {
+                this.#setPollIssue(current, 'paused', 'Poll result exceeds available inbox capacity.',
+                    Math.max(minPollMs, 60_000), 'backlog');
+                return;
+            }
+            if (result.truncated && requestedCursor !== null) {
+                this.#appendNotice(current.id, `Replay window truncated on ${current.server}/${current.event}; some events may have been missed.`);
+            }
+            for (const occurrence of result.events) this.#appendEvent(current, occurrence);
+            const delay = result.hasMore
+                ? Math.min(minPollMs, 200)
+                : Math.max(minPollMs, Math.min(300_000, typeof result.nextPollMs === 'number' && Number.isFinite(result.nextPollMs) ? result.nextPollMs : DEFAULT_POLL_MS));
+            this.#sql.exec(
+                "UPDATE watches SET status = 'active', error = NULL, cursor = ?, next_poll_ms = ? WHERE id = ?",
+                normalizeCursor(result.cursor), Date.now() + delay, current.id
+            );
+            // The batching window can already be due while sibling polls are still in flight.
+            this.#advanceWakeOffer();
+        } catch (error) {
+            let current = this.#currentWatch(watch.id);
+            if (!current) return;
+            const msg = this.#scrub(error instanceof Error ? error.message : String(error), this.#allServers());
+            if (error instanceof RpcError && [EventsError.Forbidden, -32602, -32601].includes(error.code)) {
+                this.#endWatch(current, msg);
+                return;
+            }
+            if (error instanceof RpcError && (error.code === EventsError.NotFound || error.code === EventsError.Unsupported)) {
+                const client = this.#makeClient(watch.server, cfg);
+                const updated = await this.#refreshWatchHeaders(current, client, signal).catch(() => null);
+                current = this.#currentWatch(watch.id);
+                if (!current) return;
+                if (!updated && !signal.aborted) {
+                    this.#endWatch(current, msg);
+                    return;
+                }
+            }
+            this.#setPollIssue(current, 'retrying', signal.aborted ? 'Upstream poll timed out.' : msg,
+                Math.max(minPollMs, 30_000), signal.aborted ? 'timeout' : undefined);
         }
     }
 
@@ -994,12 +1123,15 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             }
             const fresh = await this.#ensureFreshServer(watch.server, rawCfg);
             if (!fresh.ok) {
+                const current = this.#currentWatch(watch.id);
+                if (!current) continue;
                 this.#sql.exec(
                     "UPDATE watches SET status = 'auth_error', error = ?, refresh_before_ms = ? WHERE id = ? AND status != 'ended'",
                     this.#scrub(fresh.error, servers),
                     Date.now() + 5 * 60_000,
                     watch.id
                 );
+                this.#trace('watch', 'auth_error', { watch: current });
                 continue;
             }
 
@@ -1062,15 +1194,19 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     watch.id
                 );
             } catch (err) {
+                let current = this.#currentWatch(watch.id);
+                if (!current) continue;
                 const msg = this.#scrub(err instanceof Error ? err.message : String(err), servers);
                 if (err instanceof RpcError && (err.code === EventsError.Forbidden || err.code === -32602 || err.code === -32601)) {
-                    this.#endWatch(watch, msg);
+                    this.#endWatch(current, msg);
                     continue;
                 }
                 if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
-                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    const updated = await this.#refreshWatchHeaders(current, this.#makeClient(watch.server, cfg)).catch(() => null);
+                    current = this.#currentWatch(watch.id);
+                    if (!current) continue;
                     if (!updated) {
-                        this.#endWatch(watch, msg);
+                        this.#endWatch(current, msg);
                         continue;
                     }
                 }
@@ -1080,6 +1216,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     Date.now() + 5 * 60_000,
                     watch.id
                 );
+                this.#trace('watch', 'retrying', { watch: current });
             }
         }
     }
@@ -1155,9 +1292,9 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     override async alarm(): Promise<void> {
         if (this.env.MCP_EVENTS_OFF === '1') return;
         const servers = this.#allServers();
-        this.#advanceWakeOffer();
         await this.#pollDueWatches(servers);
-        await this.#renewDueWebhooks(servers);
+        this.#advanceWakeOffer();
+        await this.#renewDueWebhooks(this.#allServers());
         this.#pruneOldData();
         await this.#scheduleNextAlarm();
     }
@@ -1201,6 +1338,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
         // SEP-3415 synchronous verification challenge: echo ONLY after signature verified above.
         if (body.type === 'verification') {
+            this.#trace('webhook', 'verification', { watch });
             return Response.json({ challenge: typeof body.challenge === 'string' ? body.challenge : undefined }, { status: 200 });
         }
 
@@ -1211,11 +1349,13 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             verdict.id
         ).toArray();
         if (already.length) {
+            this.#trace('webhook', 'duplicate', { watch });
             return Response.json({ ok: true, duplicate: true }, { status: 200 });
         }
 
         // Explicit backpressure if unacknowledged backlog hits cap.
         if (body.type !== 'terminated' && this.#pendingCount() >= this.#maxPendingEvents()) {
+            this.#trace('webhook', 'paused', { watch, detail: 'backlog' });
             return new Response(JSON.stringify({ error: 'Inbox backlog full; retry later.' }), {
                 status: 503,
                 headers: { 'content-type': 'application/json', 'retry-after': '60' }
@@ -1223,10 +1363,12 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         }
 
         if (body.type === 'gap') {
+            this.#trace('webhook', 'received', { watch });
             const cursor = normalizeCursor(body.cursor);
             this.#sql.exec('UPDATE watches SET cursor = ? WHERE id = ?', cursor, watch.id);
             this.#appendNotice(watch.id, `Replay gap reported on ${watch.server}/${watch.event}; some events may have been missed.`);
         } else if (body.type === 'terminated') {
+            this.#trace('webhook', 'received', { watch, detail: 'terminated' });
             const errObj = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown; message?: unknown }) : null;
             const code = typeof errObj?.code === 'number' ? errObj.code : null;
             const reasonStr = typeof body.reason === 'string' ? body.reason.toLowerCase() : '';
@@ -1250,6 +1392,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     watch.id
                 );
                 this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) terminated by server (${reasonStr || 'transient'}); attempting renewal.`);
+                this.#trace('watch', 'retrying', { watch, detail: 'terminated' });
             }
         } else if (typeof body.eventId === 'string' && body.eventId.length > 0 &&
             (body.name === undefined || body.name === watch.event)) {
@@ -1260,8 +1403,9 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 data: typeof body.data === 'object' && body.data !== null && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : {},
                 ...('cursor' in body ? { cursor: normalizeCursor(body.cursor) } : {})
             };
-            this.#appendEvent(watch, occ);
+            if (this.#appendEvent(watch, occ) === null) this.#trace('webhook', 'duplicate', { watch });
         } else {
+            this.#trace('webhook', 'error', { watch, detail: 'invalid_payload' });
             return Response.json({ error: 'Unrecognized webhook payload' }, { status: 400 });
         }
 
@@ -1304,18 +1448,33 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
         try {
             if (name === 'ack_batch') {
-                const signal = typeof args.signal === 'string' ? args.signal : '';
-                if (!SIGNAL_RE.test(signal)) return fail('Wake signal is invalid.');
                 const attempt = this.#getAttempt();
-                if (!attempt?.signals.includes(signal)) {
-                    const acknowledged: string[] = JSON.parse(this.#getMeta('acknowledged_signals') ?? '[]');
-                    return acknowledged.includes(signal)
-                        ? ok(JSON.stringify({ acknowledged: true }))
-                        : fail('Wake signal is no longer current.');
+                const acknowledged = () => ok(JSON.stringify({ acknowledged: true }));
+                if (('signal' in args) === ('batch' in args)) return fail('Provide exactly one wake signal or batch reference.');
+
+                if ('batch' in args) {
+                    const match = typeof args.batch === 'string' ? BATCH_RE.exec(args.batch) : null;
+                    if (!match || match[1] !== this.#getInbox()) return fail('Batch reference is invalid for this inbox.');
+                    const first = Number(match[2]);
+                    const last = Number(match[3]);
+                    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first > last) {
+                        return fail('Batch reference is invalid.');
+                    }
+                    if (last <= this.#getThrough()) return acknowledged();
+                    if (!attempt || args.batch !== this.#batchRef(attempt.first, attempt.last)) {
+                        return fail('Batch reference is no longer current.');
+                    }
+                } else {
+                    const signal = args.signal;
+                    if (typeof signal !== 'string' || !SIGNAL_RE.test(signal)) return fail('Wake signal is invalid.');
+                    if (!attempt?.signals.includes(signal)) {
+                        const signals: string[] = JSON.parse(this.#getMeta('acknowledged_signals') ?? '[]');
+                        return signals.includes(signal) ? acknowledged() : fail('Wake signal is no longer current.');
+                    }
                 }
                 this.#acknowledge(attempt, 'reader');
                 await this.#scheduleNextAlarm();
-                return ok(JSON.stringify({ acknowledged: true }));
+                return acknowledged();
             }
 
             if (name === 'read_batch') {
@@ -1323,6 +1482,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 const offset = args.offset ?? 0;
                 const attempt = this.#getAttempt();
                 if (!SIGNAL_RE.test(signal) || !attempt?.signals.includes(signal) ||
+                    ('ack' in args && typeof args.ack !== 'boolean') ||
                     typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
                     return fail('Batch or page unavailable for this wake signal.');
                 }
@@ -1350,12 +1510,21 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     bytes += len;
                 }
                 const end = offset + page.length;
-                return ok(JSON.stringify({
+                const nextOffset = end < events.length ? end : null;
+                const autoAck = nextOffset === null && (args.ack === true || this.env.AUTO_ACK_ON_READ === '1');
+                const result = ok(JSON.stringify({
                     batch,
                     untrustedEvents: page,
                     ...(offset === 0 && notices.length ? { notices } : {}),
-                    nextOffset: end < events.length ? end : null
+                    nextOffset,
+                    ...(autoAck ? { acknowledged: true } : {})
                 }));
+                this.#trace('batch_read', nextOffset === null ? 'final' : 'page', { batch });
+                if (autoAck) {
+                    this.#acknowledge(attempt, 'reader');
+                    await this.#scheduleNextAlarm();
+                }
+                return result;
             }
 
             if (name === 'list_event_types') {
@@ -1530,7 +1699,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     await this.#scheduleNextAlarm();
                     return ok(`Watching ${serverName} / ${eventName} as ${watchId} via signed webhook. Matching events can wake your configured Muse hook. Stop with unwatch_event ${watchId}.`);
                 } else {
-                    const minPollMs = envInt(this.env.MIN_POLL_MS, 5000, 20, 300_000);
+                    const minPollMs = envInt(this.env.MIN_POLL_MS, MIN_POLL_MS, 20, 300_000);
                     const capacity = this.#maxPendingEvents() - this.#pendingCount();
                     if (capacity <= 0) return fail('The inbox is full. Drain pending events before starting a poll watch.');
                     const initial = await callUpstream((activeClient) => activeClient.poll(
@@ -2004,7 +2173,15 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
     override async fetch(request: Request): Promise<Response> {
         const url = new URL(request.url);
-        if (url.pathname === '/wake' && request.method === 'GET') return this.#wakeSignal();
+        if (url.pathname === '/wake' && request.method === 'GET') {
+            const raw = url.searchParams.get('wait') ?? '0';
+            if (!/^(?:[0-9]|1[0-9]|20)$/.test(raw)) {
+                return Response.json({ error: 'wait must be an integer between 0 and 20 seconds.' }, {
+                    status: 400, headers: { 'cache-control': 'no-store' }
+                });
+            }
+            return this.#wakeSignal(Number(raw), request.signal);
+        }
 
         const publicOrigin = this.env.PUBLIC_ORIGIN?.trim() || url.origin;
         if (this.#getMeta('public_origin') !== publicOrigin) {
@@ -2033,12 +2210,18 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             return Response.json({ servers: this.#serverInventory(), delivery: this.#deliveryHealth() }, { headers });
         }
 
+        if (url.pathname === '/admin/traces' && request.method === 'GET') {
+            const traces = this.#sql.exec('SELECT * FROM traces ORDER BY id DESC LIMIT 100').toArray();
+            return Response.json({ traces }, { headers: { 'cache-control': 'no-store' } });
+        }
+
         if (url.pathname.startsWith('/admin/servers/') && request.method === 'DELETE') {
             const name = url.pathname.slice('/admin/servers/'.length);
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) return Response.json({ error: 'Invalid server name.' }, { status: 400 });
             const servers = this.#allServers();
             const row = this.#sql.exec<ServerRow>('SELECT * FROM servers WHERE name = ?', name).toArray()[0];
             const retiring = this.#retireServerWatches(name, `Server "${name}" was removed.`, servers);
+            this.#pollClients.delete(name);
             this.#sql.exec('DELETE FROM servers WHERE name = ?', name);
             this.#sql.exec('DELETE FROM oauth_pending WHERE name = ?', name);
             const retiredWatches = await retiring;

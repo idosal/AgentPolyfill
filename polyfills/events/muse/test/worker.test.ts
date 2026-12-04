@@ -30,6 +30,12 @@ async function until(fn: () => boolean | Promise<boolean>, timeoutMs = 15_000): 
     }
 }
 
+function gate() {
+    let open!: () => void;
+    const promise = new Promise<void>((resolve) => { open = resolve; });
+    return { promise, open };
+}
+
 function signWebhook(secret: string, id: string, timestamp: string | number, body: string | Buffer): string {
     const key = Buffer.from(secret.slice('whsec_'.length), 'base64');
     const mac = createHmac('sha256', key);
@@ -53,6 +59,9 @@ type MockModernUpstream = {
     unsubscribed: string[];
     pollEvents: Array<{ eventId: string; name: string; timestamp: string; data: Record<string, unknown> }>;
     pollCursorsSeen: Array<string | null>;
+    discoveries: number;
+    expireSessionOnNextPoll: boolean;
+    beforePoll?: (cursor: string | null) => Promise<void>;
     clearCursorOnNextPoll: boolean;
     failPollWithForbidden: boolean;
     failUnsubWithHeaderMismatchOnce: boolean;
@@ -83,6 +92,8 @@ async function startModernUpstream(beforeFirstSubscribe?: () => Promise<void>): 
         unsubscribed,
         pollEvents,
         pollCursorsSeen,
+        discoveries: 0,
+        expireSessionOnNextPoll: false,
         clearCursorOnNextPoll: false,
         failPollWithForbidden: false,
         failUnsubWithHeaderMismatchOnce: false,
@@ -116,6 +127,8 @@ async function startModernUpstream(beforeFirstSubscribe?: () => Promise<void>): 
         assert.equal(meta?.['io.modelcontextprotocol/protocolVersion'], '2026-07-28', 'must include _meta protocolVersion');
 
         if (msg.method === 'server/discover') {
+            state.discoveries++;
+            res.setHeader('mcp-session-id', 'fixture-session-' + state.discoveries);
             return reply({
                 protocolVersion: '2026-07-28',
                 capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
@@ -190,6 +203,11 @@ async function startModernUpstream(beforeFirstSubscribe?: () => Promise<void>): 
             assert.equal(req.headers['mcp-name'], p.name);
             assert.equal(req.headers['mcp-param-channel'], String(p.arguments.channel));
             pollCursorsSeen.push(p.cursor ?? null);
+            if (state.expireSessionOnNextPoll) {
+                state.expireSessionOnNextPoll = false;
+                return res.writeHead(404).end();
+            }
+            await state.beforePoll?.(p.cursor);
             if (state.failPollWithForbidden) {
                 return replyErr(-32024, 'Forbidden by upstream', 403);
             }
@@ -209,6 +227,10 @@ async function startModernUpstream(beforeFirstSubscribe?: () => Promise<void>): 
 
     return {
         ...state,
+        get discoveries() { return state.discoveries; },
+        get expireSessionOnNextPoll() { return state.expireSessionOnNextPoll; },
+        set expireSessionOnNextPoll(v: boolean) { state.expireSessionOnNextPoll = v; },
+        set beforePoll(v: MockModernUpstream['beforePoll']) { state.beforePoll = v; },
         get clearCursorOnNextPoll() { return state.clearCursorOnNextPoll; },
         set clearCursorOnNextPoll(v: boolean) { state.clearCursorOnNextPoll = v; },
         get failPollWithForbidden() { return state.failPollWithForbidden; },
@@ -414,8 +436,8 @@ async function startMockOAuthServer(beforeExchange?: () => Promise<void>) {
     };
 }
 
-async function getWake(origin: string): Promise<string | null> {
-    const res = await fetch(origin + '/wake');
+async function getWake(origin: string, wait = 0, signal?: AbortSignal): Promise<string | null> {
+    const res = await fetch(origin + (wait ? '/wake?wait=' + wait : '/wake'), { signal });
     assert.equal(res.headers.get('cache-control'), 'no-store');
     if (res.status === 204) return null;
     assert.equal(res.status, 200);
@@ -646,37 +668,133 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
 
         assert.equal(await getWake(worker.origin), null);
         const deliveryId = 'msg_deploy_1';
+        const wait = getWake(worker.origin, 5);
+        await sleep(30);
+        const sentAt = performance.now();
         assert.equal(
             (await upstream.sendWebhook(0, { eventId: 'dep-1', name: 'deploy.finished', timestamp: new Date().toISOString(), data: { sha: 'abc123' } }, { deliveryId })).status,
             200
         );
+        const firstSignal = await wait;
+        assert.ok(firstSignal);
+        const elapsed = performance.now() - sentAt;
+        assert.ok(elapsed < 500, `long-poll woke ${Math.round(elapsed)}ms after the webhook`);
         assert.equal(
             (await upstream.sendWebhook(0, { eventId: 'dep-1', name: 'deploy.finished', timestamp: new Date().toISOString(), data: { sha: 'abc123' } }, { deliveryId })).status,
             200
         );
 
-        const firstSignal = await awaitWake(worker.origin);
         assert.equal(await getWake(worker.origin), firstSignal, 'repeated GET must not consume the signal');
         const secondSignal = await awaitWake(worker.origin, firstSignal);
         const firstRead = await callTool(worker.origin, readerKey, 'read_batch', { signal: firstSignal });
         const batchRes = await callTool(worker.origin, readerKey, 'read_batch', { signal: secondSignal });
         assert.deepEqual(firstRead, batchRes, 'both wake offers refer to the exact same batch');
-        const parsed = JSON.parse(batchRes.content[0]!.text) as { untrustedEvents: Array<{ eventId: string }> };
+        const parsed = JSON.parse(batchRes.content[0]!.text) as { batch: string; untrustedEvents: Array<{ eventId: string }> };
         assert.equal(parsed.untrustedEvents.length, 1);
         assert.equal(parsed.untrustedEvents[0]!.eventId, 'dep-1');
         const badAck = await callTool(worker.origin, readerKey, 'ack_batch', { signal: '0'.repeat(32) });
         assert.equal(badAck.isError, true);
+        const health = await callTool(worker.origin, readerKey, 'list_watches');
+        const batch = JSON.parse(health.content[0]!.text).delivery.batch as string;
+        assert.equal(batch, parsed.batch);
+        for (const args of [{ batch: batch.replace(/-e\d+$/, '-e9999') }, { signal: firstSignal, batch }]) {
+            assert.equal((await callTool(worker.origin, readerKey, 'ack_batch', args)).isError, true);
+        }
+        for (const ref of [batch, batch]) {
+            const ack = await callTool(worker.origin, readerKey, 'ack_batch', { batch: ref });
+            assert.deepEqual(JSON.parse(ack.content[0]!.text), { acknowledged: true });
+        }
         for (const signal of [firstSignal, secondSignal]) {
             const ack = await callTool(worker.origin, readerKey, 'ack_batch', { signal });
             assert.deepEqual(JSON.parse(ack.content[0]!.text), { acknowledged: true });
         }
         assert.equal(await getWake(worker.origin), null);
 
+        const tracesUrl = worker.origin + '/admin/traces';
+        const admin = { authorization: 'Bearer ' + adminKey };
+        assert.equal((await fetch(tracesUrl)).status, 401);
+        assert.equal((await fetch(tracesUrl, { headers: { authorization: 'Bearer ' + readerKey } })).status, 401);
+        assert.equal((await fetch(tracesUrl, { method: 'POST', headers: admin })).status, 405);
+        const traceRes = await fetch(tracesUrl, { headers: admin });
+        assert.equal(traceRes.status, 200);
+        assert.equal(traceRes.headers.get('cache-control'), 'no-store');
+        const { traces } = await traceRes.json() as { traces: Array<{ hop: string; batch: string; watch_id: string; event_id: string }> };
+        for (const hop of ['webhook', 'wake_offer', 'wake_delivered', 'batch_read', 'batch_ack']) {
+            assert.ok(traces.some((trace) => trace.hop === hop && (trace.batch === batch || trace.watch_id === watchId)), hop);
+        }
+        assert.ok(traces.some((trace) => trace.hop === 'webhook' && /^e\d+$/.test(trace.event_id)));
+        const serialized = JSON.stringify(traces);
+        for (const redacted of ['dep-1', 'abc123', firstSignal, readerKey, adminKey,
+            'upstream-secret-token', upstream.subscriptions[0]!.secret, upstream.subscriptions[0]!.url]) {
+            assert.ok(!serialized.includes(redacted), 'trace includes data from a private field');
+        }
+        for (let i = 0; i < 105; i++) {
+            const duplicate = await upstream.sendWebhook(0, { eventId: 'dep-1' }, { deliveryId });
+            assert.equal(duplicate.status, 200);
+            await duplicate.body?.cancel();
+        }
+        const ringRes = await fetch(tracesUrl, { headers: admin });
+        const ring = await ringRes.json() as { traces: Array<{ id: number; status: string }> };
+        assert.equal(ring.traces.length, 100);
+        assert.ok(ring.traces.every((trace, i) => trace.status === 'duplicate' && trace.id === ring.traces[0]!.id - i));
+
         // HeaderMismatch (-32020) on unwatch triggers header rediscovery & succeeds on retry.
         upstream.failUnsubWithHeaderMismatchOnce = true;
         const unwatched = await callTool(worker.origin, readerKey, 'unwatch_event', { watch: watchId });
         assert.ok(!unwatched.isError, unwatched.content[0]!.text);
         assert.equal(upstream.unsubscribed.length, 1);
+    });
+
+    test('read_batch auto-ack waits for the final page and retry offers leave room for another batch', async (t) => {
+        const source = await startModernUpstream();
+        t.after(source.close);
+        const instance = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ fixture: { url: source.url } }),
+            MUSE_WAKE_SIGNALS: '1', WAKES_PER_HOUR: '2', WAKE_GAP_S: '1',
+            BATCH_MS: '200', RETRY_BASE_MS: '80', RETRY_MAX_MS: '200'
+        });
+        t.after(instance.stop);
+        const tool = (name: string, args: Record<string, unknown>) => callTool(instance.origin, readerKey, name, args);
+        const watched = await tool('watch_event', { server: 'fixture', event: 'deploy.finished', arguments: { env: 'test' } });
+        assert.ok(!watched.isError, watched.content[0]!.text);
+        const idleStart = performance.now();
+        assert.equal(await getWake(instance.origin, 1), null);
+        assert.ok(performance.now() - idleStart >= 900);
+        assert.equal((await fetch(instance.origin + '/wake?wait=21')).status, 400);
+        const abort = new AbortController();
+        const abandoned = assert.rejects(getWake(instance.origin, 5, abort.signal), { name: 'AbortError' });
+        await sleep(40);
+        abort.abort();
+        await abandoned;
+
+        for (const eventId of ['one', 'two']) {
+            const res = await source.sendWebhook(0, { eventId, data: { text: 'a'.repeat(28_000) } });
+            assert.equal(res.status, 200);
+            await res.body?.cancel();
+        }
+        const first = await awaitWake(instance.origin);
+        const retry = await awaitWake(instance.origin, first);
+        const signal = await awaitWake(instance.origin, retry);
+        const read = await tool('read_batch', { signal, ack: true });
+        assert.ok(!read.isError, read.content[0]!.text);
+        const page = JSON.parse(read.content[0]!.text);
+        assert.equal(page.nextOffset, 1);
+        assert.equal(page.acknowledged, undefined);
+        assert.deepEqual(page.untrustedEvents.map((event: { eventId: string }) => event.eventId), ['one']);
+        const last = await tool('read_batch', { signal, offset: page.nextOffset, ack: true });
+        const final = JSON.parse(last.content[0]!.text);
+        assert.equal(final.nextOffset, null);
+        assert.equal(final.acknowledged, true);
+        assert.deepEqual(final.untrustedEvents.map((event: { eventId: string }) => event.eventId), ['two']);
+        assert.equal(await getWake(instance.origin), null);
+
+        const res = await source.sendWebhook(0, { eventId: 'three' });
+        assert.equal(res.status, 200);
+        const next = await awaitWake(instance.origin);
+        assert.notEqual(next, signal);
+        const ack = await tool('ack_batch', { signal: next });
+        assert.deepEqual(JSON.parse(ack.content[0]!.text), { acknowledged: true });
     });
 
     test('poll delivery preserves cursors and an unacknowledged batch can be retried or accepted', async () => {
@@ -755,6 +873,82 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
         assert.equal(await getWake(worker.origin), null, 'a watch status notice alone must not wake Muse');
         upstream.failPollWithForbidden = false;
         await callTool(worker.origin, readerKey, 'unwatch_event', { watch: watchId });
+    });
+
+    test('a healthy poll wakes Muse while a slow poll is in flight, then reuses and recovers its session', { timeout: 20_000 }, async (t) => {
+        const [blocker, healthy, slow] = await Promise.all([startModernUpstream(), startModernUpstream(), startModernUpstream()]);
+        const block = gate();
+        const stall = gate();
+        const startedSlow = gate();
+        let instance: Awaited<ReturnType<typeof startWorker>> | undefined;
+        t.after(async () => {
+            block.open();
+            stall.open();
+            await instance?.stop();
+            await Promise.all([blocker.close(), healthy.close(), slow.close()]);
+        });
+        blocker.beforePoll = async (cursor) => {
+            if (cursor !== null) await block.promise;
+        };
+        slow.beforePoll = async (cursor) => {
+            if (cursor === null) return;
+            startedSlow.open();
+            await stall.promise;
+        };
+        const running = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ blocker: { url: blocker.url }, healthy: { url: healthy.url }, slow: { url: slow.url } }),
+            MUSE_WAKE_SIGNALS: '1', BATCH_MS: '25', MIN_POLL_MS: '100', AUTO_ACK_ON_READ: '1'
+        });
+        instance = running;
+        const tool = (name: string, args: Record<string, unknown> = {}) => callTool(running.origin, readerKey, name, args);
+        const watchPoll = async (server: string) => {
+            const result = await tool('watch_event', { server, event: 'demo.button', arguments: { channel: 'test' } });
+            assert.ok(!result.isError, result.content[0]!.text);
+            return /w-[0-9a-f]{6}/.exec(result.content[0]!.text)![0]!;
+        };
+
+        // Hold the current alarm until both new watches are due in the same tick.
+        const blockerId = await watchPoll('blocker');
+        await until(() => blocker.pollCursorsSeen.length >= 2);
+        const [, slowId] = await Promise.all([watchPoll('healthy'), watchPoll('slow')]);
+        await sleep(150);
+        await tool('unwatch_event', { watch: blockerId });
+        const wake = getWake(running.origin, 5);
+        await sleep(30);
+        healthy.pollEvents.push({ eventId: 'press-live', name: 'demo.button', timestamp: new Date().toISOString(), data: {} });
+        const releasedAt = performance.now();
+        block.open();
+        const signal = await wake;
+        const elapsed = performance.now() - releasedAt;
+        assert.ok(signal);
+        assert.ok(elapsed < 500, `healthy poll woke Muse after ${Math.round(elapsed)}ms`);
+        assert.ok(await Promise.race([startedSlow.promise.then(() => true), sleep(500, false)]), 'the slow poll started in the same alarm');
+        const read = await tool('read_batch', { signal });
+        const batch = JSON.parse(read.content[0]!.text);
+        assert.equal(batch.untrustedEvents[0].eventId, 'press-live');
+        assert.equal(batch.acknowledged, true);
+        assert.equal(await getWake(running.origin), null);
+
+        await until(async () => {
+            const state = await tool('list_watches');
+            const { watches } = JSON.parse(state.content[0]!.text);
+            return watches.some((watch: { id: string; status: string; error?: string }) =>
+                watch.id === slowId && watch.status === 'retrying' && watch.error === 'Upstream poll timed out.');
+        }, 10_000);
+        assert.ok(performance.now() - releasedAt >= 7_500);
+        stall.open();
+        await tool('unwatch_event', { watch: slowId });
+
+        const discoveries = healthy.discoveries;
+        const polls = healthy.pollCursorsSeen.length;
+        await until(() => healthy.pollCursorsSeen.length >= polls + 3);
+        assert.equal(healthy.discoveries, discoveries, 'a healthy session is reused across polls');
+        healthy.expireSessionOnNextPoll = true;
+        await until(() => healthy.discoveries > discoveries);
+        const afterRecovery = healthy.pollCursorsSeen.length;
+        await until(() => healthy.pollCursorsSeen.length >= afterRecovery + 2);
+        assert.equal(healthy.discoveries, discoveries + 1, 'a 404 triggers one fresh session');
     });
 
     test('OAuth 2.1 PKCE login: overbroad revocation reporting (confirmed & unconfirmed), valid login, auto-refresh, and DELETE server retiring hooks', async () => {

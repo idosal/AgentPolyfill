@@ -21,12 +21,13 @@ test('Muse hook stays silent on idle, rejects untrusted responses, and wakes onc
         'set -euo pipefail',
         '[[ "$1" == --disable && "${*: -1}" == "' + url + '" ]]',
         '[[ " $* " == *" --proto =https "* && " $* " != *" --location "* ]]',
+        '[[ " $* " == *" --max-time 22 "* && " $* " == *" --get --data-urlencode wait=${MUSE_WAKE_WAIT:-15} "* ]]',
         'while [[ "$1" != --output ]]; do shift; done',
         'printf "%s" "$MOCK_BODY" > "$2"',
         'printf "%s" "$MOCK_STATUS"'
     ].join('\n'), { mode: 0o700 });
 
-    const run = (status: number, body = '', dryRun = false) => {
+    const run = (status: number, body = '', dryRun = false, wait = '') => {
         const result = spawnSync('bash', [hook], {
             encoding: 'utf8',
             env: {
@@ -35,6 +36,7 @@ test('Muse hook stays silent on idle, rejects untrusted responses, and wakes onc
                 PATH: temp + ':' + process.env.PATH,
                 HATCH_HOOK_RUNTIME: runtime,
                 HATCH_HOOK_DRY_RUN: dryRun ? '1' : '0',
+                MUSE_WAKE_WAIT: wait,
                 MOCK_BODY: body,
                 MOCK_STATUS: String(status)
             }
@@ -46,6 +48,7 @@ test('Muse hook stays silent on idle, rejects untrusted responses, and wakes onc
     const b = 'b'.repeat(32);
     const payload = (signal: string) => JSON.stringify({ signal });
     assert.match(run(204), /^silent No MCP Events/);
+    assert.match(run(204, '', false, '0'), /^silent No MCP Events/);
     assert.match(run(302, payload(a)), /^silent .*HTTP 302$/);
     assert.match(run(503, payload(a)), /^silent .*HTTP 503$/);
     assert.match(run(200, '{"signal":"invalid"}'), /^silent .*invalid$/);
