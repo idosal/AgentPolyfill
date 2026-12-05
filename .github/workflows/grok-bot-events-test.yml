@@ -11,6 +11,7 @@ on:
       - "tools/muse-grok/config.ts"
       - "polyfills/server-cards/codex/src/mcp.ts"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
+      - "polyfills/events/claude-code/mod/relay/src/limits.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/grok-bot-events-test.yml"
   pull_request:
@@ -23,6 +24,7 @@ on:
       - "tools/muse-grok/config.ts"
       - "polyfills/server-cards/codex/src/mcp.ts"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
+      - "polyfills/events/claude-code/mod/relay/src/limits.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/grok-bot-events-test.yml"
 
@@ -52,3 +54,27 @@ jobs:
       - run: node ../../../tools/bundle-notices.mjs . --plugin . --entry src/cli.mjs --bundle dist/watch.mjs --check
       - run: npm ci && npm run typecheck && npm test
         working-directory: polyfills/events/grok-bot/worker
+  cloud:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: polyfills/events/grok-bot/cloud
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npx wrangler types
+      - run: npm run check
+      - name: A slow publisher can't fail a check, and a routine that stopped checking is reported
+        run: |
+          npx wrangler dev --local --port 8797 --var DEV_ALLOW_HTTP:1 --var ROUTINE_STALL_MS:12000 --var ROUTINE_NOTIFY_MS:20000 > "$RUNNER_TEMP/hub.log" 2>&1 &
+          hub=$!
+          trap 'kill "$hub" 2>/dev/null || true' EXIT
+          for attempt in {1..90}; do
+            kill -0 "$hub" || { cat "$RUNNER_TEMP/hub.log"; exit 1; }
+            if curl -s -o /dev/null --max-time 1 http://127.0.0.1:8797/; then break; fi
+            sleep 1
+          done
+          HUB_URL=http://127.0.0.1:8797 STALL_MS=12000 NOTIFY_MS=20000 node test/resilience.mjs
