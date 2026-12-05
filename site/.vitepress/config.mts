@@ -87,7 +87,7 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security)' },
       {
         text: 'Polyfills',
-        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks)',
+        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
         items: [
           { text: 'Events', link: '/guide/events' },
           { text: 'Skills', link: '/guide/skills' },
@@ -95,6 +95,7 @@ export default defineConfig({
           { text: 'Apps', link: '/guide/apps' },
           { text: 'Tasks', link: '/guide/tasks' },
           { text: 'ARD discovery', link: '/guide/ard' },
+          { text: 'Files (experimental)', link: '/guide/files' },
         ],
       },
       {
@@ -128,6 +129,7 @@ export default defineConfig({
             { text: 'Apps', link: '/guide/apps' },
             { text: 'Tasks', link: '/guide/tasks' },
             { text: 'ARD discovery', link: '/guide/ard' },
+            { text: 'Files (experimental)', link: '/guide/files' },
           ],
         },
         {

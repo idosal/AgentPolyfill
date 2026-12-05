@@ -18,6 +18,8 @@
 //     (1.0.115). Copilot strips sensitive variables (GITHUB_TOKEN, say) from an extension, so a
 //     server that needs one this extension lacks is left out with the reason (Copilot itself
 //     would pass the reference on unexpanded);
+//   - an entry's `tools` list, when it names tools rather than `*`, is the server's tools Copilot
+//     offers (seen with 1.0.105), and goes with the server as `enabledTools`;
 //   - a server that signs in through Copilot (OAuth, `/mcp auth`) is left alone: Copilot keeps
 //     that sign-in to itself, and this extension never reads Copilot's stored credentials;
 //   - servers a plugin brings, servers given for one run (`--additional-mcp-config`) and the
@@ -98,8 +100,17 @@ export function expand(s: string, env: NodeJS.ProcessEnv, missing: Set<string>, 
 
 const stringMap = (v: unknown): Record<string, string> | undefined => (isTable(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : undefined);
 
+/** A server as this reader gives it: with Copilot's own list of the server's tools it offers, when the entry limits them. */
+export type CopilotUpstream = UpstreamConfig & { enabledTools?: string[] };
+
+/** The tools an entry's `tools` list lets Copilot offer: all of them (`*`, or no list), or only those named. */
+function enabledTools(v: Json): { enabledTools?: string[] } {
+    if (!Array.isArray(v.tools) || v.tools.includes('*')) return {};
+    return { enabledTools: v.tools.filter((t): t is string => typeof t === 'string') };
+}
+
 /** One server's entry, as the Events client takes it, or why it is left out. Relative `cwd` is the file's folder. */
-export function parseServer(v: Json, env: NodeJS.ProcessEnv, base: string, used?: Set<string>): UpstreamConfig | { skip: string } {
+export function parseServer(v: Json, env: NodeJS.ProcessEnv, base: string, used?: Set<string>): CopilotUpstream | { skip: string } {
     const missing = new Set<string>();
     const x = (s: string) => expand(s, env, missing, used);
     const leave = () => ({ skip: `it needs the environment variable${missing.size > 1 ? 's' : ''} ${[...missing].join(', ')}, which this extension does not have (Copilot strips sensitive variables from extensions)` });
@@ -111,7 +122,7 @@ export function parseServer(v: Json, env: NodeJS.ProcessEnv, base: string, used?
         const cwd = typeof v.cwd === 'string' && v.cwd ? x(v.cwd) : undefined;
         const command = x(v.command);
         if (missing.size) return leave();
-        return { command, args, env: Object.keys(env2).length ? env2 : undefined, cwd: cwd ? (isAbsolute(cwd) ? cwd : resolve(base, cwd)) : undefined };
+        return { command, args, env: Object.keys(env2).length ? env2 : undefined, cwd: cwd ? (isAbsolute(cwd) ? cwd : resolve(base, cwd)) : undefined, ...enabledTools(v) };
     }
     if (typeof v.url === 'string') {
         if (type === 'sse') return { skip: 'it is an SSE server, and the Events client speaks Streamable HTTP and stdio only' };
@@ -119,7 +130,7 @@ export function parseServer(v: Json, env: NodeJS.ProcessEnv, base: string, used?
         const url = x(v.url);
         const headers = Object.fromEntries(Object.entries(stringMap(v.headers) ?? {}).map(([k, val]) => [k, x(val)]));
         if (missing.size) return leave();
-        return { url, headers: Object.keys(headers).length ? headers : undefined };
+        return { url, headers: Object.keys(headers).length ? headers : undefined, ...enabledTools(v) };
     }
     return { skip: 'its transport is not supported (only stdio and Streamable HTTP are)' };
 }
@@ -155,7 +166,8 @@ export type ReadOptions = {
     configured?: Configured[];
 };
 
-export type CopilotServers = ServerTable & {
+export type CopilotServers = Omit<ServerTable, 'servers'> & {
+    servers: Record<string, CopilotUpstream>;
     /** The values variables expanded to: secrets to keep out of logs and tool results. */
     expanded: string[];
 };

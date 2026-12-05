@@ -1,0 +1,66 @@
+# The experimental Files polyfill for Antigravity (polyfills/files/antigravity, plugin mcp-files), on any
+# change in its folder, in the client it bundles, in the test server it shares, or in the Antigravity approval
+# gate it uses:
+# - its tests: the built plugin run as Antigravity's hooks and as its MCP server, against the test server, with
+#   Antigravity's configuration in a throwaway home; the committed bundle; on Linux and macOS;
+# - a typecheck, and the bundle's third-party notices.
+
+name: "mcp-files (Antigravity): tests"
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "polyfills/files/antigravity/**"
+      - "polyfills/files/core/**"
+      - "polyfills/files/codex/test/fixture-files-server.mjs"
+      - "polyfills/tasks/core/**"
+      - "polyfills/files/codex/src/mcp-server.ts"
+      - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "tools/bundle-notices.mjs"
+      - ".github/workflows/antigravity-files-test.yml"
+  # Pull requests from forks; a branch of this repository is checked by its
+  # pushes (see the job's `if`), so each change runs once.
+  pull_request:
+    paths:
+      - "polyfills/files/antigravity/**"
+      - "polyfills/files/core/**"
+      - "polyfills/files/codex/test/fixture-files-server.mjs"
+      - "polyfills/tasks/core/**"
+      - "polyfills/files/codex/src/mcp-server.ts"
+      - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "tools/bundle-notices.mjs"
+      - ".github/workflows/antigravity-files-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antigravity-files-test-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: polyfills/files/antigravity
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: The client, and what it uses of the Tasks polyfill
+        working-directory: polyfills
+        run: for d in tasks/core files/core files/antigravity; do npm ci --prefix "$d" --no-audit --no-fund; done
+      - run: npm run typecheck
+      - name: Third-party notices for the bundle are up to date
+        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/main.ts --bundle dist/server.mjs --check
+      - run: npm test

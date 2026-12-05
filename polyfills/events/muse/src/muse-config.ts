@@ -46,14 +46,24 @@ export function projectOverrides(cwd: string): string[] | undefined {
     return [...names];
 }
 
-/** Only connections the operator named for this plugin may be opened. */
-export function selectedServers(env: NodeJS.ProcessEnv = process.env): string[] {
-    if (!env.MUSE_PLUGIN_DATA_DIR) return [];
-    const file = join(env.MUSE_PLUGIN_DATA_DIR, 'muse-servers.json');
-    if (!existsSync(file)) return [];
+/** An absent selection file enables discovery. An unknown plugin directory cannot authorize it. */
+function selection(env: NodeJS.ProcessEnv): string[] | undefined {
+    const dir = env.MUSE_PLUGIN_DATA_DIR;
+    if (!dir || !isAbsolute(dir)) return [];
+    const file = join(dir, 'muse-servers.json');
+    if (!lstatSync(file, { throwIfNoEntry: false })) return undefined;
     const names: unknown = readConfig(file);
     if (!Array.isArray(names) || !names.every(n => typeof n === 'string' && SERVER_NAME.test(n))) throw Error('Invalid selected Muse server names.');
     return [...new Set<string>(names)];
+}
+
+export function selectedServers(env: NodeJS.ProcessEnv = process.env): string[] {
+    return selection(env) ?? [];
+}
+
+export function serverChoice(env: NodeJS.ProcessEnv = process.env) {
+    const only = selection(env);
+    return { only, allUserServers: only === undefined };
 }
 /** Muse's user settings, where `muse mcp add` writes servers. */
 export const museSettingsPath = (env: NodeJS.ProcessEnv = process.env): string => join(museConfigDir(env), 'settings.json');
@@ -92,11 +102,18 @@ export function parseMuseServer(v: Json, base: string, isSelf: (arg: string) => 
     return { skip: `its transport (${type || 'none'}) is not supported (only stdio and streamable HTTP are)` };
 }
 
+type DiscoveryOptions = {
+    skip?: string[];
+    isSelf?: (arg: string) => boolean;
+    log?: (message: string) => void;
+    managed?: string;
+};
+
 /**
  * The servers in Muse's user settings (or `o.file`, a JSON file with `mcpServers`), narrowed to
  * `o.only` and without `o.skip`. `o.isSelf` says which command is the plugin's own server.
  */
-export function readMuseSettings(env: NodeJS.ProcessEnv, o: { file?: string; sessionDirectory?: string; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[]; skip?: string[]; isSelf?: (arg: string) => boolean; log?: (s: string) => void; managed?: string } = {}): ServerTable & { file: string } {
+export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & { file?: string; sessionDirectory?: string; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[] } = {}): ServerTable & { file: string } {
     const log = o.log ?? (() => {});
     const file = o.file ? resolve(o.file) : museSettingsPath(env);
     const out: ServerTable & { file: string } = { servers: Object.create(null), skipped: Object.create(null), file };
@@ -152,6 +169,18 @@ export function readMuseSettings(env: NodeJS.ProcessEnv, o: { file?: string; ses
         }
     }
     return out;
+}
+
+/** Resolve user connections in the session directory, excluding names shadowed by project settings. */
+export function readSessionServers(env: NodeJS.ProcessEnv, options: DiscoveryOptions, choice = serverChoice(env)): ReturnType<typeof readMuseSettings> {
+    const sessionDirectory = process.cwd();
+    const overrides = projectOverrides(sessionDirectory);
+    if (!overrides) {
+        const reason = options.managed ?? 'Muse project settings could not be read. No server was connected.';
+        options.log?.(reason);
+        return { servers: {}, skipped: { '(all servers)': reason }, file: museSettingsPath(env) };
+    }
+    return readMuseSettings(env, { ...choice, ...options, sessionDirectory, skip: [...overrides, ...(options.skip ?? [])] });
 }
 
 // ---- The muse command, Muse's enterprise configuration, and what the person turned off ----

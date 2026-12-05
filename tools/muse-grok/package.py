@@ -43,15 +43,17 @@ def kit_files():
     model = Path("tools/muse-grok/model")
     paths.extend(model / name for name in ("README.md", "check.mjs", "everystate.mjs", "lost-ack.json", "RoutineDelivery.tla", "GrokPublicSkillRead.tla", "SkillApproval.tla", "EventsGrant.tla", "EventsGrant.cfg",
                                          "WatchConfirmation.tla", "CloudRoutineCheck.tla", "AttachedMonitor.tla", "AttachedMonitor.cfg", "TaskHandles.tla", "TaskChoice.tla", "DiscoveryHandoff.tla", "RememberPublisher.tla", "SavedPublisherRecovery.tla", "NativeSkillRead.tla"))
-    for feature in ("server-cards", "ard", "skills", "events", "tasks"):
+    for feature in ("server-cards", "ard", "skills", "events", "tasks", "files"):
         shared = feature in ("server-cards", "ard")
         plugin = Path("polyfills") / feature / ("codex" if shared else "muse") / "plugin"
         manifest_path = plugin / ".muse-plugin/plugin.json"
         manifest = json.loads((ROOT / manifest_path).read_text())
         paths.append(manifest_path)
         for server in manifest["capabilities"]["mcpServers"] + manifest["capabilities"].get("hooks", []):
-            command, entry, *_ = server["command"]
-            if command != "node":
+            command, *args = server["command"]
+            # Node's own flags (such as --disable-warning) come before the script.
+            entry = next((a for a in args if not a.startswith("-")), None)
+            if command != "node" or entry is None:
                 raise ValueError(f"Unsupported launcher in {manifest_path}")
             paths.append(plugin / entry)
         paths.extend(plugin / skill["path"] for skill in manifest["capabilities"]["skills"])
@@ -117,7 +119,7 @@ def grok_skills(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New ZIP file")
-    parser.add_argument("--kit", action="store_true", help="Package all five integrations for both hosts")
+    parser.add_argument("--kit", action="store_true", help="Package all six integrations for both hosts")
     parser.add_argument("--grok-skills-config", type=Path, help="Build native Grok skills using the named publisher in this connector config")
     parser.add_argument("--source", help="Publisher label used by the live connector")
     parser.add_argument("--snapshot-skill", help="Explicitly fetch this verified guide into the portable native ZIP")

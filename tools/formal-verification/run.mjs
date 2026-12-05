@@ -40,8 +40,9 @@ for (const [family, { forms, suites, sharedDirectories = [], aliases = {} }] of 
     installed.push(name);
   }
   compare(installed, names, family);
-  compare([...new Set(Object.values(forms).map(form => form.suite))], Object.keys(suites), family + " suite");
-  for (const { source, regression } of Object.values(forms)) {
+  compare([...new Set(Object.values(forms).flatMap(form => form.suite))], Object.keys(suites), family + " suite");
+  for (const { suite, source, regression } of Object.values(forms)) {
+    assert.ok(!Array.isArray(suite) || suite.length > 0, source + " has no registered suites");
     for (const file of [source, regression]) assert.ok(statSync(path.join(directory, file)).isFile(), file);
   }
   for (const suite of Object.values(suites)) {
