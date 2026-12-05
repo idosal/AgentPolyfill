@@ -80,8 +80,9 @@ import from outside it. Installation differs by host:
 
 One plugin folder can carry both `.claude-plugin/plugin.json` and
 `.codex-plugin/plugin.json`. The plugin's name is unique in the repository, and
-an extension keeps one name in every host. No large files in git: nothing over
-about 1 MB unless the plugin or its tests cannot work without it. The repository
+an extension keeps one name in every host. No large files on `main`: nothing over
+about 1 MB unless the plugin or its tests cannot work without it, and recordings
+(GIF and MP4) go on the `media` branch. The repository
 is Apache-2.0, and so is every contribution; keep the notices of third-party
 code the polyfill ships in a `THIRD_PARTY_LICENSES.txt` in its folder.
 

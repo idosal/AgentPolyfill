@@ -7,7 +7,7 @@ MCP server.
 <a href="https://agentpolyfill.com/media/launch.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="site/public/media/launch-poster.jpg">
-    <img src="docs/media/demos/launch.gif" alt="Five MCP workflows in Claude Code and Codex, including DOOM in the terminal and a Cloudflare error waking an idle agent.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/launch.gif" alt="Five MCP workflows in Claude Code and Codex, including DOOM in the terminal and a Cloudflare error waking an idle agent.">
   </picture>
 </a>
 

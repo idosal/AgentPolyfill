@@ -1,4 +1,5 @@
-# Repository checks, cheap enough for every change: the marketplace file and
+# Repository checks, cheap enough for every change: no recording is tracked
+# outside the media branch, the marketplace file and
 # every plugin manifest are valid JSON, Claude Code's own validator accepts
 # the marketplace and each plugin in this repository, each entry of the
 # marketplace that points into this repository points at a plugin that is
@@ -37,6 +38,18 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
+      # Adding the marketplace clones this branch, so everyone who installs a
+      # polyfill downloads each file in it. Recordings are kept on the media
+      # branch (CONTRIBUTING.md, "Recordings"). The only videos here are the
+      # ones the host kit packs (tools/muse-grok/package.py).
+      - name: No recordings outside the media branch
+        run: |
+          found=$(git ls-files '*.gif' '*.mp4' '*.mov' '*.webm' | grep -v -E '^docs/media/demos/muse-grok/[^/]+\.mp4$' || true)
+          [ -z "$found" ] || {
+            echo "::error::recordings belong on the media branch, not here (see Recordings in CONTRIBUTING.md):"
+            echo "$found"
+            exit 1
+          }
       - name: Manifests are valid JSON
         run: |
           status=0

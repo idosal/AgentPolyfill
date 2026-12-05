@@ -1,5 +1,6 @@
 # The website (site/): builds it with VitePress and checks every internal link
-# and asset. Runs only when the site, or a recording it shows, changes.
+# and asset. Runs only when the site changes; the videos it shows are named
+# in site/media.json and downloaded by the build (see site/scripts/media.mjs).
 # Cloudflare Workers Builds deploys it from main (see site/wrangler.jsonc).
 
 name: site
@@ -10,13 +11,11 @@ on:
       - "site/**"
       - "community/**"
       - ".github/workflows/site.yml"
-      - "polyfills/*/claude-code/docs/media/**"
   pull_request:
     paths:
       - "site/**"
       - "community/**"
       - ".github/workflows/site.yml"
-      - "polyfills/*/claude-code/docs/media/**"
 
 permissions:
   contents: read

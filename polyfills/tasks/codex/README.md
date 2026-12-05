@@ -18,14 +18,14 @@ and needs no polyfill. Details are in [Spec and conformance](#spec-and-conforman
 
 Watch Codex approve the report, wake when it finishes and retrieve the result.
 
-<a href="../../../docs/media/demos/tasks-codex.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/tasks-codex.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/tasks-codex.jpg">
-    <img src="../../../docs/media/demos/tasks-codex.gif" alt="Watch Codex approve the report, wake when it finishes and retrieve the result">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/tasks-codex.gif" alt="Watch Codex approve the report, wake when it finishes and retrieve the result">
   </picture>
 </a>
 
-[Watch the 10-second walkthrough](../../../docs/media/demos/tasks-codex.mp4).
+[Watch the 10-second walkthrough](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/tasks-codex.mp4).
 
 ## Install
 

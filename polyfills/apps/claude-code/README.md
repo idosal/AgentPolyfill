@@ -8,7 +8,7 @@ type into it. Existing MCP servers work unmodified.
 <a href="https://agentpolyfill.com/media/apps.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/apps.jpg">
-    <img src="../../../docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
   </picture>
 </a>
 
