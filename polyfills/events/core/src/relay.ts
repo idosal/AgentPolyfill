@@ -35,6 +35,7 @@ export type RelaySettings = { url: string; accessKey?: string; source: string; /
 export const PUBLIC_RELAY = {
     url: 'https://mcp-events-public-relay.idosalomon.workers.dev',
     get operator() {
+        if (host.pluginName) return 'the MCP Events public relay operator';
         return `Ido Salomon, the author of this ${host.kind}`;
     },
     retention: '24 hours',
@@ -333,11 +334,11 @@ export class RelayClient {
             if (status === 401) return `${where} refused this project's mailbox key.`;
             if (status === 503)
                 return this.#o.settings.isPublic
-                    ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or set up a relay of your own (/mcp-events:relay-setup).`
+                    ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`
                     : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
             if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
             if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
-            if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic ? ', or set up a relay of your own (/mcp-events:relay-setup)' : ''}.`;
+            if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic ? `, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}` : ''}.`;
             if (status === 101) return `${where} accepted the connection on a second try; try again.`;
             return `${where} answered status ${status}. Is that address an mcp-events relay?`;
         } catch (e) {

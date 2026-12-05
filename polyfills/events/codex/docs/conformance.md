@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Codex
 
-How this client (the Codex form of mcp-events, 0.1.8) stands against the
+How this client (the Codex form of mcp-events, 0.2.0) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the Claude Code form.
@@ -50,6 +50,15 @@ different in Codex.
 | STATE-1 across a restart | A closed session's watches resume from their cursors the next time Codex calls one of this plugin's tools in that session (Codex starts a resumed session's MCP servers then). The README says so under Limits. |
 | CAP-1 | The client declares the extension on its own connection to each server (`clientInfo` `mcp-events-codex`). Codex's own connection is not used: Codex has no way for a plugin to send `events/*` over it. |
 
+### Bundled copies
+
+On Codex 0.172.0 an active bundle uses the same SEP-3415 client and six
+tools. Its client name is `<owner>-events` (CAP-1). Its watches and events
+belong to an owner and a thread under `bundled-events/<owner>@<marketplace>/` (SEC-5).
+Its wake identifies the tool namespace for those event IDs. An inactive
+bundle creates no watch and makes no Events requests. Changing which copy
+serves a session does not transfer subscription state.
+
 ## The upstream conformance suite
 
 The official Events client scenarios are in the conformance suite's open
@@ -60,7 +69,7 @@ is what the suite starts as the client, the Codex counterpart of the Claude
 Code form's driver. It runs the four scenarios
 (`events-client-no-extension`, `-poll`, `-push`, `-webhook`) two ways:
 
-| How | What plays the client | Result |
+| How | What plays the client | Result for 0.1.8 |
 |---|---|---|
 | `npm run conformance` | the shared client in the driver's process, named to the server as this plugin names it (`configureHost(CODEX)`), with a session's state laid out as the helper lays it out | **17 of 17 checks** |
 | `npm run conformance:helper` | end to end: the bundled `plugin/dist/helper.js` started as Codex starts it (an MCP server over stdio, a temporary `CODEX_HOME` whose `config.toml` names the suite's server, a stand-in `codex`), driven with `list_event_types` and `watch_event` calls that carry a session id | **17 of 17 checks** |

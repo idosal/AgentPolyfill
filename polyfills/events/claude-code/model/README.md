@@ -73,7 +73,7 @@ them over in any order. The helper and Claude Code may stop between any two step
 | `FlushAcks`, `Reconnect` | `RelayClient` sends acks together; a closed socket loses queued acks, and the relay sends everything unacknowledged on the next connection |
 | `Subscribe` | `events/subscribe` and its refreshes, with the watch's cursor; the answer's cursor is the server's watermark |
 | `Poll`, `PollDone`, `Push`, `SaveSoon` | `#poll` and `#push`; a poll's cursor is saved 250 ms later (`#saveSoon`), a push event's with the event |
-| `HandTake`, `HandSubmit`, `HandAck` | `/take`, `$.prompt.submit`, `/ack` between `mod/hooks/register.ts` and `src/helper.ts`; `submitted` is the hooks module's memory of what it submitted |
+| `HandTake`, `HandSubmit`, `HandAck` | `/take`, `$.prompt.submit`, `/ack` between `mod/hooks/bundled.ts` and `src/helper.ts`; `submitted` is the hooks module's memory of what it submitted |
 | `HelperCrash`, `HelperStart` | the helper dies and the hooks module starts it again, same session |
 | `Close`, `Open` | Claude Code closes (or crashes); a new session opens in the project |
 | the recovered seen ids in `loaded`, then `Carry`, `SaveSeen`, `Settle` | `WatchManager.#recover` (`src/watcher.ts`): it reads every listed session's spool (`peekSpool`, `src/store.ts`), appends what is to be carried (`appendMany`), saves the watch (`#saveNow`), then marks each session handed over (`saveDeliveredPosition`) and takes them all off the list (`ProjectState.unlist`) |
@@ -303,7 +303,7 @@ From `initBefore` and the per-mode `...Before` inits, each a scenario in the fil
 
 | Scenario | Invariant broken | What happens | What prevents it |
 | --- | --- | --- | --- |
-| `handOverTwiceBeforeTest` | `AtMostOnce` | The helper dies after the hooks module submitted a batch and before the ack; the next helper hands the same batch over again. | The hooks module acknowledges what it last submitted, with the spool it came from, before the next take (`mod/hooks/register.ts`, `/ack` in `src/helper.ts`). |
+| `handOverTwiceBeforeTest` | `AtMostOnce` | The helper dies after the hooks module submitted a batch and before the ack; the next helper hands the same batch over again. | The hooks module acknowledges what it last submitted, with the spool it came from, before the next take (`mod/hooks/bundled.ts`, `/ack` in `src/helper.ts`). |
 | `storedTwiceBeforeTest` | `AtMostOnce` | The helper dies between writing an event to the spool and saving the watch; the server sends it again and it is written again. | A starting helper counts the events in its own and listed spools as seen (`#recover`). |
 | `strandedBeforeTest` | `NoneStranded` | Claude Code closes with an event stored and not yet shown (its wake held back by the gap or the hourly limit); the next session never sees it. | Sessions are listed per project; the next one appends what they stored and never showed (`#recover`). |
 | `refusedAsOldBeforeTest` | `NoAckBeforeStore`, `CursorSafe` | A delivery that could not be stored stays at the relay; one signed more than ten minutes later is taken; on the next connection the first is refused as a replay and acknowledged, so its event is lost (`docs/conformance.md`, B1). | The replay memory refuses by id alone, up to 1,000 ids over 8 days, then by a floor (`ReplayGuard`, `src/webhooks.ts`). |

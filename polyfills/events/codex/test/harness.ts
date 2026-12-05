@@ -131,9 +131,9 @@ export class Helper {
     #id = 0;
     #waiting = new Map<number, (m: Json) => void>();
 
-    constructor(env: Record<string, string>, entry = HELPER) {
+    constructor(env: Record<string, string>, entry = HELPER, entryArgs: string[] = []) {
         const args = entry.endsWith('.ts') ? ['--no-warnings', entry] : [entry];
-        this.child = spawn(process.execPath, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        this.child = spawn(process.execPath, [...args, ...entryArgs], { env, stdio: ['pipe', 'pipe', 'pipe'] });
         this.child.stderr!.on('data', (d) => (this.stderr += d));
         this.exited = new Promise((r) => this.child.on('close', (code) => r(code)));
         createInterface({ input: this.child.stdout! }).on('line', (line) => {

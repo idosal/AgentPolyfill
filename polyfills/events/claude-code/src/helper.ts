@@ -21,12 +21,16 @@
 // finds the ones that offer events, resumes this project's watches, and serves
 // the tools Claude uses to manage them.
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { CLAUDE_CODE, configureHost } from '../../core/src/host.ts';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
 import type { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
-import { discoverServers, isHttp } from './config.ts';
+import { isAbsolute, join, resolve } from 'node:path';
+import { discoverServers, isHttp, type InstalledPlugin } from './config.ts';
 import { Delivery, type Batch } from './delivery.ts';
 import { EventsConnection, preStandardPolicy } from './events-client.ts';
 import { oneLine } from './format.ts';
@@ -39,7 +43,26 @@ import { WakeBudget, wakeLimits } from './wake.ts';
 import { WatchManager } from './watcher.ts';
 
 const env = process.env;
-const base = stateDir();
+const [, , mode, name, root] = process.argv;
+const owner = mode === '--owner' ? { name: name ?? '', root: root ?? '' } : undefined;
+if (owner && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(owner.name) || !isAbsolute(owner.root) || !env.CLAUDE_PLUGIN_DATA || !isAbsolute(env.CLAUDE_PLUGIN_DATA))) {
+    throw new Error('Bundled Events needs the owner name, plugin root and plugin data directory.');
+}
+const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, 'mcp-events', owner.name) : stateDir();
+if (owner) {
+    for (const key of ['MCP_EVENTS_PUBLIC_URL', 'MCP_EVENTS_RECEIVER_PORT']) {
+        const value = env[`${key}__${owner.name}`];
+        if (value !== undefined) env[key] = value;
+    }
+    configureHost({
+        pluginName: owner.name,
+        client: { name: owner.name, version: VERSION },
+        instructionsHead: CLAUDE_CODE.instructionsHead.replaceAll('mcp-events', owner.name),
+        relaySetup: 'Set MCP_EVENTS_RELAY_URL and MCP_EVENTS_RELAY_ACCESS_KEY to use your own relay',
+        relayAlternative: 'configure your own relay with MCP_EVENTS_RELAY_URL',
+        noPublicUrl: 'This event needs a public HTTPS receiver. Configure your own Events relay, set MCP_EVENTS_RELAY=public to opt into the public relay, or configure a forwarder and receiver port for this plugin.'
+    });
+}
 const session = sessionId();
 mkdirSync(base, { recursive: true, mode: 0o700 });
 
@@ -288,7 +311,21 @@ const REFUSALS: Record<string, string> = {
     unanswered: 'Claude Code did not say whether it uses this server'
 };
 
-const table = discoverServers(env, log);
+// Only the full installation asks the CLI for other installed plugins' declarations.
+let plugins: InstalledPlugin[] = [];
+const installedFile = join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude'), 'plugins', 'installed_plugins.json');
+if (!owner && !env.MCP_EVENTS_CONFIG && existsSync(installedFile) && (env.MCP_EVENTS_SOURCES ?? 'plugin').split(',').some(s => s.trim() === 'plugin')) {
+    try {
+        const { stdout } = await promisify(execFile)('claude', ['plugin', 'list', '--json'], {
+            cwd: env.CLAUDE_PROJECT_DIR || process.cwd(), timeout: 5000, maxBuffer: 4 * 1024 * 1024
+        });
+        const listed: unknown = JSON.parse(stdout);
+        if (Array.isArray(listed)) plugins = listed;
+    } catch {
+        log('Installed plugin declarations are unavailable.');
+    }
+}
+const table = discoverServers(env, log, { owner, plugins });
 redact.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
 for (const cfg of Object.values(table.servers)) {
     if (isHttp(cfg)) {
@@ -306,7 +343,7 @@ unavailable.push(...Object.entries(table.skipped).map(([name, why]) => ({ name, 
 // reads) are used too, unless MCP_EVENTS_PRE_STANDARD turns that off or names the only ones to use.
 const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
 // A servers file of the user's own (MCP_EVENTS_CONFIG) is not Claude Code's list, so Claude Code is not asked about it.
-const askClaudeCode = !env.MCP_EVENTS_CONFIG;
+const askClaudeCode = !!owner || !env.MCP_EVENTS_CONFIG;
 const names = Object.keys(table.servers);
 const verdicts = new Map<string, Promise<Verdict>>(
     names.map((name) => [
@@ -320,7 +357,7 @@ const verdicts = new Map<string, Promise<Verdict>>(
             : Promise.resolve({ ok: true })
     ])
 );
-if (askClaudeCode && names.length) emit({ t: 'servers', names });
+if (askClaudeCode && names.length) emit({ t: 'servers', names, pluginServers: table.pluginServers?.filter(name => Object.hasOwn(table.servers, name)) });
 
 // A server that turned out not to offer events is not connected to again at every session start
 // (for a local server that would mean starting it a second time, every time): the answer is kept

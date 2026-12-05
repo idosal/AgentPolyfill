@@ -10,7 +10,8 @@
 import type { SpoolRecord } from './store.ts';
 import { KEY, NAME, TOKEN } from './untrusted.ts';
 
-export const LINE_PREFIX = '[mcp-events]';
+import { LINE_PREFIX } from './host.ts';
+export { LINE_PREFIX };
 
 export function oneLine(s: unknown, max = 120): string {
     const text = String(s ?? '')

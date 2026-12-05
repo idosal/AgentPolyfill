@@ -58,6 +58,70 @@ You need:
 To remove it, run `/plugin uninstall mcp-events`. If `/mcp-events setup`
 fetched Bun for you, see [The mod's own runtime](#the-mods-own-runtime) first.
 
+## Bundled mode
+
+A plugin that ships an Events server can include the client in the same install.
+Claude Code 2.1.332 supports both layouts below. The owner needs its own
+plugin name and a declared MCP server. Reserve the six Events tool names and
+`/<owner>-events` in that plugin.
+
+Copy these files from `mod/` into one folder anywhere in the owner plugin.
+Keep the relative paths. Copy the repository's Apache `LICENSE` beside the notices.
+
+```text
+vendor/events/
+  hooks/bundled.ts
+  hooks/runtime.ts
+  hooks/tools.ts
+  dist/helper.js
+  dist/package.json
+  THIRD_PARTY_LICENSES.txt
+  LICENSE
+```
+
+For an owner without a hooks module, put this in its `hooks/hooks.json`.
+
+```json
+{"modules":["../vendor/events/hooks/bundled.ts"]}
+```
+
+For an owner with a hooks module at `hooks/register.ts`, add this import and
+call `events(on)` inside its existing `register` function.
+
+```ts
+import { register as events } from '../vendor/events/hooks/bundled'
+```
+
+Only the entry path changes if the folder moves. The hook locates its helper
+relative to its own file. The copy reads the owner's root `.mcp.json` and
+`mcpServers` declarations in `.claude-plugin/plugin.json`, including referenced
+JSON files inside the owner folder. Claude Code must report the exact
+`plugin:<owner>:<server>` as connected. Use that name in watches and filters.
+The tool names start with `mcp__<owner>__`, and wake messages start with `[<owner>]`.
+
+At session start the copy checks `claude plugin list --json` in the session's
+working directory. With an enabled `mcp-events` from any marketplace, an
+unavailable listing, or `MCP_EVENTS_OFF=1`, it registers nothing and starts
+no helper. Full plugin version 0.8.0 or later discovers declared servers
+that Claude Code lists for enabled installations. Older full versions also
+make the copy stand down. Each copy keeps its watches, events and runtime
+under `mcp-events/<owner>/` in the owner's plugin data directory. Watches stay with
+the installation that created them. A fresh session resumes the owner's
+watches when the full plugin is disabled.
+
+The copy ignores `MCP_EVENTS_CONFIG` and `MCP_EVENTS_STATE`. The other
+filters and delivery settings apply. For separate direct webhook forwarders,
+set `MCP_EVENTS_PUBLIC_URL__<owner>` and `MCP_EVENTS_RECEIVER_PORT__<owner>`
+with the exact plugin name. They override the shared address and port for
+that owner. A configured relay can serve multiple owners.
+
+Plugin discovery supports stdio and Streamable HTTP. It skips ambiguous names
+and declarations that need private plugin options. Dynamically registered
+servers, packaged MCP binaries declared as MCPB files, and plugins supplied
+only through `--plugin-dir` are outside the full plugin's installed inventory.
+The standalone relay setup skill stays in the full plugin. A bundle can use an
+existing relay or a direct forwarder.
+
 ### The mod's own runtime
 
 The mod's helper is JavaScript, so it needs Node or Bun, and Claude Code comes
@@ -417,7 +481,7 @@ differ:
 | Asking before a tool runs | Claude Code asks the first time Claude uses each tool, in the default permission mode | `watch_event` and `unwatch_event` go through Codex's approval; the four tools that only read run without asking |
 | How a wake arrives | `$.prompt.submit`, shown as "Prompt from the mcp-events plugin" | `codex queue --thread <id> --message "[mcp-events] …" --resume`, an input message whose first line says it's from the plugin |
 | After 30 wakes in an hour | Not woken again until you send a message | Not woken again for an hour, or until you write and Codex calls one of the plugin's tools in that turn (this needs Codex 0.172's turn metadata) |
-| Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | `[mcp_servers.*]` in `config.toml`; not a project's `.codex/config.toml`, and not servers other plugins bring |
+| Servers it reads | Claude Code's configuration scopes and enabled plugins' declared servers, subject to the session verdict | `[mcp_servers.*]` in `config.toml`; not a project's `.codex/config.toml`, and not servers other plugins bring |
 | Servers it can't reach | `/mcp` OAuth sign-in, and claude.ai connectors | `codex mcp login`, OAuth, `auth = "chatgpt"`; and tokens in variables that don't reach the helper |
 | Setting up your own relay | `/mcp-events:relay-setup` inside Claude Code, or by hand | By hand, from a clone. The same relay serves both forms |
 | A session you come back to | Watches pick up when Claude Code starts in the project again | A resumed session's watches start at its first call of one of the plugin's tools |
@@ -436,7 +500,7 @@ Settings are environment variables, for example in the `env` block of
 | `MCP_EVENTS_RUNTIME` | What runs the helper: the full path of a Node 20+ or a Bun (nothing else is then tried), or `private` for only the copy of Bun `/mcp-events setup` fetched. Default: whatever is found ([The mod's own runtime](#the-mods-own-runtime)). |
 | `MCP_EVENTS_PRE_STANDARD` | Servers that advertise events only in the form from before the standard are used by default. `off` refuses them all, which is exactly the SEP. A comma-separated list of server names allows that form for those servers only. |
 | `MCP_EVENTS_SERVERS` / `MCP_EVENTS_SKIP` | Only these server names, or never these (comma-separated). |
-| `MCP_EVENTS_SOURCES` | Which Claude Code configuration scopes to read: `project,local,user` (default all three). |
+| `MCP_EVENTS_SOURCES` | Scopes to read. Defaults to `project,local,user,plugin`. A bundled copy can read only `plugin`. |
 | `MCP_EVENTS_CONFIG` | A servers file of your own (`{"mcpServers": {...}}`) instead of Claude Code's configuration. It must be outside the project folder and its repository. |
 | `MCP_EVENTS_BATCH_MS` | How long the helper waits after an event before handing it over, so a burst arrives as one prompt. Default 1000. |
 | `MCP_EVENTS_WAKE_GAP_S` | The least time between two wakes that one watch starts, in seconds. Default 60; 0 for none. |
@@ -446,7 +510,7 @@ Settings are environment variables, for example in the `env` block of
 | `MCP_EVENTS_RELAY=public` | Use the public relay for webhook delivery when you have no relay of your own. Off by default. Event payloads then pass through a server you don't run ([The public relay](#the-public-relay-opt-in)). |
 | `MCP_EVENTS_RELAY_URL`, `MCP_EVENTS_RELAY_ACCESS_KEY` | Your own relay, instead of `~/.mcp-events/relay.json`. |
 | `MCP_EVENTS_PUBLIC_URL` | A public https forwarder of your own to the helper's local receiver (port: `MCP_EVENTS_RECEIVER_PORT`), instead of a relay. |
-| `MCP_EVENTS_STATE` | Where watches and events are kept. Default: the plugin's data folder. |
+| `MCP_EVENTS_STATE` | State directory for the full plugin. Defaults to its plugin data folder. |
 
 ### When Claude Code supports Events itself
 

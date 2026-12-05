@@ -38,6 +38,85 @@ You need:
 
 To remove it, run `codex plugin remove mcp-events@agent-polyfill`.
 
+## Bundle Events in another plugin
+
+On Codex 0.172.0 a plugin can carry the Events client for its own local stdio
+servers. Installing the owner plugin makes six tools available. A watch uses
+Codex's normal approval. The bundle adds no skill or slash command.
+
+Copy these four files into one directory anywhere inside the owner plugin.
+Keep the destination filenames shown here.
+
+| Source in this repository | Destination in the owner plugin |
+|---|---|
+| `polyfills/events/codex/plugin/dist/helper.js` | `lib/events/helper.js` |
+| `polyfills/events/codex/plugin/dist/package.json` | `lib/events/package.json` |
+| `polyfills/events/codex/plugin/THIRD_PARTY_LICENSES.txt` | `lib/events/THIRD_PARTY_LICENSES.txt` |
+| `LICENSE` | `lib/events/LICENSE` |
+
+For a plugin named `alpha-kit`, add this entry to the `mcpServers` object in
+its existing MCP JSON file. Keep the other entries. Use the exact plugin name
+from `.codex-plugin/plugin.json` followed by `-events`. Use lowercase
+letters, digits and single hyphens in the plugin name. Reserve `mcp` and
+`mcp-events` for the full integration. Owner names and MCP server keys must
+be distinct across active copies. If you move the
+folder, update the first argument. Codex resolves it from the plugin root.
+
+```json
+{
+  "alpha-kit-events": {
+    "command": "node",
+    "args": ["./lib/events/helper.js", "--bundled"],
+    "cwd": ".",
+    "env_vars": [
+      "CODEX_HOME", "MCP_EVENTS_OFF", "MCP_EVENTS_STATE",
+      "MCP_EVENTS_SERVERS", "MCP_EVENTS_SKIP", "MCP_EVENTS_PRE_STANDARD",
+      "MCP_EVENTS_CODEX_BIN", "MCP_EVENTS_CODEX_REMOTE", "MCP_EVENTS_BATCH_MS",
+      "MCP_EVENTS_WAKE_GAP_S", "MCP_EVENTS_WAKES_PER_HOUR", "MCP_EVENTS_WAKE_VALUES",
+      "MCP_EVENTS_MIN_POLL_MS", "MCP_EVENTS_CONNECT_TIMEOUT_MS", "MCP_EVENTS_RELAY",
+      "MCP_EVENTS_RELAY_URL", "MCP_EVENTS_RELAY_ACCESS_KEY", "MCP_EVENTS_RELAY_FILE",
+      "MCP_EVENTS_PUBLIC_URL", "MCP_EVENTS_RECEIVER_PORT",
+      "ALPHA_KIT_EVENTS_PUBLIC_URL", "ALPHA_KIT_EVENTS_RECEIVER_PORT"
+    ],
+    "startup_timeout_sec": 30
+  }
+}
+```
+
+The owner manifest can name the MCP JSON file with a relative `mcpServers`
+path. The default is `.mcp.json`. The bundle checks its installed path,
+owner manifest and Codex's enabled server inventory. Each upstream needs an
+explicit `cwd` inside the owner plugin, usually `"."`. Its command,
+arguments, working directory and environment must match the inventory.
+A name in the person's own configuration is reserved, even when disabled.
+`MCP_EVENTS_SERVERS` and `MCP_EVENTS_SKIP` can narrow the list.
+`MCP_EVENTS_CONFIG` cannot redirect a bundle.
+
+Use this layout for local stdio servers that both helpers can start.
+A missing forwarded variable, a remote environment, a plugin HTTP transport
+or an unverifiable declaration is skipped. Plugin inventory comes from the
+local CLI. Session-only configuration overrides and remote inventories are
+outside its view. Neither helper uses Codex's stored credentials.
+
+Wakes start with `[alpha-kit]` and name `mcp__alpha_kit_events.get_event`.
+Watch IDs, event IDs, wake limits and cursors are private to each owner and
+thread. State lives in `$CODEX_HOME/bundled-events/alpha-kit@<marketplace>/`, or
+`$MCP_EVENTS_STATE/bundled-events/alpha-kit@<marketplace>/` with a state override. A session with two active bundles has two wake budgets. For
+simultaneous direct webhook receivers, give each plugin its own public
+forwarder and port using the last two variables above. Replace `ALPHA_KIT`
+with the uppercase owner name, changing hyphens to underscores. Push and poll
+need no receiver.
+
+At startup the bundle checks `codex plugin list --json`. If any marketplace
+has an installed, enabled `mcp-events`, if it cannot verify its owner or the
+plugin list, or if `MCP_EVENTS_OFF=1`, it returns an empty tool list and
+exits. It opens no upstream connection and creates no state. Full plugin version 0.2.0 or newer
+serves these local servers through its own namespace, subject to its own
+configuration and filters. Older versions also take precedence but lack
+plugin server discovery. Start a new
+session after disabling it to use the bundle again. A running session keeps
+its selection. Existing watches stay with the copy that created them.
+
 ## Try it
 
 A demo server with events is hosted for anyone to try, with no sign-in. Add it
@@ -75,7 +154,7 @@ your session, and what happens when something is missing or you say no.
    failed to start, and nothing else happens.
 3. **An MCP server with events in your Codex configuration.** That is, a
    server added with `codex mcp add`, or a `[mcp_servers.<name>]` table in
-   `~/.codex/config.toml` (or under `$CODEX_HOME`), and not switched off. A
+   `$CODEX_HOME/config.toml`, or an enabled local stdio server shipped by a plugin. A
    server you sign in to through Codex (`codex mcp login`, OAuth) doesn't work
    ([Servers that need sign-in](#servers-that-need-sign-in)).
 4. **Ask for a watch**, in plain words. Starting and stopping a watch go
@@ -149,7 +228,7 @@ Codex  ── tools/call (_meta.threadId = this session) ───────�
   the new events' ids, and repeats the note Codex saved with the watch. It
   carries nothing the server wrote: Codex reads what happened with
   `get_event`.
-- **One process per session** runs its watches. If the same session is open
+- **One process per copy and session** runs its watches. If the same session is open
   twice, the second lists them, and takes over if the first goes.
 - **Lifetime.** Codex starts the helper with the session, as a child of the
   app server that runs it. It stops the helper when the session is unloaded,
@@ -269,11 +348,11 @@ differ:
 | What runs | A mod: a hooks module inside Claude Code, and a helper process it starts | A plugin: a helper that Codex starts as an MCP server for each session |
 | Needs | Claude Code 2.1.326 or newer; Node 20 or newer, or Bun | Codex 0.170 or newer (0.172 or newer to wake a session); Node 20 or newer on the PATH Codex runs with |
 | No Node on the machine | `/mcp-events setup` fetches Bun (macOS and Linux) | Codex reports that the `mcp-events` server failed to start; the plugin downloads nothing |
-| Who a watch belongs to | The project folder. One session per project runs the watches | The Codex session that set it (`_meta.threadId`). One process per session runs them |
+| Who a watch belongs to | The project folder. One session per project runs the watches | The Codex session that set it (`_meta.threadId`). One process per copy and session runs them |
 | Asking before a tool runs | Claude Code asks the first time Claude uses each tool, in the default permission mode | `watch_event` and `unwatch_event` go through Codex's approval; the four tools that only read run without asking |
 | How a wake arrives | `$.prompt.submit`, shown as "Prompt from the mcp-events plugin" | `codex queue --thread <id> --message "[mcp-events] …" --resume`, an input message whose first line says it's from the plugin |
 | After 30 wakes in an hour | Not woken again until you send a message | Not woken again for an hour, or until you write and Codex calls one of the plugin's tools in that turn (this needs Codex 0.172's turn metadata) |
-| Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | `[mcp_servers.*]` in `config.toml`; not a project's `.codex/config.toml`, and not servers other plugins bring |
+| Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | Personal servers in `config.toml` and matching local stdio servers from enabled plugins |
 | Servers it can't reach | `/mcp` OAuth sign-in, and claude.ai connectors | `codex mcp login`, OAuth, `auth = "chatgpt"`; and tokens in variables that don't reach the helper |
 | Setting up your own relay | `/mcp-events:relay-setup` inside Claude Code, or by hand | By hand, from a clone. The same relay serves both forms |
 | A session you come back to | Watches pick up when Claude Code starts in the project again | A resumed session's watches start at its first call of one of the plugin's tools |
@@ -372,7 +451,7 @@ The changes both hosts would need are in
   Codex TUI (and `codex exec` resumes). The first wake that fails this way is
   the last one tried for that chat, and `list_watches` says why.
 - **Events wake a session only so often.** A watch can start a wake at most
-  once a minute. A session is woken at most 30 times in an hour. Then it's
+  once a minute. Each active copy wakes a session at most 30 times in an hour. Then it's
   told once that events are waiting, and isn't woken again for an hour, or
   until, sooner, you write to it and Codex calls one of the plugin's tools in
   that turn. Telling that you wrote depends on the turn metadata Codex 0.172
@@ -390,8 +469,11 @@ The changes both hosts would need are in
   started by an extension, marked as such to the model and in the UI.
 - **Credentials from environment variables** reach the plugin only if the
   plugin names them ([Servers that need credentials](#servers-that-need-credentials)).
-- **Only `config.toml`'s servers.** Servers from a project's
-  `.codex/config.toml`, and those other plugins bring, aren't read.
+- **Server discovery.** The full plugin reads personal servers from
+  `config.toml` and local stdio servers from enabled plugins as described in
+  [Bundle Events in another plugin](#bundle-events-in-another-plugin).
+  A custom `MCP_EVENTS_CONFIG` replaces both sources. Project-only servers
+  are outside this scope.
 - **A second connection.** The helper opens its own connection to each server
   that offers events, so a local (stdio) server runs twice.
 - **After a crash or a hung `codex queue`, an event can be announced twice,
@@ -496,8 +578,8 @@ node --no-warnings test/interop/run.ts feeds   # the hosted event-feeds server
   (`.codex-plugin/plugin.json`), the server's entry (`.mcp.json`), the bundled
   helper (`dist/helper.js`) and a skill.
 - `src/` is what is specific to Codex: reading `config.toml`
-  (`codex-config.ts`), the MCP server Codex starts (`mcp-server.ts`,
-  `helper.ts`), sessions (`threads.ts`, `meta.ts`), waking (`waker.ts`) and
+  and installed plugins (`codex-config.ts`, `plugin-inventory.ts`), the MCP server Codex starts (`mcp-server.ts`,
+  `helper.ts`, `runtime.ts`), sessions (`threads.ts`, `meta.ts`), waking (`waker.ts`) and
   what it says (`words.ts`). The rest is [`../core`](../core).
 - `test/` runs the helper as Codex does, with a stand-in `codex`, against the
   Claude Code form's fixture events server. That server was written from the

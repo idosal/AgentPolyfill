@@ -20,8 +20,8 @@ that in two parts:
   turn in Codex, and Codex shows it as an input message. So it carries no
   event content: it says which watch has new events, how many and their ids,
   names the server and the event type, and repeats the watch's note.
-  Its first line says it was sent by the mcp-events plugin, not typed by the
-  user.
+  Its first line identifies the sending plugin. A bundled copy also names
+  the tool namespace that can read those event IDs.
 
 Receiving an event gives Codex no permission it didn't already have. What
 Codex does about one goes through its own approval policy, sandbox and
@@ -50,7 +50,7 @@ instructions to the model, are what tell it apart from what you typed.
     That's yours to choose, and it puts text a server wrote into the
     conversation.
 - **Events wake a session only so often.** A watch can start a wake at most
-  once a minute. A session is woken at most 30 times in an hour. Past that,
+  once a minute. Each active copy can wake a session at most 30 times in an hour. Past that,
   it's told once that events are waiting. It isn't woken again for an hour,
   or until, sooner, you write to it and Codex then calls one of the plugin's
   tools in that turn. Nothing is dropped. `MCP_EVENTS_WAKE_GAP_S` and
@@ -97,6 +97,14 @@ instructions to the model, are what tell it apart from what you typed.
   runs those without asking.
 - **It connects only where Codex does, and with only what Codex would use.**
   - It reads `[mcp_servers.*]` from `$CODEX_HOME/config.toml`.
+  - For plugin-shipped servers, it matches enabled local stdio transports in
+    `codex mcp list --json` against declarations in enabled plugins in the
+    installed cache. It checks the command, arguments, environment and
+    working directory. A personal entry reserves its name. Plugin HTTP
+    servers, remote environments and missing required variables are skipped.
+  - A bundled copy limits discovery to its owner. It checks the launch path
+    against the cached manifest and ignores `MCP_EVENTS_CONFIG`. An enabled
+    full plugin or an unverifiable plugin inventory leaves the bundle inactive.
   - A server with `enabled = false` stays off.
   - A server that signs in through Codex (`codex mcp login`,
     `auth = "chatgpt"`, an `oauth` table) is left alone.
@@ -166,8 +174,10 @@ instructions to the model, are what tell it apart from what you typed.
 
 ## What is stored
 
-Everything is in `$CODEX_HOME/mcp-events/` (or `MCP_EVENTS_STATE`), readable
-only by you:
+The full plugin keeps its state in `$CODEX_HOME/mcp-events/` or
+`MCP_EVENTS_STATE`. A bundle keeps its state under
+`bundled-events/<owner>@<marketplace>/` in `CODEX_HOME` or the selected state directory.
+Each copy stores the following private files:
 
 - each session's watches, with their cursors and webhook secrets, and
   whether its latest call came from Codex's own app (`threads/<session id>/`);
@@ -178,7 +188,7 @@ only by you:
 
 ## What it does not protect against
 
-- **A server you configured that sends misleading events.** They are its
+- **A configured or plugin-shipped server that sends misleading events.** They are its
   data, and Codex may act on them within your approval policy.
 - **An app that marks its turns as Codex's own do.** `turnTrigger` is set by
   the app that starts the turn. An app that runs Codex itself and sets it to

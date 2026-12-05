@@ -80,8 +80,8 @@ registerHooks({ resolve(specifier, context, next) {
         assert.equal(manifest.experimental, undefined);
         const hooks = JSON.parse(readFileSync(join(installed, 'hooks', 'hooks.json'), 'utf8')) as { modules: string[] };
         assert.deepEqual(hooks.modules, ['./register.ts']);
-        const module = readFileSync(join(installed, 'hooks', 'register.ts'), 'utf8');
-        assert.match(module, /\$\{\$\.plugin\.root\}\/dist\/helper\.js/, 'the hooks module starts the bundled helper');
+        const module = readFileSync(join(installed, 'hooks', 'bundled.ts'), 'utf8');
+        assert.match(module, /\$\{moduleDir\}\/\.\.\/dist\/helper\.js/, 'the hooks module starts the bundled helper');
 
         // What the hooks module runs: `node --no-warnings <root>/dist/helper.js`. Node before 20.19 takes a .js
         // file for CommonJS unless a package.json says otherwise, so this Node isn't let work it out either.
@@ -117,4 +117,11 @@ registerHooks({ resolve(specifier, context, next) {
         if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('the full plugin opts into personal server discovery through its own entry point', () => {
+    const entry = readFileSync(join(MOD, 'hooks/register.ts'), 'utf8');
+    assert.match(entry, /registerEvents\(on, 'full'\)/);
+    const bundled = readFileSync(join(MOD, 'hooks/bundled.ts'), 'utf8');
+    assert.match(bundled, /registerEvents\(on, 'bundled'\)/);
 });

@@ -240,6 +240,6 @@ export class WakeBudget {
 
     /** What the session is told, once, when the hour's wakes are spent. */
     notice(waiting: number): string {
-        return `${LINE_PREFIX} This session has been woken by events ${this.perHour} times in the last hour, so the mcp-events ${host.kind} has stopped waking it. ${waiting} event${waiting === 1 ? ' is' : 's are'} waiting, and more may arrive: recent_events lists them. Nothing is lost. ${host.resumeWaking}`;
+        return `${LINE_PREFIX} This session has been woken by events ${this.perHour} times in the last hour, so the ${host.pluginName ?? 'mcp-events'} ${host.kind} has stopped waking it. ${waiting} event${waiting === 1 ? ' is' : 's are'} waiting, and more may arrive: recent_events lists them. Nothing is lost. ${host.resumeWaking}`;
     }
 }

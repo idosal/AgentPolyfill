@@ -26,10 +26,13 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import type { HeadersHelper, ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
+import { launcherFile, pluginServers, type Plugin } from './plugin-inventory.ts';
 
 export type ReadOptions = {
     /** Where managed configuration lives (for tests; the default is the platform's own place). */
     managedFiles?: string[];
+    /** The Codex helper can include installed plugins. Other hosts use just the personal configuration. */
+    pluginScope?: Plugin | 'all';
 };
 
 /** Codex's home: CODEX_HOME, else ~/.codex. */
@@ -136,23 +139,28 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
         if (!managed || Object.keys(managed).some((k) => /mcp/i.test(k))) return off(`your organisation manages which MCP servers Codex may use (${file}), and this plugin cannot judge that policy, so it connects to none`);
     }
     const home = codexHome(env);
-    const path = env.MCP_EVENTS_CONFIG ? resolve(env.MCP_EVENTS_CONFIG) : join(home, 'config.toml');
+    const owner = o.pluginScope === 'all' ? undefined : o.pluginScope;
+    const override = !owner && env.MCP_EVENTS_CONFIG;
+    const path = override ? resolve(override) : join(home, 'config.toml');
     let config: Json | undefined;
     try {
         config = existsSync(path) ? readFile(path) : {};
     } catch (e) {
         return off(`${path} could not be read (${e instanceof Error ? e.message.split('\n')[0] : 'not TOML'}), so this plugin connects to no server`);
     }
-    const table = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
-    const base = env.MCP_EVENTS_CONFIG ? dirname(path) : home;
-    if (isTable(table)) {
-        for (const [name, value] of Object.entries(table)) {
-            if (!SERVER_NAME.test(name) || !isTable(value)) continue;
-            const r = parseServer(name, value, env, base);
-            if (!r) continue;
-            if ('skip' in r) out.skipped[name] = r.skip;
-            else out.servers[name] = r;
-        }
+    const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const personal = isTable(configured) ? configured : {};
+    const plugins = o.pluginScope && !override ? pluginServers(home, env, owner) : {};
+    // A personal entry, including an explicit disable, reserves the name.
+    for (const name of Object.keys(personal)) delete plugins[name];
+    const table = owner ? plugins : { ...plugins, ...personal };
+    const base = override ? dirname(path) : home;
+    for (const [name, value] of Object.entries(table)) {
+        if (!SERVER_NAME.test(name) || !isTable(value) || (o.pluginScope && launcherFile(value))) continue;
+        const r = parseServer(name, value, env, base);
+        if (!r) continue;
+        if ('skip' in r) out.skipped[name] = r.skip;
+        else out.servers[name] = r;
     }
     const only = env.MCP_EVENTS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean);
     const skip = new Set(env.MCP_EVENTS_SKIP?.split(',').map((s) => s.trim()).filter(Boolean) ?? []);

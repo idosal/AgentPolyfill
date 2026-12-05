@@ -14,6 +14,7 @@ export type ServerOptions = {
     title: string;
     version: string;
     instructions: string;
+    endAfterList?: boolean;
     tools: () => readonly ToolSpec[];
     call: (name: string, args: Json, meta: Json) => Promise<CallResult>;
     /** The client went away (end of standard input). */
@@ -29,10 +30,10 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 export function serve(o: ServerOptions, input: Readable = process.stdin, output: Writable = process.stdout): { close: () => void } {
     let closed = false;
-    const send = (m: Json) => {
+    const send = (m: Json, flushed?: () => void) => {
         if (closed) return;
         try {
-            output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+            output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n', flushed);
         } catch {
             close();
         }
@@ -61,7 +62,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
             case 'ping':
                 return reply(m.id, {});
             case 'tools/list':
-                return reply(m.id, { tools: o.tools().map((t) => ({ ...t })) });
+                return send({ id: m.id, result: { tools: o.tools().map((t) => ({ ...t })) } }, o.endAfterList ? close : undefined);
             case 'tools/call': {
                 const name = typeof params.name === 'string' ? params.name : '';
                 const args = isObject(params.arguments) ? params.arguments : {};
@@ -71,7 +72,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                     r = await o.call(name, args, meta);
                 } catch (e) {
                     o.log?.(`tools/call ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
-                    r = { text: 'mcp-events failed to answer this call; its log says why.', isError: true };
+                    r = { text: `${o.name} failed to answer this call; its log says why.`, isError: true };
                 }
                 return reply(m.id, { content: [{ type: 'text', text: r.text }], isError: r.isError === true });
             }

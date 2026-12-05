@@ -12,6 +12,17 @@ export type ToolSpec = {
 
 export const PLUGIN = 'mcp-events'
 
+/** An unreadable plugin inventory leaves a bundled copy idle for this session. */
+export function bundleMayStart(stdout: string): boolean {
+  try {
+    const rows = JSON.parse(stdout)
+    return Array.isArray(rows) && rows.every(row => typeof row?.id === 'string' &&
+      typeof row.enabled === 'boolean' && !(row.id.split('@')[0] === PLUGIN && row.enabled))
+  } catch {
+    return false
+  }
+}
+
 export const TOOLS: readonly ToolSpec[] = [
   {
     name: 'list_event_types',

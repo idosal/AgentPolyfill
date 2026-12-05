@@ -81,6 +81,11 @@ prevented.
     (`$.mcp.connect`). The helper is told to leave alone any server Claude
     Code reports as switched off, unapproved, refused by policy, not listed,
     or waiting for a sign-in.
+  - A bundled copy can connect only to servers declared inside its owner plugin. The full
+    installation reads plugin declarations from Claude Code's enabled plugin
+    inventory. Both require a connected verdict for the exact qualified server
+    name and skip ambiguous declarations. A bundle ignores the alternate
+    servers file and keeps its state in the owner's plugin data directory.
   - The second check is by name. The mod can't ask Claude Code for a server's
     address, which is why the first check stays.
   - A watch saved earlier isn't run while its server is one this session may

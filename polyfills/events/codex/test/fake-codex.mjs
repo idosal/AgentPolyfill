@@ -9,6 +9,12 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
 const mode = process.env.FAKE_CODEX_MODE && existsSync(process.env.FAKE_CODEX_MODE) ? readFileSync(process.env.FAKE_CODEX_MODE, 'utf8').trim() : 'ok';
 const args = process.argv.slice(2);
+if (['plugin', 'mcp'].includes(args[0]) && args.slice(1).join(' ') === 'list --json') {
+    const file = process.env.FAKE_CODEX_INVENTORY;
+    if (file) process.stdout.write(readFileSync(file + '.' + args[0], 'utf8'));
+    else process.stdout.write(args[0] === 'plugin' ? '{"installed":[]}' : '[]');
+    process.exit(0);
+}
 if (process.env.FAKE_CODEX_LOG) {
     appendFileSync(
         process.env.FAKE_CODEX_LOG,
