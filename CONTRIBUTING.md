@@ -356,7 +356,7 @@ recording has the path a README would give it on `main`, for example
 
 - **Embed a GIF** by its raw address:
   `https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/<name>.gif`.
-- **Link a video** by its page on the branch, where GitHub plays it:
+- **Link a video** by its page on the branch:
   `https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/<name>.mp4`.
 - **A still** (JPEG, PNG or WebP) stays on `main`, beside the page that shows
   it.
