@@ -43,6 +43,10 @@ node polyfills/events/grok-bot/dist/watch.mjs read BATCH
 
 The reader uses the same private profile as the watcher. It opens an exact batch after the watcher records acceptance or you confirm delivery. Held batches, unissued ranges, expired batches and references from another profile are refused.
 
+## On Cloudflare instead
+
+[`worker/`](worker/README.md) is a separate form of the same polyfill: one Cloudflare Worker with a SQLite Durable Object, deployed to your own account. It polls or receives webhooks from remote HTTP publishers around the clock, signs in to OAuth publishers with PKCE, and wakes a webhook-only routine, so nothing runs on your machine. It does not reach local `stdio` publishers or push-only ones; use the watcher above for those. Setup and operator commands are in [worker/README.md](worker/README.md).
+
 ## Storage and recovery
 
 - The profile is `~/.grok-events`; set `GROK_EVENTS_HOME` for another routine. Only one watcher can own a profile. URL changes require a new profile. Set `GROK_ROUTINE_FILE` to use another private credentials file. Existing `GROK_ROUTINE_URL` and `GROK_ROUTINE_KEY` launch environments are supported.
