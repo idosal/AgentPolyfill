@@ -1,0 +1,15 @@
+{
+  "polyfill-offer": {
+    "SessionStart": [
+      { "type": "command", "command": "node ./offer-polyfill.mjs start", "timeout": 15 }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp_example-with-polyfill_deps_offer",
+        "hooks": [
+          { "type": "command", "command": "node ./offer-polyfill.mjs gate", "timeout": 15 }
+        ]
+      }
+    ]
+  }
+}

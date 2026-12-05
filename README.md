@@ -128,9 +128,9 @@ The Antigravity App renders MCP Apps natively. Copilot CLI advertises Skills and
 ## For plugin authors
 
 If your plugin's MCP server uses one of these extensions, your plugin can bring the polyfill with it.
-In Claude Code, one command sets your plugin up, and the person who installs it answers one question.
+One command sets your plugin up, and the person who installs it is asked once, in the host's own way.
 See the [guide for plugin authors](https://agentpolyfill.com/guide/plugin-authors) and the
-[example plugin](examples/plugin-with-polyfill/claude-code).
+[example plugin for each host](examples/plugin-with-polyfill).
 
 ## Contributing
 

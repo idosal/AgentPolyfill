@@ -12,13 +12,13 @@ explains each part.
 In your plugin's folder:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/claude-code/add-polyfill.cjs | node - mcp-events
+curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - events
 ```
 
 From a clone of this repository, the same script takes the plugin's folder:
 
 ```sh
-node examples/plugin-with-polyfill/claude-code/add-polyfill.cjs --plugin ../my-plugin mcp-events
+node examples/plugin-with-polyfill/add-polyfill.cjs --plugin ../my-plugin events
 ```
 
 It makes the four changes this example shows:
@@ -45,10 +45,8 @@ install it. It asks once.
 
 ```sh
 claude plugin test examples/plugin-with-polyfill/claude-code
-node --test examples/plugin-with-polyfill/claude-code/test/add-polyfill.test.mjs
 ```
 
-The first runs the module's tests against Claude Code's engine, with stand-ins
-for the `claude` command, the files and the question dialog. The second runs
-the setup script on plugin folders made for each test. Checked with Claude
-Code 2.1.332 and Node.js 22.
+It runs the module's tests against Claude Code's engine, with stand-ins for
+the `claude` command, the files and the question dialog. The setup script's
+tests are in [`../test`](../test). Checked with Claude Code 2.1.332.

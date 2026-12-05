@@ -1,8 +1,8 @@
 # The example plugins that bring a polyfill with them
 # (examples/plugin-with-polyfill/<host>): the tests of the file each host's
-# plugin authors copy, and of the script that sets a Claude Code plugin up, on
-# Linux and macOS, on any change in the folder. They reach no network beyond
-# installing the pinned hosts, and take a few seconds each.
+# plugin authors copy, and of the script that sets a plugin up for every host,
+# on Linux and macOS, on any change in the folder. They reach no network
+# beyond installing the pinned hosts, and take a few seconds each.
 
 name: "plugin-with-polyfill: tests"
 
@@ -52,18 +52,21 @@ jobs:
         run: claude plugin validate examples/plugin-with-polyfill/claude-code
       - name: The hooks module's tests (claude plugin test)
         run: claude plugin test examples/plugin-with-polyfill/claude-code
+      # Its Claude Code result is checked with claude plugin validate; the
+      # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
-        run: node --test examples/plugin-with-polyfill/claude-code/test/add-polyfill.test.mjs
+        run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
 
-  # Codex, Copilot CLI and OpenCode: each file runs against stand-ins for the
-  # host's command and its question, so no host is installed.
+  # Codex, Copilot CLI, OpenCode, Antigravity and Muse Code: each file runs
+  # against stand-ins for the host's command and its question, so no host is
+  # installed.
   stand-ins:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        host: [codex, copilot, opencode]
+        host: [codex, copilot, opencode, antigravity, muse]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -94,3 +97,16 @@ jobs:
           cache-dependency-path: examples/plugin-with-polyfill/pi/package-lock.json
       - run: npm ci
       - run: npm test
+
+  # Hermes: the helper runs against a stand-in for Hermes's plugin context.
+  hermes:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: The tests
+        run: python3 -m unittest discover -s examples/plugin-with-polyfill/hermes/test -p 'test_*.py'
