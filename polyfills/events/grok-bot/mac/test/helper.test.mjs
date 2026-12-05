@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Watcher, connect, disconnect, hubOf, loginItem, status } from '../helper.ts';
+import { Watcher, connect, disconnect, hubOf, lastingNode, loginItem, status } from '../helper.ts';
 import { page } from '../consent.ts';
 import { publisher } from './publisher.mjs';
 
@@ -231,4 +231,19 @@ test('the helper removes its own files, and no other copy\'s login item', (t) =>
     loginItem(dir, join(dir, 'events.mjs')).off();
     assert.deepEqual(readdirSync(dir), ['state.json']);
     assert.equal(readFileSync(join(agents, 'org.agentpolyfill.grok-events.plist'), 'utf8'), other);
+});
+
+test('the login item starts node by a path that outlasts an upgrade', (t) => {
+    const brew = mkdtempSync(join(tmpdir(), 'grok-events-brew-'));
+    t.after(() => rmSync(brew, { recursive: true, force: true }));
+    const cellar = join(brew, 'Cellar', 'node@22', '22.23.1', 'bin', 'node');
+    mkdirSync(join(cellar, '..'), { recursive: true });
+    writeFileSync(cellar, '');
+    // No opt link: keep the path node gave.
+    assert.equal(lastingNode(cellar), cellar);
+    const opt = join(brew, 'opt', 'node@22', 'bin', 'node');
+    mkdirSync(join(opt, '..'), { recursive: true });
+    writeFileSync(opt, '');
+    assert.equal(lastingNode(cellar), opt);
+    for (const other of ['/usr/local/bin/node', join(brew, 'nvm', 'v22.22.1', 'bin', 'node')]) assert.equal(lastingNode(other), other);
 });

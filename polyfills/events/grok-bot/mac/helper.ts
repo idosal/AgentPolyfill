@@ -348,6 +348,12 @@ const ownCopy = (dir: string) => join(dir, 'events.mjs');
 /** Where Grok puts the plugin's copy of this file to start a sign-in: a folder every Mac has. */
 const brought = () => join(homedir(), 'Library', 'Caches', 'agentpolyfill-events.mjs');
 const nativeBinding = (dir: string) => join(dir, `keyring-${process.arch}.node`);
+/** The node the login item starts: Homebrew's opt link, not the versioned Cellar folder an upgrade deletes. */
+export function lastingNode(exec = process.execPath): string {
+    const cellar = /^(.+)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/.exec(exec);
+    const opt = cellar ? join(cellar[1]!, 'opt', cellar[2]!, 'bin', 'node') : '';
+    return opt && existsSync(opt) ? opt : exec;
+}
 const xml = (v: string) => v.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function loginItem(dir: string, self: string): Deps['background'] {
@@ -363,7 +369,7 @@ export function loginItem(dir: string, self: string): Deps['background'] {
             writeFileSync(plist, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>Label</key><string>${LABEL}</string>
-<key>ProgramArguments</key><array>${[process.execPath, copy, 'run'].map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+<key>ProgramArguments</key><array>${[lastingNode(), copy, 'run'].map((a) => `<string>${xml(a)}</string>`).join('')}</array>
 <key>EnvironmentVariables</key><dict><key>AGENTPOLYFILL_EVENTS_HOME</key><string>${xml(dir)}</string></dict>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict><key>ThrottleInterval</key><integer>60</integer>
 <key>ProcessType</key><string>Background</string></dict></plist>
