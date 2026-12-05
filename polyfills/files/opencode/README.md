@@ -19,17 +19,20 @@ doesn't send files. OpenCode 2.4.1 doesn't support the extension itself.
 
 ## Install
 
-Requires OpenCode 2.4.1 or newer. OpenCode runs the plugin, so you don't need Node. It
-isn't installed with AgentPolyfill's other OpenCode plugins, because the draft can
-change. Install it from a clone, and keep the clone:
+Requires OpenCode 2.4.1 or newer and Git. OpenCode runs the plugin, so you don't need
+Node. It is installed by name, not with AgentPolyfill's other OpenCode plugins, because
+the draft can change:
 
 ```bash
-git clone https://github.com/idosal/AgentPolyfill.git
+opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/files/opencode/plugin'
 ```
 
-Then add the full path of its `plugin` folder to `plugins` in OpenCode's configuration:
-the global one (`~/.config/opencode/opencode.json`) for every project, or a project's
-`opencode.json`:
+That adds it to `plugins` in your global configuration (`~/.config/opencode/opencode.json`),
+so it loads in every project the next time OpenCode opens one. Replace `main` with a commit
+to pin a version. To remove it, run `opencode plugin remove` with the same text.
+
+To load it from a clone instead, add the full path of its `plugin` folder to `plugins`, in
+the global configuration or a project's `opencode.json`:
 
 ```json
 {
@@ -37,8 +40,8 @@ the global one (`~/.config/opencode/opencode.json`) for every project, or a proj
 }
 ```
 
-Remove the entry to uninstall. Saved files and the log stay in `opencode/mcp-files/` in
-the XDG data folder (normally `~/.local/share/opencode/mcp-files`).
+Saved files and the log stay in `opencode/mcp-files/` in the XDG data folder (normally
+`~/.local/share/opencode/mcp-files`).
 
 ## Use
 
