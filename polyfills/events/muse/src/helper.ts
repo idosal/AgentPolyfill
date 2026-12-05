@@ -14,7 +14,7 @@ import { ThreadSession, type ThreadOptions } from '../../codex/src/threads.ts';
 import { THREAD_ID } from '../../codex/src/waker.ts';
 import { SERVER_NAME, TOOLS } from '../../codex/src/words.ts';
 import { availablePublishers, publisherAccess, visibleOccurrence } from './publisher-access.ts';
-import { selectedServers } from './muse-config.ts';
+import { hasSelection, selectedServers } from './muse-config.ts';
 import { askTyped } from './muse-confirm.ts';
 import { applyPluginSettings, findMuse, MUSE, MUSE_INSTRUCTIONS, museManaged, museSession, museStateDir, museUnwatchQuestion, museWatchQuestion, readMuseServers, unshowable, unwatchPendingText, watchPendingText } from './muse.ts';
 import { VERSION } from './version.ts';
@@ -58,7 +58,7 @@ if ('error' in fromFile && fromFile.error) log(fromFile.error);
 // An organisation's Muse policy (muse config status) means no server is reached, as a managed Codex policy does.
 const museCommand = findMuse(env, env.MCP_EVENTS_MUSE_BIN);
 const candidates = publisherAccess(base);
-const managed = off || (!selectedServers(env).length && !candidates.size) ? undefined : museManaged(museCommand, env);
+const managed = off || (hasSelection(env) && !selectedServers(env).length && !candidates.size) ? undefined : museManaged(museCommand, env);
 const table: ServerTable = off ? { servers: {}, skipped: {} } : readMuseServers(env, log, managed);
 const grants = availablePublishers(candidates,env,managed);
 for (const [name,grant] of candidates) {

@@ -43,7 +43,7 @@ def kit_files():
     model = Path("tools/muse-grok/model")
     paths.extend(model / name for name in ("README.md", "check.mjs", "everystate.mjs", "lost-ack.json", "RoutineDelivery.tla", "GrokPublicSkillRead.tla", "SkillApproval.tla", "EventsGrant.tla", "EventsGrant.cfg",
                                          "WatchConfirmation.tla", "AttachedMonitor.tla", "AttachedMonitor.cfg", "TaskHandles.tla", "TaskChoice.tla", "DiscoveryHandoff.tla", "RememberPublisher.tla", "SavedPublisherRecovery.tla", "NativeSkillRead.tla"))
-    for feature in ("server-cards", "ard", "skills", "events", "tasks"):
+    for feature in ("server-cards", "ard", "skills", "events", "tasks", "files"):
         shared = feature in ("server-cards", "ard")
         plugin = Path("polyfills") / feature / ("codex" if shared else "muse") / "plugin"
         manifest_path = plugin / ".muse-plugin/plugin.json"
@@ -117,7 +117,7 @@ def grok_skills(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New ZIP file")
-    parser.add_argument("--kit", action="store_true", help="Package all five integrations for both hosts")
+    parser.add_argument("--kit", action="store_true", help="Package all six integrations for both hosts")
     parser.add_argument("--grok-skills-config", type=Path, help="Build native Grok skills using the named publisher in this connector config")
     parser.add_argument("--source", help="Publisher label used by the live connector")
     parser.add_argument("--snapshot-skill", help="Explicitly fetch this verified guide into the portable native ZIP")

@@ -194,6 +194,66 @@
       "core"
     ]
   },
+  "files": {
+    "suites": {
+      "download": {
+        "directory": "model",
+        "observations": "DownloadSave"
+      },
+      "antigravity-consent": {
+        "directory": "antigravity/model",
+        "observations": "AntigravityTicket"
+      },
+      "hermes-consent": {
+        "directory": "hermes/model",
+        "observations": "HermesChooser"
+      },
+      "muse-consent": {
+        "directory": "muse/model",
+        "observations": "MuseConfirmation"
+      }
+    },
+    "forms": {
+      "antigravity": {
+        "suite": ["download", "antigravity-consent"],
+        "source": "antigravity/src/main.ts",
+        "regression": "antigravity/test/plugin-test.ts"
+      },
+      "codex": {
+        "suite": "download",
+        "source": "codex/src/helper.ts",
+        "regression": "codex/test/flow-test.ts"
+      },
+      "copilot": {
+        "suite": "download",
+        "source": "copilot/src/main.ts",
+        "regression": "copilot/test/host-test.ts"
+      },
+      "hermes": {
+        "suite": ["download", "hermes-consent"],
+        "source": "hermes/src/helper.ts",
+        "regression": "hermes/test/gateway.py"
+      },
+      "muse": {
+        "suite": ["download", "muse-consent"],
+        "source": "muse/src/server.ts",
+        "regression": "muse/test/plugin-test.ts"
+      },
+      "opencode": {
+        "suite": "download",
+        "source": "opencode/src/plugin.ts",
+        "regression": "opencode/test/host-test.ts"
+      },
+      "pi": {
+        "suite": "download",
+        "source": "pi/src/index.ts",
+        "regression": "pi/test/host-test.ts"
+      }
+    },
+    "sharedDirectories": [
+      "core"
+    ]
+  },
   "server-cards": {
     "suites": {
       "install": {

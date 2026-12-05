@@ -6,7 +6,7 @@ import type { HostWords } from '../../core/src/host.ts';
 import { sessionDir, Spool, type SpoolRecord } from '../../core/src/store.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
 import { unshowable, visible } from '../../pi/src/words.ts';
-import { findMuse, museManaged, readMuseSettings, serverEnabled, selectedServers } from './muse-config.ts';
+import { findMuse, museManaged, readMuseSettings, serverChoice, serverEnabled } from './muse-config.ts';
 import { withSessionLock } from './session-lock.ts';
 import { VERSION } from './version.ts';
 
@@ -74,10 +74,10 @@ function isSelf(arg: string): boolean {
     );
 }
 
-/** Open only user-selected, supported Muse connections. */
+/** Open the supported Muse connections: every one, or those the person chose for the plugin. */
 export function readMuseServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, managed?: string): ServerTable & { file: string } {
     const list = (v: string | undefined) => v?.split(',').map((s) => s.trim()).filter(Boolean);
-    return readMuseSettings(env, { only: selectedServers(env), skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed });
+    return readMuseSettings(env, { ...serverChoice(env), skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed });
 }
 
 /** Show the source, event, filters and delivery timing before subscribing. */

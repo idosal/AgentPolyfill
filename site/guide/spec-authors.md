@@ -20,6 +20,9 @@ For Codex, see the adapter results for [Events](https://github.com/idosal/AgentP
 [Server Cards](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/codex),
 [Tasks](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/codex/docs/conformance.md) and
 [ARD](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/codex).
+For the draft Files extension, the Codex form tests each rule on a client that
+downloads, at commit `8a859b8`. It and the Pi form run against PDF Tools, an
+independent server, with its in-memory file store ([conformance](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/codex/docs/conformance.md)).
 The Tasks clients share one set of
 [client rules](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/core/docs/client-rules.md);
 [Remaining Tasks hosts](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/host-coverage.md)

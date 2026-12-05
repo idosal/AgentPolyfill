@@ -33,13 +33,13 @@ function hook(input: Record<string, unknown>, env: Record<string, string>): { ou
 }
 
 /** A Muse world: Muse's settings naming the fixture server, the plugin's data folder (with its settings file), a session, a stand-in muse. */
-function museWorld(settings: Record<string, string> = {}) {
+function museWorld(settings: Record<string, string> = {}, selected: string[] | undefined = ['tickets']) {
     const dir = temp('mcp-events-muse-');
     const upstream = join(dir, 'upstream.jsonl');
     writeFileSync(upstream, '');
     const data = join(dir, 'data');
     mkdirSync(data);
-    writeFileSync(join(data, 'muse-servers.json'), JSON.stringify(['tickets']));
+    if (selected) writeFileSync(join(data, 'muse-servers.json'), JSON.stringify(selected));
     writeFileSync(join(data, 'settings.json'), JSON.stringify({ MCP_EVENTS_BATCH_MS: '200', ...settings }));
     museSettings(dir, { tickets: { type: 'stdio', command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_UPSTREAM: upstream, FIXTURE_HEARTBEAT_MS: '1000', FIXTURE_POLL_MS: '300' } } });
     const session = randomUUID();
@@ -129,6 +129,27 @@ async function watchActive(h: Helper, w: World, args: Record<string, unknown> = 
 }
 
 describe('the helper in Muse', () => {
+    test('with no connection chosen, every Muse connection is used; naming some limits it to those', async () => {
+        const w = museWorld({}, undefined);
+        try {
+            let h = await startMuse(w.env());
+            try {
+                assert.match((await call(h, 'list_event_types')).text, /"server": "tickets"/);
+            } finally {
+                await h.stop();
+            }
+            writeFileSync(join(w.data, 'muse-servers.json'), JSON.stringify(['other']));
+            h = await startMuse(w.env());
+            try {
+                assert.doesNotMatch((await call(h, 'list_event_types')).text, /"server": "tickets"/);
+            } finally {
+                await h.stop();
+            }
+        } finally {
+            rmSync(w.dir, { recursive: true, force: true });
+        }
+    });
+
     test("a watch starts only after the person types its phrase; its new event reaches the model with the person's next message, once", async () => {
         const w = museWorld();
         const h = await startMuse(w.env());

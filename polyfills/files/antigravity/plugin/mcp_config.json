@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "files": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/dist/server.mjs"],
+      "tools": {
+        "list_file_servers": { "eager": true },
+        "describe_file_tool": { "eager": true },
+        "call_file_tool": { "eager": true }
+      }
+    }
+  }
+}

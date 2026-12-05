@@ -219,12 +219,12 @@ do.
 
 ## What each extension needs from them
 
-| Change | Events (SEP-3415) | Skills (SEP-2640) | Apps | Server Cards (SEP-2127) |
-|---|---|---|---|---|
-| 1. Any method | `events/list`, `events/poll`, `events/subscribe`, `events/unsubscribe` | `skills/list`, `skills/get`, `resources/directory/read` | `resources/read` with `_meta`, `tools/list` with `_meta`, app-only tools | `server/discover`, to check a card against the live server |
-| 2. What the server advertised | needed | needed | needed | the negotiated revision and `serverInfo` |
-| 3. Notifications | push delivery (`events/stream`), `list_changed` | not needed | `tools/list_changed`, resource updates | not needed |
-| 4. Raw results, declaring an extension | not needed (declaring is optional) | not needed | both | not needed |
+| Change | Events (SEP-3415) | Skills (SEP-2640) | Apps | Server Cards (SEP-2127) | Files (experimental draft) |
+|---|---|---|---|---|---|
+| 1. Any method | `events/list`, `events/poll`, `events/subscribe`, `events/unsubscribe` | `skills/list`, `skills/get`, `resources/directory/read` | `resources/read` with `_meta`, `tools/list` with `_meta`, app-only tools | `server/discover`, to check a card against the live server | not needed |
+| 2. What the server advertised | needed | needed | needed | the negotiated revision and `serverInfo` | needed |
+| 3. Notifications | push delivery (`events/stream`), `list_changed` | not needed | `tools/list_changed`, resource updates | not needed | not needed |
+| 4. Raw results, declaring an extension | not needed (declaring is optional) | not needed | both | not needed | both |
 
 Changes 1 and 2 are enough for Events (by poll and webhook) and for Skills to
 work with every server you've signed in to: Events in Claude Code and
@@ -360,7 +360,9 @@ the live server.
   line above it instead (2.4.1, `packages/tui/src/util/permission.ts`). The
   desktop app already shows the resources. Showing them in the TUI too, and a
   `title` or `description` the plugin puts in the metadata in both, would let
-  a person see the server, the skill's digest or the URL being approved.
+  a person see the server, the skill's digest or the URL being approved. The
+  Files polyfill shows its question in a dialog of its own instead, through a
+  terminal and a Desktop plugin, to show every argument of a call.
 - **Show synthetic messages in the desktop app.** The TUI shows one as an
   entry of its own (its `description`, such as `◈ mcp-events: new events`);
   the desktop app (2.4.1) shows nothing, so a turn an event started appears
@@ -415,6 +417,16 @@ the live server.
   polyfills make their gated tools eager, match only those names
   (`mcp_<server>_<tool>`), and refuse a gated call that comes through
   `call_mcp_tool`. A matcher on the server's name would let them stay lazy.
+- **Honour `eager` in ACP sessions.** In CLI 1.5.20's `agy acp`, a plugin's
+  eager tools reach the model only through `call_mcp_tool`, so a hook keyed to
+  their own names doesn't run. The Files polyfill's hook also matches
+  `call_mcp_tool`, which runs it for every lazy MCP call, of any server, to
+  answer `allow` for all but its own.
+- **Start a plugin's MCP servers before an ACP session's first turn.** In CLI
+  1.5.25's `agy acp`, a prompt sent as soon as `session/new` answers reaches the
+  model before the plugin's stdio server is connected, and calls to its tools
+  fail with "not enabled for server". The same prompt a few seconds later
+  works.
 - **Honour a hook's `force_ask` on host tools.** In CLI 1.5.17 (its auto
   mode and its default mode, `request-review`) and App 2.35.1 (its Default
   preset), a `force_ask` on the built-in `read_resource` is ignored: no card,
@@ -526,6 +538,10 @@ details:
 - **An approval with choices of its own,** for a tool. Skills' "show me its
   SKILL.md first" has no place in once / session / always / deny, so the
   question tells you to deny and type `/mcp-skills show`, a step of your own.
+  Files needs the opposite: an approval asked at every call, with no "session"
+  or "always". `ctx.ask_choice` asks every time but works only from a slash
+  command, so the Files form offers the model no tool, and you run
+  `/mcp-files call` yourself.
 - **Add an MCP server and connect it from `ctx`.** Server Cards writes
   `config.yaml` with `hermes_cli.config`, then needs `/reload-mcp`.
 - **Say whether approvals are bypassed.** With `--yolo`, `/yolo`, `hermes -z` or

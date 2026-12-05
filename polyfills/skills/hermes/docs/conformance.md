@@ -142,5 +142,5 @@ Not rules of the extension, but what makes the rules hold in Hermes:
 |---|---|
 | Hermes's approval isn't answered in your place | A `pre_tool_call` approve directive raises Hermes's own approval, which fails closed where nobody can answer; where Hermes would answer it itself (YOLO, `approvals.mode: off`), the plugin refuses first. `e2e`, `plugin` |
 | It stands down | Hermes v0.23.4 has nothing to detect; `hermes plugins disable mcp-skills` turns it off (README, "When Hermes supports Skills itself") |
-| Only the servers you named, as `config.yaml` has them | `settings.servers`, read again at each turn and tool call; no `${VAR}` filled in from `.env`. `tools/hermes/shared/test_servers.py`, `plugin` |
+| Every server, or only those you named, as `config.yaml` has them | `mcp_servers`, limited by `settings.servers` where set and `settings.skip`, read again at each turn and tool call; no `${VAR}` filled in from `.env`. `tools/hermes/shared/test_servers.py`, `plugin` |
 | The installed folder runs on its own | `test/plugin-test.ts` (the bundle is what `src/` builds, and the shared Python modules match), and `hermes plugins validate` passes |

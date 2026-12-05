@@ -8,11 +8,12 @@ import { isAbsolute, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 const [feature, ...names] = process.argv.slice(2);
-const automatic = feature === 'skills' && names.length === 1 && names[0] === '--auto';
-const ids = { skills: 'mcp-skill-reference', events: 'mcp-event-monitor' };
+// --auto: no choice, so the plugin uses every connection (the default); --clear: none.
+const automatic = names.length === 1 && names[0] === '--auto';
+const ids = { skills: 'mcp-skill-reference', events: 'mcp-event-monitor', files: 'mcp-files' };
 if (!Object.hasOwn(ids, feature) || !names.length || names.some(n => !/^[a-z0-9][a-z0-9_.:@-]{0,63}$/i.test(n) && n !== '--clear' && !automatic) ||
     (names.includes('--clear') && names.length !== 1)) {
-    console.error('Usage: node select-muse-sources.mjs skills|events NAME [NAME ...] | --clear (skills also accepts --auto)');
+    console.error('Usage: node select-muse-sources.mjs skills|events|files NAME [NAME ...] | --auto | --clear');
     process.exit(2);
 }
 const selected = automatic || names[0] === '--clear' ? [] : [...new Set(names)];
@@ -53,5 +54,5 @@ if (feature === 'skills' && ((!selected.length && !automatic) || settings.runtim
         process.exitCode = 1;
     }
 }
-if (automatic) console.log('Skills will follow enabled Muse user connections in new sessions.');
+if (automatic) console.log((feature === 'skills' ? 'Skills' : feature === 'events' ? 'Events' : 'Files') + ' will use every enabled Muse user connection in new sessions.');
 else console.log('Selected Muse connections for ' + feature + ': ' + (selected.join(', ') || '(none)') + '. Open a fresh trusted session.');

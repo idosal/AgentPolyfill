@@ -55,6 +55,17 @@ export function selectedServers(env: NodeJS.ProcessEnv = process.env): string[] 
     if (!Array.isArray(names) || !names.every(n => typeof n === 'string' && SERVER_NAME.test(n))) throw Error('Invalid selected Muse server names.');
     return [...new Set<string>(names)];
 }
+/** Whether the person chose connections for this plugin (muse-servers.json in its folder). */
+export function hasSelection(env: NodeJS.ProcessEnv = process.env): boolean {
+    return Boolean(env.MUSE_PLUGIN_DATA_DIR) && existsSync(join(env.MUSE_PLUGIN_DATA_DIR!, 'muse-servers.json'));
+}
+/**
+ * The connections a plugin may use: the ones the person chose for it, or, where they chose none, every connection in
+ * Muse's user settings. Each plugin still asks before it acts on one.
+ */
+export function serverChoice(env: NodeJS.ProcessEnv = process.env): { only?: string[]; allUserServers: boolean } {
+    return hasSelection(env) ? { only: selectedServers(env), allUserServers: false } : { allUserServers: true };
+}
 /** Muse's user settings, where `muse mcp add` writes servers. */
 export const museSettingsPath = (env: NodeJS.ProcessEnv = process.env): string => join(museConfigDir(env), 'settings.json');
 

@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextvars
 import itertools
 import json
-import queue
+from collections import deque
 import logging
 import os
 import re
@@ -26,6 +26,8 @@ logger = logging.getLogger("agentpolyfill")
 
 MIN_NODE = 20
 MAX_QUEUED = 64
+MAX_LINE = 4 * 1024 * 1024  # bridge.ts, excluding the newline
+CLOSE_GRACE = 2
 
 
 def spawn(target: Callable, *args: Any, name: str = "agentpolyfill") -> threading.Thread:
@@ -70,59 +72,82 @@ class Helper:
         self._lock = threading.Lock()
         self._on_request = on_request
         self.closed = False
+        self._reaped = threading.Event()
         # Writes go through one thread: a helper that stops reading fills the pipe, and a write then
         # blocks. Callers only queue, with a deadline, so none is held past it.
-        self._out: queue.Queue = queue.Queue(maxsize=MAX_QUEUED)
+        self._out: deque[bytes] = deque()
+        self._writable = threading.Condition(self._lock)
         stderr = open(log_path, "ab") if log_path else subprocess.DEVNULL
-        self.proc = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=stderr, env=env, close_fds=True)
+        try:
+            self.proc = subprocess.Popen([node, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=stderr, env=env, close_fds=True)
+        finally:
+            if log_path:
+                stderr.close()
         spawn(self._read, name="agentpolyfill-helper-read")
         spawn(self._write, name="agentpolyfill-helper-write")
 
     def _write(self) -> None:
-        while True:
-            data = self._out.get()
-            if data is None or self.proc.stdin is None:
-                return
-            try:
-                self.proc.stdin.write(data)
-                self.proc.stdin.flush()
-            except Exception:  # noqa: BLE001 - a gone or killed helper: the line is closed
-                self._gone()
-                return
+        # This thread owns stdin. Closing a buffered pipe on a different thread can
+        # wait indefinitely for the lock held by a blocked write.
+        try:
+            with self.proc.stdin as pipe:
+                while True:
+                    with self._writable:
+                        self._writable.wait_for(lambda: self.closed or self._out)
+                        if self.closed:
+                            break
+                        data = self._out.popleft()
+                        self._writable.notify_all()
+                    pipe.write(data)
+                    pipe.flush()
+        except (ValueError, OSError):
+            self.kill()
 
     def _send(self, message: dict, timeout: float = 10) -> None:
         if self.closed or self.proc.stdin is None:
             raise HelperGone("the helper has stopped")
-        data = (json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode()
-        try:
-            self._out.put(data, timeout=max(0.01, timeout))
-        except queue.Full:
-            # It has stopped reading: end it, so every caller fails now rather than at its deadline.
-            self.kill()
-            raise HelperGone("the helper stopped reading its input and was ended")
+        line = json.dumps({"jsonrpc": "2.0", **message}, allow_nan=False)
+        # ensure_ascii=True: encoded bytes and Node's UTF-16 line length agree.
+        if len(line) > MAX_LINE:
+            raise ValueError("the helper request is too large (4 MiB per JSON frame)")
+        data = (line + "\n").encode("ascii")
+        with self._writable:
+            ready = self._writable.wait_for(lambda: self.closed or len(self._out) < MAX_QUEUED,
+                                            timeout=max(0, timeout))
+            if self.closed:
+                raise HelperGone("the helper has stopped")
+            if ready:
+                self._out.append(data)
+                self._writable.notify_all()
+                return
+        self.kill()
+        raise HelperGone("the helper stopped reading its input and was ended")
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        for raw in self.proc.stdout:
-            try:
-                m = json.loads(raw)
-            except ValueError:
-                continue
-            if not isinstance(m, dict):
-                continue
-            if isinstance(m.get("method"), str):
-                # A request from the helper: answered on a thread of its own (in the plugin's
-                # context), so a slow answer never holds up the replies the plugin is waiting for.
-                spawn(self._answer, m, name="agentpolyfill-helper-answer")
-                continue
-            rid = m.get("id")
-            with self._lock:
-                slot = self._pending.get(rid)
-            if slot is not None:
-                slot[1] = m
-                slot[0].set()
-        self._gone()
+        try:
+            with self.proc.stdout:
+                for raw in self.proc.stdout:
+                    try:
+                        m = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(m, dict):
+                        continue
+                    if isinstance(m.get("method"), str):
+                        # A request from the helper: answered on a thread of its own (in the plugin's
+                        # context), so a slow answer never holds up the replies the plugin is waiting for.
+                        spawn(self._answer, m, name="agentpolyfill-helper-answer")
+                        continue
+                    rid = m.get("id")
+                    with self._lock:
+                        slot = self._pending.get(rid)
+                    if slot is not None:
+                        slot[1] = m
+                        slot[0].set()
+        finally:
+            self.kill()
 
     def _answer(self, m: dict) -> None:
         try:
@@ -134,17 +159,14 @@ class Helper:
         if m.get("id") is not None:
             try:
                 self._send(reply)
+            except ValueError:
+                # A host answer can exceed the frame limit too. Complete the RPC.
+                try:
+                    self._send({"id": m.get("id"), "error": {"code": -32603, "message": "the reply exceeds the JSON frame limit"}})
+                except HelperGone:
+                    pass
             except HelperGone:
                 pass
-
-    def _gone(self) -> None:
-        with self._lock:
-            if self.closed:
-                return
-            self.closed = True
-            pending = list(self._pending.values())
-        for slot in pending:
-            slot[0].set()
 
     def request(self, method: str, params: dict, timeout: float = 60) -> Any:
         """Asks the helper, and waits at most ``timeout`` in all: queueing, writing and the answer."""
@@ -170,35 +192,45 @@ class Helper:
             with self._lock:
                 self._pending.pop(rid, None)
 
-    def kill(self) -> None:
+    def _shutdown(self, graceful: bool) -> None:
+        with self._writable:
+            owner = not self.closed
+            if owner:
+                self.closed = True
+                self._out.clear()
+                self._writable.notify_all()
+                for slot in self._pending.values():
+                    slot[0].set()
+        if not owner:
+            self._reaped.wait(CLOSE_GRACE + 3)
+            return
         try:
+            # The writer closes stdin for a graceful EOF. A full pipe cannot
+            # prevent this thread from reaching the termination deadline.
+            if graceful:
+                try:
+                    self.proc.wait(CLOSE_GRACE)
+                    self._reaped.set()
+                    return
+                except subprocess.TimeoutExpired:
+                    pass
             self.proc.kill()
-            self.proc.wait(5)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        for pipe in (self.proc.stdin, self.proc.stdout):
-            try:
-                if pipe:
-                    pipe.close()
-            except (OSError, ValueError):
-                pass  # unflushed bytes to a dead process: nothing to deliver
-        self._gone()
+            self.proc.wait(3)
+        except subprocess.TimeoutExpired:
+            # Even a child stuck in the kernel must eventually be waited on.
+            spawn(self._reap_after_kill, name="agentpolyfill-helper-reap")
+        else:
+            self._reaped.set()
+
+    def _reap_after_kill(self) -> None:
+        self.proc.wait()
+        self._reaped.set()
+
+    def kill(self) -> None:
+        self._shutdown(graceful=False)
 
     def close(self) -> None:
-        try:
-            self._out.put_nowait(None)
-        except queue.Full:
-            pass
-        try:
-            if self.proc.stdin:
-                self.proc.stdin.close()
-        except (OSError, ValueError):
-            pass
-        try:
-            self.proc.wait(10)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        self._gone()
+        self._shutdown(graceful=True)
 
 
 # What the helper may inherit from the gateway: the system's basics (Hermes's own baseline for stdio

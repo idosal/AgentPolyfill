@@ -1,0 +1,55 @@
+# Security
+
+This covers mcp-files for Hermes Agent. The client that calls the tool, checks an address and
+saves a file is the one the Codex plugin uses. How it treats a file, its address, your credential
+and the arguments of a call is described in [that plugin's security notes](../codex/SECURITY.md),
+and holds here. What is Hermes's:
+
+- **It runs as a Hermes plugin:** Python in Hermes's process, which registers the `/mcp-files`
+  command, and a Node helper it starts. The helper starts no process but the local MCP servers
+  in the profile's `mcp_servers` it may use: every one, or only those named in its settings,
+  less those in `skip`.
+- **Only a person starts a call.** The plugin offers the model no tool: a call comes from the
+  `/mcp-files` command, typed by you.
+- **Calling the tool is your decision, made in Hermes's chooser.** It shows the server's name
+  from your configuration, the tool and every argument, with characters you couldn't see written
+  out, in parts that fit the terminal, and only the last part offers to call. "Do not call it" is
+  selected first. Acceptance requires the offered yes on the final page. A typed yes on an
+  earlier page cancels. The entire question expires after nine minutes. An untimed chooser
+  can keep the command thread waiting after expiry. Its late answer cannot authorize a call.
+- **Session isolation.** Helpers and upstream connections belong to a routing key and
+  durable session ID. A command under a new ID retires the previous helper. Calls with
+  different configurations on the same helper each run on the client built for their own
+  snapshot. A replaced client finishes its running calls before closing.
+- **Configuration checks.** With no `servers` list, every server is used. With one, the plugin
+  intersects it with the profile's stored list.
+  It compares the resulting table, raw server entries and Files settings before the question
+  and again after the answer. Differences at either read prevent dispatch. A change restored
+  between reads is invisible. The helper receives the validated server table. A filtered
+  server, Hermes-managed sign-in or unresolved secret reference is left alone.
+- **Local launch validation.** Hermes's pre-spawn filter must accept a local entry.
+  Validation failure or an unavailable validator excludes it. Numeric `enabled` and
+  `disabled` flags follow Hermes's boolean semantics.
+- **A local server gets the MCP SDK's default environment** (`PATH`, `HOME`, `USER` and a few
+  others) and its own `env`, as Hermes starts one.
+- **Hermes's approval of a server's own tools doesn't reach a call this plugin makes.** The
+  chooser's question takes its place, and is asked every time.
+- **Secrets in your configuration** (headers, variables, and credentials in a server's address)
+  of 8 characters or more are taken out of the command's answer, the question and the log.
+
+The gateway keeps the session's latest 1,200 download-target strings in process memory
+for redaction across idle helper restarts. They travel on the private helper pipe.
+A reset, unload or 24 hours of session inactivity ends retention. The idle sweep runs
+every 30 seconds. The next command also checks expiration before reusing the session.
+An oversized restore frame refuses the command. Python-to-helper frames have a
+4 MiB limit and command arguments must contain only finite JSON numbers.
+
+**What is stored:** saved files, in `mcp-files/downloads/` in `HERMES_HOME` or in the folder
+named in `dir`, until you delete them, and a log beside them: which servers offer the extension,
+which tool was called, and how many files it returned. Hermes may keep the command you typed,
+with its arguments, in its history.
+
+## Reporting a vulnerability
+
+Report it privately, through this repository's **Security → Report a vulnerability** form on
+GitHub, not in a public issue. Name `mcp-files` for Hermes.

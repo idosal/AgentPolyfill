@@ -49,9 +49,12 @@ def register(ctx):
         config = _servers.raw_config()
         raw = config.get("mcp_servers") or {}
         entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-tasks") or {}
-        stored = _servers.names((entry.get("settings") or {}).get("servers"))
-        granted = [name for name in _servers.names(ctx.get_config("servers", [])) if name in stored]
-        servers, skipped = _servers.read_servers("mcp-tasks", granted, servers=raw)
+        # Every server, unless the settings name some (in the file as it is now, and as Hermes loaded it), less `skip`.
+        stored_settings = entry.get("settings") or {}
+        stored = _servers.grant(stored_settings.get("servers"))
+        granted = None if stored is None else [name for name in _servers.names(ctx.get_config("servers", [])) if name in stored]
+        skip = sorted(set(_servers.names(stored_settings.get("skip"))) | set(_servers.names(ctx.get_config("skip", []))))
+        servers, skipped = _servers.read_servers("mcp-tasks", granted, skip=skip, servers=raw)
         # A configured tool filter belongs to the host and also applies to a second connection.
         for name in list(servers):
             if any(k in raw.get(name, {}) for k in ("tools", "enabled_tools", "disabled_tools", "include_tools", "exclude_tools")):

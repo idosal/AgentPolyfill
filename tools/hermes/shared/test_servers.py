@@ -7,6 +7,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,6 +26,8 @@ class Servers(unittest.TestCase):
     def read(self, servers, standdown=None, granted=GRANTED):
         return _servers.read_servers("p", granted, standdown=standdown, servers=servers)
 
+    @patch.dict(sys.modules, {"tools.mcp.config": SimpleNamespace(
+        _filter_suspicious_mcp_servers=lambda entries: entries)})
     def test_local_and_remote(self):
         out, skipped = self.read({
             "local": {"command": "node", "args": ["s.js", 3], "env": {"K": "v"}, "cwd": "/w"},
@@ -59,6 +62,24 @@ class Servers(unittest.TestCase):
         out, skipped = self.read({"local": {"command": "x"}}, granted=[])
         self.assertEqual(out, {})
         self.assertIn("settings.servers", skipped["local"])
+
+    @patch.dict(sys.modules, {"tools.mcp.config": SimpleNamespace(
+        _filter_suspicious_mcp_servers=lambda entries: entries)})
+    def test_every_server_without_a_list_and_none_in_skip(self):
+        servers = {"local": {"command": "x"}, "remote": {"url": "https://x.example/mcp"}}
+        out, skipped = self.read(servers, granted=None)
+        self.assertEqual(sorted(out), ["local", "remote"])
+        self.assertEqual(skipped, {})
+        out, skipped = _servers.read_servers("p", None, skip=["remote"], servers=servers)
+        self.assertEqual(sorted(out), ["local"])
+        self.assertIn("plugins.entries.p.settings.skip", skipped["remote"])
+
+    def test_grant(self):
+        # settings.servers unset: every server; a list: only those; anything else: none.
+        self.assertIsNone(_servers.grant(None))
+        self.assertEqual(_servers.grant(["a"]), ["a"])
+        self.assertEqual(_servers.grant([]), [])
+        self.assertEqual(_servers.grant("a"), [])
 
     def test_names(self):
         # ctx.get_config("servers"): a list of names, anything else grants nothing ("*" is a name like any other).

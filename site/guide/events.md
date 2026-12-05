@@ -140,8 +140,6 @@ mcp_servers:
 plugins:
   entries:
     mcp-events:
-      settings:
-        servers: [feeds]
       allow_gateway_injection: true
 ```
 
@@ -367,7 +365,8 @@ Desktop attach to.
 Approve the plugin, including its prompt hook, and open a new trusted session.
 By default it watches the public AgentPolyfill feed. Ask "Watch the publicFeed
 source for the next hn.story and tell me when it arrives." For recurring
-notices from one of your own Muse connections, select it first, for example
+notices, it can watch any of your Muse connections that publish events. To
+limit it to some, name them, for example
 `node tools/muse-grok/select-muse-sources.mjs events tickets`.
 
 For a recurring or private watch, Muse shows the server, event type and
@@ -485,8 +484,9 @@ header, written out or from `${VAR}`. Copilot's sign-in can't be used, and
 neither can a variable Copilot strips from extensions. See
 [Copilot's limits](#limits).
 
-In Hermes, local commands and URLs with or without headers work, if named
-in `plugins.entries.mcp-events.settings.servers`. The helper opens its own
+In Hermes, local commands and URLs with or without headers work: every
+server in `mcp_servers`, or only those named in
+`plugins.entries.mcp-events.settings.servers`, less `settings.skip`. The helper opens its own
 connection. Servers with `events: true`, `auth: oauth`, disabled entries,
 and entries that take `${VAR}` from Hermes's `.env` are left alone. Client
 certificates, per-user identity headers and legacy SSE aren't supported.

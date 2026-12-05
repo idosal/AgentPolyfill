@@ -71,6 +71,20 @@
       "availability": {
         "status": "available"
       }
+    },
+    {
+      "name": "mcp-files",
+      "version": "0.1.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/files/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:85124b42351c80cb5ea15fcc72568da7db4cf57c71b940227891c5ab3271e240"
+      },
+      "availability": {
+        "status": "available"
+      }
     }
   ]
 }

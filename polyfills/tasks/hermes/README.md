@@ -18,19 +18,21 @@ Watch the Hermes terminal approve a job, confirm the name and retrieve the greet
 ## Local setup
 
 Copy the contents of `plugin/` into `$HERMES_HOME/plugins/mcp-tasks/`, enable
-`mcp-tasks` in the profile’s `plugins.enabled` list, and configure the grant:
+`mcp-tasks` in the profile’s `plugins.enabled` list, and allow task notifications to
+start a turn:
 
 ```yaml
 plugins:
   entries:
     mcp-tasks:
-      settings:
-        servers: [jobs]
       allow_gateway_injection: true
+      settings:              # optional
+        servers: [jobs]      # only these servers
+        skip: [archive]      # never these
 ```
 
-Restart the gateway with Node 22 on its PATH. Each named server must also be
-enabled in the profile’s MCP configuration. Each session owns its Tasks
+Restart the gateway with Node 22 on its PATH. It works with every enabled server in the
+profile’s MCP configuration, or, with `settings.servers`, only the ones named there. Each session owns its Tasks
 connection. Stdio servers start a separate process. Servers with host tool
 filters, managed sign-in or dynamic identity are skipped. Task notifications
 require the injection grant. To disable the plugin, set `MCP_TASKS_OFF=1`
