@@ -19,7 +19,7 @@ Versions examined:
   its runtime) and `github/copilot-sdk` at `03056de9`. VS Code's Copilot
   harness runs Copilot's runtime, so the Copilot column holds there too,
   except where a row says otherwise. Checked in VS Code 1.147.0: Events (a
-  wake) and a Server Cards add. Not checked in VS Code: ARD's search and add.
+  wake), a Server Cards add and a Files call. Not checked in VS Code: ARD's search and add.
 - Google Antigravity, which is closed source: its documentation as of
   2026-11-25, CLI 1.5.17 and 1.5.16, and App 2.35.1.
 - Hermes Agent v0.23.4 (its source and docs at the `v0.23.4` tag, commit

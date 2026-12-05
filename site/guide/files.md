@@ -66,7 +66,8 @@ copilot plugin install mcp-files@agent-polyfill
 copilot --experimental
 ```
 
-Requires Copilot CLI 1.0.105+ in experimental mode. [Copilot CLI setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/copilot).
+Requires Copilot CLI 1.0.105+ in experimental mode. VS Code’s Copilot chat loads the same
+install, and asks once per chat to let it run. [Copilot CLI and VS Code setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/copilot).
 
 ### Antigravity
 

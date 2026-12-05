@@ -108,9 +108,16 @@ Copilot doesn't tell an extension what it declares to a server, so it can't find
   question, take their place.
 - The limits on files, arguments and what a server can put in its answer are
   [the same as in Codex](../codex/README.md#limits).
+- **In VS Code,** Copilot's chat runs Copilot's runtime and loads the extension installed
+  above, from `~/.copilot`, while `chat.canvases.enabled` is on (the default). It asks once
+  per chat whether the extension may load ("skip tool permission prompts, register hooks");
+  **Allow Once** is enough. The question shows in the chat as a form, a part at a time.
+  VS Code selects "Do not call it" on the first part only; on later parts you pick an answer
+  before **Submit**. It needs a GitHub Copilot sign-in: VS Code has no offline mode.
 - **Checked in Copilot CLI 1.0.105's terminal** on macOS, at 100 by 30, 80 by 24 and 80 by 18, with
-  a scripted model, and with Copilot's own model choosing the tools. **Not checked:** the
-  VS Code and other Copilot surfaces, Linux by hand (CI runs the tests there), and Windows.
+  a scripted model, and with Copilot's own model choosing the tools, and **in VS Code 1.147.0's
+  Copilot chat** on macOS with Copilot's own model. **Not checked:** other Copilot surfaces,
+  Linux by hand (CI runs the tests there), and Windows.
 
 [`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
 [`docs/conformance.md`](docs/conformance.md) has the checks.

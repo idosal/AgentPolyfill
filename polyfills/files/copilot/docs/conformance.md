@@ -27,4 +27,10 @@ started by Copilot gets Copilot's environment without `GITHUB_TOKEN`, as the ext
 With Copilot's own model choosing the tools, five requests for a file each ran the server's tool once,
 through the extension, and three other questions didn't use it.
 
+**Checked by hand** in VS Code 1.147.0's Copilot chat on macOS, with Copilot's own model and the
+extension installed from the marketplace: VS Code asked once per chat to load it, Copilot's prompt
+for `call_file_tool` came first, the question showed as a form in four parts, choosing "Call it and
+save its files" on the last part saved the file with the server's tool run once, and "Do not call
+it" called nothing.
+
 **Upstream suite:** it has no Files scenarios.
