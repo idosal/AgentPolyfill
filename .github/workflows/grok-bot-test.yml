@@ -19,8 +19,7 @@ on:
       - 'tools/muse-grok/build.mjs'
       - 'polyfills/events/grok-bot/**'
       - 'polyfills/server-cards/grok-bot/**'
-      - 'plugins/grok-bot/bin/**'
-      - 'plugins/grok-bot/test/**'
+      - 'plugins/grok-bot/**'
       - 'tools/muse-grok/grok-draft.ts'
       - 'tools/muse-grok/grok-connector-contract.test.mjs'
       - 'tools/muse-grok/chat-choices.test.mjs'
@@ -34,6 +33,20 @@ on:
 permissions:
   contents: read
 jobs:
+  grok-plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Check that the Grok Bot plugin's bundles match their sources
+        run: |
+          for dir in skills/codex skills/core tasks/core events/core; do
+            npm ci --prefix "polyfills/$dir"
+          done
+          npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
+          node plugins/grok-bot/build.mjs --check
   connectors:
     runs-on: ubuntu-latest
     steps:
