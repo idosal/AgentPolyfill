@@ -1,8 +1,8 @@
-# The example plugin that brings a polyfill with it
-# (examples/plugin-with-polyfill/claude-code): the tests of the hooks module
-# that plugin authors copy (claude plugin test) and of the script that sets a
-# plugin up, on Linux and macOS, on any change in its folder. They reach no
-# network and take a few seconds.
+# The example plugins that bring a polyfill with them
+# (examples/plugin-with-polyfill/<host>): the tests of the file each host's
+# plugin authors copy, and of the script that sets a Claude Code plugin up, on
+# Linux and macOS, on any change in the folder. They reach no network beyond
+# installing the pinned hosts, and take a few seconds each.
 
 name: "plugin-with-polyfill: tests"
 
@@ -13,7 +13,7 @@ on:
       - "examples/plugin-with-polyfill/**"
       - ".github/workflows/plugin-with-polyfill-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see the job's `if`), so each change runs once.
+  # pushes (see each job's `if`), so each change runs once.
   pull_request:
     paths:
       - "examples/plugin-with-polyfill/**"
@@ -33,6 +33,7 @@ env:
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 
 jobs:
+  # Claude Code: the hooks module (claude plugin test) and the setup script.
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
@@ -53,3 +54,43 @@ jobs:
         run: claude plugin test examples/plugin-with-polyfill/claude-code
       - name: The setup script's tests
         run: node --test examples/plugin-with-polyfill/claude-code/test/add-polyfill.test.mjs
+
+  # Codex, Copilot CLI and OpenCode: each file runs against stand-ins for the
+  # host's command and its question, so no host is installed.
+  stand-ins:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        host: [codex, copilot, opencode]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: The tests
+        run: node --test examples/plugin-with-polyfill/${{ matrix.host }}/test/offer-polyfill.test.mjs
+
+  # Pi: the extension runs in the pinned Pi, in RPC mode, with its own agent
+  # folder and a scripted model.
+  pi:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: examples/plugin-with-polyfill/pi
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: examples/plugin-with-polyfill/pi/package-lock.json
+      - run: npm ci
+      - run: npm test
