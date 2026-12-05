@@ -7,6 +7,10 @@
 //   skills/agentpolyfill/scripts/events-helper.mjs   the Mac helper for MCP Events on servers that need a login
 //                     (polyfills/events/grok-bot/mac), bundled with its Keychain module. Grok copies this one file to the
 //                     user's Mac, so it sits with the skill that says so and needs nothing beside it.
+//   skills/agentpolyfill/scripts/events-cloud/module.json, deploy.json   the user's own Events Cloud
+//                     (polyfills/events/grok-bot/cloud), bundled as one module and written as a JSON string, with its
+//                     SHA-256 and the Cloudflare upload metadata from its wrangler.jsonc. Grok pastes the string into the
+//                     upload it makes through Cloudflare's connector, which can't fetch files.
 //   THIRD_PARTY_LICENSES.txt, LICENSE   the notices for what the bundles carry
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,6 +22,20 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const plugin = resolve(root, 'plugins/grok-bot');
 const check = process.argv.includes('--check');
 const { build } = createRequire(resolve(root, 'polyfills/skills/codex/package.json'))('esbuild');
+
+/** JSON with comments and trailing commas, as in wrangler.jsonc. */
+function jsonc(text) {
+    let out = '', inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (inString) { out += c; if (c === '\\') out += text[++i]; else if (c === '"') inString = false; continue; }
+        if (c === '"') { inString = true; out += c; continue; }
+        if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; continue; }
+        if (c === '/' && text[i + 1] === '*') { i = text.indexOf('*/', i + 2) + 1; continue; }
+        out += c;
+    }
+    return out.replace(/,(\s*[}\]])/g, '$1');
+}
 
 function emit(out, text) {
     if (check) {
@@ -52,6 +70,34 @@ for (const [out, dir, entry] of [
         format: 'esm', bundle: true, minify: true, external: ['@napi-rs/*'], plugins: [keyringPlugin], write: false, preserveSymlinks: true, legalComments: 'none',
         banner: { js: 'import {createRequire} from "node:module";const require=createRequire(import.meta.url);' } });
     emit(resolve(plugin, out), built.outputFiles[0].text);
+}
+
+// The Events Cloud for the user's own Cloudflare account: one module for the Script Upload API, and the
+// metadata wrangler would send for wrangler.jsonc. The module is written as a JSON string so it can be pasted
+// into code unchanged, and the upload checks it against its SHA-256 first.
+{
+    const cloud = resolve(root, 'polyfills/events/grok-bot/cloud');
+    const built = await build({ absWorkingDir: cloud, entryPoints: ['src/index.ts'], platform: 'neutral', target: 'es2022', format: 'esm',
+        conditions: ['workerd', 'worker', 'browser'], mainFields: ['module', 'main'], external: ['cloudflare:*'], bundle: true, minify: true,
+        legalComments: 'none', write: false });
+    const module = built.outputFiles[0].text;
+    const config = JSON.parse(jsonc(readFileSync(resolve(cloud, 'wrangler.jsonc'), 'utf8')));
+    const metadata = {
+        main_module: 'worker.js',
+        compatibility_date: config.compatibility_date,
+        compatibility_flags: config.compatibility_flags,
+        bindings: [
+            ...config.durable_objects.bindings.map((b) => ({ type: 'durable_object_namespace', name: b.name, class_name: b.class_name })),
+            ...config.ratelimits.map((r) => ({ type: 'ratelimit', name: r.name, namespace_id: r.namespace_id, simple: r.simple })),
+            ...Object.entries(config.vars).map(([name, text]) => ({ type: 'plain_text', name, text })),
+        ],
+        migrations: { new_tag: config.migrations.at(-1).tag, steps: config.migrations.map(({ tag: _tag, ...step }) => step) },
+        observability: config.observability,
+    };
+    emit(resolve(plugin, 'skills/agentpolyfill/scripts/events-cloud/module.json'), JSON.stringify(module) + '\n');
+    emit(resolve(plugin, 'skills/agentpolyfill/scripts/events-cloud/deploy.json'), JSON.stringify({
+        script: config.name, module: 'worker.js', bytes: Buffer.byteLength(module), sha256: createHash('sha256').update(module).digest('hex'), metadata,
+    }, null, 2) + '\n');
 }
 
 // The bundles carry the same third-party code as the Muse Skills and Tasks servers, so they ship

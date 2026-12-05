@@ -1,0 +1,71 @@
+{
+  "script": "agentpolyfill-events-cloud",
+  "module": "worker.js",
+  "bytes": 40545,
+  "sha256": "2af8400e2a44ba42e93fd73e9c6cfea27e278ac0dc6e7141499e6045221bd28c",
+  "metadata": {
+    "main_module": "worker.js",
+    "compatibility_date": "2026-10-30",
+    "compatibility_flags": [
+      "global_fetch_strictly_public"
+    ],
+    "bindings": [
+      {
+        "type": "durable_object_namespace",
+        "name": "KEYS",
+        "class_name": "Tenant"
+      },
+      {
+        "type": "ratelimit",
+        "name": "RL_NEW_KEY",
+        "namespace_id": "1103",
+        "simple": {
+          "limit": 300,
+          "period": 60
+        }
+      },
+      {
+        "type": "ratelimit",
+        "name": "RL_KEY",
+        "namespace_id": "1104",
+        "simple": {
+          "limit": 120,
+          "period": 60
+        }
+      },
+      {
+        "type": "plain_text",
+        "name": "REQUIRE_LIMITS",
+        "text": "1"
+      },
+      {
+        "type": "plain_text",
+        "name": "OPERATOR",
+        "text": ""
+      },
+      {
+        "type": "plain_text",
+        "name": "ABUSE_CONTACT",
+        "text": ""
+      },
+      {
+        "type": "plain_text",
+        "name": "MCP_EVENTS_PRE_STANDARD",
+        "text": ""
+      }
+    ],
+    "migrations": {
+      "new_tag": "v1",
+      "steps": [
+        {
+          "new_sqlite_classes": [
+            "Tenant"
+          ]
+        }
+      ]
+    },
+    "observability": {
+      "enabled": false
+    }
+  }
+}

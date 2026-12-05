@@ -65,9 +65,14 @@ A watch key is a bearer secret: whoever has it can read that key's watches and e
 
 The private way to use it: only you handle your events. It needs no secrets or other storage.
 
+**With Grok.** With the AgentPolyfill plugin and Cloudflare's connector, allowed to write Workers scripts, ask Grok to set up your own Events Cloud. It uploads this Worker to your account through the connector (the plugin carries it as `skills/agentpolyfill/scripts/events-cloud/module.json`, checked against its SHA-256 before upload, with the metadata from `wrangler.jsonc`), turns on its workers.dev address, and asks you to add that address as a connector. No API token is involved.
+
+**By hand.**
+
 1. [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud) Cloudflare copies this folder into a repository of yours and deploys it. Or, from a checkout: `npm install && npm run deploy`.
 2. In Grok Bot: **Connect apps → Add a custom connector → Remote HTTPS**, with your copy's `https://…/mcp` URL and no headers.
-3. Ask Grok to tell you when something happens. It sets up the watch and the routine itself.
+
+Then ask Grok to tell you when something happens. It sets up the watch and the routine itself.
 
 Your copy's front page says nothing about an operator unless you set `OPERATOR` and `ABUSE_CONTACT` in `wrangler.jsonc`; set them if others will use it, and keep such a copy on a Workers Paid account that holds nothing else, with billing notifications on. Requests the Worker refuses still count against the account's quotas.
 

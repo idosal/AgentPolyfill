@@ -30,12 +30,43 @@ When the user asks what MCP servers a website publishes, gives a card or catalog
 When the user asks to be told when something happens on an MCP server:
 
 - If **agentpolyfill-events-cloud** or the user's own Events connector is connected, follow that connector's instructions. Each sets up a routine that tells the user without being asked. If a result has `routineStalled`, the routine hasn't checked for a while: do what its `fix` says right away.
-- Otherwise, say that Grok can't be woken by MCP events yet without one more piece, the Events Cloud, and offer these two. Set up neither unless the user asks:
-  1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
-  2. **The AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
-- Both also work with servers that need the user's own login, such as Hugging Face: they sign in once on their Mac, the login stays in its Keychain, and events arrive while that Mac is on.
+- Otherwise, say that Grok can't be woken by MCP events yet without one more piece, and offer these, in this order. Set up none unless the user asks:
+  1. **Their own Events Cloud** on their Cloudflare account: private, and you set it up for them through Cloudflare's connector (see **Setting up their own Events Cloud**).
+  2. **The watcher on their own Mac**: just as private, with nothing in the cloud, but the Mac has to stay on and they set it up once with a webhook-only routine: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot#install-and-try-one-alert
+  3. **The AgentPolyfill Events Cloud add-on**, as a fallback: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
+- The first and the third also work with servers that need the user's own login, such as Hugging Face: they sign in once on their Mac, the login stays in its Keychain, and events arrive while that Mac is on.
 
 Until one is set up, don't promise to report an event later. Offer to check its status whenever the user asks, for a Hugging Face Job with the Hugging Face connector.
+
+### Setting up their own Events Cloud
+
+Only when the user chose it. You need Cloudflare's connector (from Cloudflare's plugin) connected to their account with permission to write Workers scripts. If it isn't connected, ask them to connect it and allow **Workers Scripts Write**, nothing broader. Never ask for an API token.
+
+It comes with this skill: `scripts/events-cloud/module.json` is the whole Events Cloud as one JSON string, and `scripts/events-cloud/deploy.json` has its `script` name, `bytes`, `sha256` and the upload `metadata`. Read both; don't change them.
+
+1. With the connector's `execute`, find the account (`GET /accounts`; if there are several, ask which), its workers.dev subdomain (`GET /accounts/{id}/workers/subdomain`), and whether a script named `script` exists (`GET /accounts/{id}/workers/services/{script}`). If the account has no subdomain, ask the user for a name, check it (`GET /accounts/{id}/workers/subdomains/{name}`), and create it (`PUT /accounts/{id}/workers/subdomain` with `{"subdomain": name}`). If the script exists and they didn't ask to update it, ask before replacing it.
+2. Upload in one `execute` call, filling in this code. Paste the contents of `module.json` exactly as they are after `const module =`. If the script exists and its `default_environment.script.migration_tag` is already `v1`, leave `migrations` out of the metadata.
+
+   ```js
+   async () => {
+     const module = /* the contents of module.json, unchanged */;
+     const want = { bytes: /* deploy.json bytes */, sha256: '/* deploy.json sha256 */' };
+     const bytes = new TextEncoder().encode(module);
+     const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+     if (bytes.length !== want.bytes || sha256 !== want.sha256) return { error: 'The module was not copied exactly; nothing was uploaded.', bytes: bytes.length, sha256 };
+     const metadata = /* deploy.json metadata */;
+     const form = new FormData();
+     form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+     form.append('worker.js', new Blob([module], { type: 'application/javascript+module' }), 'worker.js');
+     const path = '/accounts/ACCOUNT_ID/workers/scripts/SCRIPT';
+     const uploaded = await cloudflare.request({ method: 'PUT', path, body: form });
+     const served = await cloudflare.request({ method: 'POST', path: path + '/subdomain', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: true, previews_enabled: false }) });
+     return { uploaded: uploaded.success, served: served.success, errors: [...(uploaded.errors ?? []), ...(served.errors ?? [])] };
+   }
+   ```
+
+   If it says the module wasn't copied exactly, try once more; if it still fails, stop and tell the user.
+3. Its address is `https://{script}.{subdomain}.workers.dev/mcp`; a new subdomain can take a few minutes to answer. Ask the user to add it in **Connect apps → Add a custom connector → Remote HTTPS**, named `agentpolyfill-events-cloud`, with no headers. Once it is connected, follow its instructions for the watch they asked for.
 
 ### Signing in on the user's Mac
 
