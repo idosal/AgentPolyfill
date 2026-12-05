@@ -26,6 +26,10 @@ import { ask, type Ask } from './consent.ts';
 configureHost({ client: { name: 'agentpolyfill-events', version: '0.1.0' } });
 
 const CHECK_MS = 60_000;
+/** Rounds in a row a server may refuse a login before the helper takes it as ended. */
+const REFUSALS = 3;
+/** The most events one watch hands back in a round; the rest come with the next. */
+const ROUND_EVENTS = 100;
 const TIMEOUT_MS = 20_000;
 const KEY_RE = /^ape_[A-Za-z0-9_-]{43}$/;
 const CODE_RE = /^apl_[A-Za-z0-9_-]{43}$/;
@@ -122,8 +126,11 @@ async function connection(d: Deps, l: Login): Promise<EventsConnection> {
 
 const typesOf = (l: Login, conn: EventsConnection) => ({ url: l.url, types: conn.eventTypes.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema })) });
 
-/** Whether only the user can fix it: the login was ended, refused or can't be renewed. */
-const signedOut = (e: unknown) => /requires a new sign-in|Sign in to this publisher first|Publisher OAuth endpoint returned HTTP 40[013]|invalid_grant|\b401\b|unauthori[sz]ed|invalid_token/i.test(String((e as Error)?.message) + ' ' + String(((e as Error)?.cause as Error)?.message ?? ''));
+const said = (e: unknown) => String((e as Error)?.message) + ' ' + String(((e as Error)?.cause as Error)?.message ?? '');
+/** Only the user can fix it: the login was ended, or can't be renewed. */
+const ended = (e: unknown) => /requires a new sign-in|Sign in to this publisher first|Publisher OAuth endpoint returned HTTP 40[013]|invalid_grant/i.test(said(e));
+/** The server refused the login. That can pass, as when a proxy answers for it, so it ends only after REFUSALS rounds in a row. */
+const refused = (e: unknown) => /\b401\b|unauthori[sz]ed|invalid_token/i.test(said(e));
 
 /** Why a watch can't work, in our own words: a server's error text would reach a model. */
 function refusal(e: unknown, w: Watch, host: string): string | undefined {
@@ -150,14 +157,15 @@ async function check(conn: EventsConnection, w: Watch): Promise<Result> {
     let cursor = w.cursor;
     // The first time, ask for what happened since the user asked Grok: they may have signed in minutes later.
     let since = w.fresh && cursor === null ? { maxAgeMs: Math.max(0, Date.now() - Date.parse(w.created)) } : {};
-    for (let pages = 0; pages < 10; pages++) {
+    // A page at a time, up to ROUND_EVENTS: the cursor handed back is the one after the last page sent.
+    for (let pages = 0; pages < 10 && events.length < ROUND_EVENTS; pages++) {
         const r = await conn.poll({ name: w.event, arguments: w.arguments, cursor, ...since });
         events.push(...r.events.map(slim));
         if (r.cursor !== undefined) cursor = r.cursor;
         since = {};
         if (!r.hasMore || cursor === null) break;
     }
-    return { watch: w.id, events: events.slice(-100), cursor };
+    return { watch: w.id, events, cursor };
 }
 
 // ---- The loop ------------------------------------------------------------------------------------
@@ -165,6 +173,7 @@ async function check(conn: EventsConnection, w: Watch): Promise<Result> {
 export class Watcher {
     #open = new Map<string, EventsConnection>();
     #told = new Set<string>();
+    #refusals = new Map<string, number>();
     readonly d: Deps;
     constructor(d: Deps) { this.d = d; }
 
@@ -206,7 +215,7 @@ export class Watcher {
                         const r = await check(conn, w);
                         if (r.problem ? this.#once(w.id + r.problem) : r.events!.length || r.cursor !== w.cursor || w.fresh) results.push(r);
                     } catch (e) {
-                        if (signedOut(e)) throw e;
+                        if (ended(e) || refused(e)) throw e;
                         const problem = refusal(e, w, host);
                         if (problem) { if (this.#once(w.id + problem)) results.push({ watch: w.id, problem }); continue; }
                         this.d.say(`${host}: could not check ${w.event}, trying again in a minute.`);
@@ -214,9 +223,16 @@ export class Watcher {
                         break;
                     }
                 }
+                this.#refusals.delete(l.id);
             } catch (e) {
                 await this.#close(l.id);
-                if (!signedOut(e)) { this.d.say(`${host}: could not connect, trying again in a minute.`); continue; }
+                const times = refused(e) ? (this.#refusals.get(l.id) ?? 0) + 1 : 0;
+                if (!ended(e) && times < REFUSALS) {
+                    if (times) this.#refusals.set(l.id, times);
+                    this.d.say(times ? `${host}: refused the login, trying again in a minute.` : `${host}: could not connect, trying again in a minute.`);
+                    continue;
+                }
+                this.#refusals.delete(l.id);
                 // Say so once, and stop asking: only a new sign-in helps.
                 for (const w of mine) results.push({ watch: w.id, problem: `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and follow its result.` });
                 signedOutOf.push(l.url);
@@ -293,6 +309,11 @@ export async function connect(d: Deps, hubArg: string, code: string): Promise<vo
     d.say(`Opening a page in your browser to sign in to ${url.host}…`);
     const answer = await ask(request, d.open);
     if (!answer) return d.say('Cancelled. Nothing was saved.');
+    // With no permission chosen, the server would decide what the login may do.
+    if (names.length && !answer.scopes.length) {
+        answer.fail('No permission was chosen, so nothing was signed in.');
+        throw Error('No permission was chosen, so nothing was signed in. Ask Grok to start the sign-in again, and keep at least one permission ticked.');
+    }
 
     const link = sha(hub, got.key).slice(0, 32);
     const l: Login = { id: randomUUID(), link, url: url.href, issuer, scope: [...new Set(answer.scopes)].sort().join(' ') };

@@ -41,7 +41,7 @@ Each event's `eventId` is unique across the key's watches (`<watch>:<publisher e
 | Idle key lifetime | 30 days |
 | Sign-in code | One use, 15 minutes |
 
-New keys are limited for everyone together because Grok's requests come from a few shared addresses: a per-address limit would be one limit for all Grok users anyway. With `REQUIRE_LIMITS=1`, a request whose rate limit cannot be checked is refused. Outbound requests go only to the public internet (`global_fetch_strictly_public`), so a watch cannot name an internal address.
+New keys are limited for everyone together because Grok's requests come from a few shared addresses: a per-address limit would be one limit for all Grok users anyway. With `REQUIRE_LIMITS=1`, a request whose rate limit cannot be checked is refused. Rate limits are counted per Cloudflare account and namespace ID, so two copies on one account with the same IDs share them; the hosted copy (`wrangler.hosted.jsonc`) uses its own. Outbound requests go only to the public internet (`global_fetch_strictly_public`), so a watch cannot name an internal address.
 
 ## What it does not do yet
 

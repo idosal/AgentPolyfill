@@ -19,6 +19,8 @@ on:
       - 'tools/muse-grok/build.mjs'
       - 'polyfills/events/grok-bot/**'
       - 'polyfills/server-cards/grok-bot/**'
+      - 'plugins/grok-bot/bin/**'
+      - 'plugins/grok-bot/test/**'
       - 'tools/muse-grok/grok-draft.ts'
       - 'tools/muse-grok/grok-connector-contract.test.mjs'
       - 'tools/muse-grok/chat-choices.test.mjs'
@@ -41,7 +43,7 @@ jobs:
           node-version: 22
       - name: Verify the skill catalog and task choices
         run: |
-          node --test tools/muse-grok/catalog-stream.test.mjs polyfills/skills/grok-bot/catalog-hints.test.mjs tools/muse-grok/chat-choices.test.mjs
+          node --test tools/muse-grok/catalog-stream.test.mjs polyfills/skills/grok-bot/catalog-hints.test.mjs tools/muse-grok/chat-choices.test.mjs polyfills/tasks/muse/test/public-host.test.ts plugins/grok-bot/test/launcher.test.mjs
       - name: Verify publisher login and credential isolation
         working-directory: polyfills/skills/grok-bot/owner-login
         run: |

@@ -148,6 +148,13 @@ test('a server that refuses some requests as too many is asked again', async (t)
     assert.equal(y.items.size, 0);
 });
 
+test('a server that always fails discovery is not called busy', async (t) => {
+    const x = setup(t);
+    const handle = x.pub.handle;
+    x.pub.handle = async (req) => new URL(req.url).pathname === '/mcp' && !req.headers.get('authorization') ? new Response('oops', { status: 500 }) : handle(req);
+    await assert.rejects(connect(x.d, HUB, CODE), (e) => !/busy/.test(e.message));
+});
+
 test('cancelling saves nothing, and a code works once', async (t) => {
     const x = setup(t);
     x.answering((f) => { f.set('answer', 'no'); return f; });
@@ -223,6 +230,49 @@ test('signing out, here or by deleting the data from Grok, revokes the login and
         assert.equal(x.background.state, 'off');
         assert.deepEqual(JSON.parse(readFileSync(join(x.dir, 'state.json'))), { version: 1, links: {}, logins: [] });
     }
+});
+
+test('a sign-in with every permission unticked saves nothing', async (t) => {
+    const x = setup(t);
+    x.answering((form) => { form.delete('scope'); return form; });
+    await assert.rejects(connect(x.d, HUB, CODE), /No permission was chosen/);
+    assert.match(x.page(), /pub\.test/);
+    assert.deepEqual(x.pub.consented, [], 'the server was never asked');
+    assert.equal(x.items.size, 0);
+    assert.equal(x.background.state, 'off');
+});
+
+test('a refused login is asked again, and taken as ended only after three rounds in a row', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource));
+    const w = new Watcher(x.d);
+    await w.round();
+    x.pub.down = true;
+    await w.round();
+    await w.round();
+    x.pub.down = false;
+    x.pub.jobs['job-1'] = 'COMPLETED';
+    await w.round();
+    assert.equal(x.hub.results.at(-1).events[0].eventId, 'job-1:COMPLETED', 'two refused rounds pass');
+    assert.deepEqual(x.hub.signedOut, []);
+    x.pub.down = true;
+    for (let i = 0; i < 3; i++) await w.round();
+    assert.match(x.hub.results.at(-1).problem, /login to pub\.test has ended/);
+    assert.deepEqual(x.hub.signedOut, [x.pub.resource]);
+});
+
+test('a backlog comes a page at a time, none dropped', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource, 'burst'));
+    const w = new Watcher(x.d);
+    await w.round();
+    assert.equal(x.hub.results.at(-1).events.length, 120);
+    assert.equal(x.hub.results.at(-1).cursor, 'page-2');
+    await w.round();
+    const ids = new Set(x.hub.results.flatMap((r) => r.events ?? []).map((e) => e.eventId));
+    assert.equal(ids.size, 180);
 });
 
 test('asks for what the server wants, or for nothing when it names no permissions', async (t) => {

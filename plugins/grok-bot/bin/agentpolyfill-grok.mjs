@@ -21,10 +21,11 @@ if (command === 'skills') {
         const tool = setting('TASKS_TOOL');
         if (/^(1|on|true|yes)$/i.test(setting('TASKS_CHAT_CHOICES') ?? '')) process.argv.push('--chat-choices');
         if (publisher && tool) process.argv.push('--publisher', publisher, '--allow-tool', tool);
-        else {
-            if (publisher || tool) process.stderr.write('AgentPolyfill Tasks: set both TASKS_PUBLISHER and TASKS_TOOL to limit jobs to one; until then any public publisher can be named in chat.\n');
-            process.argv.push('--grok-open');
-        }
+        else if (publisher || tool) {
+            // Half a limit is not "no limit": stay off until the owner finishes or clears it.
+            process.stderr.write('AgentPolyfill Tasks is off: set both TASKS_PUBLISHER and TASKS_TOOL to allow one job, or leave both empty.\n');
+            process.exit(1);
+        } else process.argv.push('--grok-open');
     }
     await import('../dist/tasks.mjs');
 } else if (command === 'discovery') {

@@ -221,7 +221,8 @@ export async function protectedMetadata(resource, transport = fetch, forEvents =
             await probe.body?.cancel();
             break;
         }
-        if (probe.status === 429 || probe.status >= 500) {
+        // Busy for now: too many requests, or a gateway or service that is down. Any other error is the server's answer.
+        if ([429, 502, 503, 504].includes(probe.status)) {
             await probe.body?.cancel();
             throw Error(new URL(resource).host + ' is busy (HTTP ' + probe.status + '). Try again in a minute.');
         }

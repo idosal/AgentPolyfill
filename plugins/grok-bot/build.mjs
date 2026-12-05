@@ -31,7 +31,12 @@ function jsonc(text) {
         if (inString) { out += c; if (c === '\\') out += text[++i]; else if (c === '"') inString = false; continue; }
         if (c === '"') { inString = true; out += c; continue; }
         if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; continue; }
-        if (c === '/' && text[i + 1] === '*') { i = text.indexOf('*/', i + 2) + 1; continue; }
+        if (c === '/' && text[i + 1] === '*') {
+            const end = text.indexOf('*/', i + 2);
+            if (end < 0) throw Error('Unterminated comment in wrangler.jsonc');
+            i = end + 1;
+            continue;
+        }
         out += c;
     }
     return out.replace(/,(\s*[}\]])/g, '$1');

@@ -1,6 +1,7 @@
 import { securePublisher } from '../../../../tools/muse-grok/config.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatChoices } from './chat-choices.ts';
+import { publicHost } from './public-host.ts';
 import { TasksConnection } from '../../core/src/connection.ts';
 import { TERMINAL, TOOL_NAME, type TaskState } from '../../core/src/protocol.ts';
 import type { Tool } from '../../../server-cards/codex/src/mcp.ts';
@@ -23,11 +24,13 @@ const chatChoices = args.includes('--chat-choices');
 // operator's allowlist. A configured publisher keeps the allowlist.
 const cfg: Settings = commandSettings(args.filter(arg => arg !== '--chat-choices' && arg !== '--grok-open'));
 const openMode = args.includes('--grok-open') && Object.keys(cfg.sources).length === 0;
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|\[.*\]|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|0\.0\.0\.0|\d+)$/i;
-function admit(label: unknown) {
-    if (!openMode || typeof label !== 'string' || Object.hasOwn(cfg.sources, label)) return;
-    if (!securePublisher(label) || new URL(label).protocol !== 'https:' || PRIVATE_HOST.test(new URL(label).hostname))
+// Each use checks where the publisher's name points now, so a name that turns private is refused.
+async function admit(label: unknown) {
+    if (!openMode || typeof label !== 'string') return;
+    if (!securePublisher(label) || new URL(label).protocol !== 'https:')
         throw Error('Name the publisher by its public https MCP URL, without credentials or a query.');
+    if (!(await publicHost(new URL(label).hostname))) throw Error('That publisher is not on the public internet.');
+    if (Object.hasOwn(cfg.sources, label)) return;
     if (Object.keys(cfg.sources).length >= 16) throw Error('Too many publishers in this session.');
     cfg.sources[label] = label;
 }
@@ -81,7 +84,7 @@ setInterval(() => {
 }, 30000).unref();
 
 async function startJob(label: string, name: string, argumentsObject: unknown) {
-    admit(label);
+    await admit(label);
     sourceUrl(cfg, label);
     if (!permitted(label, name)) throw Error('Select a tool enabled for this source: ' + allowed(label).join(', '));
     if (!argumentsObject || typeof argumentsObject !== 'object' || Array.isArray(argumentsObject)) throw Error('Supply an arguments object.');
@@ -186,7 +189,7 @@ launch('mcp-task-monitor', instructions, [
         name: 'list_task_tools', description: 'List permitted tools and their schemas on a Tasks publisher.',
         inputSchema: schema({ source }), annotations: { readOnlyHint: true },
         async run(args) {
-            admit(args.source);
+            await admit(args.source);
             const label = String(args.source), wire = await connect(label);
             try { return text((await wire.listTools()).filter(t => permitted(label, t.name))); }
             finally { await wire.close(); }

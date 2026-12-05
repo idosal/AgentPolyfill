@@ -66,7 +66,7 @@
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:9f802f8928226adadc583e037fea9849664f5dfe0eb5732d5778d55ab79774f7"
+        "digest": "sha256:701dc15f5904163230316e4eafd9b5c0304efb77f8c00108c10ee8dc6b2345c9"
       },
       "availability": {
         "status": "available"

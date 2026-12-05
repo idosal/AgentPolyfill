@@ -185,7 +185,12 @@ async function callTool(env: Env, request: Request, name: string, a: Record<stri
                 serverUrl(String(a.server), env.DEV_ALLOW_HTTP === '1');
                 const { key, created } = await keyFor(env, a.key);
                 const { tenant, secret } = await open(env, key);
-                const { needsSignIn: wait, ...w } = await tenant.watchEvent(secret, String(a.server), String(a.event), args, note);
+                const watched = await tenant.watchEvent(secret, String(a.server), String(a.event), args, note).catch(async (e) => {
+                    // A key made for this call and never handed out holds nothing: don't leave it behind.
+                    if (created) await tenant.deleteAll();
+                    throw e;
+                });
+                const { needsSignIn: wait, ...w } = watched;
                 const link = { key, server: serverUrl(String(a.server), env.DEV_ALLOW_HTTP === '1'), event: String(a.event), note };
                 const stalled = created ? undefined : await tenant.stalled();
                 return ok({ key, ...w, ...(wait ? { signIn: await signIn(env, new URL(request.url).origin, link) } : {}), routine: routine(key, created), ...(stalled ? { routineStalled: stalledNotice(stalled, key) } : {}) });
