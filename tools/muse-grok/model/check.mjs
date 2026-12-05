@@ -25,6 +25,9 @@ const models = [
     ['NativeSkillRead', ['SingleRequest','ApprovedBytes','LiveRead'], { 'reuse':'SingleRequest','other-file':'ApprovedBytes','stale':'ApprovedBytes','late-click':'LiveRead','old-route':'LiveRead' }],
     ['AttachedMonitor', ['ApprovedPolling', 'UnreadFeedHeld', 'ScopedSingleRead'], {
         'early-poll': 'ApprovedPolling', 'close-on-send': 'UnreadFeedHeld', 'ignore-revocation': 'ScopedSingleRead' }],
+    ['CloudRoutineCheck', ['NoFailureWhileUp', 'NoRepeat', 'NoSilentLoss', 'NoFalseAlarm'], {
+        'wait-for-publisher': 'NoFailureWhileUp', 'report-waiting': 'NoRepeat', 'notify-early': 'NoFalseAlarm',
+        'baseline-on-resave': 'NoSilentLoss' }],
     ['WatchConfirmation', ['OneUseAtNamedEndpoint'], {
         'ignore-endpoint': 'OneUseAtNamedEndpoint', 'keep-confirmation': 'OneUseAtNamedEndpoint' }]
 ];
@@ -43,6 +46,8 @@ try {
     }
     writeFileSync(join(cwd, 'choice-witness.cfg'), 'INIT Init\nNEXT Next\nCONSTANT Fault = "none"\nINVARIANT NeverAnswered\nCHECK_DEADLOCK FALSE\n');
     checkModel(cwd, 'TaskChoice', 'choice-witness.cfg', 'NeverAnswered');
+    writeFileSync(join(cwd, 'recovery-witness.cfg'), 'INIT Init\nNEXT Next\nCONSTANT Fault = "none"\nINVARIANT NeverReportsPaused\nCHECK_DEADLOCK FALSE\n');
+    checkModel(cwd, 'CloudRoutineCheck', 'recovery-witness.cfg', 'NeverReportsPaused');
     writeFileSync(join(cwd, 'EventsGrant.tla'), readFileSync(new URL('EventsGrant.tla', import.meta.url)));
     const grantConfig = readFileSync(new URL('EventsGrant.cfg', import.meta.url), 'utf8');
     for (const [name, contents, expected] of [
