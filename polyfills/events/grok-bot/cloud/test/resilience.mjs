@@ -1,19 +1,19 @@
-// What keeps Grok's routine checking. Grok stops a "Watch an app" trigger, without a word, after its
-// checks fail or time out (about 30 seconds). So check_events must answer quickly whatever the
-// publisher does, and when the routine stops anyway, the other tools and the Mac helper must say so,
-// without the re-saved routine swallowing an event.
+// What keeps Grok's routine checking. Grok checks a "Watch an app" trigger less often, without a word,
+// after its checks fail or time out (about 30 seconds), and a long outage can pause it. So
+// check_events must answer quickly whatever the publisher does, and when no check comes for a while,
+// the other tools tell Grok to re-save the routine and, later, the Mac helper tells the user.
 //
 // Runs a local publisher that can be slow, against a hub started for tests:
 //
-//   wrangler dev --local --port 8797 --var DEV_ALLOW_HTTP:1 --var ROUTINE_STALL_MS:12000 --var ROUTINE_HOLD_MS:30000
-//   HUB_URL=http://127.0.0.1:8797 STALL_MS=12000 HOLD_MS=30000 node test/resilience.mjs
+//   wrangler dev --local --port 8797 --var DEV_ALLOW_HTTP:1 --var ROUTINE_STALL_MS:12000 --var ROUTINE_NOTIFY_MS:20000
+//   HUB_URL=http://127.0.0.1:8797 STALL_MS=12000 NOTIFY_MS=20000 node test/resilience.mjs
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 
 const HUB = process.env.HUB_URL;
-const STALL_MS = Number(process.env.STALL_MS), HOLD_MS = Number(process.env.HOLD_MS);
-if (!HUB || !(STALL_MS > 0) || !(HOLD_MS > 0)) throw Error('Set HUB_URL, STALL_MS and HOLD_MS (the hub\'s ROUTINE_STALL_MS and ROUTINE_HOLD_MS)');
+const STALL_MS = Number(process.env.STALL_MS), NOTIFY_MS = Number(process.env.NOTIFY_MS);
+if (!HUB || !(STALL_MS > 0) || !(NOTIFY_MS > STALL_MS)) throw Error('Set HUB_URL, STALL_MS and NOTIFY_MS (the hub\'s ROUTINE_STALL_MS and ROUTINE_NOTIFY_MS)');
 const step = (s) => console.log('·', s);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SLOW_MS = 15_000;
@@ -91,7 +91,8 @@ try {
     assert.deepEqual(r.events.map((e) => e.eventId), [`${w.watch}:tick-1`]);
     step('the slow poll\'s event came with the next check');
 
-    // The routine stops: an event arrives after the last check (a late poll), and no check comes.
+    // No check comes: an event arrives after the last check (a late poll). Grok is told after
+    // STALL_MS, the user's Mac only after NOTIFY_MS.
     publisher.slow = true;
     started = Date.now();
     await call('check_events', { key });
@@ -102,55 +103,28 @@ try {
     assert.equal(listed.watches.length, 1);
     assert.match(listed.routineStalled.lastCheck, /^\d{4}-/);
     assert.match(listed.routineStalled.fix, /re-save its trigger unchanged/);
-    assert.deepEqual(listed.routineStalled.missed.map((e) => e.eventId), [`${w.watch}:tick-2`]);
-    step('no check for longer than the stall limit: list_watches says the routine stopped, with the event it missed');
-
+    assert.match(listed.routineStalled.fix, /don't report them/);
+    assert.equal(listed.routineStalled.waiting, 1, 'the late poll\'s event waits');
+    assert.equal(listed.routineStalled.missed, undefined, 'Grok reports what it missed itself, so no events to repeat');
     const again = await call('watch_event', { server: PUB, event: 'slow.tick', key });
     assert.match(again.routineStalled.fix, /re-save/);
+    assert.equal((await sync(key)).routineStalled, undefined, 'the Mac waits longer');
+    step('no check for longer than the stall limit: list_watches and watch_event tell Grok to re-save the routine, one event waiting; the Mac says nothing yet');
+    await pause(NOTIFY_MS - (Date.now() - started) + 1000);
     const helper = await sync(key);
     assert.equal(helper.routineStalled.never, false);
     assert.equal(helper.routineStalled.since, listed.routineStalled.lastCheck);
-    step('watch_event and the Mac helper\'s sync say so too');
+    step('after the longer limit, the Mac helper\'s sync says so too');
 
-    // The routine checks again: nothing more to say.
-    await call('check_events', { key });
+    // The routine checks again: it gets the day's events, the waiting one too, and the notices end.
+    assert.ok((await call('check_events', { key })).events.some((e) => e.eventId === `${w.watch}:tick-2`));
     assert.ok(Array.isArray(await call('list_watches', { key })));
     assert.equal((await sync(key)).routineStalled, undefined);
-    step('after a check, the notice is gone');
-
-    // Grok is told, then events arrive before the re-saved routine's first check, which counts what
-    // it lists as seen. The next two checks (one may be made by hand) leave them out; the third has them.
-    const known = async () => new Set((await call('check_events', { key })).events.map((e) => e.eventId));
-    const toldThenLate = async () => {
-        const before = await known();
-        publisher.slow = true;
-        const start = Date.now();
-        await call('check_events', { key });
-        await pause(STALL_MS - (Date.now() - start) + 800);
-        const told = await call('list_watches', { key });
-        const at = Date.now();
-        assert.deepEqual(told.routineStalled.missed, [], 'the slow polls haven\'t answered yet');
-        await pause(SLOW_MS - (Date.now() - start) + 1500);
-        publisher.slow = false;
-        return { at, fresh: async () => (await call('check_events', { key })).events.map((e) => e.eventId).filter((x) => !before.has(x)) };
-    };
-    let round = await toldThenLate();
-    assert.deepEqual(await round.fresh(), [], 'in the first check after Grok was told');
-    assert.deepEqual(await round.fresh(), [], 'in the second check after Grok was told');
-    let late = await round.fresh();
-    assert.equal(late.length, 2, JSON.stringify(late));
-    step(`events that came after Grok was told stay out of the next two checks, then come: ${late.join(', ')}`);
-
-    // At most for the hold: with no checks, the routine stopped again, and the next notice lists them.
-    round = await toldThenLate();
-    await pause(HOLD_MS - (Date.now() - round.at) + 1000);
-    late = await round.fresh();
-    assert.equal(late.length, 2, JSON.stringify(late));
-    step('without checks, held events come after the hold even so');
+    step('the next check lists the waiting event, and the notices are gone');
 
     // A key no routine has ever checked.
     const fresh = await call('watch_event', { server: PUB, event: 'slow.tick' });
-    await pause(STALL_MS + 1000);
+    await pause(NOTIFY_MS + 1000);
     const never = await call('list_watches', { key: fresh.key });
     assert.equal(never.routineStalled.lastCheck, null);
     assert.match(never.routineStalled.fix, /No routine has checked/);
