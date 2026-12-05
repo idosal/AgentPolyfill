@@ -7,6 +7,7 @@ on:
       - 'polyfills/server-cards/**'
       - 'polyfills/skills/**'
       - 'polyfills/tasks/**'
+      - 'polyfills/files/muse/plugin/**'
       - 'muse-marketplace.json'
       - 'LICENSE'
       - 'SECURITY.md'

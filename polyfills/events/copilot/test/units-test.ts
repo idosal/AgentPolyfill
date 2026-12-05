@@ -25,6 +25,12 @@ describe('a server entry', () => {
         assert.deepEqual(parseServer({ type: 'stdio', command: 'x' }, {}, '/b'), { command: 'x', args: [], env: undefined, cwd: undefined });
     });
 
+    test("an entry's tools list names the server's tools Copilot offers; `*`, or no list, offers them all", () => {
+        assert.deepEqual(parseServer({ type: 'http', url: 'https://x.example/mcp', tools: ['plain', 7] }, {}, '/'), { url: 'https://x.example/mcp', headers: undefined, enabledTools: ['plain'] });
+        assert.deepEqual(parseServer({ command: 'x', tools: [] }, {}, '/'), { command: 'x', args: [], env: undefined, cwd: undefined, enabledTools: [] });
+        assert.deepEqual(parseServer({ command: 'x', tools: ['*'] }, {}, '/'), { command: 'x', args: [], env: undefined, cwd: undefined });
+    });
+
     test('${VAR} is expanded from this extension\'s environment, as Copilot does, in url, headers, args and env', () => {
         const env = { TOKEN: 't0k', Q: 'qv', P: '/p' };
         assert.deepEqual(parseServer({ type: 'http', url: 'https://x.example/mcp?k=${Q}', headers: { Authorization: 'Bearer ${TOKEN}', 'X-Mixed': 'a-${TOKEN}-b' } }, env, '/'), {

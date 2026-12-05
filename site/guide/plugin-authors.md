@@ -196,7 +196,8 @@ command.
 - Where Hermes approves without asking (`--yolo`, `-z`, approvals turned off),
   nothing is installed and the line to type is given.
 - A new plugin's hooks are live at once; its tools wait for the next session.
-  Events and Skills also need their servers named in Hermes's settings.
+  Events also needs `allow_gateway_injection` granted in Hermes's settings to
+  wake a session.
 
 Checked in Hermes Agent 0.23.6 on macOS.
 

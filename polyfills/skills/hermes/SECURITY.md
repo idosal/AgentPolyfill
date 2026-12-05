@@ -62,13 +62,14 @@ What the model does next goes through Hermes's own approvals.
 - **Turned-off skills** (`skills.disabled`) are refused, and none of their
   files read, checked against the skill the URI resolves to as well as the
   URI as spelled.
-- **Stubs only for servers it may use.** A server left out (switched off, no
-  longer named, signing in through Hermes, taking `${VAR}` from `.env`) loses
+- **Stubs only for servers it may use.** A server left out (switched off, skipped,
+  no longer named, signing in through Hermes, taking `${VAR}` from `.env`) loses
   its stubs, so its descriptions leave Hermes's skill list and the system
   prompt; one that is granted but unreachable keeps them.
-- **Only the servers you named, only its own profile, no credentials read,**
-  as for [mcp-events](../../events/hermes/SECURITY.md#what-the-plugin-does):
-  servers named in `plugins.entries.mcp-skills.settings.servers`, read as
+- **Your servers or only those you name, only its own profile, no credentials
+  read,** as for [mcp-events](../../events/hermes/SECURITY.md#what-the-plugin-does):
+  the servers in `mcp_servers`, or only those named in
+  `plugins.entries.mcp-skills.settings.servers`, less `settings.skip`, read as
   `config.yaml` has them, and none whose entry takes `${VAR}` from `.env`;
   the helper gets an allowlist of the gateway's environment.
 

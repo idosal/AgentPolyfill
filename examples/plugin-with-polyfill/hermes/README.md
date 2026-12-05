@@ -99,11 +99,12 @@ to its installation security warning, the person must run the command and
 answer the warning there. A partial install that left a disabled copy gives
 the `hermes plugins enable` command for that copy.
 
-Events and Skills need Node.js 20 or later on the gateway and permitted
-`mcp_servers` names in `plugins.entries.<plugin-id>.settings.servers` in
-`config.yaml`. Events also needs `allow_gateway_injection: true` on its
-plugin entry to wake a session. Tasks needs Node.js 22, its server list and
-the injection grant for notifications. [Hermes setup](https://agentpolyfill.com/guide/getting-started#hermes-agent)
+Events and Skills need Node.js 20 or later on the gateway. They use the
+eligible servers in the profile's `mcp_servers`; `settings.servers` on the
+plugin's entry in `config.yaml` limits them to the servers it names. Events
+also needs `allow_gateway_injection: true` on its plugin entry to wake a
+session. Tasks needs Node.js 22 and the injection grant for notifications.
+[Hermes setup](https://agentpolyfill.com/guide/getting-started#hermes-agent)
 and [Tasks setup](https://agentpolyfill.com/guide/tasks#hermes)
 
 ## Tests

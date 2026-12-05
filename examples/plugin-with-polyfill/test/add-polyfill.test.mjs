@@ -691,15 +691,18 @@ test('the help table matches all eight catalogs', () => {
     const root = join(REPO, 'polyfills')
     return readdirSync(root).map(form => join(root, form, file)).filter(path => existsSync(path)).map(name).sort()
   }
+  // Files is experimental. An experimental polyfill is installed by name, so
+  // the setup command does not offer it.
+  const settled = names => names.filter(name => name !== 'mcp-files')
   assert.deepEqual(actual, {
     'claude-code': marketplace('.claude-plugin/marketplace.json', ['agent-polyfill', 'polyfill-author']),
-    codex: marketplace('.agents/plugins/marketplace.json', ['a2a']),
-    copilot: marketplace('.github/plugin/marketplace.json'),
+    codex: marketplace('.agents/plugins/marketplace.json', ['a2a', 'mcp-files']),
+    copilot: marketplace('.github/plugin/marketplace.json', ['mcp-files']),
     pi: [...pi.matchAll(/'([^']+)'/g)].map(m => m[1]).sort(),
     opencode: [...opencode.matchAll(/\['([^']+)',/g)].map(m => m[1]).sort(),
-    muse: marketplace('muse-marketplace.json'),
-    antigravity: pluginNames('antigravity/plugin/plugin.json', file => json(file).name),
-    hermes: pluginNames('hermes/plugin/plugin.yaml', file => read(file).match(/^name: (.+)$/m)[1]),
+    muse: marketplace('muse-marketplace.json', ['mcp-files']),
+    antigravity: settled(pluginNames('antigravity/plugin/plugin.json', file => json(file).name)),
+    hermes: settled(pluginNames('hermes/plugin/plugin.yaml', file => read(file).match(/^name: (.+)$/m)[1])),
   })
 })
 

@@ -1,0 +1,12 @@
+{
+  "mcp-files-approval": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp_mcp-files_files_call_file_tool|call_mcp_tool",
+        "hooks": [{ "type": "command", "command": "node ./dist/server.mjs --hook", "timeout": 30 }]
+      }
+    ],
+    "PreInvocation": [{ "type": "command", "command": "node ./dist/server.mjs --hook pre-invocation", "timeout": 30 }],
+    "Stop": [{ "type": "command", "command": "node ./dist/server.mjs --hook stop", "timeout": 10 }]
+  }
+}

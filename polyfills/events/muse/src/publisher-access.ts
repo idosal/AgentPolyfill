@@ -2,7 +2,7 @@ import { approvedSources } from '../../../skills/grok-bot/owner-login/event-gran
 import type { PublisherAccess } from '../../core/src/events-client.ts';
 import type { SpoolRecord } from '../../core/src/store.ts';
 import { secrets } from '../../core/src/untrusted.ts';
-import { projectOverrides, readMuseSettings } from './muse-config.ts';
+import { projectOverrides, readMuseSettings, serverChoice } from './muse-config.ts';
 
 export function publisherAccess(base: string) {
     return approvedSources('muse', base, 'muse', secrets);
@@ -12,17 +12,19 @@ export function publisherAccess(base: string) {
 export function availablePublishers(
     candidates: Map<string, PublisherAccess>,
     env: NodeJS.ProcessEnv,
-    managed?: string
+    managed?: string,
+    choice?: ReturnType<typeof serverChoice>
 ) {
     const result = new Map<string, PublisherAccess>();
     if (!candidates.size || managed || env.MCP_EVENTS_OFF === '1') return result;
+    const { only } = choice ?? serverChoice(env);
     const overrides = projectOverrides(process.cwd());
     if (!overrides) return result;
     const skip = new Set([...overrides, ...(env.MCP_EVENTS_SKIP ?? '').split(',').map((s) => s.trim())]);
     const table = readMuseSettings(env, { only: [...candidates.keys()], publisherAccess: candidates });
     if (table.skipped['(all servers)']) return result;
     for (const [name, grant] of candidates) {
-        if (skip.has(name) || table.skipped[name]) continue;
+        if ((only && !only.includes(name)) || skip.has(name) || table.skipped[name]) continue;
         try {
             grant.check();
         } catch {
