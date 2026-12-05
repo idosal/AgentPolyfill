@@ -75,7 +75,6 @@ async function offer($: EngineInterface): Promise<void> {
   }
 
   const failed = (why: string) => $.ui.toast(`${series(missing)} ${many ? 'were' : 'was'} not installed: ${why} To install ${many ? 'them' : 'it'} yourself: ${typed}`, { timeoutMs: 30000 })
-  if (!have.hasCommand) return failed('the claude command could not be run.')
   $.ui.toast(`Installing ${series(missing)} from AgentPolyfill.`, { timeoutMs: 15000 })
   const known = await claude($, 'plugin', 'marketplace', 'list', '--json')
   if (!names(known, 'name').includes(MARKETPLACE)) {
@@ -115,13 +114,13 @@ async function polyfills($: EngineInterface): Promise<string[]> {
  * The ids of the installed plugins, turned off or not: from the claude command's
  * listing or, where the command cannot be run, the registry Claude Code keeps.
  */
-async function installed($: EngineInterface): Promise<{ ids: string[]; hasCommand: boolean } | undefined> {
+async function installed($: EngineInterface): Promise<{ ids: string[] } | undefined> {
   const listed = await claude($, 'plugin', 'list', '--json')
-  if (listed?.ok) return { ids: names(listed, 'id'), hasCommand: true }
+  if (listed?.ok) return { ids: names(listed, 'id') }
   try {
     const folder = (await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${(await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))}/.claude`
     const registry = JSON.parse(await $.fs.read(`${folder}/plugins/installed_plugins.json`)) as { plugins?: Record<string, unknown> }
-    return { ids: Object.keys(registry.plugins ?? {}), hasCommand: false }
+    return { ids: Object.keys(registry.plugins ?? {}) }
   } catch {
     return undefined
   }

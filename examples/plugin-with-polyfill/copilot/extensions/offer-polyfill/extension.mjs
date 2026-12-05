@@ -36,7 +36,21 @@ const validName = name => typeof name === 'string' && /^[a-z0-9][a-z0-9-]*$/.tes
 const series = names => names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names.at(-1)
 const add = ['plugin', 'marketplace', 'add', repository]
 const install = name => ['plugin', 'install', name + '@' + marketplace]
-const manual = names => [add, ...names.map(install)].map(args => 'copilot ' + args.join(' ')).join('\n')
+const manual = (names, needMarket = true) => [...(needMarket ? [add] : []), ...names.map(install)].map(args => 'copilot ' + args.join(' ')).join('\n')
+
+/** A marketplace added from a clone counts when the clone's origin is this project's repository. */
+function cloneOfProject(dir) {
+  try {
+    let section = ''
+    for (const line of readFileSync(join(dir, '.git', 'config'), 'utf8').split(/\r?\n/)) {
+      const header = /^\s*\[(.+)\]\s*$/.exec(line)
+      if (header) section = header[1]
+      const url = section === 'remote "origin"' && /^\s*url\s*=\s*(\S+)\s*$/.exec(line)?.[1]
+      if (url) return /^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)idosal\/AgentPolyfill(?:\.git)?\/?$/i.test(url)
+    }
+  } catch { /* Not a clone this file can read. */ }
+  return false
+}
 
 // Prompt mode also advertises elicitation. The terminal registers its open
 // session and holds a per-process lock. Ignore an entry left by an older run.
@@ -91,7 +105,8 @@ async function withClaim(fn) {
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   const mine = 'asking-' + process.pid + '-' + randomUUID()
   const file = join(folder, mine)
-  for (;;) {
+  // Another terminal can leave its question open for hours. Leave the offer for a later session.
+  for (const giveUp = Date.now() + 5 * 60_000; Date.now() < giveUp;) {
     writeFileSync(file, '', { mode: 0o600 })
     try {
       const busy = readdirSync(folder).some(entry => {
@@ -166,6 +181,7 @@ async function offer(session) {
     if (answer !== 'Install') return notice('Nothing was installed. To install later, run:\n' + manual(missing))
 
     let remaining = missing
+    let needMarket = true
     const added = []
     try {
       // Someone may have installed a copy while the question was open.
@@ -178,10 +194,13 @@ async function offer(session) {
         throw new Error('Copilot could not list the marketplaces.')
       }
       const registered = rows.filter(row => row.name === marketplace)
-      if (registered.some(row => !sources.includes(row.source.toLowerCase().replace(/\/$/, '').replace(/\.git$/, '')))) {
-        throw new Error('Check the existing source with copilot plugin marketplace list --json. Resolve the marketplace name before installing.')
+      needMarket = !registered.length
+      const ours = row => sources.includes(row.source.toLowerCase().replace(/\/$/, '').replace(/\.git$/, '')) ||
+        (/^local:\s*/i.test(row.source) && cloneOfProject(row.source.replace(/^local:\s*/i, '')))
+      if (!registered.every(ours)) {
+        throw new Error('A marketplace named ' + marketplace + ' is registered from another source. Check it with copilot plugin marketplace list --json.')
       }
-      if (!registered.length) await cli(add)
+      if (needMarket) await cli(add)
       for (const name of remaining) {
         await cli(install(name))
         added.push(name)
@@ -189,7 +208,7 @@ async function offer(session) {
     } catch (e) {
       const why = String(e.stderr || e.message).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, 200)
       const failed = remaining.filter(name => !added.includes(name))
-      await notice(`Could not install ${series(failed)}. ${why}\nTo install later, run:\n${manual(failed)}`)
+      await notice(`Could not install ${series(failed)}. ${why}\nTo install later, run:\n${manual(failed, needMarket)}`)
     }
     if (!added.length) return
     // Reload can restart this extension before the call returns.

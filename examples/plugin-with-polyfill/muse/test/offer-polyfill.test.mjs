@@ -230,3 +230,14 @@ test('an unreadable record stays intact and produces no notice', async t => {
   assert.equal(await w.plugin()(), '')
   assert.equal(readFileSync(w.record, 'utf8'), 'unreadable record')
 })
+
+test('where Node has no node:sqlite, the hook stays quiet and a later session can still give the notice', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'muse-offer-loader-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'hooks.mjs'), "export function resolve(specifier, context, next) {\n  if (specifier === 'node:sqlite') throw new Error('No such built-in module: node:sqlite')\n  return next(specifier, context)\n}\n")
+  writeFileSync(join(dir, 'register.mjs'), "import { register } from 'node:module'\nregister('./hooks.mjs', import.meta.url)\n")
+  const w = world(t)
+  const run = w.plugin()
+  assert.equal(await run(start, { NODE_OPTIONS: '--import=' + join(dir, 'register.mjs') }), '')
+  assert.ok((await run()).includes(events))
+})

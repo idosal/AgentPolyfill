@@ -115,8 +115,9 @@ An extension asks in Copilot's own dialog, installs, and reloads plugins.
 - Extensions need Copilot's experimental mode. Copilot first asks the person
   whether to launch the extension, and after an install asks again for the
   polyfill's own extension. Those prompts are Copilot's.
-- If a marketplace named `agent-polyfill` is already registered from another
-  source, it does not install from it, and gives the lines to type.
+- If a marketplace named `agent-polyfill` is already registered, it must be
+  this project's repository or a clone whose origin is. Otherwise nothing is
+  installed and the line to type is given.
 
 Checked in Copilot CLI 1.0.121 on macOS.
 
@@ -166,6 +167,10 @@ server and relays it unchanged.
   polyfills, and change one local server's entry in your MCP config so that
   the file starts it: `"args": ["./offer-polyfill.mjs", "--", "node",
   "./server.mjs"]`, with `CODEX_HOME` and `CODEX_CLI_PATH` in `env_vars`.
+- The file is found from the plugin's folder, so the server's entry needs a
+  `cwd` there. Codex starts a server that has no `cwd` in the session's
+  folder; the setup command leaves such a server where it is and prints the
+  entry to use if your server does not need the session's folder.
 - The question is Codex's form, shown on your server's first tool call from a
   person. Your tool's result is not changed; if an install fails, one text
   block with the lines to type is added to that one result.

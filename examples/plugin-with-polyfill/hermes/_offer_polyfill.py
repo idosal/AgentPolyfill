@@ -190,7 +190,18 @@ def _install(ctx, home, names):
 
 
 def offer_polyfills(ctx):
-    """Register the tool, the first-turn hint and the plugin's own slash command."""
+    """Register the tool, the first-turn hint and the plugin's own slash command.
+
+    The helper is optional. If Hermes refuses any part of it, the calling
+    plugin still loads, without the offer.
+    """
+    try:
+        _register(ctx)
+    except Exception:
+        pass
+
+
+def _register(ctx):
     home = _home()
     plugin = getattr(getattr(ctx, 'manifest', None), 'name', ctx.plugin_id)
     command = f'{plugin.lower()}-polyfills'

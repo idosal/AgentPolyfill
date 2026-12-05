@@ -222,7 +222,7 @@ for (const [what, args, message] of [
 
 test('outside a plugin, setup stops and names the manifest to look for', () => fails(plugin({}), ['events'], /plugin\.json/))
 
-const stdio = { command: 'node', args: ['server.mjs', 'a b'] }
+const stdio = { command: 'node', args: ['server.mjs', 'a b'], cwd: '.' }
 const remote = { url: 'https://example.test/mcp' }
 const mcp = mcpServers => ({ mcpServers })
 
@@ -282,8 +282,24 @@ test('a registered Codex wrapper keeps its path when its copy is refreshed', () 
   again(p, 'events')
 })
 
+test('Codex leaves a server with no cwd in the session folder and prints the entry to use', () => {
+  // Codex starts a server with no cwd in the session's folder. Wrapping it needs a cwd in the plugin's folder.
+  const server = { command: 'npx', args: ['-y', 'acme-mcp'], env_vars: ['ACME_TOKEN'] }
+  const config = JSON.stringify(mcp({ acme: server }), null, 2) + '\n'
+  const p = plugin({ [codex]: manifest, '.mcp.json': config })
+  const out = ok(p.run('events'))
+  assert.equal(p.read('.mcp.json'), config)
+  copied(p, 'codex')
+  assert.deepEqual(p.json('polyfills.json'), ['mcp-events'])
+  assert.match(out, /Left for you/)
+  assert.match(out, /session's folder/)
+  const printed = JSON.parse(out.slice(out.indexOf('{', out.indexOf('Left for you')), out.lastIndexOf('}') + 1))
+  assert.deepEqual(printed, { acme: { command: 'node', args: ['./offer-polyfill.mjs', '--', 'npx', '-y', 'acme-mcp'], cwd: '.', env_vars: ['ACME_TOKEN', 'CODEX_HOME', 'CODEX_CLI_PATH'] } })
+  again(p, 'events')
+})
+
 test('Codex accepts an inline MCP server map', () => {
-  const p = plugin({ [codex]: { ...manifest, mcpServers: { clock: { command: 'clock' } } } })
+  const p = plugin({ [codex]: { ...manifest, mcpServers: { clock: { command: 'clock', cwd: '.' } } } })
   ok(p.run('events'))
   assert.deepEqual(p.json(codex).mcpServers.clock.args, ['./offer-polyfill.mjs', '--', 'clock'])
   assert.equal(existsSync(join(p.dir, '.mcp.json')), false)

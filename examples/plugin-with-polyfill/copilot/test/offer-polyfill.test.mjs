@@ -188,6 +188,39 @@ test('a marketplace name belonging to another publisher cannot authorize its plu
   const result = await world(t).run({ marketplaces: [{ ...marketplace, source: 'GitHub: elsewhere/plugins' }] })
   assert.deepEqual(result.args, [list, list, markets])
   assert.match(result.notices, /source|marketplace/i)
+  // The name is taken, so adding the marketplace again is not one of the steps.
+  assert.match(result.notices, /copilot plugin install mcp-events@agent-polyfill/)
+  assert.doesNotMatch(result.notices, /marketplace add/)
+})
+
+/** A folder Copilot would list as "Local: <folder>", cloned from `origin`. */
+function clone(t, origin) {
+  const dir = mkdtempSync(join(tmpdir(), 'offer-polyfill-clone-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, '.git'))
+  writeFileSync(join(dir, '.git/config'), '[core]\n\tbare = false\n[remote "upstream"]\n\turl = https://github.com/elsewhere/plugins.git\n' +
+    '[remote "origin"]\n\turl = ' + origin + '\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "main"]\n\tremote = origin\n')
+  return 'Local: ' + dir
+}
+
+test('a marketplace added from a clone of this project is reused', async t => {
+  for (const origin of ['https://github.com/idosal/AgentPolyfill.git', 'git@github.com:idosal/AgentPolyfill.git', 'https://github.com/idosal/AgentPolyfill']) {
+    const result = await world(t).run({ marketplaces: [{ ...marketplace, source: clone(t, origin) }] })
+    assert.deepEqual(result.args, [list, list, markets, install(events)], origin)
+  }
+})
+
+test('a clone of another repository cannot authorize its plugin', async t => {
+  const result = await world(t).run({ marketplaces: [{ ...marketplace, source: clone(t, 'https://github.com/elsewhere/AgentPolyfill.git') }] })
+  assert.deepEqual(result.args, [list, list, markets])
+  assert.doesNotMatch(result.notices, /marketplace add/)
+})
+
+test('a local folder that is not a clone cannot authorize its plugin', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'offer-polyfill-plain-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const result = await world(t).run({ marketplaces: [{ ...marketplace, source: 'Local: ' + dir }] })
+  assert.deepEqual(result.args, [list, list, markets])
 })
 
 test('two plugins offering at the same time ask only once and retain both sets of answers', async t => {

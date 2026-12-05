@@ -38,8 +38,12 @@ export default {
   setup(context) { void offerPolyfills(context) },
 }
 
-/** Adds the offer to a plugin's terminal setup. */
-export async function offerPolyfills(context, {
+/** Adds the offer to a plugin's terminal setup. It never rejects: a host it does not recognise gets no offer. */
+export async function offerPolyfills(context, options) {
+  try { await offer(context, options) } catch { /* The offer is optional. */ }
+}
+
+async function offer(context, {
   manifest = metadata, interactive = process.stdin.isTTY && process.stdout.isTTY,
   argv = process.argv, run = runFile,
 } = {}) {

@@ -292,3 +292,10 @@ test('a reload can return before the server publishes the active plugin', async 
   await w.offer()
   assert.match(w.lines(), /mcp-events is installed and loaded/)
 })
+
+test('a context it does not recognise never rejects', async () => {
+  const manifest = { name: 'example-with-polyfill', agentPolyfill: ['mcp-events'] }
+  for (const context of [{}, { data: {} }, { location }, { location, ui: {} }, { location, ui: { toast: {} }, storage: {} }]) {
+    await assert.doesNotReject(offerPolyfills(context, { manifest, interactive: true, argv: [] }))
+  }
+})

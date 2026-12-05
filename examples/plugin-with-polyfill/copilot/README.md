@@ -61,8 +61,9 @@ recorded. A notice gives the commands to retry.
 An installed, disabled or session-mounted copy from any source counts. With a
 local marketplace, Copilot lists even its never-enabled entries as disabled,
 so those entries also suppress the offer. An existing marketplace named
-`agent-polyfill` must identify the project's GitHub repository for the
-extension to install from it.
+`agent-polyfill` must be the project's GitHub repository, or a clone whose
+origin is that repository, for the extension to install from it. Otherwise it
+installs nothing and gives the install command.
 
 An unattended run leaves the offer for another session. Copilot CLI 1.0.121
 also advertises dialogs in prompt mode, so the extension checks the terminal's

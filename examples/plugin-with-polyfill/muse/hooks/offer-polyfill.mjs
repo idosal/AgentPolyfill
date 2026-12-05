@@ -15,11 +15,13 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 const validName = name => typeof name === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(name)
 
-function offer() {
+async function offer() {
+  // Older Node.js has no node:sqlite. Without it there is nowhere to record
+  // the notice, so say nothing.
+  const { DatabaseSync } = await import('node:sqlite')
   const input = JSON.parse(readFileSync(0, 'utf8'))
   const { MUSE_PLUGIN_ID: plugin, MUSE_PLUGIN_DATA_DIR: data, MUSE_SESSION_ID: session, MUSE_THREAD_ID: thread } = process.env
   if (input.hook_event_name !== 'SessionStart' || !session || input.session_id !== session || thread !== session) return
@@ -53,7 +55,7 @@ function offer() {
   // also cannot establish what is missing from the asking plugin's profile.
   if (!rows.some(row => row.record.id === plugin && row.record.enabled === true)) return
   const installed = new Set(rows.map(row => row.record.id))
-  const missing = remember(join(museDir, 'agent-polyfill'), wanted, installed)
+  const missing = remember(DatabaseSync, join(museDir, 'agent-polyfill'), wanted, installed)
   if (!missing.length) return
 
   // Muse clips its status line to fit the terminal. Put the guide first.
@@ -70,7 +72,7 @@ function offer() {
 
 // A transaction shares the record across plugins and concurrent sessions.
 // Remember installed copies too, so removing a plugin does not offer it again.
-function remember(dir, wanted, installed) {
+function remember(DatabaseSync, dir, wanted, installed) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(dir, 'offered.sqlite'))
   try {
@@ -87,4 +89,4 @@ function remember(dir, wanted, installed) {
 }
 
 // A listing or record we cannot read leaves the notice for another session.
-try { offer() } catch {}
+try { await offer() } catch {}

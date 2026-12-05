@@ -49,6 +49,8 @@ type World = {
   answer?: string
   /** What `claude plugin install` fails with. */
   installFails?: string
+  /** True: `claude plugin list --json` fails, while the other commands run. */
+  listFails?: true
   /** True: /reload-plugins cannot be run. */
   reloadFails?: true
   /** What the plugin's store holds from earlier sessions. */
@@ -78,7 +80,7 @@ function world(on: On, o: World = {}) {
     const line = e.argv.join(' ')
     w.ran.push(line)
     if (o.cli === false) throw new Error('spawn claude ENOENT')
-    if (line === LIST) return { value: done(JSON.stringify(w.installed, null, 2)) }
+    if (line === LIST) return { value: o.listFails ? failed('could not read the plugin list') : done(JSON.stringify(w.installed, null, 2)) }
     if (line === MARKETPLACES) return { value: done(JSON.stringify(w.marketplaces.map(market), null, 2)) }
     if (line === ADD) {
       w.marketplaces.push('agent-polyfill')
@@ -317,6 +319,14 @@ test('without the claude command, a polyfill the registry lists is not asked abo
   await settle(() => Object.keys(w.store).length > 0)
   expect(w.asked).toEqual([])
   expect(w.store).toEqual({ 'offer-polyfill/mcp-events': true })
+})
+
+test('a failed listing does not stop the install when the claude command itself runs', async ($, on) => {
+  const w = world(on, { listFails: true, registry: { installed: ['acme-deploys@acme'], marketplaces: ['acme'] }, answer: 'Install' })
+  await $.session.start(START)
+  await settle(() => w.commands.length > 0)
+  expect(w.ran).toEqual([LIST, MARKETPLACES, ADD, install('mcp-events')])
+  expect(w.commands).toEqual(['reload-plugins'])
 })
 
 test('when it cannot tell what is installed it asks nothing, and looks again next time', async ($, on) => {

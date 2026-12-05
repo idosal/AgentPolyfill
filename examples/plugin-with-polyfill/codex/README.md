@@ -18,8 +18,12 @@ step. Name the plugins you want in `polyfills.json`:
 ```
 
 In one local stdio entry in your MCP config, put the original command and
-each of its arguments after `--`. Keep the server's other settings. For a
-server that runs from the plugin root, the entry looks like this:
+each of its arguments after `--`. Keep the server's other settings. The
+wrapper's path is relative to the server's `cwd`. Codex starts a server that
+has no `cwd` in the session's folder, where that path does not resolve, and
+adding `"cwd": "."` starts your server in the plugin's folder too. Add it only
+if your server does not need the session's folder. For a server that runs from
+the plugin root, the entry looks like this:
 
 ```json
 {

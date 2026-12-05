@@ -109,6 +109,32 @@ class SessionTest(unittest.TestCase):
             self.assertFalse(offer._approvals_on())
 
 
+class RegistrationTest(unittest.TestCase):
+    # The helper is optional. A host interface it cannot use must not stop
+    # the plugin that calls it from loading.
+    def register(self, ctx, **home):
+        with patch.object(offer, '_home', **home):
+            offer.offer_polyfills(ctx)
+
+    def test_a_missing_host_interface_leaves_the_plugin_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.register(Context(Path(tmp)), side_effect=ImportError('hermes_constants moved'))
+
+    def test_an_unreadable_plugin_name_leaves_the_plugin_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Context(Path(tmp))
+            ctx.plugin_id = None
+            ctx.manifest = SimpleNamespace(name=None, requires_plugins=[])
+            self.register(ctx, return_value=Path(tmp))
+            self.assertEqual(ctx.tools, {})
+
+    def test_a_refused_registration_leaves_the_plugin_loading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = Context(Path(tmp))
+            ctx.register_tool = lambda **kw: (_ for _ in ()).throw(RuntimeError('toolset is closed'))
+            self.register(ctx, return_value=Path(tmp))
+
+
 class OfferTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

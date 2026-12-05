@@ -434,7 +434,7 @@ function listFile(file, names, { files, save }) {
 }
 
 async function codex(ctx) {
-  const { dir, files, manifest, names, copy, save } = ctx
+  const { dir, files, manifest, names, copy, save, todo } = ctx
   const declaration = manifest.value.mcpServers
   let doc = manifest
   let servers
@@ -467,11 +467,19 @@ async function codex(ctx) {
     const [name, server] = local[0]
     const args = strings(server.args, 'args')
     const env = strings(server.env_vars === undefined ? [] : server.env_vars, 'env_vars')
-    server.args = [relative(cwd(server), moduleFile), '--', server.command, ...args]
-    server.command = 'node'
-    server.cwd ??= '.'
-    server.env_vars = extend(env, ['CODEX_HOME', 'CODEX_CLI_PATH'])
-    save(doc, `wraps the ${name} stdio server`)
+    const wrapper = [relative(cwd(server), moduleFile), '--', server.command, ...args]
+    if (server.cwd === undefined) {
+      // Codex starts a server with no cwd in the session's folder, where the
+      // wrapper's relative path does not resolve. A cwd would move the server too.
+      const entry = { ...server, command: 'node', args: wrapper, cwd: '.', env_vars: extend([...env], ['CODEX_HOME', 'CODEX_CLI_PATH']) }
+      todo.push(`The ${name} server has no cwd, so Codex starts it in the session's folder. The wrapper is found only from the plugin's folder, and a cwd there starts your server there too. If your server does not need the session's folder, replace its entry with:\n\n` +
+        JSON.stringify({ [name]: entry }, null, 2).replace(/^/gm, '    '))
+    } else {
+      server.args = wrapper
+      server.command = 'node'
+      server.env_vars = extend(env, ['CODEX_HOME', 'CODEX_CLI_PATH'])
+      save(doc, `wraps the ${name} stdio server`)
+    }
   }
   listFile(pluginPath(dir, 'polyfills.json'), names, ctx)
 }
