@@ -7,10 +7,18 @@
 // watch key, which this hub never stores: the object is named by the watch key's hash, and each
 // call brings the derived key with it. Storage alone shows only ids, timestamps and ciphertext.
 //
-// Nothing polls on a timer. checkEvents polls each watch once, within a time budget, keeps what
-// is new, and returns every event received in the last day. Grok's trigger starts a run only for
-// event ids it hasn't seen, so a check made by hand never hides an event from the routine. A key
-// unused for 30 days is deleted with everything it holds.
+// Nothing polls on a timer. checkEvents polls each watch once, keeps what is new, and returns every
+// event received in the last day. Grok's trigger starts a run only for event ids it hasn't seen,
+// so a check made by hand never hides an event from the routine. A key unused for 30 days is
+// deleted with everything it holds.
+//
+// Grok's trigger stops checking, silently, after its checks fail. So a check always answers within
+// CHECK_DEADLINE_MS, whatever the publishers do: a slow poll goes on after the answer, and what it
+// finds comes with the next check. If the routine stops anyway, stalled() says since when, and the
+// other tools and the Mac helper pass that on, so Grok can re-save the routine and report what it
+// missed. A re-saved trigger counts whatever its first check lists as seen, and that check can come
+// an interval or more later, after a check made by hand: so once Grok has been told, events that
+// arrive after are left out of the next HOLD_CHECKS checks, for at most HOLD_MS.
 //
 // A server that needs a sign-in is watched from the user's Mac instead: their login stays in its
 // Keychain, and a helper there calls sync() to collect those watches and hand back their events.
@@ -29,6 +37,10 @@ export type Env = {
     RL_NEW_KEY?: RateLimit;
     RL_KEY?: RateLimit;
     REQUIRE_LIMITS?: string;
+    /** How long without a check before the routine counts as stopped; tests shorten it. */
+    ROUTINE_STALL_MS?: string;
+    /** The longest events stay out of checks after Grok is told the routine stopped; tests shorten it. */
+    ROUTINE_HOLD_MS?: string;
 };
 
 type Row = Record<string, SqlStorageValue>;
@@ -43,13 +55,22 @@ export type Sync = {
     signedOut?: unknown[];
 };
 export type Reported = { eventId: string; watch: string; note: string | null; server: string; event: string; timestamp: string; untrustedData: string };
+/** The routine has stopped checking: when it last did (null if never), and what came in since. */
+export type Stalled = { lastCheck: string | null; since: string; missed: Reported[] };
 
 const MAX_WATCHES = 32;
 const MAX_EVENT_BYTES = 2048;
 const KEEP_EVENTS = 100;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
-const CHECK_BUDGET_MS = 20_000;
+// Grok gives a check about 30 seconds, and stops the routine after failed ones.
+const CHECK_DEADLINE_MS = 10_000;
+// The routine checks every 10 minutes: two missed checks, and a margin.
+const STALL_MS = 25 * 60 * 1000;
+// The re-saved routine's first check, and one made by hand before it. An hour without two checks
+// means the routine stopped again, and Grok is told again, with these events.
+const HOLD_CHECKS = 2;
+const HOLD_MS = 60 * 60 * 1000;
 const LINK_MS = 15 * 60 * 1000;
 const MAC_SEEN_EVERY_MS = 10 * 60 * 1000;
 const MAC_AWAY_MS = 24 * 60 * 60 * 1000;
@@ -140,6 +161,8 @@ export class Tenant extends DurableObject<Env> {
             CREATE TABLE IF NOT EXISTS event (id TEXT PRIMARY KEY, watch TEXT NOT NULL, received INTEGER NOT NULL, sealed TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS server (id TEXT PRIMARY KEY, sealed TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);`);
+        // Since when checks are counted here: a key made before this has no lastCheck yet.
+        this.#sql.exec(`INSERT OR IGNORE INTO meta (k, v) VALUES ('counting', ?)`, new Date().toISOString());
     }
 
     async #watches(key: CryptoKey): Promise<Watch[]> {
@@ -169,6 +192,10 @@ export class Tenant extends DurableObject<Env> {
     }
     #setMeta(k: string, v: string) {
         this.#sql.exec('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, v);
+    }
+    #ms(name: 'ROUTINE_STALL_MS' | 'ROUTINE_HOLD_MS', otherwise: number): number {
+        const v = Number(this.env[name]);
+        return v > 0 ? v : otherwise;
     }
 
     /** Servers the user's Mac is signed in to, with their event types. */
@@ -273,7 +300,10 @@ export class Tenant extends DurableObject<Env> {
             if (w.waiting || next.cursor !== w.cursor) await this.#update(key, next);
             watches.set(w.id, next);
         }
-        return { watches: [...watches.values()].map((w) => ({ id: w.id, server: serverUrl(w.server, this.env.DEV_ALLOW_HTTP === '1'), event: w.event, arguments: w.args, cursor: w.cursor, created: w.created, fresh: !!w.waiting })) };
+        // The helper tells the user on their Mac if Grok's routine has stopped checking.
+        const stalled = await this.stalled(secret);
+        return { watches: [...watches.values()].map((w) => ({ id: w.id, server: serverUrl(w.server, this.env.DEV_ALLOW_HTTP === '1'), event: w.event, arguments: w.args, cursor: w.cursor, created: w.created, fresh: !!w.waiting })),
+            ...(stalled ? { routineStalled: { since: stalled.since, never: stalled.lastCheck === null } } : {}) };
     }
 
     /** A one-time sign-in code's object holds only the sealed watch key, until it is used or 15 minutes pass. */
@@ -287,40 +317,93 @@ export class Tenant extends DurableObject<Env> {
         return sealed;
     }
 
-    async checkEvents(secret: Uint8Array) {
+    /** Watches being polled now, so a check doesn't poll one again before the last poll ends. */
+    #polling = new Set<string>();
+
+    /**
+     * Poll every watch once and return the events of the last day. It answers within
+     * CHECK_DEADLINE_MS and doesn't fail for a publisher's sake: Grok's trigger stops after failed
+     * checks. With poll false (the key is over its rate limit) it only returns what is stored.
+     */
+    async checkEvents(secret: Uint8Array, poll = true) {
         const key = await aes(secret);
         await this.#touch();
-        const started = Date.now();
+        this.#setMeta('lastCheck', new Date().toISOString());
         const errors: string[] = [];
-        const types = new Map<string, EventType[]>();
-        const watches = await this.#watches(key);
-        const macSeen = this.#meta('macSeen');
-        if (macSeen && Date.now() - Date.parse(macSeen) > MAC_AWAY_MS && watches.some((w) => w.mac && !w.waiting))
-            await this.#keep(secret, key, { eventId: 'mac:away:' + macSeen, watch: 'mac', note: null, server: 'the user\'s Mac', event: 'agentpolyfill.mac_away', timestamp: new Date().toISOString(),
-                untrustedData: `The user's Mac last checked at ${macSeen}. Watches on servers they signed in to are paused until it is on.` });
-        for (const w of watches) {
-            if (w.mac) continue;
-            if (Date.now() - started > CHECK_BUDGET_MS) {
-                errors.push(`${w.id}: not checked this time (time budget)`);
-                continue;
-            }
+        if (!poll) errors.push('Not polled this time: too many requests for this key. These are the events already received.');
+        else {
             try {
-                const c = client(w.server, this.env);
-                if (!types.has(w.server)) types.set(w.server, await eventTypes(c));
-                else await c.initialize();
-                const decl = types.get(w.server)!.find((t) => t.name === w.event)?.headers;
-                const r = await c.poll({ name: w.event, arguments: w.args, cursor: w.cursor }, decl);
-                for (const e of r.events) await this.#keep(secret, key, report(w, e));
-                if (r.cursor !== undefined) await this.#update(key, { ...w, cursor: r.cursor });
+                const watches = await this.#watches(key);
+                const macSeen = this.#meta('macSeen');
+                if (macSeen && Date.now() - Date.parse(macSeen) > MAC_AWAY_MS && watches.some((w) => w.mac && !w.waiting))
+                    await this.#keep(secret, key, { eventId: 'mac:away:' + macSeen, watch: 'mac', note: null, server: 'the user\'s Mac', event: 'agentpolyfill.mac_away', timestamp: new Date().toISOString(),
+                        untrustedData: `The user's Mac last checked at ${macSeen}. Watches on servers they signed in to are paused until it is on.` });
+                const types = new Map<string, Promise<EventType[]>>();
+                const polls = Promise.all(watches.filter((w) => !w.mac && !this.#polling.has(w.id)).map((w) => this.#poll(secret, key, w, types)
+                    .catch((e) => { errors.push(`${w.id}: ${e instanceof RpcError || e instanceof Error ? e.message : String(e)}`); })));
+                // A slow publisher finishes after the answer; what it sends comes with the next check.
+                this.ctx.waitUntil(polls);
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const late = await Promise.race([polls.then(() => false), new Promise<boolean>((r) => { timer = setTimeout(r, CHECK_DEADLINE_MS, true); })]);
+                clearTimeout(timer);
+                if (late) errors.push('Some servers were slow to answer: what they send comes with a later check.');
             } catch (e) {
-                errors.push(`${w.id}: ${e instanceof RpcError || e instanceof Error ? e.message : String(e)}`);
+                errors.push(`Could not poll this time: ${e instanceof Error ? e.message : String(e)}`);
             }
         }
         this.#sql.exec('DELETE FROM event WHERE received < ?', Date.now() - KEEP_MS);
         this.#sql.exec('DELETE FROM event WHERE id NOT IN (SELECT id FROM event ORDER BY received DESC LIMIT ?)', KEEP_EVENTS);
-        const rows = this.#sql.exec('SELECT sealed FROM event ORDER BY received, rowid').toArray();
+        // Grok was told the routine stopped: what came after waits until its re-saved trigger has made its first check.
+        const told = Date.parse(this.#meta('toldStalled') ?? '');
+        const left = Number(this.#meta('holdChecks') ?? 0);
+        const holding = left > 0 && Date.now() - told < this.#ms('ROUTINE_HOLD_MS', HOLD_MS);
+        if (holding) this.#setMeta('holdChecks', String(left - 1));
+        else if (this.#meta('toldStalled') !== undefined) this.#sql.exec(`DELETE FROM meta WHERE k IN ('toldStalled', 'holdChecks')`);
+        // What a check lists is what a re-saved trigger may count as seen: stalled() reports what came after.
+        const upTo = holding ? told : Date.now();
+        this.#setMeta('listedUpTo', String(upTo));
+        const rows = this.#sql.exec('SELECT sealed FROM event WHERE received <= ? ORDER BY received, rowid', upTo).toArray();
         const events = await Promise.all(rows.map((r: Row) => unseal<Reported>(key, String(r.sealed))));
         return { events, ...(errors.length ? { errors } : {}) };
+    }
+
+    async #poll(secret: Uint8Array, key: CryptoKey, w: Watch, types: Map<string, Promise<EventType[]>>) {
+        this.#polling.add(w.id);
+        try {
+            const c = client(w.server, this.env);
+            let known = types.get(w.server);
+            if (!known) types.set(w.server, (known = eventTypes(c)));
+            else await c.initialize();
+            const decl = (await known).find((t) => t.name === w.event)?.headers;
+            const r = await c.poll({ name: w.event, arguments: w.args, cursor: w.cursor }, decl);
+            for (const e of r.events) await this.#keep(secret, key, report(w, e));
+            if (r.cursor !== undefined) await this.#update(key, { ...w, cursor: r.cursor });
+        } finally {
+            this.#polling.delete(w.id);
+        }
+    }
+
+    /**
+     * Whether the routine has stopped checking: this key has watches, and no check came for
+     * ROUTINE_STALL_MS. Grok's trigger stops after failed checks and says nothing, and when it is
+     * re-saved it counts the events already listed as seen, so this returns those too. With
+     * toGrok, Grok is about to be told: events from now on are held back from checks for a while.
+     */
+    async stalled(secret: Uint8Array, toGrok = false): Promise<Stalled | undefined> {
+        if (!this.#count()) return undefined;
+        const lastCheck = this.#meta('lastCheck') ?? null;
+        const since = lastCheck ?? this.#meta('counting');
+        if (!since || Date.now() - Date.parse(since) <= this.#ms('ROUTINE_STALL_MS', STALL_MS)) return undefined;
+        if (toGrok) {
+            this.#setMeta('toldStalled', new Date().toISOString());
+            this.#setMeta('holdChecks', String(HOLD_CHECKS));
+        }
+        const key = await aes(secret);
+        // Events no check has listed yet, including any held back after an earlier notice.
+        const listed = Number(this.#meta('listedUpTo') ?? Date.parse(since));
+        const rows = this.#sql.exec('SELECT sealed FROM event WHERE received > ? ORDER BY received, rowid', listed).toArray();
+        const missed = await Promise.all(rows.map((r: Row) => unseal<Reported>(key, String(r.sealed))));
+        return { lastCheck, since, missed };
     }
 
     async listWatches(secret: Uint8Array) {

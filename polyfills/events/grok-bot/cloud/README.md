@@ -6,7 +6,9 @@ Hosted MCP Events ([SEP-3415](https://github.com/modelcontextprotocol/modelconte
 
 1. **The bot watches an event.** Its first `watch_event` returns a **watch key**, a random secret. Later watches pass the same key.
 2. **The bot keeps the key in a routine.** It creates one routine, "AgentPolyfill events", with a **Watch an app** trigger on this connector that calls `check_events` with `{"key": "<key>"}`. Grok stores the key in the trigger and passes it on every check.
-3. **Grok runs the routine when something is new.** `check_events` polls each watch once (`events/poll`, within a 20 s budget) and returns the events received in the last day. Grok's trigger starts a run only for event ids it hasn't seen before, so the bot speaks up once per event, and a check made by hand never hides an event from the routine.
+3. **Grok runs the routine when something is new.** `check_events` polls each watch once (`events/poll`, all at once) and returns the events received in the last day. Grok's trigger starts a run only for event ids it hasn't seen before, so the bot speaks up once per event, and a check made by hand never hides an event from the routine.
+
+**Keeping the routine checking.** Grok stops a trigger's checks after some of them fail or time out, with no message, and re-saving the trigger restarts it, counting the events already listed as seen. So a check never fails for a publisher's sake: `check_events` answers within 10 seconds, a slow poll finishes after the answer and its events come with the next check, and a key over its rate limit still gets its stored events. If no check comes for 25 minutes while a key has watches, `watch_event`, `sign_in` and `list_watches` return `routineStalled`: when the routine last checked, what to do, and the events that came in since. The bot re-saves the routine and reports those events. A re-saved trigger counts whatever its first check lists as seen, so events that arrive after the bot was told are left out of the next two checks (one may be made by hand), for at most an hour. The Mac helper, if the user signed in there, shows a notification once.
 
 **A server that needs a login** is watched from the user's Mac instead. `watch_event` returns a one-time code. Grok copies the helper ([`../mac`](../mac)) from the AgentPolyfill plugin to that Mac and runs it with the code, once the user allows each. The helper signs the user in, keeps the login in the Mac's Keychain, and once a minute collects that key's watches and hands back their events. No login ever reaches this hub.
 
@@ -22,7 +24,7 @@ The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../w
 | `watch_event` | Start a watch. Without `key`, creates a new watch key and returns it. Returns the watch id and anything that already happened, or `signIn`, what Grok runs on the user's Mac, when the server needs their login. |
 | `sign_in` | The same sign-in by itself: to see a server's event types first, or to sign in again. |
 | `check_events` | Poll every watch for the key once; `{"events": [...]}`, the last day's events, oldest first. Marked read-only, as Grok's trigger requires. |
-| `list_watches` | The key's watches. |
+| `list_watches` | The key's watches; `{"watches": [...], "routineStalled": {...}}` when the routine has stopped checking. |
 | `unwatch_event` | Stop a watch and drop its events. |
 | `delete_my_data` | Delete everything the key holds. The key stops working. |
 
@@ -46,6 +48,7 @@ New keys are limited for everyone together because Grok's requests come from a f
 - **Logins need a Mac that is on.** Events from a server that needs a login arrive only while the user's Mac is. After a day without hearing from it, Grok tells the user.
 - **Poll delivery only.** Event types offered only by webhook or push are refused.
 - **Latency is the trigger's interval.** Grok's "Watch an app" trigger checks every 10 minutes unless the routine asks for another interval; The trigger works only in the user's own chat with a personal Bot, and must be the routine's only trigger.
+- **A stopped routine waits for the user.** Nothing can restart Grok's trigger but Grok. When it stops, the bot learns of it the next time it calls this connector, and the user's Mac, when signed in, shows a notification; until then, events wait here.
 - **Tool changes need care.** Grok keeps a connector's tool list from when it was added and checks calls against it. Change tools only compatibly, or serve an incompatible version at a new URL.
 
 ## Trust
@@ -78,6 +81,13 @@ This folder builds on its own: the modules it shares with the self-hosted Worker
 npm run dev                                   # http://127.0.0.1:8799
 HUB_URL=http://127.0.0.1:8799 npm run e2e     # presses real buttons on the public demo feed
 npm run check
+```
+
+`test/resilience.mjs` checks that a slow publisher can't fail a check and that a stopped routine is reported. It needs a hub started for it:
+
+```sh
+npx wrangler dev --local --port 8797 --var DEV_ALLOW_HTTP:1 --var ROUTINE_STALL_MS:12000 --var ROUTINE_HOLD_MS:30000
+HUB_URL=http://127.0.0.1:8797 STALL_MS=12000 HOLD_MS=30000 node test/resilience.mjs
 ```
 
 To try it from Grok Bot, put a tunnel in front of it (`cloudflared tunnel --url http://127.0.0.1:8799`) and add `https://<tunnel-host>/mcp` as a Remote HTTPS custom connector with no headers.
