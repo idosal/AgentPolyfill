@@ -70,6 +70,8 @@ export class HttpStatusError extends Error {
     }
 }
 
+class ProtocolError extends Error {}
+
 export const EventsError = {
     NotFound: -32023,
     Forbidden: -32024,
@@ -250,15 +252,21 @@ function tryExtractRpcError(contentType: string, raw: string, expectedId?: numbe
 }
 
 function parseJsonRpcResponse(contentType: string, raw: string, expectedId: number): unknown {
-    const messages = extractMessages(contentType, raw);
+    let messages: unknown[];
+    try {
+        messages = extractMessages(contentType, raw);
+    } catch {
+        throw new ProtocolError('Upstream returned invalid JSON.');
+    }
     const match = messages.find((m) => typeof m === 'object' && m !== null && (m as { id?: unknown }).id === expectedId) as
         | { result?: unknown; error?: { code?: number; message?: string } }
         | undefined;
-    if (!match) throw new Error('Upstream returned no JSON-RPC response for request.');
+    if (!match) throw new ProtocolError('Upstream returned no JSON-RPC response for request.');
     if (match.error) {
         const code = typeof match.error.code === 'number' ? match.error.code : -32000;
         throw new RpcError(code, match.error.message || `JSON-RPC error ${code}`);
     }
+    if (!('result' in match)) throw new ProtocolError('Upstream returned no JSON-RPC result.');
     return match.result;
 }
 
@@ -280,14 +288,16 @@ export class UpstreamMcpClient {
     readonly cfg: UpstreamServerConfig;
     readonly allowPreStandard: boolean;
     readonly allowDevHttp: boolean;
+    readonly #signal?: AbortSignal;
     #nextId = 1;
     session?: SessionInfo;
 
-    constructor(name: string, cfg: UpstreamServerConfig, allowPreStandard: boolean, allowDevHttp = false) {
+    constructor(name: string, cfg: UpstreamServerConfig, allowPreStandard: boolean, allowDevHttp = false, signal?: AbortSignal) {
         this.name = name;
         this.cfg = cfg;
         this.allowPreStandard = allowPreStandard;
         this.allowDevHttp = allowDevHttp;
+        this.#signal = signal;
     }
 
     async #post(
@@ -311,7 +321,7 @@ export class UpstreamMcpClient {
             redirect: 'manual',
             headers,
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+            signal: this.#signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
         if (res.status >= 300 && res.status < 400) {
             await res.body?.cancel();
@@ -320,6 +330,10 @@ export class UpstreamMcpClient {
         if (!expectResponse) {
             await res.body?.cancel();
             return { res, raw: '' };
+        }
+        if (res.status === 401 || (res.status === 404 && this.session?.sessionId)) {
+            await res.body?.cancel();
+            throw new HttpStatusError(res.status, `HTTP ${res.status} from upstream MCP server`);
         }
         const raw = await readTextCapped(res);
         if (!res.ok) {
@@ -421,6 +435,11 @@ export class UpstreamMcpClient {
             const { res, raw } = await this.#post({ jsonrpc: '2.0', id, method, params: wireParams }, wireHeaders);
             return parseJsonRpcResponse(res.headers.get('content-type') ?? 'application/json', raw, id);
         } catch (err) {
+            if (err instanceof ProtocolError ||
+                (err instanceof HttpStatusError && [400, 401, 404, 405, 406, 410, 415, 426].includes(err.status)) ||
+                (err instanceof RpcError && (err.code === -32600 || err.code === -32601))) {
+                this.session = undefined;
+            }
             if (err instanceof RpcError && s.declaration === 'pre-standard' && err.code <= -32011 && err.code >= -32015) {
                 throw new RpcError(err.code - 12, err.message);
             }
