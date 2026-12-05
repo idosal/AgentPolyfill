@@ -71,7 +71,7 @@ Copilot was not checked. A polyfill would be a second client
 ::: code-group
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-skills@agent-polyfill
 ```
 

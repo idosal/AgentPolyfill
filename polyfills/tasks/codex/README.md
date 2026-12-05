@@ -32,12 +32,12 @@ Watch Codex approve the report, wake when it finishes and retrieve the result.
 Add the [AgentPolyfill](../../../README.md) marketplace and install the plugin.
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-tasks@agent-polyfill
 ```
 
-From a local checkout, pass its path to `codex plugin marketplace add` in place
-of `idosal/AgentPolyfill`. After installation `codex mcp list` shows
+From a local checkout, pass its path alone to `codex plugin marketplace add`:
+`--sparse` works only with a Git source. After installation `codex mcp list` shows
 `mcp-tasks`. Checked with a local marketplace checkout in Codex 0.172.0.
 
 You need:

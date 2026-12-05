@@ -125,7 +125,11 @@ It states:
     the two-step form: `/plugin marketplace add idosal/AgentPolyfill`, then
     `/plugin install <plugin>@agent-polyfill`.
   - In Codex:
-    `codex plugin marketplace add idosal/AgentPolyfill && codex plugin add <plugin>@agent-polyfill`.
+    `codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add <plugin>@agent-polyfill`.
+    The two `--sparse` paths are the Codex catalog and the polyfills. Keep
+    them: without them Codex 0.172 clones every branch of the repository with
+    its whole history. From a clone, pass the path alone, since `--sparse`
+    works only with a Git source.
   - In Pi: lead with `pi install git:github.com/idosal/AgentPolyfill`, which
     installs Apps, Events, Skills, Server Cards and Tasks together. For one form alone,
     clone `https://github.com/idosal/AgentPolyfill.git`, enter `AgentPolyfill`,

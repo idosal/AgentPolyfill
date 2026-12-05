@@ -54,7 +54,7 @@ The plugin offers links for Streamable HTTP remotes without headers or secrets. 
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-server-cards@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-server-cards@agent-polyfill
 ```
 
 The first command adds the [AgentPolyfill](../../../README.md) marketplace

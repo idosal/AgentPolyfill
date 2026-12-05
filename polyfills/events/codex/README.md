@@ -22,7 +22,7 @@ own servers yet. Details are in [Spec and conformance](#spec-and-conformance).
 ## Install
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-events@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-events@agent-polyfill
 ```
 
 The first command adds the [AgentPolyfill](../../../README.md) marketplace,

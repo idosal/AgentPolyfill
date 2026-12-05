@@ -29,7 +29,7 @@ met in Codex: see [Limits](#limits). Both forms share their client logic, in
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-skills@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-skills@agent-polyfill
 ```
 
 That adds the [AgentPolyfill](../../../README.md) marketplace and installs the

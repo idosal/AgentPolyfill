@@ -52,7 +52,7 @@ in [Spec and conformance](#spec-and-conformance).
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add ard-discovery@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add ard-discovery@agent-polyfill
 ```
 
 With the marketplace already added, `codex plugin add ard-discovery@agent-polyfill`

@@ -106,7 +106,7 @@ For someone who has never seen the repository:
 Install instructions depend on the host:
 
 - **Claude Code:** `/plugin install <plugin> --marketplace idosal/AgentPolyfill`.
-- **Codex:** `codex plugin marketplace add idosal/AgentPolyfill && codex plugin add <plugin>@agent-polyfill`.
+- **Codex:** `codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add <plugin>@agent-polyfill`.
 - **Pi:** lead with `pi install git:github.com/idosal/AgentPolyfill`, which
   installs Apps, Events, Skills, Server Cards and Tasks together. Keep the clone path,
   `pi install ./polyfills/<extension>/pi/extension`, as the alternative for

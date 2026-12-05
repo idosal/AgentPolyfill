@@ -26,9 +26,10 @@ It includes Apps, Events and Server Cards.
 ```
 
 **Codex** · With Codex 0.170+ and Node.js 20+, add the marketplace once, then install Events and Skills for the examples below.
+The two `--sparse` paths fetch the plugins alone; without them Codex downloads the whole repository and its history.
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-events@agent-polyfill
 codex plugin add mcp-skills@agent-polyfill
 ```
