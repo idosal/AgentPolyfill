@@ -133,17 +133,19 @@ try {
 
     for (const k of [key, fresh.key]) await call('delete_my_data', { key: k });
 
-    // Over the key's rate limit, a check still answers with what is stored.
+    // Over the key's rate limit (120 a minute), a check still answers with what is stored. A burst can
+    // straddle the limiter's window, so keep checking until the limit applies: 250 checks fill one window.
     const burst = (await call('watch_event', { server: PUB, event: 'slow.tick' })).key;
-    let limited = 0;
-    for (let i = 0; i < 130; i++) {
+    let checks = 0, limited = 0;
+    while (limited < 5 && checks < 250) {
         const c = await raw('check_events', { key: burst });
-        assert.equal(c.isError, false, `check ${i}: ${JSON.stringify(c.value)}`);
+        assert.equal(c.isError, false, `check ${checks}: ${JSON.stringify(c.value)}`);
         assert.ok(Array.isArray(c.value.events));
+        checks++;
         if (c.value.errors?.some((e) => /too many requests/i.test(e))) limited++;
     }
     assert.ok(limited > 0, 'the rate limit never applied');
-    step(`130 checks in a row: none failed; ${limited} over the limit returned the stored events without polling`);
+    step(`${checks} checks in a row: none failed; ${limited} over the limit returned the stored events without polling`);
     // Other calls on this key stay limited for a minute; an unused key is deleted after 30 days.
     await raw('delete_my_data', { key: burst });
     console.log('PASS');
