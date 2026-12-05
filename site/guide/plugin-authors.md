@@ -65,10 +65,15 @@ Everywhere:
 
 ### A server that ships inside your plugin
 
-The Events polyfill serves the MCP servers in the person's own configuration.
-In Claude Code and Codex it does not serve a server that a plugin ships. If
-your plugin ships its server, installing the polyfill is not enough for Events
-there: the person also has to add your server to their own configuration.
+The Events, Skills, Tasks, Apps and Files polyfills act on MCP servers the
+person uses. In Pi and OpenCode that includes a server a plugin ships. In
+Claude Code, Codex, Copilot CLI, Antigravity, Hermes and Muse Code they read
+the person's own configuration, and do not serve a server that a plugin ships.
+
+So if your plugin ships its server, installing the polyfill is not enough on
+those six hosts: the person also has to add your server to their own
+configuration. Server Cards and ARD discovery find servers by domain and are
+not affected.
 
 ## Claude Code
 
