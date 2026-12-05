@@ -12,7 +12,7 @@ import { approvedSources } from '../../../skills/grok-bot/owner-login/event-gran
 import { privateFile } from './private-file.ts';
 import { RoutineInbox, readBatch, inboxStatus } from './inbox.mjs';
 export { readBatch };
-import { destination, notification } from './routine.mjs';
+import { destination, notification, Refused, resendDelay } from './routine.mjs';
 import { loginJob } from './login.mjs';
 import example from '../config.example.json' with { type: 'json' };
 
@@ -215,7 +215,8 @@ export async function startBridge({
         if (once) spool.armedAt = Date.now();
         const summaries = config.payload ? config.payload === 'summary' : !spool.state.referenceOnly;
         const watchSettings = new Map();
-        let held = !!spool.state.attempt && !retry;
+        // A refused batch isn't held: Grok started no run, so the watcher sends it again.
+        let held = !!spool.state.attempt && !spool.state.attempt.refusedUntil && !retry;
         cleanup = setInterval(() => {
             try {
                 spool.prune();
@@ -243,7 +244,7 @@ export async function startBridge({
         async function flush() {
             const now = Date.now();
             const wakes = spool.state.wakes.filter((t) => t > now - HOUR);
-            const due = Math.max((wakes.at(-1) ?? 0) + gap, wakes.length >= cap ? wakes[0] + HOUR : 0);
+            const due = Math.max((wakes.at(-1) ?? 0) + gap, wakes.length >= cap ? wakes[0] + HOUR : 0, spool.state.attempt?.refusedUntil ?? 0);
             if (now < due) {
                 timer = setTimeout(() => {
                     timer = undefined;
@@ -264,7 +265,16 @@ export async function startBridge({
             }
             const body = spool.reserve(records, (batch, rows) => notification(batch, rows, watchSettings, summaries));
             const batch = ref(spool.state.attempt);
-            await dest.send(body);
+            if (spool.state.attempt.refusedUntil) spool.resend();
+            try {
+                await dest.send(body);
+            } catch (e) {
+                if (!(e instanceof Refused)) throw e;
+                const until = Date.now() + resendDelay(e.retryAfter, (spool.state.attempt.refusals ?? 0) + 1);
+                spool.refuse(until);
+                log('Grok refused batch ' + batch + ' (' + e.message + '), so it started no run. Sending it again at ' + new Date(until).toISOString() + '.');
+                return;
+            }
             spool.accept(batch);
             if (once) {
                 held = true;
@@ -328,6 +338,8 @@ export async function startBridge({
         await Promise.all(activeServers.map(startSource));
         if (held && spool.state.attempt)
             log('Held batch ' + ref(spool.state.attempt) + '. Check the destination, then use --accepted BATCH or --retry.');
+        else if (spool.state.attempt?.refusedUntil)
+            log('Grok refused batch ' + ref(spool.state.attempt) + ' earlier. Sending it again from ' + new Date(spool.state.attempt.refusedUntil).toISOString() + '.');
         schedule();
         return stop;
     } catch (error) {
@@ -362,7 +374,8 @@ export async function runCli([command, ...args]) {
         const inbox = inboxStatus(dir);
         const startAtLogin = process.platform === 'darwin' ? loginJob(dir).installed() : 'unsupported';
         const recovery = [];
-        if (inbox.heldBatch) {
+        if (inbox.refused) recovery.push('Grok refused batch '+inbox.heldBatch+', so it started no run. The watcher sends it again from '+inbox.refused.resendAfter+'.');
+        else if (inbox.heldBatch) {
             const quote = value => "'"+String(value).replaceAll("'", "'\\''")+"'";
             const cli = 'GROK_EVENTS_HOME='+quote(dir)+' '+quote(process.execPath)+' '+quote(process.argv[1]);
             const ids = inbox.heldIdentifiers?.join(', ');
@@ -375,7 +388,7 @@ export async function runCli([command, ...args]) {
             recovery.push('If delivery is uncertain, leave the batch held. An explicit retry can send a duplicate.');
         }
         const state = {profile:dir,initialized:true,watches,owner,...inbox,startAtLogin,...(recovery.length && {recovery:recovery.join(' '),recoverySteps:recovery})};
-        console.log(human ? ['Watcher profile: '+dir,'Queued: '+inbox.pending+'   Held: '+(inbox.heldBatch ?? 'none'),
+        console.log(human ? ['Watcher profile: '+dir,'Queued: '+inbox.pending+'   Held: '+(inbox.heldBatch ? inbox.heldBatch+(inbox.refused ? ' (refused, to be sent again)' : '') : 'none'),
             'Last accepted: '+(inbox.lastAccepted?.batch ?? 'none recorded'),'Start at login: '+startAtLogin,...recovery].join('\n') : JSON.stringify(state,null,2));
         return;
     }

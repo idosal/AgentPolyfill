@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startBridge, readBatch } from '../src/bridge.mjs';
-import { destination } from '../src/routine.mjs';
+import { destination, Refused, resendDelay } from '../src/routine.mjs';
 
 const routineUrl = 'https://api2.cursor.sh/automations/webhook/01234567-1234-1234-1234-123456789abc';
 function inspect(dir, fn) {
@@ -59,7 +59,8 @@ function world(t, mode = 'push') {
         stop;
     const post = async (url, opts) => {
         calls.push({ url: String(url), opts, body: JSON.parse(opts.body) });
-        return Response.json(fail ? {} : { id: 'test-message-id' }, { status: fail ? 503 : 200 });
+        const status = fail === true ? 503 : fail || 200;
+        return Response.json(fail ? {} : { id: 'test-message-id' }, { status, headers: status === 408 || status === 429 ? { 'retry-after': '1' } : {} });
     };
     async function close() {
         if (stop) {
@@ -178,6 +179,57 @@ test('operator can confirm an ambiguous delivery; hourly allowance survives rest
     await sleep(1250);
     assert.equal(w.calls.length, 1);
     assert.equal(w.acknowledged(), 1);
+});
+
+test('a refused wake is sent again unchanged, after Retry-After and after a restart', async (t) => {
+    const w = world(t);
+    w.setFail(408);
+    await w.start();
+    w.emit('one');
+    await until(() => w.calls.length === 1);
+    w.setFail(429);
+    await until(() => w.calls.length === 2);
+    await sleep(100);
+    assert.equal(ledger(w.dir).attempt.refusals, 2);
+    await w.close();
+    w.setFail(false);
+    await w.start();
+    await until(() => w.acknowledged() === 1);
+    assert.equal(w.calls.length, 3);
+    assert.ok(w.calls.every((c) => c.opts.body === w.calls[0].opts.body));
+    assert.equal(ledger(w.dir).attempt, null);
+});
+
+test('an unclear answer to a resent wake stays held', async (t) => {
+    const w = world(t);
+    w.setFail(429);
+    await w.start();
+    w.emit('one');
+    await until(() => w.calls.length === 1);
+    w.setFail(true);
+    await until(() => w.calls.length === 2);
+    assert.equal(ledger(w.dir).attempt.refusedUntil, undefined);
+    await w.close();
+    w.setFail(false);
+    await w.start();
+    await sleep(1500);
+    assert.equal(w.calls.length, 2);
+    assert.equal(w.acknowledged(), 0);
+});
+
+test('only HTTP 408 and 429 are refusals; Retry-After sets the resend, within a second to an hour', async () => {
+    const env = { GROK_ROUTINE_URL: routineUrl, GROK_ROUTINE_KEY: 'test-routine-key' };
+    const answer = (status, headers) => destination(env, async () => new Response(null, { status, headers })).send('e1-e1');
+    for (const status of [408, 429]) await assert.rejects(answer(status, { 'retry-after': '7' }), (e) => e instanceof Refused && e.retryAfter === '7');
+    for (const status of [202, 500, 502, 503, 504]) await assert.rejects(answer(status, { 'retry-after': '7' }), (e) => !(e instanceof Refused));
+    const now = Date.parse('2026-12-05T10:00:00Z');
+    assert.equal(resendDelay('7', 1, now), 7000);
+    assert.equal(resendDelay('Sat, 05 Dec 2026 10:02:00 GMT', 1, now), 120000);
+    assert.equal(resendDelay('Sat, 05 Dec 2026 09:00:00 GMT', 1, now), 1000);
+    assert.equal(resendDelay('0', 1, now), 1000);
+    assert.equal(resendDelay('86400', 1, now), 3600000);
+    assert.deepEqual([1, 2, 3, 4, 5, 9].map((n) => resendDelay(null, n, now)), [60000, 120000, 240000, 480000, 900000, 900000]);
+    assert.equal(resendDelay('soon', 1, now), 60000);
 });
 
 test('Grok Bot requires a TLS endpoint and the documented 200 response', async () => {

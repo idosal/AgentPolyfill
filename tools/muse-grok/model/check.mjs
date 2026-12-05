@@ -7,8 +7,9 @@ const models = [
     ['GrokPublicSkillRead', ['ApprovedCurrentFile', 'AtMostOneRead'], {
         'host-forwards-denial': 'ApprovedCurrentFile', 'stale-manifest': 'ApprovedCurrentFile',
         'lost-route': 'ApprovedCurrentFile', 'replay': 'AtMostOneRead' }],
-    ['RoutineDelivery', ['NoAutomaticReplay', 'ExactRetryBody', 'OnlyAcceptedReads', 'UnsentRetained'],
-        { 'automatic-retry': 'NoAutomaticReplay', 'rebuilt-retry': 'ExactRetryBody', 'read-held': 'OnlyAcceptedReads' }],
+    ['RoutineDelivery', ['NoAutomaticReplay', 'ExactRetryBody', 'OnlyAcceptedReads', 'UnsentRetained', 'RefusalNotDelivery'],
+        { 'automatic-retry': 'NoAutomaticReplay', 'rebuilt-retry': 'ExactRetryBody', 'read-held': 'OnlyAcceptedReads',
+          'resend-unclear': 'NoAutomaticReplay', 'keep-refusal': 'NoAutomaticReplay', 'accept-refusal': 'RefusalNotDelivery' }],
     ['TaskHandles', ['EnabledOnly', 'BoundHandle'], {
         'global-allowlist': 'EnabledOnly', 'expired-handle': 'BoundHandle', 'wrong-publisher': 'BoundHandle' }],
     ['TaskChoice', ['FreshQuestion', 'AtMostOnce'], {
@@ -59,20 +60,28 @@ try {
         writeFileSync(join(cwd, file), contents);
         console.log('EventsGrant / ' + name + ' (' + checkModel(cwd, 'EventsGrant', file, expected) + ' distinct states)');
     }
-    // Replay the same ordered actions asserted by the packaged watcher test. The model must reach
-    // the final observation as well as satisfy the ordinary safety invariants on the way.
-    const trace = JSON.parse(readFileSync(new URL('lost-ack.json', import.meta.url)));
-    const next = trace.map((action, i) => {
-        if (!['Append', 'Reserve', 'Post', 'Crash', 'Restart', 'Accept', 'Read'].includes(action)) throw Error('Unknown trace action');
-        return `    \\/ /\\ step = ${i} /\\ ${action} /\\ step' = step + 1`;
-    }).join('\n');
-    const replay = ['---- MODULE LostAckReplay ----', 'EXTENDS RoutineDelivery', 'VARIABLE step',
-        'Start == Init /\\ step = 0', 'Advance ==', next,
-        `Unreached == ~(step = ${trace.length} /\\ through = 2 /\\ {1} \\in exposed)`, '===='].join('\n');
-    writeFileSync(join(cwd, 'LostAckReplay.tla'), replay);
-    writeFileSync(join(cwd, 'LostAckReplay.cfg'), 'INIT Start\nNEXT Advance\nCONSTANT Fault = "none"\nINVARIANT NoAutomaticReplay ExactRetryBody OnlyAcceptedReads UnsentRetained Unreached\nCHECK_DEADLOCK FALSE\n');
-    checkModel(cwd, 'LostAckReplay', 'LostAckReplay.cfg', 'Unreached');
-    console.log('Lost-ack replay reached the operator-confirmed first batch and accepted second batch.');
+    // Replay the same ordered actions asserted by the packaged watcher test, and by the watcher's
+    // refusal test. The model must reach the final observation as well as satisfy the ordinary
+    // safety invariants on the way.
+    const replays = [
+        ['LostAckReplay', JSON.parse(readFileSync(new URL('lost-ack.json', import.meta.url))), 'through = 2 /\\ {1} \\in exposed',
+            'Lost-ack replay reached the operator-confirmed first batch and accepted second batch.'],
+        ['RefusedRestartReplay', ['Append', 'Reserve', 'Post', 'Refuse', 'Crash', 'Restart', 'Resend', 'Post', 'Accept'], 'through = 1 /\\ sends = 2',
+            'Refused-restart replay sent the refused batch again after a restart, and it was accepted.']
+    ];
+    for (const [name, trace, reached, message] of replays) {
+        const next = trace.map((action, i) => {
+            if (!['Append', 'Reserve', 'Post', 'Refuse', 'Resend', 'Crash', 'Restart', 'Accept', 'Read'].includes(action)) throw Error('Unknown trace action');
+            return `    \\/ /\\ step = ${i} /\\ ${action} /\\ step' = step + 1`;
+        }).join('\n');
+        const replay = ['---- MODULE ' + name + ' ----', 'EXTENDS RoutineDelivery', 'VARIABLE step',
+            'Start == Init /\\ step = 0', 'Advance ==', next,
+            `Unreached == ~(step = ${trace.length} /\\ ${reached})`, '===='].join('\n');
+        writeFileSync(join(cwd, name + '.tla'), replay);
+        writeFileSync(join(cwd, name + '.cfg'), 'INIT Start\nNEXT Advance\nCONSTANT Fault = "none"\nINVARIANT NoAutomaticReplay ExactRetryBody OnlyAcceptedReads UnsentRetained RefusalNotDelivery Unreached\nCHECK_DEADLOCK FALSE\n');
+        checkModel(cwd, name, name + '.cfg', 'Unreached');
+        console.log(message);
+    }
 
 } finally {
     rmSync(cwd, { recursive: true, force: true });

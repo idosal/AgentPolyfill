@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RoutineInbox, readBatch } from '../src/inbox.mjs';
+import { RoutineInbox, inboxStatus, readBatch } from '../src/inbox.mjs';
 
 const binding = 'routine-a';
 const options = { retentionMs: 3600000 };
@@ -112,5 +112,25 @@ test('legacy state imports once with a held reference, unread events and the ori
         ['unread']
     );
     assert.equal(box.append(record('new')).id, 'e5');
+    box.close();
+});
+
+test('a refusal is kept across a restart and cleared before the batch is sent again', (t) => {
+    const dir = directory(t);
+    let box = new RoutineInbox(dir, binding, options);
+    box.appendMany([record('first')]);
+    const held = issue(box);
+    const until = Date.parse('2026-12-05T10:00:00Z');
+    box.refuse(until);
+    box.close();
+    box = new RoutineInbox(dir, binding, options);
+    assert.deepEqual(box.state.attempt, { first: 1, last: 1, refusedUntil: until, refusals: 1 });
+    assert.deepEqual(inboxStatus(dir).refused, { times: 1, resendAfter: '2026-12-05T10:00:00.000Z' });
+    box.resend();
+    box.close();
+    box = new RoutineInbox(dir, binding, options);
+    assert.deepEqual(box.state.attempt, { first: 1, last: 1, refusals: 1 });
+    assert.equal(inboxStatus(dir).refused, undefined);
+    assert.equal(inboxStatus(dir).heldBatch, held);
     box.close();
 });
