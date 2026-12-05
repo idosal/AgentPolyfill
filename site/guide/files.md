@@ -49,12 +49,12 @@ In T3 Code, the same extension works through T3's Pi provider: the question appe
 
 ### OpenCode
 
-```sh
-opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/files/opencode/plugin'
-```
+Install it from a clone of the repository, which has to stay: add the full path of
+`polyfills/files/opencode/plugin` to `plugins` in OpenCode's configuration.
 
-That adds it to `plugins` in your global `opencode.json`; reopen the project to load it.
-Replace `main` with a commit to pin a version.
+```json
+{ "plugins": ["/path/to/AgentPolyfill/polyfills/files/opencode/plugin"] }
+```
 
 Requires OpenCode 2.4.1+. [OpenCode setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/opencode).
 
