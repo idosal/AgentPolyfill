@@ -66,7 +66,7 @@ It comes with this skill: `scripts/events-cloud/module.json` is the whole Events
    ```
 
    If it says the module wasn't copied exactly, try once more; if it still fails, stop and tell the user.
-3. Its address is `https://{script}.{subdomain}.workers.dev/mcp`; a new subdomain can take a few minutes to answer. Ask the user to add it in **Connect apps → Add a custom connector → Remote HTTPS**, named `agentpolyfill-events-cloud`, with no headers. Once it is connected, follow its instructions for the watch they asked for.
+3. Its address is `https://{script}.{subdomain}.workers.dev/mcp`; a new subdomain can take a few minutes to answer. Ask the user to add it in **Connect apps → Add a custom connector → Remote HTTPS**, named `my-events-cloud` (so it doesn't clash with the hosted add-on's connector), with no headers. Once it is connected, follow its instructions for the watch they asked for.
 
 ### Signing in on the user's Mac
 
