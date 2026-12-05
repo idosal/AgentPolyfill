@@ -122,15 +122,16 @@ async function copyOne({ file, from, sha256: expected }, optional) {
 }
 
 // A file in the store (a path from the repository's root, at the commit
-// media.json names), written to target once its SHA-256 matches. A failed
-// request is tried three times; a file with the wrong hash is not.
+// media.json names), written to target once its SHA-256 matches. A request
+// that fails, or takes more than two minutes, is tried three times; a file
+// with the wrong hash is not.
 async function download(path, target, expected) {
   const url = new URL(path, manifest.store).href
   console.log(`media: downloading ${url}`)
   let bytes
   for (let attempt = 1; ; attempt++) {
     try {
-      const response = await fetch(url, { redirect: 'follow' })
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       bytes = Buffer.from(await response.arrayBuffer())
       break
