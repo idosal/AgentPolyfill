@@ -34,6 +34,8 @@ type Login = { id: string; link: string; url: string; issuer: string; scope: str
 type State = { version: 1; links: Record<string, { hub: string; operator: string | null }>; logins: Login[] };
 type Watch = { id: string; server: string; event: string; arguments: Record<string, unknown>; cursor: string | null; created: string; fresh: boolean };
 type Result = { watch: string; events?: Occurrence[]; cursor?: string | null; problem?: string };
+/** From the cloud: Grok's routine has not checked since then, or never has. */
+type Stalled = { since?: unknown; never?: unknown };
 type Store = { read(): Promise<any>; write(value: unknown): Promise<void>; forget(): Promise<void>; serializeRefresh?<T>(fn: () => Promise<T>): Promise<T> };
 export type Deps = {
     dir: string;
@@ -41,6 +43,8 @@ export type Deps = {
     open: (url: URL) => Promise<void>;
     store: (item: { key: string }) => Store;
     say: (line: string) => void;
+    /** Shows the user something on their Mac, as a notification, when nothing else would. */
+    notify?: (line: string) => void;
     /** Keeps the helper running after the user signs in, until they sign out. */
     background: { on(): void; off(): void };
 };
@@ -182,7 +186,8 @@ export class Watcher {
     async #link(link: string, hub: string, logins: Login[]) {
         const key = (await this.d.store(keyItem(link)).read())?.key;
         if (!KEY_RE.test(key)) throw Error('The watch key is missing from the Keychain. Ask Grok to sign in again.');
-        const { watches } = (await cloud(this.d, hub, '/helper/sync', {}, key)) as { watches: Watch[] };
+        const { watches, routineStalled } = (await cloud(this.d, hub, '/helper/sync', {}, key)) as { watches: Watch[]; routineStalled?: Stalled };
+        if (routineStalled && this.#once(`stalled:${link}:${String(routineStalled.since)}`)) this.#stalled(routineStalled);
         const results: Result[] = [];
         const servers: ReturnType<typeof typesOf>[] = [];
         const signedOutOf: string[] = [];
@@ -219,6 +224,19 @@ export class Watcher {
             }
         }
         if (results.length || servers.length || signedOutOf.length) await cloud(this.d, hub, '/helper/sync', { results, servers, signedOut: signedOutOf }, key);
+    }
+
+    /**
+     * Grok stops a routine's checks after some fail, and says nothing. The events this Mac sends
+     * then wait in the cloud unseen, so say it here, once per stop: re-saving the routine restarts it.
+     */
+    #stalled(s: Stalled) {
+        const since = typeof s.since === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s.since) ? new Date(s.since) : undefined;
+        const line = since && s.never !== true
+            ? `Grok stopped checking for your events at ${since.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Open Grok and ask it to re-save the "AgentPolyfill events" routine.`
+            : 'Grok hasn\'t started checking for your events. Open Grok and ask it to set up the "AgentPolyfill events" routine.';
+        this.d.say(line);
+        this.d.notify?.(line);
     }
 
     #once(what: string): boolean {
@@ -393,6 +411,11 @@ export function loginItem(dir: string, self: string): Deps['background'] {
     };
 }
 
+/** A macOS notification. The text goes to the script as an argument, never into it. */
+export function notify(line: string): void {
+    spawnSync('/usr/bin/osascript', ['-e', 'on run argv', '-e', 'display notification (item 1 of argv) with title "AgentPolyfill Events"', '-e', 'end run', line.slice(0, 300)], { timeout: 10_000, stdio: 'ignore' });
+}
+
 /** The Keychain, through a small native module. It comes inside this file, and macOS loads it only from its own. */
 export function keychainStore(dir: string, native: () => Uint8Array): Deps['store'] {
     let Entry: unknown;
@@ -419,7 +442,7 @@ export async function main(argv: string[], self: string, native: () => Uint8Arra
     if (process.platform !== 'darwin') throw Error('Signing in needs macOS: the login is kept in its Keychain.');
     const dir = defaultDir();
     const foreground = args.includes('--foreground');
-    const d: Deps = { dir, fetch, open: openBrowser, store: keychainStore(dir, native), say: (line) => console.log(line),
+    const d: Deps = { dir, fetch, open: openBrowser, store: keychainStore(dir, native), say: (line) => console.log(line), notify,
         background: foreground ? { on() {}, off() {} } : loginItem(dir, self) };
     const rest = args.filter((a) => a !== '--foreground');
     if (action === 'connect' && rest.length === 2) {

@@ -14,6 +14,10 @@ When the user asks to be told when something happens on an MCP server:
 
 Remove a watch with `unwatch_event` when the user no longer needs it, and use `delete_my_data` if the user asks to remove everything stored for them.
 
+## If the routine stops checking
+
+Grok stops a routine's checks after some of them fail, and says nothing. When that happens, `watch_event`, `sign_in` and `list_watches` return `routineStalled`. Do what its `fix` says right away: unless the user turned the routine off, re-save its trigger unchanged. Then report each event in `routineStalled.missed`, since once re-saved, the routine counts events already waiting as seen. When the user asks about their events or says their Mac told them Grok stopped checking, call `list_watches` with the routine's key to find out.
+
 ## Servers that need the user's login
 
 When `watch_event` returns `signIn`, the server offers events only to someone signed in. Create the routine as usual, then follow **Signing in on the user's Mac** in the **agentpolyfill** skill, which carries the helper it needs. If you don't have that skill, tell the user these events also need the AgentPolyfill plugin for Grok Bot, which is free and needs no setup. Don't get the helper from anywhere else.

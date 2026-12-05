@@ -16,7 +16,7 @@ const KEY = 'ape_' + 'k'.repeat(43);
 function cloud(server) {
     const c = {
         codes: new Map([[CODE, { key: KEY, server, event: 'job.status_changed', note: 'Tell me when it ends', operator: 'Someone' }]]),
-        watches: [], results: [], servers: [], signedOut: [], deleted: false,
+        watches: [], results: [], servers: [], signedOut: [], deleted: false, stalled: undefined,
         async handle(req) {
             const body = await req.json();
             if (new URL(req.url).pathname === '/helper/link') {
@@ -33,7 +33,7 @@ function cloud(server) {
                 const w = c.watches.find((x) => x.id === r.watch);
                 if (w && !r.problem) Object.assign(w, { cursor: r.cursor, fresh: false });
             }
-            return Response.json({ watches: c.watches });
+            return Response.json({ watches: c.watches, ...(c.stalled ? { routineStalled: c.stalled } : {}) });
         },
     };
     return c;
@@ -45,7 +45,7 @@ function setup(t, options) {
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const pub = publisher(PUB, options);
     const hub = cloud(pub.resource);
-    const items = new Map(), said = [], sent = [];
+    const items = new Map(), said = [], sent = [], notified = [];
     const background = { state: 'off', on() { this.state = 'on'; }, off() { this.state = 'off'; } };
     const route = async (input, init) => {
         const req = new Request(input, init);
@@ -55,7 +55,7 @@ function setup(t, options) {
         throw Error('unexpected request to ' + req.url);
     };
     const d = {
-        dir, fetch: route, say: (l) => said.push(l), background,
+        dir, fetch: route, say: (l) => said.push(l), notify: (l) => notified.push(l), background,
         store: ({ key }) => ({ read: async () => items.get(key) && JSON.parse(items.get(key)), write: async (v) => void items.set(key, JSON.stringify(v)), forget: async () => void items.delete(key) }),
         // The user's browser: reads the page, answers it, and follows where it leads.
         open: async (url) => void browse(url),
@@ -71,7 +71,7 @@ function setup(t, options) {
         const back = await pub.handle(new Request(res.headers.get('location')));
         await fetch(back.headers.get('location'));
     }
-    return { d, dir, pub, hub, items, said, sent, background, page: () => shown, answering: (fn) => { answer = fn; } };
+    return { d, dir, pub, hub, items, said, sent, notified, background, page: () => shown, answering: (fn) => { answer = fn; } };
 }
 
 test('signs in on the page, watches with that login, and hands back only events', async (t) => {
@@ -101,6 +101,30 @@ test('signs in on the page, watches with that login, and hands back only events'
     assert.ok(!readFileSync(join(x.dir, 'state.json'), 'utf8').match(/at_|rt_|ape_/), 'no login or watch key on disk');
     assert.equal(statSync(join(x.dir, 'state.json')).mode & 0o077, 0);
     assert.ok(!x.pub.calls.some((m) => m.startsWith('tools/')), 'only Events methods');
+});
+
+test('tells the user on their Mac, once per stop, when Grok\'s routine stops checking', async (t) => {
+    const x = setup(t);
+    x.hub.watches.push(watch(x.pub.resource));
+    await connect(x.d, HUB, CODE);
+    const w = new Watcher(x.d);
+    await w.round();
+    assert.deepEqual(x.notified, []);
+    x.hub.stalled = { since: '2026-12-05T08:35:17.631Z', never: false };
+    await w.round();
+    await w.round();
+    assert.equal(x.notified.length, 1, 'said once, not every round');
+    assert.match(x.notified[0], /^Grok stopped checking for your events at .+\. Open Grok and ask it to re-save the "AgentPolyfill events" routine\.$/);
+    assert.ok(x.said.includes(x.notified[0]));
+    x.hub.stalled = undefined;
+    await w.round();
+    x.hub.stalled = { since: '2026-12-05T09:45:00.000Z', never: false };
+    await w.round();
+    assert.equal(x.notified.length, 2, 'a later stop is told again');
+    // What the cloud says is only a time: anything else is not repeated.
+    x.hub.stalled = { since: 'x" & do shell script "y', never: true };
+    await w.round();
+    assert.equal(x.notified[2], 'Grok hasn\'t started checking for your events. Open Grok and ask it to set up the "AgentPolyfill events" routine.');
 });
 
 test('a server that refuses some requests as too many is asked again', async (t) => {

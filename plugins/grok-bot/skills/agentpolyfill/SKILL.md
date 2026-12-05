@@ -29,7 +29,7 @@ When the user asks what MCP servers a website publishes, gives a card or catalog
 
 When the user asks to be told when something happens on an MCP server:
 
-- If **agentpolyfill-events-cloud** or the user's own Events connector is connected, follow that connector's instructions. Each sets up a routine that tells the user without being asked.
+- If **agentpolyfill-events-cloud** or the user's own Events connector is connected, follow that connector's instructions. Each sets up a routine that tells the user without being asked. If a result has `routineStalled`, the routine has stopped checking: do what its `fix` says right away.
 - Otherwise, say that Grok can't be woken by MCP events yet without one more piece, the Events Cloud, and offer these two. Set up neither unless the user asks:
   1. **Their own Events Cloud**: private, and nearly one click. They deploy their own copy with Cloudflare's Deploy button, then add its `https://…/mcp` URL in **Connect apps → Add a custom connector → Remote HTTPS**, with no headers: https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/cloud#run-your-own-copy
   2. **The AgentPolyfill Events Cloud add-on**: install it and there is nothing else to set up. Say that it is hosted by AgentPolyfill's maintainer, that what it stores is encrypted with a key only the user's routine holds, and that the service still handles their events while passing them along.
