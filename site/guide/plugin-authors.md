@@ -63,6 +63,13 @@ Everywhere:
   it asks nothing and looks again next time.
 - On "Not now" or a failed install, the person is given the lines to type.
 
+### A server that ships inside your plugin
+
+The Events polyfill serves the MCP servers in the person's own configuration.
+In Claude Code and Codex it does not serve a server that a plugin ships. If
+your plugin ships its server, installing the polyfill is not enough for Events
+there: the person also has to add your server to their own configuration.
+
 ## Claude Code
 
 The polyfill is an entry in your `optionalDependencies`, and a hooks module
