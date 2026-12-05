@@ -114,7 +114,7 @@ test('tells the user on their Mac, once per stop, when Grok\'s routine stops che
     await w.round();
     await w.round();
     assert.equal(x.notified.length, 1, 'said once, not every round');
-    assert.match(x.notified[0], /^Grok stopped checking for your events at .+\. Open Grok and ask it to re-save the "AgentPolyfill events" routine\.$/);
+    assert.match(x.notified[0], /^Grok hasn't checked for your events since .+\. Open Grok and ask it to re-save the "AgentPolyfill events" routine\.$/);
     assert.ok(x.said.includes(x.notified[0]));
     x.hub.stalled = undefined;
     await w.round();

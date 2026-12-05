@@ -227,13 +227,14 @@ export class Watcher {
     }
 
     /**
-     * Grok stops a routine's checks after some fail, and says nothing. The events this Mac sends
-     * then wait in the cloud unseen, so say it here, once per stop: re-saving the routine restarts it.
+     * Grok checks a routine less often after failed checks and can pause it, without a word. The
+     * cloud says so after hours without a check, while the events this Mac sends wait there: say it
+     * here, once per stop. Re-saving the routine restarts it.
      */
     #stalled(s: Stalled) {
         const since = typeof s.since === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(s.since) ? new Date(s.since) : undefined;
         const line = since && s.never !== true
-            ? `Grok stopped checking for your events at ${since.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Open Grok and ask it to re-save the "AgentPolyfill events" routine.`
+            ? `Grok hasn't checked for your events since ${since.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}. Open Grok and ask it to re-save the "AgentPolyfill events" routine.`
             : 'Grok hasn\'t started checking for your events. Open Grok and ask it to set up the "AgentPolyfill events" routine.';
         this.d.say(line);
         this.d.notify?.(line);

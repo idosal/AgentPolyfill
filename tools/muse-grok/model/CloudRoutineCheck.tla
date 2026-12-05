@@ -1,97 +1,88 @@
 ------------------------- MODULE CloudRoutineCheck -------------------------
-\* The Events Cloud and Grok's "Watch an app" trigger. The trigger checks the hub; after MaxFailures
-\* failed checks in a row it stops, and says nothing. A re-saved trigger's first check counts what
-\* it lists as seen and starts no run. The hub answers every check while it is up, whatever a
-\* publisher does. When no check has come for a while, the next call from the bot is told, with the
-\* events no check has listed, and the bot re-saves the trigger. Events that arrive after that are
-\* left out of the next HoldChecks checks, or until an hour passes, which takes the trigger stopping
-\* again. Assumed: at most one check by hand between a notice and the routine's next check, and a
-\* check by hand reports what it lists.
+\* The Events Cloud and Grok's "Watch an app" trigger, as observed: after two failed checks in a
+\* row the trigger skips one, then checks again; a longer outage can pause it until it is re-saved.
+\* It remembers the event ids it has reported, through a skip, a pause and a re-save, and reports
+\* the ones it hasn't seen when it checks. The hub answers every check while it is up, whatever a
+\* publisher does. With no check for a while, the bot's next call is told to re-save the trigger,
+\* and later the user's Mac shows a notification.
 EXTENDS Integers
 CONSTANT Fault
 Events == {"e1", "e2", "e3"}
-MaxFailures == 2
-HoldChecks == IF Fault = "hold-one-check" THEN 1 ELSE 2
-VARIABLES up, slow, failures, trigger, stale, received, unlisted, fresh, seen, told,
-          held, holdLeft, byHand, baseline, failedWhileUp, resaved
-vars == <<up, slow, failures, trigger, stale, received, unlisted, fresh, seen, told,
-          held, holdLeft, byHand, baseline, failedWhileUp, resaved>>
+VARIABLES up, slow, failures, trigger, gap, received, seen, told, repeated,
+          baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck
+vars == <<up, slow, failures, trigger, gap, received, seen, told, repeated,
+          baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 
-Init == /\ up = TRUE /\ slow = FALSE /\ failures = 0 /\ trigger = "running" /\ stale = FALSE
-        /\ received = {} /\ unlisted = {} /\ fresh = {} /\ seen = {} /\ told = {}
-        /\ held = {} /\ holdLeft = 0 /\ byHand = 0 /\ baseline = FALSE
-        /\ failedWhileUp = FALSE /\ resaved = FALSE
+Init == /\ up = TRUE /\ slow = FALSE /\ failures = 0 /\ trigger = "running" /\ gap = "none"
+        /\ received = {} /\ seen = {} /\ told = {} /\ repeated = FALSE
+        /\ baseline = FALSE /\ notified = FALSE /\ falseAlarm = FALSE
+        /\ failedWhileUp = FALSE /\ whilePaused = {} /\ pausedSinceCheck = FALSE
+
+\* Telling the user about events, noting any they were already told about.
+Tell(es) == /\ told' = told \cup es
+            /\ repeated' = (repeated \/ es \cap told # {})
 
 \* A publisher's event reaches the hub: from a poll that ended after its check, or from the user's Mac.
 Arrive == \E e \in Events \ received :
             /\ up
             /\ received' = received \cup {e}
-            /\ unlisted' = unlisted \cup {e}
-            /\ fresh' = fresh \cup {e}
-            /\ held' = IF holdLeft > 0 THEN held \cup {e} ELSE held
-            /\ UNCHANGED <<up, slow, failures, trigger, stale, seen, told, holdLeft, byHand, baseline, failedWhileUp, resaved>>
+            /\ whilePaused' = IF trigger = "paused" THEN whilePaused \cup {e} ELSE whilePaused
+            /\ UNCHANGED <<up, slow, failures, trigger, gap, seen, told, repeated, baseline, notified, falseAlarm, failedWhileUp, pausedSinceCheck>>
 
-\* What a check that reaches the hub lists, and what it leaves for later.
-Listed == received \ held
-Answered == /\ unlisted' = unlisted \ Listed
-            /\ fresh' = {}
-            /\ holdLeft' = IF holdLeft > 0 THEN holdLeft - 1 ELSE 0
-            /\ held' = IF holdLeft > 1 THEN held ELSE {}
-            /\ stale' = FALSE
-
-\* The trigger's check. A re-saved trigger's first check records what it lists and reports nothing.
+\* The trigger's check. The hub lists every event of the day; the trigger reports the ones it hasn't seen.
+\* (Under the baseline-on-resave control, a re-saved trigger's first check reports nothing.)
 Check == /\ trigger = "running"
          /\ IF up /\ (Fault # "wait-for-publisher" \/ ~slow)
-            THEN /\ told' = IF baseline THEN told ELSE told \cup (Listed \ seen)
-                 /\ seen' = seen \cup Listed
-                 /\ Answered
-                 /\ baseline' = FALSE /\ failures' = 0
-                 /\ UNCHANGED <<up, slow, trigger, received, byHand, failedWhileUp, resaved>>
+            THEN /\ IF baseline THEN UNCHANGED <<told, repeated>> ELSE Tell(received \ seen)
+                 /\ seen' = seen \cup received
+                 /\ failures' = 0 /\ gap' = "none" /\ notified' = FALSE /\ baseline' = FALSE /\ pausedSinceCheck' = FALSE
+                 /\ UNCHANGED <<up, slow, trigger, received, falseAlarm, failedWhileUp, whilePaused>>
             ELSE /\ failures' = failures + 1
-                 /\ trigger' = IF failures + 1 >= MaxFailures THEN "stopped" ELSE "running"
+                 /\ trigger' = CASE failures + 1 = 2 -> "skipping" [] failures + 1 >= 3 -> "paused" [] OTHER -> "running"
                  /\ failedWhileUp' = (failedWhileUp \/ up)
-                 /\ UNCHANGED <<up, slow, stale, received, unlisted, fresh, seen, told, held, holdLeft, byHand, baseline, resaved>>
+                 /\ pausedSinceCheck' = (pausedSinceCheck \/ failures + 1 >= 3)
+                 /\ UNCHANGED <<up, slow, gap, received, seen, told, repeated, baseline, notified, falseAlarm, whilePaused>>
 
-\* The bot calls check_events itself, in a chat, and reports what comes back.
-ByHand == /\ up /\ (holdLeft = 0 \/ byHand > 0)
-          /\ told' = told \cup Listed
-          /\ Answered
-          /\ byHand' = IF holdLeft > 0 THEN byHand - 1 ELSE byHand
-          /\ UNCHANGED <<up, slow, failures, trigger, received, seen, baseline, failedWhileUp, resaved>>
+\* The skipped interval passes and the trigger checks again.
+Resume == /\ trigger = "skipping" /\ trigger' = "running"
+          /\ UNCHANGED <<up, slow, failures, gap, received, seen, told, repeated, baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 
-\* Long enough without a check for the hub to count the routine as stopped.
-TimePasses == /\ trigger = "stopped" /\ ~stale /\ stale' = TRUE
-              /\ UNCHANGED <<up, slow, failures, trigger, received, unlisted, fresh, seen, told, held, holdLeft, byHand, baseline, failedWhileUp, resaved>>
+\* Time without a check, as the hub sees it: past the stall limit during a skip or a pause, past the
+\* longer limit only during a pause, since a skip ends before then.
+Elapse == /\ \/ gap = "none" /\ trigger \in {"skipping", "paused"} /\ gap' = "stall"
+             \/ gap = "stall" /\ trigger = "paused" /\ gap' = "long"
+          /\ UNCHANGED <<up, slow, failures, trigger, received, seen, told, repeated, baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 
-\* The bot calls watch_event, sign_in or list_watches and gets routineStalled: it reports the missed
-\* events and re-saves the trigger. Missed is what no check has listed, not what came since the last
-\* check: a held check lists nothing new.
-Tell == /\ up /\ stale
-        /\ told' = CASE Fault = "drop-missed" -> told
-                      [] Fault = "since-last-check" -> told \cup fresh
-                      [] OTHER -> told \cup unlisted
-        /\ holdLeft' = IF Fault = "no-hold" THEN 0 ELSE HoldChecks
-        /\ held' = {}
-        /\ byHand' = 1
-        /\ trigger' = "running" /\ failures' = 0 /\ baseline' = TRUE /\ resaved' = TRUE
-        /\ UNCHANGED <<up, slow, stale, received, unlisted, fresh, seen, failedWhileUp>>
+\* The bot calls watch_event, sign_in or list_watches and gets routineStalled: it re-saves the trigger
+\* and says only that it restarted it.
+Restart == /\ up /\ gap # "none"
+           /\ IF Fault = "report-waiting" THEN Tell(received \ seen) ELSE UNCHANGED <<told, repeated>>
+           /\ trigger' = "running" /\ failures' = 0
+           /\ baseline' = (Fault = "baseline-on-resave")
+           /\ UNCHANGED <<up, slow, gap, received, seen, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 
-\* An hour after a notice, the hold ends. Two checks come in that time unless the trigger stopped.
-HoldEnds == /\ holdLeft > 0 /\ trigger = "stopped"
-            /\ holdLeft' = 0 /\ held' = {}
-            /\ UNCHANGED <<up, slow, failures, trigger, stale, received, unlisted, fresh, seen, told, byHand, baseline, failedWhileUp, resaved>>
+\* The user's Mac shows a notification, once, after the longer limit.
+Notify == /\ up /\ ~notified
+          /\ (gap = "long" \/ (Fault = "notify-early" /\ gap = "stall"))
+          /\ notified' = TRUE
+          /\ falseAlarm' = (falseAlarm \/ ~pausedSinceCheck)
+          /\ UNCHANGED <<up, slow, failures, trigger, gap, received, seen, told, repeated, baseline, failedWhileUp, whilePaused, pausedSinceCheck>>
 
 Outage == /\ up' = ~up
-          /\ UNCHANGED <<slow, failures, trigger, stale, received, unlisted, fresh, seen, told, held, holdLeft, byHand, baseline, failedWhileUp, resaved>>
+          /\ UNCHANGED <<slow, failures, trigger, gap, received, seen, told, repeated, baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 SlowPublisher == /\ slow' = ~slow
-                 /\ UNCHANGED <<up, failures, trigger, stale, received, unlisted, fresh, seen, told, held, holdLeft, byHand, baseline, failedWhileUp, resaved>>
+                 /\ UNCHANGED <<up, failures, trigger, gap, received, seen, told, repeated, baseline, notified, falseAlarm, failedWhileUp, whilePaused, pausedSinceCheck>>
 
-Next == Arrive \/ Check \/ ByHand \/ TimePasses \/ Tell \/ HoldEnds \/ Outage \/ SlowPublisher
+Next == Arrive \/ Check \/ Resume \/ Elapse \/ Restart \/ Notify \/ Outage \/ SlowPublisher
 
 \* A publisher never makes a check fail while the hub is up.
 NoFailureWhileUp == ~failedWhileUp
+\* No event is reported twice.
+NoRepeat == ~repeated
 \* Whatever the trigger counts as seen, the user was told about.
 NoSilentLoss == seen \subseteq told
-\* Witness: a stopped trigger can be re-saved and report again.
-NeverRecovers == ~(resaved /\ trigger = "running" /\ ~baseline)
+\* The Mac says something only after a pause since the last good check, never for a skip alone.
+NoFalseAlarm == ~falseAlarm
+\* Witness: an event that arrived while the trigger was paused is reported after a restart.
+NeverReportsPaused == whilePaused \cap told = {}
 =============================================================================

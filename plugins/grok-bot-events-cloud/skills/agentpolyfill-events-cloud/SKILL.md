@@ -16,7 +16,7 @@ Remove a watch with `unwatch_event` when the user no longer needs it, and use `d
 
 ## If the routine stops checking
 
-Grok stops a routine's checks after some of them fail, and says nothing. When that happens, `watch_event`, `sign_in` and `list_watches` return `routineStalled`. Do what its `fix` says right away: unless the user turned the routine off, re-save its trigger unchanged. Then report each event in `routineStalled.missed`, since once re-saved, the routine counts events already waiting as seen. When the user asks about their events or says their Mac told them Grok stopped checking, call `list_watches` with the routine's key to find out.
+Grok checks a routine less often after some checks fail, and can pause it, without saying so. When the routine hasn't checked for a while, `watch_event`, `sign_in` and `list_watches` return `routineStalled`. Do what its `fix` says right away: unless the user turned the routine off, re-save its trigger unchanged. The routine then reports the events that waited by itself, so don't report them; tell the user in one sentence that you restarted it. When the user asks about their events, or says their Mac told them Grok hasn't checked, call `list_watches` with the routine's key to find out.
 
 ## Servers that need the user's login
 
