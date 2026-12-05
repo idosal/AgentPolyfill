@@ -139,9 +139,9 @@ hermes plugins install idosal/AgentPolyfill/polyfills/server-cards/hermes/plugin
 hermes plugins install idosal/AgentPolyfill/polyfills/ard/hermes/plugin --enable
 ```
 
-Each plugin works with every server in your profile’s `mcp_servers`. To limit
-one to some servers, name them in its `settings.servers`; to leave some out,
-list them in its `settings.skip`. Grant `allow_gateway_injection` if Events
+Events, Skills, Tasks and Files use eligible servers from your profile’s `mcp_servers`.
+For these plugins, `settings.servers` limits the servers to those named and
+`settings.skip` excludes named servers. Grant `allow_gateway_injection` if Events
 should wake the session.
 
 ```yaml

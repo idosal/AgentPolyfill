@@ -145,13 +145,13 @@ The optional metadata-only ZIP export is also available for manual distribution.
 
 ### Watch an event
 
-**Recurring notices.** The plugin can watch any enabled Muse user connection that publishes MCP Events. To limit it to some, name them, for example:
+**Recurring notices.** Without a selection file the plugin checks every eligible Muse user connection for MCP Events. A named selection restricts discovery to those connections. An empty selection disables discovery.
 
 ```sh
 node tools/muse-grok/select-muse-sources.mjs events tickets
 ```
 
-`--auto` in place of the names goes back to every connection. Approve the Events plugin, including its prompt hook, then open a new trusted session. Ask “Keep watching tickets for new tickets and tell me when I next message you.” Muse shows the server, event type and filters, then gives you a short phrase such as `watch tickets ticket.created 4821`. Type the phrase shown in your session. One confirmation starts the subscription. Later messages in that session carry a notice with the number of arrivals and handles for reading details. Closing Muse stops the helper. Reopening that session resumes its saved watch. Catch-up depends on the publisher’s event history. Ask Muse to stop the watch and confirm the stop. A watch runs only for a compatible connection, and, where you named some, only for one of those.
+`--auto` removes the selection file. `--clear` saves an empty selection. Approve the Events plugin, including its prompt hook, then open a new trusted session. Ask “Keep watching tickets for new tickets and tell me when I next message you.” Muse shows the server, event type and filters, then gives you a short phrase such as `watch tickets ticket.created 4821`. Type the phrase shown in your session. One confirmation starts the subscription. Later messages in that session carry a notice with the number of arrivals and handles for reading details. Closing Muse stops the helper. Reopening that session resumes its saved watch. Catch-up depends on the publisher’s event history. Ask Muse to stop the watch and confirm the stop.
 
 **Immediate alert or short wait.** Events defaults to the public AgentPolyfill feed. Ask “Watch the publicFeed source for the next hn.story and tell me when it arrives.” To use another source, put the same `sources` object in `plugins/data/mcp-event-monitor/sources.json`. Sources must advertise the Events extension and polling. This release supports event types that can be polled with empty arguments.
 
@@ -216,7 +216,7 @@ Handles last for this process, subject to the publisher’s TTL, a one-hour loca
 
 ### Save a file (experimental)
 
-The Files plugin saves a file an MCP tool returns, outside the conversation. It implements a draft MCP extension that can change without notice, so it is installed only by name, never with `all`: `muse plugins install mcp-files@agent-polyfill` and `muse plugins approve mcp-files`, or `node tools/muse-grok/install-muse.mjs files --approve` from the kit. It works with every enabled Muse user connection; `node tools/muse-grok/select-muse-sources.mjs files NAME` limits it to the ones you name. Muse can’t put a plugin’s question to you, so you approve each call by typing the phrase it shows. [Setup, settings and limits](../polyfills/files/muse/README.md)
+The Files plugin saves a file an MCP tool returns, outside the conversation. It implements a draft MCP extension. Install it with `muse plugins install mcp-files@agent-polyfill` followed by `muse plugins approve mcp-files`. In the kit, `node tools/muse-grok/install-muse.mjs files --approve` installs Files alone. Use `all files --approve` for all six plugins. With no selection file it checks every eligible Muse user connection. `node tools/muse-grok/select-muse-sources.mjs files NAME` restricts it to the named connections. `--clear` selects none and `--auto` restores automatic discovery. Muse can’t put a plugin’s question to you, so you approve each call by typing the phrase it shows. [Setup, settings and limits](../polyfills/files/muse/README.md)
 
 ## Set up Grok Bot
 

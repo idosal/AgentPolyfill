@@ -2,8 +2,8 @@
 // ../docs/client-rules.md.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { constants, createWriteStream } from 'node:fs';
-import { copyFile, link, rm, unlink } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { link, open as openFile, rm, unlink } from 'node:fs/promises';
 import { Agent as HttpAgent, get as httpGet, type IncomingMessage } from 'node:http';
 import { Agent as HttpsAgent, get as httpsGet } from 'node:https';
 import { join } from 'node:path';
@@ -36,6 +36,7 @@ export type DownloadOptions = {
     limits?: Limits;
     signal?: AbortSignal;
     userAgent?: string;
+    log?: (message: string) => void;
     now?: () => number;
 };
 
@@ -75,26 +76,31 @@ function open(request: Request, idleMs: number, userAgent: string, signal: Abort
 
 /**
  * Gives a finished file its name, unless something has it: a link fails on a name that exists. Where the file
- * system has no links, an exclusive copy reserves the destination in the same operation.
+ * system has no links, copy into a file we exclusively created so only its owner cleans up a failed copy.
  */
-export async function publish(part: string, path: string, hardLink: typeof link = link): Promise<void> {
+export async function publish(part: string, path: string, hardLink: typeof link = link, o: Pick<DownloadOptions, 'log' | 'signal'> = {}): Promise<void> {
     const there = new LocalError('a file of that name is there already');
     try {
         await hardLink(part, path);
     } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw there;
+        const dest = await openFile(path, 'wx', 0o600).catch((openError) => {
+            if (openError.code === 'EEXIST') throw there;
+            throw openError;
+        });
         try {
-            await copyFile(part, path, constants.COPYFILE_EXCL);
-        } catch (copyError) {
-            if ((copyError as NodeJS.ErrnoException).code === 'EEXIST') throw there;
-            throw copyError;
+            await pipeline(createReadStream(part), dest.createWriteStream(), { signal: o.signal });
+        } catch (error) {
+            await dest.close().catch(() => {});
+            await unlink(path).catch(() => o.log?.('could not remove the incomplete destination file'));
+            throw error;
         }
-        await unlink(part);
     }
+    await unlink(part).catch(() => o.log?.('file saved, but its temporary file could not be removed'));
 }
 
 /** Fetches one file into the folder under its name there, or leaves nothing behind (D1, D2, D4, D5, D9, D10). */
-export async function fetchFile(target: DownloadTarget, request: Request, folder: string, name: string, o: { idleMs: number; signal: AbortSignal; userAgent?: string; /** Told of every byte, as it arrives and as it is kept. */ took?: (arrived: number, kept: number) => void }): Promise<Saved> {
+export async function fetchFile(target: DownloadTarget, request: Request, folder: string, name: string, o: { idleMs: number; signal: AbortSignal; userAgent?: string; log?: (message: string) => void; /** Told of every byte, as it arrives and as it is kept. */ took?: (arrived: number, kept: number) => void }): Promise<Saved> {
     const part = join(folder, `.${randomBytes(8).toString('hex')}.part`);
     let res: IncomingMessage | undefined;
     try {
@@ -133,12 +139,13 @@ export async function fetchFile(target: DownloadTarget, request: Request, folder
         if (target.digest !== undefined && hash.digest('base64url') !== target.digest) throw new LocalError('its contents do not match the digest the server gave');
         o.signal.throwIfAborted();
         const path = join(folder, name);
-        // Only now does the file get its name, whole, and only if nothing has it.
-        await publish(part, path);
+        await publish(part, path, link, o);
         return { path, size, mimeType: target.mimeType, digest: target.digest !== undefined };
+    } catch (e) {
+        await rm(part, { force: true }).catch(() => o.log?.('could not remove the temporary download file'));
+        throw e;
     } finally {
         res?.destroy();
-        await rm(part, { force: true }).catch(() => {});
     }
 }
 
@@ -189,7 +196,7 @@ export async function downloadAll(targets: (DownloadTarget | Refused)[], o: Down
         let took = 0;
         try {
             signal.throwIfAborted();
-            const saved = await fetchFile(target, request, await o.folder(), uniqueName(safeName(target.name), taken), { idleMs: limits.idleMs, signal, userAgent: o.userAgent, took: (...n) => (took = Math.max(...n)) });
+            const saved = await fetchFile(target, request, await o.folder(), uniqueName(safeName(target.name), taken), { idleMs: limits.idleMs, signal, userAgent: o.userAgent, log: o.log, took: (...n) => (took = Math.max(...n)) });
             took = saved.size;
             out.push({ saved });
         } catch (e) {
@@ -204,25 +211,27 @@ export const mb = (bytes: number): string => (bytes >= 1024 * 1024 ? `${+(bytes 
 
 /** The parameters of an address that are its credential, whatever else is in it. */
 const SIGNS = /sig|token|key|secret|cred|auth|pass/i;
-/** Header values that aren't one: a media type, a date. */
-const PLAIN = /^(?:[\w.+*-]+\/[\w.+*-]+|\d{4}-\d{2}-\d{2})$/;
+const PUBLIC_HEADERS = new Set(['accept', 'content-type', 'date', 'if-modified-since', 'if-unmodified-since', 'x-ms-version']);
 
 /**
- * What a result's targets hold that must not reach a model or a log (K5, X1), where it is long enough not to be
- * a word: each address, as the server wrote it and as it is requested, its query, the query's values, and header
- * values. Read from the result itself, so a target that is refused counts too. Nothing, if it lists more than is
- * read: then nobody knows them all.
+ * Addresses, query credentials and non-public header values, including those on refused targets (K5, X1).
+ * An oversized list cannot be scrubbed completely.
  */
-export function targetSecrets(result: Record<string, unknown>, from: Origin): string[] | undefined {
+export function targetSecrets(result: Record<string, unknown>, from: Origin, downloads?: string): string[] | undefined {
     const files = (result._meta as Record<string, unknown> | undefined)?.[FILES_EXTENSION] as { downloads?: unknown } | undefined | null;
     const raw = Array.isArray(files?.downloads) ? (files.downloads as unknown[]) : [];
     if (raw.length > MAX_LISTED) return undefined;
     const out: unknown[] = [];
+    const found = new Set<string>();
     for (const entry of raw) {
         if (typeof entry !== 'object' || entry === null) continue;
         const t = entry as Record<string, unknown>;
         out.push(t.url, t.path);
-        if (typeof t.headers === 'object' && t.headers !== null) for (const v of Object.values(t.headers)) if (typeof v === 'string' && !PLAIN.test(v)) out.push(v);
+        if (typeof t.headers === 'object' && t.headers !== null) {
+            for (const [name, value] of Object.entries(t.headers)) {
+                if (typeof value === 'string' && value.length && !PUBLIC_HEADERS.has(name.toLowerCase())) found.add(value);
+            }
+        }
         if (typeof t.url === 'string' && URL.canParse(t.url)) {
             const { search, searchParams } = new URL(t.url);
             out.push(search);
@@ -234,7 +243,7 @@ export function targetSecrets(result: Record<string, unknown>, from: Origin): st
         const request = 'refused' in read ? read : requestFor(read, from);
         if (!('refused' in request)) out.push(request.url.href);
     }
-    const found = new Set(out.filter((s): s is string => typeof s === 'string' && s.length >= 8));
+    for (const s of out) if (typeof s === 'string' && s.length >= 8 && !downloads?.includes(s)) found.add(s);
     // Longest first, so an address isn't left half replaced by its own path.
     return found.size > 1000 ? undefined : [...found].sort((a, b) => b.length - a.length);
 }

@@ -72,6 +72,7 @@ class Helper:
         self._lock = threading.Lock()
         self._on_request = on_request
         self.closed = False
+        self._closed_reason = "the helper has stopped"
         self._reaped = threading.Event()
         # Writes go through one thread: a helper that stops reading fills the pipe, and a write then
         # blocks. Callers only queue, with a deadline, so none is held past it.
@@ -106,7 +107,7 @@ class Helper:
 
     def _send(self, message: dict, timeout: float = 10) -> None:
         if self.closed or self.proc.stdin is None:
-            raise HelperGone("the helper has stopped")
+            raise HelperGone(self._closed_reason)
         line = json.dumps({"jsonrpc": "2.0", **message}, allow_nan=False)
         # ensure_ascii=True: encoded bytes and Node's UTF-16 line length agree.
         if len(line) > MAX_LINE:
@@ -116,7 +117,7 @@ class Helper:
             ready = self._writable.wait_for(lambda: self.closed or len(self._out) < MAX_QUEUED,
                                             timeout=max(0, timeout))
             if self.closed:
-                raise HelperGone("the helper has stopped")
+                raise HelperGone(self._closed_reason)
             if ready:
                 self._out.append(data)
                 self._writable.notify_all()
@@ -126,9 +127,13 @@ class Helper:
 
     def _read(self) -> None:
         assert self.proc.stdout is not None
-        try:
-            with self.proc.stdout:
-                for raw in self.proc.stdout:
+        reason = self._closed_reason
+        with self.proc.stdout as pipe:
+            try:
+                while raw := pipe.readline(MAX_LINE + 1):
+                    if len(raw) > MAX_LINE and not raw.endswith(b"\n"):
+                        reason = "the helper sent a JSON frame larger than 4 MiB and was stopped"
+                        break
                     try:
                         m = json.loads(raw)
                     except ValueError:
@@ -146,8 +151,8 @@ class Helper:
                     if slot is not None:
                         slot[1] = m
                         slot[0].set()
-        finally:
-            self.kill()
+            finally:
+                self._shutdown(graceful=False, reason=reason)
 
     def _answer(self, m: dict) -> None:
         try:
@@ -176,7 +181,7 @@ class Helper:
         slot = [threading.Event(), None]
         with self._lock:
             if self.closed:
-                raise HelperGone("the helper has stopped")
+                raise HelperGone(self._closed_reason)
             self._pending[rid] = slot
         try:
             self._send({"id": rid, "method": method, "params": params}, timeout=deadline - time.monotonic())
@@ -184,7 +189,7 @@ class Helper:
                 raise TimeoutError(f"the helper did not answer {method} within {timeout:.0f} s")
             m = slot[1]
             if m is None:
-                raise HelperGone("the helper has stopped")
+                raise HelperGone(self._closed_reason)
             if isinstance(m.get("error"), dict):
                 raise RuntimeError(str(m["error"].get("message") or "error"))
             return m.get("result")
@@ -192,10 +197,11 @@ class Helper:
             with self._lock:
                 self._pending.pop(rid, None)
 
-    def _shutdown(self, graceful: bool) -> None:
+    def _shutdown(self, graceful: bool, reason: str = "the helper has stopped") -> None:
         with self._writable:
             owner = not self.closed
             if owner:
+                self._closed_reason = reason
                 self.closed = True
                 self._out.clear()
                 self._writable.notify_all()

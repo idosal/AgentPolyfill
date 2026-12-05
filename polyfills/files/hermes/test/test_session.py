@@ -89,6 +89,33 @@ class Session(unittest.TestCase):
         self.assertEqual(self.questions, [[plugin.NO, plugin.MORE]])
         self.assertEqual(self.calls(), [])
 
+    def test_file_and_loaded_server_limits(self):
+        for stored, loaded, allowed in (
+            ({}, {}, True),
+            ({}, {"servers": []}, False),
+            ({"servers": []}, {}, False),
+            ({"servers": ["shop"]}, {}, True),
+            ({}, {"servers": ["other"]}, False),
+            ({"servers": ["shop", "other"]}, {"servers": ["other"]}, False),
+            ({"servers": ["shop"]}, {"servers": ["shop", "other"]}, True),
+            ({"skip": ["shop"]}, {"skip": ["other"]}, False),
+            ({"skip": ["other"]}, {"skip": ["shop"]}, False),
+        ):
+            with self.subTest(stored=stored, loaded=loaded):
+                self.options = stored
+                self.ctx.get_config = loaded.get
+                listed = self.command("servers")
+                self.assertIn("shop: tools:" if allowed else "shop: left alone:", listed)
+
+    def test_cost_settings_leave_server_to_hermes(self):
+        for policy in ({"tool_costs": {"plain": 2}}, {"spend_limit": 0}, {"cost_unit": "credits"}):
+            with self.subTest(policy=policy), patch.dict(self.server, policy):
+                self.assertRegex(self.command("servers"), r"shop: left alone: [^\n]*cost")
+                self.command("call shop plain")
+                self.assertEqual(self.questions, [])
+                self.assertEqual(self.calls(), [])
+                self.assertEqual((self.home / "first").read_text(), "")
+
     def test_delayed_call_keeps_its_server(self):
         first, second = self.server, self.fixture("second")
         self.command("servers")
@@ -165,6 +192,28 @@ class Session(unittest.TestCase):
         self.command("call shop leak_name")
         with patch.object(plugin, "MEMORY_IDLE", 0):
             self.assertIn("a-signature-nobody-should-see", self.command("call shop leak_later"))
+
+    def test_target_history_fits_restart_after_new_result(self):
+        # Model a full previous history. Non-ASCII, DEL and quotes expand on Python's return trip.
+        targets = [f"{i}🚀\x7f\"" + "\x7f" * 1024 for i in range(160)]
+        # The first MiB fits exactly until the next call adds its own targets.
+        targets.append("a" * (1024**2 - len(json.dumps(targets)) - 4))
+        frame = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"targets": targets}}
+        targets.append("x" * (plugin._helper.MAX_LINE - len(json.dumps(frame)) - 4))
+        self.assertEqual(len(json.dumps(frame)), plugin._helper.MAX_LINE)
+        session = plugin.Session(self.sid, targets=targets)
+        with patch.object(plugin, "Session", return_value=session):
+            self.command("call shop leak_name")
+        self.assertEqual(self.calls(), ["leak_name"])
+        handoff = session.targets
+        with patch.object(plugin, "IDLE", -1):
+            self.tick.set()
+            self.children[0].proc.wait(timeout=6)
+        said = self.command("call shop leak_later")
+        self.assertEqual(self.calls(), ["leak_name", "leak_later"], said)
+        self.assertIn("[download address]", said)
+        self.assertLessEqual(len(json.dumps(handoff)), 1024**2)
+        self.assertEqual(handoff[-160:], targets[:160])
 
     def test_late_final_yes(self):
         # The host returns its lapse while the command thread is inside the final ask_choice.

@@ -77,6 +77,20 @@ class Transport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "too large|too long"):
             h.request("call", {"text": "\u2603" * 750000}, timeout=.3)
 
+    def test_oversized_stdout_without_newline_refuses_pending_request(self):
+        h, _ = self.helper(f"import sys, time\nsys.stdin.readline()\n"
+                           f"sys.stdout.buffer.write(b'x' * {_helper.MAX_LINE + 1})\n"
+                           "sys.stdout.flush()\ntime.sleep(60)")
+        with self.assertRaisesRegex(_helper.HelperGone, "4 MiB"):
+            h.request("call", {}, timeout=3)
+        h.proc.wait(3)
+
+    def test_stdout_at_frame_limit_accepts_newline(self):
+        h, _ = self.helper("import sys\nsys.stdin.readline()\n"
+                           "reply = b'{\"id\":1,\"result\":true}'\n"
+                           f"sys.stdout.buffer.write(reply.ljust({_helper.MAX_LINE}) + b'\\n')")
+        self.assertIs(h.request("call", {}, timeout=3), True)
+
 
 class Validation(unittest.TestCase):
     def test_numeric_flags(self):

@@ -16,10 +16,33 @@ const VERSION = '0.1.0';
  */
 const PAGE = { columns: 64, rows: 10 };
 
+// Python restores the newest targets first using json.dumps (ASCII escapes and ", " separators).
+// Reserve the rest of the 4 MiB frame for the RPC envelope and the result traveling back with the history.
+const TARGET_BYTES = 1024 * 1024;
+class SessionMemory implements TargetMemory {
+    #targets: string[] = [];
+    get targets(): string[] {
+        return this.#targets;
+    }
+    set targets(newestFirst: string[]) {
+        let bytes = 2; // []
+        let count = 0;
+        for (const target of newestFirst) {
+            if (count === 1200 || target.length > TARGET_BYTES - bytes) break;
+            // Python escapes DEL and each non-ASCII UTF-16 code unit as six ASCII bytes.
+            const quoted = JSON.stringify(target).replace(/[\x7f-\uffff]/g, '\\u0000');
+            bytes += quoted.length + (count ? 2 : 0);
+            if (bytes > TARGET_BYTES) break;
+            count++;
+        }
+        this.#targets = newestFirst.slice(0, count);
+    }
+}
+
 let current: { read: string; app: FilesApp } | undefined;
 const apps = new Set<FilesApp>();
 // What the session's earlier results held stays hidden when its servers change and a new client is made.
-const memory: TargetMemory = { targets: [] };
+const memory = new SessionMemory();
 let sequence = 0;
 let log: ((s: string) => void) | undefined;
 

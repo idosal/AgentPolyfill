@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { findMuse, museManaged, readMuseSettings, serverChoice, serverEnabled } from '../../../events/muse/src/muse-config.ts';
+import { findMuse, museManaged, readSessionServers, serverEnabled } from '../../../events/muse/src/muse-config.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 
 export const PLUGIN_ID = 'mcp-files';
@@ -54,6 +54,6 @@ export const managedPolicy = (env: NodeJS.ProcessEnv) => museManaged(findMuse(en
 export function readServers(env: NodeJS.ProcessEnv, log: (s: string) => void, managed: string | undefined): ServerTable {
     const skip = env.MCP_FILES_SKIP?.split(',').map((s) => s.trim()).filter(Boolean);
     const self = (arg: string) => /[\\/](?:mcp-files[^\\/]*|files[\\/]muse)(?:[\\/][^\\/]+){0,3}[\\/](?:dist[\\/]server\.mjs|src[\\/]server\.ts)$/.test(arg);
-    const { servers, skipped } = readMuseSettings(env, { ...serverChoice(env), skip, isSelf: self, log, managed });
+    const { servers, skipped } = readSessionServers(env, { skip, isSelf: self, log, managed });
     return { servers, skipped: Object.fromEntries(Object.entries(skipped).map(([k, v]) => [k, v.replace('this plugin', 'mcp-files')])) };
 }

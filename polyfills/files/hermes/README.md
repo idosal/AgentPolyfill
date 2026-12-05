@@ -25,8 +25,8 @@ starts with. Install and enable it by name, then restart Hermes:
 hermes plugins install idosal/AgentPolyfill/polyfills/files/hermes/plugin --enable
 ```
 
-It works with every server in the profile's `mcp_servers` that offers the extension. To
-limit it to some, name them; to leave some out, list them in `skip`:
+By default, the plugin uses eligible servers in the profile's `mcp_servers` that offer
+the extension. Use `servers` to limit access and `skip` to exclude servers.
 
 ```yaml
 plugins:
@@ -106,9 +106,13 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
   on the first 30-second sweep after 15 minutes without a running command. A local
   server starts with the MCP SDK's default environment (`PATH`, `HOME`, `USER` and a
   few others) and its own `env`.
-- **Every server in `mcp_servers`, or only those you name,** read from the profile's
-  `config.yaml` as written, less those in `skip`. A server
-  with a tool filter, one that signs in through Hermes (`auth: oauth`), one that needs a
+- The plugin reads `mcp_servers` from the profile's `config.yaml`. A server must be in
+  every `servers` list present in the file's plugin settings and in Hermes's loaded settings
+  (which can include legacy `config`). An empty list grants none. A name in either
+  `skip` list excludes the server.
+- Hermes handles servers with `tool_costs`, `spend_limit` or `cost_unit` so its cost
+  approvals and spending tally apply. The `servers` command reports the exclusion.
+  A server with a tool filter, one that signs in through Hermes (`auth: oauth`), one that needs a
   client certificate or a per-user identity header, one that takes a value from Hermes's
   `.env`, and one on the legacy SSE transport are left alone, with the reason. Servers that
   plugin packages or a managed overlay bring aren't used. The plugin never reads Hermes's
@@ -118,11 +122,12 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
   with a reason in `servers`.
 - Each call uses its own configuration snapshot. Before and after the chooser the plugin
   compares the grants, server entries and the four settings above. A difference cancels the call.
-- Download targets used to redact replies survive an idle helper restart in the same session.
-  The gateway retains up to 1,200 target strings per session in process memory for up to
-  24 hours of inactivity. A session reset or plugin unload discards them.
-- Arguments must be a JSON object with finite numbers. Python rejects an outgoing bridge
-  frame over 4 MiB before queueing it.
+- The gateway retains download targets in process memory to redact replies across idle
+  helper restarts. Each session keeps the newest targets that fit both 1,200 strings
+  and 1 MiB of serialized history. Older targets lose that redaction coverage. A session
+  reset, plugin unload or 24 hours of inactivity discards the history.
+- Command arguments must be a JSON object with finite numbers. The helper pipe accepts
+  frames up to 4 MiB in either direction. An oversized incoming frame stops the helper.
 - **Hermes's approval of the server's own tools doesn't apply.** A call this plugin makes
   goes through its own question instead.
 - The limits on files, arguments and what a server can put in its answer are

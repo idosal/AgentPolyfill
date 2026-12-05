@@ -46,6 +46,64 @@ test('describe scrubs a remembered header before serializing a schema default', 
     assert.equal(schema.properties.note.default, '[download address]');
 });
 
+test('custom download headers stay secret regardless of their value shape', async (t) => {
+    const memory: TargetMemory = { targets: [] };
+    const { call } = client(t, memory);
+    const headers = {
+        'X-Download-Token': 'fixture/token', 'X-Account': '2042-03-04', 'X-Pin': '3174',
+        'cOnTeNt-TyPe': 'application/json', ACCEPT: 'text/csv', Date: '2030-01-02'
+    };
+    const words = Object.values(headers).join(' ');
+    const upstream = t.mock.method(FilesConnection.prototype, 'callTool', async () => ({
+        content: [{ type: 'text', text: words }], _meta: { [FILES_EXTENSION]: { downloads: [{ headers }] } }
+    }));
+    const expected = '[download address] [download address] [download address] application/json text/csv 2030-01-02';
+    assert.equal((await call()).content?.[0]?.text, expected);
+    upstream.mock.mockImplementation(async () => ({ content: [{ type: 'text', text: words }] }));
+    assert.equal((await call()).content?.[0]?.text, expected);
+    assert.deepEqual(memory.targets.sort(), ['2042-03-04', '3174', 'fixture/token']);
+});
+
+test('a call pins earlier credentials through rendering without returning evicted ones to memory', async (t) => {
+    const memory: TargetMemory = { targets: [] };
+    const { call } = client(t, memory);
+    let started!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const release = new Promise<void>((resolve) => { finish = resolve; });
+    t.mock.method(FilesConnection.prototype, 'callTool', async (_tool: unknown, args: { wait?: boolean; batch?: number }) => {
+        if (args.wait) {
+            started();
+            await release;
+            return {
+                content: [{ type: 'text', text: credential }],
+                structuredContent: { note: credential },
+                _meta: { [FILES_EXTENSION]: { downloads: [{ headers: { 'x-file': 'latest-result-token' } }] } }
+            };
+        }
+        const headers = args.batch
+            ? Object.fromEntries(Array.from({ length: 650 }, (_, i) => ['x-' + i, 'batch-' + args.batch + '-' + i]))
+            : { 'x-file': credential };
+        return { content: [], _meta: { [FILES_EXTENSION]: { downloads: [{ headers }] } } };
+    });
+    await call();
+    assert.ok(memory.targets.includes(credential));
+    const pending = call({ wait: true });
+    await waiting;
+    try {
+        await call({ batch: 1 });
+        await call({ batch: 2 });
+        assert.ok(!memory.targets.includes(credential));
+    } finally {
+        finish();
+    }
+    const answer = await pending;
+    assert.equal(answer.content?.[0]?.text, '[download address]');
+    assert.equal(answer.content?.[1]?.text, 'structuredContent: {"note":"[download address]"}');
+    assert.equal(memory.targets[0], 'latest-result-token');
+    assert.ok(!memory.targets.includes(credential));
+});
+
 test('a call keeps its own header hidden through rendering while other results evict it', async (t) => {
     const memory: TargetMemory = { targets: [] };
     const { call } = client(t, memory);

@@ -31,8 +31,11 @@ plugins:
         skip: [archive]      # never these
 ```
 
-Restart the gateway with Node 22 on its PATH. It works with every enabled server in the
-profile’s MCP configuration, or, with `settings.servers`, only the ones named there. Each session owns its Tasks
+Restart the gateway with Node 22 on its PATH. By default, all eligible servers in the
+profile’s MCP configuration can be used. A server must appear in every `servers` list
+present in the profile's plugin settings and in Hermes’s loaded settings, including
+its legacy `config` fallback. An empty list grants none. A name in either `skip` list
+excludes the server. Each session owns its Tasks
 connection. Stdio servers start a separate process. Servers with host tool
 filters, managed sign-in or dynamic identity are skipped. Task notifications
 require the injection grant. To disable the plugin, set `MCP_TASKS_OFF=1`

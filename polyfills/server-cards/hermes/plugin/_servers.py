@@ -7,9 +7,8 @@ uses, so it never reaches further than Hermes would, and further than the user g
 - only servers in ``mcp_servers`` of the profile's ``config.yaml``, as written there, read with
   ``hermes_cli.config.read_raw_config`` (``hermes_cli.config`` is on Hermes's published plugin
   API, ``hermes_cli/data/plugin_api.json``; no plugin call lists the MCP servers);
-- only servers the user named in the plugin's own settings,
-  ``plugins.entries.<plugin>.settings.servers``, which the plugin reads with ``ctx.get_config``
-  (Hermes's documented place for a plugin's settings);
+- if the plugin has a ``servers`` list, only servers it names; a ``skip`` list excludes names.
+  Files and Tasks apply both the raw plugin settings and the values returned by ``ctx.get_config``;
 - a value that takes ``${VAR}`` from Hermes's ``.env`` is never filled in: ``.env`` is where
   Hermes keeps secrets, and the plugin doesn't read them. Such a server is left alone, with the
   reason;
@@ -90,6 +89,20 @@ def grant(value: Any) -> Optional[list[str]]:
     """``settings.servers`` as a limit: ``None`` where it isn't set, so every server in ``mcp_servers`` is used;
     otherwise only the servers it names (none, for an empty list or anything that isn't a list)."""
     return None if value is None else names(value)
+
+
+def server_limits(settings: dict, get_config: Callable) -> tuple[Optional[list[str]], list[str]]:
+    """Intersect the file and Hermes grants that exist. A skip in either view excludes the server."""
+    stored = grant(settings.get("servers"))
+    loaded = grant(get_config("servers", None))
+    if stored is None:
+        allowed = loaded
+    elif loaded is None:
+        allowed = stored
+    else:
+        allowed = sorted(set(stored).intersection(loaded))
+    skip = sorted(set(names(settings.get("skip"))).union(names(get_config("skip", None))))
+    return allowed, skip
 
 
 def raw_config() -> dict:
@@ -235,11 +248,10 @@ def read_servers(plugin_id: str, granted: Optional[list[str]], *,
                 skipped[name] = why
                 continue
         if name in never:
-            skipped[name] = f"plugins.entries.{plugin_id}.settings.skip in Hermes's config.yaml names it"
+            skipped[name] = f"plugins.entries.{plugin_id}.settings.skip excludes it"
             continue
         if allowed is not None and name not in allowed:
-            skipped[name] = (f"plugins.entries.{plugin_id}.settings.servers in Hermes's config.yaml limits this plugin to "
-                             "the servers it names: add it there, or remove the list to use every server")
+            skipped[name] = f"plugins.entries.{plugin_id}.settings.servers limits which servers this plugin can use"
             continue
         parsed = parse_server(name, cfg)
         if isinstance(parsed, str):

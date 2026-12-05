@@ -6,8 +6,8 @@ helper per session (``dist/helper.mjs``, bundled from ``../src/helper.ts``) does
 client: it connects to the server, checks and downloads the files, and saves them. Sessions don't share a helper, so
 they don't share a server's connection either.
 
-Servers: only those named for this plugin (``plugins.entries.mcp-files.settings.servers``) that Hermes has in
-``mcp_servers``, read as Hermes's other polyfills read them (``_servers.py``). One with a tool filter is left alone.
+Servers come from the profile's ``mcp_servers``, subject to the plugin's grants and exclusions.
+Hermes handles servers with a tool filter or cost settings itself.
 """
 import json
 import math
@@ -27,6 +27,7 @@ NO = "Do not call it"
 YES = "Call it and save its files"
 MORE = "Show the rest"
 FILTERS = ("tools", "enabled_tools", "disabled_tools", "include_tools", "exclude_tools")
+COST_SETTINGS = ("tool_costs", "spend_limit", "cost_unit")  # Hermes tools.mcp.costs.CONFIG_KEYS
 # The plugin's settings, as plugins.entries.mcp-files.settings gives them, and the setting each one is.
 SETTINGS = {"dir": "MCP_FILES_DIR", "max_mb": "MCP_FILES_MAX_MB", "origins": "MCP_FILES_ORIGINS",
             "connect_timeout_ms": "MCP_FILES_CONNECT_TIMEOUT_MS"}
@@ -91,6 +92,12 @@ def choose(ask, parts):
     return {"action": "cancel"}
 
 
+def cost_policy(_name, cfg):
+    if any(key in cfg for key in COST_SETTINGS):
+        return "Hermes handles this server's cost approvals and spending on its own connection"
+    return None
+
+
 def register(ctx):
     if os.environ.get("MCP_FILES_OFF") == "1":
         return
@@ -111,16 +118,12 @@ def register(ctx):
         raw = config.get("mcp_servers") or {}
         entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-files") or {}
         stored_settings = entry.get("settings") or {}
-        # Every server, unless the settings name some (in the file as it is now, and as Hermes loaded it), less `skip`.
-        stored = _servers.grant(stored_settings.get("servers"))
-        granted = None if stored is None else [name for name in _servers.names(ctx.get_config("servers", [])) if name in stored]
-        skip = sorted(set(_servers.names(stored_settings.get("skip"))) | set(_servers.names(ctx.get_config("skip", []))))
-        servers, skipped = _servers.read_servers("mcp-files", granted, skip=skip, servers=raw)
-        # A tool filter is Hermes's; a second connection would have to keep to it, and this one leaves the server alone.
+        granted, skip = _servers.server_limits(stored_settings, ctx.get_config)
+        servers, skipped = _servers.read_servers("mcp-files", granted, skip=skip, servers=raw, standdown=cost_policy)
         for name in list(servers):
-            if any(k in (raw.get(name) or {}) for k in FILTERS):
-                del servers[name]
+            if any(k in raw[name] for k in FILTERS):
                 skipped[name] = "Hermes limits this server's tools, and mcp-files leaves a server with a tool filter alone"
+                del servers[name]
         settings = {}
         for key, name in SETTINGS.items():
             value = ctx.get_config(key, None)
@@ -130,7 +133,7 @@ def register(ctx):
                   "settings": settings}
         # Keep the raw definitions in Python. A field omitted by the Node projection
         # can still change what the user granted. Freeze the snapshot before asking.
-        revision = (config, deepcopy(raw), granted, stored, skip,
+        revision = (config, deepcopy(raw), granted, _servers.grant(stored_settings.get("servers")), skip,
                     deepcopy({k: stored_settings.get(k) for k in SETTINGS}))
         return config, revision
 

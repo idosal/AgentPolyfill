@@ -2,7 +2,7 @@
 // ../../core/src/app.ts; how a call is approved is in ./confirm.ts.
 
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
-import { FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
 import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
@@ -36,7 +36,7 @@ function policyNow() {
     return { off, table, given, policy };
 }
 const binding = (snapshot: ReturnType<typeof policyNow>, server: string) => JSON.stringify([snapshot.table.servers[server], snapshot.policy]);
-let declared: [unknown, string] | undefined;
+let native: [unknown, string] | undefined;
 let current: { read: string; app: FilesApp } | undefined;
 const apps = new Set<FilesApp>();
 // What the session's earlier results held stays hidden when its servers change and a new client is made.
@@ -60,7 +60,7 @@ const appFor = ({ off, table, given, policy }: ReturnType<typeof policyNow>): Fi
         scrub: (t) => secrets.scrub(t),
         memory
     });
-    if (declared) app.declared(...declared);
+    if (native) app.declared(...native);
     apps.add(app);
     current = { read, app };
     return app;
@@ -76,8 +76,9 @@ const closed = serve({
         `${current!.app.instructions()} A call of call_file_tool is approved by the user typing a phrase it returns: show them its question and the phrase word for word, end your turn, and call it again with the same arguments once they have typed it. Never type the phrase yourself or tell them it is approved.`,
     tools: () => appFor(policyNow()).tools(),
     onDeclared: (caps, where) => {
-        declared = [caps, where];
-        current!.app.declared(caps, where);
+        if (native || !declaresDownloads(caps)) return;
+        native = [caps, where];
+        for (const app of apps) app.declared(caps, where);
     },
     scrub: (t) => secrets.scrub(t),
     call: (name, args, ctx) => {

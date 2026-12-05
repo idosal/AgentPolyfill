@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ORDERS, serveFiles } from '../../codex/test/fixture-files-server.mjs';
-import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, openQuestion, sweep } from '../src/confirm.ts';
+import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, openQuestion, purge, sweep } from '../src/confirm.ts';
 
 type Json = Record<string, unknown>;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -54,7 +54,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
         return out ? (JSON.parse(out) as Json) : {};
     };
     const say = (prompt: string) => hook('user-prompt-submit.mjs', { hook_event_name: 'UserPromptSubmit', prompt });
-    const shown = () => hook('show-question.mjs', { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_mcp_files_files__call_file_tool' });
+    const shown = (response?: unknown) => hook('show-question.mjs', { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_mcp_files_files__call_file_tool', tool_response: response });
     open.push(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }), () => f.close());
     const start = () => startServer(env);
     const downloads = join(data, 'downloads');
@@ -62,7 +62,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
 }
 
 async function startServer(env: NodeJS.ProcessEnv) {
-    const child: ChildProcess = spawn(process.execPath, command('server.mjs'), { env, stdio: ['pipe', 'pipe', 'inherit'] });
+    const child: ChildProcess = spawn(process.execPath, command('server.mjs'), { env, cwd: env.HOME, stdio: ['pipe', 'pipe', 'inherit'] });
     const gone = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve =>
         child.once('exit', (code, signal) => resolve({ code, signal })));
     const waiting = new Map<number, (m: Json) => void>();
@@ -108,7 +108,7 @@ test('the first call asks for a typed phrase; the person typing it is the yes; t
     assert.match(phrase, / \d{7}$/);
     assert.equal(w.f.calls().length, 0);
     // The hook shows the person the whole question and the phrase, whatever the model repeats.
-    const shown = w.shown() as { systemMessage?: string };
+    const shown = w.shown(first.text) as { systemMessage?: string };
     assert.match(String(shown.systemMessage), /Call export_orders on the MCP server "shop"[\s\S]*To approve, type exactly: save shop export_orders \d{7}\b/);
     // Asking again before the yes gives the same phrase, and calls nothing.
     assert.equal(phraseOf((await w.call('call_file_tool', save())).text), phrase);
@@ -130,6 +130,51 @@ test('the first call asks for a typed phrase; the person typing it is the yes; t
     const again = await w.call('call_file_tool', save());
     assert.ok(phraseOf(again.text) && phraseOf(again.text) !== phrase);
     assert.equal(w.f.calls().length, 1);
+});
+
+test('a failed call cannot display another call’s pending question', async () => {
+    const w = await world();
+    const a = await w.call('call_file_tool', save());
+    assert.ok(phraseOf(a.text));
+    const b = await w.call('call_file_tool', { ...save(), server: 'missing' });
+    assert.ok(b.isError);
+    assert.deepEqual(w.shown(b.text), {});
+    assert.deepEqual(w.shown(), {});
+    assert.ok(String(w.shown(a.text).systemMessage).includes(phraseOf(a.text)!));
+});
+
+test('native downloads stand down replacement apps on the same transport', async () => {
+    const w = await world();
+    const list = (caps: Json) => w.request('tools/list', { _meta: { 'io.modelcontextprotocol/clientCapabilities': caps } });
+    const native = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    assert.deepEqual((await list(native)).result, { tools: [] });
+    assert.deepEqual((await list({})).result, { tools: [] });
+    writeFileSync(join(w.data, 'settings.json'), '{"MCP_FILES_MAX_MB":"2"}');
+    assert.deepEqual((await w.request('tools/list')).result, { tools: [] });
+    assert.equal(w.f.calls().length, 0);
+});
+
+test('a cleared Files selection cannot expose user connections without the plugin data directory', async () => {
+    const w = await world();
+    const env: NodeJS.ProcessEnv = { ...w.env, XDG_DATA_HOME: w.home };
+    delete env.MUSE_PLUGIN_DATA_DIR;
+    const selector = join(root, '../../../tools/muse-grok/select-muse-sources.mjs');
+    execFileSync(process.execPath, [selector, 'files', '--clear'], { env });
+    const server = await startServer(env);
+    assert.doesNotMatch((await server.call('list_file_servers', {})).text, /^- shop: tools/m);
+});
+
+test('Files discovery respects project replacement, disablement and invalid config', async () => {
+    const w = await world({ selected: null });
+    w.settings(Object.fromEntries(['shop', 'replaced', 'disabled'].map(name =>
+        [name, { url: w.f.url, headers: { Authorization: 'Bearer user-config' } }])));
+    const config = join(w.home, '.mcp.json');
+    writeFileSync(config, JSON.stringify({ mcpServers: { replaced: { url: 'https://project.example' }, disabled: { enabled: false } } }));
+    const listed = (await w.call('list_file_servers', {})).text;
+    assert.match(listed, /^- shop: tools/m);
+    assert.doesNotMatch(listed, /^- (replaced|disabled): tools/m);
+    writeFileSync(config, '{');
+    assert.doesNotMatch((await w.call('list_file_servers', {})).text, /^- shop: tools/m);
 });
 
 test('two concurrent packaged calls with one typed yes dispatch once', async () => {
@@ -402,6 +447,65 @@ function worker(op: string, base: string, session: string, value = '') {
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     return { child, done, next: async () => JSON.parse((await lines.next()).value!) };
 }
+
+for (const locked of [false, true]) {
+    test(`purge tries every permit and retires old approvals with the database ${locked ? 'locked' : 'writable'}`, async () => {
+        const base = scratch();
+        const dir = join(base, 'files-permits');
+        const sessions = new Map<string, { session: string; code: number }>();
+        for (const session of ['a', 'b', 'c']) {
+            const phrase = pending(askTyped(base, session, 'shop', 'orders', 'Q', 'entry'));
+            assert.equal(confirmFromPrompt(base, session, phrase), 'Q');
+            sessions.set(createHash('sha256').update(session).digest('hex'), { session, code: Number(phrase.split(' ').at(-1)) });
+        }
+        const [first, ...later] = readdirSync(dir);
+        const blocked = join(dir, first);
+        const original = sessions.get(first)!;
+        rmSync(blocked);
+        mkdirSync(blocked); // Neither truncate nor unlink can withdraw this entry.
+        const db = new DatabaseSync(join(base, 'files-confirmation.sqlite'));
+        try {
+            if (locked) {
+                db.exec('BEGIN IMMEDIATE');
+                assert.throws(() => purge(base), /locked/);
+            } else {
+                purge(base);
+                assert.equal(db.prepare('SELECT count(*) AS n FROM questions').get()!.n, 0);
+            }
+            for (const name of later) assert.equal(existsSync(join(dir, name)), false);
+        } finally { db.close(); }
+        rmSync(blocked, { recursive: true });
+        writeFileSync(blocked, String(original.code)); // Repair the obstruction with the old permit intact.
+        const other = worker('consume', base, original.session, String(original.code));
+        assert.equal(await other.next(), 'started');
+        assert.equal(await other.next(), false);
+        assert.equal(await other.done, 0);
+        const fresh = pending(askTyped(base, original.session, 'shop', 'orders', 'Q', 'entry'));
+        assert.notEqual(Number(fresh.split(' ').at(-1)), original.code);
+        confirmFromPrompt(base, original.session, fresh);
+        assert.equal(consume(base, original.session, Number(fresh.split(' ').at(-1)), () => 'current'), true);
+    });
+}
+
+test('a failed profile-permit withdrawal stays revoked across processes after storage is repaired', async () => {
+    const base = scratch();
+    const session = 'blocked';
+    const phrase = pending(askTyped(base, session, 'shop', 'orders', 'Q', 'entry'));
+    confirmFromPrompt(base, session, phrase);
+    const code = phrase.split(' ').at(-1)!;
+    const files = [join(base, 'files-permits', createHash('sha256').update(session).digest('hex')), join(base, 'files-profile-permit')];
+    const db = new DatabaseSync(join(base, 'files-confirmation.sqlite'));
+    try {
+        db.exec('BEGIN IMMEDIATE');
+        for (const file of files) { renameSync(file, file + '.saved'); mkdirSync(file); }
+        assert.throws(() => purge(base), /locked/);
+        for (const file of files) { rmSync(file, { recursive: true }); renameSync(file + '.saved', file); }
+    } finally { db.close(); }
+    const other = worker('consume', base, session, code);
+    assert.equal(await other.next(), 'started');
+    assert.equal(await other.next(), false);
+    assert.equal(await other.done, 0);
+});
 
 test('a change during the final enterprise policy lookup invalidates a prepared approval', async () => {
     const w = await world();

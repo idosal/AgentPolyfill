@@ -2,7 +2,7 @@
 // A question also needs its session's permit. A hook can withdraw that permit even
 // while another process owns the database write lock. Only a new question creates one.
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -45,6 +45,26 @@ function entries(dir: string) {
     catch (e) { if (!missing(e)) throw e; return []; }
 }
 
+// The shared permit can invalidate the entire profile when SQLite is locked and an
+// individual permit cannot be withdrawn. Only a transaction clearing the old rows
+// may renew it. A fresh generation prevents a rollback from reviving those rows.
+const profilePermit = (base: string) => join(base, 'files-profile-permit');
+const pendingPurge = (base: string) => join(base, 'files-purge-pending');
+const needsPurge = new Set<string>();
+
+function generationMatches(base: string, db: DatabaseSync): boolean {
+    if (needsPurge.has(base) || lstatSync(pendingPurge(base), { throwIfNoEntry: false })) return false;
+    const generation = db.prepare('SELECT generation FROM permit_generation').get()?.generation;
+    try { return readFileSync(profilePermit(base), 'utf8') === generation; }
+    catch (e) { if (!missing(e)) throw e; return false; }
+}
+
+function renewGeneration(base: string, db: DatabaseSync) {
+    const generation = randomUUID();
+    db.prepare('INSERT OR REPLACE INTO permit_generation (id,generation) VALUES (1,?)').run(generation);
+    writeFileSync(profilePermit(base), generation, { mode: 0o600, flush: true });
+}
+
 function transaction<T>(base: string, run: (db: DatabaseSync) => T): T {
     mkdirSync(base, { recursive: true, mode: 0o700 });
     chmodSync(base, 0o700);
@@ -68,7 +88,13 @@ function transaction<T>(base: string, run: (db: DatabaseSync) => T): T {
                      PRAGMA user_version=1`);
             // Old approvals have no record of whether a server was alive. Keep only pending questions.
             for (const row of db.prepare('SELECT session FROM questions WHERE approved=1').all()) spend(base, db, String(row.session));
-        } else if (version !== 1) throw Error('Unknown confirmation database version');
+        }
+
+        if (version === 0 || version === 1) {
+            db.exec('CREATE TABLE permit_generation (id INTEGER PRIMARY KEY, generation TEXT NOT NULL); PRAGMA user_version=2');
+            renewGeneration(base, db);
+        } else if (version !== 2) throw Error('Unknown confirmation database version');
+
         const result = run(db);
         db.exec('COMMIT');
         return result;
@@ -103,6 +129,13 @@ export function askTyped(base: string, session: string | undefined, server: stri
     const binding = digest(question + '\0' + bound);
     try {
         return transaction(base, db => {
+            if (!generationMatches(base, db)) {
+                db.exec('DELETE FROM questions');
+                renewGeneration(base, db);
+                // If COMMIT fails, the new file still disagrees with the old database generation.
+                remove(pendingPurge(base));
+                needsPurge.delete(base);
+            }
             const previous = read(db, session);
             const now = (options.now ?? Date.now)();
             if (previous?.binding === binding && fresh(previous, now) && permitted(base, previous)) {
@@ -131,8 +164,26 @@ export function askTyped(base: string, session: string | undefined, server: stri
 }
 
 function withdrawAll(base: string) {
-    for (const f of entries(permits(base))) {
-        if (/^[a-f0-9]{64}$/.test(f.name)) withdraw(join(permits(base), f.name));
+    let complete = true;
+    try {
+        for (const f of entries(permits(base))) {
+            if (!/^[a-f0-9]{64}$/.test(f.name)) continue;
+            try { withdraw(join(permits(base), f.name)); }
+            catch { complete = false; }
+        }
+    } catch { complete = false; }
+    if (!complete) {
+        try {
+            if (lstatSync(profilePermit(base), { throwIfNoEntry: false })) {
+                withdraw(profilePermit(base));
+                return;
+            }
+        } catch { /* Record the purge separately if the profile permit is inaccessible. */ }
+        needsPurge.add(base);
+        try {
+            writeFileSync(pendingPurge(base), '', { mode: 0o600, flush: true });
+            syncDir(base);
+        } catch { /* The observing process must still clear all rows before issuing another permit. */ }
     }
 }
 
@@ -150,10 +201,11 @@ export function consume(base: string, session: string, code: number, policy: () 
         if (!q?.approved || q.code !== code) return false;
         const status = policy();
         if (status === 'off') { clear(db, base); return false; }
+        if (!generationMatches(base, db)) return false;
         const allowed = status === 'current' && permitted(base, q) && fresh(q, clock());
         // Removing the permit also arbitrates with a timed-out hook outside SQLite.
         const claimed = spend(base, db, session);
-        return allowed && claimed;
+        return allowed && claimed && generationMatches(base, db);
     });
 }
 
@@ -162,7 +214,7 @@ export function confirmFromPrompt(base: string, session: string, prompt: string,
         return transaction(base, db => {
             const q = read(db, session);
             if (!q) return;
-            if (!enabled || !fresh(q, clock()) || !permitted(base, q)) {
+            if (!enabled || !generationMatches(base, db) || !fresh(q, clock()) || !permitted(base, q)) {
                 spend(base, db, session);
                 return;
             }
@@ -184,7 +236,7 @@ export function confirmFromPrompt(base: string, session: string, prompt: string,
 export function openQuestion(base: string, session: string, clock = Date.now) {
     return transaction(base, db => {
         const q = read(db, session);
-        if (q && !q.approved && fresh(q, clock()) && permitted(base, q)) return { question: q.question, phrase: q.phrase };
+        if (q && !q.approved && generationMatches(base, db) && fresh(q, clock()) && permitted(base, q)) return { question: q.question, phrase: q.phrase };
     });
 }
 

@@ -90,6 +90,38 @@ test('deleting a session retires its connection and drops its remembered targets
     assert.match(await h.run('ses_A', 'describe_file_tool'), /session-test-header/);
 });
 
+test('idle clients retire after the last call and reconnect with the same session memory', async (t) => {
+    const h = await host(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const minute = 60_000;
+    await h.run('ses_A');
+    await h.run('ses_B');
+    t.mock.timers.tick(4 * minute);
+    let started!: () => void;
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const release = new Promise<void>((resolve) => { finish = resolve; });
+    h.permission.mock.mockImplementation(async () => { started(); await release; });
+    const pending = h.run('ses_A');
+    await waiting;
+    try {
+        await h.run('ses_A', 'describe_file_tool');
+        t.mock.timers.tick(5 * minute);
+        await setImmediate();
+        assert.deepEqual(h.close.mock.calls.map((c) => c.this), [h.connect.mock.calls[1]!.this]);
+    } finally {
+        finish();
+        await pending;
+    }
+    t.mock.timers.tick(4 * minute);
+    assert.equal(h.close.mock.callCount(), 1);
+    t.mock.timers.tick(minute);
+    await setImmediate();
+    assert.equal(h.close.mock.calls[1]?.this, h.connect.mock.calls[0]!.this);
+    assert.doesNotMatch(await h.run('ses_A', 'describe_file_tool'), /session-test-header/);
+    assert.equal(h.connect.mock.callCount(), 3);
+});
+
 for (const change of [{ status: 'disabled' }, { url: 'https://replacement.test' }, { id: 'shop_replacement' }]) {
     test('changing ' + Object.keys(change)[0] + ' during the final permission dialog refuses the call', async (t) => {
         const h = await host(t);

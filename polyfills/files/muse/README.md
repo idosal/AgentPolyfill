@@ -28,26 +28,34 @@ muse plugins install mcp-files@agent-polyfill
 muse plugins approve mcp-files
 ```
 
-`approve` lets the plugin's two hooks run: one records your typed phrase, the other shows
-you the question. Start a new trusted session afterwards. The plugin looks for files on
-every enabled Muse user connection. To limit it to some, name them, for example
-`node tools/muse-grok/select-muse-sources.mjs files shop`; `--auto` in their place goes
-back to every connection. From the install kit, `node tools/muse-grok/install-muse.mjs files
---approve` installs and approves it.
+`approve` enables the hooks that show the question and record your typed phrase.
+Start a new trusted session afterwards.
+
+With no selection file, the plugin checks every eligible Muse user connection. A named selection limits discovery to those names. An empty
+selection disables discovery. If Muse omits the plugin data directory, the plugin
+uses no connections.
+
+```sh
+node tools/muse-grok/select-muse-sources.mjs files shop    # only shop
+node tools/muse-grok/select-muse-sources.mjs files --clear # none
+node tools/muse-grok/select-muse-sources.mjs files --auto  # remove the selection file
+```
+
+The install kit supports `node tools/muse-grok/install-muse.mjs files --approve`.
 
 To remove it, run `muse plugins remove mcp-files --delete-data`, which also deletes saved
 files kept in the plugin's folder.
 
 ## Use
 
-Ask for a file from a selected connection that offers the extension, on protocol revision
+Ask for a file from an eligible connection that offers the extension, on protocol revision
 2026-07-28:
 
 > Export the October orders from shop as a file.
 
 | Tool | What it does |
 |---|---|
-| `list_file_servers` | Lists your selected connections that offer the extension, with their tools, and the others with why each was left alone. |
+| `list_file_servers` | Lists eligible user connections that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
 | `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
 
@@ -105,15 +113,14 @@ typed yes. If a prompt hook cannot write to the database, the session needs a ne
 
 ## Servers and limits
 
-- **A server runs twice.** The plugin opens a connection of its own to each selected
+- **A server runs twice.** The plugin opens a connection of its own to each eligible
   server that offers MCP Files, because Muse's doesn't declare it. A local server is
   started a second time, with the MCP SDK's default environment (`PATH`, `HOME`, `USER`
   and a few others) and its own `env`.
-- **Only the connections you select,** from Muse's user settings. A connection that
-  signs in through Muse, one that takes a value from your environment (`${VAR}`,
-  `bearer_token_env_var`), project and plugin connections, and every connection where
-  your organisation manages Muse, are left alone, with the reason. The plugin never reads
-  Muse's stored sign-ins.
+- **Discovery uses Muse user settings.** The plugin skips user connections that a
+  project replaces or disables, Muse-managed sign-ins, and entries requiring environment
+  substitution. Unreadable project settings or an enterprise policy disable discovery.
+  The plugin never reads Muse's stored sign-ins.
 - **Muse's approval of the server's own tools doesn't apply.** A call this plugin makes
   goes through its own phrase instead.
 - The limits on files, arguments and what a server can put in its answer are

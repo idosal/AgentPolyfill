@@ -95,10 +95,10 @@ OpenCode doesn't tell a plugin what it declares to a server, so it can't find ou
 
 ## Servers and limits
 
-- **A server runs twice.** The plugin opens a connection of its own to each server that
-  offers MCP Files, because OpenCode's doesn't declare it. A local server is started a
-  second time, as OpenCode starts it: in the project folder (or its `cwd`), with
-  OpenCode's environment and the server's own.
+- **Each chat opens its own Files connections.** For a local server this starts an
+  additional process with OpenCode's environment, the server's settings and its working
+  directory. Five minutes after the chat's last Files call finishes, the plugin closes
+  its connections. The next call reconnects with the chat's redaction memory intact.
 - **Only servers OpenCode has connected** in the project are used. One that is turned
   off, failed or waits for a sign-in is left alone, and so is one whose configuration
   holds a `{env:…}` or `{file:…}` value. The plugin never reads OpenCode's stored

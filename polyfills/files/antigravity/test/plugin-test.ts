@@ -203,6 +203,22 @@ test('the tools that read need no ticket; settings.json can turn the plugin off'
     assert.deepEqual(((await off.request('tools/list')).result as { tools: unknown[] }).tools, []);
 });
 
+test('changing only the effective connection timeout applies to the next request', async () => {
+    const w = await world();
+    const pids = join(w.home, 'pids');
+    const fixture = join(root, '../codex/test/fixture-files-server.mjs');
+    w.config({ shop: { command: process.execPath, args: [fixture], env: { FIXTURE_PIDS: pids } } });
+    const list = async () => (await w.call('list_file_servers', {})).text;
+    assert.match(await list(), /shop: tools:/);
+    w.saveSettings({ MCP_FILES_CONNECT_TIMEOUT_MS: '010000' });
+    assert.match(await list(), /shop: tools:/);
+    assert.equal(readFileSync(pids, 'utf8').trim().split('\n').length, 1);
+    w.saveSettings({ MCP_FILES_CONNECT_TIMEOUT_MS: '1' });
+    assert.match(await list(), /no answer within 1 ms/);
+    w.saveSettings({ MCP_FILES_CONNECT_TIMEOUT_MS: '10000' });
+    assert.match(await list(), /shop: tools:/);
+});
+
 test('a call answered with an HTTP status that invites a resend is not sent again', async () => {
     const w = await world({ server: { answersCalls: 421 } });
     const ticket = (w.hook(save()).overwrite as Json).agentpolyfill_ticket;

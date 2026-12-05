@@ -10,7 +10,8 @@ import { askTyped, confirmationKey, confirmFromPrompt, monitorDecision, monitorS
 
 import { WAKE_HEADER as CODEX_WAKE_HEADER } from '../../codex/src/threads.ts';
 import { FIXTURE, Helper, sleep, temp, waitFor } from '../../codex/test/harness.ts';
-import { museWatchQuestion } from '../src/muse.ts';
+import { availablePublishers } from '../src/publisher-access.ts';
+import { museWatchQuestion, readMuseServers } from '../src/muse.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const HELPER = join(ROOT, 'plugin/dist/inbox.mjs');
@@ -33,7 +34,7 @@ function hook(input: Record<string, unknown>, env: Record<string, string>): { ou
 }
 
 /** A Muse world: Muse's settings naming the fixture server, the plugin's data folder (with its settings file), a session, a stand-in muse. */
-function museWorld(settings: Record<string, string> = {}, selected: string[] | undefined = ['tickets']) {
+function museWorld(settings: Record<string, string> = {}, selected: string[] | null = ['tickets']) {
     const dir = temp('mcp-events-muse-');
     const upstream = join(dir, 'upstream.jsonl');
     writeFileSync(upstream, '');
@@ -130,8 +131,9 @@ async function watchActive(h: Helper, w: World, args: Record<string, unknown> = 
 
 describe('the helper in Muse', () => {
     test('with no connection chosen, every Muse connection is used; naming some limits it to those', async () => {
-        const w = museWorld({}, undefined);
+        const w = museWorld({}, null);
         try {
+            assert.equal(existsSync(join(w.data, 'muse-servers.json')), false);
             let h = await startMuse(w.env());
             try {
                 assert.match((await call(h, 'list_event_types')).text, /"server": "tickets"/);
@@ -148,6 +150,73 @@ describe('the helper in Muse', () => {
         } finally {
             rmSync(w.dir, { recursive: true, force: true });
         }
+    });
+
+    test('a cleared selection cannot expose user connections when Muse omits the data directory', () => {
+        const w = museWorld();
+        try {
+            const env = w.env({ XDG_DATA_HOME: w.dir });
+            delete env.MUSE_PLUGIN_DATA_DIR;
+            const selector = fileURLToPath(new URL('../../../../tools/muse-grok/select-muse-sources.mjs', import.meta.url));
+            const run = spawnSync(process.execPath, [selector, 'events', '--clear'], { env, encoding: 'utf8' });
+            assert.equal(run.status, 0, run.stderr);
+            assert.deepEqual(Object.keys(readMuseServers(env).servers), []);
+        } finally { rmSync(w.dir, { recursive: true, force: true }); }
+    });
+
+    test('an Events publisher grant cannot reintroduce an excluded connection', () => {
+        const w = museWorld({}, []);
+        try {
+            const env = w.env();
+            const url = 'https://tickets.example';
+            museSettings(w.dir, { tickets: { url } });
+            const grants = new Map([['tickets', { id: 'approved', url, check() {}, fetch }]]);
+            const selection = join(w.data, 'muse-servers.json');
+            for (const names of [[], ['other'], ['tickets']]) {
+                writeFileSync(selection, JSON.stringify(names));
+                assert.equal(availablePublishers(grants, env).has('tickets'), names.includes('tickets'));
+            }
+            delete env.MUSE_PLUGIN_DATA_DIR;
+            assert.equal(availablePublishers(grants, env).size, 0);
+        } finally { rmSync(w.dir, { recursive: true, force: true }); }
+    });
+
+    test('replacing an empty selection during startup cannot bypass managed policy', async () => {
+        const w = museWorld({}, []);
+        const selection = join(w.data, 'muse-servers.json');
+        const preload = join(w.dir, 'change-after-read.cjs');
+        writeFileSync(preload, `
+            const fs = require('node:fs');
+            const read = fs.readFileSync;
+            fs.readFileSync = function(file, ...args) {
+                const value = read.call(this, file, ...args);
+                if (file === ${JSON.stringify(selection)}) fs.unlinkSync(file);
+                return value;
+            };
+            require('node:module').syncBuiltinESMExports();
+        `);
+        const h = await startMuse(w.env({ NODE_OPTIONS: '--require=' + JSON.stringify(preload), FAKE_MUSE_POLICY: 'present' }));
+        try {
+            const listed = (await call(h, 'list_event_types')).text;
+            assert.equal(existsSync(selection), false);
+            assert.doesNotMatch(listed, /"server": "tickets"/);
+        } finally { await h.stop(); rmSync(w.dir, { recursive: true, force: true }); }
+    });
+
+    test('project overrides and unreadable project settings exclude user connections in Events', () => {
+        const w = museWorld({}, null);
+        const cwd = process.cwd();
+        try {
+            process.chdir(w.dir);
+            museSettings(w.dir, { local: { command: 'runner', cwd: 'subdir' }, replaced: { url: 'https://example.org', headers: { Authorization: 'user' } }, disabled: { command: 'disabled' } });
+            const project = join(w.dir, '.mcp.json');
+            writeFileSync(project, JSON.stringify({ mcpServers: { replaced: { url: 'https://project.example' }, disabled: { disabled: true } } }));
+            const { servers } = readMuseServers(w.env());
+            assert.deepEqual(Object.keys(servers), ['local']);
+            assert.equal('cwd' in servers.local! && servers.local.cwd, join(process.cwd(), 'subdir'));
+            writeFileSync(project, '{');
+            assert.deepEqual(Object.keys(readMuseServers(w.env()).servers), []);
+        } finally { process.chdir(cwd); rmSync(w.dir, { recursive: true, force: true }); }
     });
 
     test("a watch starts only after the person types its phrase; its new event reaches the model with the person's next message, once", async () => {

@@ -4,7 +4,7 @@
 
 Muse Code starts the MCP server over stdio and delivers events to the plugin's two
 approved hooks. The first call returns the exact question and a phrase. The
-`PostToolUse` hook displays both for `call_file_tool`. Only a `UserPromptSubmit`
+`PostToolUse` hook displays both when the completed call returned that question and phrase. Only a `UserPromptSubmit`
 event for the session can approve it. The whole prompt must equal the phrase after
 trimming and collapsing whitespace. Other text leaves a pending question open and
 withdraws an approved one. Repeating an approved phrase grants no additional use.
@@ -50,7 +50,13 @@ write can leave an unusable row until replacement, cleanup or restart.
 
 A private file under `files-permits/` holds only the current seven-digit code for its
 session. Its presence and contents are required to spend a yes. Withdrawal works
-independently of the SQLite write lock. SQLite manages its own recovery journal.
+independently of the SQLite write lock. A purge attempts every session permit and
+deletes all question rows when SQLite permits a write. If a session permit cannot
+be withdrawn, dispatch also requires a matching profile permit and SQLite generation.
+A pending purge or a revoked generation requires fresh consent across the profile.
+If storage prevents both profile revocation and a durable purge marker, the observing
+process blocks dispatch until it clears the rows. Other processes require a durable
+record to observe that failure. SQLite manages its own recovery journal.
 The plugin creates no temporary copies of question text. At startup it removes legacy
 confirmation JSON, its crash leftovers and old pid locks. Stop older plugin processes
 when upgrading. The database retains issued integers without their arguments or session
@@ -65,7 +71,8 @@ in a separate destination remain there.
 
 - Muse's own approval of the plugin tool still applies. For upstream tools the typed
   phrase authorizes the plugin's separate connection.
-- Every enabled user connection is eligible, or, where you named some for the plugin, only those. Muse-managed sign-ins, entries requiring
+- An absent selection file permits every eligible user connection. Names restrict discovery
+  to those entries. An empty selection permits none. Project overrides, Muse-managed sign-ins, entries requiring
   host environment substitution and connections under enterprise management are
   excluded. Local servers receive the MCP SDK's default environment and their configured
   variables. The plugin does not read Muse's stored sign-ins.

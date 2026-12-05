@@ -4,6 +4,7 @@
 """
 
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -23,6 +24,13 @@ CONFIG = {"plugins": {"entries": {"p": {"settings": {"servers": GRANTED}, "allow
 
 
 class Servers(unittest.TestCase):
+    def test_guide_scopes_server_settings(self):
+        guide = Path(__file__).resolve().parents[3] / "site/guide/getting-started.md"
+        section = guide.read_text().split("### Hermes Agent\n", 1)[1].split("\n### ", 1)[0]
+        paragraph, = [p for p in section.split("\n\n") if "`settings.servers`" in p and "`settings.skip`" in p]
+        names = re.findall(r"\b(?:Events|Skills|Tasks|Files|Server Cards|ARD)\b", paragraph)
+        self.assertEqual(set(names), {"Events", "Skills", "Tasks", "Files"})
+
     def read(self, servers, standdown=None, granted=GRANTED):
         return _servers.read_servers("p", granted, standdown=standdown, servers=servers)
 

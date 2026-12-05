@@ -21,8 +21,10 @@ and holds here. What is Hermes's:
   durable session ID. A command under a new ID retires the previous helper. Calls with
   different configurations on the same helper each run on the client built for their own
   snapshot. A replaced client finishes its running calls before closing.
-- **Configuration checks.** With no `servers` list, every server is used. With one, the plugin
-  intersects it with the profile's stored list.
+- **Configuration checks.** The plugin intersects every `servers` list present in the
+  profile's plugin settings and in the settings Hermes returns, including its legacy
+  `config` fallback. An empty list grants none. When both lists are absent, all eligible
+  servers qualify. A name in either `skip` list excludes the server.
   It compares the resulting table, raw server entries and Files settings before the question
   and again after the answer. Differences at either read prevent dispatch. A change restored
   between reads is invisible. The helper receives the validated server table. A filtered
@@ -32,17 +34,21 @@ and holds here. What is Hermes's:
   `disabled` flags follow Hermes's boolean semantics.
 - **A local server gets the MCP SDK's default environment** (`PATH`, `HOME`, `USER` and a few
   others) and its own `env`, as Hermes starts one.
-- **Hermes's approval of a server's own tools doesn't reach a call this plugin makes.** The
-  chooser's question takes its place, and is asked every time.
+- **Tool approvals and spending.** Servers with `tool_costs`, `spend_limit` or `cost_unit`
+  stay on Hermes's own connection for cost approval and accounting. For an eligible
+  server, the plugin asks its own chooser question on every call.
 - **Secrets in your configuration** (headers, variables, and credentials in a server's address)
   of 8 characters or more are taken out of the command's answer, the question and the log.
 
-The gateway keeps the session's latest 1,200 download-target strings in process memory
-for redaction across idle helper restarts. They travel on the private helper pipe.
+The gateway keeps up to 1,200 download-target strings in process memory for redaction
+across idle helper restarts. Their serialized JSON array, including ASCII escapes and
+separators, is limited to 1 MiB. The oldest targets are discarded first and lose
+redaction coverage in later calls. Retained targets travel on the private helper pipe.
 A reset, unload or 24 hours of session inactivity ends retention. The idle sweep runs
 every 30 seconds. The next command also checks expiration before reusing the session.
-An oversized restore frame refuses the command. Python-to-helper frames have a
-4 MiB limit and command arguments must contain only finite JSON numbers.
+The pipe has a 4 MiB frame limit in each direction, excluding the newline. An oversized
+frame from the helper stops the process and fails pending requests. Command arguments
+must contain only finite JSON numbers.
 
 **What is stored:** saved files, in `mcp-files/downloads/` in `HERMES_HOME` or in the folder
 named in `dir`, until you delete them, and a log beside them: which servers offer the extension,

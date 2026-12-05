@@ -81,7 +81,7 @@ if (hook) {
     const memory: TargetMemory = { targets: [] };
     /** The client for the servers as they are configured now, as the hook reads them. */
     const appFor = (now: ReturnType<typeof read>): FilesApp => {
-        const key = JSON.stringify({ table: now.table, settings: settingsKey(now.settings), off: now.off });
+        const key = JSON.stringify({ table: now.table, settings: settingsKey(now.settings), connectTimeoutMs: now.given.connectTimeoutMs, off: now.off });
         if (current?.read === key) return current.app;
         const old = current?.app;
         void old?.finish().then(() => apps.delete(old));

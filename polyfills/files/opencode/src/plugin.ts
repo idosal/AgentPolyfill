@@ -24,6 +24,7 @@ type Json = Record<string, unknown>;
 const VERSION = '0.1.0';
 export const NAMESPACE = 'mcp_files';
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,120}$/;
+const CLIENT_IDLE_MS = 5 * 60_000;
 export const TITLE = 'Save files from an MCP server';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
@@ -107,20 +108,43 @@ export default Plugin.define({
             return out;
         };
 
-        type Session = { current?: { read: string; app: FilesApp }; apps: Set<FilesApp>; memory: TargetMemory; end: AbortController };
+        type Session = {
+            current?: { read: string; app: FilesApp };
+            apps: Set<FilesApp>;
+            memory: TargetMemory;
+            end: AbortController;
+            calls: number;
+            idle?: ReturnType<typeof setTimeout>;
+        };
         const sessions = new Map<string, Session>();
-        const sessionFor = (id: string): Session => {
+        const retireCurrent = (session: Session) => {
+            const app = session.current?.app;
+            session.current = undefined;
+            if (app) void app.finish().then(() => session.apps.delete(app));
+        };
+        const withSession = async (id: string, use: (session: Session) => Promise<string>): Promise<string> => {
+            if (!SESSION_ID.test(id)) return 'Error: mcp-files needs to know which OpenCode session this call is from, and this call did not say.';
             let session = sessions.get(id);
             if (!session) {
-                session = { apps: new Set(), memory: { targets: [] }, end: new AbortController() };
+                session = { apps: new Set(), memory: { targets: [] }, end: new AbortController(), calls: 0 };
                 sessions.set(id, session);
             }
-            return session;
+            clearTimeout(session.idle);
+            session.calls++;
+            try {
+                return await use(session);
+            } finally {
+                if (--session.calls === 0 && session.current && !session.end.signal.aborted) {
+                    session.idle = setTimeout(() => retireCurrent(session), CLIENT_IDLE_MS);
+                    session.idle.unref();
+                }
+            }
         };
         const closeSession = async (id: string) => {
             const session = sessions.get(id);
             if (!session) return;
             sessions.delete(id);
+            clearTimeout(session.idle);
             session.end.abort();
             await Promise.all([...session.apps].map((app) => app.stop()));
         };
@@ -136,8 +160,7 @@ export default Plugin.define({
         const appFor = (session: Session, table: ServerTable): FilesApp => {
             const read = JSON.stringify(table);
             if (session.current?.read === read) return session.current.app;
-            const old = session.current?.app;
-            void old?.finish().then(() => session.apps.delete(old));
+            retireCurrent(session);
             log ??= openLog(base);
             const given = settings(env, base, log);
             keepSecret(table, given.downloads);
@@ -168,10 +191,8 @@ export default Plugin.define({
         };
         const idOf = (known: Known, server: string, tool: string) => known.find((t) => t.namespace === server && t.name === tool)?.id;
 
-        const execute = async (name: string, input: unknown, call: { sessionID: string; agent: string; messageID: string; id: string; signal: AbortSignal }): Promise<string> => {
-            if (!SESSION_ID.test(call.sessionID)) return 'Error: mcp-files needs to know which OpenCode session this call is from, and this call did not say.';
+        const execute = async (session: Session, name: string, input: unknown, call: { sessionID: string; agent: string; messageID: string; id: string; signal: AbortSignal }): Promise<string> => {
             const args = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Json;
-            const session = sessionFor(call.sessionID);
             const signal = AbortSignal.any([call.signal, session.end.signal]);
             const table = await readTable();
             const knownAtStart = await knownTools();
@@ -217,7 +238,7 @@ export default Plugin.define({
                     description: tool.name === 'call_file_tool' ? `${tool.description} ${GUIDELINE}` : tool.description,
                     input: tool.inputSchema as never,
                     options: { namespace: NAMESPACE, codemode: false },
-                    execute: async (input, call) => ({ content: await execute(tool.name, input, call) })
+                    execute: async (input, call) => ({ content: await withSession(call.sessionID, (session) => execute(session, tool.name, input, call)) })
                 });
         });
 

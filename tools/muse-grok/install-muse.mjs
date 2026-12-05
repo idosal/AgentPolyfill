@@ -26,7 +26,8 @@ if (!names.length || names.some(name => name !== 'all' && !Object.hasOwn(plugins
     process.exit(2);
 }
 // Files is experimental: installed by name, never as part of `all`.
-const selected = names.includes('all') ? Object.keys(plugins).filter(name => name !== 'files') : [...new Set(names)];
+const standard = Object.keys(plugins).filter(name => name !== 'files');
+const selected = [...new Set(names.flatMap(name => name === 'all' ? standard : [name]))];
 function muse(...command) {
     const run = spawnSync('muse', command, { stdio: 'inherit' });
     if (run.error) console.error(run.error.message);

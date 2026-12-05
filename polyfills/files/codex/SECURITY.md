@@ -81,6 +81,7 @@ narrow:
   reserves.
 - **The folder is new for each call** and readable only by you (0700). The file isn't
   executable (0600), and never replaces another.
+  On filesystems without hard links, the final name is visible during the exclusive copy and a process interruption can leave a partial file there.
 - **There are limits:** 10 files, 256 MB and 10 minutes for one result, 30 seconds
   with nothing sent, and 4 MB for one MCP answer. A file that fails its check counts too.
 
@@ -94,10 +95,13 @@ narrow:
 - **Not a file's address or its headers.** They can be bearer tokens. They stay in
   the result's metadata, which the plugin doesn't pass on. Where a server repeats one in
   the rest of its answer or in a file's name, it is taken out, also
-  in a later answer: the address, its query and what is in it, and a header's value. That
-  is for 8 characters or more (16 for a part of the query that isn't named like a
-  signature), and not for a media type or a date. Where a result lists more than 100 files,
-  nothing of its answer is passed on. None of it is logged.
+  in a later answer while the value is remembered. Each session remembers up to 1,200 values,
+  and each call retains its starting values and its own result's values through rendering.
+  Addresses and query values have an
+  8-character minimum (16 for a query value whose name does not indicate a credential).
+  Header values of any length are redacted except those in `Accept`, `Content-Type`,
+  `Date`, `If-Modified-Since`, `If-Unmodified-Since`, and `X-MS-Version`. When a result
+  lists more than 100 files or more than 1,000 distinct values to redact, its content is withheld.
 - **Not your secrets.** Those in your config of 8 characters or more are taken out of
   everything the plugin sends Codex.
 

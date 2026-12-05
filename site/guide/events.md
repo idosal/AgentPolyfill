@@ -364,10 +364,16 @@ Desktop attach to.
 
 Approve the plugin, including its prompt hook, and open a new trusted session.
 By default it watches the public AgentPolyfill feed. Ask "Watch the publicFeed
-source for the next hn.story and tell me when it arrives." For recurring
-notices, it can watch any of your Muse connections that publish events. To
-limit it to some, name them, for example
-`node tools/muse-grok/select-muse-sources.mjs events tickets`.
+source for the next hn.story and tell me when it arrives." With no selection file, recurring discovery checks every eligible Muse user
+connection. A named selection enables only those connections. An empty selection
+enables none. Discovery skips names replaced or disabled by the project and stops
+if the project settings are unreadable or Muse omits the plugin data directory.
+
+```sh
+node tools/muse-grok/select-muse-sources.mjs events tickets # only tickets
+node tools/muse-grok/select-muse-sources.mjs events --clear # none
+node tools/muse-grok/select-muse-sources.mjs events --auto  # remove the selection file
+```
 
 For a recurring or private watch, Muse shows the server, event type and
 filters with a short confirmation phrase. Type that phrase to start the
@@ -383,11 +389,9 @@ The wake carries no publisher text; Muse reads the event with the plugin’s
 inbox tool. The short wait and the terminal alert need an event type that
 can be polled with empty arguments.
 
-Checked in Muse Code 1.4.25. With a local model, a short wait reported a new
-ticket’s exact title, though some runs used the wrong event name. With a
-scripted model, two successive messages each received a recurring notice. An
-approved private watch woke an idle terminal, but in that trial Muse ended
-its turn without showing the ticket.
+Muse Code 1.4.25 supports short waits, recurring prompt-hook delivery and private
+terminal alerts. Delivery of a private ticket to the conversation after a terminal
+wake is unverified.
 [Private watch recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-events-wake.mp4)
 · [Muse Events setup and private publishers](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#watch-an-event).
 

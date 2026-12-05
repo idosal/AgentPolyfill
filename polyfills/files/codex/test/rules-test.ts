@@ -3,11 +3,14 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import { createServer, type IncomingMessage, type RequestListener } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { isPublicAddress, lookupOnly } from '../../core/src/addresses.ts';
@@ -399,7 +402,7 @@ test('D9: two files of one name are both kept, and a file that is there already 
     assert.deepEqual(both.outcomes.map((o) => readFileSync(saved(o).path, 'utf8')), ['one', 'two']);
     assert.deepEqual(both.kept, ['orders-2.csv', 'orders.csv']);
     const dir = temp();
-    // Where the file system has no links, a file still gets its name whole, and only if nothing has it.
+    // An exclusive fallback copy also preserves an existing destination.
     const noLinks = async () => { throw Object.assign(new Error('no links here'), { code: 'ENOTSUP' }); };
     writeFileSync(join(dir, 'part'), 'new');
     await publish(join(dir, 'part'), join(dir, 'a.csv'), noLinks);
@@ -520,4 +523,53 @@ test('concurrent publishers on a filesystem without hard links preserve the firs
     const winners = parts.filter((_, i) => attempts[i]!.status === 'fulfilled');
     assert.deepEqual(winners.map((part) => basename(part)), [readFileSync(dest, 'utf8')]);
     for (const attempt of attempts) if (attempt.status === 'rejected') assert.match(String(attempt.reason), /there already/);
+});
+
+test('a failed fallback copy removes its partial destination', async (t) => {
+    const dir = temp();
+    const part = join(dir, 'source.part');
+    const dest = join(dir, 'result');
+    writeFileSync(part, 'whole file');
+    const noLinks = async () => { throw Object.assign(new Error(), { code: 'ENOTSUP' }); };
+    const error = new Error('interrupted copy');
+    // Exercise a partial native copy as well if the platform fallback uses copyFile.
+    const copy = t.mock.method(fsPromises, 'copyFile', async () => {
+        writeFileSync(dest, 'partial', { flag: 'wx' });
+        throw error;
+    });
+    const read = t.mock.method(fs, 'createReadStream', () => Readable.from((async function* () {
+        yield Buffer.from('partial');
+        throw error;
+    })()));
+    syncBuiltinESMExports();
+    try {
+        await assert.rejects(publish(part, dest, noLinks), error);
+        assert.deepEqual(readdirSync(dir), ['source.part']);
+    } finally {
+        copy.mock.restore();
+        read.mock.restore();
+        syncBuiltinESMExports();
+    }
+});
+
+test('a published fallback copy succeeds and logs a failed part cleanup', async (t) => {
+    const dir = temp();
+    const part = join(dir, 'source.part');
+    const dest = join(dir, 'result');
+    writeFileSync(part, 'whole file');
+    const noLinks = async () => { throw Object.assign(new Error(), { code: 'ENOTSUP' }); };
+    const remove = t.mock.method(fsPromises, 'unlink', async () => { throw Object.assign(new Error(), { code: 'EACCES' }); });
+    syncBuiltinESMExports();
+    try {
+        const logs: string[] = [];
+        await publish(part, dest, noLinks, { log: (message) => logs.push(message) });
+        assert.equal(readFileSync(dest, 'utf8'), 'whole file');
+        assert.equal(remove.mock.callCount(), 1);
+        assert.equal(logs.length, 1);
+        assert.match(logs[0]!, /temporary file/);
+        assert.ok(!logs[0]!.includes(dir));
+    } finally {
+        remove.mock.restore();
+        syncBuiltinESMExports();
+    }
 });
