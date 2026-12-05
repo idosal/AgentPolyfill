@@ -1,0 +1,53 @@
+# Security
+
+This covers mcp-files for Antigravity. The client that calls the tool, checks an address and
+saves a file is the one the Codex plugin uses. How it treats a file, its address, your
+credential and the arguments of a call is described in
+[that plugin's security notes](../codex/SECURITY.md), and holds here. What is Antigravity's:
+
+- **It runs as Antigravity runs it:** its MCP server, started over stdio, and its hooks, each a
+  short process that reads the call and answers. It starts no process but the local MCP servers
+  in your configuration.
+- **Calling the tool is your decision, made in Antigravity's approval card.** The plugin's
+  `PreToolUse` hook answers `force_ask`, which ignores remembered permissions, with a question
+  whose first two lines name the tool, the server from your configuration, and every argument,
+  with characters you couldn't see written out. A call it couldn't show whole is refused. The
+  hook runs for the tool by its own name and through `call_mcp_tool`. For any other server's call
+  it answers `allow` and nothing else, so it changes no other approval.
+- **Only the call you saw runs.** The hook issues a ticket, private to you, for that call, that
+  server's configuration (its `enabledTools` and `disabledTools` included) and the plugin's
+  settings. The server calls the tool only with it, once (a ticket is claimed by one process,
+  whatever else holds it), within an hour, and before the conversation's next model call. A call
+  without one, with another call's, or after anything the ticket covers changed, is refused, and
+  nothing is sent.
+- **What the ticket can't do:** Antigravity doesn't tell an MCP server which conversation calls
+  it, so the server can't check that a ticket comes back from the conversation it was issued in.
+  The ticket is in the call's arguments, so something that can read those and reach the plugin's
+  server, such as a model in another conversation reading Antigravity's files, could use it for
+  the same call while the card is still open.
+- **What it can't stop:** a model you let run terminal commands as you. Tickets are kept in the
+  plugin's folder, which such a command can write, as it can reach the server itself. Keep
+  Antigravity asking before it runs a terminal command in conversations that use this plugin.
+- **Through ACP**, the approval is the editor's permission request, which shows the tool and its
+  arguments as the editor renders them, not the rest of the plugin's question.
+- **It reaches only your personal `mcp_config.json`'s servers,** never one that signs in through
+  Antigravity or that another plugin brings, and only the tools their `enabledTools` and
+  `disabledTools` let Antigravity use. It never reads Antigravity's sign-ins.
+- **A local server gets the plugin's environment** (the one Antigravity starts the plugin with)
+  and the server's own `env`.
+- **Antigravity's own approval of the server's tools doesn't apply** to a call this plugin makes:
+  the card takes its place.
+- **Secrets in your configuration** (headers, variables, and credentials in a server's address)
+  of 8 characters or more are taken out of what the model gets, the question and the log, and a
+  call whose arguments hold one is refused.
+  The hook runs in a separate process, so its card can show a credential remembered only by the MCP server, which refuses the call before contacting the upstream tool.
+
+**What is stored:** in `~/.gemini/agentpolyfill/mcp-files/` (or `AGENTPOLYFILL_STATE_DIR`), private
+to you: saved files in `downloads/` (or `MCP_FILES_DIR`) until you delete them, unused tickets
+until they end, your `settings.json` if you wrote one, and a log: which servers offer the
+extension, which tool was called, and how many files it returned.
+
+## Reporting a vulnerability
+
+Report it privately, through this repository's **Security → Report a vulnerability** form on
+GitHub, not in a public issue. Name `mcp-files` for Antigravity.

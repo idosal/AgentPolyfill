@@ -38,7 +38,7 @@
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:2bb2dd34b9f20378b3140fc89279358f171b4232492b8c70c727311b35f7f889"
+        "digest": "sha256:c33755917ca7490a3639c9655ae4600f55ea14e0c203082df569bf705ca7eebd"
       },
       "availability": {
         "status": "available"
@@ -52,7 +52,7 @@
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:535c19e6233883e97121b16e8c7dbe9a5edf21c3c9881f4184eb1f87467a6937"
+        "digest": "sha256:7b0d22223d799edb0e6b5d3196bb558786d80df01eb17a1218d7767688f2ffce"
       },
       "availability": {
         "status": "available"
@@ -67,6 +67,20 @@
       },
       "integrity": {
         "digest": "sha256:bf0e29d99c5bf8bc0f0adc46322301dcc683661103909a5f0e843e8e267290be"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-files",
+      "version": "0.1.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/files/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:df43dbd9afd5a6b9a9e5a9288b8dc3f8751d9ee4b71f6079fa033fbc84154bae"
       },
       "availability": {
         "status": "available"

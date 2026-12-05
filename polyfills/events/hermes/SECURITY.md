@@ -55,10 +55,12 @@ tool result from the same server could. How often is bounded, not prevented.
   `single_query_mode` or `unattended_mode` set to `approve`) still approve
   watches where nobody is present, as you set them to, and a kept "session"
   or "always" answer covers its exact action in those runs too.
-- **Only servers you named.** The plugin connects only to servers named in
-  its own settings, `plugins.entries.mcp-events.settings.servers`, never to
-  one that signs in through Hermes (`auth: oauth`), and leaves `events: true`
-  servers to Hermes. It reads the configuration again at each turn and tool
+- **Your servers, or only those you name.** The plugin connects to the
+  servers in the profile's `mcp_servers`, or, where its settings name some
+  (`plugins.entries.mcp-events.settings.servers`), only to those, and never to
+  one in `settings.skip` or one that signs in through Hermes (`auth: oauth`).
+  It leaves `events: true` servers to Hermes. Starting a watch still goes
+  through Hermes's approval. It reads the configuration again at each turn and tool
   call, so a server you remove or leave to Hermes stops being used then.
 - **Only its own profile.** Hermes keeps a profile's home, config and secrets
   in context variables. Every thread the plugin starts carries the caller's

@@ -21,6 +21,7 @@ on:
       - 'polyfills/ard/muse/**'
       - 'polyfills/ard/codex/**'
       - 'polyfills/server-cards/muse/**'
+      - 'polyfills/files/muse/plugin/**'
       - 'muse-marketplace.json'
       - '.agents/plugins/marketplace.json'
       - 'tools/bundle-notices.mjs'
@@ -67,7 +68,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 22
-      - name: Check marketplace fingerprints and install all five plugins with Muse
+      - name: Check marketplace fingerprints and install all six plugins with Muse
         run: |
           mkdir "$RUNNER_TEMP/muse-bin"
           curl --fail --location --retry 2 'https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux' -o "$RUNNER_TEMP/muse-bin/muse"

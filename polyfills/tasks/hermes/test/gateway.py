@@ -28,6 +28,15 @@ with tempfile.TemporaryDirectory() as tmp:
             return [m for line in log.read_text().splitlines() if (m := json.loads(line))['method'] == method]
 
         assert 'jobs' in command('servers')
+        # Hermes falls back to the legacy config subtree when settings omit the key.
+        plugin_entry = world.config['plugins']['entries']['mcp-tasks']
+        plugin_entry['settings'] = {}
+        plugin_entry['config'] = {'servers': []}
+        world.write_config(world.config)
+        assert 'settings.servers' in command('servers'), 'legacy empty grant admitted jobs'
+        del plugin_entry['config']
+        plugin_entry['settings'] = {'servers': ['jobs']}
+        world.write_config(world.config)
         gateway.answer = lambda method, params: {'answers': {'q0': 'Decline'}}
         command('start jobs ask {}')
         assert not calls('tools/call')

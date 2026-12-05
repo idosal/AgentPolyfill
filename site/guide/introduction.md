@@ -15,6 +15,7 @@ extension can work with that host without changing its code.
 - **[Server Cards](./server-cards)** — Find the MCP servers a domain publishes and add a selected server to your host.
 - **[Apps](./apps)** — Use an MCP tool’s interface inline in the Claude Code or Pi terminal with the mouse and keyboard.
 - **[Tasks](./tasks)** — Start a long-running MCP tool and check on it, or return to it when it finishes or needs input.
+- **[Files](./files)** (experimental) — Save a file an MCP tool returns, outside the conversation. Codex, Pi, OpenCode, Copilot CLI, Antigravity, Hermes and Muse Code.
 - **[ARD](./ard)** — Look up a domain’s `ard.json` or search an Agentic Resource Discovery registry.
 
 ARD finds MCP servers: domain
@@ -34,6 +35,8 @@ chosen registry after approval.
 | [T3 Code](./getting-started#t3-code) | [Codex adapter](./events) | — | — | [Native](./apps#in-t3-code) | [Pi provider](./tasks#t3-code-with-pi) | — |
 | [Muse Code](./getting-started#muse-code) | [Plugin](./events#in-muse-code) | [Plugin](./skills#in-muse-code) | [Plugin](./server-cards#in-muse-code) | — | [Plugin](./tasks#muse-code) | [Plugin, domain lookup only](./ard#in-muse-code) |
 | [Grok Bot](./getting-started#grok-bot) | [Local watcher](./events#in-grok-bot) | [Experimental](./skills#in-grok-bot) | [Local helper](./server-cards#in-grok-bot) | — | [Connector](./tasks#grok-bot) | [Local helper, domain lookup only](./ard#in-grok-bot) |
+
+Files implements a draft extension, in [Codex, Pi, OpenCode, Copilot CLI, Antigravity, Hermes and Muse Code](./files), and isn’t in this table.
 
 A dash means AgentPolyfill has no integration for that host. It says nothing about the host’s own support.
 

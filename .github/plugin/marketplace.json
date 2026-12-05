@@ -29,6 +29,12 @@
       "description": "Agentic Resource Discovery (ARD v0.91, a draft outside MCP): find MCP servers through a domain's ard.json or by searching an ARD registry (each search asks you first), and add one once you approve it",
       "version": "0.1.2",
       "source": "./polyfills/ard/copilot/plugin"
+    },
+    {
+      "name": "mcp-files",
+      "description": "Experimental. MCP Files, the download side: saves the files your MCP servers' tools return on your computer, outside the conversation, after you approve each call.",
+      "version": "0.1.0",
+      "source": "./polyfills/files/copilot/plugin"
     }
   ]
 }

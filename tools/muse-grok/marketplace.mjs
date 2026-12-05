@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const dirs = ['ard/codex', 'server-cards/codex', 'skills/muse', 'events/muse', 'tasks/muse'];
+const dirs = ['ard/codex', 'server-cards/codex', 'skills/muse', 'events/muse', 'tasks/muse', 'files/muse'];
 const profile = mkdtempSync(join(tmpdir(), 'agentpolyfill-muse-market-'));
 const env = { PATH: process.env.PATH, HOME: profile, XDG_DATA_HOME: join(profile,'data'), XDG_CONFIG_HOME: join(profile,'config'), XDG_CACHE_HOME: join(profile,'cache'), XDG_STATE_HOME: join(profile,'state') };
 function muse(...args) {
