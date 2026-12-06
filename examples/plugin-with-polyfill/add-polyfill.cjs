@@ -81,9 +81,71 @@ for (const form of BUNDLE_ONLY) FORMS.set(form, form)
 const EXTENSIONS = ['events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files'].filter(form => FORMS.has(form))
 for (const form of FORMS.values()) if (!EXTENSIONS.includes(form)) EXTENSIONS.push(form)
 
-const USAGE = `Usage: node add-polyfill.cjs [options] <polyfill>[@<host>[,<host>...]]...
-       node add-polyfill.cjs --remove <polyfill>[@<host>[,<host>...]]...
-       node add-polyfill.cjs --list
+const VERBS = ['add', 'list', 'check', 'update', 'remove', 'help', 'version']
+const fromStdin = process.argv[1] === '-' || __filename === '[stdin]'
+const pkg = (() => {
+  if (fromStdin) return
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'))
+    if (data?.name === 'agentpolyfill' && typeof data.version === 'string') return data
+  } catch { /* A standalone script needs no package. */ }
+})()
+// npm links the command by its name. A Windows shim starts this file by its
+// own name instead, from the package's folder under node_modules.
+const bin = path.basename(process.argv[1] || '') === 'agentpolyfill' ||
+  Boolean(pkg && path.basename(path.dirname(__dirname)) === 'node_modules')
+// A URL drops a "." segment and climbs on "..", so neither can stand for a ref.
+const validRef = ref => typeof ref === 'string' && /^[\w.-]+(?:\/[\w.-]+)*$/.test(ref) && !ref.includes('..') && !ref.split('/').includes('.')
+const setupRef = validRef(pkg?.setupRef) ? pkg.setupRef : undefined
+const keepMainPin = bin && setupRef
+
+// A dependency of the project in the current folder runs through npx, and so
+// does npx's own copy. A global install is on the PATH under its name.
+const local = bin && (() => {
+  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
+    try { if (fs.realpathSync(path.join(dir, 'node_modules', 'agentpolyfill')) === __dirname) return true } catch { /* Not installed here. */ }
+    if (dir === path.dirname(dir)) return false
+  }
+})()
+const fetched = bin && !local && process.env.npm_command === 'exec'
+const launcher = local || fetched ? 'npx agentpolyfill' : 'agentpolyfill'
+const windows = process.platform === 'win32'
+
+/** One word of a printed command, quoted for the platform's shells where it needs to be. */
+function quoted(word) {
+  if ((windows ? /^[\w.\/\\:@-]+$/ : /^[\w.\/:@-]+$/).test(word)) return word
+  return windows ? '"' + word.replaceAll('"', '\\"') + '"' : "'" + word.replaceAll("'", "'\\''") + "'"
+}
+
+/**
+ * A command to run, or the option spelling used in the standalone script's
+ * prose. An exact command starts the same file or the same release again from
+ * the current folder.
+ */
+function command(verb, args = [], { fragment = false, syntax = false, exact = false } = {}) {
+  let words
+  if (bin) words = [launcher + (exact && fetched ? '@' + pkg.version : ''), verb]
+  else {
+    let file = 'add-polyfill.cjs'
+    if (exact && !fromStdin) {
+      const relative = path.relative(fs.realpathSync(process.cwd()), __filename)
+      file = quoted(relative.startsWith('..') || path.isAbsolute(relative) ? __filename : relative)
+    }
+    words = [...(fragment ? [] : ['node ' + file]), ...(['add', 'update'].includes(verb) ? [] : ['--' + verb])]
+  }
+  return words.concat(syntax ? args : args.map(quoted)).join(' ')
+}
+
+/** The options that say where a run works and reads, for a command printed as an example. */
+function located(opts) {
+  return ['plugin', 'from', 'ref', 'assets'].flatMap(name => opts[name] === undefined ? [] : ['--' + name, opts[name]])
+    .concat(opts.hosts.length ? ['--host', opts.hosts.join(',')] : [])
+}
+
+const operand = '<polyfill>[@<host>[,<host>...]]...'
+const USAGE = `Usage: ${command('add', ['[options]', operand], { syntax: true })}
+       ${command('remove', [operand], { syntax: true })}
+       ${command('list')}${bin ? ['check', 'update', 'help', 'version'].map(verb => '\n       ' + command(verb)).join('') : ''}
 
 Give this plugin's MCP servers an extension its hosts do not support yet.
 Where a bundled copy exists it is copied into the plugin and serves only this
@@ -93,8 +155,9 @@ full polyfill.
 Name a polyfill (${EXTENSIONS.join(', ')}) to add it on
 every host this plugin has, or pair it with hosts: events@claude-code,
 tasks@codex,pi. Each run adds to the last, so every polyfill and host can be
-chosen on its own. With no polyfill named, the command refreshes what is there.
-Use --help --host <host> to see which polyfills the source can bundle there.
+chosen on its own. With no polyfill named, the command refreshes what is there.${bin ? `
+For a guided setup at a terminal, run ${command('add')} on its own.` : ''}
+Use ${command('help', ['--host', '<host>'], { fragment: true, syntax: true })} to see which polyfills the source can bundle there.
 
   Host        Polyfills it can be offered (a source can bundle others)
 ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(host.names).join(', ')).join('\n')}
@@ -119,7 +182,9 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
   --offer             offer the full install instead of bundling
   --no-offer          set up bundled copies only, and skip the rest
   --ref <ref>         read the files from this tag or commit of AgentPolyfill.
-                      The plugin keeps the choice for later runs (main undoes it)
+                      The plugin keeps the choice for later runs${keepMainPin ? '' : ' (main undoes it)'}
+  --no-ref            clear the ref this plugin keeps for later runs
+  --no-input          never ask a question, also at a terminal
   --from <where>      read the files from this AgentPolyfill checkout, or from
                       an examples/plugin-with-polyfill folder or URL. Remote
                       sources need HTTPS except on loopback
@@ -134,7 +199,7 @@ Guide: https://agentpolyfill.com/guide/plugin-authors
 const LIST_FLAGS = { '--origin': 'origins', '--registry': 'registries', '--remove-origin': 'origins', '--remove-registry': 'registries' }
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
 const VALUES = ['--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
-const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check']
+const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
 
 function hostIds(value) {
   const ids = []
@@ -145,13 +210,13 @@ function hostIds(value) {
   return ids
 }
 
-function options(args) {
+function options(args, verb) {
   const opts = { hosts: [], picks: [], scoped: new Map(), lists: [] }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (VALUES.includes(arg)) {
       const value = args[++i]
-      if (!value || value.startsWith('--')) throw Error(`Give ${arg} a value. See --help.`)
+      if (!value || value.startsWith('--')) throw Error(`Give ${arg} a value. See ${command('help', [], { fragment: true })}.`)
       if (arg === '--host') {
         for (const id of hostIds(value)) if (!opts.hosts.includes(id)) opts.hosts.push(id)
       } else if (Object.hasOwn(LIST_FLAGS, arg)) {
@@ -172,7 +237,7 @@ function options(args) {
     } else if (SWITCHES.includes(arg)) {
       opts[arg.slice(2)] = true
     } else if (arg.startsWith('-')) {
-      throw Error(`Unknown option ${arg}. See --help.`)
+      throw Error(`Unknown option ${arg}. See ${command('help', [], { fragment: true })}.`)
     } else {
       const [name, hosts, more] = arg.split('@')
       if (more !== undefined || hosts === '' || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
@@ -182,28 +247,38 @@ function options(args) {
     }
   }
   const given = names => names.filter(name => opts[name] !== undefined)
+  if (verb === 'update' && opts.picks.length) throw conflict()
   if (opts.ref !== undefined) {
+    if (opts['no-ref']) throw conflict()
     if (opts.from !== undefined) throw Error('Use --ref or --from, not both.')
-    if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(opts.ref) || opts.ref.includes('..')) throw Error('Give --ref a tag, branch or commit of AgentPolyfill.')
+    if (!validRef(opts.ref)) throw Error('Give --ref a tag, branch or commit of AgentPolyfill.')
   }
   const hasSettings = CHOICES.some(flag => opts[flag.slice(2)]) || opts.scoped.size || opts.lists.length
   const forms = given(['offer', 'no-offer'])
   if (opts.list) {
     if (opts.picks.length || opts.remove || opts.check || hasSettings || forms.length || opts.owner !== undefined) {
-      throw Error('Use --list alone, or with --plugin and --host.')
+      if (verb) throw conflict()
+      throw Error(`Use ${command('list', [], { fragment: true })} alone, or with --plugin and --host.`)
     }
     return opts
   }
   if (opts.remove) {
-    if (hasSettings || forms.length || opts.owner !== undefined) throw Error('Use --remove with polyfills, --plugin, --host and --check only.')
-    if (!opts.picks.length) throw Error('Name what to remove, for example --remove events, or --remove all.')
+    if (hasSettings || forms.length || opts.owner !== undefined) {
+      if (verb) throw conflict()
+      throw Error(`Use ${command('remove', [], { fragment: true })} with polyfills, --plugin, --host and --check only.`)
+    }
+    if (!opts.picks.length) throw Error(`Name what to remove, for example ${command('remove', ['events'], { fragment: true })}, or ${command('remove', ['all'], { fragment: true })}.`)
   } else if (opts.picks.some(pick => pick.name === 'all')) {
-    throw Error('Name the polyfills to add. "all" works only with --remove.')
+    throw Error(`Name the polyfills to add. "all" works only with ${command('remove', [], { fragment: true })}.`)
   }
   if ((opts.ask && opts['no-ask']) || (opts.combine && opts['no-combine']) || (opts.offer && (opts['no-offer'] || hasSettings))) {
-    throw Error('Conflicting options cannot be used together. See --help.')
+    throw conflict()
   }
   return opts
+}
+
+function conflict() {
+  return Error(`Conflicting options cannot be used together. See ${command('help', [], { fragment: true })}.`)
 }
 
 function choice(opts, form, key) {
@@ -271,8 +346,21 @@ async function hostForms(id, source) {
   return names
 }
 
-async function main() {
-  const args = process.argv.slice(2)
+async function main(input = process.argv.slice(2)) {
+  const verb = VERBS.includes(input[0]) ? input[0] : undefined
+  const args = verb ? input.slice(1) : input
+  if (verb) {
+    // --check is also a dry run of an add, update or removal.
+    const modes = { add: [], update: [], list: ['--list'], check: ['--remove'], remove: ['--remove'], help: [], version: [] }
+    if (args.includes('--catalog') || ['--list', '--remove'].some(flag => args.includes(flag) && !modes[verb].includes(flag)) ||
+        (['list', 'help', 'version'].includes(verb) && args.includes('--check')) ||
+        (verb !== 'version' && args.includes('--version'))) throw conflict()
+    if (['list', 'check', 'remove', 'help', 'version'].includes(verb)) args.unshift('--' + verb)
+  }
+  if (args.includes('--version')) {
+    if (args.some(arg => arg !== '--version' && arg !== '--no-input')) throw conflict()
+    return void console.log(pkg?.version ?? 'This script is not installed from npm.')
+  }
   if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(USAGE)
     if (args.includes('--host')) {
@@ -287,7 +375,16 @@ async function main() {
   if (args.includes('--catalog')) {
     return void process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(HOSTS).map(([id, host]) => [id, host.names]))) + '\n')
   }
-  const opts = options(args)
+  const opts = options(args, verb)
+  // An agent that runs commands in a terminal of its own says so in its environment.
+  const agent = ['AI_AGENT', 'CLAUDECODE', 'CODEX_SANDBOX', 'CURSOR_AGENT', 'GEMINI_CLI'].some(name => process.env[name])
+  const canAsk = !fromStdin && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI && !agent && !opts['no-input']
+  // A person at a terminal who names no polyfill is asked: after "add", or on a first run that says nothing else to do.
+  const mayGuide = canAsk && !opts.picks.length && !opts.list && !opts.remove &&
+    (verb === 'add' || (!verb && !opts.check && !opts.scoped.size && !opts.lists.length))
+  if (verb === 'add' && !opts.picks.length && !canAsk) {
+    throw Error(`Name a polyfill to add it, for example:\n\n    ${command('add', ['events', ...located(opts)])}`)
+  }
   let dir
   try { dir = fs.realpathSync(opts.plugin ?? process.cwd()) } catch {
     throw Error(`There is no folder ${opts.plugin}. Give --plugin your plugin's folder.`)
@@ -319,6 +416,8 @@ async function main() {
     ? path.dirname(HOSTS[id].manifest) + '/.add-polyfill.json' : '.add-polyfill-' + id + '.json')
   const base = []
   const maybe = []
+  // The guide asks about a host whose file is here and does not say which host it is for.
+  const unsure = []
   for (const [id, host] of Object.entries(HOSTS)) {
     const file = path.join(dir, host.manifest)
     const found = (id === 'hermes' && collection) || fs.existsSync(file) && (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
@@ -331,6 +430,7 @@ async function main() {
     } else if (known) {
       base.push(id)
     } else if (found && host.explicit) {
+      unsure.push(id)
       // A Pi package is not an OpenCode plugin unless its author says so.
       if (!named.has(id) && (id !== 'opencode' || !Object.hasOwn(manifest.value, 'pi'))) maybe.push(id)
     } else if (found && (!host.detect || host.detect(manifest.value))) base.push(id)
@@ -342,7 +442,7 @@ async function main() {
   // The suggestion belongs with a run that adds a polyfill without saying where.
   const hints = opts.picks.some(pick => !pick.hosts) && !opts.remove && !opts.hosts.length ? suggest : []
   const general = !opts.picks.length || opts.picks.some(pick => !pick.hosts)
-  if (general && !base.length) {
+  if (general && !base.length && !(mayGuide && unsure.length)) {
     // mcp_config.json is Antigravity's own file.
     const likely = maybe.includes('antigravity') && fs.existsSync(path.join(dir, 'mcp_config.json')) ? ['antigravity'] : maybe
     throw Error(`No plugin was found in ${dir}. The command looks there for .claude-plugin/plugin.json, .codex-plugin/plugin.json, .muse-plugin/plugin.json, a package.json with a "pi" key, or plugin.yaml beside __init__.py. Run it in your plugin's folder, give the folder with --plugin, or name a host with --host.` +
@@ -369,6 +469,13 @@ async function main() {
     return void console.log(reports.join('\n\n'))
   }
 
+  const empty = [...before.values()].every(({ bundles, offers }) => !bundles.length && !offers.length)
+  if (mayGuide && (verb === 'add' || empty)) {
+    const replay = await guided(dir, files, base, unsure, recorded, opts, args)
+    if (replay) return main(['add', ...replay])
+    return
+  }
+
   // The pairs this run works on.
   const wanted = new Map(selected.map(id => [id, new Set()]))
   const explicit = new Set()
@@ -383,7 +490,7 @@ async function main() {
     if (!opts.scoped.size && !opts.lists.length && ![...wanted.values()].some(forms => forms.size)) {
       // A check of a plugin with nothing set up has nothing a run would change.
       if (opts.check) return void console.log('Nothing is set up here, so a run would change no file.')
-      throw Error(`Nothing is set up in ${shown(dir) === '.' ? 'this plugin' : shown(dir)}, so there is nothing to refresh. Name a polyfill to add it, for example:\n\n    node add-polyfill.cjs events\n\n--help lists the polyfills, the hosts and the options.`)
+      throw Error(`Nothing is set up in ${shown(dir) === '.' ? 'this plugin' : shown(dir)}, so there is nothing to refresh. Name a polyfill to add it, for example:\n\n    ${command('add', ['events'])}\n\n${command('help', [], { fragment: true })} lists the polyfills, the hosts and the options.`)
     }
   }
   for (const pick of opts.picks) {
@@ -428,7 +535,7 @@ async function main() {
         }
         if (bundle) {
           if (bundle.unpublished) {
-            const meanwhile = Object.hasOwn(HOSTS[id].names, form) ? ` Until then, a run of its own with --offer ${form}@${id} offers it instead.` : ''
+            const meanwhile = Object.hasOwn(HOSTS[id].names, form) ? ` Until then, a run of its own with ${command('add', ['--offer', form + '@' + id], { fragment: true })} offers it instead.` : ''
             throw Error(`The ${form} copy for ${HOSTS[id].title} can be bundled once the release at ${bundle.unpublished} is published.${meanwhile} Nothing was changed.`)
           }
           if (bundle.settings?.fixed?.includes('ask') && choice(opts, form, 'ask') === false) {
@@ -515,7 +622,7 @@ async function main() {
     ctx.state = object(state.value, state.file)
     migrateBundle(ctx)
     if (id === 'hermes') migrateHermesRegister(ctx)
-    if (opts.ref === 'main') delete ctx.state.ref
+    if (opts['no-ref'] || (opts.ref === 'main' && !keepMainPin)) delete ctx.state.ref
     else if (opts.ref !== undefined) ctx.state.ref = opts.ref
     const bundles = () => ctx.state.bundles || {}
     const offered = new Set(before.get(id).offers)
@@ -602,7 +709,7 @@ async function main() {
         }
         wrappers.delete(form)
         names.push(name)
-        if (bundleable.has(id + '/' + form)) hints.push(`${host.title} can carry a copy of ${form} now. To bundle it in place of the offer, run: node add-polyfill.cjs ${form}@${id}`)
+        if (bundleable.has(id + '/' + form)) hints.push(`${host.title} can carry a copy of ${form} now. To bundle it in place of the offer, run: ${command('add', [form + '@' + id])}`)
       }
     }
     const steps = todo.length
@@ -656,6 +763,7 @@ async function main() {
       if (!files.changed(files.entry(file))) done.delete(file)
     }
     if (ctx.state.ref && !opts.from && !opts.remove) lines.push(`  The files come from AgentPolyfill at ${ctx.state.ref}.`)
+    else if (source.packageDefault && !opts.remove) lines.push(source.packageDefault)
     if (id === 'claude-code' && (bundledLines.length || names.length && Object.keys(bundles()).length)) claudeReport = { lines, index: lines.length }
     lines.push(...done.lines())
     if (done.size) changed = true
@@ -681,6 +789,187 @@ async function main() {
     } else reports.unshift([opts.lists.length ? 'Everything matches. This check leaves your lists as they are.' : 'Everything matches. A run would change no file.'])
   } else files.commit()
   console.log(reports.map(lines => lines.join('\n')).concat(opts.remove ? [] : hints).join('\n\n'))
+}
+
+/** Keep input between prompts: a terminal can deliver several keystrokes in one read. */
+async function withTerminal(ask) {
+  const readline = require('node:readline')
+  const input = process.stdin
+  const output = process.stdout
+  // A dumb terminal gets each menu printed again. NO_COLOR turns off colour only.
+  const redraw = process.env.TERM !== 'dumb'
+  const colour = redraw && !process.env.NO_COLOR
+  const keys = []
+  let wake
+  let cancelled = false
+  function cancel() {
+    cancelled = true
+    wake?.()
+  }
+  function keypress(text, key) {
+    if (key.name === 'escape' || (key.ctrl && ['c', 'd'].includes(key.name))) return cancel()
+    keys.push({ text, key })
+    wake?.()
+  }
+  async function next() {
+    if (!cancelled && !keys.length) await new Promise(resolve => { wake = resolve })
+    wake = undefined
+    if (cancelled) throw new Cancelled()
+    return keys.shift()
+  }
+
+  async function select(question, rows, note) {
+    console.log(question)
+    console.log('Move with the arrow keys or j/k. Space selects, a selects all, and Enter confirms.')
+    const selected = new Set()
+    let focus = 0
+    let height = 0
+    for (;;) {
+      if (height && redraw) {
+        readline.moveCursor(output, 0, -height)
+        readline.clearScreenDown(output)
+      }
+      height = 0
+      for (const [index, row] of rows.entries()) {
+        const line = (index === focus ? '> ' : '  ') + (selected.has(index) ? '[x] ' : '[ ] ') + row.label
+        console.log(colour && index === focus ? '\x1b[36m' + line + '\x1b[0m' : line)
+        height += Math.ceil(line.length / (output.columns || 80))
+      }
+      if (note) {
+        console.log(note)
+        height += Math.ceil(note.length / (output.columns || 80))
+      }
+      const { text, key } = await next()
+      if (key.name === 'return' || key.name === 'enter') return rows.filter((_, index) => selected.has(index))
+      if (key.name === 'down' || text === 'j') focus = (focus + 1) % rows.length
+      if (key.name === 'up' || text === 'k') focus = (focus + rows.length - 1) % rows.length
+      if (text === ' ') {
+        if (selected.has(focus)) selected.delete(focus)
+        else selected.add(focus)
+      }
+      if (text === 'a') {
+        if (selected.size === rows.length) selected.clear()
+        else rows.forEach((_, index) => selected.add(index))
+      }
+    }
+  }
+
+  async function line(question) {
+    output.write(question + ' ')
+    const answer = []
+    for (;;) {
+      const { text, key } = await next()
+      if (key.name === 'return' || key.name === 'enter') {
+        console.log()
+        return answer.join('').trim()
+      }
+      if (key.name === 'backspace' && answer.length) {
+        answer.pop()
+        output.write('\b \b')
+      } else if (text && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(text)) {
+        answer.push(text)
+        output.write(text)
+      }
+    }
+  }
+
+  // The cursor stays visible for both text entry and the menus.
+  const restore = () => input.setRawMode(false)
+  readline.emitKeypressEvents(input)
+  input.on('keypress', keypress)
+  input.once('end', cancel)
+  input.once('close', cancel)
+  process.on('SIGINT', cancel)
+  process.once('exit', restore)
+  try {
+    input.setRawMode(true)
+    input.resume()
+    return await ask({ select, line })
+  } finally {
+    restore()
+    input.pause()
+    input.off('keypress', keypress)
+    input.off('end', cancel)
+    input.off('close', cancel)
+    process.off('SIGINT', cancel)
+    process.off('exit', restore)
+  }
+}
+
+class Cancelled extends Error {}
+
+async function guided(dir, files, base, unsure, recorded, opts, args) {
+  const hosts = new Map()
+  async function describe(id) {
+    const { bundles, state } = recorded(id)
+    const info = await capabilities(id, sourceFor(opts, id, state.ref), bundles)
+    hosts.set(id, { ...info, state, bundles })
+    console.log([HOSTS[id].title, ...info.lines,
+      ...Object.entries(HOSTS[id].native || {}).map(([form, why]) => `  No polyfill needed for ${form}: ${why}.`)].join('\n'))
+  }
+  console.log('Plugin folder: ' + dir)
+  for (const id of base) await describe(id)
+  return withTerminal(async ({ select, line }) => {
+    const extra = unsure.filter(id => !hosts.has(id))
+    if (extra.length) {
+      const rows = extra.map(id => ({ id, label: HOSTS[id].title + ' (' + HOSTS[id].manifest + ')' }))
+      for (const { id } of await select('Is this plugin also for any of these hosts?', rows)) await describe(id)
+    }
+    if (!hosts.size) throw Error('Name a host for this plugin. Nothing was changed.')
+    const forms = new Set(EXTENSIONS)
+    for (const { available } of hosts.values()) for (const form of available.keys()) forms.add(form)
+    const rows = []
+    for (const form of forms) {
+      if (BUNDLE_ONLY.includes(form)) continue
+      const pairs = [...hosts].filter(([id, info]) => opts.offer ? Object.hasOwn(HOSTS[id].names, form) :
+        info.available.has(form) || (!opts['no-offer'] && info.offers.includes(form)))
+      if (pairs.length) rows.push({ form, pairs, label: form + ' (' + pairs.map(([id]) => HOSTS[id].title).join(', ') + ')' })
+    }
+    if (!rows.length) throw Error('There are no polyfills to choose for these hosts and options. Nothing was changed.')
+    const chosen = await select("Which polyfills does your plugin's MCP server use?", rows, 'Files is experimental. Add it by name.')
+    if (!chosen.length) throw Error(`Name a polyfill to add it, for example:\n\n    ${command('add', ['events', ...located(opts)])}`)
+    const replay = chosen.map(({ form, pairs }) => form + '@' + pairs.map(([id]) => id).join(','))
+    replay.push(...args)
+    const lists = new Map()
+    for (const { form, pairs } of chosen) {
+      for (const [id, info] of pairs) {
+        const bundle = !opts.offer && info.available.get(form)
+        if (!bundle?.settings?.lists) continue
+        const known = info.state.bundles?.[form]?.folder ?? (info.bundles.includes(form) && info.state.folder)
+        const folder = bundleFolder(dir, files, bundle, known)
+        const config = files.json(withoutLinks(dir, folder + '/bundle.json'), {})
+        for (const key of Object.keys(bundle.settings.lists)) {
+          if (!lists.has(key)) lists.set(key, [])
+          lists.get(key).push({ bundle, config })
+        }
+      }
+    }
+    for (const [key, flag] of [['origins', '--origin'], ['registries', '--registry']]) {
+      const copies = lists.get(key) || []
+      if (!copies.some(({ bundle, config }) => !listEntries(bundle, config, key, opts.lists).values.length)) continue
+      for (;;) {
+        const answer = await line(`Enter ${key} separated by spaces, or press Enter to leave the list empty:`)
+        if (!answer) break
+        const edits = answer.split(/\s+/).map(value => ({ key, flag, value }))
+        try {
+          for (const { bundle, config } of copies) listEntries(bundle, config, key, [...opts.lists, ...edits])
+        } catch (error) {
+          console.log(error.message)
+          continue
+        }
+        for (const { value } of edits) replay.push(flag, value)
+        break
+      }
+    }
+    console.log(opts.check ? 'This run will check:' : 'This run will set up:')
+    for (const { label } of chosen) console.log('  ' + label)
+    console.log('To run this again without questions:\n' + command('add', replay, { exact: true }))
+    for (;;) {
+      const answer = (await line('Proceed? (Y/n)')).toLowerCase()
+      if (['', 'y', 'yes'].includes(answer)) return replay
+      if (['n', 'no'].includes(answer)) return void console.log('Nothing was changed.')
+    }
+  })
 }
 
 /** How a copy that asks first puts the question on each host. */
@@ -817,9 +1106,10 @@ async function readReleaseFile({ url, size }, assets) {
 function sourceFor(opts, id, pinned) {
   // A checkout or a copy of this folder is the source for every host. A run
   // from one never reads a missing file from the network instead.
-  const beside = __filename !== '[stdin]' && Object.keys(HOSTS).some(host => fs.existsSync(path.join(__dirname, host)))
-  if (typeof pinned !== 'string' || !/^[\w.-]+(?:\/[\w.-]+)*$/.test(pinned) || pinned.includes('..')) pinned = undefined
-  const where = opts.from || (opts.ref === undefined && beside ? __dirname : REPOSITORY + (opts.ref ?? pinned ?? 'main') + EXAMPLES)
+  const beside = !fromStdin && Object.keys(HOSTS).some(host => fs.existsSync(path.join(__dirname, host)))
+  if (!validRef(pinned) || opts['no-ref']) pinned = undefined
+  const useDefault = setupRef && !opts.from && !beside && !opts.ref && !pinned
+  const where = opts.from || (opts.ref === undefined && beside ? __dirname : REPOSITORY + (opts.ref ?? pinned ?? setupRef ?? 'main') + EXAMPLES)
   const online = /^https?:\/\//i.test(where)
   let base = online ? new URL(where.replace(/\/+$/, '') + '/') : path.resolve(where)
   if (online) checkSourceUrl(base)
@@ -833,6 +1123,7 @@ function sourceFor(opts, id, pinned) {
     }
   }
   return {
+    packageDefault: useDefault && `  The files come from AgentPolyfill at ${setupRef}, the default for this package.`,
     families() {
       // A remote source serves files by name. A checkout can also contain a newly added family.
       if (online) return EXTENSIONS
@@ -1018,28 +1309,33 @@ function listCommand(bundle, key, opts) {
   const args = [bundle.extension + '@' + bundle.host, key === 'origins' ? '--origin' : '--registry', 'https://example.com']
   // The example must still find a copy that exists only in the author's source.
   for (const option of ['from', 'ref', 'plugin', 'assets']) if (opts[option] !== undefined) args.push('--' + option, opts[option])
-  const quote = word => /^[a-zA-Z0-9_./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'"
-  return 'node add-polyfill.cjs ' + args.map(quote).join(' ')
+  return command('add', args)
+}
+
+function listEntries(bundle, config, key, edits) {
+  const rule = bundle.settings.lists[key]
+  const where = shown(config.file) + ' ' + key
+  const existing = strings(config.value[key], where)
+  const changes = edits.filter(edit => edit.key === key)
+  let values = existing
+  if (changes.length) {
+    const entries = new Set(existing.map(value => listValue(value, rule.kind, where)))
+    for (const { flag, value } of changes) {
+      const normalized = listValue(value, rule.kind, flag)
+      if (flag.startsWith('--remove-')) entries.delete(normalized)
+      else entries.add(normalized)
+    }
+    values = [...entries]
+  }
+  if (values.length > rule.max) throw Error(`${bundle.extension} allows at most ${rule.max} ${rule.max === 1 ? 'entry' : 'entries'} in ${key}. This run would leave ${values.length}. Nothing was changed.`)
+  return { existing, values, changes }
 }
 
 function bundleLists(bundle, config, opts) {
   const summary = []
   const steps = []
-  for (const [key, rule] of Object.entries(bundle.settings?.lists || {})) {
-    const where = shown(config.file) + ' ' + key
-    const existing = strings(config.value[key], where)
-    const changes = opts.lists.filter(edit => edit.key === key)
-    let values = existing
-    if (changes.length) {
-      const entries = new Set(existing.map(value => listValue(value, rule.kind, where)))
-      for (const { flag, value } of changes) {
-        const normalized = listValue(value, rule.kind, flag)
-        if (flag.startsWith('--remove-')) entries.delete(normalized)
-        else entries.add(normalized)
-      }
-      values = [...entries]
-    }
-    if (values.length > rule.max) throw Error(`${bundle.extension} allows at most ${rule.max} ${rule.max === 1 ? 'entry' : 'entries'} in ${key}. This run would leave ${values.length}. Nothing was changed.`)
+  for (const key of Object.keys(bundle.settings?.lists || {})) {
+    const { existing, values, changes } = listEntries(bundle, config, key, opts.lists)
     if (!opts.check && changes.length && (values.length || config.value[key] !== undefined)) config.value[key] = values
     const count = opts.check ? existing.length : values.length
     if (!count && bundle.settings.required?.includes(key)) {
@@ -1070,13 +1366,16 @@ async function readBundleFile(source, item, current, previousHash, assets) {
   return bytes
 }
 
+function bundleFolder(dir, files, bundle, knownFolder) {
+  if (knownFolder) return knownFolder
+  const { folder, host, extension } = bundle
+  const other = files.json(withoutLinks(dir, folder + '/' + RECEIPT), {}).value
+  return other.host && (other.host !== host || other.extension !== extension) ? folder + '-' + host : folder
+}
+
 async function installBundle(ctx, bundle, source, opts, record) {
   const { host, extension, version } = bundle
-  let folder = record.folder ?? bundle.folder
-  if (!record.folder) {
-    const other = ctx.files.json(withoutLinks(ctx.dir, folder + '/' + RECEIPT), {}).value
-    if (other.host && (other.host !== host || other.extension !== extension)) folder += '-' + host
-  }
+  const folder = bundleFolder(ctx.dir, ctx.files, bundle, record.folder)
   const receipt = readReceipt(ctx, folder, host, extension)
   const owned = Object.create(null)
   const releaseFiles = []
@@ -1995,21 +2294,28 @@ async function listing(dir, files, id, { state, bundles, offers }, source) {
   const rest = Object.keys(host.names).filter(form => !bundles.includes(form) && !offers.includes(form))
   if (rest.length) lines.push(`  Not set up: ${rest.join(', ')}.`)
   for (const [form, why] of Object.entries(host.native || {})) lines.push(`  No polyfill needed for ${form}: ${why}.`)
-  if (state.ref) lines.push(`  The files come from AgentPolyfill at ${state.ref}.`)
+  if (source.packageDefault) lines.push(source.packageDefault)
+  else if (state.ref) lines.push(`  The files come from AgentPolyfill at ${state.ref}.`)
   return [...lines, ...await availableForms(id, source, bundles)].join('\n')
 }
 
-async function availableForms(id, source, bundles = []) {
+async function capabilities(id, source, bundles) {
   const host = HOSTS[id]
   const candidates = [...new Set([...Object.keys(host.names), ...source.families(), ...bundles.filter(form => /^[a-z0-9][a-z0-9-]*$/.test(form))])]
+  const manifests = (await Promise.all(candidates.map(form => bundleManifest(source, form, id)))).filter(Boolean)
+  const available = new Map(manifests.filter(bundle => !bundle.unpublished).map(bundle => [bundle.extension, bundle]))
+  const waiting = manifests.filter(bundle => bundle.unpublished).map(bundle => bundle.extension)
+  const offers = Object.keys(host.names).filter(form => !available.has(form) && !waiting.includes(form))
+  const lines = [`  Can bundle: ${[...available.keys()].join(', ') || 'none'}.`,
+    ...(waiting.length ? [`  Can bundle after its release: ${waiting.join(', ')}.`] : []),
+    `  Can only offer: ${offers.join(', ') || 'none'}.`]
+  return { available, offers, lines }
+}
+
+async function availableForms(id, source, bundles = []) {
   // What is set up is on disk. What the source offers may need the network, and a list still prints without it.
   try {
-    const manifests = (await Promise.all(candidates.map(form => bundleManifest(source, form, id)))).filter(Boolean)
-    const available = manifests.filter(bundle => !bundle.unpublished).map(bundle => bundle.extension)
-    const waiting = manifests.filter(bundle => bundle.unpublished).map(bundle => bundle.extension)
-    return [`  Can bundle: ${available.join(', ') || 'none'}.`,
-      ...(waiting.length ? [`  Can bundle after its release: ${waiting.join(', ')}.`] : []),
-      `  Can only offer: ${Object.keys(host.names).filter(form => !available.includes(form) && !waiting.includes(form)).join(', ') || 'none'}.`]
+    return (await capabilities(id, source, bundles)).lines
   } catch (error) {
     return [`  What can be bundled could not be read. ${error.message}`]
   }
@@ -3355,6 +3661,11 @@ async function hermes({ dir, files, manifest, names, copy, save, todo, state }) 
 }
 
 main().catch(error => {
-  process.stderr.write(`add-polyfill: ${error.message}\n`)
+  if (error instanceof Cancelled) {
+    console.log('\nNothing was changed.')
+    process.exitCode = 130
+    return
+  }
+  process.stderr.write(`${bin ? 'agentpolyfill' : 'add-polyfill'}: ${error.message}\n`)
   process.exitCode = 1
 })

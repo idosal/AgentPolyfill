@@ -1,0 +1,31 @@
+{
+  "name": "agentpolyfill",
+  "version": "0.1.0",
+  "description": "Bundle MCP polyfills in a plugin or offer to install them on its hosts.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "polyfill",
+    "plugin",
+    "claude-code",
+    "codex",
+    "agents"
+  ],
+  "bin": {
+    "agentpolyfill": "add-polyfill.cjs"
+  },
+  "files": [
+    "add-polyfill.cjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/idosal/AgentPolyfill.git",
+    "directory": "examples/plugin-with-polyfill"
+  },
+  "homepage": "https://agentpolyfill.com/guide/plugin-authors",
+  "bugs": "https://github.com/idosal/AgentPolyfill/issues"
+}

@@ -3722,3 +3722,306 @@ test('a second Pi bundle keeps the conventional resources after the first one is
   ok(p.run(...args, '--remove', 'all'))
   assert.deepEqual(bundleTree(p.dir), start)
 })
+
+const canDriveTerminal = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0
+const hostQuestion = 'Is this plugin also for any of these hosts?'
+const formQuestion = "Which polyfills does your plugin's MCP server use?"
+const originQuestion = 'Enter origins separated by spaces'
+const registryQuestion = 'Enter registries separated by spaces'
+const confirmQuestion = 'Proceed? (Y/n)'
+const promptText = /Is this plugin also|Which polyfills does your plugin|Enter (origins|registries) separated|Proceed\?/
+// plugin.json does not say which host it is for, so the guide asks about Copilot CLI.
+const guidePlugin = () => plugin({ [claude]: manifest, [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+// The tests run from an agent's shell too. Its markers are cleared so the guide can start.
+const noAgent = { AI_AGENT: '', CLAUDECODE: '', CODEX_SANDBOX: '', CURSOR_AGENT: '', GEMINI_CLI: '' }
+const endOfMenu = 'Files is experimental. Add it by name.'
+function terminalRun(p, args, steps, env = {}, script = SCRIPT) {
+  const run = spawnSync('python3', [join(HERE, 'cli-terminal.py'), process.execPath, script, ...args],
+    { cwd: p.dir, input: JSON.stringify(steps), encoding: 'utf8', env: { ...process.env, ...noAgent, CI: '', TERM: 'dumb', ...env } })
+  const result = JSON.parse(ok(run))
+  assert.equal(result.restored, true, result.output)
+  return result
+}
+
+test('the guide and its printed command produce the same files as naming both polyfills', { skip: !canDriveTerminal }, () => {
+  const [guided, flags, replay] = Array.from({ length: 3 }, guidePlugin)
+  const args = ['--from', REPO]
+  const origin = 'https://cards.example'
+  const run = terminalRun(guided, args, [[hostQuestion, '\r'], [endOfMenu, ['events', 'server-cards']],
+    [originQuestion, 'http://not-secure.example\r'], [originQuestion, origin + '\r'], [confirmQuestion, '\r']])
+  assert.equal(run.status, 0, run.output)
+  assert.match(run.output, /needs an absolute HTTPS URL/)
+  assert.match(run.output, /Can bundle: .*events/)
+  assert.match(run.output, /Can only offer:/)
+  assert.match(run.output, /No polyfill needed for skills:/)
+  assert.match(run.output, /server-cards \(Claude Code, Codex\)/)
+  assert.match(run.output, /Files is experimental. Add it by name/)
+  assert.doesNotMatch(run.output, /\[[ x]\] files|\x1b/)
+  // The script is outside the plugin's folder, so the command names it where it is.
+  const cmd = run.output.match(/To run this again without questions:\n([^\n]+)/)?.[1]
+  assert.ok(cmd.startsWith('node ' + realpathSync(SCRIPT) + " 'events@claude-code,codex' "), cmd)
+  ok(flags.run(...args, 'events', 'server-cards', '--origin', origin))
+  ok(spawnSync('sh', ['-c', cmd], { cwd: replay.dir, encoding: 'utf8' }))
+  assert.deepEqual(bundleTree(guided.dir), bundleTree(flags.dir))
+  assert.deepEqual(bundleTree(replay.dir), bundleTree(flags.dir))
+})
+
+for (const [where, steps] of [
+  ['extra hosts', [[hostQuestion, '\x03']]],
+  ['polyfills', [[hostQuestion, '\r'], [formQuestion, '\x1b']]],
+  ['origins', [[hostQuestion, '\r'], [endOfMenu, ['events', 'server-cards']], [originQuestion, '\x04']]],
+  ['registries', [[hostQuestion, '\r'], [endOfMenu, ['ard']], [originQuestion, '\r'], [registryQuestion, '\x03']]],
+  ['confirmation', [[hostQuestion, '\r'], [endOfMenu, ['events', 'server-cards']], [originQuestion, '\r'], [confirmQuestion, '\x1b']]],
+]) test('cancelling at ' + where + ' restores the terminal and leaves the plugin alone', { skip: !canDriveTerminal }, () => {
+  const p = guidePlugin()
+  const before = snapshot(p.dir)
+  const run = terminalRun(p, ['add', '--from', REPO], steps)
+  assert.equal(run.status, 130, run.output)
+  assert.equal(run.output.match(/Nothing was changed\./g)?.length, 1)
+  assert.deepEqual(snapshot(p.dir), before)
+})
+
+test('declining after selecting another host leaves the plugin alone', { skip: !canDriveTerminal }, () => {
+  const p = plugin({ [claude]: manifest, 'plugin.json': manifest })
+  const before = snapshot(p.dir)
+  const run = terminalRun(p, ['add', '--from', REPO], [[hostQuestion, ' \r'], [formQuestion, 'aak\x1b[B \r'], [confirmQuestion, 'n\r']])
+  assert.equal(run.status, 0, run.output)
+  assert.match(run.output, /This run will set up:\n  events \(Claude Code, Copilot CLI\)\nTo run this again/)
+  assert.match(run.output, /Nothing was changed/)
+  assert.deepEqual(snapshot(p.dir), before)
+})
+
+test('terminal colours follow NO_COLOR and TERM', { skip: !canDriveTerminal }, () => {
+  const p = guidePlugin()
+  // A menu is drawn over itself after a key unless the terminal is dumb. NO_COLOR removes the colour and nothing else.
+  for (const [env, colour, redraw] of [[{ TERM: 'xterm', NO_COLOR: undefined }, true, true],
+    [{ TERM: 'xterm', NO_COLOR: '1' }, false, true], [{ TERM: 'dumb', NO_COLOR: undefined }, false, false]]) {
+    const run = terminalRun(p, ['add', '--from', REPO], [['Copilot CLI (plugin.json)', 'j'], ['> [ ] ', '\x03']], env)
+    assert.equal(run.status, 130)
+    assert.equal(run.output.includes('\x1b[36m'), colour)
+    assert.equal(run.output.includes('\x1b[0J'), redraw)
+  }
+})
+
+test('a nameless add without a terminal gives the command even on a configured plugin', () => {
+  const p = guidePlugin()
+  for (const configured of [false, true]) {
+    if (configured) ok(p.run('events'))
+    const before = snapshot(p.dir)
+    const run = spawnSync(process.execPath, [SCRIPT, 'add', '--from', REPO], { cwd: p.dir, encoding: 'utf8', timeout: 3000 })
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /node add-polyfill\.cjs events/)
+    assert.doesNotMatch(run.stdout + run.stderr, promptText)
+    assert.deepEqual(snapshot(p.dir), before)
+  }
+})
+
+test('CI, --no-input, named polyfills and refresh never ask at a terminal', { skip: !canDriveTerminal }, () => {
+  const p = guidePlugin()
+  const before = snapshot(p.dir)
+  for (const [args, env] of [[['add'], { CI: '1' }], [['add', '--no-input'], {}], [[], { CI: '1' }], [['--no-input'], {}], [['update'], {}],
+    [['add'], { AI_AGENT: 'some-agent' }], [[], { CLAUDECODE: '1' }], [['add'], { CURSOR_AGENT: '1' }]]) {
+    const run = terminalRun(p, [...args, '--from', REPO], [], env)
+    assert.equal(run.status, 1, run.output)
+    assert.doesNotMatch(run.output, promptText)
+    assert.match(run.output, /node add-polyfill\.cjs events/)
+    assert.deepEqual(snapshot(p.dir), before)
+  }
+  for (const args of [['add', 'events'], [], ['update'], ['check'], ['list']]) {
+    const run = terminalRun(p, [...args, '--from', REPO], [])
+    assert.equal(run.status, 0, run.output)
+    assert.doesNotMatch(run.output, promptText)
+  }
+  const kept = snapshot(p.dir)
+  const add = terminalRun(p, ['add', '--from', REPO], [[hostQuestion, '\x03']])
+  assert.equal(add.status, 130)
+  assert.deepEqual(snapshot(p.dir), kept)
+})
+
+test('the guide uses saved lists and accepts an empty list on first setup', { skip: !canDriveTerminal }, () => {
+  const p = guidePlugin()
+  const args = ['add', '--host', 'claude-code', '--from', REPO]
+  const empty = terminalRun(p, args, [[endOfMenu, ['server-cards']], [originQuestion, '\r'], [confirmQuestion, 'y\r']])
+  assert.equal(empty.status, 0, empty.output)
+  assert.match(empty.output, /Add an entry to origins/)
+  ok(p.run('--from', REPO, 'server-cards@claude-code', '--origin', 'https://cards.example'))
+  const existing = terminalRun(p, args, [[endOfMenu, ['server-cards']], [confirmQuestion, '\r']])
+  assert.equal(existing.status, 0, existing.output)
+  assert.doesNotMatch(existing.output, /Enter origins/)
+})
+
+test('the guide asks only about hosts whose file is here, and a first bare run asks in a folder that needs a host named', { skip: !canDriveTerminal }, () => {
+  const alone = plugin()
+  const none = terminalRun(alone, ['add', '--from', REPO], [[formQuestion, '\x03']])
+  assert.equal(none.status, 130)
+  assert.doesNotMatch(none.output, /Is this plugin also/)
+
+  const opencode = plugin({ 'package.json': { name: 'acme-deploys', version: '1.0.0' } })
+  const before = snapshot(opencode.dir)
+  const outside = spawnSync(process.execPath, [SCRIPT, '--from', REPO], { cwd: opencode.dir, encoding: 'utf8' })
+  assert.equal(outside.status, 1)
+  assert.match(outside.stderr, /Use --host opencode/)
+  // The script is in the plugin's folder here, so the command names it alone.
+  const copy = join(opencode.dir, 'add-polyfill.cjs')
+  write(copy, read(SCRIPT))
+  const asked = terminalRun(opencode, ['--from', REPO], [[hostQuestion, ' \r'], [endOfMenu, ['events']], [confirmQuestion, 'n\r']], {}, copy)
+  assert.equal(asked.status, 0, asked.output)
+  assert.match(asked.output, /> \[ \] OpenCode \(package\.json\)\n(?!  \[)/)
+  assert.match(asked.output, /To run this again without questions:\nnode add-polyfill\.cjs events@opencode --from /)
+  rmSync(copy)
+  assert.deepEqual(snapshot(opencode.dir), before)
+})
+
+test('a command printed as an example keeps where the run works and drops what another polyfill would refuse', () => {
+  const p = plugin()
+  for (const extra of [['--registry', 'https://registry.example'], ['--ask=ard'], ['--origin', 'https://cards.example', '--no-combine']]) {
+    const absent = spawnSync(process.execPath, [SCRIPT, 'add', '--plugin', p.dir, '--from', REPO, '--host', 'claude-code', ...extra], { encoding: 'utf8' })
+    assert.equal(absent.status, 1)
+    const cmd = absent.stderr.match(/for example:\n\n    ([^\n]+)/)?.[1]
+    assert.equal(cmd, `node add-polyfill.cjs events --plugin ${p.dir} --from ${REPO} --host claude-code`)
+    assert.match(ok(spawnSync(process.execPath, [SCRIPT, ...cmd.split(' ').slice(2)], { encoding: 'utf8' })), /Claude Code: events bundled/)
+  }
+})
+
+test('a printed command is quoted for the shells of its platform', () => {
+  const preload = join(mkdtempSync(join(scratch, 'platform-')), 'windows.cjs')
+  write(preload, "Object.defineProperty(process, 'platform', { value: 'win32' })\n")
+  const printed = (args, windows) => spawnSync(process.execPath, [...(windows ? ['--require', preload] : []), SCRIPT, 'add', ...args], { encoding: 'utf8' })
+    .stderr.match(/for example:\n\n    ([^\n]+)/)?.[1]
+  assert.equal(printed(['--plugin', "My Plugins/it's"], false), `node add-polyfill.cjs events --plugin 'My Plugins/it'\\''s'`)
+  assert.equal(printed(['--plugin', 'C:\\My Plugins\\demo'], true), 'node add-polyfill.cjs events --plugin "C:\\My Plugins\\demo"')
+  assert.equal(printed(['--plugin', 'C:\\Plugins\\demo', '--host', 'codex,pi'], true), 'node add-polyfill.cjs events --plugin C:\\Plugins\\demo --host "codex,pi"')
+})
+
+test('verbs reject conflicting operations before changing files', () => {
+  const p = plugin()
+  const start = snapshot(p.dir)
+  for (const args of [['add', '--remove', 'events'], ['add', '--list'], ['remove', '--list', 'events'],
+    ['list', '--check'], ['list', '--offer'], ['remove', 'events', '--ask'], ['check', '--list'], ['update', '--remove', 'events'], ['update', 'events'],
+    ['help', '--remove'], ['version', '--check'], ['add', '--no-ref', '--ref', 'v1', 'events']]) {
+    const run = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: p.dir, encoding: 'utf8' })
+    assert.equal(run.status, 1, args.join(' '))
+    assert.match(run.stderr, /Conflicting options/)
+  }
+  assert.deepEqual(snapshot(p.dir), start)
+})
+
+test('a standalone script and stdin ignore an unrelated package for version and default ref', () => {
+  const p = plugin({ 'package.json': { name: 'someone-else', version: '4.0.0', setupRef: 'unrelated' } })
+  const file = join(p.dir, 'add-polyfill.cjs')
+  write(file, read(SCRIPT))
+  for (const arg of ['version', '--version']) {
+    for (const script of ['-', file]) {
+      const run = spawnSync(process.execPath, [script, arg], { cwd: p.dir, input: read(SCRIPT), encoding: 'utf8' })
+      assert.match(ok(run), /not installed from npm/)
+    }
+  }
+  assert.equal(ok(spawnSync(process.execPath, [SCRIPT, '--version'], { encoding: 'utf8' })).trim(), json(join(EXAMPLES, 'package.json')).version)
+})
+
+test('the package ships the repository licence', () => {
+  assert.deepEqual(readFileSync(join(EXAMPLES, 'LICENSE')), readFileSync(join(REPO, 'LICENSE')))
+})
+
+const npmAvailable = spawnSync('npm', ['--version'], { shell: process.platform === 'win32',
+  env: { ...process.env, npm_config_cache: join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' } }).status === 0
+test('npm packs the four CLI files and its installed bin uses the local checkout and release refs', { skip: !npmAvailable }, () => {
+  const dir = mkdtempSync(join(scratch, 'npm-'))
+  const env = { ...process.env, npm_config_cache: join(dir, 'cache'), npm_config_update_notifier: 'false', npm_config_offline: 'true', npm_command: '' }
+  const npm = (args, cwd) => ok(spawnSync('npm', args, { cwd, env, encoding: 'utf8', shell: process.platform === 'win32' }))
+  const [pack] = JSON.parse(npm(['pack', '--dry-run', '--json'], EXAMPLES))
+  assert.deepEqual(pack.files.map(file => file.path).sort(), ['LICENSE', 'README.md', 'add-polyfill.cjs', 'package.json'])
+  const [tarball] = JSON.parse(npm(['pack', '--json', '--pack-destination', dir], EXAMPLES))
+  npm(['install', '--ignore-scripts', '--no-audit', '--no-fund', './' + tarball.filename], dir)
+  const bin = join(dir, 'node_modules/.bin/agentpolyfill')
+  const pkgFile = join(dir, 'node_modules/agentpolyfill/package.json')
+  const packed = json(pkgFile)
+  assert.equal(packed.setupRef, undefined)
+  assert.ok(npm(['exec', '--', 'agentpolyfill', 'help'], dir).startsWith('Usage: npx agentpolyfill add '))
+  const p = plugin()
+  const run = (args, extraEnv = {}) => spawnSync(bin, args, { cwd: p.dir, env: { ...env, ...extraEnv }, encoding: 'utf8', shell: process.platform === 'win32' })
+  const local = ['--from', REPO]
+  assert.match(ok(run(['list', ...local])), /Can bundle: .*events/)
+  const before = contents(p.dir)
+  assert.match(ok(run(['add', 'events', ...local])), /events bundled/)
+  assert.match(ok(run(['remove', 'events', ...local])), /events removed/)
+  assert.deepEqual(contents(p.dir), before)
+  for (const [npm_command, executable] of [['exec', 'npx agentpolyfill'], ['', 'agentpolyfill']]) {
+    const help = ok(run(['help'], { npm_command }))
+    assert.ok(help.startsWith('Usage: ' + executable + ' add '))
+    assert.ok(help.includes(executable + ' remove <polyfill>'))
+    assert.ok(help.includes(executable + ' list'))
+    assert.match(help, /--no-input/)
+    const absent = run(['add'], { npm_command })
+    assert.equal(absent.status, 1)
+    assert.ok(absent.stderr.includes(executable + ' add events'))
+    assert.match(ok(run(['--version'])).trim(), /^\d+\.\d+\.\d+/)
+  }
+  const needsOrigin = ok(run(['add', 'server-cards', ...local], { npm_command: 'exec' }))
+  assert.match(needsOrigin, /npx agentpolyfill add server-cards@claude-code --origin/)
+  ok(run(['remove', 'all', ...local]))
+  if (canDriveTerminal) {
+    // The guide writes its command for where the package is: a release npx fetched, or a dependency of the project.
+    const steps = [[endOfMenu, ['events']], [confirmQuestion, 'n\r']]
+    const asking = { ...env, ...noAgent, CI: '' }
+    const fetched = terminalRun(p, ['add', ...local], steps, { ...asking, npm_command: 'exec' }, bin)
+    assert.ok(fetched.output.includes('without questions:\nnpx agentpolyfill@' + packed.version + ' add events@claude-code --from '), fetched.output)
+    const inside = { dir: join(dir, 'plugin') }
+    write(join(inside.dir, claude), manifest)
+    const dependency = terminalRun(inside, ['add', ...local], steps, asking, bin)
+    assert.ok(dependency.output.includes('without questions:\nnpx agentpolyfill add events@claude-code --from '), dependency.output)
+  }
+
+  const preload = join(dir, 'fetch.cjs')
+  const urls = join(dir, 'urls')
+  write(preload, `global.fetch = async url => {
+    require('node:fs').appendFileSync(${JSON.stringify(urls)}, url + '\\n')
+    if (process.env.REFUSE) throw Error('refused')
+    return new Response('// offer-polyfill.ts: local fixture\\n')
+  }`)
+  const offline = { NODE_OPTIONS: '--require ' + JSON.stringify(preload) }
+  const tag = 'cli-v' + packed.version
+  for (const setupRef of ['../invalid', '.', 'tags/./v1']) {
+    write(pkgFile, { ...packed, setupRef })
+    assert.match(run(['add', '--offer', 'events'], { ...offline, REFUSE: '1' }).stderr, /\/AgentPolyfill\/main\//)
+  }
+  write(pkgFile, { ...packed, setupRef: tag })
+  const refused = run(['add', '--offer', 'events'], { ...offline, REFUSE: '1' })
+  assert.equal(refused.status, 1)
+  assert.ok(refused.stderr.includes('/AgentPolyfill/' + tag + '/examples/plugin-with-polyfill/'))
+  for (const [args, ref, pin] of [
+    [['add', '--offer', 'events'], tag, undefined],
+    [['update', '--offer', '--ref', 'branch/v2'], 'branch/v2', 'branch/v2'],
+    [['update', '--offer'], 'branch/v2', 'branch/v2'],
+    [['update', '--offer', '--ref', 'main'], 'main', 'main'],
+    [['update', '--offer'], 'main', 'main'],
+    [['update', '--offer', '--no-ref'], tag, undefined],
+  ]) {
+    writeFileSync(urls, '')
+    const out = ok(run(args, offline))
+    const reads = read(urls).trim().split('\n')
+    assert.ok(reads.every(url => url.startsWith('https://raw.githubusercontent.com/idosal/AgentPolyfill/' + ref + '/')), reads.join('\n'))
+    assert.ok(out.includes('The files come from AgentPolyfill at ' + ref))
+    assert.equal(out.includes('default for this package'), pin === undefined)
+    assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, pin)
+  }
+  ok(run(['update', '--ref', 'other', '--offer'], offline))
+  // A Windows shim starts the installed file by its own name. It is the same command there.
+  const direct = args => ok(spawnSync(process.execPath, [join(dir, 'node_modules/agentpolyfill/add-polyfill.cjs'), ...args],
+    { cwd: p.dir, env: { ...env, ...offline }, encoding: 'utf8' }))
+  direct(['--ref', 'main', '--offer'])
+  assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, 'main')
+  assert.ok(direct(['help']).startsWith('Usage: agentpolyfill add '))
+  // The same standalone file falls back to main and clears either spelling of a pin.
+  const standalone = join(dir, 'standalone.cjs')
+  write(standalone, read(SCRIPT))
+  for (const clear of [['--no-ref'], ['--ref', 'main']]) {
+    for (const options of [['--ref', 'other'], clear]) {
+      writeFileSync(urls, '')
+      ok(spawnSync(process.execPath, [standalone, '--offer', ...options], { cwd: p.dir, env: { ...env, ...offline }, encoding: 'utf8' }))
+      const ref = options === clear ? 'main' : 'other'
+      assert.ok(read(urls).includes('/AgentPolyfill/' + ref + '/'))
+      assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, options === clear ? undefined : 'other')
+    }
+  }
+})
