@@ -20,6 +20,8 @@
 // or fails when it is "error" or unset.
 import { createInterface } from 'node:readline';
 
+if (process.env.FAKE_NO_POSIX_UID) delete process.getuid;
+
 const out = (m) => process.stdout.write(JSON.stringify(m) + '\n');
 let sendMode = process.env.FAKE_SEND_MODE || 'ok';
 let uiMode = process.env.FAKE_UI || 'yes';
@@ -40,6 +42,7 @@ export async function joinSession(config = {}) {
     const defs = Array.isArray(config.tools) ? config.tools : config.tools?.definitions ?? [];
     const hooks = config.hooks?.handlers ?? config.hooks ?? {};
     const listeners = [];
+    let inventoryReads = 0;
     const session = {
         sessionId: process.env.SESSION_ID,
         capabilities: { ui: { elicitation: true } },
@@ -71,6 +74,10 @@ export async function joinSession(config = {}) {
             plugins: {
                 async reload() { out({ t: "reload" }); },
                 async list() {
+                    if (defs.length && JSON.parse(process.env.FAKE_INVENTORY_FAILURES || '[]').includes(++inventoryReads)) {
+                        await new Promise(resolve => setTimeout(resolve, 150));
+                        throw Error('Inventory temporarily unavailable.');
+                    }
                     const file = process.env.FAKE_COPILOT_PLUGINS;
                     return { plugins: file ? JSON.parse((await import('node:fs')).readFileSync(file, 'utf8')) : [] };
                 }

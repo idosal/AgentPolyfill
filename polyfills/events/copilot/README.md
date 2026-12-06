@@ -243,8 +243,10 @@ servers. [Copilot CLI plugin reference](https://docs.github.com/en/copilot/refer
 
 A Copilot CLI plugin can ship Events for its own MCP servers. Installing the
 owner plugin supplies the runtime. By default there is no Events setup
-question. Copilot must load experimental extensions. Bundled service requires
-a private local POSIX filesystem. Checked in Copilot CLI 1.0.121.
+question. Copilot must load experimental extensions and have private local
+directories for startup and locks. Locks use Node's built-in SQLite module.
+On Windows, the copy uses Windows PowerShell to check directory permissions.
+Checked in Copilot CLI 1.0.121 on macOS.
 
 Start with [bundle-manifest.json](bundle-manifest.json). Use the owner's
 `plugin.json` name for `{owner}`. Use an ASCII letter or digit first, followed by letters, digits, hyphens,
@@ -314,8 +316,10 @@ tool result name the declaring owner. An enabled full `mcp-events` plugin or
 
 Among participating owners the highest Events version serves, with ascending
 owner name breaking ties. A copy excluded from combining serves only itself.
-An incomplete peer inventory or late startup can split service. Each owner
-still has an exclusive claim for that session. A reload repeats the election.
+Copies do not combine on native Windows or when the shared claims directory
+is unavailable or lacks private permissions. Each copy serves only its own
+plugin's servers. An incomplete inventory or late startup can also split service.
+Each owner has an exclusive lock for that session. A reload repeats the election.
 Watches, cursors and event IDs stay with the declaring owner when the serving
 copy changes. Personal, workspace and nonbundling plugin servers are outside
 the bundle's scope. The server restrictions above also apply to bundles.

@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Copilot
 
-How this client (the Copilot form of mcp-events, 0.2.0) stands against the
+How this client (the Copilot form of mcp-events, 0.2.1) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the other forms.
@@ -77,9 +77,9 @@ Copilot CLI 1.0.121 accepts extension tools at the initial join. A separate
 tool-free entry obtains the session's plugin inventory before the serving
 entry joins. A combined group registers six tools. Catalog rows name the
 declaring plugin, and calls that use an owner-local ID select that plugin.
-An enabled full plugin takes precedence. Per-session claims
-control service across independent extension processes. A partial view can
-require an owner to serve itself. The winning copy uses the full adapter's
+An enabled full plugin takes precedence. Per-session locks exclude duplicate
+service. A copy serves only its own plugin when the shared claim store is
+unavailable. A partial inventory can also require an owner to serve itself. The winning copy uses the full adapter's
 connection checks, watch confirmation, store, delivery and automation turn
 for each declaring plugin. Server provenance and saved state follow the
 declaring owner. A disabled or unverifiable owner grants no server access.

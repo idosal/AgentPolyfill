@@ -2,14 +2,39 @@
 // A fresh request directory binds the reply to this service startup.
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
+import { userInfo } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { InstalledPlugin } from './plugin-servers.ts';
 
-function privateDirectory(path: string) {
+export function privateDirectory(path: string) {
+    if (!isAbsolute(path)) throw Error('Events requires an absolute directory.');
     mkdirSync(path, { mode: 0o700, recursive: true });
     const stat = lstatSync(path);
-    if (!stat.isDirectory() || !process.getuid || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw Error('Events requires a private directory.');
+    if (!stat.isDirectory()) throw Error('Events requires a private directory.');
+    if (process.platform !== 'win32') {
+        if (stat.uid !== (process.getuid?.() ?? userInfo().uid) || (stat.mode & 0o077)) throw Error('Events requires a private directory.');
+        if (process.platform === 'darwin' && /\n\s*\d+: /.test(execFileSync('/bin/ls', ['-lden', '--', path], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 500 }))) {
+            throw Error('Events requires a directory without an ACL.');
+        }
+        return;
+    }
+    // Windows mode bits do not describe who can read or write the handoff.
+    const shell = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    execFileSync(shell, ['-NoProfile', '-NonInteractive', '-Command', `
+        $ErrorActionPreference = 'Stop'
+        $sid = [System.Security.Principal.SecurityIdentifier]
+        $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
+        $acl = Get-Acl -LiteralPath $env:COPILOT_EVENTS_CHECK_DIR
+        if ($acl.GetOwner($sid).Value -notin $trusted) { exit 1 }
+        $rules = $acl.GetAccessRules($true, $true, $sid)
+        if (!$rules.Count) { exit 1 }
+        foreach ($rule in $rules) {
+            if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and
+                !($rule.IdentityReference.Value -eq 'S-1-3-0' -and ($rule.PropagationFlags -band 2))) { exit 1 }
+        }`], { env: { ...process.env, COPILOT_EVENTS_CHECK_DIR: path }, windowsHide: true, timeout: 5000, stdio: 'ignore' });
 }
 
 export function rendezvous(home: string, session: string, bundle: string) {

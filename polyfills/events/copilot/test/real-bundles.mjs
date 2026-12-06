@@ -2,7 +2,7 @@
 // The installed package's Node entry runs the real CLI without a lease in its runtime directory.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,12 +54,16 @@ try {
     }
     const a = plugin(dir, 'alpha'), b = plugin(dir, 'beta');
     const roots = [a.rootPath, b.rootPath];
-    for (const mode of ['bundled', 'full', 'unattended']) {
+    const claimsDir = join(env.COPILOT_HOME, 'events-claims');
+    for (const mode of ['bundled', 'separate', 'full', 'unattended']) {
         const full = mode === 'full';
+        const separate = mode === 'separate';
         const unattended = mode === 'unattended';
+        if (separate) chmodSync(claimsDir, 0o755);
         if (unattended) write(join(a.rootPath, 'nested/arbitrary copy/bundle.json'), { ask: true });
         const paths = full ? [...roots, join(adapter, 'plugin')] : roots;
-        const calls = full ? 'CALL list_event_types {}' : unattended ? 'CALL beta_events_list_event_types {}'
+        const calls = separate ? 'CALL alpha_events_list_event_types {} ;; CALL beta_events_list_event_types {}'
+            : full ? 'CALL list_event_types {}' : unattended ? 'CALL beta_events_list_event_types {}'
             : 'CALL alpha_events_list_event_types {}';
         const offset = readFileSync(modelLog).length;
         const child = launch(process.execPath, [join(runtime, 'index.js'), '--experimental', ...paths.flatMap(p => ['--plugin-dir', p]), '--allow-all-tools', '-p', calls]);
@@ -76,7 +80,7 @@ try {
         assert.equal(code, 0, out);
         for (const owner of [a, b]) {
             const name = owner.name + '_events_list_event_types';
-            assert.equal(tools.has(name), !full && owner === (unattended ? b : a), name + '\n' + out);
+            assert.equal(tools.has(name), separate || (!full && owner === (unattended ? b : a)), name + '\n' + out);
             if (unattended && owner === a) {
                 assert.ok(!results.some(s => s.includes('alpha-server')));
                 continue;
@@ -84,7 +88,13 @@ try {
             assert.ok(results.some(s => s.includes(owner.name + '-server') && s.includes('ticket.created')), owner.name + '\n' + out);
         }
         assert.equal(tools.has('list_event_types'), full);
-        if (!full) assert.equal([...tools].filter(n => /^(alpha|beta)_events_/.test(n)).length, 6);
+        if (!full) assert.equal([...tools].filter(n => /^(alpha|beta)_events_/.test(n)).length, separate ? 12 : 6);
+        if (separate) {
+            for (const result of results) assert.ok(!(result.includes('alpha-server') && result.includes('beta-server')));
+            chmodSync(claimsDir, 0o700);
+            console.log('PASS each copy served only its own servers with a nonprivate claims directory.');
+            continue;
+        }
         if (full) assert.ok(![...tools].some(n => /^(alpha|beta)_events_/.test(n)));
         if (unattended) {
             assert.ok(!existsSync(join(env.COPILOT_HOME, 'events-choices')));
@@ -92,7 +102,6 @@ try {
             continue;
         }
         if (!full) {
-            const claimsDir = join(env.COPILOT_HOME, 'events-claims');
             const logsDir = join(env.COPILOT_HOME, 'bundled-events');
             const pids = readdirSync(logsDir).map(key => /\[(\d+)\] mcp-events/.exec(readFileSync(join(logsDir, key, 'mcp-events.log'), 'utf8'))?.[1]);
             assert.equal(pids.length, 2); assert.ok(pids[0]); assert.equal(pids[0], pids[1]);

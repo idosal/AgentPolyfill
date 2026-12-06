@@ -59,7 +59,7 @@ function rig() {
     const rows = [alpha, beta, bare];
     const configured = rows.map(p => ({ name: p.name + '-server', source: 'plugin', sourcePlugin: p.name, sourcePluginVersion: p.version, enabled: true }));
     const children: Extension[] = [];
-    const launch = (p: InstalledPlugin, session: string, options: { rows?: InstalledPlugin[]; interactive?: boolean; answer?: string; off?: boolean } = {}) => {
+    const launch = (p: InstalledPlugin, session: string, options: { rows?: InstalledPlugin[]; interactive?: boolean; answer?: string; off?: boolean; failures?: number[]; noUid?: boolean } = {}) => {
         const listing = join(w.dir, newSession());
         write(listing, options.rows ?? rows);
         if (options.interactive) {
@@ -69,6 +69,7 @@ function rig() {
             write(join(w.copilotHome, 'open-sessions-state.json'), { [session]: { schemaVersion: 1, openedAt: new Date(Math.ceil(statSync(lock).birthtimeMs) + 1).toISOString() } });
         }
         const env = w.env(session, {
+            FAKE_INVENTORY_FAILURES: JSON.stringify(options.failures ?? []), FAKE_NO_POSIX_UID: options.noUid ? '1' : undefined,
             COPILOT_PLUGIN_ROOT: p.rootPath, FAKE_COPILOT_PLUGINS: listing, FAKE_UI: options.answer, FAKE_PROMPT_MODE: options.interactive ? '' : '1',
             MCP_EVENTS_WAKE_GAP_S: '0', MCP_EVENTS_CONFIG: join(w.copilotHome, 'mcp-config.json'), MCP_EVENTS_OFF: options.off ? '1' : undefined,
             FAKE_COPILOT_CONFIGURED: JSON.stringify([...configured, { name: 'tickets', enabled: true, source: 'user' }])
@@ -190,6 +191,64 @@ test('split inventories cover every owner once and two foreground sessions have 
     await toolsOn(a, ['alpha']); await toolsOn(b, ['beta']); await toolsOn(other, ['alpha', 'beta']);
 });
 
+test('a transient serving inventory failure still starts the claimed owner', async t => {
+    const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
+    const a = r.launch(r.alpha, newSession(), { failures: [3] });
+    await toolsOn(a, ['alpha', 'beta']);
+    const result = await a.call('alpha_events_list_event_types', { plugin: 'beta' });
+    assert.match(result.text, /beta-server/);
+});
+
+test('an owner can take its claim back while its elected copy is still starting', async t => {
+    const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
+    const id = newSession();
+    const a = r.launch(r.alpha, id, { failures: [3, 4, 5] });
+    await toolsOn(a, ['alpha', 'beta']);
+    const b = r.launch(r.beta, id);
+    assert.equal((await a.call('alpha_events_list_event_types', { plugin: 'beta' })).isError, true);
+    await toolsOn(b, ['beta']);
+    assert.match((await b.call('beta_events_list_event_types')).text, /beta-server/);
+    assert.match((await a.call('alpha_events_list_event_types')).text, /alpha-server/);
+});
+
+for (const noUid of [false, true]) test('separate service with ' + (noUid ? 'no POSIX user ID' : 'a nonprivate claims folder'), async t => {
+    const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
+    if (!noUid) {
+        const directory = join(r.w.copilotHome, 'events-claims');
+        mkdirSync(directory);
+        chmodSync(directory, 0o755);
+    }
+    const id = newSession();
+    const a = r.launch(r.alpha, id, { noUid }), b = r.launch(r.beta, id, { noUid });
+    for (const child of [a, b]) {
+        await toolsOn(child, [child.owner]);
+        const result = await child.call(child.owner + '_events_list_event_types');
+        assert.match(result.text, new RegExp(child.owner + '-server'));
+        assert.doesNotMatch(result.text, child === a ? /beta-server|bare-server|tickets/ : /alpha-server|bare-server|tickets/);
+    }
+    const duplicate = r.launch(r.alpha, id, { noUid });
+    await quiet(duplicate);
+    if (!noUid) {
+        const directory = join(r.w.copilotHome, 'events-claims');
+        chmodSync(directory, 0o700);
+        await quiet(r.launch(r.alpha, id));
+        chmodSync(directory, 0o755);
+    }
+    await r.stop();
+    write(file(r.alpha, 'bundle.json'), { ask: true });
+    const full = r.launch(r.alpha, newSession(), { noUid, rows: [...r.rows, { ...r.beta, name: 'mcp-events' }], interactive: true });
+    await quiet(full); await quiet(full.inspector);
+    assert.deepEqual(full.inspector.asked, []);
+    const unattended = r.launch(r.alpha, newSession(), { noUid });
+    await quiet(unattended); await quiet(unattended.inspector);
+    assert.deepEqual(unattended.inspector.asked, []);
+    const ask = r.launch(r.alpha, newSession(), { noUid, interactive: true, answer: 'yes' });
+    await quiet(ask.inspector);
+    assert.equal(ask.inspector.reload, true);
+    const enabled = r.launch(r.alpha, newSession(), { noUid });
+    await toolsOn(enabled, ['alpha']);
+});
+
 test('a throwing terminal dialog leaves Events off and shows the manual switch once', async t => {
     const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
     write(file(r.alpha, 'bundle.json'), { ask: true });
@@ -233,9 +292,14 @@ test('split views preserve exclusivity in either startup order and a live holder
     }
 });
 
-test('combined and separate services share a session wake allowance', async () => {
+for (const shared of [true, false]) test('services share a wake allowance with ' + (shared ? 'available' : 'unavailable') + ' shared claims', async () => {
     const { sessionBudget } = await import('../src/bundle-wake.ts');
     const home = temp(), sent: string[] = [];
+    if (!shared) {
+        const claims = join(home, 'events-claims');
+        mkdirSync(claims);
+        chmodSync(claims, 0o755);
+    }
     const id = newSession();
     const make = () => sessionBudget(home, {
         sessionId: id, on: () => () => {}, send: async o => { sent.push(o.prompt); return newSession(); }

@@ -1,6 +1,7 @@
 // Read peer metadata from roots supplied by the foreground session.
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { elect, readSettings, type createClaimStore } from '../../core/src/bundle/index.ts';
 import { choice, ownerKey } from './choice.ts';
 import { toolPrefix } from './words.ts';
@@ -62,9 +63,19 @@ export function inventory(plugins: InstalledPlugin[], home: string): Member[] {
 export async function allocate(self: Member, members: Member[], store: ReturnType<typeof createClaimStore>) {
     if (!self.permitted) return [];
     const { first, combined } = elect(members);
-    if (self.combine && first?.key !== self.key && await store.wait('owner:' + self.owner, 1200)) return [];
+    const own = 'owner:' + self.owner;
+    if (self.combine && first?.key !== self.key) await store.wait(own, 1200);
     const targets = first?.key === self.key ? combined : [self];
     const claimed = new Set(await store.takeMany(targets.map(p => 'owner:' + p.owner)));
+    if (!claimed.has(own)) {
+        // A reservation only becomes final once its holder has checked the serving inventory.
+        let holder = await store.read(own);
+        while (holder && await store.read('starting:' + holder.pid)) {
+            await delay(40);
+            holder = await store.read(own);
+        }
+        if (!await store.read(own) && await store.take(own)) claimed.add(own);
+    }
     return targets.filter(p => claimed.has('owner:' + p.owner));
 }
 

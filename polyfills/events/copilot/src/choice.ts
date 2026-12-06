@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createClaimStore } from '../../core/src/bundle/index.ts';
+import { lockAction } from './bundle-lock.ts';
 
 export function ownerKey(owner: string, origin: string) {
     return createHash('sha256').update(JSON.stringify([owner, origin])).digest('hex');
@@ -36,8 +36,8 @@ export function terminalOpen(home: string, id: string) {
 }
 
 export async function changeChoice(home: string, key: string, action: () => Promise<void>) {
-    const store = createClaimStore({ directory: join(home, 'events-claims'), session: 'owner choices', holder: key, hostPid: process.pid });
-    if (!await store.take(key)) return false;
+    const unlock = await lockAction(home, 'owner choices', key);
+    if (!unlock) return false;
     try { await action(); return true; }
-    finally { await store.release(key); }
+    finally { await unlock(); }
 }

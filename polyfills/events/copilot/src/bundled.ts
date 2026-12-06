@@ -1,9 +1,9 @@
 import { joinSession } from '@github/copilot-sdk/extension';
 import { realpathSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createClaimStore } from '../../core/src/bundle/index.ts';
+import { localLock, sharedClaims } from './bundle-lock.ts';
 import { THREAD_ID } from '../../codex/src/waker.ts';
 import { allocate, environmentFor, inventory, type Member } from './bundle.ts';
 import { sessionBudget } from './bundle-wake.ts';
@@ -20,14 +20,24 @@ type Session = JoinedSession & {
     rpc?: JoinedSession['rpc'] & { plugins?: { reload?: () => Promise<unknown> } };
 };
 
+async function startupRows(session: Session) {
+    for (let attempt = 1; ; attempt++) {
+        try { return (await session.rpc?.plugins?.list?.())?.plugins ?? []; }
+        catch {
+            if (attempt === 3) return [];
+            await delay(50 * attempt);
+        }
+    }
+}
+
 export async function inspect() {
-    if (process.env.MCP_EVENTS_OFF === '1' || !process.getuid) return;
+    if (process.env.MCP_EVENTS_OFF === '1') return;
     const session = await joinSession({}) as Session;
     const home = copilotHome(process.env), id = session.sessionId;
     if (!THREAD_ID.test(id) || id !== process.env.SESSION_ID) return;
     const folder = realpathSync(dirname(fileURLToPath(import.meta.url)));
     const rows = async () => (await session.rpc?.plugins?.list?.())?.plugins ?? [];
-    const plugins = await rows().catch(() => []);
+    const plugins = await startupRows(session);
     const listing = async () => inventory(await rows(), home);
     const self = inventory(plugins, home).find(m => m.folder === folder);
     await replyInventory(rendezvous(home, id, folder), self ? plugins : []);
@@ -72,17 +82,40 @@ async function askOwner(session: Session, home: string, owner: Member, listing: 
 }
 
 export async function run() {
-    if (process.env.MCP_EVENTS_OFF === '1' || !process.getuid) return;
+    if (process.env.MCP_EVENTS_OFF === '1') return;
     const home = copilotHome(process.env), id = process.env.SESSION_ID;
     if (!id || !THREAD_ID.test(id)) return;
     const folder = realpathSync(dirname(fileURLToPath(import.meta.url)));
     const members = inventory(await requestInventory(rendezvous(home, id, folder)), home);
     const self = members.find(m => m.folder === folder);
     if (!self?.permitted) return;
-    const claims = createClaimStore({ directory: join(home, 'events-claims'), session: id.toLowerCase(), hostPid: process.pid, holder: self.owner });
-    const owned = await allocate(self, members, claims);
-    if (!owned.length) return;
-    const leader = self;
+    const sessionKey = id.toLowerCase();
+    const starting = 'starting:' + process.pid;
+    const store = sharedClaims(home, sessionKey, self.owner);
+    const claims = await store?.take(starting).catch(() => false) ? store : undefined;
+    const locked = new Map<Member, () => void>();
+    const release = async (owner: Member) => {
+        const unlock = locked.get(owner);
+        if (!unlock) return;
+        locked.delete(owner);
+        unlock();
+        await claims?.release('owner:' + owner.owner);
+    };
+    try {
+        const targets = claims ? await allocate(self, members, claims) : [self];
+        for (const owner of targets) {
+            const unlock = localLock(home, sessionKey, 'owner:' + owner.owner);
+            if (unlock) locked.set(owner, unlock);
+            else await claims?.release('owner:' + owner.owner);
+        }
+        if (locked.size) return await serve(home, id, self, [...locked.keys()], release);
+    } catch (e) {
+        for (const owner of locked.keys()) await release(owner);
+        throw e;
+    } finally { await claims?.release(starting); }
+}
+
+async function serve(home: string, id: string, leader: Member, owned: Member[], release: (owner: Member) => Promise<void>) {
     const stops: (() => Promise<void>)[] = [];
     const services: OwnerTools = new Map();
     let ready!: () => void;
@@ -97,14 +130,14 @@ export async function run() {
         try { return await result; } finally { active.delete(result); }
     });
     const session = await joinSession({ tools }) as Session;
-    const listing = async () => inventory((await session.rpc?.plugins?.list?.())?.plugins ?? [], home);
+    const listing = async (startup = false) => inventory(startup ? await startupRows(session) : (await session.rpc?.plugins?.list?.())?.plugins ?? [], home);
     async function stop() {
         if (closing) return;
         closing = true;
         ready();
         await Promise.allSettled(active);
         for (const close of stops) await close();
-        for (const owner of owned) await claims.release('owner:' + owner.owner);
+        for (const owner of owned) await release(owner);
     }
     const end = () => {
         if (closing) return;
@@ -114,28 +147,29 @@ export async function run() {
     };
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, end);
     try {
-        if (session.sessionId !== id || !(await listing()).some(m => m.key === leader.key && m.permitted)) {
+        if (session.sessionId !== id || !(await listing(true)).some(m => m.key === leader.key && m.permitted)) {
             await stop();
             return;
         }
         const budget = sessionBudget(home, session, process.env);
         session.on('user.message', e => { if (isThePersons(e.data, e.agentId)) void budget.spoke().catch(() => {}); });
         for (const owner of owned) {
-            const allowed = async () => {
+            const allowed = async (startup = false) => {
                 if (closing) return false;
-                const current = await listing().catch(() => []);
+                const current = await listing(startup).catch(() => []);
                 const match = (m: Member, original: Member) => m.key === original.key && m.folder === original.folder && m.permitted;
-                return current.some(m => match(m, leader) && (owner.key === leader.key || m.combine))
+                return !closing && current.some(m => match(m, leader) && (owner.key === leader.key || m.combine))
                     && current.some(m => match(m, owner) && (owner.key === leader.key || m.combine));
             };
             const env = environmentFor(owner, home, process.env);
-            if (!await allowed()) continue;
+            if (!await allowed(true)) { await release(owner); continue; }
             const service = await start(async config => {
                 services.set(owner.owner, config.tools ?? []);
                 return session;
             }, env, { plugin: owner.plugin, serving: leader.owner, allowed, wake: async text => await allowed() ? budget.send(owner.owner, text) : { ok: false, why: 'Events access ended.' } });
             stops.push(service.stop);
         }
+        if (!services.size) { await stop(); return; }
         ready();
         return { stop };
     } catch (e) { await stop(); throw e; }

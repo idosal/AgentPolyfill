@@ -185,7 +185,11 @@ they exit before joining. Claims in `$COPILOT_HOME/events-claims` identify
 the session, declaring owner and live service PID. Batch acquisition prevents
 two cooperating copies from serving the same owner. Shutdown stops the
 runtime before releasing claims. A dead holder can be replaced on reload.
-The shared claim store requires private POSIX directories and atomic rename.
+Combining requires a private POSIX claim store with atomic rename. Without
+it, a copy serves only its declaring owner. An exclusive SQLite lock in
+`$COPILOT_HOME/events-locks` protects each owner and session in both modes.
+The same locking mechanism protects consent changes and the shared wake
+allowance. The lock files contain no plugin data.
 
 Owner choices stay under `$COPILOT_HOME/events-choices`. Owner service data
 stays in `bundled-events/<owner key>/` under `MCP_EVENTS_STATE` or the

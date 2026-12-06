@@ -2,14 +2,14 @@
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createClaimStore } from '../../core/src/bundle/index.ts';
+import { lockAction } from './bundle-lock.ts';
 import { WakeBudget, wakeLimits } from '../../core/src/wake.ts';
 import { sendWake } from './waker.ts';
 import type { JoinedSession } from './main.ts';
 
 export function sessionBudget(home: string, session: JoinedSession, env: NodeJS.ProcessEnv) {
     const id = session.sessionId.toLowerCase();
-    const claims = createClaimStore({ directory: join(home, 'events-claims'), session: id, hostPid: process.pid, holder: 'wake' });
+    const lock = () => lockAction(home, id, 'wake');
     const folder = join(home, 'events-wake');
     mkdirSync(folder, { mode: 0o700, recursive: true });
     const budget = () => {
@@ -21,15 +21,17 @@ export function sessionBudget(home: string, session: JoinedSession, env: NodeJS.
     return {
         async spoke() {
             for (let attempt = 0; attempt < 50; attempt++) {
-                if (await claims.take('wake')) {
-                    try { budget().spoke(); } finally { await claims.release('wake'); }
+                const unlock = await lock();
+                if (unlock) {
+                    try { budget().spoke(); } finally { await unlock(); }
                     return;
                 }
                 await delay(100);
             }
         },
         async send(owner: string, text: string): ReturnType<typeof sendWake> {
-            if (!await claims.take('wake')) return { ok: false, why: 'Another Events wake is pending.' };
+            const unlock = await lock();
+            if (!unlock) return { ok: false, why: 'Another Events wake is pending.' };
             try {
                 const b = budget(), gate = b.gate([]);
                 const held = { ok: false as const, why: 'The session has reached its Events wake allowance.' };
@@ -46,7 +48,7 @@ export function sessionBudget(home: string, session: JoinedSession, env: NodeJS.
                 if (result.ok || result.maybe) b.woke([]);
                 else b.dropHanded();
                 return result;
-            } finally { await claims.release('wake'); }
+            } finally { await unlock(); }
         }
     };
 }
