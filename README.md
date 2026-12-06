@@ -130,7 +130,7 @@ The Antigravity App renders MCP Apps natively. Copilot CLI advertises Skills and
 ## For plugin authors
 
 If your plugin's MCP server uses one of these extensions, your plugin can bring the polyfill with it.
-One command sets your plugin up. Where the polyfill can be bundled (Events, on every host), your plugin carries a copy that serves its own servers, and the person who installs it is asked nothing. Elsewhere they are asked once, in the host's own way, whether to install the polyfill.
+One command sets your plugin up, for the polyfills and hosts you choose. Where the polyfill can be bundled (Events, on every host), your plugin carries a copy that serves its own servers, and the person who installs it is asked nothing unless you choose a question. Elsewhere they are asked once, in the host's own way, whether to install the polyfill. The same command lists, refreshes and removes what it added.
 See the [guide for plugin authors](https://agentpolyfill.com/guide/plugin-authors) and the
 [example plugin for each host](examples/plugin-with-polyfill).
 

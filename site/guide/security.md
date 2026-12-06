@@ -33,6 +33,34 @@ verdict on each one. Server Cards connects to no server: it reads public
 documents and adds a server to Claude Code's own config, only when you press
 **Add** or approve Claude's request.
 
+## A polyfill that came with a plugin
+
+A plugin can carry its own copy of Events
+([for plugin authors](./plugin-authors), and
+[for the person who installed one](./bundled-events)). The copy runs with
+your permissions, as the plugin does, and the rules above apply to it.
+
+- It serves only the servers that plugin declares. Servers you set up
+  yourself are not served. It reads the host's list of installed plugins and
+  servers to find them.
+- It adds no plugin and no marketplace. The plugin's author chose the version,
+  and the setup command checks each copied file against the hash this project
+  publishes for it. Nothing checks an installed copy again. What runs is
+  whatever the plugin's publisher shipped, and trusting the copy is trusting
+  that publisher.
+- When several plugins carry a copy, one serves them all: the one that
+  declares the newest version, by its own account. That copy is code from one
+  of those plugins. It opens the connections to each of those plugins'
+  servers with the headers and environment they declare, and it reads their
+  saved subscriptions, webhook signing secrets and received events. So each
+  plugin that carries a copy is trusted with the servers of the others. A
+  plugin whose author chose `--no-combine` is served only by its own copy,
+  and turning Events off for a plugin takes its servers out.
+- It starts without a question unless the author chose one. You can turn it
+  off for one plugin or for all of them, and an installed Events polyfill
+  takes its place.
+- Each adapter's `SECURITY.md` has a section on its bundled copy.
+
 ## Each polyfill
 
 Each polyfill's own `SECURITY.md` describes what it checks and what it does
