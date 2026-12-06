@@ -139,7 +139,9 @@ The highest eligible Events version serves the combined owners. Equal
 versions use the first owner ID in ordinal order. `"combine":false` gives
 that owner its own six tools. The full Events plugin takes precedence.
 While it is enabled, bundled watches are dormant and the full plugin uses
-its existing session state.
+its existing session state. Each copy waits until OpenCode lists its plugins
+and reports no active full Events plugin before it offers tools or resumes
+watches.
 `MCP_EVENTS_OFF=1` disables all copies. Each serving namespace is
 `events_` followed by the first 20 hexadecimal digits of the SHA-256 digest
 of its owner ID. Catalogs, tool answers and wakes identify the declaring

@@ -50,7 +50,7 @@ type Member = Candidate & {
     base: string;
     scope: ReturnType<typeof captureDeclarations>;
     start: typeof createRuntime;
-    fullObserved: boolean;
+    fullObserved?: boolean; // Unset until this copy reads the plugin inventory.
 };
 const namespaceFor = (owner: string) => 'events_' + ownerKey(owner).slice(0, 20);
 type Active = { leader: Member; member: Member; service: ReturnType<typeof createRuntime> };
@@ -212,17 +212,16 @@ export function withEvents(previous: Plugin, owner: string): Plugin {
             const scope = captureDeclarations(ctx, permitted);
             const cleanup = await previous.setup(scope.ownerContext);
             const { group, forget } = location(ctx);
-            const member = {
+            const member: Member = {
                 owner,
                 version: VERSION,
                 ...settings,
                 get allowed() {
-                    return permitted();
+                    return this.fullObserved === false && permitted();
                 },
                 scope,
                 ctx,
                 start: createRuntime,
-                fullObserved: false,
                 base: join(stateDir(), 'owners', ownerKey(owner))
             };
             // Full releases before 0.2.0 appear in the inventory and have no in-memory marker.

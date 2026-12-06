@@ -275,6 +275,53 @@ test('an earlier full plugin in the host inventory has priority without a shared
     assert.equal(existsSync(join(w.dir, 'state')), false);
 });
 
+for (const fullActive of [true, false])
+    test('a failed first inventory read offers no tools until an update, full active ' + fullActive, async (t) => {
+        const w = host(t);
+        if (fullActive) w.inventory.add('mcp-events');
+        const ctx = w.context('kit');
+        t.mock.method(ctx.plugin!, 'list', () => Promise.reject(new Error('Inventory unavailable')), { times: 1 });
+        const reload = t.mock.fn(async () => {});
+        ctx.tool.reload = reload;
+        const toolCounts: number[] = [];
+        const updated = new Promise<void>((done) => {
+            ctx.event.subscribe = async function* () {
+                toolCounts.push(w.added().size);
+                yield { type: 'plugin.updated' };
+                toolCounts.push(w.added().size);
+                done();
+            };
+        });
+        const { server } = await installCopy(w.dir, 'kit', 'vendor/events');
+        const end = await server.setup(ctx);
+        try {
+            await updated;
+            assert.deepEqual(toolCounts, [0, fullActive ? 0 : 6]);
+            assert.equal(existsSync(join(w.dir, 'state')), false);
+            if (!fullActive) assert.equal(reload.mock.callCount(), 1);
+        } finally {
+            await end();
+        }
+    });
+
+test('a copy without an inventory result cannot join or displace a confirmed owner', async (t) => {
+    const w = host(t);
+    await w.load('beta');
+    const tools = [...w.added().keys()];
+    const ctx = w.context('alpha');
+    t.mock.method(ctx.plugin!, 'list', async () => {
+        throw new Error('Inventory unavailable');
+    });
+    const { server } = await installCopy(join(w.dir, 'alpha'), 'alpha', 'vendor/events');
+    const end = await server.setup(ctx);
+    try {
+        assert.deepEqual([...w.added().keys()], tools);
+        assert.equal(await w.call('list_watches', { plugin: 'alpha' }), 'Unknown declaring plugin.');
+    } finally {
+        await end();
+    }
+});
+
 test('three installations expose only the combined winner and the separate owner', async (t) => {
     const w = host(t);
     // Each owner sees only itself in its host inventory.
