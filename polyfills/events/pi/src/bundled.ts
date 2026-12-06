@@ -192,6 +192,7 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
     const permitted = new Set(members.filter(m => !m.settings.ask || (ctx.hasUI && saved(choiceFile(m)) === true)));
     const active = new Map<Member, { server: Member; rows: Registrations; runtime: ReturnType<typeof serveEvents> }>();
     const groups = new Map<Member, { members: Member[]; hide: () => void }>();
+    const failedStarts = new Set<Member>();
     let budget: WakeBudget | undefined;
 
     function memberLabel(owner: Member) {
@@ -221,8 +222,7 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
         for (const owner of permitted) rows.set(owner, owner.ownRows(observationsForSession));
         for (const [server, group] of groups) {
             if (group.members.some(owner => !permitted.has(owner) || serving(owner) !== server ||
-                !isDeepStrictEqual(active.get(owner)?.rows, rows.get(owner) ?? [])) ||
-                [...permitted].some(owner => serving(owner) === server && !group.members.includes(owner))) {
+                !isDeepStrictEqual(active.get(owner)?.rows, rows.get(owner) ?? []))) {
                 group.hide();
                 groups.delete(server);
             }
@@ -256,15 +256,26 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
                 env.MCP_EVENTS_PUBLIC_URL = env[transport + 'PUBLIC_URL'];
                 env.MCP_EVENTS_RECEIVER_PORT = env[transport + 'RECEIVER_PORT'];
             }
-            const runtime = server.serve({
-                name, env, prefix, key: owner.stateKey, base: join(base, 'bundled', owner.stateKey),
-                context: ctx, budget,
-            }, registered);
+            let runtime: ReturnType<typeof serveEvents>;
+            try {
+                runtime = server.serve({
+                    name, env, prefix, key: owner.stateKey, base: join(base, 'bundled', owner.stateKey),
+                    context: ctx, budget,
+                }, registered);
+            } catch {
+                if (!signal.aborted && !failedStarts.has(owner)) {
+                    failedStarts.add(owner);
+                    if (ctx.hasUI) ctx.ui.notify('Pi could not start bundled Events for ' + name + '.', 'warning');
+                }
+                continue;
+            }
             if (signal.aborted) {
                 await runtime.stop(takeover.signal.aborted ? registered.map(row => row.name) : []);
                 return;
             }
             active.set(owner, { server, rows: registered, runtime });
+            groups.get(server)?.hide();
+            groups.delete(server);
         }
         if (signal.aborted) return;
         for (const { server } of active.values()) {
@@ -286,6 +297,14 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
         latest = event.servers;
         return refresh();
     });
+    const offCatalog = pi.on('before_agent_start', event => {
+        if (signal.aborted) return;
+        const unavailable = [...failedStarts].filter(owner => permitted.has(owner) && !active.has(owner));
+        if (unavailable.length) {
+            event.systemPromptOptions.sections.mcp_events_bundled_unavailable = 'Not available: ' +
+                unavailable.map(owner => memberLabel(owner) + ' (bundled Events could not start)').join(', ');
+        }
+    });
     const offFull = pi.events.on(FULL_CHANNEL, data => {
         takeover.abort();
         for (const group of groups.values()) group.hide();
@@ -296,7 +315,7 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
         pending = Promise.all([pending, ...stopping]).then(() => {});
         (data as FullArrival).session = { context: ctx, shutdown, stopped: pending };
     });
-    signal.addEventListener('abort', () => { offServers(); offFull(); }, { once: true });
+    signal.addEventListener('abort', () => { offServers(); offCatalog(); offFull(); }, { once: true });
     pi.on('session_shutdown', () => pending);
     await refresh();
     // An unanswered dialog cannot hold up owners whose preferences permit them.

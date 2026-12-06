@@ -133,7 +133,7 @@ questions and connections. Full Events 0.2.0 and later announce their presence
 even when Pi filters tools. Earlier full releases need at least one visible
 Events tool in Pi's configured tool catalog for startup detection.
 
-With Events 0.2.1 in the full extension and the coordinating bundle, the
+With Events 0.2.1 or later in the full extension and the coordinating bundle, the
 full extension can also take over during a session. Registration cancels
 the bundled setup question and hides the bundled tools. The full extension
 opens its connections after bundled watches stop and their connections close.
@@ -144,6 +144,10 @@ Copies exchange their registrations on Pi's runtime event bus. The highest
 Events version serves the combined group through one set of six tools.
 Equal versions use the first package name in lexical order. Separate
 owners each expose their own six tools. Each session elects independently.
+If one package cannot open its Events state directory, the other packages
+keep serving their tools. The session instructions name the unavailable
+package. Pi shows one warning per package in sessions with a UI and retries
+when its MCP registrations change.
 A change of serving copy closes the old connections before opening the new
 ones. Pi 1.6.0 retains hidden tool definitions in its inventory. It excludes
 them from model requests and rejects calls to them.

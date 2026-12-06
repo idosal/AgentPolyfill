@@ -1,6 +1,6 @@
 # SEP-3415 client conformance in Pi
 
-Events 0.2.1 supports Pi 1.6.0. The full and bundled entry points use the
+Events 0.2.2 supports Pi 1.6.0. The full and bundled entry points use the
 same SEP-3415 client. With `MCP_EVENTS_PRE_STANDARD=off`, the shared
 clause inventory records 80 met and six inapplicable client requirements.
 Default compatibility also accepts a pre-standard declaration for CAP-2 and

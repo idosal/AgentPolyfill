@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -74,7 +74,7 @@ function runtime(root: string, hasUI = true, answer: string | undefined = 'Turn 
     const questions: { title: string; options: string[] }[] = [];
     const id = randomUUID();
     const ctx = { hasUI, mode: hasUI ? 'rpc' : 'print', cwd: root, isProjectTrusted: () => true, sessionManager: { getSessionId: () => id },
-        ui: { select: async (title: string, options: string[], _opts?: { signal?: AbortSignal }): Promise<string | undefined> => { questions.push({ title, options }); return answer; }, notify() {} } };
+        ui: { select: async (title: string, options: string[], _opts?: { signal?: AbortSignal }): Promise<string | undefined> => { questions.push({ title, options }); return answer; }, notify(_message: string, _level: string) {} } };
     type Tool = { name: string; execute: Handler; exposure?: string };
     const registrations = new Map<string, Tool[]>();
     const seen = new Map<string, { name: string; config: object; extensionPath: string }[]>();
@@ -131,6 +131,56 @@ for (const reverse of [false, true]) {
             } finally { await r.stop(); }
         });
     }
+}
+
+for (const hasUI of [true, false]) {
+    test('an unusable owner state directory leaves peers callable in ' + (hasUI ? 'RPC' : 'print') + ' mode', async t => {
+        const root = setup(t), r = runtime(root, hasUI);
+        const notify = t.mock.method(r.ctx.ui, 'notify');
+        // Pi snapshots the prompt handlers before it awaits the first one.
+        r.api('earlier').on('before_agent_start', () => {});
+        for (const name of ['alpha', 'beta', 'gamma']) {
+            joinBundle(r.api(name), owner(root, name, { combine: name !== 'gamma' }), '1.0.0');
+        }
+        const key = createHash('sha256').update('beta\0' + realpathSync(join(root, 'beta'))).digest('hex');
+        const base = join(root, 'mcp-events', 'bundled');
+        mkdirSync(base, { recursive: true });
+        const blocked = join(base, key);
+        writeFileSync(blocked, 'occupied');
+        await r.start();
+        try {
+            const list = (name: string) => {
+                const tool = r.registrations.get(name)!.find(t => t.name === 'events_' + name + '_list_watches');
+                assert.ok(tool, name + ' must publish its tools');
+                return (plugin: string) => tool.execute('id', { plugin }, undefined, undefined, r.ctx);
+            };
+            const alpha = list('alpha'), gamma = list('gamma');
+            assert.ok(!(await alpha('alpha')).isError);
+            assert.ok(!(await gamma('gamma')).isError);
+            assert.ok((await alpha('beta')).isError);
+            await r.fire('mcp_servers_change', { servers: [] });
+            assert.ok(!(await alpha('alpha')).isError);
+            assert.equal(notify.mock.callCount(), hasUI ? 1 : 0);
+            if (hasUI) {
+                assert.match(notify.mock.calls[0]!.arguments[0], /beta/);
+                assert.equal(notify.mock.calls[0]!.arguments[1], 'warning');
+            }
+            const catalog = async () => {
+                const sections: Record<string, string> = {};
+                await r.fire('before_agent_start', { systemPromptOptions: { sections } });
+                return Object.values(sections).join('\n');
+            };
+            assert.equal((await catalog()).match(/Not available: beta\b/g)?.length, 1);
+            rmSync(blocked);
+            await r.fire('mcp_servers_change', { servers: [] });
+            assert.ok(!(await list('alpha')('beta')).isError);
+            assert.ok(!(await gamma('gamma')).isError);
+            assert.doesNotMatch(await catalog(), /Not available: beta\b/);
+            const pendingCatalog = catalog();
+            await full(r.api('full'));
+            assert.doesNotMatch(await pendingCatalog, /Not available: beta\b/);
+        } finally { await r.stop(); }
+    });
 }
 
 test('separate, unanswered and refused owners stay outside the group, across simultaneous sessions', async t => {
