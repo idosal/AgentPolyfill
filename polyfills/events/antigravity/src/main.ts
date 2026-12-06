@@ -7,11 +7,12 @@ import { logger, runServer } from './server.ts';
 import { settings } from './settings.ts';
 import { ANTIGRAVITY, BUNDLE_FLAG, SERVER, TOOLS } from './words.ts';
 
-import { bundled } from './bundle-main.ts';
+import { bundled, setChoice } from './bundle-main.ts';
 import { existsSync } from 'node:fs';
 configureHost(ANTIGRAVITY);
-const argv = process.argv;
-const hook = argv.includes('--hook');
+const argv = process.argv.slice(2);
+const manual = argv.includes('--choice') || (existsSync(new URL('./version.json', import.meta.url)) && !argv.includes(BUNDLE_FLAG));
+const hook = !manual && argv.includes('--hook');
 const mode = hook ? argv[argv.indexOf('--hook') + 1] : undefined;
 if (hook) process.stdout.on('error', () => { process.exitCode = 0; });
 const emit = (out: Record<string, unknown>) => new Promise<void>((resolve, reject) => {
@@ -20,7 +21,8 @@ const emit = (out: Record<string, unknown>) => new Promise<void>((resolve, rejec
 /** The state folder and settings. A hook opens them only for what is this plugin's (gate.ts). */
 const open = () => { const base = stateDir('mcp-events'); return { base, env: settings(base) }; };
 try {
-    if (argv.includes(BUNDLE_FLAG) || existsSync(new URL('./version.json', import.meta.url))) await bundled(argv,emit);
+    if (manual) await setChoice(argv);
+    else if (argv.includes(BUNDLE_FLAG)) await bundled(argv,emit);
     else if (mode === 'pre-invocation') {
         const input = await readHookInput();
         let state: ReturnType<typeof open> | undefined;

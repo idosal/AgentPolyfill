@@ -86,7 +86,7 @@ function transport(v: Table, base: string) {
 export type Installation = { name: string; root: string; entries: Table; declared: Table; keys: unknown[] };
 export type Inventory = { full: boolean; switches: Table; plugins: Installation[] };
 
-function manifestAt(root: string, workspace = false) {
+export function manifestAt(root: string, workspace = false) {
     const file = ['.antigravity-plugin/plugin.json', '.gemini-plugin/plugin.json', 'plugin.json']
         .find(f => lstatSync(join(root, f), { throwIfNoEntry: false }));
     if (!file || (workspace && realpathSync(join(root, file)) !== join(root, file))) return;

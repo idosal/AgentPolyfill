@@ -23,7 +23,15 @@ a conversation ticket, and one process serves each publisher per conversation.
 Consent uses the native
 tool approval card in an identifiable interactive CLI. Antigravity exposes
 no distinct callback for refusal or dismissal. Both outcomes leave service
-off. App automation has no reliable attendance marker. App idle delivery
+off. When approval is required and there is no saved answer, the App
+`SessionStart` hook sends the on and off commands once in
+`metadata.user_markdown` with an empty system message. The server
+identifies an App transport by a `PLUGIN_DATA` directory directly under
+`~/.gemini/antigravity/plugin_data`. This identification and the App's
+display of the notice are unconfirmed in a live session. App service for
+a plugin that requires approval needs a saved on and an App conversation
+ticket. An unattended CLI cannot use that approval. With either default,
+a saved off also excludes the plugin from combined service. App idle delivery
 requires the declaring publisher's enabled sidecar. CLI delivery waits for
 the next model call. The IDE cannot issue the required ticket.
 

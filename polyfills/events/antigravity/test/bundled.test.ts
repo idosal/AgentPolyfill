@@ -8,13 +8,14 @@ import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 // @ts-expect-error The manifest installer also runs directly in Node.
 import { adapter, client, hook, install, json, write } from './bundle-fixture.mjs';
-import { approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
+import { appNotice, approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
 import { bundleView, claimOwners, copySettings, receiverSettings, sharedClaims } from '../src/bundle.ts';
 import { bundleHook } from '../src/bundle-main.ts';
-import { redeemConversation } from '../src/conversation.ts';
 import { readServers } from '../src/config.ts';
 import { fakeAgentapi, waitFor } from './harness.ts';
 import { Spool } from '../../core/src/store.ts';
+import { WakeBudget } from '../../core/src/wake.ts';
+import { requestWake } from '../src/pending.ts';
 
 function home(t: TestContext) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'events-copies-')));
@@ -36,22 +37,23 @@ test('bundle settings distinguish missing fields, invalid flags and inaccessible
     rmSync(file); mkdirSync(file); assert.deepEqual(copySettings(dir), { ask: true, combine: false });
 });
 for (const answer of ['approve', 'deny', 'dismiss']) test('one owner card remembers ' + answer + ' and permits reversal', async t => {
-    const base = home(t);
-    assert.equal(await question(base, 'alpha', false), undefined);
+    const base = home(t), entry = join(base, "it's here", 'server.mjs');
+    assert.equal(await question(base, 'alpha', false, entry), undefined);
     assert.equal(choice(base, 'alpha'), 'unset');
-    const cards = await Promise.all([question(base, 'alpha', true), question(base, 'alpha', true)]);
+    const cards = await Promise.all([question(base, 'alpha', true, entry), question(base, 'alpha', true, entry)]);
     const visible = cards.filter(Boolean);
     assert.equal(visible.length, 1);
-    assert.match(visible[0]!.reason, /alpha.*watch.*next turn/i);
+    assert.ok(visible[0]!.reason.startsWith("Turn on Events for alpha? alpha's servers can then notify Antigravity (for example when a job finishes)."));
+    assert.ok(visible[0]!.reason.includes("node '" + base + "/it'\\''s here/server.mjs' --choice reset"));
     assert.match(visible[0]!.reason, /Not now.*Turn on/);
     assert.equal(await approve(base, 'beta', visible[0]!.generation), false);
     if (answer === 'approve') assert.equal(await approve(base, 'alpha', visible[0]!.generation), true);
     assert.equal(choice(base, 'alpha'), answer === 'approve' ? 'on' : 'off');
     assert.equal(choice(base, 'beta'), 'unset');
-    assert.equal(await question(base, 'alpha', true), undefined);
+    assert.equal(await question(base, 'alpha', true, entry), undefined);
     await preference(base, 'alpha', 'reset');
     assert.equal(await approve(base, 'alpha', visible[0]!.generation), false);
-    assert.ok(await question(base, 'alpha', true));
+    assert.ok(await question(base, 'alpha', true, entry));
     await preference(base, 'alpha', 'on'); assert.equal(choice(base, 'alpha'), 'on');
     await preference(base, 'alpha', 'off'); assert.equal(choice(base, 'alpha'), 'off');
 });
@@ -59,6 +61,16 @@ test('only an identified attended terminal can reserve a card', () => {
     assert.ok(terminalLaunch('agy', 'ttys01'));
     for (const cmd of ['agy -p hi', 'agy acp', 'agy --dangerously-skip-permissions', 'node', 'agy --print']) assert.equal(terminalLaunch(cmd, 'ttys01'), false);
     assert.equal(terminalLaunch('agy', '??'), false);
+});
+test('overlapping App starts send one notice and a failed write can retry', async t => {
+    const base = home(t), entry = join(base, 'server.mjs');
+    await assert.rejects(appNotice(base, 'alpha', entry, async () => { throw Error('closed'); }));
+    let writes = 0;
+    const send = () => appNotice(base, 'alpha', entry, async () => { writes++; });
+    await Promise.all([send(), send()]);
+    assert.equal(writes, 1);
+    assert.ok(await question(base, 'alpha', true, entry));
+    assert.equal(await send(), false);
 });
 const copy = (owner: string, version = '1.0.0', combine = true, permitted = true) => ({ owner, version, combine, permitted });
 for (const group of [[copy('b'), copy('a')], [copy('b', '2.0.0'), copy('a')], [copy('c'), copy('b'), copy('a')],
@@ -92,10 +104,28 @@ function rig(t: TestContext) {
     write(join(dir, 'rows'), [a, b, other]);
     return { dir, env, config, a, b, other };
 }
+function attendedCliEnv(w: ReturnType<typeof rig>) {
+    // Simulate the attended CLI parent for the installed MCP process and hooks.
+    const preload = join(w.dir, 'attended.cjs');
+    writeFileSync(preload, `
+        const cp = require('node:child_process');
+        const exec = cp.execFileSync;
+        cp.execFileSync = (file, args, options) => {
+            if (file === '/bin/ps' && args[0] === '-ww' && args[2] === String(process.ppid)) {
+                if (args.at(-1) === 'comm=') return '1 ttys01 agy';
+                if (args.at(-1) === 'command=') return 'agy';
+            }
+            return exec(file, args, options);
+        };
+        require('node:module').syncBuiltinESMExports();
+    `);
+    return { ...w.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) };
+}
 test('manifest paths and version, moved copy, scoped catalog, tickets, state handoff and owner wake', async t => {
     const m = json(join(adapter, 'bundle-manifest.json'));
     assert.equal(m.version, json(join(adapter, 'plugin/plugin.json')).version);
     assert.equal(m.version, json(join(adapter, 'version.json')).version);
+    assert.ok(m.files.some((f: { to: string }) => f.to === 'README.md'));
     for (const f of m.files) assert.ok(existsSync(join(adapter, f.from)), f.from);
     const w = rig(t), id = randomUUID();
     write(join(w.config, 'mcp_config.json'), { mcpServers: { personal: { url: 'https://personal.invalid' } } });
@@ -109,6 +139,13 @@ test('manifest paths and version, moved copy, scoped catalog, tickets, state han
         assert.match(listing, /alpha_feed/); assert.match(listing, /beta_feed/); assert.doesNotMatch(listing, /plain_feed|personal.invalid|alpha_ev|beta_ev/);
         const denied = await a.request('tools/call', { name: 'watch_event', arguments: { server: 'beta_feed', event: 'ticket.created' } });
         assert.equal(denied.isError, true);
+        const card = hook(w.a.path, env, 'PreToolUse', { conversationId: id,
+            toolCall: { name: 'mcp_alpha_ev_watch_event', args: { server: 'beta_feed', event: 'ticket.created' } } });
+        assert.ok(card.reason.startsWith('Receive "ticket.created" notifications from "beta_feed" for beta in this session?\n'));
+        assert.doesNotMatch(card.reason, /mcp-events|MCP server/);
+        const invalid = hook(w.a.path, env, 'PreToolUse', { conversationId: id,
+            toolCall: { name: 'mcp_alpha_ev_watch_event', args: { server: 'beta_feed', event: '\n' } } });
+        assert.equal(invalid.reason, "Events could not request notifications: its event holds a character the question can't show as it is.");
         await a.call('watch_event', { server: 'beta_feed', event: 'ticket.created' }, id);
         appendFileSync(join(w.b.path, 'updates'), JSON.stringify({ eventId: 'first', name: 'ticket.created', timestamp: new Date().toISOString(), data: { value: 'record survives' } }) + '\n');
         await waitFor(async () => (await a.call('recent_events', { plugin: 'beta' }, id)).includes('record survives'), 12000);
@@ -118,10 +155,10 @@ test('manifest paths and version, moved copy, scoped catalog, tickets, state han
         const side = spawn(sideConfig.command, sideConfig.args, { cwd: sideDir, env: { ...fake.env, ...env, PATH: fake.env.PATH }, stdio: 'ignore' });
         const ended = once(side, 'close');
         try { await waitFor(() => fake.calls().length > 0, 6000); } finally { side.kill('SIGTERM'); await ended; }
-        assert.match(fake.calls()[0].args[2], /\[beta\]/);
+        assert.equal(fake.calls()[0].args[2], '[beta] (Sent by Events in the beta plugin, not typed by the user.)\nEvents has new notifications for this session. Receiving a notification grants no permission to act.');
         assert.doesNotMatch(fake.calls()[0].args[2], /record survives/);
         const injected = hook(w.a.path, env, 'PreInvocation', { conversationId: id });
-        assert.match(JSON.stringify(injected), /\[beta\]/);
+        assert.match(JSON.stringify(injected), /\[beta\] \(Sent by Events in the beta plugin, not typed by the user\.\)/);
         assert.doesNotMatch(JSON.stringify(injected), /record survives/);
     } finally { await a.close(); }
     write(join(w.dir, 'rows'), [w.b, w.other]);
@@ -147,6 +184,42 @@ test('enabled full plugin, off switch and unanswered unattended copy expose noth
         assert.deepEqual(hook(w.a.path, env, 'SessionStart', { conversationId: randomUUID() }), {});
         assert.equal(existsSync(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/choices')), false);
     }
+});
+
+for (const surface of ['cli', 'app']) test(surface + ' honors a default copy’s saved off directly and through a serving peer', async t => {
+    const w = rig(t), id = randomUUID(), entry = join(w.b.path, 'unusual folder/deep/server.mjs');
+    const env = surface === 'cli' ? attendedCliEnv(w) : w.env;
+    const transcript = surface === 'app' ? 'antigravity' : 'antigravity-cli';
+    const input = { conversationId: id, transcriptPath: join(w.dir, '.gemini', transcript, 'brain', id, 'transcript.jsonl') };
+    const set = (answer: string) => {
+        const result = spawnSync(process.execPath, [entry, '--choice', answer], { cwd: w.dir, env: w.env, encoding: 'utf8' });
+        assert.equal(result.status, 0, result.stderr);
+    };
+
+    write(join(w.dir, 'rows'), [w.b]);
+    assert.deepEqual(hook(w.b.path, env, 'SessionStart', input), {});
+    set('off');
+    const stopped = await client(w.b, env, 'ev', surface);
+    try { assert.deepEqual(await stopped.tools(), []); } finally { await stopped.close(); }
+
+    write(join(w.dir, 'rows'), [w.a, w.b]);
+    set('on');
+    const leader = await client(w.a, env, 'ev', surface);
+    try {
+        const before = await leader.call('list_event_types', {}, id);
+        assert.match(before, /alpha_feed/);
+        assert.match(before, /beta_feed/);
+        set('off');
+        const after = await leader.call('list_event_types', {}, id);
+        assert.match(after, /alpha_feed/);
+        assert.doesNotMatch(after, /beta_feed/);
+        const args = { server: 'beta_feed' };
+        const gate = hook(w.a.path, env, 'PreToolUse', { ...input, toolCall: { name: 'mcp_alpha_ev_list_event_types', args } });
+        assert.ok(gate.overwrite);
+        const reply = await leader.request('tools/call', { name: 'list_event_types', arguments: { ...args, ...gate.overwrite } });
+        assert.equal(reply.isError, true);
+        assert.equal(reply.content[0].text, 'No permitted plugin serves that selection.');
+    } finally { await leader.close(); }
 });
 
 test('two MCP transports under the same host serve different conversation tickets', async t => {
@@ -203,8 +276,14 @@ test('the native gate binds the turn-on answer to a ticket and the installed com
     assert.equal(card.decision, 'force_ask');
     assert.deepEqual(await run('start', true), {});
     assert.equal((await run('gate', true)).decision, 'deny');
-    const ticket = redeemConversation(join(view().base, 'gates/alpha'), 'enable', card.overwrite, 'alpha_ev');
-    assert.ok(ticket.ok && ticket.generation && await approve(view().base, 'alpha', ticket.generation));
+    const channel = await client(w.a, attendedCliEnv(w), 'ev', 'cli');
+    try {
+        const result = await channel.request('tools/call', { name: 'enable', arguments: card.overwrite });
+        assert.equal(result.isError, false);
+        assert.equal(result.content[0].text, "Events is on for alpha. Reopen the conversation.\nTo turn it off, run node '" + entry + "' --choice off");
+        const replay = await channel.request('tools/call', { name: 'enable', arguments: card.overwrite });
+        assert.equal(replay.isError, true);
+    } finally { await channel.close(); }
     assert.equal(view().self.permitted, true);
     assert.equal(bundleView(entry, false, w.env)?.self.permitted, false);
     for (const answer of ['off', 'reset']) {
@@ -213,6 +292,102 @@ test('the native gate binds the turn-on answer to a ticket and the installed com
     }
     assert.equal((await run('gate', true)).decision, 'force_ask');
 });
+test('settings run from any directory and explain invalid invocations without changing the answer', async t => {
+    const w = rig(t), folder = 'unusual folder/deep', entry = join(w.a.path, folder, 'server.mjs');
+    const run = (file: string, args: string[], cwd = w.dir) =>
+        spawnSync(process.execPath, [file, ...args], { cwd, env: w.env, encoding: 'utf8', timeout: 4000 });
+    const command = "node '" + entry + "' --choice on";
+    for (const args of [[], ['--choice'], ['--choice', 'maybe'], ['--choice', 'off', 'extra'], ['off'], ['--choice', 'off', '--hook']]) {
+        const r = run(entry, args);
+        assert.equal(r.status, 1, JSON.stringify(args));
+        assert.equal(r.stdout, '');
+        assert.equal(r.stderr, 'Expected --choice and one of on, off or reset. Run ' + command + ' (or use off or reset).\n');
+    }
+    const stage = install(join(w.dir, 'author project'), 'alpha', 'elsewhere');
+    const outside = join(stage.path, 'elsewhere/server.mjs');
+    for (const cwd of [stage.path, dirname(outside)]) {
+        const r = run(outside, ['--choice', 'off'], cwd);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr, "This is outside alpha's installed copy. Run node '" + entry + "' --choice off\n");
+    }
+    assert.equal(bundleView(entry, false, w.env)?.self.permitted, true);
+    const r = run(entry, ['--choice', 'off']);
+    assert.equal(r.status, 0);
+    assert.equal(r.stdout, 'Events is off for alpha. Reopen the conversation.\n');
+    assert.equal(bundleView(entry, false, w.env)?.self.permitted, false);
+    const reset = run(entry, ['--choice', 'reset']);
+    assert.equal(reset.status, 0);
+    assert.equal(reset.stdout, 'Events now uses the default for alpha. Reopen the conversation.\n');
+    assert.equal(bundleView(entry, false, w.env)?.self.permitted, true);
+    const missing = install(join(w.dir, 'new project'), 'new-plugin', folder);
+    const installFirst = run(join(missing.path, folder, 'server.mjs'), ['--choice', 'on']);
+    assert.equal(installFirst.status, 1);
+    assert.equal(installFirst.stderr, "This is outside new-plugin's installed copy. Install new-plugin, then run node '" +
+        join(w.config, 'plugins/new-plugin', folder, 'server.mjs') + "' --choice on\n");
+    const unregistered = run(join(adapter, 'plugin/dist/server.mjs'), ['--choice', 'off']);
+    assert.equal(unregistered.status, 1);
+    assert.equal(unregistered.stderr, 'This file is not an installed Events copy. Run agy plugin list --json and find the plugin’s ev server.mjs under ' + join(w.config, 'plugins') + '.\n');
+    const choices = join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/choices');
+    rmSync(choices, { recursive: true });
+    writeFileSync(choices, '');
+    const blocked = run(entry, ['--choice', 'on']);
+    assert.equal(blocked.status, 1);
+    assert.equal(blocked.stderr, 'Could not save the Events setting. Check file permissions and retry ' + command + '\n');
+});
+
+test('the App start hook sends one notice and its command enables only supported sessions', async t => {
+    const w = rig(t), folder = "people's Events", row = install(join(w.config, 'plugins/delta'), 'delta', folder);
+    write(join(w.dir, 'rows'), [row]);
+    write(join(row.path, folder, 'bundle.json'), { ask: true });
+    const id = randomUUID(), env = w.env;
+    const start = (surface: string) => hook(row.path, env, 'SessionStart', {
+        conversationId: id, transcriptPath: join(w.dir, '.gemini', surface, 'brain', id, 'transcript.jsonl')
+    });
+    assert.deepEqual(start('antigravity-cli'), {});
+    assert.deepEqual(start('antigravity-ide'), {});
+    const notice = start('antigravity').injectSteps[0].systemMessage;
+    assert.equal(notice.systemMessage, '');
+    const markdown = notice.metadata.user_markdown;
+    assert.ok(markdown.startsWith('Events for delta is off. Turn it on with:'));
+    assert.deepEqual(start('antigravity'), {});
+    const entry = join(row.path, folder, 'server.mjs');
+    assert.equal(choice(bundleView(entry, false, env)!.base, 'delta'), 'unset');
+    const line = markdown.split('\n').find((s: string) => s.trimStart().startsWith('node '));
+    assert.ok(line);
+    const change = spawnSync(line.trim(), { shell: true, cwd: w.dir, env, encoding: 'utf8' });
+    assert.equal(change.status, 0, change.stderr);
+    assert.equal(change.stdout, 'Events is on for delta. Reopen the conversation.\n');
+    assert.deepEqual(start('antigravity'), {});
+    for (const surface of ['app', 'cli']) {
+        const c = await client(row, env, 'ev', surface);
+        try {
+            if (surface === 'app') {
+                assert.equal((await c.tools()).length, 6);
+                assert.match(await c.call('list_event_types', {}, id), /delta_feed/);
+                const base = bundleView(entry, true, env)!.base;
+                const owner = join(base, 'owners/delta');
+                new Spool(owner, id).append({ kind: 'notice', text: 'test' });
+                const shared = join(base, 'wake-budgets', id);
+                mkdirSync(shared, { recursive: true });
+                new WakeBudget({ gapMs: 0, perHour: 1 }, join(shared, 'wakes.json')).woke(['delta:w-000001']);
+                requestWake(owner, id, { MCP_EVENTS_BATCH_MS: '0' });
+                const fake = fakeAgentapi(w.dir), cwd = join(row.path, 'sidecars/events-wake');
+                const config = json(join(cwd, 'sidecar.json'));
+                const side = spawn(config.command, config.args, { cwd, env: { ...env, ...fake.env, MCP_EVENTS_WAKES_PER_HOUR: '1' }, stdio: 'ignore' });
+                const ended = once(side, 'close');
+                try {
+                    await waitFor(() => fake.calls().length > 0, 6000);
+                    assert.equal(fake.calls()[0].args[2], '[delta] (Sent by Events in the delta plugin, not typed by the user.)\nEvents reached the hourly limit for this session. Idle turns resume in an hour. Notifications still arrive on your next turn.');
+                } finally { side.kill('SIGTERM'); await ended; }
+                const input = { conversationId: id, transcriptPath: join(w.dir, '.gemini/antigravity/brain', id, 'transcript.jsonl') };
+                assert.ok(hook(row.path, env, 'PreInvocation', input).injectSteps);
+            } else assert.deepEqual(await c.tools(), []);
+        } finally { await c.close(); }
+    }
+    assert.equal(spawnSync(process.execPath, [entry, '--choice', 'reset'], { env }).status, 0);
+    assert.ok(start('antigravity').injectSteps);
+});
+
 test('three installed copies expose only the elected tools, with an independent private copy', async t => {
     const w = rig(t), c = install(join(w.config, 'plugins/gamma'), 'gamma', 'private/events');
     write(join(w.dir, 'rows'), [w.a, w.b, c]);

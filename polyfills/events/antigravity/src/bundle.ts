@@ -1,9 +1,9 @@
-import { readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { configPath, readConfig } from '../../../server-cards/antigravity/src/antigravity.ts';
 import { createClaimStore, elect, readSettings } from '../../core/src/bundle/index.ts';
 import { choice } from './bundle-choice.ts';
-import { installedPlugins, type Installation } from './plugin-servers.ts';
+import { installedPlugins, manifestAt } from './plugin-servers.ts';
 import { settings } from './settings.ts';
 import { BUNDLE_FLAG, TOOLS } from './words.ts';
 
@@ -35,15 +35,15 @@ export function receiverSettings(env: NodeJS.ProcessEnv, owner: string): NodeJS.
     return settings;
 }
 
-function metadata(p: Installation) {
+function metadata(root: string, declaration: unknown) {
     try {
-        const cfg = p.declared.ev as { command?: unknown; args?: unknown; env?: unknown } | undefined;
-        if (!Object.hasOwn(p.entries, p.name + '_ev') || !p.keys.includes('ev') || !cfg || cfg.command !== 'node' || cfg.env !== undefined ||
+        const cfg = declaration as { command?: unknown; args?: unknown; env?: unknown } | undefined;
+        if (!cfg || cfg.command !== 'node' || cfg.env !== undefined ||
             !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== BUNDLE_FLAG || typeof cfg.args[0] !== 'string' ||
             !cfg.args[0].startsWith('${PLUGIN_ROOT}/') || !cfg.args[0].endsWith('/server.mjs')) return;
         const path = cfg.args[0].slice('${PLUGIN_ROOT}/'.length);
         if (path.split('/').some(s => !s || s === '.' || s === '..')) return;
-        const entry = join(p.root, path);
+        const entry = join(root, path);
         if (realpathSync(entry) !== entry || !statSync(entry).isFile()) return;
         const dir = dirname(entry), stamp = join(dir, 'version.json');
         if (realpathSync(stamp) !== stamp || statSync(stamp).size > 1024) return;
@@ -52,7 +52,26 @@ function metadata(p: Installation) {
         return { entry, version: v.version, ...copySettings(dir) };
     } catch { return; }
 }
-export function bundleView(entry: string, attended: boolean, env = process.env, hostPid = process.ppid) {
+function registeredEntry(root: string) {
+    const config = readConfig(join(root, 'mcp_config.json'));
+    return 'config' in config ? metadata(root, config.config.mcpServers.ev)?.entry : undefined;
+}
+
+// Settings belong to the registered file, even while runtime service is switched off.
+export function choiceLocation(entry: string, env = process.env) {
+    const config = dirname(configPath(env));
+    const installs = join(existsSync(config) ? realpathSync(config) : config, 'plugins');
+    for (let root = dirname(entry); root !== dirname(root); root = dirname(root)) {
+        if (registeredEntry(root) !== entry) continue;
+        const owner = manifestAt(root)?.name;
+        if (typeof owner !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === 'mcp-events') break;
+        const installed = join(installs, owner);
+        const target = root === installed ? entry : registeredEntry(installed) ?? join(installed, relative(root, entry));
+        return { owner, target, installed: root === installed, base: join(dirname(config), 'agentpolyfill/mcp-events/bundles') };
+    }
+}
+
+export function bundleView(entry: string, allowAsked: boolean, env = process.env, hostPid = process.ppid) {
     if (env.MCP_EVENTS_OFF === '1') return;
     const file = configPath(env);
     const hostBase = join(dirname(dirname(file)), 'agentpolyfill', 'mcp-events');
@@ -71,12 +90,14 @@ export function bundleView(entry: string, attended: boolean, env = process.env, 
     const inventory = installedPlugins(file, personal.config.mcpServers, owner, env);
     if (!inventory || inventory.full) return;
     const copies = inventory.plugins.flatMap(plugin => {
-        const meta = metadata(plugin);
+        if (!Object.hasOwn(plugin.entries, plugin.name + '_ev') || !plugin.keys.includes('ev')) return [];
+        const meta = metadata(plugin.root, plugin.declared.ev);
         if (!meta || TOOLS.some(t => ('mcp_' + plugin.name + '_ev_' + t.name).length > 64)) return [];
         // A truncated list cannot authorize serving a peer's whole installation.
         // Its own copy can use its local view after the bounded claim wait.
         if (plugin.name !== owner && Object.keys(plugin.declared).some(key => !plugin.keys.includes(key))) return [];
-        return [{ ...meta, plugin, owner: plugin.name, permitted: !meta.ask || (attended && choice(base, plugin.name) === 'on') }];
+        const answer = choice(base, plugin.name);
+        return [{ ...meta, plugin, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === 'on' : answer !== 'off' }];
     });
     const self = copies.find(c => c.owner === owner && c.entry === entry);
     if (!self) return;

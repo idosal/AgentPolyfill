@@ -32,10 +32,16 @@ const shown = (v: unknown) => JSON.stringify(String(v ?? ''));
  * watch subscribes on a server and can wake this conversation later, so it is put to the person
  * every time, as every other form does, whatever their MCP rules or mode allow.
  */
-export function watchQuestion(args: Record<string, unknown>): string {
+export function watchQuestion(args: Record<string, unknown>, publisher?: string): string {
     const filters = args.arguments && typeof args.arguments === 'object' && Object.keys(args.arguments).length ? JSON.stringify(args.arguments) : 'none';
     const replay = typeof args.maxAgeMs === 'number' && args.maxAgeMs > 0 ? `When it resumes, it replays up to ${Math.round(args.maxAgeMs / 60_000)} minutes of missed events.` : '';
     // The CLI's card shows a question's first two lines and hides the rest (CLI 1.5.17).
+    if (publisher) return [
+        `Receive ${shown(args.event)} notifications from ${shown(args.server)} for ${publisher} in this session?`,
+        `Filters: ${filters} · note: ${args.note ? shown(args.note) : 'none'}`,
+        'With the App wake sidecar on, a notification can start a turn.',
+        replay, 'To stop, ask Antigravity to stop these notifications.'
+    ].filter(Boolean).join('\n');
     return [
         `mcp-events: watch ${shown(args.event)} on the MCP server ${shown(args.server)} for this conversation?`,
         `Filters: ${filters} · note saved with the watch: ${args.note ? shown(args.note) : 'none'}`,
@@ -47,14 +53,14 @@ export function watchQuestion(args: Record<string, unknown>): string {
     ].filter(Boolean).join('\n');
 }
 
-export const handlers = (off: boolean): Record<string, Handler> => Object.fromEntries(TOOLS.map(t => [t.name, (args, input): Verdict => {
+export const handlers = (off: boolean, publisher?: string): Record<string, Handler> => Object.fromEntries(TOOLS.map(t => [t.name, (args, input): Verdict => {
     if (off) return { deny: 'mcp-events is turned off.' };
     if (!conversationId(input.conversationId)) return { deny: 'mcp-events needs Antigravity to supply a UUID conversationId. No conversation was guessed.' };
     const meta = { surface: surfaceOf(input.transcriptPath) };
     if (t.name === 'watch_event') {
         const why = unshowable(args);
-        if (why) return { deny: `The watch is not started: ${why}. Nothing was asked or subscribed.` };
-        return { ask: watchQuestion(args), digest: callDigest(t.name, args), meta };
+        if (why) return { deny: publisher ? `Events could not request notifications: ${why}.` : `The watch is not started: ${why}. Nothing was asked or subscribed.` };
+        return { ask: watchQuestion(args, publisher), digest: callDigest(t.name, args), meta };
     }
     return { pass: 'This ticket identifies the conversation; Antigravity\'s usual MCP approval still applies.', digest: callDigest(t.name, args), meta };
 }]));

@@ -8,8 +8,9 @@ import { bundleResults } from '../../codex/src/bundle-results.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
 import { answerHook, identify, LET_BE, ownArgs, readHookInput, revokeConversation, surfaceOf, type HookInput } from '../../../server-cards/antigravity/src/gate.ts';
 import { callDigest, conversationId, handlers, redeemConversation } from './conversation.ts';
-import { bundleView, claimOwners, ownerBase, receiverSettings, sharedClaims, type View } from './bundle.ts';
-import { approve, choice, hostProcess, preference, question } from './bundle-choice.ts';
+import { bundleView, choiceLocation, claimOwners, ownerBase, receiverSettings, sharedClaims, type View } from './bundle.ts';
+import { appNotice, approve, choice, choiceCommand, hostProcess, preference, question } from './bundle-choice.ts';
+import { configPath } from '../../../server-cards/antigravity/src/antigravity.ts';
 import { serverTable } from './config.ts';
 import { prepareInvocation } from './invocation.ts';
 import { enabledFullInstallation } from './plugin-servers.ts';
@@ -71,16 +72,20 @@ export async function bundleHook(s: View | undefined, mode: string, input: HookI
         rmSync(block, { force: true });
     }
     const server = s.owner + '_ev';
-    const interactive = attended && surfaceOf(input.transcriptPath) === 'cli';
+    const surface = surfaceOf(input.transcriptPath);
+    const interactive = attended && surface === 'cli';
+    const canServeAsked = interactive || surface === 'app';
     if (mode === 'start') {
         if (offer(s, interactive)) return emit({ injectSteps: [{ systemMessage: { systemMessage: 'Call mcp_' + server + '_enable to offer Events for ' + s.owner + ' through the approval card.' } }] });
+        if (surface === 'app' && s.self.ask && !s.self.permitted && await appNotice(s.base, s.owner, s.self.entry, markdown =>
+            emit({ injectSteps: [{ systemMessage: { systemMessage: '', metadata: { user_markdown: markdown } } }] }))) return;
         return emit({});
     }
     if (gate) {
         const call = identify(input, [...names, enable.name], server);
         if (!call || input.toolCall?.name !== 'mcp_' + server + '_' + call.tool) return emit(LET_BE);
         if (call.tool !== 'enable') {
-            if (!s.self.permitted || (s.self.ask && !interactive)) return emit(LET_BE);
+            if (!s.self.permitted || (s.self.ask && !canServeAsked)) return emit(LET_BE);
             const listing = s.listing;
             if (listing) {
                 let serving = false;
@@ -91,16 +96,17 @@ export async function bundleHook(s: View | undefined, mode: string, input: HookI
                 if (!serving && await listing.read(s.owner)) return emit(LET_BE);
             }
         }
-        const rules = handlers(false);
+        const publisher = s.copies.find(c => typeof call.args.server === 'string' && Object.hasOwn(c.plugin.entries, call.args.server));
+        const rules = handlers(false, publisher?.owner ?? s.owner);
         rules.enable = async args => {
-            const card = !Object.keys(args).length && offer(s, interactive) && await question(s.base, s.owner, true);
+            const card = !Object.keys(args).length && offer(s, interactive) && await question(s.base, s.owner, true, s.self.entry);
             return card ? { ask: card.reason, digest: callDigest('enable', args), meta: { generation: card.generation, surface: 'cli' } } : { deny: 'No pending Events choice.' };
         };
         return emit(await answerHook(input, rules, gateBase(s), Date.now(), server));
     }
     if (existsSync(join(gateBase(s), 'tickets'))) revokeConversation(gateBase(s), id);
     if (mode !== 'pre-invocation' || !s.self.permitted) return emit({});
-    const waiting = s.copies.filter(c => c.permitted && (!c.ask || interactive) &&
+    const waiting = s.copies.filter(c => c.permitted && (!c.ask || canServeAsked) &&
         existsSync(join(ownerBase(s.base, c.owner), 'sessions', id, 'events.jsonl')));
     if (!waiting.length) return emit({});
     const roster = claims(s, id);
@@ -203,9 +209,9 @@ async function start(s: View, reload: () => View | undefined, host: ReturnType<t
             if (!host.attended || !view?.self.ask || ticket.surface !== 'cli' || !ticket.generation ||
                 !await approve(s.base, s.owner, ticket.generation)) return failed('The approval is no longer current.');
             roster = await registry();
-            return { text: 'Events is on for ' + s.owner + '. Reopen the conversation if its tool list is cached.' };
+            return { text: `Events is on for ${s.owner}. Reopen the conversation.\nTo turn it off, run ${choiceCommand(s.self.entry, 'off')}` };
         }
-        const allowed = members(view).filter(c => !c.ask || ticket.surface === 'cli' && host.attended);
+        const allowed = members(view).filter(c => !c.ask || ticket.surface === 'app' || ticket.surface === 'cli' && host.attended);
         const held = await acquire(ticket.conversationId, allowed.map(c => c.owner), !!view.listing && !!roster?.store);
         let targets = allowed.filter(c => held.includes(c.owner) && (args.plugin === undefined || args.plugin === c.owner));
         if (name === 'watch_event' || (name === 'list_event_types' && args.server !== undefined))
@@ -272,28 +278,42 @@ async function start(s: View, reload: () => View | undefined, host: ReturnType<t
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => void close());
 }
 
+export async function setChoice(argv: string[]) {
+    const entry = fileURLToPath(import.meta.url);
+    const error = (message: string) => { process.stderr.write(message + '\n'); process.exitCode = 1; };
+    const [flag, answer] = argv;
+    try {
+        const location = choiceLocation(entry);
+        if (!location) return error('This file is not an installed Events copy. Run agy plugin list --json and find the plugin’s ev server.mjs under ' + join(dirname(configPath()), 'plugins') + '.');
+        const valid = argv.length === 2 && flag === '--choice' && (answer === 'on' || answer === 'off' || answer === 'reset');
+        if (!location.installed) return error(`This is outside ${location.owner}'s installed copy. ` +
+            (existsSync(location.target) ? 'Run ' : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer : 'on'));
+        if (!valid) return error('Expected --choice and one of on, off or reset. Run ' + choiceCommand(entry, 'on') + ' (or use off or reset).');
+        await preference(location.base, location.owner, answer);
+        const status = answer === 'reset' ? 'Events now uses the default for ' : 'Events is ' + answer + ' for ';
+        process.stdout.write(status + location.owner + '. Reopen the conversation.\n');
+    } catch { error('Could not save the Events setting. Check file permissions and retry ' + choiceCommand(entry, ['off', 'reset'].includes(answer) ? answer : 'on')); }
+}
+
 export async function bundled(argv: string[], emit: (out: Record<string, unknown>) => Promise<void>) {
     const entry = fileURLToPath(import.meta.url);
     const host = hostProcess();
-    const reload = () => bundleView(entry, host.attended, process.env, host.pid);
-    const view = reload();
+    const forSurface = (app: boolean) => bundleView(entry, host.attended || app, process.env, host.pid);
     if (argv.includes('--hook')) {
         const input = await readHookInput() as HookInput;
-        return bundleHook(view, argv[argv.indexOf('--hook') + 1], input, host.attended, emit);
-    }
-    if (argv.includes('--choice')) {
-        const answer = argv[argv.indexOf('--choice') + 1];
-        if (!view || !['on', 'off', 'reset'].includes(answer)) throw Error('Expected an installed copy and on, off or reset.');
-        await preference(view.base, view.owner, answer as 'on' | 'off' | 'reset');
-        process.stdout.write('Saved the Events preference for ' + view.owner + '. Reopen the conversation.\n');
-        return;
+        return bundleHook(forSurface(surfaceOf(input?.transcriptPath) === 'app'), argv[argv.indexOf('--hook') + 1], input, host.attended, emit);
     }
     if (argv.includes('--sidecar')) {
+        const view = forSurface(true); // Only the App runs the registered sidecar.
         if (!view?.self.permitted) return;
         const base = ownerBase(view.base, view.owner);
         mkdirSync(base, { recursive: true, mode: 0o700 });
-        return runSidecar(base, view.env, logger(base), view.owner, () => !!reload()?.self.permitted);
+        return runSidecar(base, view.env, logger(base), view.owner, () => !!forSurface(true)?.self.permitted);
     }
+    // Tool discovery precedes conversation tickets. Use the plugin data directory to identify App transports.
+    const appData = join(dirname(dirname(configPath())), 'antigravity', 'plugin_data');
+    const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname(process.env.PLUGIN_DATA) === appData);
+    const view = reload();
     if (view) return start(view, reload, host);
     serve({
         name: 'events', title: 'Events', version: VERSION, instructions: '', tools: () => [], endAfterList: true,

@@ -12,10 +12,10 @@ function file(base: string, owner: string) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error('Invalid plugin name.');
     return join(base, 'choices', owner + '.json');
 }
-function saved(base: string, owner: string): { answer: Answer; generation?: string } {
+function saved(base: string, owner: string): { answer: Answer; generation?: string; appNotified?: boolean } {
     try {
         const record = JSON.parse(readFileSync(file(base, owner), 'utf8'));
-        if (record?.answer === 'on' || record?.answer === 'off') return record;
+        if (record?.answer === 'on' || record?.answer === 'off' || (record?.answer === 'unset' && record.appNotified === true)) return record;
     } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { answer: 'unset' };
     }
@@ -23,7 +23,7 @@ function saved(base: string, owner: string): { answer: Answer; generation?: stri
 }
 export const choice = (base: string, owner: string) => saved(base, owner).answer;
 
-async function change<T>(base: string, owner: string, fn: (path: string) => T) {
+async function change<T>(base: string, owner: string, fn: (path: string) => T | Promise<T>) {
     const path = file(base, owner);
     const until = Date.now() + 3000;
     mkdirSync(join(base, 'choices'), { mode: 0o700, recursive: true });
@@ -34,7 +34,7 @@ async function change<T>(base: string, owner: string, fn: (path: string) => T) {
             if (Date.now() > until) throw Error('Preference is busy.');
             await delay(20);
         }
-        try { return fn(path); }
+        try { return await fn(path); }
         finally { lock.release(); }
     }
     const lock = createClaimStore({ directory: join(base, 'choice-lock'), session: owner, hostPid: process.pid, holder: owner });
@@ -42,7 +42,7 @@ async function change<T>(base: string, owner: string, fn: (path: string) => T) {
         if (Date.now() > until) throw Error('Preference is busy.');
         await delay(20);
     }
-    try { return fn(path); }
+    try { return await fn(path); }
     finally { await lock.release('write'); }
 }
 export async function preference(base: string, owner: string, answer: 'on' | 'off' | 'reset') {
@@ -51,13 +51,27 @@ export async function preference(base: string, owner: string, answer: 'on' | 'of
         else writePrivate(path, JSON.stringify({ answer }));
     });
 }
-export async function question(base: string, owner: string, interactive: boolean) {
+export const choiceCommand = (entry: string, answer: string) => "node '" + entry.replaceAll("'", "'\\''") + "' --choice " + answer;
+
+export async function appNotice(base: string, owner: string, entry: string, show: (markdown: string) => Promise<void>) {
+    return change(base, owner, async path => {
+        const previous = saved(base, owner);
+        if (previous.answer !== 'unset' || previous.appNotified) return false;
+        await show(`Events for ${owner} is off. Turn it on with:\n\n    ${choiceCommand(entry, 'on')}\n\n` +
+            `${owner}'s servers can then notify Antigravity (for example when a job finishes). With its wake sidecar enabled, Antigravity starts a turn in this session when they do.\n\nTurn it off again with:\n\n    ${choiceCommand(entry, 'off')}`);
+        writePrivate(path, JSON.stringify({ answer: 'unset', appNotified: true }));
+        return true;
+    });
+}
+
+export async function question(base: string, owner: string, interactive: boolean, entry: string) {
     if (!interactive || choice(base, owner) !== 'unset') return;
     return change(base, owner, path => {
         if (choice(base, owner) !== 'unset') return;
         const generation = randomUUID();
         writePrivate(path, JSON.stringify({ answer: 'off', generation }));
-        return { generation, reason: 'Turn on Events for ' + owner + ' to watch its MCP servers and receive events on the next turn? Deny for Not now. Approve to Turn on.' };
+        const reason = `Turn on Events for ${owner}? ${owner}'s servers can then notify Antigravity (for example when a job finishes). The CLI shows them on your next turn. The App can start a turn when its wake sidecar is on. Deny for Not now. Approve to Turn on.\nTo choose again later, run ${choiceCommand(entry, 'reset')}`;
+        return { generation, reason };
     });
 }
 export async function approve(base: string, owner: string, generation: string) {

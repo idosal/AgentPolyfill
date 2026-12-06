@@ -121,7 +121,23 @@ The approval card reserves an off choice before display. An approved call
 needs the current preference generation and a one-use conversation ticket.
 Denial and dismissal both leave the choice off. Resetting or replacing the
 choice invalidates the previous generation. Turning on the owner grants no
-watch. Each watch still needs a separate card bound to its complete inputs.
+subscription. Each subscription still needs a separate card bound to its complete inputs.
+
+When a plugin requires approval and has no saved answer, its App
+`SessionStart` hook sends the on and off commands once in
+`metadata.user_markdown` with an empty system message. Writing the notice
+records that it was sent and leaves approval unanswered. The server
+identifies an App transport by a `PLUGIN_DATA` directory directly under
+`~/.gemini/antigravity/plugin_data`. This identification and display of the
+notice are unconfirmed in a live App session.
+
+The terminal command names the registered file in the installed plugin
+(`$HOME/.gemini/config/plugins/<plugin>/lib/events/server.mjs` by default)
+and works from any directory before or after a question. An App call for a
+plugin that requires approval needs a saved on and an App conversation
+ticket. An unattended CLI cannot use that approval. Whether the author
+requires approval or uses the default, turning Events off excludes the
+plugin from its own copy and from combined service.
 
 Combined copies use host-scoped claims for tool discovery and conversation
 claims for service. These claims live under `bundles/claims` inside the host's

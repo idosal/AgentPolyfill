@@ -99,14 +99,16 @@ the conversation's next model call.
 
 ## Bundle Events in another plugin
 
-An installed plugin can bring Events for its own MCP servers. The default
-needs no extra installation or setup question. Each new watch still goes
-through Antigravity's approval card. Bundled discovery supports the global
-plugin inventory in Antigravity CLI 1.5.25 on macOS.
+An installed plugin can bring Events for its own servers. The default needs
+no extra installation or setup question. Antigravity asks before subscribing
+to notifications. Use Node.js 20 or newer on Antigravity’s PATH, or Node.js
+22 or newer for webhook delivery through a relay.
 
-Copy the four files listed in [bundle-manifest.json](bundle-manifest.json)
+Copy the five files listed in [bundle-manifest.json](bundle-manifest.json)
 into one folder in the owner plugin. Keep their destination names:
-`server.mjs`, `version.json`, `LICENSE` and `THIRD_PARTY_LICENSES.txt`.
+`server.mjs`, `version.json`, `LICENSE`, `THIRD_PARTY_LICENSES.txt` and `README.md`.
+The setup command also records the files in `.add-polyfill-files.json`
+and writes any chosen options to `bundle.json` in the same folder.
 The suggested folder is `lib/events`. Use a relative path inside the plugin.
 Reserve the MCP key `ev`, the hook group `{owner}-events` and the sidecar
 `events-wake`. The longest eager tool name, including the owner name, must
@@ -119,9 +121,27 @@ and the chosen folder for `{folder}` in keys and strings. Leave the host's
 literal `${PLUGIN_ROOT}` variable intact. An object containing `$shell`
 represents one POSIX command. Substitute each argument, quote it as a single
 shell word, then join the words with spaces. All other arrays are JSON values.
-This adds the eager tools to `mcp_config.json`, four hooks to `hooks.json`,
-and the wake command to `sidecars/events-wake/sidecar.json`.
+This registers one server, `ev`, in `mcp_config.json`. In `hooks.json`
+the `<plugin>-events` group adds `SessionStart` for the offer or notice,
+`PreToolUse` for approvals, `PreInvocation` to deliver pending events and
+`Stop` to clear unused approvals. The App wake command goes in
+`sidecars/events-wake/sidecar.json`. To wake an idle conversation, the
+person must add `"<plugin>/events-wake": {"enabled": true}` under
+`sidecars` in `~/.gemini/config/config.json`, using the plugin's name,
+then restart the App. Registration alone leaves the sidecar off.
 Validate the finished plugin with `agy plugin validate --strict .`.
+
+Antigravity CLI 1.5.25 on macOS supports plugin validation, installation
+and the global inventory used for bundled discovery. These parts of bundled
+Events are unconfirmed in a live session.
+
+- A signed-in turn using a bundled copy with the default settings.
+- The interactive CLI's bundled approval card.
+- Display of the one-time App notice sent by the session-start hook.
+- The server's identification of the App by a `PLUGIN_DATA` directory
+  directly under `~/.gemini/antigravity/plugin_data`, and service there
+  after a saved approval.
+- An idle turn started by the bundled App wake sidecar.
 
 ### Scope and combining
 
@@ -164,7 +184,7 @@ Put an optional `bundle.json` next to `server.mjs`.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `ask` | `false` | Require a saved approval in an identified interactive CLI. |
+| `ask` | `false` | When true, require approval before serving this plugin in the interactive CLI or App. |
 | `combine` | `true` | Allow the elected copy to serve this plugin. Set to `false` to keep service with its own copy. |
 
 An absent file or an empty object uses both defaults. A valid object can
@@ -172,29 +192,39 @@ omit either field independently. Invalid UTF-8 or JSON, a non-object, a
 nonboolean flag, a link, an unreadable file or more than 16,384 bytes means
 `ask: true` and `combine: false`.
 
-When approval is required, the session-start hook invites a call to
-`mcp_<owner>_ev_enable`. That call displays the owner's name and asks
-whether Events may watch its MCP servers and report events on the next turn.
-Antigravity chooses the button labels and order. The explanation gives
-**Not now** first and **Turn on** second. Denying or closing the card
-leaves the owner off. Only a successful approved call turns it on. If the
-model skips the offer, the choice stays unanswered. A host that caches
-its tool list may require a new conversation after approval.
+With `ask: true`, session start invites the model in an interactive CLI to
+call `mcp_<owner>_ev_enable`. If it does, the card asks “Turn on Events for
+<plugin>?” and explains what notifications do in the CLI and App. Antigravity
+controls the buttons and their order. Deny means **Not now** and Approve
+means **Turn on**. Closing or denying the card leaves Events off. If the
+model skips the offer, the question remains unanswered.
 
-To reverse the answer, run the installed copy from a terminal. For the
-default layout, run one of these commands from the installed plugin root.
+The card gives the command to reset the answer. After approval, the result
+gives the command to turn Events off. For an unanswered `ask: true` copy in the App, the
+`SessionStart` hook sends the on and off commands once in
+`metadata.user_markdown`, with an empty system message. Sending the notice
+leaves the choice unanswered. Each subscription still requires approval.
+
+From any terminal directory, run Node.js with the absolute path of the
+**installed copy**. Its default folder is
+`$HOME/.gemini/config/plugins/<plugin>/lib/events/`. For an installed plugin
+named `weather-kit` in the default layout, the commands are:
 
 ```sh
-node lib/events/server.mjs --choice on
-node lib/events/server.mjs --choice off
-node lib/events/server.mjs --choice reset
+node "$HOME/.gemini/config/plugins/weather-kit/lib/events/server.mjs" --choice off
+node "$HOME/.gemini/config/plugins/weather-kit/lib/events/server.mjs" --choice on
+node "$HOME/.gemini/config/plugins/weather-kit/lib/events/server.mjs" --choice reset
 ```
 
-Restart the conversation. Reset permits another card. Print mode, ACP,
-permission bypass and unidentified launches leave an asked copy off, even
-with a saved yes. The App supplies no reliable attended-run signal, so
-`ask: true` stays off there. App plugins using the default `ask: false`
-can use the normal watch card and App wake sidecar.
+For a different layout, look up `mcpServers.ev.args[0]` in the installed
+plugin's `mcp_config.json` and replace `${PLUGIN_ROOT}` with that plugin's
+absolute path. The commands work before any question. A saved off excludes
+the plugin even when another copy serves it. Reset clears the answer.
+With the default settings, Events then starts without a question. With
+`ask: true`, only a saved on permits service in the App or interactive CLI.
+Print mode, ACP, permission bypass and unidentified CLI launches leave an
+asked copy off. Reopen the conversation after a change. Restart the App to
+relaunch an enabled wake sidecar.
 
 The inventory requires `agy`. Combining requires a private POSIX claims
 directory. Without POSIX user IDs or a private claims directory, copies do
@@ -351,7 +381,7 @@ your own forwarder. The plugin opens only a local receiver.
 
 ## Settings and state
 
-Everything the plugin writes is under `stateDir('mcp-events')`:
+The standalone plugin writes under `stateDir('mcp-events')`:
 `<gemini-dir>/agentpolyfill/mcp-events`, or
 `$AGENTPOLYFILL_STATE_DIR/mcp-events`. This directory is 0700 and files are
 private to the user. Give the server, hooks and sidecar the same HOME and

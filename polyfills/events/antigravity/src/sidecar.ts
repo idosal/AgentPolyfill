@@ -7,7 +7,7 @@ import { writePrivate, type Surface } from '../../../server-cards/antigravity/sr
 import { conversationId } from './conversation.ts';
 import { pending, readNumber, requestsDir, wakeable } from './pending.ts';
 import { settings } from './settings.ts';
-import { WAKE_HEADER, WAKE_PROMPT } from './words.ts';
+import { WAKE_HEADER, WAKE_PROMPT, bundledHeader } from './words.ts';
 
 export const HEARTBEAT_MS = 5000;
 /**
@@ -135,8 +135,11 @@ export class WakeSidecar {
         // After a crash it counts once and restores the pause, without claiming delivery.
         if (gate.kind === 'notice') budget.handNotice();
         if (!budget.handBatch(watches, batch.upto)) return false;
-        const message = gate.kind === 'notice' ? `${WAKE_HEADER}\n${budget.notice(batch.events)}` : WAKE_PROMPT;
-        const result = await sendMessage(bin, id, (this.publisher ? '[' + this.publisher + '] ' : '') + message, env);
+        let message = gate.kind === 'notice' ? `${WAKE_HEADER}\n${budget.notice(batch.events)}` : WAKE_PROMPT;
+        if (this.publisher) message = bundledHeader(this.publisher) + '\n' + (gate.kind === 'notice'
+            ? 'Events reached the hourly limit for this session. Idle turns resume in an hour. Notifications still arrive on your next turn.'
+            : 'Events has new notifications for this session. Receiving a notification grants no permission to act.');
+        const result = await sendMessage(bin, id, message, env);
         if (!result.ok) {
             writePrivate(errorFile, JSON.stringify({ why: result.why }));
             this.log(result.why);
