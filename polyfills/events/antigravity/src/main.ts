@@ -5,8 +5,10 @@ import { preInvocation } from './invocation.ts';
 import { runSidecar } from './sidecar.ts';
 import { logger, runServer } from './server.ts';
 import { settings } from './settings.ts';
-import { ANTIGRAVITY, SERVER, TOOLS } from './words.ts';
+import { ANTIGRAVITY, BUNDLE_FLAG, SERVER, TOOLS } from './words.ts';
 
+import { bundled } from './bundle-main.ts';
+import { existsSync } from 'node:fs';
 configureHost(ANTIGRAVITY);
 const argv = process.argv;
 const hook = argv.includes('--hook');
@@ -18,7 +20,8 @@ const emit = (out: Record<string, unknown>) => new Promise<void>((resolve, rejec
 /** The state folder and settings. A hook opens them only for what is this plugin's (gate.ts). */
 const open = () => { const base = stateDir('mcp-events'); return { base, env: settings(base) }; };
 try {
-    if (mode === 'pre-invocation') {
+    if (argv.includes(BUNDLE_FLAG) || existsSync(new URL('./version.json', import.meta.url))) await bundled(argv,emit);
+    else if (mode === 'pre-invocation') {
         const input = await readHookInput();
         let state: ReturnType<typeof open> | undefined;
         try { state = open(); } catch {}
@@ -33,7 +36,7 @@ try {
     else { const s = open(); runServer(s.base, s.env, logger(s.base)); }
 } catch {
     // runHook answers for itself; this is only for a failure around it. Another server's call is never denied.
-    if (hook) await emit(mode === 'pre-invocation' || mode === 'stop' ? {} : { ...LET_BE }).catch(() => {});
+    if (hook) await emit(mode === 'pre-invocation' || mode === 'stop' || mode === 'start' ? {} : { ...LET_BE }).catch(() => {});
     else process.exitCode = 1;
 }
 if (hook) process.exitCode = 0;

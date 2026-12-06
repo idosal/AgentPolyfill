@@ -7,9 +7,8 @@ This covers `mcp-events` for Google Antigravity. The
 [Pi](../pi/SECURITY.md) forms share the Events client in [`../core`](../core),
 with their own host adapters.
 
-An event is data a server sends: untrusted. Receiving one grants nothing; what
-the agent does next goes through Antigravity's own approvals (checked in App
-2.35.1).
+An event is untrusted data from a server. Receiving it grants no permission
+to act. Antigravity's usual approvals apply to any subsequent action.
 
 ## What is trusted
 
@@ -22,7 +21,7 @@ the agent does next goes through Antigravity's own approvals (checked in App
   Anything that can write it, or run the plugin's hook as you, can make a
   ticket or a wake request (a ticket made by running the hook command by hand
   is accepted, once). Antigravity's terminal sandbox, on by
-  default, keeps the agent's commands to the workspace and temporary folders;
+  default, restricts terminal commands to the workspace and temporary folders;
   a command run outside the sandbox (you approved it, Auto mode judged it safe,
   or the sandbox is off, as in Turbo) can reach the folder.
 - **Not a server or the model:** neither can bind a watch to another
@@ -100,6 +99,41 @@ later, where available), and headless `agy -p` denies a call nobody answers
 (checked in App 2.35.1 and CLI 1.5.17). If you allow MCP tools in your rules, the five tools that
 pass with a ticket run without a question; watches still ask. Whether
 `--dangerously-skip-permissions` also skips `force_ask` hasn't been checked.
+
+## Bundled copies
+
+A copy reads the installed inventory, the host's enable switches, plugin
+manifests and declared server transports. It reads personal declarations
+to exclude name and transport conflicts. It opens connections only for
+eligible bundling owners. An unreadable inventory grants no service.
+Workspace paths and the IDE do not supply trusted server declarations.
+
+Combining lets the elected plugin's code connect to the participating
+plugins' eligible servers and access their watch state, event payloads and
+configured transport credentials. It runs its own client code. A declared
+stdio server runs with the same privileges as in the full plugin. Only
+bundle with publishers you trust at that level. Set `{"combine":false}`
+to keep an owner's service and tools with its own copy. This setting governs
+cooperating copies. Installed code running as the same OS user can access
+that user's files.
+
+The approval card reserves an off choice before display. An approved call
+needs the current preference generation and a one-use conversation ticket.
+Denial and dismissal both leave the choice off. Resetting or replacing the
+choice invalidates the previous generation. Turning on the owner grants no
+watch. Each watch still needs a separate card bound to its complete inputs.
+
+Host-scoped claims settle tool discovery. A separate claim for each
+conversation and declaring owner controls service. Claims live under
+`bundles/claims` inside the host's default Events state directory and follow the live
+serving process. Process start times distinguish reused PIDs where
+available. A live PID with an indistinguishable start time can delay
+takeover. Local choices and state use the installation's plugin name.
+Reusing that name can expose state from the previous installation.
+
+Each publisher's opt-in App sidecar reads its own spool. Its wake contains
+an installed plugin name and fixed text. The hourly wake cap is shared by
+all bundled publishers in a conversation. Payloads remain tool results.
 
 ## What the plugin does
 

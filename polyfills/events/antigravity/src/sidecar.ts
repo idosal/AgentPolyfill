@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants, readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { alive, ProjectState } from '../../core/src/store.ts';
 import { WakeBudget, wakeLimits } from '../../core/src/wake.ts';
 import { writePrivate, type Surface } from '../../../server-cards/antigravity/src/gate.ts';
@@ -47,7 +47,7 @@ export function sendMessage(bin: string, id: string, text: string, env: NodeJS.P
     });
 }
 
-export function wakeAvailability(base: string, now = Date.now(), surface: Surface = 'unknown'): string {
+export function wakeAvailability(base: string, now = Date.now(), surface: Surface = 'unknown', publisher?: string): string {
     if (surface === 'cli' || surface === 'ide')
         return `Idle wakes are unavailable in the Antigravity ${surface === 'cli' ? 'CLI' : 'IDE'}: only the App runs sidecars, and they reach only the App's conversations. Events wait for this conversation's next model call.`;
     if (surface !== 'app')
@@ -59,13 +59,14 @@ export function wakeAvailability(base: string, now = Date.now(), surface: Surfac
             return 'Idle wakes are unavailable: the sidecar has no agentapi executable on PATH. Events wait for this conversation\'s next model call.';
         }
     } catch {}
-    return 'Idle wakes are unavailable: no recent App sidecar heartbeat. Events wait for this conversation\'s next model call (CLI, IDE, or sidecar not enabled). Enable mcp-events/wake in ~/.gemini/config/config.json for App wakes.';
+    return "Idle wakes are unavailable: no recent App sidecar heartbeat. Events wait for this conversation's next model call. Enable " +
+        (publisher ? publisher + '/events-wake' : 'mcp-events/wake') + ' in the App sidecar settings.';
 }
 
 /** One sidecar owns all wake budgets. Hook delivery never changes those budgets. */
 export class WakeSidecar {
     readonly claim: ProjectState;
-    constructor(readonly base: string, readonly env: NodeJS.ProcessEnv, readonly log: (s: string) => void = () => {}) {
+    constructor(readonly base: string, readonly env: NodeJS.ProcessEnv, readonly log: (s: string) => void = () => {}, readonly publisher?: string) {
         this.claim = new ProjectState(base, 'Antigravity wake sidecar', { dir: join(base, 'wake-owner') });
     }
     heartbeat(bin: string | undefined) {
@@ -100,35 +101,49 @@ export class WakeSidecar {
     /** Wakes a conversation for its new events. True when its request is done with: sent, or nothing to send. */
     async wake(id: string, bin: string, env: NodeJS.ProcessEnv): Promise<boolean> {
         if (!conversationId(id)) return true;
+        if (this.publisher && existsSync(join(dirname(dirname(this.base)), 'workspace-full', id))) return false;
         const p = pending(this.base, id);
         if (!p) return true;
         const positionFile = join(p.spool.dir, 'wake.pos');
         const errorFile = join(p.spool.dir, 'wake-error.json');
-        const budget = new WakeBudget(wakeLimits(env), join(p.spool.dir, 'wakes.json'), { liftAfterMs: 3600_000 });
+        const shared = this.publisher ? join(dirname(dirname(this.base)), 'wake-budgets', id) : p.spool.dir;
+        mkdirSync(shared, { mode: 0o700, recursive: true });
+        const lock = this.publisher ? new ProjectState(shared, 'wake budget', { dir: join(shared, 'writer') }) : undefined;
+        if (lock && !lock.claim(id).owner) return false;
+        try { return await this.sendBatch(id, bin, env, p, positionFile, errorFile, shared); }
+        finally { lock?.release(); }
+    }
+    private async sendBatch(id: string, bin: string, env: NodeJS.ProcessEnv, p: NonNullable<ReturnType<typeof pending>>, positionFile: string, errorFile: string, shared: string) {
+        const budget = new WakeBudget(wakeLimits(env), join(shared, 'wakes.json'), { liftAfterMs: 3600_000 });
         // A crash during a send counts it once, even if the host never answered.
         const handed = budget.handed;
         if (handed) {
             const wasNotice = budget.noticeHanded;
-            writePrivate(positionFile, JSON.stringify({ bytes: Math.max(readNumber(positionFile), handed.upto) }));
+            const previous = handed.watches[0]?.split(':')[0];
+            const previousPos = this.publisher && previous && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(previous) ?
+                join(dirname(this.base), previous, 'sessions', id, 'wake.pos') : positionFile;
+            writePrivate(previousPos, JSON.stringify({ bytes: Math.max(readNumber(previousPos), handed.upto) }));
             budget.woke(handed.watches);
             if (wasNotice) budget.pause();
         }
         const batch = p.delivery.take();
         if (!batch || batch.upto <= readNumber(positionFile)) return true;
-        const gate = budget.gate(batch.watches);
+        const watches = this.publisher ? [this.publisher + ':', ...batch.watches.map(w => this.publisher + ':' + w)] : batch.watches;
+        const gate = budget.gate(this.publisher && watches.length > 1 ? watches.slice(1) : watches);
         if (gate.kind === 'wait' || gate.kind === 'paused') return false;
         // A notice also uses handBatch: its boolean and position are flushed together.
         // After a crash it counts once and restores the pause, without claiming delivery.
         if (gate.kind === 'notice') budget.handNotice();
-        if (!budget.handBatch(batch.watches, batch.upto)) return false;
-        const result = await sendMessage(bin, id, gate.kind === 'notice' ? `${WAKE_HEADER}\n${budget.notice(batch.events)}` : WAKE_PROMPT, env);
+        if (!budget.handBatch(watches, batch.upto)) return false;
+        const message = gate.kind === 'notice' ? `${WAKE_HEADER}\n${budget.notice(batch.events)}` : WAKE_PROMPT;
+        const result = await sendMessage(bin, id, (this.publisher ? '[' + this.publisher + '] ' : '') + message, env);
         if (!result.ok) {
             writePrivate(errorFile, JSON.stringify({ why: result.why }));
             this.log(result.why);
             if (!result.maybe) { budget.dropHanded(); budget.dropNotice(); return false; }
         } else rmSync(errorFile, { force: true });
         writePrivate(positionFile, JSON.stringify({ bytes: batch.upto }));
-        budget.woke(batch.watches);
+        budget.woke(watches);
         if (gate.kind === 'notice') budget.pause();
         // No delivery.ack here: the next PreInvocation supplies the actual batch.
         return true;
@@ -141,8 +156,8 @@ export class WakeSidecar {
     }
 }
 
-export async function runSidecar(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void) {
-    const sidecar = new WakeSidecar(base, env, log);
+export async function runSidecar(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void, publisher?: string, enabled = () => true) {
+    const sidecar = new WakeSidecar(base, env, log, publisher);
     let stopping = false;
     const stop = () => { stopping = true; };
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
@@ -150,7 +165,7 @@ export async function runSidecar(base: string, env: NodeJS.ProcessEnv, log: (s: 
         try { if (sidecar.claim.owns('wake') && settings(base, env).MCP_EVENTS_OFF !== '1') sidecar.heartbeat(findAgentapi(env)); } catch {}
     }, HEARTBEAT_MS);
     try {
-        while (!stopping) {
+        while (!stopping && enabled()) {
             try { await sidecar.tick(); } catch { log('wake sidecar could not read its state; retrying'); }
             await new Promise(r => setTimeout(r, 1000));
         }

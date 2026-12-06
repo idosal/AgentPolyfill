@@ -7,3 +7,26 @@ Antigravity CLI 1.5.25 supplies plugin server identities. Eligible personal and 
 Set `MCP_EVENTS_PRE_STANDARD=off` for strict CAP-2 and CAP-4 behavior. The default also accepts the earlier top-level Events capability. SEC-3 and SEC-4 depend on Antigravity’s permission policy.
 
 The invocation hook sends a count and opaque watch identifiers. Event types, notes, notices and payloads are available through the MCP tools. Idle wakes require the App sidecar. The App and CLI bind calls to a conversation through a one-use ticket. The IDE lacks the required hooks.
+
+## Bundled service
+
+Antigravity CLI 1.5.25 accepts the manifest's eager tools, lifecycle hooks
+and App sidecar declaration. The elected copy uses the shared Events client
+and the full adapter's watch gate. The declaring plugin and conversation
+identify the stored watch, replay cursor and event spool. A change of serving
+copy preserves those identifiers.
+
+Tool discovery precedes conversation identification. A host-scoped claim
+selects the advertised tools. A ticket and a second claim for the
+conversation control each publisher's service. Consent uses the native
+tool approval card in an identifiable interactive CLI. Antigravity exposes
+no distinct callback for refusal or dismissal. Both outcomes leave service
+off. App automation has no reliable attendance marker. App idle delivery
+requires the declaring publisher's enabled sidecar. CLI delivery waits for
+the next model call. The IDE cannot issue the required ticket.
+
+The optional external client suite requires an Events conformance checkout
+with its dependencies installed. Set `MCP_CONFORMANCE_SUITE_DIR` to that
+checkout and run `npm run conformance`. The scenarios cover absent Events
+capability, poll, push and webhook delivery.
+[Upstream suite revision](../../codex/docs/conformance.md#upstream-scenarios)

@@ -33720,21 +33720,20 @@ function transport(v, base) {
   }
   return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
-function pluginServers(file, personal, self, env) {
-  const found = /* @__PURE__ */ Object.create(null);
-  const plugins = join5(dirname(file), "plugins");
-  if (!existsSync(plugins)) return found;
+function installedPlugins(file, personal, self, env) {
+  const directory = join5(dirname(file), "plugins");
+  if (!existsSync(directory)) return;
   try {
     const config2 = realpathSync(dirname(file));
     const installs = confined(config2, "plugins");
-    if (installs !== join5(config2, "plugins")) return found;
+    if (installs !== join5(config2, "plugins")) return;
     const policy = existsSync(join5(config2, "config.json")) ? readObject(config2, "config.json") : {};
     const switches = policy.plugins === void 0 ? {} : policy.plugins;
-    if (!object2(switches)) return found;
+    if (!object2(switches)) return;
     const exe = process.platform === "win32" ? "agy.exe" : "agy";
     const dirs = [...(env.PATH ?? "").split(delimiter), join5(dirname(dirname(config2)), ".local", "bin")];
     const cli = dirs.filter((dir) => isAbsolute(dir) && !inside(installs, dir)).map((dir) => join5(dir, exe)).find((path) => existsSync(path) && !inside(installs, realpathSync(path)));
-    if (!cli) return found;
+    if (!cli) return;
     const rows = JSON.parse(execFileSync(cli, ["plugin", "list", "--json"], {
       cwd: config2,
       env,
@@ -33744,13 +33743,15 @@ function pluginServers(file, personal, self, env) {
       killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024
     }));
-    if (!Array.isArray(rows) || !rows.every(object2)) return found;
+    if (!Array.isArray(rows) || !rows.every(object2)) return;
     const counts = /* @__PURE__ */ new Map();
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal).filter(object2).map((v) => transport(v, config2));
+    const plugins = [];
+    let full = rows.some((row) => row.name === "mcp-events" && row.enabled !== false);
     for (const row of rows) {
       const { name, path, mcpServers } = row;
-      if (row.enabled !== true || typeof name !== "string" || name === self || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
+      if (row.enabled !== true || typeof name !== "string" || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
       if (typeof path !== "string" || !isAbsolute(path) || !Array.isArray(mcpServers)) continue;
       try {
         const root = realpathSync(path);
@@ -33759,23 +33760,34 @@ function pluginServers(file, personal, self, env) {
         if (!manifestFile) continue;
         const manifest = readObject(root, manifestFile);
         const choice = switches[name];
+        if (manifest.name === "mcp-events" && row.enabled === true && (!object2(choice) || choice.enabled !== false)) full = true;
         if (manifest.name !== name || choice !== void 0 && (!object2(choice) || choice.enabled !== true) || manifest.disabled === true && choice === void 0) continue;
         const servers = readObject(root, "mcp_config.json").mcpServers;
         if (!object2(servers)) continue;
+        const entries = /* @__PURE__ */ Object.create(null);
         for (const key of mcpServers) {
           if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) continue;
           const label = name + "_" + key;
           if (Object.hasOwn(personal, label) || !Object.hasOwn(servers, key)) continue;
           try {
             const entry = portable(servers[key], root, name, self, env);
-            if (entry && !held.some((t) => isDeepStrictEqual(t, transport(entry, root)))) found[label] = entry;
+            if (entry && !held.some((t) => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
           } catch {
           }
         }
+        plugins.push({ name, root, entries, declared: servers, keys: mcpServers });
       } catch {
       }
     }
+    return { full, listedFull: rows.some((row) => row.name === "mcp-events"), plugins };
   } catch {
+  }
+  return;
+}
+function pluginServers(file, personal, self, env) {
+  const found = /* @__PURE__ */ Object.create(null);
+  for (const plugin of installedPlugins(file, personal, self, env)?.plugins ?? []) {
+    if (plugin.name !== self) Object.assign(found, plugin.entries);
   }
   return found;
 }

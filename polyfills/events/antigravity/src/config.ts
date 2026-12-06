@@ -1,6 +1,7 @@
 import { resolve, dirname } from 'node:path';
 import { configPath, readConfig } from '../../../server-cards/antigravity/src/antigravity.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
+import { BUNDLE_FLAG } from './words.ts';
 import { pluginServers } from './plugin-servers.ts';
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -16,10 +17,15 @@ export function readServers(env: NodeJS.ProcessEnv = process.env, pluginNames?: 
         out.skipped['(all servers)'] = 'mcp_config.json could not be read as a JSON object; no servers were connected';
         return out;
     }
-    const only = env.MCP_EVENTS_SERVERS?.split(',').map(s => s.trim());
-    const skip = new Set(env.MCP_EVENTS_SKIP?.split(',').map(s => s.trim()));
     const personal = read.config.mcpServers;
     const plugins = env.MCP_EVENTS_CONFIG || env.MCP_EVENTS_PLUGINS === 'off' ? {} : pluginServers(file, personal, 'mcp-events', env);
+    return serverTable(file, env, personal, plugins, pluginNames);
+}
+
+export function serverTable(file: string, env: NodeJS.ProcessEnv, personal: Record<string, unknown>, plugins: Record<string, unknown>, pluginNames?: Set<string>): ServerTable {
+    const out: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
+    const only = env.MCP_EVENTS_SERVERS?.split(',').map(s => s.trim());
+    const skip = new Set(env.MCP_EVENTS_SKIP?.split(',').map(s => s.trim()));
     for (const [name, v] of Object.entries({ ...plugins, ...personal })) {
         if (!/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,63}$/.test(name)) continue;
         const omit = (why: string) => { out.skipped[name] = why; };
@@ -34,6 +40,7 @@ export function readServers(env: NodeJS.ProcessEnv = process.env, pluginNames?: 
                 omit('its args, env or cwd are not in the documented form'); continue;
             }
             const args = (v.args ?? []) as string[];
+            if (args[1] === BUNDLE_FLAG && args[0]?.endsWith('/server.mjs')) continue;
             if (!Object.hasOwn(plugins, name) && [v.command, ...args].some(a => /(?:mcp-events|events[/\\]antigravity).*[/\\](?:server\.mjs|main\.ts)$/.test(a) || a === '${PLUGIN_ROOT}/dist/server.mjs' || a === process.argv[1])) {
                 omit('this is the Events plugin itself'); continue;
             }

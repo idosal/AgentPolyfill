@@ -1,0 +1,85 @@
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { configPath, readConfig } from '../../../server-cards/antigravity/src/antigravity.ts';
+import { createClaimStore, elect, readSettings } from '../../core/src/bundle/index.ts';
+import { choice } from './bundle-choice.ts';
+import { installedPlugins, type Installation } from './plugin-servers.ts';
+import { settings } from './settings.ts';
+import { BUNDLE_FLAG, TOOLS } from './words.ts';
+
+export const copySettings = (dir: string) => readSettings(join(dir, 'bundle.json'));
+type Candidate = { owner: string; version: string; permitted: boolean; combine: boolean };
+export async function claimOwners(directory: string, session: string, owner: string, copies: Candidate[], hostPid: number, waitMs = 1000) {
+    const store = createClaimStore({ directory, session, holder: owner, hostPid });
+    const self = copies.find(c => c.owner === owner);
+    let owners: string[] = [];
+    if (self?.permitted) {
+        const { combined, first } = elect(copies);
+        if (first === self) owners = await store.takeMany(combined.map(c => c.owner));
+        else if (!self.combine || !await store.wait(owner, waitMs)) owners = await store.takeMany([owner]);
+    }
+    return { owners, store };
+}
+
+export const ownerBase = (base: string, owner: string) => join(base, 'owners', owner);
+export function receiverSettings(env: NodeJS.ProcessEnv, owner: string): NodeJS.ProcessEnv {
+    const settings = { ...env };
+    const prefix = owner.toUpperCase().replaceAll('-', '_') + '_EVENTS_';
+    for (const key of ['PUBLIC_URL', 'RECEIVER_PORT']) {
+        if (env[prefix + key]) settings['MCP_EVENTS_' + key] = env[prefix + key];
+    }
+    return settings;
+}
+
+function metadata(p: Installation) {
+    try {
+        const cfg = p.declared.ev as { command?: unknown; args?: unknown; env?: unknown } | undefined;
+        if (!Object.hasOwn(p.entries, p.name + '_ev') || !p.keys.includes('ev') || !cfg || cfg.command !== 'node' || cfg.env !== undefined ||
+            !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== BUNDLE_FLAG || typeof cfg.args[0] !== 'string' ||
+            !cfg.args[0].startsWith('${PLUGIN_ROOT}/') || !cfg.args[0].endsWith('/server.mjs')) return;
+        const path = cfg.args[0].slice('${PLUGIN_ROOT}/'.length);
+        if (path.split('/').some(s => !s || s === '.' || s === '..')) return;
+        const entry = join(p.root, path);
+        if (realpathSync(entry) !== entry || !statSync(entry).isFile()) return;
+        const dir = dirname(entry), stamp = join(dir, 'version.json');
+        if (realpathSync(stamp) !== stamp || statSync(stamp).size > 1024) return;
+        const v = JSON.parse(readFileSync(stamp, 'utf8'));
+        if (v.name !== 'mcp-events-antigravity' || typeof v.version !== 'string') return;
+        return { entry, version: v.version, ...copySettings(dir) };
+    } catch { return; }
+}
+export function bundleView(entry: string, attended: boolean, env = process.env) {
+    if (!process.getuid || env.MCP_EVENTS_OFF === '1') return;
+    const file = configPath(env);
+    const hostBase = join(dirname(dirname(file)), 'agentpolyfill', 'mcp-events');
+    const fullBase = env.AGENTPOLYFILL_STATE_DIR ? join(env.AGENTPOLYFILL_STATE_DIR, 'mcp-events') : hostBase;
+    const base = join(hostBase, 'bundles');
+    if (fullBase !== hostBase && settings(hostBase, env).MCP_EVENTS_OFF === '1') return;
+    const effective = settings(fullBase, env);
+    if (effective.MCP_EVENTS_OFF === '1' || effective.MCP_EVENTS_PLUGINS === 'off') return;
+    const personal = readConfig(file);
+    if ('error' in personal) return;
+    let installs: string;
+    try { installs = join(realpathSync(dirname(file)), 'plugins'); } catch { return; }
+    const relative = entry.slice(installs.length + 1);
+    const owner = relative.split('/')[0];
+    if (!entry.startsWith(installs + '/') || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === 'mcp-events') return;
+    const inventory = installedPlugins(file, personal.config.mcpServers, owner, env);
+    if (!inventory || inventory.full) return;
+    // An incomplete CLI listing cannot conceal a full installation in its standard directory.
+    if (!inventory.listedFull && existsSync(join(installs, 'mcp-events'))) {
+        try { if (JSON.parse(readFileSync(join(dirname(file), 'config.json'), 'utf8')).plugins?.['mcp-events']?.enabled !== false) return; }
+        catch { return; }
+    }
+    const copies = inventory.plugins.flatMap(plugin => {
+        const meta = metadata(plugin);
+        if (!meta || TOOLS.some(t => ('mcp_' + plugin.name + '_ev_' + t.name).length > 64)) return [];
+        // A truncated list cannot authorize serving a peer's whole installation.
+        // Its own copy can use its local view after the bounded claim wait.
+        if (plugin.name !== owner && Object.keys(plugin.declared).some(key => !plugin.keys.includes(key))) return [];
+        return [{ ...meta, plugin, owner: plugin.name, permitted: !meta.ask || (attended && choice(base, plugin.name) === 'on') }];
+    });
+    const self = copies.find(c => c.owner === owner && c.entry === entry);
+    if (self) return { base, fullBase, owner, self, copies, file, env: effective };
+}
+export type View = NonNullable<ReturnType<typeof bundleView>>;

@@ -1,0 +1,90 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createClaimStore } from '../../core/src/bundle/index.ts';
+import { writePrivate } from '../../../server-cards/antigravity/src/gate.ts';
+
+type Answer = 'on' | 'off' | 'unset';
+function file(base: string, owner: string) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error('Invalid plugin name.');
+    return join(base, 'choices', owner + '.json');
+}
+function saved(base: string, owner: string): { answer: Answer; generation?: string } {
+    try {
+        const record = JSON.parse(readFileSync(file(base, owner), 'utf8'));
+        if (record?.answer === 'on' || record?.answer === 'off') return record;
+    } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { answer: 'unset' };
+    }
+    return { answer: 'off' };
+}
+export const choice = (base: string, owner: string) => saved(base, owner).answer;
+
+async function change<T>(base: string, owner: string, fn: (path: string) => T) {
+    const path = file(base, owner);
+    const lock = createClaimStore({ directory: join(base, 'choice-lock'), session: owner, hostPid: process.pid, holder: owner });
+    const until = Date.now() + 3000;
+    while (!await lock.take('write')) {
+        if (Date.now() > until) throw Error('Preference is busy.');
+        await delay(20);
+    }
+    try {
+        mkdirSync(join(base, 'choices'), { mode: 0o700, recursive: true });
+        return fn(path);
+    } finally { await lock.release('write'); }
+}
+export async function preference(base: string, owner: string, answer: 'on' | 'off' | 'reset') {
+    await change(base, owner, path => {
+        if (answer === 'reset') rmSync(path, { force: true });
+        else writePrivate(path, JSON.stringify({ answer }));
+    });
+}
+export async function question(base: string, owner: string, interactive: boolean) {
+    if (!interactive || choice(base, owner) !== 'unset') return;
+    return change(base, owner, path => {
+        if (choice(base, owner) !== 'unset') return;
+        const generation = randomUUID();
+        writePrivate(path, JSON.stringify({ answer: 'off', generation }));
+        return { generation, reason: 'Turn on Events for ' + owner + ' to watch its MCP servers and receive events on the next turn? Deny for Not now. Approve to Turn on.' };
+    });
+}
+export async function approve(base: string, owner: string, generation: string) {
+    return change(base, owner, path => {
+        if (!generation || saved(base, owner).generation !== generation) return false;
+        writePrivate(path, JSON.stringify({ answer: 'on' }));
+        return true;
+    });
+}
+
+// Only a local terminal with known interactive flags identifies a person at the CLI.
+export function terminalLaunch(command: string, tty: string) {
+    if (!tty || /^[?-]+$/.test(tty)) return false;
+    const words = command.trim().split(/\s+/);
+    if (basename(words.shift() ?? '') !== 'agy') return false;
+    while (words.length) {
+        const flag = words.shift()!;
+        if (['--continue', '-c', '--sandbox', '--new-project'].includes(flag)) continue;
+        if (!['--add-dir', '--agent', '--conversation', '--effort', '--mode', '--model', '--project', '--prompt-interactive', '--resume', '-i', '-r'].includes(flag)) return false;
+        const arg = words.shift();
+        if (!arg || arg.startsWith('-')) return false;
+    }
+    return true;
+}
+export function hostProcess() {
+    let pid = process.ppid;
+    let appPid: number | undefined;
+    try {
+        for (let i = 0; i < 12 && pid > 1; i++) {
+            const ps = (fields: string[]) => execFileSync('/bin/ps', ['-ww', '-p', String(pid), ...fields.flatMap(f => ['-o', f + '='])],
+                { encoding: 'utf8', timeout: 500, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            const row = /^(\d+)\s+(\S+)\s+(.+)$/.exec(ps(['ppid', 'tty', 'comm']));
+            if (!row) break;
+            if (basename(row[3]) === 'agy') return { pid, attended: terminalLaunch(ps(['command']), row[2]) };
+            if (/^(?:language_server(?:_.*)?|Antigravity)$/.test(basename(row[3]))) appPid ??= pid;
+            pid = Number(row[1]);
+        }
+    } catch { }
+    return { pid: appPid ?? process.ppid, attended: false };
+}

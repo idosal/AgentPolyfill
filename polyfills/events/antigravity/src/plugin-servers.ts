@@ -83,32 +83,35 @@ function transport(v: Table, base: string) {
     return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
 
-/** Read the CLI's installed and enabled inventory. The CLI does not start the declared servers. */
-export function pluginServers(file: string, personal: Table, self: string, env: NodeJS.ProcessEnv): Table {
-    const found: Table = Object.create(null);
-    const plugins = join(dirname(file), 'plugins');
-    if (!existsSync(plugins)) return found;
+export type Installation = { name: string; root: string; entries: Table; declared: Table; keys: unknown[] };
+export type Inventory = { full: boolean; listedFull: boolean; plugins: Installation[] };
+
+export function installedPlugins(file: string, personal: Table, self: string, env: NodeJS.ProcessEnv): Inventory | undefined {
+    const directory = join(dirname(file), 'plugins');
+    if (!existsSync(directory)) return;
     try {
         const config = realpathSync(dirname(file));
         const installs = confined(config, 'plugins');
-        if (installs !== join(config, 'plugins')) return found;
+        if (installs !== join(config, 'plugins')) return;
         const policy = existsSync(join(config, 'config.json')) ? readObject(config, 'config.json') : {};
         const switches = policy.plugins === undefined ? {} : policy.plugins;
-        if (!object(switches)) return found;
+        if (!object(switches)) return;
         const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
         const dirs = [...(env.PATH ?? '').split(delimiter), join(dirname(dirname(config)), '.local', 'bin')];
         const cli = dirs.filter(dir => isAbsolute(dir) && !inside(installs, dir)).map(dir => join(dir, exe)).find(path => existsSync(path) && !inside(installs, realpathSync(path)));
-        if (!cli) return found;
+        if (!cli) return;
         const rows: unknown = JSON.parse(execFileSync(cli, ['plugin', 'list', '--json'], {
             cwd: config, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024
         }));
-        if (!Array.isArray(rows) || !rows.every(object)) return found;
+        if (!Array.isArray(rows) || !rows.every(object)) return;
         const counts = new Map<string, number>();
         for (const row of rows) if (typeof row.name === 'string') counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
         const held = Object.values(personal).filter(object).map(v => transport(v, config));
+        const plugins: Installation[] = [];
+        let full = rows.some(row => row.name === 'mcp-events' && row.enabled !== false);
         for (const row of rows) {
             const { name, path, mcpServers } = row;
-            if (row.enabled !== true || typeof name !== 'string' || name === self || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
+            if (row.enabled !== true || typeof name !== 'string' || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
             if (typeof path !== 'string' || !isAbsolute(path) || !Array.isArray(mcpServers)) continue;
             try {
                 const root = realpathSync(path);
@@ -118,21 +121,34 @@ export function pluginServers(file: string, personal: Table, self: string, env: 
                 if (!manifestFile) continue;
                 const manifest = readObject(root, manifestFile);
                 const choice = switches[name];
+                if (manifest.name === 'mcp-events' && row.enabled === true && (!object(choice) || choice.enabled !== false)) full = true;
                 if (manifest.name !== name || (choice !== undefined && (!object(choice) || choice.enabled !== true))
                     || (manifest.disabled === true && choice === undefined)) continue;
                 const servers = readObject(root, 'mcp_config.json').mcpServers;
                 if (!object(servers)) continue;
+                const entries: Table = Object.create(null);
                 for (const key of mcpServers) {
                     if (typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) continue;
                     const label = name + '_' + key;
                     if (Object.hasOwn(personal, label) || !Object.hasOwn(servers, key)) continue;
                     try {
                         const entry = portable(servers[key], root, name, self, env);
-                        if (entry && !held.some(t => isDeepStrictEqual(t, transport(entry, root)))) found[label] = entry;
+                        if (entry && !held.some(t => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
                     } catch { /* This declaration refers to an unresolved path or value. */ }
                 }
+                plugins.push({ name, root, entries, declared: servers, keys: mcpServers });
             } catch { /* The installation disappeared or its declaration cannot be read. */ }
         }
+        return { full, listedFull: rows.some(row => row.name === 'mcp-events'), plugins };
     } catch { /* An unavailable inventory grants access to no plugin servers. */ }
+    return;
+}
+
+/** Plugin server names include the declaring installation. */
+export function pluginServers(file: string, personal: Table, self: string, env: NodeJS.ProcessEnv): Table {
+    const found: Table = Object.create(null);
+    for (const plugin of installedPlugins(file, personal, self, env)?.plugins ?? []) {
+        if (plugin.name !== self) Object.assign(found, plugin.entries);
+    }
     return found;
 }

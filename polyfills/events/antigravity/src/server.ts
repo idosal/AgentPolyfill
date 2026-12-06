@@ -7,10 +7,10 @@ import { ProjectState, Spool } from '../../core/src/store.ts';
 import { createTools, type Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { WatchManager } from '../../core/src/watcher.ts';
-import { isHttp } from '../../core/src/upstream.ts';
+import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { readRelaySettings } from '../../core/src/relay.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { ownArgs } from '../../../server-cards/antigravity/src/gate.ts';
+import { ownArgs, type Surface } from '../../../server-cards/antigravity/src/gate.ts';
 import { readServers } from './config.ts';
 import { redeemConversation } from './conversation.ts';
 import { pending, recordSurface, requestWake } from './pending.ts';
@@ -29,10 +29,10 @@ export function logger(base: string) {
     };
 }
 
-export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void) {
-    const off = () => settings(base).MCP_EVENTS_OFF === '1';
+export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void,
+    read: (names: Set<string>) => ServerTable, off: () => boolean, publisher?: string, sessionEnabled = (_id: string) => true) {
     const pluginNames = new Set<string>();
-    const table = off() ? { servers: {}, skipped: {} } : readServers(env, pluginNames);
+    const table = off() ? { servers: {}, skipped: {} } : read(pluginNames);
     const connections = new Map<string, EventsConnection>();
     const unavailable: Unavailable[] = Object.entries(table.skipped).map(([name, why]) => ({ name, why }));
     const timeout = Math.max(1, milliseconds(env.MCP_EVENTS_CONNECT_TIMEOUT_MS, 10000));
@@ -69,7 +69,7 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
     function checkPlugins(): Promise<void> | undefined {
         if (refreshing || !pluginNames.size) return refreshing;
         const enabled = new Set<string>();
-        const current = readServers(env, enabled);
+        const current = read(enabled);
         const removed = [...pluginNames].filter(n => !enabled.has(n) || !isDeepStrictEqual(table.servers[n], current.servers[n]));
         if (!removed.length) return;
         refreshing = Promise.all(removed.map(async name => {
@@ -96,6 +96,43 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
         if (pending(base, id)?.delivery.pending) requestWake(base, id, env);
         return s;
     };
+    return {
+        async call(name: string, args: Record<string, unknown>, id: string, surface: Surface) {
+            if (!sessionEnabled(id)) return {text:'Events is unavailable in this conversation.',isError:true};
+            if (!discovering) await checkPlugins();
+            await discover();
+            await checkPlugins();
+            if (stopping || off() || !sessionEnabled(id)) return { text: 'mcp-events is turned off.', isError: true };
+            try { recordSurface(base, id, surface); } catch { log('could not record where the conversation lives'); }
+            const r = await session(id).tools.call(name, ownArgs(args));
+            if (name !== 'list_watches' && name !== 'watch_event') return r;
+            let last = '';
+            try { const error = JSON.parse(readFileSync(join(base, 'sessions', id, 'wake-error.json'), 'utf8')); if (typeof error.why === 'string') last = ` Last wake: ${oneLine(error.why, 200)}.`; } catch {}
+            return { ...r, text: `${r.text}\n\n${wakeAvailability(base, Date.now(), surface, publisher)}${last}` };
+        },
+        tick() {
+            if ([...sessions.values()].some(s => s.manager.watches.length)) void checkPlugins();
+            for (const [id, s] of sessions) {
+                if (!sessionEnabled(id)) {
+                    sessions.delete(id);
+                    void s.manager.stop();
+                } else if (!s.manager.owner) session(id);
+            }
+        },
+        async stop() {
+            stopping = true;
+            await discovering;
+            await Promise.all([...sessions.values()].map(s => s.manager.stop().catch(() => {})));
+            await Promise.all([...connections.values()].map(c => c.close().catch(() => {})));
+            sessions.clear(); connections.clear();
+        }
+    };
+}
+
+export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void) {
+    const off = () => settings(base).MCP_EVENTS_OFF === '1';
+    const runtime = eventsRuntime(base, env, log, names => readServers(env, names), off);
+    let stopping = false;
     const names = new Set(TOOLS.map(t => t.name));
     const server = serve({
         name: 'mcp-events', title: 'MCP Events', version: VERSION,
@@ -105,40 +142,22 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
         async call(name, args) {
             if (off() || !names.has(name)) return { text: 'mcp-events is turned off or has no tool by that name.', isError: true };
             const ticket = redeemConversation(base, name, args);
-            if (!ticket.ok) return { text: `Call refused: ${ticket.why}.`, isError: true };
-            if (!discovering) await checkPlugins();
-            await discover();
-            await checkPlugins();
-            if (stopping || off()) return { text: 'mcp-events is turned off.', isError: true };
-            const id = ticket.conversationId;
-            try { recordSurface(base, id, ticket.surface); } catch { log('could not record where the conversation lives'); }
-            const r = await session(id).tools.call(name, ownArgs(args));
-            if (name !== 'list_watches' && name !== 'watch_event') return r;
-            let last = '';
-            try { const error = JSON.parse(readFileSync(join(base, 'sessions', id, 'wake-error.json'), 'utf8')); if (typeof error.why === 'string') last = ` Last wake: ${oneLine(error.why, 200)}.`; } catch {}
-            return { ...r, text: `${r.text}\n\n${wakeAvailability(base, Date.now(), ticket.surface)}${last}` };
+            if (!ticket.ok) return { text: 'Call refused: ' + ticket.why + '.', isError: true };
+            return runtime.call(name, args, ticket.conversationId, ticket.surface);
         }
     });
     const parent = process.ppid;
     const tick = setInterval(() => {
         if (process.ppid !== parent) return void stop();
-        if (off()) {
-            void Promise.all([...sessions.values()].map(s => s.manager.stop())).then(() => sessions.clear());
-            void Promise.all([...connections.values()].map(c => c.close()));
-            return;
-        }
-        if ([...sessions.values()].some(s => s.manager.watches.length)) void checkPlugins();
-        for (const [id, s] of sessions) {
-            if (!s.manager.owner) session(id);
-        }
+        if (off()) void runtime.stop();
+        else runtime.tick();
     }, 5000);
     tick.unref();
     async function stop() {
         if (stopping) return;
         stopping = true; clearInterval(tick); server.close();
         setTimeout(() => process.exit(0), 8000).unref();
-        await Promise.all([...sessions.values()].map(s => s.manager.stop().catch(() => {})));
-        await Promise.all([...connections.values()].map(c => c.close().catch(() => {})));
+        await runtime.stop();
         log('stopped'); process.exit(0);
     }
     process.on('SIGTERM', () => void stop()); process.on('SIGINT', () => void stop()); process.on('SIGHUP', () => void stop());

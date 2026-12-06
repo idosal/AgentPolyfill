@@ -59,10 +59,10 @@ That removes the plugin's folder (and with it the sidecar). It leaves:
 
 ### Where it runs
 
-| Surface | Supported | Checked |
+| Surface | Supported | Delivery and approval |
 |---|---|---|
-| Antigravity CLI 1.5.17 (macOS) | yes | a watch approved and declined, delivery at the next turn, refusals, a broken hook |
-| Antigravity App 2.35.1 (macOS) | yes | a watch approved and declined, an idle conversation woken by the sidecar, a call around the hook refused |
+| Antigravity CLI 1.5.17 (macOS) | yes | Watches require the approval card. Events arrive on the next turn. |
+| Antigravity App 2.35.1 (macOS) | yes | Watches require the approval card. An enabled sidecar can wake an idle conversation. |
 | Antigravity IDE | no | Antigravity documents no plugin hooks for the IDE, so there is no ticket and no question: every Events call there is refused |
 
 ### Enable idle wakes in the App
@@ -97,6 +97,113 @@ send failure is also reported. Only a conversation the plugin knows is the
 App's is woken. Without the sidecar, and always in the CLI, events wait for
 the conversation's next model call.
 
+## Bundle Events in another plugin
+
+An installed plugin can bring Events for its own MCP servers. The default
+needs no extra installation or setup question. Each new watch still goes
+through Antigravity's approval card. Bundled discovery supports the global
+plugin inventory in Antigravity CLI 1.5.25 on macOS.
+
+Copy the four files listed in [bundle-manifest.json](bundle-manifest.json)
+into one folder in the owner plugin. Keep their destination names:
+`server.mjs`, `version.json`, `LICENSE` and `THIRD_PARTY_LICENSES.txt`.
+The suggested folder is `lib/events`. Use a relative path inside the plugin.
+Reserve the MCP key `ev`, the hook group `{owner}-events` and the sidecar
+`events-wake`. The longest eager tool name, including the owner name, must
+fit Antigravity's 64-character limit.
+
+The manifest's `entry` maps owner-relative JSON filenames to objects to
+merge into those files. Create missing objects and files. Preserve existing
+keys and reject occupied leaves. Substitute the manifest name for `{owner}`
+and the chosen folder for `{folder}` in keys and strings. Leave the host's
+literal `${PLUGIN_ROOT}` variable intact. An object containing `$shell`
+represents one POSIX command. Substitute each argument, quote it as a single
+shell word, then join the words with spaces. All other arrays are JSON values.
+This adds the eager tools to `mcp_config.json`, four hooks to `hooks.json`,
+and the wake command to `sidecars/events-wake/sidecar.json`.
+Validate the finished plugin with `agy plugin validate --strict .`.
+
+### Scope and combining
+
+Only enabled global installations with a recognized copy can participate.
+A copy connects only to confirmed declarations from those plugins.
+Personal entries can reserve a name or transport. A copy ignores
+`MCP_EVENTS_CONFIG` as a source of servers. An enabled full `mcp-events`
+installation or `MCP_EVENTS_OFF=1` suppresses bundled service. The full
+plugin can serve the plugin feeds itself. The same server filters, credential
+exclusions, one-use conversation tickets and watch approvals apply.
+
+Combined plugins share six tools under the serving plugin's MCP name.
+The highest Events version has first choice. Equal versions use ascending
+plugin name. Each process claims its publishers before serving a UUID
+conversation. A follower waits up to one second for the preferred copy and
+can claim its own publisher if it remains unclaimed. Partial inventories or
+late startup can therefore produce more than one serving copy, each with
+different publishers. Distinct conversations have distinct service claims.
+Open a new conversation after changing installed copies or settings.
+
+Results and wake messages name the plugin that declared the server. Pass
+`plugin` with an ambiguous event or watch ID, for example
+`{"plugin":"weather","id":"e1"}` with `get_event`. Each publisher keeps
+its watches, cursors and events under `bundles/owners/<owner>/` inside the
+host's default Events state directory. Copies honor the full adapter's
+settings in `AGENTPOLYFILL_STATE_DIR` when set. Their claims and publisher
+state use the same host directory across copies. Another serving copy can
+reopen them. Enabling
+`<owner>/events-wake` in the App enables idle wakes for that publisher.
+All bundled publishers share the conversation's hourly wake budget.
+Direct webhook receivers need distinct listening ports and matching
+forwarders for concurrent publishers. For `weather-kit`, set
+`WEATHER_KIT_EVENTS_RECEIVER_PORT` and `WEATHER_KIT_EVENTS_PUBLIC_URL`.
+The relay uses a separate mailbox for each publisher's server.
+The CLI delivers at its next model call. The IDE lacks the required hooks.
+
+### Settings and approval
+
+Put an optional `bundle.json` next to `server.mjs`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `ask` | `false` | Require a saved approval in an identified interactive CLI. |
+| `combine` | `true` | Allow the elected copy to serve this plugin. Set to `false` to keep service with its own copy. |
+
+An absent file or an empty object uses both defaults. A valid object can
+omit either field independently. Invalid UTF-8 or JSON, a non-object, a
+nonboolean flag, a link, an unreadable file or more than 16,384 bytes means
+`ask: true` and `combine: false`.
+
+When approval is required, the session-start hook invites a call to
+`mcp_<owner>_ev_enable`. That call displays the owner's name and asks
+whether Events may watch its MCP servers and report events on the next turn.
+Antigravity chooses the button labels and order. The explanation gives
+**Not now** first and **Turn on** second. Denying or closing the card
+leaves the owner off. Only a successful approved call turns it on. If the
+model skips the offer, the choice stays unanswered. A host that caches
+its tool list may require a new conversation after approval.
+
+To reverse the answer, run the installed copy from a terminal. For the
+default layout, run one of these commands from the installed plugin root.
+
+```sh
+node lib/events/server.mjs --choice on
+node lib/events/server.mjs --choice off
+node lib/events/server.mjs --choice reset
+```
+
+Restart the conversation. Reset permits another card. Print mode, ACP,
+permission bypass and unidentified launches leave an asked copy off, even
+with a saved yes. The App supplies no reliable attended-run signal, so
+`ask: true` stays off there. App plugins using the default `ask: false`
+can use the normal watch card and App wake sidecar.
+
+The inventory requires `agy` and a private local POSIX state directory.
+Windows lacks the ownership check required by the shared claim store.
+A workspace-only owner cannot supply bundled servers. Hooks can suppress a
+mounted workspace's full plugin when Antigravity supplies its roots. Existing
+watches for that conversation stop on the next service check. The MCP
+handshake has no workspace list or conversation ID. Empty MCP listings
+and inert hooks still require Antigravity to launch their declared commands.
+
 ## Plugin servers
 
 Plugin server discovery supports Antigravity CLI 1.5.25. The adapter reads the enabled installations from `agy plugin list --json`. The CLI must be on the adapter’s PATH or in the user’s local bin directory. The personal configuration directory contains `plugins/<plugin-name>/` and stores explicit enable and disable choices in `config.json` under `plugins.<plugin-name>.enabled`.
@@ -129,10 +236,8 @@ Restart the plugin, then ask:
 The server's own `new_demo_button` tool makes a private button page. Antigravity
 can then use `list_event_types` and `watch_event` to watch it. Press the button.
 With the enabled App sidecar, a plugin message should start a turn. Otherwise,
-send another message yourself: `PreInvocation` announces what arrived, and the
-agent reads it with `recent_events` or `get_event`. To stop, ask “stop watching
-the demo button.” (Not checked in Antigravity with this feeds demo; the
-deploys demo below was.)
+send another message. `PreInvocation` announces what arrived. Read it with
+`recent_events` or `get_event`. To stop, ask “stop watching the demo button.”
 
 Or use the local [deploys demo](../claude-code/demo) (Mastra's own Events
 implementation), added with the CLI's
@@ -232,8 +337,8 @@ timestamps and replay state before accepting a delivery. Set up a relay using
 the [existing relay instructions](../claude-code/mod/relay/README.md). Put its
 private `{ "url": "https://...", "accessKey": "..." }` settings in
 `<gemini-dir>/agentpolyfill/mcp-events/relay.json` (mode 0600), or explicitly
-set `MCP_EVENTS_RELAY_FILE` to a relay file you already use. Not checked in
-Antigravity: a webhook watch.
+set `MCP_EVENTS_RELAY_FILE` to a relay file you already use. Signed-in
+Antigravity delivery of a webhook watch is unconfirmed.
 
 `MCP_EVENTS_RELAY=public` opts in to the author's public relay. Event payloads
 pass through it and remain there until collected, for up to 24 hours.
@@ -310,7 +415,7 @@ native Events and this plugin together can produce duplicate subscriptions.
 | No plugin hooks in the IDE. | The plugin doesn't work in the Antigravity IDE: every Events call there is refused. | Plugin hooks in the IDE. |
 | Idle wakes need a sidecar, and only the App runs sidecars. | In the CLI, events wait until you next send a message. In the App, a conversation wakes only if you turn the sidecar on. | A documented way for a plugin to start a turn, in the CLI as in the App. |
 | Antigravity's plugins page doesn't list `PreInvocation` among plugin hooks. | Delivery at the next turn rests on a hook that runs in CLI 1.5.17 but isn't documented for plugins; an update could stop it. | `PreInvocation` documented for plugins. |
-| A hook's injected step is a system message. | The plugin puts only its own fixed words in it; you and the agent read what a server sent through `recent_events` or `get_event`. | A plugin channel for untrusted data, shown as such. |
+| A hook's injected step is a system message. | The hook supplies fixed text. Read the server's data with `recent_events` or `get_event`. | A plugin channel for untrusted data, shown as such. |
 | The plugin is a second MCP client. | A local server may run twice, and a server that needs Antigravity's own sign-in can't be watched. | Plugins able to use the host's own MCP connections and their notifications. |
 | A `PreToolUse` hook that fails makes the call fail (CLI 1.5.17). | If Node isn't on `PATH` or the hook crashes, the plugin's own calls fail; other servers' calls never reach it. | Documented hook failure behaviour. |
 | No acknowledgement that an injected step reached the model. | A crash at the wrong moment can show a batch twice; stored events stay readable either way. | An idempotency key for injected steps. |
@@ -326,7 +431,7 @@ in the [Codex README](../codex/README.md#limits).
 
 The MCP transport front and tool schemas are imported from the Codex form;
 core owns the client, watchers, store, formatting, redaction and wake gate.
-No shared source is copied or modified. This adapter sets
+The adapter sets
 `configureHost(ANTIGRAVITY)` and supplies Antigravity's own words.
 
 | | Codex | Antigravity |

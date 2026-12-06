@@ -59,11 +59,11 @@ export const handlers = (off: boolean): Record<string, Handler> => Object.fromEn
     return { pass: 'This ticket identifies the conversation; Antigravity\'s usual MCP approval still applies.', digest: callDigest(t.name, args), meta };
 }]));
 
-export function redeemConversation(base: string, name: string, args: Record<string, unknown>) {
-    const r = redeemTicket(base, args[TICKET_ARG], name, callDigest(name, args), Date.now(), SERVER);
+export function redeemConversation(base: string, name: string, args: Record<string, unknown>, server = SERVER) {
+    const r = redeemTicket(base, args[TICKET_ARG], name, callDigest(name, args), Date.now(), server);
     if (!r.ok) return r;
     const id = conversationId(r.conversationId);
     const s = r.meta?.surface;
     const surface: Surface = s === 'app' || s === 'cli' || s === 'ide' ? s : 'unknown';
-    return id ? { ok: true as const, conversationId: id, surface } : { ok: false as const, why: 'the ticket has no UUID conversationId; no conversation was guessed' };
+    return id ? { ok: true as const, conversationId: id, surface, generation:r.meta?.generation } : { ok: false as const, why: 'the ticket has no UUID conversationId; no conversation was guessed' };
 }

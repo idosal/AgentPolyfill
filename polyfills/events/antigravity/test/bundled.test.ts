@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+// @ts-expect-error The manifest installer also runs directly in Node.
+import { adapter, client, hook, install, json, write } from './bundle-fixture.mjs';
+import { approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
+import { bundleView, claimOwners, copySettings, receiverSettings } from '../src/bundle.ts';
+import { bundleHook } from '../src/bundle-main.ts';
+import { redeemConversation } from '../src/conversation.ts';
+import { readServers } from '../src/config.ts';
+import { fakeAgentapi, waitFor } from './harness.ts';
+
+function home(t: TestContext) {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'events-copies-')));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+}
+test('bundle settings distinguish missing fields, invalid flags and inaccessible files', t => {
+    const dir = home(t), file = join(dir, 'bundle.json');
+    for (const [value, ask, combine] of [[undefined, false, true], [{}, false, true], [{ ask: true }, true, true],
+    [{ combine: false }, false, false], [{ ask: false, combine: true }, false, true], [[], true, false], [null, true, false],
+    [2, true, false], ['string', true, false], [{ ask: null }, true, false], [{ combine: 1 }, true, false], [{ ask: 'false' }, true, false]]) {
+        if (value !== undefined) write(file, value);
+        assert.deepEqual(copySettings(dir), { ask, combine });
+    }
+    for (const contents of ['[', ' '.repeat(16384) + '{}', Buffer.from([0xff])]) {
+        writeFileSync(file, contents); assert.deepEqual(copySettings(dir), { ask: true, combine: false });
+    }
+    rmSync(file); symlinkSync('missing', file); assert.deepEqual(copySettings(dir), { ask: true, combine: false });
+    rmSync(file); mkdirSync(file); assert.deepEqual(copySettings(dir), { ask: true, combine: false });
+});
+for (const answer of ['approve', 'deny', 'dismiss']) test('one owner card remembers ' + answer + ' and permits reversal', async t => {
+    const base = home(t);
+    assert.equal(await question(base, 'alpha', false), undefined);
+    assert.equal(choice(base, 'alpha'), 'unset');
+    const cards = await Promise.all([question(base, 'alpha', true), question(base, 'alpha', true)]);
+    const visible = cards.filter(Boolean);
+    assert.equal(visible.length, 1);
+    assert.match(visible[0]!.reason, /alpha.*watch.*next turn/i);
+    assert.match(visible[0]!.reason, /Not now.*Turn on/);
+    assert.equal(await approve(base, 'beta', visible[0]!.generation), false);
+    if (answer === 'approve') assert.equal(await approve(base, 'alpha', visible[0]!.generation), true);
+    assert.equal(choice(base, 'alpha'), answer === 'approve' ? 'on' : 'off');
+    assert.equal(choice(base, 'beta'), 'unset');
+    assert.equal(await question(base, 'alpha', true), undefined);
+    await preference(base, 'alpha', 'reset');
+    assert.equal(await approve(base, 'alpha', visible[0]!.generation), false);
+    assert.ok(await question(base, 'alpha', true));
+    await preference(base, 'alpha', 'on'); assert.equal(choice(base, 'alpha'), 'on');
+    await preference(base, 'alpha', 'off'); assert.equal(choice(base, 'alpha'), 'off');
+});
+test('only an identified attended terminal can reserve a card', () => {
+    assert.ok(terminalLaunch('agy', 'ttys01'));
+    for (const cmd of ['agy -p hi', 'agy acp', 'agy --dangerously-skip-permissions', 'node', 'agy --print']) assert.equal(terminalLaunch(cmd, 'ttys01'), false);
+    assert.equal(terminalLaunch('agy', '??'), false);
+});
+const copy = (owner: string, version = '1.0.0', combine = true, permitted = true) => ({ owner, version, combine, permitted });
+for (const group of [[copy('b'), copy('a')], [copy('b', '2.0.0'), copy('a')], [copy('c'), copy('b'), copy('a')],
+[copy('b'), copy('c', '1.12.0'), copy('a', '1.9.0')]]) test('one copy claims ' + JSON.stringify(group.map(c => [c.owner, c.version])), async t => {
+    const dir = home(t), winner = group.find(x => x.version === '1.12.0' || x.version === '2.0.0')?.owner ?? 'a';
+    const run = (id: string) => Promise.all(group.map(({ owner }) => claimOwners(dir, id, owner, group, process.pid, 500)));
+    for (const claims of await Promise.all([run('one'), run('two')])) {
+        for (const [i, roster] of claims.entries()) assert.deepEqual(roster.owners.sort(), group[i].owner === winner ? group.map(x => x.owner).sort() : []);
+    }
+});
+test('partial inventories in either order cover each permitted owner once and keep private owners separate', async t => {
+    const dir = home(t), members = [copy('a'), copy('b'), copy('c', '3.0.0', false), copy('d', '4.0.0', true, false), copy('e', '5.0.0', true, false)];
+    for (const order of [['a', 'b', 'c', 'd', 'e'], ['b', 'c', 'd', 'e', 'a']]) {
+        const rosters = [];
+        for (const owner of order) {
+            const view = owner === 'a' ? members.filter(p => p.owner !== 'b') : members;
+            const r = await claimOwners(dir, order[0], owner, view, process.pid, 5);
+            if (owner === 'c') assert.deepEqual(r.owners, ['c']);
+            rosters.push(...r.owners);
+        }
+        assert.deepEqual(rosters.sort(), ['a', 'b', 'c']);
+    }
+});
+function rig(t: TestContext) {
+    const dir = home(t), config = join(dir, '.gemini/config'), bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'agy'), '#!/bin/sh\n/bin/cat "$HOME/rows"\n', { mode: 0o700 });
+    const env = { HOME: dir, PATH: bin + ':' + process.env.PATH };
+    const make = (owner: string, bundled = true) => install(join(config, 'plugins', owner), owner, 'unusual folder/deep', bundled);
+    const a = make('alpha'), b = make('beta'), other = make('plain', false);
+    write(join(dir, 'rows'), [a, b, other]);
+    return { dir, env, config, a, b, other };
+}
+test('manifest paths and version, moved copy, scoped catalog, tickets, state handoff and owner wake', async t => {
+    const m = json(join(adapter, 'bundle-manifest.json'));
+    assert.equal(m.version, json(join(adapter, 'plugin/plugin.json')).version);
+    assert.equal(m.version, json(join(adapter, 'version.json')).version);
+    for (const f of m.files) assert.ok(existsSync(join(adapter, f.from)), f.from);
+    const w = rig(t), id = randomUUID();
+    write(join(w.config, 'mcp_config.json'), { mcpServers: { personal: { url: 'https://personal.invalid' } } });
+    const env = { ...w.env, MCP_EVENTS_CONFIG: join(w.config, 'mcp_config.json'), MCP_EVENTS_BATCH_MS: '0' };
+    const a = await client(w.a, env);
+    try {
+        const b = await client(w.b, env);
+        try { assert.deepEqual(await b.tools(), []); } finally { await b.close(); }
+        assert.equal((await a.tools()).length, 6);
+        const listing = await a.call('list_event_types', {}, id);
+        assert.match(listing, /alpha_feed/); assert.match(listing, /beta_feed/); assert.doesNotMatch(listing, /plain_feed|personal.invalid|alpha_ev|beta_ev/);
+        const denied = await a.request('tools/call', { name: 'watch_event', arguments: { server: 'beta_feed', event: 'ticket.created' } });
+        assert.equal(denied.isError, true);
+        await a.call('watch_event', { server: 'beta_feed', event: 'ticket.created' }, id);
+        appendFileSync(join(w.b.path, 'updates'), JSON.stringify({ eventId: 'first', name: 'ticket.created', timestamp: new Date().toISOString(), data: { value: 'record survives' } }) + '\n');
+        await waitFor(async () => (await a.call('recent_events', { plugin: 'beta' }, id)).includes('record survives'), 12000);
+        const fake = fakeAgentapi(w.dir);
+        const sideDir = join(w.b.path, 'sidecars/events-wake');
+        const sideConfig = json(join(sideDir, 'sidecar.json'));
+        const side = spawn(sideConfig.command, sideConfig.args, { cwd: sideDir, env: { ...fake.env, ...env, PATH: fake.env.PATH }, stdio: 'ignore' });
+        const ended = once(side, 'close');
+        try { await waitFor(() => fake.calls().length > 0, 6000); } finally { side.kill('SIGTERM'); await ended; }
+        assert.match(fake.calls()[0].args[2], /\[beta\]/);
+        assert.doesNotMatch(fake.calls()[0].args[2], /record survives/);
+        const injected = hook(w.a.path, env, 'PreInvocation', { conversationId: id });
+        assert.match(JSON.stringify(injected), /\[beta\]/);
+        assert.doesNotMatch(JSON.stringify(injected), /record survives/);
+    } finally { await a.close(); }
+    write(join(w.dir, 'rows'), [w.b, w.other]);
+    const next = await client(w.b, env);
+    try {
+        assert.match(await next.call('list_watches', {}, id), /beta_feed/);
+        const saved = json(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/owners/beta/threads', id, 'watches.json'));
+        assert.equal(saved.watches[0].cursor, 'line:1');
+
+        assert.match(await next.call('recent_events', {}, id), /record survives/);
+        assert.doesNotMatch(await next.call('recent_events', {}, randomUUID()), /record survives/);
+    } finally { await next.close(); }
+});
+test('enabled full plugin, off switch and unanswered unattended copy expose nothing', async t => {
+    const w = rig(t);
+    for (const mode of ['full', 'off', 'ask']) {
+        write(join(w.dir, 'rows'), mode === 'full' ? [w.a, { name: 'mcp-events', enabled: true, path: join(w.config, 'plugins/mcp-events'), mcpServers: ['events'] }] : [w.a]);
+        if (mode === 'ask') write(join(w.a.path, 'unusual folder/deep/bundle.json'), { ask: true });
+        const env = { ...w.env, ...(mode === 'off' && { MCP_EVENTS_OFF: '1' }) };
+        const c = await client(w.a, env);
+        try { assert.deepEqual(await c.tools(), []); } finally { await c.close(); }
+        assert.deepEqual(hook(w.a.path, env, 'SessionStart', { conversationId: randomUUID() }), {});
+        assert.equal(existsSync(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/choices')), false);
+    }
+});
+
+test('two MCP transports under the same host serve different conversation tickets', async t => {
+    const w = rig(t);
+    const first = await client(w.a, w.env);
+    try {
+        const second = await client(w.a, w.env);
+        try {
+            for (const channel of [first, second]) {
+                assert.equal((await channel.tools()).length, 6);
+                assert.match(await channel.call('list_event_types', { plugin: 'beta' }, randomUUID()), /beta_feed/);
+            }
+            await first.close();
+            assert.match(await second.call('list_event_types', { plugin: 'beta' }, randomUUID()), /beta_feed/);
+        } finally { await second.close(); }
+    } finally { await first.close(); }
+});
+test('a leader missing a peer server key leaves that installation to its own copy', async t => {
+    const w = rig(t);
+    const narrow = join(w.dir, 'narrow');
+    mkdirSync(narrow);
+    write(join(w.dir, 'partial'), [w.a, { ...w.b, mcpServers: ['ev'] }]);
+    writeFileSync(join(narrow, 'agy'), '#!/bin/sh\n/bin/cat "$HOME/partial"\n', { mode: 0o700 });
+    const alpha = await client(w.a, { ...w.env, PATH: narrow + ':' + w.env.PATH });
+    try {
+        const beta = await client(w.b, w.env);
+        try {
+            assert.equal((await beta.tools()).length, 6);
+            const id = randomUUID();
+            const own = await alpha.call('list_event_types', {}, id);
+            assert.match(own, /alpha_feed/); assert.doesNotMatch(own, /beta_feed/);
+            assert.match(await beta.call('list_event_types', {}, id), /beta_feed/);
+        } finally { await beta.close(); }
+    } finally { await alpha.close(); }
+});
+
+test('the native gate binds the turn-on answer to a ticket and the installed command reverses it', async t => {
+    const w = rig(t), dir = join(w.a.path, 'unusual folder/deep'), entry = join(dir, 'server.mjs');
+    write(join(dir, 'bundle.json'), { ask: true });
+    const view = () => bundleView(entry, true, w.env)!;
+    const id = randomUUID(), input = {
+        conversationId: id, transcriptPath: join(w.dir, '.gemini/antigravity-cli/brain', id, 'transcript.jsonl'),
+        toolCall: { name: 'mcp_alpha_ev_enable', args: {} }
+    };
+    async function run(mode: string, attended: boolean) {
+        let result: any;
+        await bundleHook(view(), mode, input, attended, async out => { result = out; });
+        return result;
+    }
+    assert.deepEqual(await run('start', false), {});
+    assert.match(JSON.stringify(await run('start', true)), /mcp_alpha_ev_enable/);
+    assert.equal((await run('gate', false)).decision, 'deny');
+    const card = await run('gate', true);
+    assert.equal(card.decision, 'force_ask');
+    assert.deepEqual(await run('start', true), {});
+    assert.equal((await run('gate', true)).decision, 'deny');
+    const ticket = redeemConversation(join(view().base, 'gates/alpha'), 'enable', card.overwrite, 'alpha_ev');
+    assert.ok(ticket.ok && ticket.generation && await approve(view().base, 'alpha', ticket.generation));
+    assert.equal(view().self.permitted, true);
+    assert.equal(bundleView(entry, false, w.env)?.self.permitted, false);
+    for (const answer of ['off', 'reset']) {
+        const r = spawnSync(process.execPath, [entry, '--choice', answer], { env: w.env });
+        assert.equal(r.status, 0); assert.equal(view().self.permitted, false);
+    }
+    assert.equal((await run('gate', true)).decision, 'force_ask');
+});
+test('three installed copies expose only the elected tools, with an independent private copy', async t => {
+    const w = rig(t), c = install(join(w.config, 'plugins/gamma'), 'gamma', 'private/events');
+    write(join(w.dir, 'rows'), [w.a, w.b, c]);
+    const stamp = join(w.b.path, 'unusual folder/deep/version.json');
+    write(stamp, { ...json(stamp), version: '3.1.0' });
+    write(join(c.path, 'private/events/bundle.json'), { combine: false });
+    const beta = await client(w.b, w.env);
+    try {
+        const alpha = await client(w.a, w.env);
+        try { assert.deepEqual(await alpha.tools(), []); } finally { await alpha.close(); }
+        const gamma = await client(c, w.env), id = randomUUID();
+        try {
+            assert.equal((await beta.tools()).length, 6); assert.equal((await gamma.tools()).length, 6);
+            const combined = await beta.call('list_event_types', {}, id);
+            assert.match(combined, /alpha_feed/); assert.match(combined, /beta_feed/); assert.doesNotMatch(combined, /gamma_feed/);
+            const separate = await gamma.call('list_event_types', {}, id);
+            assert.match(separate, /gamma_feed/); assert.doesNotMatch(separate, /alpha_feed|beta_feed/);
+        } finally { await gamma.close(); }
+    } finally { await beta.close(); }
+});
+
+test('an explicitly disabled full installation leaves eligible copies enabled', async t => {
+    const w = rig(t);
+    const disabled = install(join(w.config, 'plugins/mcp-events'), 'mcp-events', 'unused', false);
+    write(join(w.dir, 'rows'), [w.a, { ...disabled, enabled: false }]);
+    const active = await client(w.a, w.env);
+    try { assert.equal((await active.tools()).length, 6); } finally { await active.close(); }
+});
+
+test('a workspace full installation withdraws existing tickets for its conversation', async t => {
+    const w = rig(t), id = randomUUID(), workspace = join(w.dir, 'project');
+    const channel = await client(w.a, w.env);
+    try {
+        const name = 'list_watches';
+        const input = { conversationId: id, workspacePaths: [workspace], toolCall: { name: 'mcp_alpha_ev_' + name, args: {} } };
+        const card = hook(w.a.path, w.env, 'PreToolUse', input);
+        assert.ok(card.overwrite);
+        write(join(workspace, '.agents/plugins/full/plugin.json'), { name: 'mcp-events' });
+        assert.deepEqual(hook(w.a.path, w.env, 'PreInvocation', input), {});
+        const response = await channel.request('tools/call', { name, arguments: card.overwrite });
+        assert.equal(response.isError, true);
+        assert.deepEqual(hook(w.a.path, w.env, 'PreToolUse', input), { decision: 'allow' });
+        rmSync(join(workspace, '.agents/plugins/full'), { recursive: true });
+        assert.ok(hook(w.a.path, w.env, 'PreToolUse', input).overwrite);
+    } finally { await channel.close(); }
+});
+
+test('combined publishers can use distinct direct webhook forwarders', () => {
+    const env = {
+        MCP_EVENTS_PUBLIC_URL: 'https://default.invalid', MCP_EVENTS_RECEIVER_PORT: '3000',
+        WEATHER_KIT_EVENTS_PUBLIC_URL: 'https://weather.invalid', WEATHER_KIT_EVENTS_RECEIVER_PORT: '3001'
+    };
+    const weather = receiverSettings(env, 'weather-kit');
+    assert.equal(weather.MCP_EVENTS_PUBLIC_URL, 'https://weather.invalid');
+    assert.equal(weather.MCP_EVENTS_RECEIVER_PORT, '3001');
+    assert.equal(receiverSettings(env, 'other').MCP_EVENTS_RECEIVER_PORT, '3000');
+});
+
+test('a different plugin can launch its own server.mjs with a bundle argument', t => {
+    const w = rig(t), file = join(w.other.path, 'mcp_config.json');
+    const launch = { command: 'node', args: ['${PLUGIN_ROOT}/server.mjs', '--bundle'] };
+    writeFileSync(join(w.other.path,'server.mjs'), '');
+    write(file, { mcpServers: { ev: launch } });
+    write(join(w.dir,'rows'), [w.a,{ ...w.other, mcpServers: ['ev'] }]);
+    const { servers } = readServers(w.env);
+    assert.ok(servers.plain_ev);
+    assert.equal(servers.alpha_ev,undefined);
+});
+
+test('copies honor the full settings directory without moving their shared claims', t => {
+    const w = rig(t);
+    const entry = join(w.a.path, 'unusual folder/deep/server.mjs');
+    const state = join(w.dir, 'custom-state');
+    const file = join(state, 'mcp-events/settings.json');
+    const env = { ...w.env, AGENTPOLYFILL_STATE_DIR: state };
+    write(file, { MCP_EVENTS_SKIP: 'alpha_feed' });
+    const view = bundleView(entry, false, env);
+    assert.ok(view);
+    assert.equal(view.env.MCP_EVENTS_SKIP, 'alpha_feed');
+    assert.equal(view.base, bundleView(entry, false, w.env)?.base);
+    write(file, { MCP_EVENTS_PLUGINS: 'off' });
+    assert.equal(bundleView(entry, false, env), undefined);
+});
