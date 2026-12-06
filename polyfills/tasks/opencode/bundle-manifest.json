@@ -1,0 +1,33 @@
+{
+  "extension": "tasks",
+  "host": "opencode",
+  "version": "0.1.0",
+  "folder": "vendor/tasks",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "12603e8566850686968c52ef767a831f83075ab6802a07e7393dc31873fb9bef" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "bfb1786b770f2d6b33cc3877f9ec797c6c001e6b38d882733c6bea0204a465ea" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "b2d8bdd8c6a191aecdca3972611f2c0d1aebd0a0e870d83baefc6c8d6c697076" },
+    { "from": "bundle/version.json", "to": "version.json", "sha256": "02729b23d3c378464ea91f630c4d388656ac81d137bf1d5e8817b80e8ed8cfab" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "2648aff9ca7485870c421383b5a80ab34eac4afaa053cb31ef29900ea3ec640e" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withTasks"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withTasksTerminal"
+      }
+    ]
+  }
+}
