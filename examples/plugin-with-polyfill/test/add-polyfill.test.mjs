@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -1061,10 +1061,11 @@ test('malformed manifests, escaping paths and reserved names leave both hosts un
   fails(p, ['--from', f.source, 'events'], /link|outside/i)
 })
 
-async function withHttpSource(f, fn) {
+async function withHttpSource(f, fn, release) {
   const requests = []
   const server = createServer((request, response) => {
     requests.push(request.url)
+    if (release && request.url.startsWith('/release/')) return release(request, response)
     const file = join(f.root, request.url)
     if (request.url.endsWith('/unavailable')) response.writeHead(503).end()
     else if (!existsSync(file)) response.writeHead(404).end()
@@ -1082,8 +1083,202 @@ async function withHttpSource(f, fn) {
     const [status] = await once(child, 'close')
     return { status, stdout, stderr }
   }
-  try { await fn(run, requests) } finally { server.closeAllConnections(); await new Promise(done => server.close(done)) }
+  try { await fn(run, requests, 'http://127.0.0.1:' + server.address().port) } finally { server.closeAllConnections(); await new Promise(done => server.close(done)) }
 }
+
+function releaseBundle(f, url, bytes) {
+  const file = writeClaudeFamily(f.source, 'apps')
+  const data = json(file)
+  data.files[0].mode = '755'
+  const asset = { url, size: bytes.length, sha256: sha256(bytes), mode: '755', to: 'helper/bin/test/helper' }
+  data.files.push(asset)
+  write(file, data)
+  return { file, data, asset }
+}
+
+test('release files install, check, refresh and remove with their copy', async () => {
+  const f = bundleSource()
+  const p = plugin()
+  const initial = bundleTree(p.dir)
+  let bytes = Buffer.from([0, 255, 13, 10])
+  await withHttpSource(f, async (run, requests, base) => {
+    const { file, data, asset } = releaseBundle(f, base + '/release/5', bytes)
+    const args = ['--from', f.source, 'apps']
+    const helper = join(p.dir, data.folder, asset.to)
+    ok(await run(p, ...args))
+    assert.deepEqual(requests, [5, 4, 3, 2, 1, 0].map(n => '/release/' + n))
+    assert.deepEqual(readFileSync(helper), bytes)
+    assert.equal(p.json(data.folder + '/.add-polyfill-files.json').files[asset.to], asset.sha256)
+    if (process.platform !== 'win32') {
+      for (const item of data.files) assert.equal(statSync(join(p.dir, data.folder, item.to)).mode & 0o777, 0o755)
+    }
+    const installed = snapshot(p.root)
+    requests.length = 0
+    assert.match(ok(await run(p, ...args)), /Nothing changed/)
+    assert.match(ok(await run(p, ...args, '--check')), /Everything matches/)
+    assert.deepEqual(snapshot(p.root), installed)
+    assert.deepEqual(requests, [])
+    if (process.platform !== 'win32') {
+      chmodSync(helper, 0o644)
+      const check = await run(p, ...args, '--check')
+      assert.equal(check.status, 1, check.stderr)
+      assert.match(check.stdout, /helper.*executable permissions/)
+      assert.equal(statSync(helper).mode & 0o777, 0o644)
+      ok(await run(p, ...args))
+      assert.equal(statSync(helper).mode & 0o777, 0o755)
+      assert.deepEqual(requests, [])
+    }
+    const edited = Buffer.from([1, 255, 13, 10])
+    writeFileSync(helper, edited)
+    const check = await run(p, ...args, '--check')
+    assert.equal(check.status, 1, check.stderr)
+    assert.match(check.stdout, /replaced locally changed file/)
+    assert.deepEqual(readFileSync(helper), edited)
+    bytes = Buffer.from([7, 13, 10, 128, 0])
+    data.version = '2.0.0'
+    Object.assign(asset, { url: base + '/release/0', sha256: sha256(bytes), size: bytes.length })
+    write(file, data)
+    assert.match(ok(await run(p, ...args)), /version 2.0.0/)
+    assert.deepEqual(readFileSync(helper), bytes)
+    assert.equal(p.json(data.folder + '/.add-polyfill-files.json').files[asset.to], asset.sha256)
+    requests.length = 0
+    ok(await run(p, '--from', f.source, '--remove', 'apps'))
+    assert.deepEqual(requests, [])
+    assert.deepEqual(bundleTree(p.dir), initial)
+  }, (req, res) => {
+    const n = Number(req.url.split('/').pop())
+    if (n) res.writeHead(302, { location: String(n - 1) }).end()
+    else res.end(bytes)
+  })
+})
+
+test('release download failures leave every planned copy untouched', async () => {
+  const f = bundleSource()
+  const p = plugin()
+  const before = snapshot(p.root)
+  await withHttpSource(f, async (run, requests, base) => {
+    const { file, data, asset } = releaseBundle(f, base + '/release/hash', Buffer.from('ABC'))
+    for (const [route, error] of [
+      ['hash', /SHA256 mismatch/], ['oversize', /exceeds.*3 bytes/], ['short', /Expected 3 bytes and read 2/],
+      ['insecure', /HTTPS.*loopback/], ['credentials', /without credentials/], ['0', /five redirects/],
+    ]) {
+      requests.length = 0
+      asset.url = base + '/release/' + route
+      write(file, data)
+      const result = await run(p, '--from', f.source, 'events', 'apps')
+      assert.equal(result.status, 1, result.stdout)
+      assert.match(result.stderr, error)
+      assert.match(result.stderr, /Nothing was changed\./)
+      assert.deepEqual(snapshot(p.root), before)
+      assert.equal(requests.length, route === '0' ? 6 : 1)
+    }
+  }, (req, res) => {
+    const route = req.url.split('/').pop()
+    if (route === 'hash') res.end('XYZ')
+    else if (route === 'oversize') {
+      // A reader that waits for the end of the response sees a broken connection.
+      const stalled = setTimeout(() => res.destroy(), 5000)
+      res.on('close', () => clearTimeout(stalled))
+      res.write('ABCD')
+    }
+    else if (route === 'short') res.end('AB')
+    else if (route === 'insecure') res.writeHead(307, { location: 'http://example.invalid/helper' }).end()
+    else if (route === 'credentials') res.writeHead(302, { location: 'https://user:pass@example.invalid/helper' }).end()
+    else res.writeHead(308, { location: String(Number(route) + 1) }).end()
+  })
+})
+
+test('unpublished release files have their own listing and refuse the whole run', () => {
+  const f = bundleSource()
+  const p = plugin()
+  const { file, data, asset } = releaseBundle(f, 'https://example.invalid/release/helper', Buffer.from('x'))
+  asset.sha256 = null
+  write(file, data)
+  const args = ['--from', f.source]
+  fails(p, [...args, 'events', 'apps'], /The apps copy for Claude Code can be bundled once the release at https:\/\/example\.invalid\/release\/helper is published\. Nothing was changed\./)
+  const out = ok(p.run(...args, '--list'))
+  assert.match(out, /^  Can bundle: events\.$/m)
+  assert.match(out, /^  Can bundle after its release: apps\.$/m)
+  ok(p.run(...args, '--offer', 'apps'))
+  assert.doesNotMatch(ok(p.run(...args)), /can carry a copy of apps now/)
+})
+
+test('--assets reads exact release bytes by filename without a server', () => {
+  const f = bundleSource()
+  const p = plugin()
+  const bytes = Buffer.from('a\r\nb')
+  const { data, asset } = releaseBundle(f, 'https://example.invalid/v1/the%20helper?download=1', bytes)
+  const folder = join(scratch, 'release-files')
+  const file = join(folder, 'the helper')
+  const args = ['--from', f.source, '--assets', folder, 'apps']
+  fails(p, args, /There is no .*the helper.*--assets folder.*Nothing was changed/)
+  write(file, 'ab')
+  fails(p, args, /Expected 4 bytes and read 2/)
+  write(file, 'abcde')
+  fails(p, args, /exceeds.*4 bytes/)
+  write(file, 'abcd')
+  fails(p, args, /SHA256 mismatch/)
+  writeFileSync(file, bytes)
+  ok(p.run(...args))
+  const installed = join(p.dir, data.folder, asset.to)
+  assert.deepEqual(readFileSync(installed), bytes)
+  rmSync(file)
+  again(p, ...args)
+  write(installed, 'a\nb')
+  writeFileSync(file, bytes)
+  assert.match(ok(p.run(...args)), /replaced locally changed file/)
+  assert.deepEqual(readFileSync(installed), bytes)
+})
+
+test('release manifest validation agrees on URL, size, hash, destination and mode', () => {
+  const f = bundleSource()
+  const p = plugin()
+  const { file, data, asset } = releaseBundle(f, 'https://example.invalid/helper', Buffer.from('A'))
+  const checker = join(f.root, 'tools/bundle-manifest.mjs')
+  write(checker, read(join(REPO, 'tools/bundle-manifest.mjs')))
+  const check = (...args) => spawnSync(process.execPath, [checker, ...args], { encoding: 'utf8' })
+  for (const [fields, error] of [
+    [{ url: 'helper' }, /absolute/], [{ url: 'http://example.invalid/helper' }, /loopback/],
+    [{ url: 'https://user@example.invalid/helper' }, /credentials/], [{ from: 'helper' }, /either url or from/],
+    [{ size: undefined }, /size/], [{ size: 0 }, /size/], [{ size: 1.5 }, /size/], [{ size: 67108865 }, /size/],
+    [{ mode: 755 }, /mode/], [{ mode: '777' }, /mode/], [{ sha256: undefined }, /sha256/],
+    [{ sha256: 'f'.repeat(63) }, /sha256/], [{ to: '../helper' }, /path|files.to/],
+  ]) {
+    write(file, { ...data, files: [{ ...asset, ...fields }] })
+    const result = check('--check')
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, error)
+    fails(p, ['--from', f.source, 'apps'], error)
+  }
+  write(file, { ...data, files: [{ ...data.files[0], mode: '644' }] })
+  assert.match(check('--check').stderr, /mode/)
+  fails(p, ['--from', f.source, 'apps'], /mode/)
+  for (const sha of [null, asset.sha256.toUpperCase()]) {
+    write(file, { ...data, files: [{ ...asset, sha256: sha, size: 67108864 }] })
+    const before = read(file)
+    for (const args of [[], ['--check']]) {
+      const out = ok(check(...args))
+      if (sha === null) assert.match(out, /\nWaiting for release files in: polyfills\/apps\/claude-code\/bundle-manifest.json\./)
+      else assert.doesNotMatch(out, /Waiting for release files/)
+      assert.equal(read(file), before)
+    }
+  }
+})
+
+test('Claude Code counts release files and their directories against its budget', () => {
+  const f = bundleSource()
+  const { file, data, asset } = releaseBundle(f, 'https://example.invalid/helper', Buffer.from('A'))
+  const folder = join(scratch, 'release-files')
+  write(join(folder, 'helper'), 'A')
+  const args = ['--from', f.source, '--assets', folder, 'apps']
+  const installed = plugin()
+  ok(installed.run(...args))
+  const p = plugin()
+  for (let i = Object.keys(bundleTree(installed.dir)).length; i < 512; i++) mkdirSync(join(p.dir, '.git', String(i)))
+  fails(p, args, /512 entries.*Nothing was changed/)
+  write(file, { ...data, files: data.files.filter(item => item !== asset) })
+  ok(p.run(...args))
+})
 
 test('HTTP bundles both hosts and a missing manifest falls back to the offer', async () => {
   const f = bundleSource()
@@ -2081,7 +2276,7 @@ test('Hermes keeps asking for the server list after the move, and removal says w
   write(join(p.dir, 'mcp/mcp.json'), hermesMcp({ clock: stdio }))
   assert.doesNotMatch(ok(p.run(...from)), /Left for you/)
   // An offer added to the split plugin names the files where they are now.
-  const offered = ok(p.run(...from, 'tasks'))
+  const offered = ok(p.run(...from, '--offer', 'tasks'))
   assert.match(offered, /Left for you: In runtime\/__init__\.py, add these two lines inside register\(ctx\):\n\n    from \._offer_polyfill import offer_polyfills\n    offer_polyfills\(ctx\)/)
   ok(p.run(...from, '--remove', 'tasks'))
   // The author's code still loads the copy, so the first removal asks for those lines.
@@ -2240,7 +2435,7 @@ test('a host named once is remembered by later runs, --list, --check and --remov
 })
 
 test('a manifest another host could read is mentioned only when a polyfill is added without naming hosts', () => {
-  const from = ['--from', EXAMPLES]
+  const from = ['--from', bundleSource().source]
   const p = plugin({ [claude]: manifest, 'plugin.json': manifest })
   const hint = /Found plugin\.json\. If this is also a plugin for Copilot CLI, add --host copilot\./
   assert.match(ok(p.run(...from, 'events')), hint)
@@ -2948,6 +3143,12 @@ test('every repository bundle composes and restores the complete owner plugin', 
       try { data = json(file) } catch (error) { throw Error(relative(REPO, file) + ': ' + error.message) }
       assert.equal(data.extension, form, file)
       assert.equal(data.host, host, file)
+      if (data.files.some(item => item.url && item.sha256 === null)) {
+        await t.test(host + ' waits for the ' + form + ' release', () => {
+          fails(plugin(ownerFiles[host]), ['--from', REPO, form + '@' + host], /can be bundled once the release at .* is published/)
+        })
+        continue
+      }
       if (!hosts.has(host)) hosts.set(host, [])
       hosts.get(host).push(data)
     }

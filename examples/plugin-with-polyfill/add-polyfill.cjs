@@ -123,6 +123,7 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
   --from <where>      read the files from this AgentPolyfill checkout, or from
                       an examples/plugin-with-polyfill folder or URL. Remote
                       sources need HTTPS except on loopback
+  --assets <folder>   read release files from this folder by filename
   --owner <id>        OpenCode: the id your server plugin exports, when the
                       command cannot read it from the module
 
@@ -132,7 +133,7 @@ Guide: https://agentpolyfill.com/guide/plugin-authors
 
 const LIST_FLAGS = { '--origin': 'origins', '--registry': 'registries', '--remove-origin': 'origins', '--remove-registry': 'registries' }
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
-const VALUES = ['--plugin', '--from', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
+const VALUES = ['--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
 const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check']
 
 function hostIds(value) {
@@ -411,8 +412,14 @@ async function main() {
         const kept = keptOffers.has(id + '/' + form)
         const bundle = !opts.offer && !kept && await bundleManifest(sources.get(id), form, id)
         // The author is told when a polyfill they offer has gained a copy. A source that cannot say leaves the hint out.
-        if (kept && !opts.offer && !opts.check && await bundleManifest(sources.get(id), form, id).catch(() => undefined)) bundleable.add(id + '/' + form)
+        if (kept && !opts.offer && !opts.check) {
+          const offered = await bundleManifest(sources.get(id), form, id).catch(() => undefined)
+          if (offered && !offered.unpublished) bundleable.add(id + '/' + form)
+        }
         if (bundle) {
+          if (bundle.unpublished) {
+            throw Error(`The ${form} copy for ${HOSTS[id].title} can be bundled once the release at ${bundle.unpublished} is published. Nothing was changed.`)
+          }
           if (bundle.settings?.fixed?.includes('ask') && choice(opts, form, 'ask') === false) {
             throw Error(`The ${form} copy always asks. Leave out --no-ask for ${form}. Nothing was changed.`)
           }
@@ -634,8 +641,7 @@ async function main() {
     if (!Object.keys(ctx.state).length && files.entry(state.file).next) removeFile(ctx, state.file, 'removed the record of earlier runs')
     else ctx.save(state, 'records setup')
     for (const file of done.keys()) {
-      const { before, next, renameFrom } = files.entry(file)
-      if (!renameFrom && (before === next || (before && next && before.equals(next)))) done.delete(file)
+      if (!files.changed(files.entry(file))) done.delete(file)
     }
     if (ctx.state.ref && !opts.from && !opts.remove) lines.push(`  The files come from AgentPolyfill at ${ctx.state.ref}.`)
     if (id === 'claude-code' && (bundledLines.length || names.length && Object.keys(bundles()).length)) claudeReport = { lines, index: lines.length }
@@ -751,6 +757,49 @@ function secureUrl(url) {
 
 function checkSourceUrl(url) {
   if (!secureUrl(url)) throw Error('Use HTTPS for remote sources. HTTP is only supported on loopback.')
+  if (url.username || url.password) throw Error('Use a source URL without credentials.')
+}
+
+async function readReleaseFile({ url, size }, assets) {
+  const signal = AbortSignal.timeout(300000)
+  let source = url
+  try {
+    let address = new URL(url)
+    let body
+    if (assets !== undefined) {
+      const name = decodeURIComponent(address.pathname.split('/').pop())
+      if (!name || name === '.' || name === '..' || /[/\\:\x00-\x1f]/.test(name)) throw Error('The URL must end in a filename for --assets')
+      source = withoutLinks(path.resolve(assets), name)
+      // The extra byte detects a file longer than its manifest allows.
+      body = fs.createReadStream(source, { end: size, signal })
+    } else {
+      for (let redirects = 0; ; redirects++) {
+        checkSourceUrl(address)
+        const response = await fetch(address.href, { redirect: 'manual', signal })
+        if (response.ok) {
+          body = response.body
+          break
+        }
+        await response.body?.cancel()
+        const location = response.headers.get('location')
+        if (!location || ![301, 302, 303, 307, 308].includes(response.status)) throw Error(`HTTP ${response.status}`)
+        if (redirects === 5) throw Error('More than five redirects')
+        address = new URL(location, address)
+      }
+    }
+    const bytes = Buffer.allocUnsafe(size)
+    let length = 0
+    for await (const chunk of body || []) {
+      if (length + chunk.length > size) throw Error(`The file exceeds its declared size of ${size} bytes`)
+      bytes.set(chunk, length)
+      length += chunk.length
+    }
+    if (length !== size) throw Error(`Expected ${size} bytes and read ${length}`)
+    return bytes
+  } catch (error) {
+    if (error.code === 'ENOENT') throw Error(`There is no ${source}. Put the release file in the --assets folder and run setup again. Nothing was changed.`)
+    throw Error(`Could not read ${source} (${error.message}). Nothing was changed.`)
+  }
 }
 
 function sourceFor(opts, id, pinned) {
@@ -823,9 +872,10 @@ function sameText(a, b) {
   return a && b && (a.equals(b) || lfBytes(a).equals(lfBytes(b)))
 }
 
-function matchesHash(bytes, hash) {
+function matchesHash(bytes, hash, allowTextEol = true) {
   if (!bytes || !hash) return false
   if (digest(bytes) === hash) return true
+  if (!allowTextEol) return false
   const lf = lfBytes(bytes)
   return lf !== bytes && digest(lf) === hash
 }
@@ -883,19 +933,31 @@ async function bundleManifest(source, extension, host) {
     const folder = bundlePath(data.folder, 'folder')
     const paths = new Set()
     const files = array(data.files, 'files').map(item => {
-      const from = bundlePath(item?.from, 'files.from')
       const to = payloadPath(item?.to)
       if (paths.has(to.toLowerCase())) throw Error(`Duplicate destination: ${to}`)
       paths.add(to.toLowerCase())
-      if (typeof item.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(item.sha256)) {
-        throw Error('Missing or invalid sha256 for ' + from)
+      const { url, size, mode, sha256 } = item
+      if (mode !== undefined && mode !== '755') throw Error('files.mode can only be "755".')
+      if (url !== undefined) {
+        if (Object.hasOwn(item, 'from')) throw Error('A bundle file must have either url or from.')
+        if (typeof url !== 'string' || !/^https?:\/\/[^/\\?#\s]/i.test(url) || /[\\\s\x00-\x1f\x7f]/.test(url)) {
+          throw Error('files.url must be an absolute HTTPS URL, or HTTP on loopback.')
+        }
+        checkSourceUrl(new URL(url))
+        if (!Number.isInteger(size) || size < 1 || size > 67108864) throw Error('files.size must be a whole number from 1 to 67108864.')
+        if (sha256 === null) return { url, size, mode, to, sha256 }
       }
-      return { from: adapter + from, to, sha256: item.sha256.toLowerCase() }
+      if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(sha256)) {
+        throw Error('Missing or invalid sha256 for ' + (url ?? item.from))
+      }
+      const source = url === undefined ? { from: adapter + bundlePath(item.from, 'files.from') } : { url, size }
+      return { ...source, mode, to, sha256: sha256.toLowerCase() }
     })
     if (!files.length) throw Error('Expected at least one bundle file.')
     const settings = data.settings === undefined ? undefined : manifestSettings(data.settings)
     const tools = strings(data.tools, 'tools')
-    return { host, extension, folder, version: data.version, files, entry: object(data.entry, 'bundle entry'), settings, tools }
+    const unpublished = files.find(item => item.sha256 === null)?.url
+    return { host, extension, folder, version: data.version, files, unpublished, entry: object(data.entry, 'bundle entry'), settings, tools }
   } catch (error) { throw Error(`${where}: ${error.message} Nothing was changed.`) }
 }
 
@@ -909,7 +971,7 @@ function readReceipt(ctx, folder, host, extension) {
     payloadPath(name)
     if (!/^[a-f0-9]{64}$/.test(hash)) throw Error(`Invalid file hash in ${doc.file}`)
   }
-  return { root, doc, owned: old.files || {} }
+  return { root, doc, owned: old.files || {}, releaseFiles: new Set(strings(old.releaseFiles, 'releaseFiles')) }
 }
 
 function removeObsolete(ctx, receipt, keep) {
@@ -917,7 +979,7 @@ function removeObsolete(ctx, receipt, keep) {
     if (keep.has(name)) continue
     const file = withoutLinks(receipt.root, name)
     const bytes = ctx.files.entry(file).next
-    if (matchesHash(bytes, hash)) removeFile(ctx, file, 'removed obsolete bundle file')
+    if (matchesHash(bytes, hash, !receipt.releaseFiles.has(name))) removeFile(ctx, file, 'removed obsolete bundle file')
   }
 }
 
@@ -943,7 +1005,7 @@ function listValue(value, kind, where) {
 function listCommand(bundle, key, opts) {
   const args = [bundle.extension + '@' + bundle.host, key === 'origins' ? '--origin' : '--registry', 'https://example.com']
   // The example must still find a copy that exists only in the author's source.
-  for (const option of ['from', 'ref', 'plugin']) if (opts[option] !== undefined) args.push('--' + option, opts[option])
+  for (const option of ['from', 'ref', 'plugin', 'assets']) if (opts[option] !== undefined) args.push('--' + option, opts[option])
   const quote = word => /^[a-zA-Z0-9_./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'"
   return 'node add-polyfill.cjs ' + args.map(quote).join(' ')
 }
@@ -985,6 +1047,17 @@ function bundleLists(bundle, config, opts) {
   return { listSummary: summary.length ? ' ' + summary.join(' ') : '', listSteps: steps }
 }
 
+async function readBundleFile(source, item, current, previousHash, assets) {
+  const { from, url, size, sha256 } = item
+  if (url && previousHash === sha256 && current?.length === size && digest(current) === sha256) return current
+  const bytes = url ? await readReleaseFile(item, assets) : await source.read(from, true)
+  const actual = digest(bytes)
+  if (actual !== sha256) {
+    throw Error(`SHA256 mismatch for ${url ?? from}: its manifest lists ${sha256}, and the file read has ${actual}. Nothing was changed.`)
+  }
+  return bytes
+}
+
 async function installBundle(ctx, bundle, source, opts, record) {
   const { host, extension, version } = bundle
   let folder = record.folder ?? bundle.folder
@@ -994,16 +1067,13 @@ async function installBundle(ctx, bundle, source, opts, record) {
   }
   const receipt = readReceipt(ctx, folder, host, extension)
   const owned = Object.create(null)
+  const releaseFiles = []
   const keep = new Set()
   const priorNames = new Map(Object.keys(receipt.owned).map(name => [name.toLowerCase(), name]))
   const sameVersion = receipt.doc.value.version === version
   let moved = false
-  for (const { from, to, sha256 } of bundle.files) {
-    const bytes = await source.read(from, true)
-    const actual = digest(bytes)
-    if (actual !== sha256) {
-      throw Error(`SHA256 mismatch for ${from}: its manifest lists ${sha256}, and the file read has ${actual}. Nothing was changed.`)
-    }
+  for (const item of bundle.files) {
+    const { url, to, sha256, mode } = item
     const file = withoutLinks(receipt.root, to)
     const planned = ctx.files.entry(file)
     const current = planned.next
@@ -1017,19 +1087,31 @@ async function installBundle(ctx, bundle, source, opts, record) {
         keep.add(prior)
       }
     }
-    if (current && !previousHash && !current.equals(bytes)) {
+    const bytes = await readBundleFile(source, item, current, previousHash, opts.assets)
+    if (mode && process.platform !== 'win32') {
+      if (planned.before) planned.beforeMode = fs.statSync(file).mode & 0o7777
+      planned.nextMode = 0o755
+    }
+    const modeChanged = planned.nextMode !== planned.beforeMode
+    if (current && !previousHash && (!current.equals(bytes) || modeChanged)) {
       throw Error(`Bundle destination is in use: ${shown(file)}. Move this file aside or restore ${shown(receipt.doc.file)}, then run setup again. Nothing was changed.`)
     }
-    if (previousHash || !current || (record.folder && receipt.doc.text === undefined)) owned[to] = digest(lfBytes(bytes))
-    if (sameVersion && previousHash && previousHash !== digest(lfBytes(bytes)) && matchesHash(current, previousHash)) moved = true
-    // A checkout that converts line endings keeps the copy it already has.
-    if (ctx.files.copy(file, bytes, host + ' ' + extension, Boolean(previousHash)) || planned.renameFrom) {
-      ctx.done.set(file, current && previousHash && !matchesHash(current, previousHash) ? 'replaced locally changed file' : 'copied')
+    const hash = url ? sha256 : digest(lfBytes(bytes))
+    if (previousHash || !current || (record.folder && receipt.doc.text === undefined)) {
+      owned[to] = hash
+      if (url) releaseFiles.push(to)
     }
+    const allowPreviousEol = !receipt.releaseFiles.has(prior)
+    if (sameVersion && previousHash && previousHash !== hash && matchesHash(current, previousHash, allowPreviousEol)) moved = true
+    // A checkout that converts line endings keeps the copy it already has.
+    if (ctx.files.copy(file, bytes, host + ' ' + extension, !url && Boolean(previousHash)) || planned.renameFrom) {
+      ctx.done.set(file, current && previousHash && !matchesHash(current, previousHash, allowPreviousEol) ? 'replaced locally changed file' : 'copied')
+    } else if (modeChanged) ctx.done.set(file, 'restored executable permissions')
     keep.add(to)
   }
   removeObsolete(ctx, receipt, keep)
   receipt.doc.value = { extension, host, version, files: owned }
+  if (releaseFiles.length) receipt.doc.value.releaseFiles = releaseFiles
   if (bundle.settings) receipt.doc.value.settings = bundle.settings
   ctx.save(receipt.doc, 'records the bundle version and copied files')
   const config = ctx.files.json(withoutLinks(receipt.root, 'bundle.json'), {})
@@ -1853,9 +1935,12 @@ async function availableForms(id, source, bundles = []) {
   const candidates = [...new Set([...Object.keys(host.names), ...source.families(), ...bundles.filter(form => /^[a-z0-9][a-z0-9-]*$/.test(form))])]
   // What is set up is on disk. What the source offers may need the network, and a list still prints without it.
   try {
-    const available = (await Promise.all(candidates.map(form => bundleManifest(source, form, id)))).filter(Boolean).map(bundle => bundle.extension)
+    const manifests = (await Promise.all(candidates.map(form => bundleManifest(source, form, id)))).filter(Boolean)
+    const available = manifests.filter(bundle => !bundle.unpublished).map(bundle => bundle.extension)
+    const waiting = manifests.filter(bundle => bundle.unpublished).map(bundle => bundle.extension)
     return [`  Can bundle: ${available.join(', ') || 'none'}.`,
-      `  Can only offer: ${Object.keys(host.names).filter(form => !available.includes(form)).join(', ') || 'none'}.`]
+      ...(waiting.length ? [`  Can bundle after its release: ${waiting.join(', ')}.`] : []),
+      `  Can only offer: ${Object.keys(host.names).filter(form => !available.includes(form) && !waiting.includes(form)).join(', ') || 'none'}.`]
   } catch (error) {
     return [`  What can be bundled could not be read. ${error.message}`]
   }
@@ -2094,8 +2179,12 @@ class Files {
     return true
   }
 
+  changed({ next, before, renameFrom, nextMode, beforeMode }) {
+    return renameFrom || (next ? nextMode !== beforeMode || !before?.equals(next) : Boolean(before))
+  }
+
   commit() {
-    const changes = [...this.entries.values()].filter(({ next, before, renameFrom }) => renameFrom || (next ? !before?.equals(next) : before))
+    const changes = [...this.entries.values()].filter(entry => this.changed(entry))
     const dirs = []
     const staged = []
     function makeDir(dir) {
@@ -2109,11 +2198,12 @@ class Files {
     for (const change of changes) {
       const { file, before } = change
       const stat = fs.statSync(file, { throwIfNoEntry: false })
-      if (Boolean(stat) !== Boolean(before) || (stat && !fs.readFileSync(file).equals(before))) {
+      if (Boolean(stat) !== Boolean(before) || (stat && (!fs.readFileSync(file).equals(before) ||
+          (change.beforeMode !== undefined && (stat.mode & 0o7777) !== change.beforeMode)))) {
         throw Error(`${shown(file)} changed during setup. Run the command again.`)
       }
       if (stat) fs.accessSync(file, fs.constants.W_OK)
-      change.mode = stat?.mode
+      change.mode = change.nextMode ?? stat?.mode
     }
     try {
       for (const { file, before, next, mode, renameFrom } of changes) {

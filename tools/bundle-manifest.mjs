@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Keeps the `sha256` of every file named in a `bundle-manifest.json` true.
+// Stamps checkout files and validates release entries in each bundle-manifest.json.
 //
 //   node tools/bundle-manifest.mjs           writes the hashes
 //   node tools/bundle-manifest.mjs --check   fails if a hash is missing or stale
@@ -35,6 +35,25 @@ function manifests() {
 
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
 
+// Release assets are stamped by their publisher. Only the manifest is available here.
+function checkReleaseFile({ url, from, to, size, sha256 }, where) {
+  if (from !== undefined) throw Error(`${where}: a bundle file must have either url or from`)
+  let address
+  if (typeof url === 'string' && /^https?:\/\/[^/\\?#\s]/i.test(url) && !/[\\\s\x00-\x1f\x7f]/.test(url)) {
+    try { address = new URL(url) } catch { /* report the manifest below */ }
+  }
+  if (!address || !(address.protocol === 'https:' || address.protocol === 'http:' &&
+      (address.hostname === 'localhost' || address.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(address.hostname)))) {
+    throw Error(`${where}: url must be absolute and use HTTPS, or HTTP on loopback`)
+  }
+  if (address.username || address.password) throw Error(`${where}: use a URL without credentials`)
+  const name = typeof to === 'string' && to.replace(/^(?:\.\/)+/, '')
+  if (!name || /[\\:%?#\x00-\x1f\x7f]/.test(name) || name.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) ||
+      ['.add-polyfill-files.json', 'bundle.json'].includes(name.split('/')[0].toLowerCase())) throw Error(`${where}: invalid files.to`)
+  if (!Number.isInteger(size) || size < 1 || size > 67108864) throw Error(`${where}: size must be a whole number from 1 to 67108864`)
+  if (sha256 !== null && (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(sha256))) throw Error(`${where}: sha256 must be null or 64 hex digits`)
+}
+
 /**
  * The optional `settings` block: the default answer of a copy and the lists its author declares.
  * The setup command reads the block by the same rules and refuses a manifest that breaks one.
@@ -68,21 +87,29 @@ function checkSettings(settings, where) {
   if (settings.fixed?.includes('ask') && settings.ask !== true) fail('.ask must be true when settings.fixed names ask')
 }
 const stale = []
+const unpublished = new Set()
 let files = 0
 
 for (const file of manifests()) {
   const text = readFileSync(file, 'utf8')
   const manifest = JSON.parse(text)
   const adapter = dirname(file)
-  checkSettings(manifest.settings, relative(root, file))
+  const where = relative(root, file)
+  checkSettings(manifest.settings, where)
   let changed = false
   for (const entry of manifest.files) {
+    if (entry.mode !== undefined && entry.mode !== '755') throw Error(`${where}: mode can only be "755"`)
+    if (Object.hasOwn(entry, 'url')) {
+      checkReleaseFile(entry, where)
+      if (entry.sha256 === null) unpublished.add(where)
+      continue
+    }
     const source = resolve(adapter, entry.from)
-    if (source !== adapter && !source.startsWith(adapter + sep)) throw Error(`${relative(root, file)}: ${entry.from} is outside its adapter`)
+    if (source !== adapter && !source.startsWith(adapter + sep)) throw Error(`${where}: ${entry.from} is outside its adapter`)
     const hash = sha256(source)
     files++
     if (entry.sha256 === hash) continue
-    stale.push(`${relative(root, file)}: ${entry.from}`)
+    stale.push(`${where}: ${entry.from}`)
     entry.sha256 = hash
     changed = true
   }
@@ -100,6 +127,6 @@ for (const file of manifests()) {
 
 if (check && stale.length) {
   console.error(`Stale or missing sha256 in:\n  ${stale.join('\n  ')}\nRun: node tools/bundle-manifest.mjs`)
-  process.exit(1)
-}
-console.log(check ? `${files} files match their manifests.` : stale.length ? `Updated ${stale.length} of ${files} hashes.` : `${files} hashes were already current.`)
+  process.exitCode = 1
+} else console.log(check ? `${files} files match their manifests.` : stale.length ? `Updated ${stale.length} of ${files} hashes.` : `${files} hashes were already current.`)
+if (unpublished.size) console.log(`Waiting for release files in: ${[...unpublished].join(', ')}.`)
