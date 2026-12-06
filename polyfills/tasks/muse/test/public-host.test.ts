@@ -27,3 +27,15 @@ test('private names and literal private addresses are refused without a lookup',
         assert.equal(await publicHost(host, lookup), false, host);
     assert.equal(await publicHost('8.8.8.8', lookup), true);
 });
+
+test('a fake-IP resolver answer is accepted for a name, not as a literal address', async () => {
+    // Grok Bot's computer resolves every name to an address in 198.18.0.0/15 and routes by name.
+    const lookup = dns({
+        'huggingface.co': ['198.18.0.1'],
+        'fake-and-private.example': ['198.19.255.254', '10.0.0.5'],
+    });
+    assert.equal(await publicHost('huggingface.co', lookup), true);
+    assert.equal(await publicHost('fake-and-private.example', lookup), false);
+    for (const host of ['198.18.0.53', '198.19.0.1', '[::ffff:198.18.0.1]'])
+        assert.equal(await publicHost(host, async () => { throw Error('no lookup expected'); }), false, host);
+});
