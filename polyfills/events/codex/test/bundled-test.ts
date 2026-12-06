@@ -113,6 +113,44 @@ test('two copies route confirmations, wake messages and colliding event IDs to t
     } finally { await Promise.all(helpers.map(h => h.stop())); }
 });
 
+test('plugin HTTP servers need one enabled owner and the declared effective credentials', () => {
+    const x = installation();
+    const url = 'http://127.0.0.1:8199/tickets';
+    const declared = { url, http_headers: { 'X-Team': 'blue' }, env_http_headers: { 'X-Key': 'TEAM_KEY' }, bearer_token_env_var: 'TOKEN' };
+    const transport = { type: 'streamable_http', ...declared, http_headers_helper: null };
+    const add = (index: number, name: string, entry: object) => {
+        const file = join(x.roots[index]!, '.mcp.json');
+        const config = JSON.parse(readFileSync(file, 'utf8'));
+        config.mcpServers[name] = entry;
+        writeFileSync(file, JSON.stringify(config));
+    };
+    add(0, 'tickets', declared);
+    const row = { name: 'tickets', enabled: true, disabled_reason: null, auth_status: 'bearer_token', transport };
+    x.rows.push(row);
+    x.listed();
+    const read = (extra = {}) => readCodexServers({ ...x.env, TOKEN: 'test', TEAM_KEY: 'key', ...extra }, undefined, { pluginScope: 'all', managedFiles: [] }).servers.tickets;
+    assert.deepEqual(read(), { url, headers: { 'X-Team': 'blue', 'X-Key': 'key', Authorization: 'Bearer test' } });
+    assert.equal(read({ TEAM_KEY: undefined }), undefined);
+    for (const changes of [{ url: url + '/other' }, { http_headers: {} }, { env_http_headers: {} },
+        { bearer_token_env_var: 'OTHER' }, { http_headers_helper: 'other' }]) {
+        Object.assign(row, { transport: { ...transport, ...changes } });
+        x.listed();
+        assert.equal(read(), undefined);
+    }
+    Object.assign(row, { transport, auth_status: 'o_auth' });
+    x.listed();
+    assert.equal(read(), undefined);
+    row.auth_status = 'bearer_token';
+    add(1, 'tickets', declared);
+    x.listed();
+    assert.equal(read(), undefined);
+    x.plugins[1]!.enabled = false;
+    x.listed();
+    assert.ok(read());
+    writeFileSync(join(x.w.codexHome, 'config.toml'), '[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');
+    assert.equal(read(), undefined);
+});
+
 test('full discovery includes effective plugin servers and keeps explicit config, scope and identity', async () => {
     const x = installation();
     x.listed(true);

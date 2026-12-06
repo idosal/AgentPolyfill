@@ -52,7 +52,9 @@ const read = name => JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME
 const [group, op, key] = process.argv.slice(2);
 const effective = read('effective.json');
 const value = group === 'plugin' && op === 'list' ? read('installed.json') :
-    group === 'mcp' && op === 'get' ? effective[key] : null;
+    group === 'mcp' && op === 'list' ? Object.values(effective).map(r => ({ name: r.name, enabled: r.enabled, disabled_reason: r.disabled_reason,
+        transport: r.transport, auth_status: r.status ?? 'unknown' })) :
+    group === 'mcp' && op === 'get' && effective[key] ? Object.fromEntries(Object.entries(effective[key]).filter(([key]) => key !== 'status')) : null;
 if (!value) process.exit(1);
 process.stdout.write(JSON.stringify(value));`;
     if (process.platform === 'win32') {
@@ -65,7 +67,7 @@ process.stdout.write(JSON.stringify(value));`;
     const save = () => { put(join(home, 'installed.json'), { installed: rows }); put(join(home, 'effective.json'), effective); };
     save();
     writeFileSync(join(home, 'config.toml'), '[mcp_servers.personal]\ncommand = "personal"\n[mcp_servers.blocked]\ncommand = "off"\nenabled = false\n');
-    return { home, env, root, add, save, stdio, put };
+    return { home, env, root, add, save, stdio, put, effective };
 }
 
 test('installed plugin servers use their effective name, transport and configuration limits', () => {
@@ -125,4 +127,40 @@ test('plugin file tools require approval and honour the effective tool list', as
         assert.equal(accepted.isError, false, accepted.text);
         assert.match(JSON.stringify(accepted.content), /plain:/);
     } finally { await c.close(); }
+});
+
+test('plugin HTTP discovery verifies the URL and credential source and preserves personal restrictions', () => {
+    const x = installation();
+    const url = 'http://127.0.0.1:8181/mcp';
+    const declaration = { url, http_headers: { 'X-Team': 'blue' }, env_http_headers: { 'X-Key': 'SHARED' }, bearer_token_env_var: 'TOKEN' };
+    const transport = { type: 'streamable_http', ...declaration, http_headers_helper: null };
+    const plain = { type: 'streamable_http', url, http_headers: null, bearer_token_env_var: null, env_http_headers: null, http_headers_helper: null };
+    x.add('catalog', { tickets: declaration, public: { url }, held: { url, auth: 'chatgpt' }, oauth: { url },
+        mismatchURL: declaration, mismatchHeader: declaration, mismatchVariable: declaration, mismatchBearer: declaration,
+        helper: { url, http_headers_helper: 'get-headers' }, disabledHTTP: { url }, sharedName: { url },
+        privateValueHTTP: { url, http_headers: { Key: '${user_config.key}' } } });
+    x.add('peer', { sharedName: { url } });
+    x.add('off-peer', { offHTTP: { url } }, { enabled: false, installed: true });
+    for (const name of ['public', 'held', 'oauth', 'sharedName', 'disabledHTTP', 'offHTTP']) x.effective[name]!.transport = plain;
+    x.effective.held!.status = 'bearer_token';
+    x.effective.oauth!.status = 'o_auth';
+    x.effective.disabledHTTP!.enabled = false;
+    x.effective.tickets!.transport = transport;
+    x.effective.tickets!.enabled_tools = ['list'];
+    x.effective.tickets!.disabled_tools = ['erase'];
+    x.effective.tickets!.status = 'bearer_token';
+    x.effective.mismatchURL!.transport = { ...transport, url: url + '/other' };
+    x.effective.mismatchHeader!.transport = { ...transport, http_headers: { 'X-Team': 'red' } };
+    x.effective.mismatchVariable!.transport = { ...transport, env_http_headers: { 'X-Key': 'TOKEN' } };
+    x.effective.mismatchBearer!.transport = { ...transport, bearer_token_env_var: 'SHARED' };
+    x.effective.helper!.transport = { ...plain, http_headers_helper: 'get-headers' };
+    x.effective.privateValueHTTP!.transport = { ...plain, http_headers: { Key: '${user_config.key}' } };
+    x.save();
+    const read = (token?: string) => codexServers({ ...x.env, TOKEN: token }, undefined, { managedFiles: [], systemFiles: [] });
+    const result = read('fixture');
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'public', 'ticket-tools', 'tickets']);
+    assert.deepEqual(result.servers.tickets, { url, headers: { 'X-Team': 'blue', 'X-Key': 'yes', Authorization: 'Bearer fixture' }, enabledTools: ['list'], disabledTools: ['erase'] });
+    assert.equal(read().servers.tickets, undefined);
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');
+    assert.equal(read('fixture').servers.tickets, undefined);
 });

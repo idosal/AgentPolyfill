@@ -31,7 +31,9 @@ the plugin puts the question to you through Codex.
 
 It reads `[mcp_servers.*]` and the declarations of installed, enabled plugins.
 A plugin's local stdio transport must match the host inventory and use a working
-directory inside its cached copy. Personal entries reserve their names. It leaves alone a server with
+directory inside its cached copy. An HTTP server needs one declaring plugin and a matching
+URL, static headers and credential variable names. Personal entries reserve
+their names and HTTP URLs. Plugin header commands and Codex-held sign-ins are skipped. It leaves alone a server with
 `enabled = false`, or one Codex runs in another environment.
 
 Where a managed Codex policy says anything about MCP servers, the plugin

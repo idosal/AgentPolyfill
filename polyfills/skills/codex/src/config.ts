@@ -16,7 +16,7 @@
 //     helper connects to none, because it cannot apply that policy.
 //
 // Not read: a project's `.codex/config.toml`, profiles, `/etc/codex/config.toml`, and
-// Codex's stored sign-ins. Enabled plugins can supply local stdio servers.
+// Codex's stored sign-ins. Enabled plugins can supply local stdio and Streamable HTTP servers.
 //
 // `[[skills.config]]` (Codex's own per-skill enable and disable, by path or name) is
 // read too: a served skill turned off there is not offered, loaded or read.

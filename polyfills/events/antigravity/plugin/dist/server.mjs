@@ -758,7 +758,7 @@ async function runStop(dir) {
 }
 
 // polyfills/events/codex/src/version.ts
-var VERSION = "0.4.0";
+var VERSION = "0.4.1";
 
 // polyfills/events/codex/src/words.ts
 var SERVER_NAME = "mcp-events";

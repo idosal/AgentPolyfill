@@ -97,11 +97,14 @@ instructions to the model, are what tell it apart from what you typed.
   runs those without asking.
 - **It connects only where Codex does, and with only what Codex would use.**
   - It reads `[mcp_servers.*]` from `$CODEX_HOME/config.toml`.
-  - For plugin-shipped servers, it matches enabled local stdio transports in
+  - For plugin-shipped servers, it matches enabled stdio and Streamable HTTP transports in
     `codex mcp list --json` against declarations in enabled plugins in the
     installed cache. It checks the command, arguments, environment and
-    working directory. A personal entry reserves its name. Plugin HTTP
-    servers, remote environments and missing required variables are skipped.
+    working directory for stdio. For HTTP it verifies one declaring plugin, the
+    exact URL, static headers and credential variable names. A personal
+    entry reserves its name and URL, including when disabled. HTTP header
+    commands, remote environments, missing variables and servers requiring
+    Codex's stored sign-in are skipped.
   - Combining extends trust across participating plugins. Code from the
     serving plugin starts servers declared by another plugin using the
     command, arguments, working directory and environment in that verified
@@ -110,7 +113,7 @@ instructions to the model, are what tell it apart from what you typed.
     `"combine": false` in `bundle.json`. Election reads local metadata and
     never loads a peer helper. A version marker identifies a participant.
     It does not authenticate the publisher or attest to the helper's code.
-  - Before opening an upstream or its watch state, a 0.4.0 bundle must hold
+  - Before opening an upstream or its watch state, a claim-aware bundle must hold
     the declaring owner's claim for the thread named by Codex. The key is
     the thread UUID and a digest of the owner name and marketplace. Its
     private directory is `$CODEX_HOME/events-claims/`, independent of all

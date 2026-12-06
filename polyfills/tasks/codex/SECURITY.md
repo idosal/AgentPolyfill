@@ -137,7 +137,10 @@ a question the plugin writes, standing in for one Codex would ask.
   parser's message, which quotes the text around the error.
 - Discovery reads personal configuration, enabled plugin manifests and the
   effective transport and tool lists reported by Codex. Plugin servers must
-  have a unique name and a working directory inside the installed copy.
+  have a unique name. Stdio needs a working directory inside the installed
+  copy. HTTP needs a matching URL, static headers and credential variable
+  names. Personal entries reserve their names and HTTP URLs. Plugin HTTP
+  header commands and servers requiring Codex-held sign-ins are skipped.
   The same start approval applies. Codex keeps its stored sign-ins private.
 - **Where your organisation manages Codex's MCP servers,** it connects to none.
 

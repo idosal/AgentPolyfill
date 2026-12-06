@@ -2,7 +2,7 @@
 
 File tool approval, download origin restrictions and integrity checks apply to plugin servers and personal servers alike.
 
-How this client (mcp-files for Codex, 0.1.1) stands against the File Uploads and Downloads
+How this client (mcp-files for Codex, 0.1.2) stands against the File Uploads and Downloads
 extension, **Experimental**, at commit `8a859b8` of
 `modelcontextprotocol/experimental-ext-file-uploads`. The rules, with their ids and where
 each is written, are in [`../../core/docs/client-rules.md`](../../core/docs/client-rules.md).
@@ -90,3 +90,9 @@ Everystate, with traces of the shared download code.
 | An installed copy of the plugin saves a file, where Node doesn't detect ES modules | plugin "an installed copy…" |
 | Codex's `enabled`, `enabled_tools` and `disabled_tools` are honoured | flow "K0, K2, K3…" |
 | The plugin doesn't connect to itself | flow "the plugin never connects to itself…" |
+
+## Plugin HTTP servers
+
+On Codex 0.172.0, a verified plugin Streamable HTTP declaration uses the
+same credential variables and static headers as a personal server. Servers
+requiring Codex-held sign-ins are skipped. File approval and download limits apply to both sources.

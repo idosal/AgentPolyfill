@@ -95,7 +95,12 @@ function client(job: Job, env: NodeJS.ProcessEnv) {
 export function combined(leader: Plugin, members: Plugin[], rows: unknown[], claims: ServiceClaims): ServerOptions {
     const clients = members.map(owner => {
         const env = environmentFor(leader, owner);
-        const table = readCodexServers(env, undefined, { pluginScope: owner, inventoryRows: rows });
+        const launcher = owner.servers[owner.name + '-events'] as Launcher;
+        // A peer can use only variables forwarded to its launcher and its own literal values.
+        const httpEnv = owner.id === leader.id ? env : {
+            ...Object.fromEntries((launcher.env_vars ?? []).map(key => [key, env[key]])), ...launcher.env
+        };
+        const table = readCodexServers(env, undefined, { pluginScope: owner, inventoryRows: rows, httpEnv });
         return client({ owner, serving: leader.name, table }, env);
     });
     const names = members.map(p => p.name);

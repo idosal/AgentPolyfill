@@ -128,16 +128,22 @@ At startup the helper reads
 `codex plugin list --json` and each enabled plugin's cached
 `.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
 file. The default is `.mcp.json`. Inline declarations are skipped. The helper
-verifies each declared server key
-and local stdio transport with `codex mcp get <key> --json`. Discovery runs no
-publisher code. A personal entry reserves its name, even when disabled.
+matches the server key and transport against `codex mcp get <key> --json`.
+For HTTP it also checks the transport and sign-in status in
+`codex mcp list --json`. A personal entry reserves its name, even when disabled.
 A personal copy with the same command, arguments, working directory and
-environment keeps its configured name and permissions.
+environment keeps its configured name and permissions. A personal HTTP entry
+reserves its URL even under a different name or when disabled.
 
-Set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+A plugin declares Streamable HTTP with `url` in its MCP file. It can set
+`http_headers`, `env_http_headers` and `bearer_token_env_var`. The URL,
+headers and variable names must match the effective transport. The helper
+uses credential variables only when Codex passes them to it. It skips HTTP
+header commands and servers that require a sign-in held by Codex.
+
+For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
 the session directory, which the helper cannot recover. The helper skips
-plugin HTTP servers (no plugin directory identifies their origin), remote
-environments, host sign-ins, ambiguous names, manifest and launch paths
+remote environments, host sign-ins, ambiguous names, manifest and launch paths
 outside the installed copy, and declarations containing `${...}`.
 Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
 to the helper and distinct from names in the server's `env` table. Entries

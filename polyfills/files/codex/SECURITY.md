@@ -110,8 +110,11 @@ as Codex runs them. A local server that takes a variable Codex doesn't pass to t
 isn't started.
 
 Discovery reads personal configuration, enabled plugin manifests and the
-effective transport and tool lists reported by Codex. A plugin server must
-have a unique name and a working directory inside the installed copy. The
+effective transport and tool lists reported by Codex. A plugin server must have a unique
+name. Stdio needs a working directory inside the installed copy. HTTP needs
+a matching URL, static headers and credential variable names. Personal
+entries reserve their names and HTTP URLs. Plugin HTTP header commands
+and servers requiring Codex-held sign-ins are skipped. The
 same approval and file checks apply. `MCP_FILES_CONFIG` replaces both
 sources. Codex keeps its stored sign-ins private. Where your organisation manages
 Codex's MCP servers, it connects to none.

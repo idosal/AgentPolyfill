@@ -1,5 +1,5 @@
 // Codex 0.172 reports the effective transport without its origin. Match local
-// stdio transports to declarations in the enabled plugin's installed copy.
+// transports to declarations in the enabled plugin's installed copy.
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -182,19 +182,52 @@ function matches(declared: Table, transport: Table, root: string, env: NodeJS.Pr
         && isDeepStrictEqual(declared.env_vars ?? [], transport.env_vars ?? []);
 }
 
-export function pluginServers(home: string, env: NodeJS.ProcessEnv, owner?: Plugin, inventoryRows?: unknown[]): Table {
-    if (!owner && !existsSync(join(home, 'plugins', 'cache'))) return {};
-    const plugins = owner ? [owner] : (installed(env) ?? []).filter(p => p.name !== 'mcp-events').flatMap(p => installedCopy(p, home) ?? []);
+// Codex 0.172.0 reports absent HTTP transport fields as null.
+function httpTransport(d: Table): Table | undefined {
+    if (typeof d.url !== 'string' || !/^https?:\/\//i.test(d.url) || d.command !== undefined ||
+        (d.type !== undefined && d.type !== 'http' && d.type !== 'streamable_http') ||
+        d.headers !== undefined || d.http_headers_helper != null || d.auth || d.oauth ||
+        d.enabled === false || (d.environment_id && d.environment_id !== 'local')) return;
+    const variable = (value: unknown) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
+        && !Object.hasOwn(Object.prototype, value);
+    if (d.bearer_token_env_var != null && !variable(d.bearer_token_env_var)) return;
+    for (const [headers, valid] of [[d.http_headers, (v: unknown) => typeof v === 'string'], [d.env_http_headers, variable]] as const) {
+        if (headers != null && (!table(headers) || !Object.entries(headers).every(([key, value]) =>
+            !Object.hasOwn(Object.prototype, key) && valid(value)))) return;
+    }
+    const t = { type: 'streamable_http', url: d.url, bearer_token_env_var: d.bearer_token_env_var ?? null,
+        http_headers: d.http_headers ?? null, env_http_headers: d.env_http_headers ?? null, http_headers_helper: null };
+    if (!JSON.stringify(t).includes('${')) return t;
+}
+
+export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, owner?: Plugin, inventoryRows?: unknown[]): Table {
+    if (!existsSync(join(home, 'plugins', 'cache'))) return {};
+    const copies = () => (installed(env) ?? []).flatMap(p => installedCopy(p, home) ?? []);
+    const plugins = owner ? [owner] : copies();
     if (!plugins.length) return {};
     const rows = inventoryRows ?? inventory('mcp', env);
     if (!Array.isArray(rows)) return {};
     const found = new Map<string, Table>();
+    let all = owner ? undefined : plugins;
     for (const row of rows) {
-        if (!table(row) || row.enabled !== true || row.disabled_reason || row.auth_status !== 'unsupported' || typeof row.name !== 'string' || !table(row.transport)) continue;
-        for (const plugin of plugins) {
-            const declared = plugin.servers[row.name];
-            if (!table(declared) || launcherFile(declared) || !matches(declared, row.transport, plugin.root, env)) continue;
-            found.set(row.name, row.transport);
+        if (!table(row) || row.enabled !== true || row.disabled_reason || typeof row.name !== 'string' || !table(row.transport)) continue;
+        const name = row.name;
+        if (Object.hasOwn(personal, name) || !plugins.some(p => p.name !== 'mcp-events' && Object.hasOwn(p.servers, name))) continue;
+        if (row.transport.type === 'streamable_http') {
+            if (!['unknown', 'unsupported', 'bearer_token'].includes(String(row.auth_status))) continue;
+            const owners = (all ??= copies()).filter(p => Object.hasOwn(p.servers, name));
+            if (owners.length !== 1 || owners[0]!.name === 'mcp-events' || (owner && owners[0]!.id !== owner.id)) continue;
+            const declared = owners[0]!.servers[name];
+            if (!table(declared) || !isDeepStrictEqual(httpTransport(declared), row.transport)) continue;
+            if (Object.values(personal).some(s => table(s) && s.url === declared.url)) continue;
+            found.set(name, { url: declared.url, http_headers: declared.http_headers,
+                env_http_headers: declared.env_http_headers, bearer_token_env_var: declared.bearer_token_env_var });
+        } else if (row.auth_status === 'unsupported') {
+            for (const plugin of plugins) {
+                const declared = plugin.servers[name];
+                if (plugin.name === 'mcp-events' || !table(declared) || launcherFile(declared) || !matches(declared, row.transport, plugin.root, env)) continue;
+                found.set(name, row.transport);
+            }
         }
     }
     return Object.fromEntries(found);

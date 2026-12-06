@@ -29,7 +29,7 @@ function codex(...args) {
     return execFileSync('codex', args, { env, cwd: dir, encoding: 'utf8', timeout: 20000 });
 }
 
-function setup() {
+function setup(httpURL) {
     mkdirSync(home);
     writeFileSync(partialCLI, `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
@@ -66,7 +66,8 @@ if (args.join(' ') === 'plugin list --json' && process.cwd().split(sep).includes
         const prefix = name.toUpperCase().replaceAll('-', '_') + '_EVENTS_';
         const entry = JSON.parse(template.replaceAll('alpha-kit', name).replaceAll('ALPHA_KIT_EVENTS_', prefix).replace('./lib/events/', './' + folder + '/'));
         json(join(plugin, '.mcp.json'), { mcpServers: {
-            [name]: { command: 'node', args: ['./tickets.mts'], cwd: '.', env: { FIXTURE_UPSTREAM: join(dir, name + '.feed') } },
+            [name]: name === owners[1] ? { url: httpURL, http_headers: { 'X-Team': 'tickets' } }
+                : { command: 'node', args: ['./tickets.mts'], cwd: '.', env: { FIXTURE_UPSTREAM: join(dir, name + '.feed') } },
             ...entry
         } });
     }
@@ -258,7 +259,7 @@ async function phase(label, full, watches, off = false) {
                 continue;
             }
             const servers = JSON.parse(content.slice(content.indexOf('\n') + 1)).servers.map(s => s.server).sort();
-            assert.deepEqual(servers, full ? [...owners, 'personal'].sort() : combined ? owners : [name.slice(0, -7)]);
+            assert.deepEqual(servers, full ? [...owners, 'personal'].sort() : combined ? owners : [name.slice(0, -7)], content);
             console.log(label, name, 'lists', servers.join(', '));
         }
         if (watches) {
@@ -317,11 +318,38 @@ async function phase(label, full, watches, off = false) {
     }
 }
 
+const publisher = createServer(async (req, res) => {
+    if (req.method !== 'POST') return res.writeHead(405).end();
+    if (req.headers['x-team'] !== 'tickets') return res.writeHead(401).end();
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { id, method, params } = JSON.parse(Buffer.concat(chunks).toString());
+    if (id === undefined) return res.writeHead(202).end();
+    const capabilities = { tools: {}, extensions: { 'io.modelcontextprotocol/events': {} } };
+    let result;
+    if (method === 'server/discover') result = { resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities,
+        _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'tickets', version: '1' } }, ttlMs: 0, cacheScope: 'private' };
+    if (method === 'initialize') result = { protocolVersion: '2025-11-25', capabilities, serverInfo: { name: 'tickets', version: '1' } };
+    if (method === 'tools/list') result = { tools: [] };
+    if (method === 'events/list') result = { resultType: 'complete', events: [{ name: 'ticket.created', delivery: ['poll'], description: 'Ticket opened', payloadSchema: { type: 'object' } }] };
+    if (method === 'events/poll') {
+        const feed = readFileSync(join(dir, owners[1] + '.feed'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+        result = { resultType: 'complete', events: feed.slice(Number(params.cursor ?? feed.length)), cursor: String(feed.length), hasMore: false, truncated: false, nextPollMs: 350 };
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        jsonrpc: '2.0', id, ...(result ? { result } : { error: { code: -32601, message: 'Method not found' } })
+    }));
+});
 try {
-    setup();
+    const httpURL = 'http://127.0.0.1:' + await listen(publisher) + '/mcp';
+    setup(httpURL);
     console.log(codex('--version').trim());
     codex('plugin', 'marketplace', 'add', market);
     for (const owner of owners) codex('plugin', 'add', owner + '@local-events');
+    const remote = JSON.parse(codex('mcp', 'get', owners[1], '--json'));
+    assert.equal(remote.name, owners[1]);
+    assert.deepEqual(remote.transport, { type: 'streamable_http', url: httpURL, bearer_token_env_var: null,
+        http_headers: { 'X-Team': 'tickets' }, env_http_headers: null, http_headers_helper: null });
     await phase('bundled', false, true);
     await phase('partial', false, true);
     await phase('partial-peer', false, true);
@@ -349,5 +377,7 @@ try {
     await phase('dismiss', false, false);
     await phase('refused', false, false);
 } finally {
+    publisher.closeAllConnections();
+    await new Promise(resolve => publisher.close(resolve));
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

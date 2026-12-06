@@ -40,7 +40,7 @@ To remove it, run `codex plugin remove mcp-events@agent-polyfill`.
 
 ## Bundle Events in another plugin
 
-On Codex 0.172.0, a plugin can ship Events for its local stdio servers.
+On Codex 0.172.0, a plugin can ship Events for its local stdio and Streamable HTTP servers.
 One copy can serve several publishers through its six tools. Each publisher
 has at most one serving copy per thread. Starting a watch uses Codex's normal approval. The bundle adds no skill or slash command.
 
@@ -113,16 +113,20 @@ off and saves no answer. A later interactive session can ask again.
 
 The owner manifest can name the MCP JSON file with a relative `mcpServers`
 path. The default is `.mcp.json`. The bundle checks its installed path,
-owner manifest and Codex's enabled server inventory. Each upstream needs an
+owner manifest and Codex's enabled server inventory. Each stdio upstream needs an
 explicit `cwd` inside the owner plugin, usually `"."`. Its command,
 arguments, working directory and environment must match the inventory.
 A name in the person's own configuration is reserved, even when disabled.
 `MCP_EVENTS_SERVERS` and `MCP_EVENTS_SKIP` can narrow the list.
 `MCP_EVENTS_CONFIG` cannot redirect a bundle.
 
-Use this layout for local stdio servers that both helpers can start.
-A missing forwarded variable, a remote environment, a plugin HTTP transport
-or an unverifiable declaration is skipped. Plugin inventory comes from the
+For Streamable HTTP, declare `url` in the plugin's MCP file. Optional
+`http_headers`, `env_http_headers` and `bearer_token_env_var` must match
+Codex's effective transport. A combined copy can use a peer launcher's
+literal variables and variables forwarded to both launchers. A personal
+entry for the same URL takes precedence, even under another name.
+Missing variables, ambiguous HTTP names, header commands, remote
+environments and servers that require Codex's stored sign-in are skipped. Plugin inventory comes from the
 local CLI. Session-only configuration overrides and remote inventories are
 outside its view. Neither helper uses Codex's stored credentials.
 
@@ -252,7 +256,7 @@ your session, and what happens when something is missing or you say no.
    failed to start, and nothing else happens.
 3. **An MCP server with events in your Codex configuration.** That is, a
    server added with `codex mcp add`, or a `[mcp_servers.<name>]` table in
-   `$CODEX_HOME/config.toml`, or an enabled local stdio server shipped by a plugin. A
+   `$CODEX_HOME/config.toml`, or a local stdio or Streamable HTTP server shipped by an enabled plugin. A
    server you sign in to through Codex (`codex mcp login`, OAuth) doesn't work
    ([Servers that need sign-in](#servers-that-need-sign-in)).
 4. **Ask for a watch**, in plain words. Starting and stopping a watch go
@@ -450,7 +454,7 @@ differ:
 | Asking before a tool runs | Claude Code asks the first time Claude uses each tool, in the default permission mode | `watch_event` and `unwatch_event` go through Codex's approval; the four tools that only read run without asking |
 | How a wake arrives | `$.prompt.submit`, shown as "Prompt from the mcp-events plugin" | `codex queue --thread <id> --message "[mcp-events] …" --resume`, an input message whose first line says it's from the plugin |
 | After 30 wakes in an hour | Not woken again until you send a message | Not woken again for an hour, or until you write and Codex calls one of the plugin's tools in that turn (this needs Codex 0.172's turn metadata) |
-| Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | Personal servers in `config.toml` and matching local stdio servers from enabled plugins |
+| Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | Personal servers in `config.toml` and matching stdio and Streamable HTTP servers from enabled plugins |
 | Servers it can't reach | `/mcp` OAuth sign-in, and claude.ai connectors | `codex mcp login`, OAuth, `auth = "chatgpt"`; and tokens in variables that don't reach the helper |
 | Setting up your own relay | `/mcp-events:relay-setup` inside Claude Code, or by hand | By hand, from a clone. The same relay serves both forms |
 | A session you come back to | Watches pick up when Claude Code starts in the project again | A resumed session's watches start at its first call of one of the plugin's tools |
@@ -568,7 +572,7 @@ The changes both hosts would need are in
 - **Credentials from environment variables** reach the plugin only if the
   plugin names them ([Servers that need credentials](#servers-that-need-credentials)).
 - **Server discovery.** The full plugin reads personal servers from
-  `config.toml` and local stdio servers from enabled plugins as described in
+  `config.toml` and local stdio or Streamable HTTP servers from enabled plugins as described in
   [Bundle Events in another plugin](#bundle-events-in-another-plugin).
   A custom `MCP_EVENTS_CONFIG` replaces both sources. Project-only servers
   are outside this scope.

@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Codex
 
-The Codex Events adapter 0.4.0 implements the Final text of SEP-3415 with
+The Codex Events adapter 0.4.1 implements the Final text of SEP-3415 with
 the [shared client](../../core). The [clause table](../../claude-code/docs/conformance.md)
 covers 86 client clauses. With `MCP_EVENTS_PRE_STANDARD=off`, 80 apply and
 6 are inapplicable. The default has two documented exceptions, CAP-2 and
@@ -36,7 +36,9 @@ CAP-4, for servers that use the earlier capability declaration.
 ### Bundled copies
 
 On Codex 0.172.0 an active bundle uses the same SEP-3415 client and six
-tools. Its client name is `<owner>-events` (CAP-1). Its watches and events
+tools. Full and bundled copies can use a verified plugin Streamable HTTP
+transport with static headers or credentials supplied to the helper.
+Servers that require a Codex-held sign-in are skipped. Its client name is `<owner>-events` (CAP-1). Its watches and events
 belong to an owner and a thread under `bundled-events/<owner>@<marketplace>/` (SEC-5).
 Its wake identifies the tool namespace for those event IDs. An inactive
 bundle creates no watch and makes no Events requests. A bundle with `ask`
@@ -46,7 +48,7 @@ identifies the declaring owner in its answers and wake messages. Each
 declaring owner keeps its client identity, watches, cursors, stored events
 and wake budget when the serving plugin changes.
 
-With 0.4.0 claim-aware copies in one private local Codex home, at most one
+With claim-aware copies (0.4.0 or later) in one private local Codex home, at most one
 helper serves each declaring plugin in each thread. The key in
 `$CODEX_HOME/events-claims/` combines the thread UUID with a digest of
 `<owner>@<marketplace>`. Election gives the preferred copy the first

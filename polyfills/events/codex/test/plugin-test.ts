@@ -40,9 +40,9 @@ describe('the plugin folder', () => {
         const server = mcp.mcpServers['mcp-events']!;
         assert.deepEqual([server.command, server.args, server.cwd], ['node', ['./dist/helper.js'], '.']);
         // Every setting the helper reads reaches it: Codex passes a plugin's server only the variables it names.
-        const helper = readdirSync(join(ROOT, 'src'))
-            .map((f) => readFileSync(join(ROOT, 'src', f), 'utf8'))
-            .concat(readdirSync(join(ROOT, '..', 'core', 'src')).map((f) => readFileSync(join(ROOT, '..', 'core', 'src', f), 'utf8')))
+        const helper = [join(ROOT, 'src'), join(ROOT, '..', 'core', 'src')]
+            .flatMap(dir => readdirSync(dir, { recursive: true }).map(String)
+                .filter(file => file.endsWith('.ts')).map(file => readFileSync(join(dir, file), 'utf8')))
             .join('\n');
         const read = new Set([...helper.matchAll(/env\.(MCP_EVENTS_[A-Z_]+)/g)].map((m) => m[1]!));
         // For tests on this machine only: plain http and stand-ins (DEV), and a short relay backoff.

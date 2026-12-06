@@ -2,7 +2,7 @@
 
 The effective tool list and the start approval apply to plugin servers and personal servers alike.
 
-How this client (mcp-tasks for Codex, 0.1.2) stands against SEP-2663 (Final)
+How this client (mcp-tasks for Codex, 0.1.3) stands against SEP-2663 (Final)
 and the ext-tasks specification at revision 2026-07-28, at commit `cc9aaac` of
 `modelcontextprotocol/ext-tasks`. The rules, with their ids and where each is
 written, are in [`../../core/docs/client-rules.md`](../../core/docs/client-rules.md).
@@ -104,3 +104,9 @@ only the person answers. The presentation isn't quite, and the README says so.
 | The headers helper | http "the http_headers_helper runs…"; core "the headers helper…" |
 | The earlier (2025-11-25) form left alone | flow "a server with only the 2025-11-25 form…" |
 | No test can reach an installed `codex` or `gh` | `test/harness.ts`, `assertNoOwnersTools()`, run in every test file |
+
+## Plugin HTTP servers
+
+On Codex 0.172.0, a verified plugin Streamable HTTP declaration uses the
+same credential variables and static headers as a personal server. Servers
+requiring Codex-held sign-ins are skipped. Tool permissions and approval for each task start apply to both sources.

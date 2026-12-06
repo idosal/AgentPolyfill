@@ -64,9 +64,28 @@ function localPath(arg: string, root: string, cwd: string): boolean {
     return inside(root, realpathSync.native(path));
 }
 
+// Codex 0.172.0 reports absent HTTP transport fields as null.
+function httpTransport(d: Table): Table | undefined {
+    if (typeof d.url !== 'string' || !/^https?:\/\//i.test(d.url) || d.command !== undefined ||
+        (d.type !== undefined && d.type !== 'http' && d.type !== 'streamable_http') ||
+        d.headers !== undefined || d.http_headers_helper != null || d.auth || d.oauth ||
+        d.enabled === false || (d.environment_id && d.environment_id !== 'local')) return;
+    const variable = (value: unknown) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
+        && !Object.hasOwn(Object.prototype, value);
+    if (d.bearer_token_env_var != null && !variable(d.bearer_token_env_var)) return;
+    for (const [headers, valid] of [[d.http_headers, (v: unknown) => typeof v === 'string'], [d.env_http_headers, variable]] as const) {
+        if (headers != null && (!table(headers) || !Object.entries(headers).every(([key, value]) =>
+            !Object.hasOwn(Object.prototype, key) && valid(value)))) return;
+    }
+    const t = { type: 'streamable_http', url: d.url, bearer_token_env_var: d.bearer_token_env_var ?? null,
+        http_headers: d.http_headers ?? null, env_http_headers: d.env_http_headers ?? null, http_headers_helper: null };
+    if (!JSON.stringify(t).includes('${')) return t;
+}
+
 function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | undefined {
     const { root, declaration: d } = candidate;
     if (d.enabled === false || d.auth || d.oauth || (d.environment_id && d.environment_id !== 'local')) return;
+    if (d.url !== undefined) return httpTransport(d);
     if (typeof d.command !== 'string' || !d.command || typeof d.cwd !== 'string' || !d.cwd) return;
     const args = d.args ?? [];
     const forwarded = d.env_vars ?? [];
@@ -85,6 +104,7 @@ function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | und
 
 // A personal copy keeps its name and policy, including an explicit disable.
 function personalCopy(personal: Table, expected: Table, home: string): boolean {
+    if (expected.type === 'streamable_http') return Object.values(personal).some(server => table(server) && server.url === expected.url);
     return Object.values(personal).some(server => {
         if (!table(server) || server.command !== expected.command || typeof server.cwd !== 'string' || !server.cwd) return false;
         if (!isDeepStrictEqual(server.args ?? [], expected.args) || !isDeepStrictEqual(table(server.env) ? { ...server.env } : server.env ?? {}, expected.env)
@@ -130,6 +150,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
             candidates.set(name, unique ? { declaration, root: plugin.root } : null);
         }
     }
+    let httpRows: unknown;
     const found = new Map<string, Table>();
     for (const [name, candidate] of candidates) {
         if (!candidate) continue;
@@ -138,16 +159,30 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
         const row = inventory(['mcp', 'get', name]);
         if (!table(row) || row.name !== name || row.enabled !== true || row.disabled_reason !== null || !table(row.transport)) continue;
         const t = row.transport;
-        if (typeof t.cwd !== 'string' || !isAbsolute(t.cwd)) continue;
-        let cwd: string;
-        try {
-            cwd = realpathSync.native(t.cwd);
-        } catch {
-            continue;
+        if (expected.type === 'streamable_http') {
+            if (!isDeepStrictEqual(t, expected)) continue;
+            // get reports tool permissions. list reports whether Codex holds the sign-in.
+            httpRows ??= inventory(['mcp', 'list']) ?? [];
+            if (!Array.isArray(httpRows)) continue;
+            const matches = httpRows.filter(r => table(r) && r.name === name);
+            const [listed] = matches;
+            if (matches.length !== 1 || listed.enabled !== true || listed.disabled_reason !== null ||
+                !['unknown', 'unsupported', 'bearer_token'].includes(listed.auth_status) ||
+                !isDeepStrictEqual(listed.transport, expected)) continue;
+        } else {
+            if (typeof t.cwd !== 'string' || !isAbsolute(t.cwd)) continue;
+            try {
+                if (!isDeepStrictEqual({ ...t, cwd: realpathSync.native(t.cwd), env: t.env ?? {} }, expected)) continue;
+            } catch {
+                continue;
+            }
         }
-        if (!isDeepStrictEqual({ ...t, cwd, env: t.env ?? {} }, expected)) continue;
         if (![row.enabled_tools, row.disabled_tools].every(v => v === null || strings(v))) continue;
-        found.set(name, { ...expected, enabled_tools: row.enabled_tools, disabled_tools: row.disabled_tools });
+        const config = expected.type === 'streamable_http' ? {
+            url: expected.url, http_headers: expected.http_headers, env_http_headers: expected.env_http_headers,
+            bearer_token_env_var: expected.bearer_token_env_var
+        } : expected;
+        found.set(name, { ...config, enabled_tools: row.enabled_tools, disabled_tools: row.disabled_tools });
     }
     return Object.fromEntries(found);
 }
