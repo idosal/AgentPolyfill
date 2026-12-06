@@ -14,6 +14,8 @@
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { familyOff } from '../../core/src/bundle/family.ts';
+import { eventsFamily } from './events-family.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -58,7 +60,7 @@ export type OwnerScope = {
 
 export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = process.env, scope?: OwnerScope): Promise<{ stop: () => Promise<void> }> {
     configureHost(COPILOT);
-    const off = env.MCP_EVENTS_OFF === '1';
+    const off = familyOff(eventsFamily, env);
     const base = env.MCP_EVENTS_STATE || join(copilotHome(env), 'mcp-events');
     mkdirSync(base, { recursive: true, mode: 0o700 });
 
@@ -152,7 +154,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     };
 
     let stopping = false;
-    const tableForSession = () => sessionServers(session?.rpc, env, 'mcp-events', log, scope?.plugin);
+    const tableForSession = () => sessionServers(session?.rpc, env, eventsFamily.full, log, scope?.plugin);
     let discovery: Promise<void> | undefined;
     let discovered = false;
     /** Connects to each server Copilot uses once, and keeps those that offer events. */

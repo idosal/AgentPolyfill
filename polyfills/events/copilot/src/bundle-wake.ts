@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
+import { eventsFamily } from './events-family.ts';
 import { lockAction } from './bundle-lock.ts';
 import { WakeBudget, wakeLimits } from '../../core/src/wake.ts';
 import { sendWake } from './waker.ts';
@@ -10,7 +11,7 @@ import type { JoinedSession } from './main.ts';
 export function sessionBudget(home: string, session: JoinedSession, env: NodeJS.ProcessEnv) {
     const id = session.sessionId.toLowerCase();
     const lock = () => lockAction(home, id, 'wake');
-    const folder = join(home, 'events-wake');
+    const folder = join(home, eventsFamily.names.wake);
     mkdirSync(folder, { mode: 0o700, recursive: true });
     const budget = () => {
         const b = new WakeBudget(wakeLimits(env), join(folder, id + '.json'), { liftAfterMs: 3600000 });
