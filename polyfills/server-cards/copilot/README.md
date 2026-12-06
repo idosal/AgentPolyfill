@@ -285,6 +285,30 @@ Checked in Copilot CLI 1.0.115, installed from a clone as a marketplace. The
 MCP conformance suite has no Server Card scenarios, so there is no upstream
 run to report.
 
+## Bundle Server Cards in another plugin
+
+Run the setup command from the AgentPolyfill checkout. Repeat `--origin` for
+each site your plugin publishes.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host copilot server-cards --origin https://docs.example.com
+```
+
+Setup registers `<plugin>-cards` and copies the files into `lib/server-cards/`.
+That folder's `bundle.json` accepts up to 64 origins and defaults to
+`"ask": false` and `"combine": true`. Empty or invalid lists contribute no
+origins. Among recognized copies, the newest serves the union, with plugin name
+breaking a version tie. Set `"combine": false` to serve only your plugin. The
+discovery tool returns checked Server Cards and Copilot add commands as text.
+
+With `"ask": true`, an interactive Copilot session offers “Not now” and
+“Turn on” through MCP elicitation. Unattended sessions leave an unanswered
+copy off. From the installed folder, run `node choice.mjs on`,
+`node choice.mjs off` or `node choice.mjs reset`, then restart open sessions.
+An enabled full plugin or `MCP_SERVER_CARDS_DISABLED=1` suppresses every copy.
+
+[Bundle manifest](bundle-manifest.json) · [Installed guide](bundle/README.md)
+
 ## Development
 
 From this folder (`polyfills/server-cards/copilot`):

@@ -92,6 +92,24 @@ plugin's steps goes to that file. It holds no header values, no environment,
 and nothing `copilot mcp get` printed. The cards a session showed are kept in
 memory, in the plugin's process, for that session.
 
+## Bundled copy
+
+The plain MCP server gets installed plugin identities from a headless Copilot
+inventory request and passes them to the Copilot bundle kit. It exposes no
+tools when the kit cannot identify its installation. Each participating copy
+contributes only the origins in its own `bundle.json`. The read-only lookup
+uses Fetch with manual redirects, omits credentials, and reads catalogs and
+cards only on the selected origin. The add command is shell-quoted text.
+This copy never executes it or accesses the person's MCP server configuration.
+
+The kit checks the owner’s installed manifest, its local server declaration,
+and the copy’s release marker. A saved off excludes that owner from combined
+lookups. For `"ask": true`, the copy checks the parent Copilot terminal and
+the client’s form capability before asking. Only selecting “Turn on” enables
+access. An unavailable form leaves the answer pending and sends a notice once.
+The installed `node choice.mjs on|off|reset` command uses the same owner lock
+and choice file. Each lookup checks the current installations and choices again.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a
