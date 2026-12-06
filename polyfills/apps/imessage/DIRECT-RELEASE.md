@@ -1,6 +1,6 @@
 # MCP Apps for Messages • direct delivery
 
-Direct delivery adds tappable app replies to existing one-to-one Hermes BlueBubbles and Claude Code iMessage Channels conversations. It requires the recipient's Messages extension, a channel provider that can send signed app cards from the agent's existing line, and a reachable MCP server. The first eligible reply asks the recipient to review the server and send a confirmation in the same conversation. Later replies take one tap. The sender may go offline once the encrypted reply arrives.
+Direct delivery adds tappable app replies to existing one-to-one Hermes BlueBubbles and Claude Code iMessage Channels conversations. It requires the recipient's Messages extension, a channel provider that can send signed app cards from the agent's existing line, and a reachable MCP server marked with `"direct": true`. The first eligible reply asks the recipient to review the server and send a confirmation in the same conversation. Later replies take one tap. The sender may go offline once the encrypted reply arrives.
 
 ## Build
 
@@ -19,7 +19,7 @@ Create a private state directory with `mkdir -m 700 ~/imessage-mcp-state`. Keep 
   "socket": "/Users/YOU/imessage-mcp-state/agent.sock",
   "chatId": "iMessage;-;+12025550100",
   "serverName": "budget",
-  "mcpServers": { "budget": { "url": "https://budget.example/mcp" } },
+  "mcpServers": { "budget": { "url": "https://budget.example/mcp", "direct": true } },
   "sendblue": {
     "fromNumber": "+12025550101",
     "teamId": "YOURTEAMID",
@@ -32,7 +32,7 @@ Run `node agent-service.mjs /absolute/path/to/service.json`. It should print `Na
 
 ## Which apps open directly
 
-The recipient independently reads the original UI resource from an anonymous HTTPS Streamable HTTP server. The extension verifies the resource's digest, enforces its isolated default policy and supplies the captured input and full result to the original app. Controls that run inside the view work locally. Direct mode advertises no upstream tool or resource operations to the view. Configure `direct: false` for apps requiring such operations, private reachability or sender-session state. Local command servers, protected endpoints, unsupported permissions and oversized captures use normal channel text. HTML is limited to 2 MiB, the expanded invocation to 64 KiB, and the entire message-state URL to 5,000 characters. Direct template bubbles display the agent's caption and optional provider artwork. The separate gateway mode supports richer app snapshots.
+Direct delivery shows the full server URL, including its path, to the recipient. Mark only servers whose URL grants no access by itself. Unmarked servers use the ordinary channel reply. The recipient reads the original UI resource from an anonymous HTTPS Streamable HTTP server. The extension verifies the resource's digest, enforces its isolated default policy and supplies the captured input and full result to the original app. Controls that run inside the view work locally. Direct mode advertises no upstream tool or resource operations to the view. Leave `direct` unset for apps that need these operations, a private network or sender-session state. Local command servers, protected endpoints, unsupported permissions and oversized captures use normal channel text. HTML is limited to 2 MiB, the expanded invocation to 64 KiB, and the entire message-state URL to 5,000 characters. Direct template bubbles display the agent's caption and optional provider artwork. The separate gateway mode supports richer app snapshots.
 
 An uncertain provider response is recorded as unconfirmed. Repeated replies never replay an ambiguous provider submission. A long Sendblue answer uses the channel's text path. Treat the card as a captured interaction. Opening still requires the original server to return the same permitted resource.
 

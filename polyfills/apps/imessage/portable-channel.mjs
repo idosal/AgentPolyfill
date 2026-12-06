@@ -36,11 +36,12 @@ export async function portableChannel(config, { chatId, invoke, reply, replyStat
             throw Error('This host session does not own the conversation.');
         return owner;
     }
-    async function permitted(input, message) {
+    async function permitted(input, message, dispatch) {
         const access = await checkAdmission(source, chatId);
         current(input);
         expire();
         if (access.isError || !connected || (message && entries.get(message.id) !== message)) throw Error('Message admission ended.');
+        return dispatch?.();
     }
     async function poll(input) {
         const binding = owner;
@@ -114,7 +115,8 @@ export async function portableChannel(config, { chatId, invoke, reply, replyStat
             if (m.submission) throw Error('This message has already been answered.');
             const callId = 'portable:' + digest([chatId, m.guid, input.tool, canonical(input.args)]);
             inbox.retire(m.seq);
-            const op = invoke({ callId, chatId, turn, agentSession, tool: input.tool, args: input.args, descriptor: input.descriptor });
+            const op = invoke({ callId, chatId, turn, agentSession, tool: input.tool, args: input.args, descriptor: input.descriptor },
+                dispatch => permitted(input, m, dispatch));
             m.operations.add(op);
             try {
                 const { result } = await op;

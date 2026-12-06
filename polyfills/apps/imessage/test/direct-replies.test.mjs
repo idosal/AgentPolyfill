@@ -7,7 +7,7 @@ import {directEndpoint,directReplies} from '../direct-replies.mjs';
 import {envelopeMIME} from '../direct-envelope.mjs';
 
 const actor='+18885551212', source='https://budget.example/mcp';
-const config={chatId:'iMessage;-;'+actor,mcpServers:{budget:{url:source}},blooio:{channelId:'qa',bundleId:'qa',teamId:'qa'}};
+const config={chatId:'iMessage;-;'+actor,mcpServers:{budget:{url:source,direct:true}},blooio:{channelId:'qa',bundleId:'qa',teamId:'qa'}};
 const app={tool:{name:'budget',_meta:{ui:{resourceUri:'ui://budget/app'}}},args:{income:2500},
     html:'<main>Budget</main>',csp:{},warnings:[],result:{content:[],structuredContent:{amount:2500},_meta:{private:'only the view'}}};
 function make(now=Date.now,send) {
@@ -73,7 +73,7 @@ test('expired confirmations and unsupported resources leave the original alone',
     assert.deepEqual(await state.reply('fallback','Ordinary reply'),{handled:false});
     for(const server of [{command:'local'},{url:source,headers:{Authorization:'secret'}},{url:source,oauth:{}},
         {url:'https://me:secret@budget.example/mcp'},{url:source+'?access_token=secret'},{url:'http://127.0.0.1:5000/mcp'}])
-        assert.equal(directEndpoint(server),undefined);
+        assert.equal(directEndpoint({...server,direct:true}),undefined);
     db.close();
 });
 test('a lost acknowledgement never submits a second invitation',async()=>{
@@ -127,4 +127,60 @@ test('Sendblue needs an affirmative receipt; missing handles never trigger retri
     state.capture('turn','budget',app,'Budget');
     for(let i=0;i<2;i++) assert.deepEqual(await state.reply('turn','Budget'),{handled:true,status:'unconfirmed'});
     assert.equal(sends,1);db.close();
+});
+
+test('an unmarked server takes the ordinary reply', async t => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    for (const direct of [undefined, false, 'true']) {
+        const server = {url:source + '/private-path', ...(direct !== undefined && {direct})};
+        const state = directReplies(db, {...config, mcpServers:{budget:server}}, () => assert.fail('Unexpected card'));
+        assert.equal(state.capture('turn','budget',app,'Budget'), undefined);
+        assert.deepEqual(await state.reply('turn','Budget'), {handled:false});
+    }
+});
+
+test('reset retires peers and invitations across configuration changes and rollback', async t => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    const cards = [];
+    const configure = url => directReplies(db, {...config, mcpServers:{budget:{url,direct:true}}},
+        async card => { cards.push(card); });
+    async function deliver(state, turn) {
+        state.capture(turn,'budget',app,'Budget');
+        await state.reply(turn,'Budget');
+        return cards.at(-1);
+    }
+    let state = configure(source);
+    const pending = accept(await deliver(state,'pending'));
+    assert.equal(await state.confirm(accept(await deliver(state,'enroll')).text, actor), true);
+    assert.match((await deliver(state,'paired')).url, /\.invalid\/d\//);
+    state = configure(source + '/v2');
+    const second = accept(await deliver(state,'v2'));
+    assert.equal(state.reset('budget'), true);
+    assert.equal(await state.confirm(second.text,actor), false);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM direct_jobs WHERE challenge IS NOT NULL').get().n, 0);
+    state = configure(source);
+    assert.match((await deliver(state,'rollback')).url, /\.invalid\/i\//);
+    assert.equal(await state.confirm(pending.text,actor), false);
+});
+
+test('reset migrates unnamed bindings and preserves unrelated known servers and conversations', t => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec(`CREATE TABLE direct_peers(binding TEXT PRIMARY KEY, private BLOB NOT NULL, peer TEXT);
+        CREATE TABLE direct_jobs(id TEXT PRIMARY KEY, scope TEXT NOT NULL, turn TEXT NOT NULL,
+          binding TEXT NOT NULL, until INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT,
+          challenge TEXT UNIQUE, inviteUntil INTEGER);
+        INSERT INTO direct_peers VALUES ('unknown',X'01','old'), ('other-chat',X'01','other');
+        INSERT INTO direct_jobs(id,scope,turn,binding,until,state,challenge)
+          VALUES ('offer','other-scope','turn','other-chat',9999999999999,'invited','other-challenge');`);
+    const servers = {budget:{url:source,direct:true}, second:{url:source,direct:true}};
+    const state = directReplies(db,{...config,mcpServers:servers},async () => {});
+    db.prepare("UPDATE direct_peers SET peer='second' WHERE server='second'").run();
+    assert.equal(state.reset('budget'), true);
+    assert.equal(db.prepare("SELECT peer FROM direct_peers WHERE binding='unknown'").get().peer, null);
+    assert.equal(db.prepare("SELECT peer FROM direct_peers WHERE binding='other-chat'").get().peer, 'other');
+    assert.equal(db.prepare("SELECT peer FROM direct_peers WHERE server='second'").get().peer, 'second');
+    assert.equal(db.prepare("SELECT challenge FROM direct_jobs WHERE id='offer'").get().challenge, 'other-challenge');
 });

@@ -302,3 +302,81 @@ for (const routing of ['loopback', 'wildcard proxy']) test(
     const trace = (await readFile(join(dir,'trace'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(trace.filter(record => record.method === 'tools/call').length, 2);
 });
+
+test('a shared app opens while guest catalog requests require an owner grant', async () => {
+    const {serveView} = await import('../serve-view.mjs');
+    const {Readable} = await import('node:stream');
+    const roles = Object.fromEntries(['host','view','proxy'].map(role => [role,{origin:'https://' + role + '.test'}]));
+    const app = {html:'<p>Shared result</p>', tool:{name:'open'}, args:{amount:1}, result:{content:[]},
+        csp:{}, capabilities:{serverResources:{},serverTools:{}}, revisions:{}, close:async () => {}};
+    const calls = [], reviews = [];
+    let allowed = false;
+    const view = serveView({...app, list(method) {calls.push(method); return {};}}, 'fixture', roles, {
+        reviewGuest(method) { reviews.push(method); return allowed; },
+    });
+    async function post(url, path, body = {}) {
+        const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+        Object.assign(req, {method:'POST', url:path, headers:{host:url.host, origin:url.origin,
+            authorization:'Bearer ' + url.hash.slice(1), 'content-type':'application/json'}});
+        const res = {setHeader() {}, writeHead(status) {this.status=status;}, end(bytes) {this.body=JSON.parse(bytes);}};
+        await view.handle('host',req,res);
+        return res;
+    }
+    const owner = new URL(view.url);
+    const guest = new URL((await post(owner,'/share')).body.url);
+    const session = await post(guest,'/session');
+    assert.equal(session.status, 200);
+    for (const field of ['html','tool','args','result']) assert.deepEqual(session.body[field], app[field]);
+    for (const method of ['resources/list','resources/templates/list','tools/list'])
+        assert.equal((await post(guest,'/rpc',{method})).status, 403);
+    assert.deepEqual(calls, []);
+    assert.equal((await post(owner,'/rpc',{method:'tools/list'})).status, 200);
+    allowed = true;
+    assert.equal((await post(guest,'/rpc',{method:'resources/list'})).status, 200);
+    assert.deepEqual(calls, ['tools/list','resources/list']);
+    assert.deepEqual(reviews, ['resources/list','resources/templates/list','tools/list','resources/list']);
+    await view.close();
+});
+
+test('revocation during a resource read prevents upstream tool dispatch', {timeout:15000}, async t => {
+    const dir = await mkdtemp(join(tmpdir(),'imsg-revoke-'));
+    const trace = join(dir,'upstream'), socket = join(dir,'broker.sock'), config = join(dir,'service.json');
+    const fixture = fileURLToPath(new URL('agent-fixture.mjs',import.meta.url));
+    const server = (...args) => ({command:process.execPath,args:[fixture,...args]});
+    const chatId = 'iMessage;-;+18885551212';
+    await writeFile(config, JSON.stringify({socket,chatId,serverName:'fixture',
+        mcpServers:{fixture:server(trace,'--pause-read')},
+        blooio:{channelId:'ch_fixture',teamId:'ABCDE12345',bundleId:'test.counter.extension'},
+        portableChannel:{host:'pi',channel:server(join(dir,'channel'))}}));
+    const child = spawn(process.execPath,[fileURLToPath(new URL('../agent-service.mjs',import.meta.url)),config],
+        {stdio:['ignore','pipe','pipe'],env:{...process.env,BLOOIO_API_KEY:'fixture-only'}});
+    t.after(async () => {
+        if (child.exitCode === null && child.signalCode === null) {
+            const done = once(child,'exit');
+            child.kill();
+            await done;
+        }
+        await rm(dir,{recursive:true,force:true});
+    });
+    let code;
+    for await (const line of createInterface({input:child.stdout})) {
+        if (line.startsWith('One-use agent pairing code: ')) {code = line.split(' ').at(-1); break;}
+    }
+    assert.ok(code);
+    const client = {host:'pi',scope:'fixture'};
+    const request = (action, args = {}) => agentRequest(socket, '/portable/' + action, {...client,...args});
+    const {grant} = await request('pair',{code});
+    const {message} = await request('receive',{grant});
+    assert.ok(message);
+    const {tools} = await request('catalog');
+    const descriptor = tools.find(tool => tool.name === 'create');
+    const operation = request('invoke',{grant,message,tool:'create',args:{},descriptor});
+    const rejected = assert.rejects(operation);
+    const methods = async () => (await readFile(trace,'utf8')).trim().split('\n').map(line => JSON.parse(line).method);
+    for (let n = 0; n < 200 && !(await methods()).includes('resources/read'); n++) await delay(10);
+    assert.ok((await methods()).includes('resources/read'));
+    await request('disconnect',{grant});
+    await writeFile(trace + '.release','');
+    await rejected;
+    assert.ok(!(await methods()).includes('tools/call'));
+});

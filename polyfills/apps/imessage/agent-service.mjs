@@ -253,7 +253,7 @@ async function refresh() {
     })();
     try { return await refreshing; } finally { refreshing = undefined; }
 }
-async function invoke(input) {
+async function invoke(input, dispatchTool) {
     const { tool, args, callId, descriptor, turn, agentSession } = input;
     if (agentSession !== undefined && (typeof agentSession !== 'string' ||
         !/^(?:hermes|claude|portable):[A-Za-z0-9_.:-]{1,200}$/.test(agentSession))) throw Error('Invalid agent session.');
@@ -278,7 +278,7 @@ async function invoke(input) {
     pending++;
     const promise = (async () => {
         const {original:approved, source, upstream} = route;
-        const app = await upstream.invoke(approved.name, args, { expectedTool: approved });
+        const app = await upstream.invoke(approved.name, args, { expectedTool: approved, dispatchTool });
         producedApp = !!app.html;
         const result = { content: app.result.content ?? [], isError: !!app.result.isError };
         if (!app.html) {

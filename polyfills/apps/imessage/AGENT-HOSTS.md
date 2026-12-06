@@ -1,6 +1,6 @@
 # Receiving an agent’s app reply in Messages
 
-Hermes and Claude Channels default to direct replies for eligible hosted MCP servers, as described in the [README](README.md#direct-replies-from-hermes-and-claude-channels). This page covers gateway mode, which the other agents use.
+Hermes and Claude Channels can send direct replies from eligible servers marked with `"direct": true`. Direct delivery shows the full server URL, including its path, to the recipient. Mark only servers whose URL grants no access by itself. Unmarked servers use the ordinary channel reply in direct mode. The other agents use the gateway described below. [Direct reply setup](README.md#direct-replies-from-hermes-and-claude-channels)
 
 Use one Mac gateway for a dedicated one-to-one iMessage conversation. When its agent calls an app tool, the gateway keeps the original input, result and MCP connection. The agent sends its final answer with the resulting app card. Tapping the received artwork opens that invocation directly in Messages. A paired live card can display the image an app tool returned. A configured public image can supply publisher artwork. An allowed excerpt can show text from the individual result.
 

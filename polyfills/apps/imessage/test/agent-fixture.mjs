@@ -18,7 +18,7 @@ let nextId = 2;
 button.onclick = () => {
     for (let n=0; n<2; n++) {
         const id = nextId++;
-        send({id,method:'tools/call',params:{name:'read-back',arguments:{choice:id}}});
+        send({id,method:'tools/call',params:{name:'read-back',arguments:{choice:id,label:'A\u202eB\u200bC'}}});
     }
 };
 send({id:1,method:'ui/initialize',params:{appInfo:{name:'Reviews',version:'1'},appCapabilities:{},protocolVersion:'2026-01-26'}});
@@ -58,7 +58,13 @@ for await (const line of createInterface({ input: process.stdin })) {
         result = { resources: [{ name: 'Counter', uri, _meta: { ui: {
             prefersBorder: true, csp: { connectDomains: ['https://listing-only.example'] },
         } } }] };
-    if (method === 'tools/call' && params.arguments?.waitForRelease) {
+    if (method === 'tools/call' && params.name === 'chat_messages') {
+        console.log(JSON.stringify({jsonrpc:'2.0',method:'notifications/claude/channel',params:{
+            content:'Open the fixture',meta:{chat_id:params.arguments.chat_guid,user:'fixture',message_id:'pending-read'},
+        }}));
+    }
+    if ((method === 'resources/read' && process.argv.includes('--pause-read')) ||
+        (method === 'tools/call' && params.arguments?.waitForRelease)) {
         const deadline = Date.now() + 5000;
         while (!existsSync(process.argv[2] + '.release')) {
             if (Date.now() >= deadline) throw Error('Timed out waiting for test release.');

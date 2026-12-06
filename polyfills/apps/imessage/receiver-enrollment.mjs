@@ -38,7 +38,13 @@ export function receiverEnrollment(db, board, chatId, now = Date.now) {
             if (!publicKey(point)) return;
             const kid = sha(Buffer.from(point,'base64url'));
             prunePending();
-            if (pending.size >= 128 || count.get(board).n >= 128) return;
+            let forResult = 0;
+            for (const [code, item] of pending) {
+                if (item.id !== id) continue;
+                if (item.point === point) return confirmationPrefix + code;
+                forResult++;
+            }
+            if (forResult >= 4 || pending.size >= 128 || count.get(board).n >= 128) return;
             const code = randomBytes(16).toString('base64url');
             pending.set(code, {point, kid, id, until:now()+300_000});
             return confirmationPrefix + code;

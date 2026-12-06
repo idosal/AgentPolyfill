@@ -9,7 +9,7 @@ const nonce = () => randomBytes(24).toString('base64url');
 const minute = 60000;
 export const directConfirmation = /^Connect MCP Direct ([A-Za-z0-9_-]{32}) ([A-Za-z0-9_-]{87}) ([A-Za-z0-9_-]{43})$/;
 export function directEndpoint(server, simulator = false) {
-    if (!server.url || Object.keys(server.headers ?? {}).length || server.auth || server.oauth || server.direct === false) return;
+    if (server.direct !== true || !server.url || Object.keys(server.headers ?? {}).length || server.auth || server.oauth) return;
     try {
         const source = trustedEndpoint(server.url);
         const url = new URL(source);
@@ -28,7 +28,7 @@ export function directReplies(db, config, send, now = Date.now) {
     if (retention && (!Number.isInteger(retention.hours) || retention.hours < 1 || retention.hours > 168 ||
         !/^[\da-f]{64}$/i.test(process.env[retention.keyEnv] ?? ''))) throw Error('Invalid direct result retention.');
     db.exec(`PRAGMA secure_delete=ON;
-        CREATE TABLE IF NOT EXISTS direct_peers(binding TEXT PRIMARY KEY, private BLOB NOT NULL, peer TEXT);
+        CREATE TABLE IF NOT EXISTS direct_peers(binding TEXT PRIMARY KEY, private BLOB NOT NULL, peer TEXT, scope TEXT, server TEXT);
         CREATE TABLE IF NOT EXISTS direct_jobs(id TEXT PRIMARY KEY, scope TEXT NOT NULL, turn TEXT NOT NULL,
           binding TEXT NOT NULL, until INTEGER NOT NULL, state TEXT NOT NULL, answer TEXT, challenge TEXT UNIQUE, inviteUntil INTEGER);
         CREATE TABLE IF NOT EXISTS direct_saved(id TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -37,6 +37,16 @@ export function directReplies(db, config, send, now = Date.now) {
     // its retained body when applying a shorter policy with an unknown original age.
     if (!db.prepare('PRAGMA table_info(direct_jobs)').all().some(column=>column.name==='created'))
         db.exec('ALTER TABLE direct_jobs ADD COLUMN created INTEGER');
+    if (!db.prepare('PRAGMA table_info(direct_peers)').all().some(column => column.name === 'server')) {
+        db.exec('BEGIN IMMEDIATE');
+        try {
+            db.exec(`ALTER TABLE direct_peers ADD COLUMN scope TEXT;
+                ALTER TABLE direct_peers ADD COLUMN server TEXT;
+                UPDATE direct_peers SET scope=direct_jobs.scope FROM direct_jobs
+                WHERE direct_jobs.binding=direct_peers.binding;
+                COMMIT;`);
+        } catch (error) { db.exec('ROLLBACK'); throw error; }
+    }
     const tag = value => hash(JSON.stringify([scope,value]));
     const seal = sealedRecords(retention ? Buffer.from(process.env[retention.keyEnv],'hex') : randomBytes(32),scope);
     const bindings = new Map();
@@ -44,10 +54,17 @@ export function directReplies(db, config, send, now = Date.now) {
         const source = directEndpoint(server,process.env.MCP_DIRECT_SIMULATOR === '1');
         if (!source) continue;
         const binding = tag([name,canonical(server)]);
-        let peer = db.prepare('SELECT private FROM direct_peers WHERE binding=?').get(binding);
+        const peer = db.prepare('SELECT private,server FROM direct_peers WHERE binding=?').get(binding);
         const key = createECDH('prime256v1');
-        if (peer) key.setPrivateKey(peer.private);
-        else { key.generateKeys(); db.prepare('INSERT INTO direct_peers VALUES(?,?,NULL)').run(binding,key.getPrivateKey()); }
+        if (peer) {
+            key.setPrivateKey(peer.private);
+            if (peer.server == null)
+                db.prepare('UPDATE direct_peers SET scope=?,server=? WHERE binding=?').run(scope,name,binding);
+        } else {
+            key.generateKeys();
+            db.prepare('INSERT INTO direct_peers(binding,private,scope,server) VALUES(?,?,?,?)')
+                .run(binding,key.getPrivateKey(),scope,name);
+        }
         bindings.set(binding,{key,source,name,table:retention && server.retainResults !== false ? 'direct_saved':'direct_live'});
     }
     const active = new Map();
@@ -203,13 +220,16 @@ export function directReplies(db, config, send, now = Date.now) {
     // This management operation is available only on the owner's private Unix
     // socket. Retire unanswered invitations together with the old device key.
     function reset(source) {
-        const pair = [...bindings].find(([,b]) => b.name === source);
-        if (!pair || active.size || batches.size) return false;
-        const [binding] = pair;
+        if (typeof source !== 'string' || !Object.hasOwn(config.mcpServers,source) || active.size || batches.size) return false;
+        // An unmatched legacy row could belong to this server. Keep it only when
+        // its known scope or server rules out that possibility.
+        const affected = '(scope=? OR scope IS NULL) AND (server=? OR server IS NULL)';
         db.exec('BEGIN IMMEDIATE');
         try {
-            db.prepare('UPDATE direct_peers SET peer=NULL WHERE binding=?').run(binding);
-            db.prepare("UPDATE direct_jobs SET state='expired',challenge=NULL WHERE binding=? AND challenge IS NOT NULL").run(binding);
+            db.prepare('UPDATE direct_peers SET peer=NULL WHERE ' + affected).run(scope,source);
+            db.prepare(`UPDATE direct_jobs SET state='expired',challenge=NULL,inviteUntil=NULL
+                WHERE scope=? AND challenge IS NOT NULL AND binding IN
+                (SELECT binding FROM direct_peers WHERE ${affected})`).run(scope,scope,source);
             db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
         return true;

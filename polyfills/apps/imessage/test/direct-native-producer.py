@@ -59,7 +59,7 @@ with ExitStack() as stack:
         "imessage-mcp-apps":{"settings":{"socket":socket}}}},"tools":{"tool_search":{"enabled":"off"}}}))
     source="http://127.0.0.1:"+(work/"port").read_text()+"/mcp"
     (work/"service.json").write_text(json.dumps({"socket":socket,"chatId":chat,"serverName":"budget",
-        "mcpServers":{"budget":{"url":source}},opts.provider:{**({"channelId":"ch_fixture"} if opts.provider=="blooio" else {"fromNumber":"+12025550102"}),"teamId":"ABCDE12345",
+        "mcpServers":{"budget":{"url":source,"direct":True}},opts.provider:{**({"channelId":"ch_fixture"} if opts.provider=="blooio" else {"fromNumber":"+12025550102"}),"teamId":"ABCDE12345",
         "bundleId":"org.agentpolyfill.MCPApps.MessagesExtension"}}))
     broker=start(["node","--import","./test/capture-bubble.mjs","agent-service.mjs",str(work/"service.json")],
         {"MCP_DIRECT_SIMULATOR":"1","MCP_BUBBLE_CAPTURE":str(capture),"BLOOIO_API_KEY":"fixture-only","SENDBLUE_API_KEY_ID":"fixture-id","SENDBLUE_API_SECRET_KEY":"fixture-secret"})

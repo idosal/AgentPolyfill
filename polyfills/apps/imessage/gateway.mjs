@@ -2,6 +2,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline/promises';
+import { approvalJSON } from './web/approval-text.mjs';
 import { serveView } from './serve-view.mjs';
 import { discoverApps, openApp } from './app-session.mjs';
 
@@ -21,7 +22,7 @@ const reviewGuest = async (method, params) => {
     ++reviewers;
     const io = createInterface({input:process.stdin, output:process.stderr});
     try {
-        const label = JSON.stringify({method,params}).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu,'?');
+        const label = approvalJSON({server:name, method, params});
         if (label.length > 16000) return false;
         return await io.question('Allow a message recipient to run '+label+'? Type allow: ',
             {signal:AbortSignal.timeout(60000)}) === 'allow';

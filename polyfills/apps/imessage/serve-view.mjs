@@ -210,6 +210,7 @@ export function serveView(
             tickets.set(ticket, { auth, method, params, execute, expires: Date.now() + 90000 });
             return send(res, 200, json, JSON.stringify({ ticket }));
         }
+        if (!isOwner && (!await reviewGuest(method, params) || stopped)) return send(res, 403, json, '{}');
         return send(res, 200, json, JSON.stringify(await app.list(method, params)));
     }
     return {

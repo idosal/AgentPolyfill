@@ -1,10 +1,10 @@
 # MCP Apps in iMessage
 
-The Messages extension opens the original MCP app inside an agent’s reply. Hermes and Claude Channels use direct delivery for eligible hosted servers. The receiver fetches the app from its original server and displays the tool result already captured in the conversation. The sender needs no public address or listening HTTP port.
+The Messages extension opens the original MCP app inside an agent’s reply. Hermes and Claude Channels can deliver replies directly from hosted servers marked with `"direct": true`. The receiver fetches the app from its original server and displays the tool result already captured in the conversation. The sender needs no public address or listening HTTP port.
 
 ## Direct replies from Hermes and Claude Channels
 
-Keep the channel’s existing one-to-one iMessage conversation, its native reply provider and the configured HTTP MCP server. Start the local adapter with its private Unix socket. Configure the provider as described under **Tappable agent replies**. Omit `nativeDelivery` or set it to `"direct"`. Existing `endpoints` entries do not activate the gateway in this mode.
+Keep the channel’s existing one-to-one iMessage conversation, its native reply provider and the configured HTTP MCP server. Start the local adapter with its private Unix socket. Configure the provider as described under **Tappable agent replies**. Omit `nativeDelivery` or set it to `"direct"`. Direct delivery shows the full server URL, including its path, to the recipient. Set `"direct": true` only on servers whose URL grants no access by itself. Unmarked servers use the ordinary channel reply.
 
 For example, this service uses the existing hosted Budget server and Sendblue reply transport. Replace the example server, socket, DM and extension identifiers with the ones already used by the agent. The local socket directory must be owned by the operator and have mode 0700.
 
@@ -13,7 +13,7 @@ For example, this service uses the existing hosted Budget server and Sendblue re
   "socket": "/Users/YOU/imessage-mcp-state/agent.sock",
   "chatId": "iMessage;-;+12025550100",
   "serverName": "budget",
-  "mcpServers": { "budget": { "url": "https://budget.example/mcp" } },
+  "mcpServers": { "budget": { "url": "https://budget.example/mcp", "direct": true } },
   "sendblue": {
     "fromNumber": "+12025550101",
     "teamId": "YOURTEAMID",
@@ -26,11 +26,11 @@ Run `node agent-service.mjs service.json` with the provider credentials in the e
 
 The first eligible reply for a conversation and source includes a device invitation. Open it, review the exact MCP endpoint, tap **Connect this device**, then send the prepared confirmation in that same conversation. The invitation expires after ten minutes. The channel checks its usual sender admission and returns the encrypted original result. Subsequent eligible replies open with one tap. The sender must be running to process the first confirmation. Once the encrypted card has arrived, the sender can go offline. The recipient still needs the Messages extension and access to the original MCP server.
 
-If a recipient loses or replaces their device, the operator can run `node agent-service.mjs service.json --reset-direct-receiver budget` while the broker is running. This retires outstanding invitations and requires a fresh confirmation on the next eligible reply for that server. Previously delivered ciphertext can still be read by the device that held its key.
+If a recipient loses or replaces their device, the operator can run `node agent-service.mjs service.json --reset-direct-receiver budget` while the broker is running. This clears the receiver and outstanding invitations for that server name across its configurations in this conversation. The next eligible reply requires a fresh confirmation. Previously delivered ciphertext can still be read by the device that held its key.
 
 The direct host currently supports anonymous Streamable HTTP over HTTPS, default resource policy, and locally interactive views. It reads the original HTML by URI, verifies its SHA-256 digest, and delivers the saved input and full tool result inside the isolated view. It advertises no upstream tool or resource operations to the app. A changed resource, changed permissions or missing device key prevents opening. The 5,000-character carrier and 64 KiB expanded-result limits apply to the saved invocation. HTML is fetched separately and is limited to 2 MiB. Simulator tests can opt into loopback HTTP with `MCP_DIRECT_SIMULATOR=1`; a physical receiver requires HTTPS.
 
-Local commands, credentialed HTTP servers, MCP sessions bound to the sender, oversized captures and unsupported app policies take the ordinary channel reply path. Set `direct: false` on a server entry when the app needs further MCP calls, a private network or source-session state. Sendblue uses inline message state and Apple's template layout for direct cards. The transcript shows the provider caption and optional static artwork before the tap. Replies longer than its 1,024-character caption limit use the ordinary text channel. Set the optional numeric `appStoreId` on the provider after App Store distribution to enable its install link. Direct delivery carries the provider caption and any configured static provider artwork. Gateway-backed snapshots and live preview updates require gateway mode.
+Local commands, credentialed HTTP servers, MCP sessions bound to the sender, oversized captures and unsupported app policies take the ordinary channel reply path. Leave `direct` unset when the app needs further MCP calls, a private network or sender-session state. Sendblue uses inline message state and Apple's template layout for direct cards. The transcript shows the provider caption and optional static artwork before the tap. Replies longer than its 1,024-character caption limit use the ordinary text channel. Set the optional numeric `appStoreId` on the provider after App Store distribution to enable its install link. Direct delivery carries the provider caption and any configured static provider artwork. Gateway-backed snapshots and live preview updates require gateway mode.
 
 For the gateway workflow below, explicitly set `"nativeDelivery": "gateway"` in the native service config. Portable connectors and manually shared views use their existing gateway workflow. Delivery receipts, reverse proxy configuration and preview behavior described for that workflow apply to the gateway.
 
@@ -77,7 +77,7 @@ Tap **Share view** to stage a preview and a session-scoped recipient link in the
 
 The received bubble labels a mirrored thumbnail “Last viewed”. It shows the most recently published picture of the app. Static previews back off to one capture every 12 seconds while open, and touching the app resumes faster checks. Each newly opened WebView starts with the original input and result. Apps can implement shared state through their server. Arbitrary transient DOM state is local to each running WebView.
 
-Tool calls and resource reads require review in the host. A recipient's approval also prompts the gateway owner in the Mac terminal. Without an interactive terminal, recipient operations that need owner approval are declined. The dedicated `debug` test exercises `ui/message` by showing the exact text and requesting a native send after confirmation. It requires Apple's acknowledgement before reporting success. The shipping extension omits this optional operation.
+Guests need the gateway owner’s approval to list tools, resources or resource templates. Opening the shared app uses its saved HTML, input and result. Tool calls and resource reads require review in the host. A recipient's approval also prompts the gateway owner in the Mac terminal. Without an interactive terminal, recipient operations that need owner approval are declined. The dedicated `debug` test exercises `ui/message` by showing the exact text and requesting a native send after confirmation. It requires Apple's acknowledgement before reporting success. The shipping extension omits this optional operation.
 
 The default gateway binds three ephemeral ports on the Mac loopback interface. An iOS simulator on that Mac can reach them. A physical phone needs three distinct HTTPS origins routed to that gateway. Configure `IMESSAGE_HOST_PORT`, `IMESSAGE_PROXY_PORT`, `IMESSAGE_VIEW_PORT` and the corresponding `_ORIGIN` variables for the three reverse proxies. Forward the public HTTP Host header. A View requesting a particular domain requires a matching configured view origin. Use signing for a physical device. The session expires after one hour, when its original server disconnects, or when the gateway stops.
 
@@ -112,6 +112,16 @@ python3 test/simulator.py SIMULATOR-UDID servers.json budget get-budget-data --c
 ```
 
 The `debug`, `shader`, `map` and `raster` cases exercise other existing fixtures. Pass a shader's actual input with `--args`. The `map` assertion reports a failure if the published Cesium renderer shows its error state. Run the ordinary `smoke` case to open another app without fixture-specific assertions.
+
+### Security limits
+
+The gateway enrolls the device key that requested the code the recipient sends in the paired conversation. Someone who persuades the recipient to send a code from another device can enroll that device. Direct delivery requires a confirmation authenticated with a key derived from the device’s private key and the sender’s public key.
+
+The direct result seal covers the saved invocation. The card’s result ID and caption sit outside the seal. A carrier that can alter a card could display another authentic result from the same enrollment under a different caption.
+
+Opening a shared gateway view loads the gateway’s page in the extension, even on the first visit to that origin. The extension opens the page without first asking the recipient to approve the origin.
+
+The gateway prints the owner’s pairing link at startup. With result retention enabled, the same key and configuration keep the link valid across restarts. Keep the service’s output private.
 
 ## Agent tool calls in Messages
 
@@ -181,7 +191,7 @@ Pairing consents to the selected source and the listed CSP destinations. An app 
 
 ### Tappable agent replies
 
-For a phone-number iMessage DM, a Blooio peer-to-peer channel can send the agent's final text as a native app bubble. The channel must send from the same iMessage identity already used by the agent. The recipient needs the signed MCP Apps extension installed. Direct Hermes and Claude Channels users can connect from their first received reply. The MCP app and upstream server need no changes. [Blooio custom bubbles](https://docs.blooio.com/guides/custom-bubbles)
+For a phone-number iMessage DM, a Blooio peer-to-peer channel can send the agent's final text as a native app bubble. The channel must send from the same iMessage identity already used by the agent. The recipient needs the signed MCP Apps extension installed. For servers marked with `"direct": true`, recipients can connect from their first eligible Hermes or Claude Channels reply. The MCP app and upstream server need no changes. [Blooio custom bubbles](https://docs.blooio.com/guides/custom-bubbles)
 
 Messages can show a preview before the recipient opens the app. By default the static Blooio bubble displays the agent's reply and the tool title. To include a short excerpt from an original result, list its tool in `preview.textTools`. That excerpt becomes visible to the provider and the conversation. Only user-visible text is eligible. Errors, structured fields and private metadata are excluded. An optional `preview.imageUrl` supplies fixed public HTTPS artwork for this service. Messages decides how much text fits.
 
@@ -227,7 +237,7 @@ The receiving conversation downloads the thumbnail privately from the paired Mac
 
 The extension displays any attached artwork immediately. A paired receiver then reads the saved caption and thumbnail from the Mac. Tapping the bubble opens the original invocation. Displaying a preview makes no MCP request. [Apple live message layouts](https://developer.apple.com/documentation/messages/msmessagelivelayout)
 
-Hermes and Claude Channels use direct delivery by default for eligible hosted apps. The receiver fetches the original HTML from the MCP server and opens it with the encrypted input and result from the bubble. The sender can already be offline. In gateway mode the receiver retrieves the saved HTML, input and result from the paired gateway. Both modes preserve the original tool invocation. [Direct delivery and requirements](#readme) · [Apple’s message URL](https://developer.apple.com/documentation/messages/msmessage/url)
+Hermes and Claude Channels use direct delivery only for eligible servers marked with `"direct": true`. The receiver fetches the original HTML from the MCP server and opens it with the encrypted input and result from the bubble. The sender can already be offline. In gateway mode the receiver retrieves the saved HTML, input and result from the paired gateway. Both modes preserve the original tool invocation. [Direct delivery and requirements](#readme) · [Apple’s message URL](https://developer.apple.com/documentation/messages/msmessage/url)
 
 The agent's tool invocation saves the original resource, input and result. When the agent replies to that inbound event, the daemon submits the caption and an opaque reference to the saved result. The pairing credential stays in the recipient's Keychain. Messages passes the selected bubble to the extension, which resolves its reference against that conversation's paired service. Opening a result never calls the original tool. Each invocation in a multi-app turn gets its own bubble. The final caption accompanies the most recent result. A provider acknowledgment records submission. A failed or ambiguous submission leaves the result in the paired inbox. [Apple message selection](https://developer.apple.com/documentation/messages/msmessagesappviewcontroller/didselect%28_%3Aconversation%3A%29)
 

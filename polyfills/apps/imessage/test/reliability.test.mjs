@@ -154,7 +154,8 @@ test('two servers, one pairing, delayed thumbnail, original received reference a
     assert.equal((await (await get(ref+'/preview')).json()).image.data,'c25hcHNob3Q=');
     assert.equal((await (await get(second+'/preview')).json()).image.data,pixel.toString('base64'));
     const browserTest = await import('./review-browser.mjs');
-    await browserTest.verifyConcurrentReviews(owner);
+    await t.test('the web approval prompt shows invisible argument characters as escapes', () =>
+        browserTest.verifyConcurrentReviews(owner, guest));
     const trace=async n=>(await readFile(join(dir,n),'utf8')).trim().split('\n').map(JSON.parse);
     assert.deepEqual((await trace('first')).filter(r=>r.method==='tools/call').map(r=>r.name),['create','read-back','read-back','read-back']);
     assert.deepEqual((await trace('second')).filter(r=>r.method==='tools/call').map(r=>r.name),['create']);

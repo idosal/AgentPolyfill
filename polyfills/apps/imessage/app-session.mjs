@@ -8,20 +8,27 @@ import { modelVisible, resourceUri } from '../pi/native.mjs';
 import { piDomainSources } from '../pi/policy.mjs';
 
 const mime = 'text/html;profile=mcp-app';
+const catalogTimeoutMs = 10_000;
+const maxPages = 100, maxEntries = 2000;
 const appVisible = tool => tool._meta?.ui?.visibility === undefined ||
     (Array.isArray(tool._meta.ui.visibility) && tool._meta.ui.visibility.includes('app'));
 
 async function pages(list, field) {
     const rows = [], seen = new Set();
+    const deadline = performance.now() + catalogTimeoutMs;
     let cursor;
-    do {
-        const page = await list(cursor ? { cursor } : {});
+    for (let n = 0; n < maxPages; n++) {
+        const timeout = Math.ceil(deadline - performance.now());
+        if (timeout <= 0) throw Error('Catalog discovery timed out.');
+        const page = await list(cursor ? { cursor } : {}, {timeout});
+        if (page[field].length > maxEntries - rows.length) throw Error('Catalog entry limit exceeded.');
         rows.push(...page[field]);
         cursor = page.nextCursor;
-        if (cursor && seen.has(cursor)) throw Error('Invalid catalog cursor.');
+        if (!cursor) return rows;
+        if (seen.has(cursor)) throw Error('Invalid catalog cursor.');
         seen.add(cursor);
-    } while (cursor);
-    return rows;
+    }
+    throw Error('Catalog page limit exceeded.');
 }
 
 async function connect(config) {
@@ -46,8 +53,11 @@ async function connect(config) {
         }})
         : new StdioClientTransport({command: config.command, args: config.args ?? [], cwd: config.cwd,
             env: config.env, stderr: 'ignore'});
+    // Initialization also sends a notification. Close the transport if either
+    // part of the handshake stalls before discovery can start.
+    const handshake = setTimeout(() => { void client.close(); }, catalogTimeoutMs);
     try {
-        await client.connect(transport);
+        await client.connect(transport, {timeout:catalogTimeoutMs});
         const close = async () => {
             if (!transport.sessionId) return client.close();
             // Closing the transport aborts a server that stalls while processing DELETE.
@@ -59,7 +69,7 @@ async function connect(config) {
     } catch (error) {
         await client.close();
         throw error;
-    }
+    } finally { clearTimeout(handshake); }
 }
 
 function permitted(config, tools) {
@@ -67,7 +77,7 @@ function permitted(config, tools) {
 }
 
 async function catalog(client, config) {
-    return permitted(config, await pages(params => client.listTools(params), 'tools'));
+    return permitted(config, await pages((params, options) => client.listTools(params, options), 'tools'));
 }
 
 export async function discoverApps(config) {
@@ -93,15 +103,16 @@ export async function connectServer(config) {
         const capabilities = {...(caps.tools && {serverTools:watch('tools', ToolListChangedNotificationSchema)}),
             ...(caps.resources && {serverResources:watch('resources', ResourceListChangedNotificationSchema)})};
         return {close, onClose(fn) {client.onclose=fn;}, async modelTools() {return (await tools()).filter(modelVisible);},
-            async invoke(name, args, {expectedTool, requireView=false}={}) {
+            async invoke(name, args, {expectedTool, requireView=false, dispatchTool = send => send()}={}) {
                 if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Expected tool arguments.');
+                const callTool = (name, args) => dispatchTool(() => client.callTool({name,arguments:args}));
                 const tool = (await tools()).find(t => t.name === name && modelVisible(t));
                 if (!tool) throw Error('Tool unavailable.');
                 const uri = resourceUri(tool);
                 if (expectedTool && !isDeepStrictEqual(expectedTool, tool)) throw Error('Tool definition changed before execution.');
                 if ((config.directCapture && (!config.directEligible || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
                     if (requireView) throw Error('Tool has no app resource.');
-                    return {result:await client.callTool({name,arguments:args})};
+                    return {result:await callTool(name,args)};
                 }
                 // UI-only resources may be absent from resources/list. Read the linked URI directly.
                 const readView = async () => {
@@ -119,7 +130,7 @@ export async function connectServer(config) {
                     let meta = resource._meta?.ui;
                     if (!meta) {
                         try {
-                            const listed = await pages(params => client.listResources(params), 'resources');
+                            const listed = await pages((params, options) => client.listResources(params, options), 'resources');
                             meta = listed.find(r => r.uri === uri)?._meta?.ui ?? {};
                         } catch (error) {
                             if (error.code !== -32601) throw error;
@@ -138,11 +149,11 @@ export async function connectServer(config) {
                 try { view = await readView(); }
                 catch (error) {
                     if (!config.directCapture) throw error;
-                    return {result:await client.callTool({name,arguments:args})};
+                    return {result:await callTool(name,args)};
                 }
                 const {html,csp,warnings,meta,directUnsupported}=view;
                 const target = async name => (await tools()).find(t => t.name === name && appVisible(t));
-                const result = await client.callTool({name, arguments:args});
+                const result = await callTool(name,args);
                 return {
                     tool, args, result, html, csp, warnings, directUnsupported, viewOrigin: config.view_origin, domain: meta.domain, prefersBorder: meta.prefersBorder,
                     revisions,
@@ -153,7 +164,7 @@ export async function connectServer(config) {
                             if (!record) throw Error('Unavailable app tool.');
                             return async () => {
                                 if (!isDeepStrictEqual(record, await target(params.name))) throw Error('Tool definition changed.');
-                                return client.callTool({name: params.name, arguments: params.arguments ?? {}});
+                                return callTool(params.name, params.arguments ?? {});
                             };
                         }
                         if (method === 'resources/read') return () => client.readResource({uri: params.uri});

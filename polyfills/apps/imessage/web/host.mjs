@@ -1,3 +1,4 @@
+import { approvalJSON, escapeApprovalText } from './approval-text.mjs';
 import { reviewQueue, changePoll } from './availability.mjs';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -39,7 +40,7 @@ async function mount(data) {
     if (closed) return;
     const {tool,html,args,result,csp,capabilities,proxy} = data;
     const frame = document.createElement('iframe');
-    frame.title = tool.title || tool.name;
+    frame.title = escapeApprovalText(tool.title || tool.name);
     frame.sandbox = 'allow-scripts allow-same-origin';
     if (data.prefersBorder) {
         frame.style.border = '1px solid GrayText';
@@ -50,8 +51,8 @@ async function mount(data) {
     if (domains.length) {
         const notice = document.createElement('details');
         const summary = document.createElement('summary');
-        summary.textContent = 'External access · ' + data.server;
-        notice.append(summary, document.createTextNode(domains.join(', ')));
+        summary.textContent = 'External access · ' + escapeApprovalText(data.server);
+        notice.append(summary, document.createTextNode(escapeApprovalText(domains.join(', '))));
         surface.prepend(notice);
     }
     const peer = frame.contentWindow, origin = new URL(proxy).origin;
@@ -89,7 +90,7 @@ async function mount(data) {
         if (!ask) return api('/rpc',{method,params});
         const decision = await reviews.run(async () => {
             const {ticket} = await api('/rpc',{method,params});
-            const allow = await review(data.server+' · '+method, JSON.stringify(params,null,2));
+            const allow = await review(escapeApprovalText(data.server)+' · '+method, approvalJSON(params,2));
             return {ticket,allow};
         });
         if (closed) throw Error('View closed.');
@@ -116,7 +117,7 @@ async function mount(data) {
         const details = JSON.stringify(params);
         if (!loaded || closed || new TextEncoder().encode(details).length > 4096 ||
             content?.some(block => block.type !== 'text') ||
-            !await reviews.run(() => review('Share app data with this agent?', details)) || closed)
+            !await reviews.run(() => review('Share app data with this agent?', approvalJSON(params))) || closed)
             throw Error('Context update declined.');
         return api('/context', {params});
     };
@@ -130,7 +131,7 @@ async function mount(data) {
         if (closed) return;
         await bridge.sendToolResult(result);
         delivered = true;
-        document.title = tool.title || tool.name;
+        document.title = escapeApprovalText(tool.title || tool.name);
         if (data.snapshot) {
             // Result notifications have no paint acknowledgement. Give the guest a
             // rendering opportunity before the native receiver captures the WebView.
@@ -188,9 +189,9 @@ async function launch() {
     if (grant.paired) { await mount(grant); return; }
     const domains=[...new Set(Object.values(grant.csp).flat())];
     start.replaceChildren();
-    const title=document.createElement('h1'); title.textContent=grant.tool.title || grant.tool.name;
+    const title=document.createElement('h1'); title.textContent=escapeApprovalText(grant.tool.title || grant.tool.name);
     const info=document.createElement('p');
-    info.textContent='Open the result from '+grant.server+' in its app.'+(domains.length?' External destinations: '+domains.join(', '):'')+' '+(grant.warnings??[]).join(' ');
+    info.textContent=escapeApprovalText('Open the result from '+grant.server+' in its app.'+(domains.length?' External destinations: '+domains.join(', '):'')+' '+(grant.warnings??[]).join(' '));
     const open=document.createElement('button'); open.textContent='Open app';
     open.onclick=()=>{open.disabled=true; mount(grant).catch(fail);};
     const shareInfo=document.createElement('p');
