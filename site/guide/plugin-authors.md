@@ -16,7 +16,7 @@ installs, loads and does the rest of its work without it.
 In your plugin's folder, name the polyfill your plugin uses:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - events
+npx agentpolyfill add events
 ```
 
 The polyfills are `events`, `skills`, `tasks`, `apps`, `server-cards`, `ard`
@@ -42,10 +42,44 @@ The command needs Node.js 18 or later. It prints what it did for each host,
 file by file, and where it cannot make an edit safely it prints the lines for
 you to add.
 
-The examples below write `node add-polyfill.cjs` for short. Pipe the script as
-above with the same arguments, or save it in your plugin's folder with
-`curl -fsSLO` and the same address. To run offline, add
-`--from /path/to/AgentPolyfill` to each command, using your local checkout.
+To be asked instead of naming the polyfills, run `npx agentpolyfill add` on
+its own at a terminal. It shows what each host found in your folder can carry
+and asks which polyfills your server uses. Before it changes anything it
+prints the command for your choices, so the next run and your CI need no
+questions. Only a person at a terminal who named no polyfill is asked. In a
+script, in CI or with `--no-input`, the same run stops and prints the command
+to use.
+
+An agent can do the setup for you. The `add-polyfill` skill reads your
+server, runs the command with the polyfills named, and finishes the steps the
+command leaves. In Claude Code it comes with the `polyfill-author` plugin:
+
+```text
+/plugin install polyfill-author --marketplace idosal/AgentPolyfill
+```
+
+Other agents that read `SKILL.md` files can use the
+[skill's file](https://github.com/idosal/AgentPolyfill/tree/main/plugins/polyfill-author/skills/add-polyfill).
+
+### Without npm
+
+The command is one file with no dependencies, and it runs straight from the
+repository:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - add events
+```
+
+You can also save it in your plugin's folder with `curl -fsSLO` and the same
+address, and run `node add-polyfill.cjs add events`. It takes the same words
+and options as the npm command, and it reads its files from `main`. The
+commands it prints for you are written for the file, with the polyfills
+straight after its name and `--list`, `--check` and `--remove` as flags, as in
+`node add-polyfill.cjs --remove tasks@codex`. Piped in, it never asks
+questions.
+
+To run offline, add `--from /path/to/AgentPolyfill` to either form, using
+your local checkout.
 
 ### Choose polyfills and hosts
 
@@ -54,10 +88,10 @@ choose, pair it with hosts, or give the hosts once with `--host`:
 
 ```sh
 # Events and Server Cards for Claude Code only
-node add-polyfill.cjs events server-cards --host claude-code --origin https://docs.example.com
+npx agentpolyfill add events server-cards --host claude-code --origin https://docs.example.com
 
 # Events everywhere, Tasks on Codex and Pi only
-node add-polyfill.cjs events tasks@codex,pi
+npx agentpolyfill add events tasks@codex,pi
 ```
 
 Each run adds to the last, so a later run can add one more pair without
@@ -84,28 +118,39 @@ run. To add a host to the ones it finds in the same run, pair it instead:
 
 | Run | What it does |
 | --- | --- |
-| `node add-polyfill.cjs --list` | Shows what the plugin has on each host, what it could have, and what the host has built in. Changes nothing. |
-| `node add-polyfill.cjs` | Refreshes each copy and each offer in the form it already has. When an offer can now be bundled, the run prints `node add-polyfill.cjs <polyfill>@<host>`. Name the polyfill to bundle it, or use `--offer` to keep the offer. |
-| `node add-polyfill.cjs --check` | Changes nothing, and exits 1 if a run would change a file. For a release checklist or CI. |
-| `node add-polyfill.cjs --remove tasks@codex` | Takes that polyfill out of that host again. `--remove events` takes it out of every host, `--remove all@codex` takes everything out of one host, and `--remove all` takes out everything the command added. A file you changed since is left in place, and the run names it. |
+| `npx agentpolyfill list` | Shows what the plugin has on each host, what it could have, and what the host has built in. Changes nothing. |
+| `npx agentpolyfill update` | Refreshes each copy and each offer in the form it already has. When an offer can now be bundled, the run prints `npx agentpolyfill add <polyfill>@<host>`. Run that to bundle it, or use `--offer` to keep the offer. |
+| `npx agentpolyfill check` | Changes nothing, and exits 1 if a run would change a file. For a release checklist or CI. |
+| `npx agentpolyfill remove tasks@codex` | Takes that polyfill out of that host again. `remove events` takes it out of every host, `remove all@codex` takes everything out of one host, and `remove all` takes out everything the command added. A file you changed since is left in place, and the run names it. |
 
-Run the command again before a release to bring in a newer copy. The serving
+Run `update` before a release to bring in a newer copy. The serving
 copy is chosen by version when several plugins bundle one, so a refreshed copy
 is also how your users get fixes.
 
-In CI, run the check from the published script:
+In CI, run the check. `--yes` lets npm fetch the command without asking
+first:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - --check
+npx --yes agentpolyfill check
 ```
 
 For a plugin that has been set up, a passing check starts with "Everything matches" and still lists any step
 left for you. It fails when your plugin's files differ from what a run would
 write. That happens when a file of the setup was edited by hand, and also when
-AgentPolyfill publishes a newer copy. A plain run and a commit clear both. To
-keep the check quiet between your own updates, set the plugin up with
-`--ref` and a tag or commit. The plugin then stays on those files until you
-give another `--ref`.
+the run reads a newer copy than the one in your plugin. `update` and a commit
+clear both.
+
+Each published version of the command reads the files of its own release. To
+keep the check quiet between your own updates, name a version in CI, as in
+`npx --yes agentpolyfill@<version> check`, and run `update` with the same one.
+`npx agentpolyfill version` prints the version you have. The check then
+changes only when you move both to a newer version. In a repository that has
+a `package.json`, the command as a dev dependency does the same through your
+lock file.
+
+You can also set the plugin up with `--ref` and a tag or commit of
+AgentPolyfill. The plugin then reads those files with any version of the
+command, until you give another `--ref` or clear it with `--no-ref`.
 
 ### Options
 
@@ -117,7 +162,9 @@ give another `--ref`.
 | `--no-combine` | Your plugin's servers stay with your own copy when other plugins bundle one too. `--combine` turns that off again. |
 | `--offer` | Sets up or keeps the offer to install the full polyfill where the host can offer it. |
 | `--no-offer` | Bundles where it can and skips the hosts where the polyfill can only be offered. |
-| `--ref <tag or commit>` | Reads the files from that tag or commit of AgentPolyfill instead of `main`. The plugin keeps the choice for later runs, and `--ref main` undoes it. |
+| `--ref <tag or commit>` | Reads the files from that tag, branch or commit of AgentPolyfill. The plugin keeps the choice for later runs. Without it, a published version reads the files of its own release, and the file run without npm reads `main`. |
+| `--no-ref` | Clears the choice `--ref` left in the plugin. |
+| `--no-input` | Never asks a question, also at a terminal. |
 | `--origin <https origin>` | Adds a site Server Cards or ARD can look up. Repeat for each origin, up to 64. |
 | `--registry <url>` | Adds a registry ARD can search. Repeat for up to three endpoints. Muse Code accepts origins only. |
 | `--remove-origin <https origin>` | Takes that origin out of the copy's list. |
@@ -306,7 +353,7 @@ manifest and hooks.
 Apps needs the helper program for each platform from the matching
 `mcp-apps-cli` release. Until that release is published the command refuses
 the copy, names the release and leaves the plugin as it was. In the meantime,
-`node add-polyfill.cjs apps@claude-code --offer` offers the full install.
+`npx agentpolyfill add apps@claude-code --offer` offers the full install.
 Once the release is available, `--assets` reads its files from a local folder.
 
 Events serves the stdio and Streamable HTTP servers your plugin declares in
@@ -713,12 +760,12 @@ also installs the polyfill from here.
 ## Removing it
 
 ```sh
-node add-polyfill.cjs --remove events
+npx agentpolyfill remove events
 ```
 
-- `--remove` takes out what the command added, for the polyfills and hosts
+- `remove` takes out what the command added, for the polyfills and hosts
   you name: the copy's folder, its registration, an offer's module and the
-  record of the run. `--remove all` takes out everything, and a plugin that
+  record of the run. `remove all` takes out everything, and a plugin that
   had nothing but the command's changes is left as it was before.
 - A file of yours that loads the copy is not edited. The command names the
   lines to take out of it, such as the two in your own hooks module, and
@@ -736,5 +783,6 @@ node add-polyfill.cjs --remove events
 A polyfill can leave this project once a host supports its extension, as the
 [Skills polyfill](./skills#migrate-from-the-retired-plugin) did in Claude
 Code. An install from the question would then fail, so take the polyfill out
-of that host in your next release, with `--remove` and the pair, such as
-`--remove skills@claude-code`. A bundled copy leaves the same way.
+of that host in your next release, with `remove` and the pair, such as
+`npx agentpolyfill remove skills@claude-code`. A bundled copy leaves the same
+way.

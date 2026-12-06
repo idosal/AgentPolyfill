@@ -133,7 +133,15 @@ The Antigravity App renders MCP Apps natively. Copilot CLI advertises Skills and
 ## For plugin authors
 
 If your plugin's MCP server uses one of these extensions, your plugin can bring the polyfill with it.
-One command sets your plugin up, for the polyfills and hosts you choose. Your plugin carries a copy of each polyfill, which serves the plugin's own servers, and the person who installs it is asked nothing unless you choose a question. Where ARD can search a registry, it always asks before it starts and before each search. The Apps copy for Claude Code takes its helper programs from the `mcp-apps-cli` release of the same version, and the command says when that release is not published yet. With `--offer` the plugin carries no copy, and the person is asked once, in the host's own way, whether to install the polyfill. The same command lists, refreshes and removes what it added.
+One command sets your plugin up, for the polyfills and hosts you choose:
+
+```sh
+npx agentpolyfill add events
+```
+
+Run `npx agentpolyfill add` on its own at a terminal to be asked which ones instead. An agent can do the setup with the `add-polyfill` skill in the [`polyfill-author` plugin](plugins/polyfill-author).
+
+Your plugin carries a copy of each polyfill, which serves the plugin's own servers, and the person who installs it is asked nothing unless you choose a question. Where ARD can search a registry, it always asks before it starts and before each search. The Apps copy for Claude Code takes its helper programs from the `mcp-apps-cli` release of the same version, and the command says when that release is not published yet. With `--offer` the plugin carries no copy, and the person is asked once, in the host's own way, whether to install the polyfill. The same command lists, refreshes and removes what it added.
 See the [guide for plugin authors](https://agentpolyfill.com/guide/plugin-authors) and the
 [example plugin for each host](examples/plugin-with-polyfill).
 

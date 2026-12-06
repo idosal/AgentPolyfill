@@ -14,10 +14,11 @@ own copy. With `--offer` it sets up the offer this example shows instead. In
 your plugin's folder:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - --offer events
+npx agentpolyfill add events --offer
 ```
 
-From a clone of this repository, the same script takes the plugin's folder:
+From a clone of this repository, the script behind that command takes the
+plugin's folder:
 
 ```sh
 node examples/plugin-with-polyfill/add-polyfill.cjs --plugin ../my-plugin --offer events

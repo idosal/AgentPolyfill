@@ -501,6 +501,28 @@ The settings, election and claim store the kits share are in
    core's paths to the adapter's workflow, so a change to either reruns the
    copy's tests.
 
+### Releasing the setup command
+
+The setup command is also the npm package `agentpolyfill`, published from
+[`examples/plugin-with-polyfill`](examples/plugin-with-polyfill). A published
+version reads the setup files and the copies from the tag it was released at,
+so a new copy reaches `npx agentpolyfill` with the next release of the
+command. The file run from `main` reads `main`.
+
+1. Set `version` in
+   [`package.json`](examples/plugin-with-polyfill/package.json) and merge the
+   change.
+2. Tag that commit `cli-v<version>` and push the tag.
+   [`cli-release.yml`](.github/workflows/cli-release.yml) checks the tag
+   against the version, runs the setup command's tests, writes the tag into
+   the package as `setupRef` and publishes with provenance. A version with a
+   suffix, such as `0.2.0-beta.1`, is published as `next` and leaves `latest`
+   where it is.
+
+The workflow publishes through npm's trusted publishing, so the package on
+npmjs.com names `cli-release.yml` in this repository as its trusted publisher
+and the repository holds no npm token.
+
 ## Listing a polyfill in the community directory
 
 A polyfill you build and maintain in your own repository can be listed in
