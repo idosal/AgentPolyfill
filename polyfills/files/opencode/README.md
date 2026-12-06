@@ -118,6 +118,25 @@ OpenCode doesn't tell a plugin what it declares to a server, so it can't find ou
 [`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
 [`docs/conformance.md`](docs/conformance.md) has the checks.
 
+## Bundle Files in another plugin
+
+For OpenCode 2.4 or later, declare your plugin's MCP servers with
+`ctx.mcp.transform(...)`. From a checkout of AgentPolyfill, run
+`node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host opencode files`.
+Publish the files listed in [bundle-manifest.json](bundle-manifest.json) in
+`vendor/files`, together with the generated owner wrappers. They wrap your
+server and terminal exports with `withFiles` and `withFilesTerminal`, using
+the original server plugin's id. The terminal handles transfer questions.
+
+By default the copy starts without a setup question. Each transfer still needs
+approval in the session and permission for the server's original tool.
+The newest participating copy serves the combined list. Ties go to the first
+plugin id in name order. Set `"combine": false` in `vendor/files/bundle.json`
+to serve your plugin alone, or `"ask": true` for an initial terminal question.
+The bundled transfer was confirmed against OpenCode 2.4.1 through its session
+and permission APIs. The bundled dialog has not been checked by hand in the terminal.
+[Settings and storage for the installed copy](bundle/README.md)
+
 ## Development
 
 ```bash

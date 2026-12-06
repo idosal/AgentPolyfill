@@ -34,6 +34,15 @@ credential and the arguments of a call is described in
 or in `MCP_FILES_DIR`, until you delete them, and a log beside them: which servers offer the
 extension, which tool was called, and how many files it returned.
 
+## Bundled copy
+
+The copy opens only transports introduced by participating plugins. It checks
+OpenCode's effective transport and tool id again after the transfer question
+and after OpenCode applies the original tool's permission. Each declaring
+owner has its own question channel, answer and download state. The terminal
+uses the same session-bound ticket and one-time proof as the full plugin.
+A session without an answering terminal cannot approve a transfer.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
