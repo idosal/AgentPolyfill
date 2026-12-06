@@ -33679,7 +33679,57 @@ import { readFileSync as readFileSync6 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join6 } from "node:path";
 
-// polyfills/events/antigravity/src/plugin-servers.ts
+// polyfills/events/core/src/bundle/object.ts
+function plainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) return true;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
+}
+
+// polyfills/events/core/src/bundle/family.ts
+function defineFamily(value) {
+  if (!plainObject(value)) throw Error("Expected a family object with an id.");
+  function field(name, input, pattern) {
+    if (typeof input !== "string" || !pattern.test(input)) throw Error("Invalid family " + name + ".");
+    return input;
+  }
+  const token = /^[a-z][a-z0-9-]{0,31}$/;
+  const plugin = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+  const id = field("id", value.id, token);
+  const key = field("key", value.key, token);
+  const label = field("label", value.label, /^[ -~]{1,32}$/);
+  const full = field("full", value.full, plugin);
+  const variable = /^[A-Z][A-Z0-9_]{0,63}$/;
+  const off = field("off", value.off, variable);
+  const aliases = value.offAliases ?? [];
+  if (!Array.isArray(aliases) || aliases.length > 4) throw Error("Invalid family offAliases.");
+  const offAliases = Object.freeze(aliases.map((alias) => field("offAliases", alias, variable)));
+  const marker = field("marker", value.marker, plugin);
+  const { askDefault, names: names2 } = value;
+  if (typeof askDefault !== "boolean") throw Error("Invalid family askDefault.");
+  if (!plainObject(names2)) throw Error("Invalid family names.");
+  const folders = Object.entries(names2).map(([key2, folder]) => {
+    if (typeof folder !== "string" || !folder || new RegExp("\\\\|\\.\\.|\\p{Cc}|^\\/|\\/$|\\/\\/", "u").test(folder)) throw Error("Invalid family names.");
+    return [key2, folder];
+  });
+  return Object.freeze({ id, key, label, full, off, offAliases, marker, askDefault, names: Object.freeze(Object.fromEntries(folders)) });
+}
+
+// polyfills/events/antigravity/src/events-family.ts
+var eventsFamily = defineFamily({
+  id: "events",
+  key: "events",
+  label: "Events",
+  full: "mcp-events",
+  marker: "mcp-events-antigravity",
+  off: "MCP_EVENTS_OFF",
+  askDefault: false,
+  names: { bundles: "mcp-events/bundles", settings: "mcp-events/settings.json", copy: "lib/events", version: "version.json" }
+});
+
+// polyfills/events/antigravity/src/bundle-kit/inventory.ts
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync, statSync as statSync3 } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join as join5, relative, resolve, sep } from "node:path";
@@ -33762,16 +33812,16 @@ function manifestAt(root, workspace = false) {
 function enabled(manifest, choice) {
   return choice === void 0 ? manifest.disabled !== true : object2(choice) && choice.enabled === true;
 }
-function enabledFullInstallation(root, switches, workspace = false) {
+function enabledFullInstallation(root, switches, fullName, workspace = false) {
   try {
     if (realpathSync(root) !== root) return false;
     const manifest = manifestAt(root, workspace);
-    return manifest?.name === "mcp-events" && enabled(manifest, switches[basename(root)]);
+    return manifest?.name === fullName && enabled(manifest, switches[basename(root)]);
   } catch {
     return false;
   }
 }
-function installedPlugins(file, personal, self, env) {
+function installedPlugins(file, personal, self, env, fullName) {
   const directory = join5(dirname(file), "plugins");
   if (!existsSync(directory)) return;
   try {
@@ -33799,7 +33849,7 @@ function installedPlugins(file, personal, self, env) {
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal).filter(object2).map((v) => transport(v, config2));
     const plugins = [];
-    let full = !counts.has("mcp-events") && enabledFullInstallation(join5(installs, "mcp-events"), switches);
+    let full = !counts.has(fullName) && enabledFullInstallation(join5(installs, fullName), switches, fullName);
     for (const row of rows) {
       const { name, path, mcpServers } = row;
       if (row.enabled !== true || typeof name !== "string" || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
@@ -33809,7 +33859,7 @@ function installedPlugins(file, personal, self, env) {
         if (root !== join5(installs, name)) continue;
         const manifest = manifestAt(root);
         if (!manifest || !enabled(manifest, switches[name])) continue;
-        if (manifest.name === "mcp-events") full = true;
+        if (manifest.name === fullName) full = true;
         if (manifest.name !== name) continue;
         const servers = readObject(root, "mcp_config.json").mcpServers;
         if (!object2(servers)) continue;
@@ -33833,9 +33883,12 @@ function installedPlugins(file, personal, self, env) {
   }
   return;
 }
+
+// polyfills/events/antigravity/src/plugin-servers.ts
+var installedPlugins2 = (file, personal, self, env) => installedPlugins(file, personal, self, env, eventsFamily.full);
 function pluginServers(file, personal, self, env) {
   const found = /* @__PURE__ */ Object.create(null);
-  for (const plugin of installedPlugins(file, personal, self, env)?.plugins ?? []) {
+  for (const plugin of installedPlugins2(file, personal, self, env)?.plugins ?? []) {
     if (plugin.name !== self) Object.assign(found, plugin.entries);
   }
   return found;
