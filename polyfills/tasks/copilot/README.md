@@ -76,3 +76,23 @@ host-managed sign-in. The [Copilot discovery rules](../../events/copilot/README.
 give the file order, supported schemas and variable limits.
 
 The [Tasks conformance table](../codex/docs/conformance.md) describes the shared client's protocol support.
+
+## Bundle Tasks in another plugin
+
+The [bundle manifest](bundle-manifest.json) puts a copy in `lib/tasks` and
+registers `<plugin>-tasks` and `<plugin>-tasks-inventory` in `extensions/`.
+Use the owner's `plugin.json` name for `{owner}` and the copy's directory for
+`{folder}`. Copilot needs experimental mode to load either extension. That
+mode enables native Tasks in the stock CLI. The copy joins without tools
+by default and offers its seven tools only when `MCP_TASKS_FALLBACK=1`.
+
+The newest copy serves the participating plugins' declared servers. Equal
+versions use plugin name order. The tools use the serving plugin's prefix.
+Combined copies share this session's task handles across a change of leader.
+Set `"combine": false` in the copy's `bundle.json` to serve only this owner
+with its own store. Set `"ask": true` to request permission to enable the
+copy. By default there is no setup question. Each task start still requires
+Copilot's approval dialog. The enabled full plugin takes over for all copies.
+
+The [copy's README](bundle/README.md) covers state, per-plugin controls and
+the global off switch. [Guide to bundled copies](https://agentpolyfill.com/guide/bundled-copies).

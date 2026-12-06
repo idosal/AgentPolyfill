@@ -9,8 +9,8 @@ import { secrets } from '../../core/src/untrusted.ts';
 
 type Json = Record<string, unknown>;
 type Elicit = (params: { message: string; requestedSchema: Json }) => Promise<{ action: 'accept' | 'decline' | 'cancel'; content?: Json }>;
-type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
-type Session = Sender & {
+export type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
+export type Session = Sender & {
     sessionId: string;
     on(type: string, handler: (event: { type: string; data?: Json; agentId?: unknown }) => void): () => void;
     rpc?: DiscoveryRpc;
@@ -21,17 +21,17 @@ export type Join = (options: {
     hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> };
     tools?: { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> }[];
 }) => Promise<Session>;
-const VERSION = '0.1.1';
+export const VERSION = '0.1.1';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function result(answer: ToolAnswer) {
+export function result(answer: ToolAnswer) {
     const textResultForLlm = [answer.text, ...(answer.content ?? []).map((block) => block.type === 'text' ? String(block.text ?? '') :
         block.type === 'resource_link' || (block.type === 'resource' && typeof (block.resource as Json | undefined)?.text === 'string')
             ? JSON.stringify(block) : 'A result block could not be represented by this Copilot adapter.')].join('\n');
     return { textResultForLlm: secrets.scrub(textResultForLlm), resultType: answer.isError ? 'failure' as const : 'success' as const };
 }
 
-function ask(session: Session, signal: AbortSignal): AskForm {
+export function ask(session: Session, signal: AbortSignal): AskForm {
     return async (message, schema, kind, original) => {
         if (session.capabilities?.ui?.elicitation !== true || !session.ui?.elicitation) return { unavailable: 'this Copilot surface cannot show an interactive form' };
         if (secrets.holds(message) || secrets.holds(schema)) return { unavailable: 'the question contains a value that cannot be shown' };
