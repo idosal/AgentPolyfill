@@ -17,6 +17,9 @@ on:
       - "polyfills/skills/core/**"
       - "tools/bundle-notices.mjs"
       - ".agents/plugins/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
       - ".github/workflows/codex-skills-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -26,6 +29,9 @@ on:
       - "polyfills/skills/core/**"
       - "tools/bundle-notices.mjs"
       - ".agents/plugins/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
       - ".github/workflows/codex-skills-test.yml"
 
 permissions:
@@ -65,6 +71,8 @@ jobs:
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test
 
   node20:

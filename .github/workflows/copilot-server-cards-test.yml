@@ -18,6 +18,10 @@ on:
       - "polyfills/server-cards/claude-code/mod/hooks/**"
       - "polyfills/server-cards/claude-code/mod/tests/**"
       - ".github/plugin/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/copilot/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/copilot-server-cards-test.yml"
   pull_request:
     paths:
@@ -28,6 +32,10 @@ on:
       - "polyfills/server-cards/claude-code/mod/hooks/**"
       - "polyfills/server-cards/claude-code/mod/tests/**"
       - ".github/plugin/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/copilot/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/copilot-server-cards-test.yml"
 
 permissions:
@@ -54,6 +62,8 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run typecheck
+      - name: Check the committed copy
+        run: npm run check
       - name: Rebuild plugin/dist; it must equal the committed one
         run: |
           npm run build
@@ -67,6 +77,8 @@ jobs:
           for f in plugin/plugin.json plugin/.mcp.json ../../../.github/plugin/marketplace.json; do
             node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$f" || { echo "::error file=$f::not valid JSON"; exit 1; }
           done
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --entry src/choice.ts --bundle server.mjs --check
       - run: npm test
       - name: Copilot CLI installs the plugin from this repository and lists its server
         env:

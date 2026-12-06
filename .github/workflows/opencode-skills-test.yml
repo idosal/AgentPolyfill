@@ -17,6 +17,9 @@ on:
       - "polyfills/skills/core/**"
       - "tools/opencode/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/opencode/**"
       - ".github/workflows/opencode-skills-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -26,6 +29,9 @@ on:
       - "polyfills/skills/core/**"
       - "tools/opencode/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/opencode/**"
       - ".github/workflows/opencode-skills-test.yml"
 
 permissions:
@@ -67,4 +73,6 @@ jobs:
         run: npm run check
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --bundle server.js --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundles.ts --entry src/bundle-tui.ts --bundle bundled.mjs --check
       - run: npm test

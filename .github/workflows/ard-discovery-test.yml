@@ -10,12 +10,26 @@ on:
     branches: ["**"]
     paths:
       - "polyfills/ard/claude-code/**"
+      - "LICENSE"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/server-cards/claude-code/mod/hooks/**"
+      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/ard-discovery-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
   pull_request:
     paths:
       - "polyfills/ard/claude-code/**"
+      - "LICENSE"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/server-cards/claude-code/mod/hooks/**"
+      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/ard-discovery-test.yml"
 
 permissions:
@@ -51,3 +65,10 @@ jobs:
         run: claude plugin test mod
       - name: The demo registry parses
         run: node --check demo/registry.mjs
+      - run: npm ci
+        working-directory: polyfills/events/claude-code
+      - name: Check the bundled copy and its third-party notices
+        run: node build.mjs --check
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Test the bundled hooks and scoped readers
+        run: bun test test/*.test.ts

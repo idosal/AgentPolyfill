@@ -19,6 +19,15 @@ on:
       - "polyfills/server-cards/claude-code/mod/hooks/**"
       - "polyfills/server-cards/claude-code/mod/tests/**"
       - ".agents/plugins/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/ard/claude-code/test/scoped.test.ts"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/files/codex/src/bundle-transport.ts"
+      - "polyfills/files/codex/src/mcp-server.ts"
+      - "polyfills/tasks/core/src/host.ts"
+      - "polyfills/tasks/core/src/untrusted.ts"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/codex-ard-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -31,6 +40,15 @@ on:
       - "polyfills/server-cards/claude-code/mod/hooks/**"
       - "polyfills/server-cards/claude-code/mod/tests/**"
       - ".agents/plugins/marketplace.json"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/ard/claude-code/test/scoped.test.ts"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/files/codex/src/bundle-transport.ts"
+      - "polyfills/files/codex/src/mcp-server.ts"
+      - "polyfills/tasks/core/src/host.ts"
+      - "polyfills/tasks/core/src/untrusted.ts"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/codex-ard-test.yml"
 
 permissions:
@@ -57,6 +75,8 @@ jobs:
       # The plugin folder is installed as committed, so its bundle must be what
       # the sources build: rebuild it, and fail if that changed plugin/dist.
       # (npm test checks the same byte for byte, as Events' bundle test does.)
+      - name: Check the committed copy
+        run: npm run check
       - name: Rebuild plugin/dist; it must equal the committed one
         run: |
           npm run build
@@ -70,4 +90,6 @@ jobs:
           for f in plugin/.codex-plugin/plugin.json plugin/.mcp.json; do
             node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$f" || { echo "::error file=$f::not valid JSON"; exit 1; }
           done
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test

@@ -15,7 +15,14 @@ on:
     paths:
       - "polyfills/server-cards/pi/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
+      - "polyfills/events/pi/**"
+      - "tools/bundle-notices.mjs"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/server-cards/codex/test/testing.ts"
       - ".github/workflows/pi-server-cards-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -23,7 +30,14 @@ on:
     paths:
       - "polyfills/server-cards/pi/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
+      - "polyfills/events/pi/**"
+      - "tools/bundle-notices.mjs"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/server-cards/codex/test/testing.ts"
       - ".github/workflows/pi-server-cards-test.yml"
 
 permissions:
@@ -52,5 +66,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - run: npm ci
+        working-directory: polyfills/events/pi
       - run: npm run typecheck
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test

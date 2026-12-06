@@ -16,10 +16,14 @@ on:
       - "polyfills/files/codex/test/fixture-files-server.mjs"
       - "polyfills/tasks/core/**"
       - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/muse/src/muse-config.ts"
-      - "polyfills/events/muse/test/fake-muse.mjs"
+      - "polyfills/events/muse/**"
       - "tools/muse-grok/config.ts"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/src/bundle-kit/**"
+      - "polyfills/events/codex/src/mcp-server.ts"
+      - "polyfills/events/codex/test/harness.ts"
+      - "polyfills/events/core/src/bundle/**"
       - ".github/workflows/muse-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -31,10 +35,14 @@ on:
       - "polyfills/files/codex/test/fixture-files-server.mjs"
       - "polyfills/tasks/core/**"
       - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/muse/src/muse-config.ts"
-      - "polyfills/events/muse/test/fake-muse.mjs"
+      - "polyfills/events/muse/**"
       - "tools/muse-grok/config.ts"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/src/bundle-kit/**"
+      - "polyfills/events/codex/src/mcp-server.ts"
+      - "polyfills/events/codex/test/harness.ts"
+      - "polyfills/events/core/src/bundle/**"
       - ".github/workflows/muse-files-test.yml"
 
 permissions:
@@ -68,4 +76,6 @@ jobs:
       - run: npm run typecheck
       - name: Third-party notices for the bundles are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/server.ts --entry src/prompt-hook.ts --entry src/question-hook.ts --bundle dist/server.mjs --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle files-bundle.mjs --check
       - run: npm test
