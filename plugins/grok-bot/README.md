@@ -36,6 +36,8 @@ For a team on a Teams or Enterprise plan, an admin can instead import the same r
 
 The three connectors start on the Bot's computer from the installed plugin, and Skills, Tasks, Server Cards and ARD work at once. Adding a server you found, and choosing how to get MCP Events, are the only other steps. The hosted Events Cloud add-on, `agentpolyfill-grok-bot-events-cloud`, is listed next to it if you want that option.
 
+With the personal import, Grok installs a new release from the repository on its own. A Bot that was already running keeps the release it started with, and a new Bot uses the current one.
+
 ## Build
 
 From the repository root:
