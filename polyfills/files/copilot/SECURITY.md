@@ -18,7 +18,8 @@ your credential and the arguments of a call is described in
   It comes in parts that fit the terminal, and only the last part offers to call. "Do not call
   it" is selected first. Closing it, or typing any other answer, is a no.
 - **It reaches the servers Copilot uses in the session,** as Copilot lists them, read from where
-  Copilot has each: your `mcp-config.json`, or a project's file once you trust the folder. The list
+  Copilot has each. Sources include personal config, trusted projects and enabled plugins.
+  A plugin server requires a matching owner, version and declaration under its installation root. The list
   and the files are read again before and after the question, so a server you turn off or change
   isn't used. A server that signs in through Copilot is left alone. It never reads Copilot's
   stored sign-ins, its `config.json`, or the keychain.

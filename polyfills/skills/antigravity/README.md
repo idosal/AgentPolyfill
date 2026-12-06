@@ -1,5 +1,6 @@
 # mcp-skills for Antigravity
 
+
 Use skills served by your MCP servers in Google Antigravity. The plugin lists
 them with Antigravity's local skills, asks before loading a new or changed
 version, and checks each file against the server's published manifest.
@@ -24,6 +25,8 @@ Antigravity shows no question for the plugin's `force_ask` on a resource read
 
 ## Install
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 You need the Antigravity CLI (`agy`) to install a plugin: the App doesn't
 ship it. `agy` fetches the plugin with Git, so Git must be on your `PATH`.
 Node 20 or newer must be on your `PATH`, for the MCP server and the command
@@ -35,7 +38,7 @@ agy plugin list
 ```
 
 `agy plugin install` fetches this repository from GitHub and copies the
-plugin's folder to `~/.gemini/config/plugins/mcp-skills/`, which the App and
+plugin's folder to `<gemini-dir>/config/plugins/mcp-skills/`, which the App and
 the CLI both read. Run the same line again to update it. From a clone of this
 repository, `agy plugin install ./polyfills/skills/antigravity/plugin` does
 the same. Nothing is published to Antigravity's Marketplace. Restart the App
@@ -49,10 +52,10 @@ agy plugin uninstall mcp-skills
 
 That removes the plugin's folder. It leaves:
 
-- the placeholder skills in `~/.gemini/config/skills/mcp-skills-served--*`
+- the placeholder skills in `<gemini-dir>/config/skills/mcp-skills-served--*`
   (turn the plugin off in its settings and let its server run once to remove
   them first, or delete those folders yourself);
-- its own folder, `~/.gemini/agentpolyfill/mcp-skills/` (settings, approvals,
+- its own folder, `<gemini-dir>/agentpolyfill/mcp-skills/` (settings, approvals,
   which servers' skills each conversation loaded, log): delete it by hand.
 
 ### Where it runs
@@ -66,7 +69,7 @@ That removes the plugin's folder. It leaves:
 ## Try it
 
 Add a public server that serves skills to your personal
-`~/.gemini/config/mcp_config.json`, keeping your other entries:
+`<gemini-dir>/config/mcp_config.json`, keeping your other entries:
 
 ```json
 {
@@ -106,7 +109,17 @@ never sends the model unapproved text as a preview.
 
 ### Servers it reads
 
-Only `mcpServers` in `~/.gemini/config/mcp_config.json` is read.
+Personal entries come from Antigravity’s per-user `mcp_config.json`.
+
+Plugin server discovery supports Antigravity CLI 1.5.25. The adapter reads the enabled installations from `agy plugin list --json`. The CLI must be on the adapter’s PATH or in the user’s local bin directory. The personal configuration directory contains `plugins/<plugin-name>/` and stores explicit enable and disable choices in `config.json` under `plugins.<plugin-name>.enabled`.
+
+Each installation declares servers in its root `mcp_config.json`. Antigravity names the `feed` server from the `release-kit` plugin `release-kit_feed`. Use that name in server filters. [Antigravity plugin format](https://antigravity.google/docs/build-plugins/#mcp-servers)
+
+A personal entry reserves its name, including when disabled. A personal copy with the same endpoint and headers or local launch configuration takes precedence. Workspace and external plugin directories, the adapter’s own plugin, ambiguous names and unreadable inventories are excluded. Server keys support letters, digits, underscores and hyphens and must start with a letter or digit. The qualified name can contain up to 64 characters.
+
+Plugin declarations that require host credentials, OAuth, `${PLUGIN_DATA}` or unresolved variables are skipped. Local working directories are relative to the installation. Arguments, working directories and environment values can use `${PLUGIN_ROOT}` as a path. Local path references must exist and resolve inside the plugin, including through symbolic links.
+
+Use `"plugins": false` in `settings.json` for personal servers only. The same origin checks and load approval apply to plugin skills. Listing skills removes placeholders for disabled or uninstalled plugins. Restart to discover newly installed plugins.
 
 | Configuration | What happens |
 |---|---|
@@ -116,15 +129,13 @@ Only `mcpServers` in `~/.gemini/config/mcp_config.json` is read.
 | `disabled: true` | Left alone. |
 | `authProviderType` or `oauth` | Skipped with a sign-in reason, even if headers are also present. |
 | URL that responds that it needs sign-in | Skipped with a reason. No sign-in is attempted. |
-| Plugin-bundled or workspace `.agents/mcp_config.json` servers | Not looked at. |
+| Workspace MCP configuration | Excluded. |
 
 The plugin never reads Antigravity's stored credentials, including
-`~/.gemini/antigravity/mcp_oauth_tokens.json`. It does not expand configuration
-variables or run a header helper. Header values, environment values and a
+`<gemini-dir>/antigravity/mcp_oauth_tokens.json`. Personal configuration values are literal. Header helpers are unsupported. Header values, environment values and a
 URL's query values are registered as secrets and taken out of everything the
 plugin shows. Labels must be 1–64 letters, digits, hyphens or underscores,
-starting with a letter or digit. Unsupported entries are reported in
-`list_skills`.
+starting with a letter or digit. The inventory excludes unresolved plugin declarations.
 
 Only servers declaring the extension and the resources capability receive
 Skills requests. Discovery reads all listing pages within the core's bounds.
@@ -179,8 +190,8 @@ not trust. Subsequent actions still use Antigravity's permissions.
 
 | Location | Contents |
 |---|---|
-| `~/.gemini/config/skills/mcp-skills-served--<server>-<6hex>--<16hex>/SKILL.md` | One placeholder directly under the skills root, 0600 in a 0700 folder. The readable server part is lowercased and limited to 20 characters; the hashes identify the exact label and URI. Frontmatter `name` equals the folder name. |
-| `~/.gemini/agentpolyfill/mcp-skills/` | Settings, approvals, declaration cache, metadata snapshots, which servers' skills each conversation loaded (`held/`), log and tickets. This is `stateDir('mcp-skills')`, or `$AGENTPOLYFILL_STATE_DIR/mcp-skills`. The directory is 0700 and state files are 0600. |
+| `<gemini-dir>/config/skills/mcp-skills-served--<server>-<6hex>--<16hex>/SKILL.md` | One placeholder directly under the skills root, 0600 in a 0700 folder. The readable server part is lowercased and limited to 20 characters; the hashes identify the exact label and URI. Frontmatter `name` equals the folder name. |
+| `<gemini-dir>/agentpolyfill/mcp-skills/` | Settings, approvals, declaration cache, metadata snapshots, which servers' skills each conversation loaded (`held/`), log and tickets. This is `stateDir('mcp-skills')`, or `$AGENTPOLYFILL_STATE_DIR/mcp-skills`. The directory is 0700 and state files are 0600. |
 
 The plugin creates, rewrites and removes only placeholder folders matching
 that exact shape. Unrelated files and folders stay untouched. Placeholder
@@ -206,10 +217,10 @@ Write `settings.json` in the state directory yourself; the plugin never
 writes that file:
 
 ```json
-{ "servers": ["huggingface"], "skip": [], "off": false }
+{ "servers": ["huggingface"], "skip": [], "plugins": true, "off": false }
 ```
 
-Omit `servers` to discover all supported user entries. `skip` leaves named
+Omit `servers` to discover all eligible entries. `skip` leaves named
 servers alone. Set `"off": true`, or `MCP_SKILLS_DISABLED=1` in the
 Antigravity environment, to stand down. At startup that removes owned
 placeholders, opens no upstream connections, and offers no tools. A running
@@ -233,7 +244,6 @@ removed from a conversation by deleting the file.
 | Antigravity shows no question for a hook's `force_ask` on `read_resource` (CLI 1.5.17 in auto and default mode, App 2.35.1). | After a skill loads, a read of another server's resource isn't put to you (rule X8 not met). A setting that refuses such reads until you approve them through a plugin tool isn't built: it would block another server's reads for the rest of the conversation, unrelated ones included. | Honour `force_ask` for built-in resource reads. |
 | No plugin hooks in the IDE. | The plugin doesn't work in the Antigravity IDE: every load there is refused. | Plugin hooks in the IDE. |
 | Plugins can't use Antigravity's MCP connections or sign-ins. | The plugin opens its own connections; a server that needs Antigravity's sign-in is left out, and a load hook briefly opens one more connection. | Extension requests over the host's own connections. |
-| Only the personal MCP config is visible to plugins. | Servers from workspaces or other plugins aren't offered. | An approved server inventory for plugins. |
 | Other host tools can read resources without the manifest check (V4); actions after a load use your usual permissions (X5). | A loaded skill can ask the agent to read or do things through Antigravity's own tools. | Native skill context covering every read and action. |
 | Loaded manifests are lost when the plugin's server restarts (W1/V8). | Reload the skill before reading more files; an unchanged approved version doesn't ask again. | A lifecycle API that keeps them with the conversation. |
 | No native per-skill enable/disable or name-collision view (H1/X11/X9). | Use the plugin's `servers`/`skip` settings to choose servers. | Effective skill policy and namespace for plugins. |
@@ -247,7 +257,7 @@ removed from a conversation by deleting the file.
 | | Antigravity | Codex | Pi |
 |---|---|---|---|
 | Integration | Plugin, MCP server and command hook | Plugin MCP server | Extension |
-| Skill listing | Flat personal placeholder skills | Nested stubs under `~/.agents/skills/mcp-skills-served` | Pi's own skill list |
+| Skill listing | Flat personal placeholder skills | Nested stubs under `the Codex served-skills folder` | Pi's own skill list |
 | Consent | `force_ask`, yes/no, version-bound ticket | MCP elicitation with private preview choice | Pi's own dialog with preview |
 | Conversation | Hook tickets for load and supporting reads | Codex call metadata | Pi session |
 | X8 (another server's read after a load) | The hook asks; Antigravity ignores it | Not met | Asks |
@@ -257,7 +267,7 @@ removed from a conversation by deleting the file.
 
 [SECURITY.md](SECURITY.md). In short: every new or changed skill is put to
 you in Antigravity's approval card; nothing is auto-approved. The plugin
-reads `~/.gemini/config/mcp_config.json`, which can hold header values, and
+reads `<gemini-dir>/config/mcp_config.json`, which can hold header values, and
 never logs or shows them. It never opens `mcp_oauth_tokens.json` or any
 sign-in store.
 
@@ -265,42 +275,7 @@ sign-in store.
 
 The [rule table](docs/conformance.md) accounts for the same client rules as
 the Codex form. The shared core supplies negotiation, URI handling, limits,
-pagination, manifest verification, lazy reads and held entries. Antigravity
-tests port the applicable Codex client-rule tests and add config, flat
-placeholder, gate, matcher, X8, no-elicitation and installed-bundle checks.
-X13b and X8 remain unmet; the table identifies the
-other limits instead of claiming full conformance.
-
-```bash
-cd polyfills/skills/antigravity
-npm ci
-(cd ../core && npm ci)
-npm run build
-npm run typecheck
-npm test
-npm run check
-```
-
-Tests bundle the hand-written fixture server from
-[`../core/test-fixtures`](../core/test-fixtures); they use temporary HOME
-directories and only loopback HTTP. The shared build driver supports
-`--check`, `--out DIR` and `--tests`. The committed bundle must match a fresh
-build byte for byte. The install test copies only `plugin/` to a temporary
-directory, then runs its MCP server and hook and loads a skill.
-
-`npm test` runs **69 tests**. Checked on Node 22. Not checked separately:
-Node 20 and other operating systems.
-
-The upstream SEP-2640 client scenarios (conformance suite at `c8625de`) pass
-4 of 4. The suite's client is `test/interop/real.ts`, which runs this form's hook handlers
-in-process, taking a `force_ask` as your yes, and this form's MCP server code:
-
-```bash
-CONFORMANCE_DIR=/path/to/modelcontextprotocol/conformance bash test/conformance.sh
-```
-
-`npm run interop:real` (public network, no credentials) runs the adapter
-against public servers.
+pagination, manifest verification, lazy reads and held entries. Rules X13b and X8 remain unmet.
 
 ## Licence
 

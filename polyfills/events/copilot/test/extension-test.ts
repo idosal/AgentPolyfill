@@ -2,7 +2,7 @@
 // session.send, which messages count as the person's, and which servers it may reach.
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -315,6 +315,30 @@ describe('two processes for one session (main\'s takeover and wake-cap fix)', ()
 });
 
 describe('which servers', () => {
+    test('a plugin watch needs consent and loses its connection when the installation is disabled', async () => {
+        const w = world();
+        const root = join(w.dir, 'provider');
+        mkdirSync(root);
+        copyFileSync(FIXTURE, join(root, 'feed.ts'));
+        writeFileSync(join(root, 'plugin.json'), JSON.stringify({ name: 'provider', version: '1' }));
+        writeFileSync(join(root, '.mcp.json'), JSON.stringify({ tickets: { command: 'node', args: ['feed.ts'], env: { FIXTURE_UPSTREAM: 'upstream.jsonl' } } }));
+        const inventory = join(w.dir, 'plugins.json');
+        const plugin = { name: 'provider', marketplace: 'local', rootPath: root, version: '1', enabled: true };
+        writeFileSync(inventory, JSON.stringify([plugin]));
+        const row = { name: 'tickets', source: 'plugin', sourcePlugin: 'provider', sourcePluginVersion: '1', enabled: true };
+        const e = await startExtension(w, newSession(), {
+            FAKE_COPILOT_PLUGINS: inventory, FAKE_COPILOT_CONFIGURED: JSON.stringify([row]), FAKE_UI: 'no'
+        });
+        try {
+            assert.match((await e.call('list_event_types')).text, /ticket\.created/);
+            assert.match((await e.call('watch_event', { server: 'tickets', event: 'ticket.created' })).text, /did not confirm/);
+            writeFileSync(inventory, JSON.stringify([{ ...plugin, enabled: false }]));
+            assert.doesNotMatch((await e.call('list_event_types')).text, /ticket\.created/);
+        } finally {
+            await e.stop();
+        }
+    });
+
     test('a server Copilot stops using mid-session is let go: its watch stops listening and waits, saved, and new events from it wake nothing', async () => {
         const w = world();
         const list = join(w.dir, 'configured.json');

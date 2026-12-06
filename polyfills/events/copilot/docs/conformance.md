@@ -44,7 +44,7 @@ Tests are in `test/extension-test.ts` and `test/units-test.ts`.
 
 - **Which servers.** Only those Copilot lists as enabled for the session,
   each read from the source Copilot names (a project file never stands in for
-  your own); none at all when Copilot can't say. Plugin, one-run and built-in
+  your own); none at all when Copilot can't say. An installed plugin's server also requires an enabled, matching owner in the session inventory. One-run and built-in
   servers, and servers needing a variable Copilot strips from extensions, are
   listed as unavailable with the reason. A server Copilot stops using
   mid-session is let go, its watches kept.

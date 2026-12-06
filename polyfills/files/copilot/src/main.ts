@@ -3,7 +3,7 @@
 // session, its dialogs, and the tools it adds.
 
 import { join } from 'node:path';
-import { copilotHome, readCopilotServers, type Configured } from '../../../events/copilot/src/copilot-config.ts';
+import { copilotHome, sessionServers, type DiscoveryRpc } from '../../../events/copilot/src/copilot-config.ts';
 import type { AskForm, ToolAnswer } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
@@ -17,14 +17,14 @@ type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
 export type Session = {
     sessionId: string;
     on?: (type: string, handler: (event: unknown) => void) => () => void;
-    rpc?: { mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> } };
+    rpc?: DiscoveryRpc;
     ui?: { elicitation?: Elicit };
     capabilities?: { ui?: { elicitation?: boolean } };
 };
 export type Tool = { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> };
 export type Join = (options: { hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> }; tools?: Tool[] }) => Promise<Session>;
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
     "To get the user a file from an MCP server (an export, a download, a report or document to keep), call list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server's own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server's data.";
@@ -100,14 +100,8 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
 
     /** The servers Copilot uses in this session, read from where Copilot reads them, under the Events reader's rules. */
     const readTable = async (): Promise<ServerTable> => {
-        let configured: Configured[] | undefined;
-        try {
-            configured = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-        } catch {
-            // Copilot couldn't say: no server is used
-        }
         const named = { ...env, MCP_EVENTS_CONFIG: env.MCP_FILES_CONFIG, MCP_EVENTS_SERVERS: env.MCP_FILES_SERVERS, MCP_EVENTS_SKIP: env.MCP_FILES_SKIP };
-        const read = readCopilotServers(named, log, { configured });
+        const read = await sessionServers(session?.rpc, named, PLUGIN, log);
         secrets.add(...read.expanded);
         const skipped = Object.fromEntries(Object.entries(read.skipped).map(([name, why]) => [name, why.replaceAll('MCP_EVENTS_', 'MCP_FILES_').replace('this extension', 'mcp-files')]));
         return { servers: read.servers, skipped };

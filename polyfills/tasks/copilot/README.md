@@ -19,7 +19,7 @@ Watch the opt-in fallback ask for approval, collect the requested field and conf
 ## Native Tasks and fallback
 
 Stock Copilot CLI 1.0.115 and 1.0.116 started and polled a SEP-2663 task
-in experimental mode in an isolated stdio test. Stock 1.0.116 in default mode
+in experimental mode. Stock 1.0.116 in default mode
 returned ordinary tool content. Native form handling and visible idle wake
 depend on the client. Try the native tool first. This extension joins without
 registering tools or opening connections by default. Only in a profile where
@@ -60,15 +60,19 @@ cancel it, using its local task ID.
   supported form schema. Requests for sampling, roots or URL input are
   left unanswered. The extension treats server content as data.
 
-## Verification
+## Servers from installed plugins
 
-The adapter was exercised in the Copilot CLI 1.0.115 terminal using an
-isolated profile and a scripted model. Decline produced no MCP tool call.
-Approval sent the displayed arguments, completion started another turn, and
-an answer entered in Copilot's native form reached the server in
-`tasks/update`. The shared client's protocol and independent FastMCP checks
-are in the [Codex conformance table](../codex/docs/conformance.md).
+The fallback supports plugin servers from Copilot CLI 1.0.121. It uses the
+session's server name and the enabled installation that supplies it. A plugin
+can override a personal server with the same name. Discovery, tool filters
+and approval also apply to plugin servers. If the plugin is disabled while
+the question is open, the task does not start.
 
-Run `npm ci` in `../core` and here, then `npm run typecheck`, `npm run build`
-and `npm test`. The adapter test covers the session boundary, decline, wake,
-and the exact structured answer with a Tasks fixture.
+Legacy plugins can supply an inline declaration, a relative JSON file, or a
+standard MCP config file. Portable plugins can supply a versioned `mcp.json`.
+The reader skips its own plugin, ambiguous or missing installations, paths
+outside the installation, private settings, relative working directories and
+host-managed sign-in. The [Copilot discovery rules](../../events/copilot/README.md#servers-from-installed-plugins)
+give the file order, supported schemas and variable limits.
+
+The [Tasks conformance table](../codex/docs/conformance.md) describes the shared client's protocol support.

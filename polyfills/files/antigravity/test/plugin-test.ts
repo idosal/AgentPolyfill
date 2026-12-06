@@ -254,3 +254,42 @@ test('a hook with target memory refuses the card before issuing a ticket', async
     assert.ok('deny' in verdict);
     assert.ok(!JSON.stringify(verdict).includes(JSON.stringify(header).slice(1, -1)));
 });
+
+test('plugin file tools retain their host name, filters and one-use approval across inventory changes', async () => {
+    const w = await world();
+    const install = join(w.home, '.gemini/config/plugins/mcp-files-reports'), cli = join(w.home, '.local/bin');
+    mkdirSync(install, { recursive: true }); mkdirSync(cli, { recursive: true });
+    writeFileSync(join(cli, 'agy'), '#!/bin/sh\n/bin/cat "$HOME/inventory.json"\n', { mode: 0o700 });
+    writeFileSync(join(install, 'plugin.json'), JSON.stringify({ name: 'mcp-files-reports' }));
+    const remote = { serverUrl: w.f.url, headers: { Authorization: 'Bearer the-token-in-the-config' }, enabledTools: ['export_orders'] };
+    writeFileSync(join(install, 'mcp_config.json'), JSON.stringify({ mcpServers: { shop: remote, private: { ...remote, variables: [{ name: 'TOKEN' }] } } }));
+    const row = { name: 'mcp-files-reports', enabled: true, path: install, mcpServers: ['shop', 'private'] };
+    const inventory = (rows: Json[]) => writeFileSync(join(w.home, 'inventory.json'), JSON.stringify(rows));
+    const list = async () => (await w.call('list_file_servers', {})).text;
+    const args = { ...save(), server: 'mcp-files-reports_shop' };
+    w.config({}); inventory([row]);
+    assert.match(await list(), /^- mcp-files-reports_shop: tools: export_orders$/m);
+    assert.equal(w.hook({ ...args, tool: 'export_all' }).decision, 'deny');
+    assert.equal((await w.call('call_file_tool', args)).isError, true);
+    const approval = w.hook(args); assert.equal(approval.decision, 'force_ask');
+    assert.match(String(approval.reason), /export_orders on the MCP server "mcp-files-reports_shop"/);
+    const accepted = await w.call('call_file_tool', { ...args, ...approval.overwrite as Json });
+    assert.match(accepted.text, /^- saved: /m);
+    const second = w.hook(args);
+    inventory([{ ...row, enabled: false }]);
+    assert.equal((await w.call('call_file_tool', { ...args, ...second.overwrite as Json })).isError, true);
+    assert.equal(w.f.calls().length, 1);
+    inventory([row]);
+    w.config({ 'mcp-files-reports_shop': { disabled: true } });
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop: tools/);
+    w.config({ mirror: remote });
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop/);
+    w.config({});
+    for (const settings of [{ MCP_FILES_PLUGINS: 'off' }, { MCP_FILES_SKIP: 'mcp-files-reports_shop' }, { MCP_FILES_CONFIG: join(w.home, '.gemini/config/mcp_config.json') }]) {
+        w.saveSettings(settings);
+        assert.doesNotMatch(await list(), /mcp-files-reports_shop: tools/);
+    }
+    w.saveSettings({});
+    inventory([]);
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop/);
+});

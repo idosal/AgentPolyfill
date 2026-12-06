@@ -1,5 +1,7 @@
 # Security
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 This covers `mcp-events` for Google Antigravity. The
 [Claude Code](../claude-code/SECURITY.md), [Codex](../codex/SECURITY.md) and
 [Pi](../pi/SECURITY.md) forms share the Events client in [`../core`](../core),
@@ -16,7 +18,7 @@ the agent does next goes through Antigravity's own approvals (checked in App
   choice to turn the wake sidecar on.
 - **Antigravity:** its approvals, its hooks, its sidecars and `agentapi`, and
   its MCP connections.
-- **The plugin's state folder**, `~/.gemini/agentpolyfill/mcp-events/`.
+- **The plugin's state folder**, `<gemini-dir>/agentpolyfill/mcp-events/`.
   Anything that can write it, or run the plugin's hook as you, can make a
   ticket or a wake request (a ticket made by running the hook command by hand
   is accepted, once). Antigravity's terminal sandbox, on by
@@ -75,11 +77,11 @@ the agent does next goes through Antigravity's own approvals (checked in App
   transcript is the IDE's.
 - **Waking.** Only through the sidecar, which is off until you add
   `"mcp-events/wake": {"enabled": true}` under `sidecars` in
-  `~/.gemini/config/config.json` (the plugin never edits that file). It runs
+  `<gemini-dir>/config/config.json` (the plugin never edits that file). It runs
   `agentapi send-message <uuid> <fixed text>` with no shell, within the
   shared wake budget, and only for a conversation its hook recorded as the
   App's (a CLI, IDE or unknown one is never sent one). It runs the App's own
-  `~/.gemini/antigravity/bin/agentapi` when that is there, else the first
+  `<gemini-dir>/antigravity/bin/agentapi` when that is there, else the first
   `agentapi` on its `PATH`, and passes it only `HOME`, `PATH`, the temporary
   folder, the locale, the user and the App's `ANTIGRAVITY_*` variables (which
   hold the App's address and token for `agentapi`); nothing of them is logged
@@ -103,23 +105,25 @@ pass with a ticket run without a question; watches still ask. Whether
 
 ### What it reads
 
-- `~/.gemini/config/mcp_config.json` (or the file `MCP_EVENTS_CONFIG` names),
+The CLI inventory supplies installation paths, server keys and enabled state. The adapter reads the host’s plugin switches, installed manifests and MCP declarations. Discovery runs no plugin command. The same ticket, server filters and credential checks apply to both sources.
+
+- `<gemini-dir>/config/mcp_config.json` (or the file `MCP_EVENTS_CONFIG` names),
   to connect to your servers. That file can hold header values (API keys).
   The plugin uses each only for its own server, registers it with the shared
   redactor, and never logs or shows it. A file it can't read as JSON is
   reported without quoting it (a parser error can quote a credential).
-- Its own folder, `~/.gemini/agentpolyfill/mcp-events/` (0700).
+- Its own folder, `<gemini-dir>/agentpolyfill/mcp-events/` (0700).
 
-It never opens `~/.gemini/antigravity/mcp_oauth_tokens.json` or any sign-in
+It never opens `<gemini-dir>/antigravity/mcp_oauth_tokens.json` or any sign-in
 store. A server that needs Antigravity's own sign-in (`oauth`,
 `authProviderType`) is left out, with the reason.
 
 ### What it connects to
 
-The servers in your personal `mcp_config.json`, over its own connection to
+Eligible personal servers and servers from enabled plugins, over its own connection to
 each (Antigravity gives a plugin no way to use its connections), as the Codex
 form does. The first ticketed call of any Events tool, a read-only one
-included, starts a second copy of every enabled stdio server in that file,
+included, starts a second copy of every eligible stdio server,
 not only Events servers (`MCP_EVENTS_SERVERS` limits it), and restarts the
 conversation's saved watches. Webhook delivery needs a relay you set up, or
 the public relay you opt in to by name; see the
@@ -128,7 +132,7 @@ the public relay you opt in to by name; see the
 
 ### What it writes, and how long it keeps it
 
-Only its own folder in `~/.gemini/agentpolyfill/mcp-events/`:
+Only its own folder in `<gemini-dir>/agentpolyfill/mcp-events/`:
 
 - events and their payloads, per conversation, until you delete them (at
   most 64 MiB a conversation);
@@ -138,7 +142,7 @@ Only its own folder in `~/.gemini/agentpolyfill/mcp-events/`:
 - the log, scrubbed, rotated at 2 MiB with one old copy.
 
 The App keeps the sidecar's logs and its record of each `agentapi` call in
-`~/.gemini/antigravity/sidecar_data/mcp-events/`. Uninstalling leaves the
+`<gemini-dir>/antigravity/sidecar_data/mcp-events/`. Uninstalling leaves the
 plugin's folder and that sidecar data; delete them by hand.
 
 ## What it does not protect against

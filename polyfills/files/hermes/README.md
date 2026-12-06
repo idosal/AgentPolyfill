@@ -25,7 +25,7 @@ starts with. Install and enable it by name, then restart Hermes:
 hermes plugins install idosal/AgentPolyfill/polyfills/files/hermes/plugin --enable
 ```
 
-By default, the plugin uses eligible servers in the profile's `mcp_servers` that offer
+By default, the plugin uses eligible profile and portable plugin servers that offer
 the extension. Use `servers` to limit access and `skip` to exclude servers.
 
 ```yaml
@@ -42,6 +42,27 @@ plugins:
 `plugins.enabled`. To turn the
 plugin off, set `MCP_FILES_OFF=1` before launching Hermes, or remove it from
 `plugins.enabled`.
+
+Starting with Hermes 0.23.6, the plugin also serves MCP servers from enabled
+[portable Agent Plugins v1 packages](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#portable-agent-plugins-v1-packages).
+Hermes reads `plugin.json` and `mcp.json` at the package root. The plugin uses
+the server name Hermes registered. For example, `Ticket.Board` becomes
+`ticket-board`. The same `settings.servers`, `settings.skip` and consent rules
+apply to both sources. A profile entry wins on a name collision, even when
+disabled. An inherited package spending policy leaves the server with Hermes.
+
+Discovery reads the active profile's registrations and the installed metadata.
+User packages live in the profile's `plugins/` directory. User and bundled
+packages must be named in `plugins.enabled` in the profile's `config.yaml`.
+Disabled, removed, project-only and self-owned packages are excluded. It skips
+ambiguous names, changed definitions, unresolved variables and explicit paths
+outside the package. Hermes supplies `PLUGIN_ROOT` and `PLUGIN_DATA` to local
+servers. A declaration that uses the external data folder as its working
+directory or an explicit file path is skipped. Package-specific trust gates,
+costs, deadlines and app requirements stay with Hermes. Managed plugin settings
+or a same-name managed server also exclude package declarations. Native Python
+plugins have no declarative MCP server entry. Without a compatible registry,
+the plugin serves eligible profile entries.
 
 ## Use
 
@@ -106,7 +127,7 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
   on the first 30-second sweep after 15 minutes without a running command. A local
   server starts with the MCP SDK's default environment (`PATH`, `HOME`, `USER` and a
   few others) and its own `env`.
-- The plugin reads `mcp_servers` from the profile's `config.yaml`. A server must be in
+- Profile servers and installed portable plugin servers share the same grants. A server must be in
   every `servers` list present in the file's plugin settings and in Hermes's loaded settings
   (which can include legacy `config`). An empty list grants none. A name in either
   `skip` list excludes the server.
@@ -114,8 +135,7 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
   approvals and spending tally apply. The `servers` command reports the exclusion.
   A server with a tool filter, one that signs in through Hermes (`auth: oauth`), one that needs a
   client certificate or a per-user identity header, one that takes a value from Hermes's
-  `.env`, and one on the legacy SSE transport are left alone, with the reason. Servers that
-  plugin packages or a managed overlay bring aren't used. The plugin never reads Hermes's
+  `.env`, and one on the legacy SSE transport are left alone, with the reason. Servers supplied only by a managed overlay are outside the profile inventory. The plugin never reads Hermes's
   stored sign-ins or `.env`.
 - Hermes's enabled and disabled flags apply, including numeric values. A local entry must
   pass the installed Hermes pre-spawn filter. Missing validation leaves the server out
@@ -132,26 +152,9 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
   goes through its own question instead.
 - The limits on files, arguments and what a server can put in its answer are
   [the same as in Codex](../codex/README.md#limits).
-- **Checked in Hermes 0.23.6** on macOS: in the classic CLI by hand, at 120 by 40 and 80 by
-  24, and through the gateway the terminal UI uses. **Not checked:** messaging platforms, the desktop app, Linux by hand
-  (CI runs the tests there against Hermes 0.23.4), and Windows.
+- The classic CLI and the gateway support the chooser on Hermes 0.23.6.
 
-[`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
-[`docs/conformance.md`](docs/conformance.md) has the checks.
-
-## Development
-
-```bash
-for d in tasks/core files/core files/hermes; do npm ci --prefix polyfills/$d; done
-cd polyfills/files/hermes
-npm run typecheck
-npm run build       # plugin/dist/helper.mjs and the shared Python modules (committed)
-node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/helper.ts --bundle dist/helper.mjs
-python3 test/gateway.py   # with HERMES_PYTHON and HERMES_SRC, as in ../../../tools/hermes
-```
-
-The shared client is [`../core`](../core). The Python half shares
-[`tools/hermes/shared`](../../../tools/hermes/shared) with AgentPolyfill's other Hermes plugins.
+[Security limits](SECURITY.md) and [client conformance](docs/conformance.md).
 
 ## Licence
 

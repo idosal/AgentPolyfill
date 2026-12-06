@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const KEYS = new Set(['OFF', 'PRE_STANDARD', 'SERVERS', 'SKIP', 'CONFIG', 'BATCH_MS', 'WAKE_GAP_S', 'WAKES_PER_HOUR', 'MIN_POLL_MS', 'CONNECT_TIMEOUT_MS', 'RELAY', 'RELAY_URL', 'RELAY_ACCESS_KEY', 'RELAY_FILE', 'PUBLIC_URL', 'RECEIVER_PORT'].map(k => `MCP_EVENTS_${k}`));
+const KEYS = new Set(['OFF', 'PRE_STANDARD', 'SERVERS', 'SKIP', 'PLUGINS', 'CONFIG', 'BATCH_MS', 'WAKE_GAP_S', 'WAKES_PER_HOUR', 'MIN_POLL_MS', 'CONNECT_TIMEOUT_MS', 'RELAY', 'RELAY_URL', 'RELAY_ACCESS_KEY', 'RELAY_FILE', 'PUBLIC_URL', 'RECEIVER_PORT'].map(k => `MCP_EVENTS_${k}`));
 
 /** Shared by the server, hooks and sidecar. No host configuration is written. */
 export function settings(base: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

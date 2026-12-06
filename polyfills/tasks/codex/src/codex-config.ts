@@ -26,7 +26,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
@@ -35,6 +35,8 @@ export type ReadOptions = {
     managedFiles?: string[];
     /** Codex's system-wide config.toml (for tests). */
     systemFiles?: string[];
+    /** Additional servers from this adapter's host, after configuration policy checks. */
+    pluginServers?: (home: string, env: NodeJS.ProcessEnv, personal: Json) => Json;
 };
 
 /** Codex's system-wide config layer, /etc/codex/config.toml. Where Windows keeps one wasn't checked: none is looked for there. */
@@ -90,7 +92,8 @@ function parseTransport(name: string, v: Json, env: NodeJS.ProcessEnv, home: str
     if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || isTable(v.oauth)) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
     if (typeof v.command === 'string') {
         const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
-        if ([v.command, ...args].some(isSelf)) return undefined;
+        const cwd = typeof v.cwd === 'string' && v.cwd ? resolve(home, v.cwd) : undefined;
+        if ([v.command, ...args].some(arg => isSelf(arg) || (cwd && isSelf(resolve(cwd, arg))))) return undefined;
         const childEnv: Record<string, string> = { ...(strings(v.env) ?? {}) };
         // `env_vars` names variables to pass on from Codex's environment; here, from this helper's.
         const missing: string[] = [];
@@ -101,7 +104,6 @@ function parseTransport(name: string, v: Json, env: NodeJS.ProcessEnv, home: str
             if (env[n] !== undefined) childEnv[n] = env[n]!;
             else missing.push(n);
         }
-        const cwd = typeof v.cwd === 'string' && v.cwd ? (isAbsolute(v.cwd) ? v.cwd : resolve(home, v.cwd)) : undefined;
         return { command: v.command, args, env: Object.keys(childEnv).length ? childEnv : undefined, cwd };
     }
     if (typeof v.url === 'string') {
@@ -176,16 +178,17 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
         void e;
         return off(`${path} could not be read or parsed, so this plugin connects to no server`);
     }
-    const table = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const personal = isTable(configured) ? configured : {};
+    const plugins = env.MCP_TASKS_CONFIG ? {} : o.pluginServers?.(home, env, personal);
+    const table = { ...plugins, ...personal };
     const base = env.MCP_TASKS_CONFIG ? dirname(path) : home;
-    if (isTable(table)) {
-        for (const [name, value] of Object.entries(table)) {
-            if (!SERVER_NAME.test(name) || !isTable(value)) continue;
-            const r = parseServer(name, value, env, base);
-            if (!r) continue;
-            if ('skip' in r) out.skipped[name] = r.skip;
-            else out.servers[name] = r;
-        }
+    for (const [name, value] of Object.entries(table)) {
+        if (!SERVER_NAME.test(name) || !isTable(value)) continue;
+        const r = parseServer(name, value, env, base);
+        if (!r) continue;
+        if ('skip' in r) out.skipped[name] = r.skip;
+        else out.servers[name] = r;
     }
     const only = env.MCP_TASKS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean);
     const skip = new Set(env.MCP_TASKS_SKIP?.split(',').map((s) => s.trim()).filter(Boolean) ?? []);

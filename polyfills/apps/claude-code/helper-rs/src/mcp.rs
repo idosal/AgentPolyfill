@@ -49,6 +49,7 @@ pub struct Clients {
     discovered: Mutex<HashMap<String, Value>>,
     gates: std::sync::Mutex<HashMap<String, Gate>>,
     ask: Asker,
+    plugins: std::sync::Mutex<HashMap<String, Value>>,
 }
 
 /// One request in flight to a server: counted while it lasts, and the mod
@@ -85,6 +86,7 @@ impl Clients {
             discovered: Mutex::new(HashMap::new()),
             gates: std::sync::Mutex::new(HashMap::new()),
             ask,
+            plugins: Default::default(),
         }
     }
 
@@ -161,18 +163,35 @@ impl Clients {
         true
     }
 
+    /// Only the authenticated hooks can supply an installed plugin declaration.
+    pub fn bind_plugin(&self, server: &str, config: &Value) -> Result<()> {
+        if !config.is_object() {
+            bail!("missing installed plugin declaration");
+        }
+        let mut plugins = self.plugins.lock().unwrap();
+        let bound = plugins.entry(server.to_owned()).or_insert_with(|| config.clone());
+        if bound != config {
+            bail!("the installed plugin declaration changed");
+        }
+        Ok(())
+    }
+
     /// The entry Claude Code would use for `server`, or why none is used
     /// (see config.rs): nothing is started, sent or expanded before this.
     fn entry(&self, server: &str) -> Result<config::Entry> {
-        config::resolve(&self.args, &self.cwd, server).map_err(|why| anyhow!("not using MCP server \"{server}\": {why}"))
+        let plugin = self.plugins.lock().unwrap().get(server).cloned();
+        config::resolve(&self.args, &self.cwd, server, plugin.as_ref()).map_err(|why| anyhow!("not using MCP server \"{server}\": {why}"))
     }
 
     /// The connection to `server`, and the scope its config came from. One
     /// made now (its handshake is a request too) goes on a yes of its own,
     /// `given` if there is one: used up then.
     async fn client_and_scope(&self, server: &str, given: &mut Option<u64>) -> Result<(Client, &'static str)> {
-        if let Some(found) = self.open.lock().await.get(server) {
-            return Ok(found.clone());
+        if let Some(found) = self.open.lock().await.get(server).cloned() {
+            if found.1 == "plugin" {
+                self.entry(server)?;
+            }
+            return Ok(found);
         }
         // The config gate first: a name it refuses is never asked about.
         let entry = self.entry(server)?;
@@ -334,7 +353,7 @@ fn client_info() -> ClientConfig {
     let mut ui = serde_json::Map::new();
     ui.insert("mimeTypes".into(), json!(["text/html;profile=mcp-app"]));
     capabilities.extensions = Some(BTreeMap::from([("io.modelcontextprotocol/ui".to_string(), ui)]));
-    let mut info = ClientConfig::new(capabilities, Implementation::new("mcp-apps-cli", "0.1.6"));
+    let mut info = ClientConfig::new(capabilities, Implementation::new("mcp-apps-cli", "0.1.7"));
     info.protocol_version = ProtocolVersion::LATEST_WITH_INITIALIZE;
     info
 }

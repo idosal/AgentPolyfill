@@ -9,7 +9,7 @@ the Events client the forms share, in [`../core`](../core)).
 
 ## The model
 
-An event is data from an MCP server you configured and granted to the plugin.
+An event is data from a profile or portable package server within the plugin's grants.
 The extension asks that it be handled with "the same caution as tool results":
 
 - What a server sent reaches the model only as a tool result, when it reads it
@@ -56,12 +56,13 @@ tool result from the same server could. How often is bounded, not prevented.
   watches where nobody is present, as you set them to, and a kept "session"
   or "always" answer covers its exact action in those runs too.
 - **Your servers, or only those you name.** The plugin connects to the
-  servers in the profile's `mcp_servers`, or, where its settings name some
-  (`plugins.entries.mcp-events.settings.servers`), only to those, and never to
+  eligible servers in the profile and enabled portable plugins. Where its settings name some
+  (`plugins.entries.mcp-events.settings.servers`), it connects only to those, and never to
   one in `settings.skip` or one that signs in through Hermes (`auth: oauth`).
   It leaves `events: true` servers to Hermes. Starting a watch still goes
-  through Hermes's approval. It reads the configuration again at each turn and tool
-  call, so a server you remove or leave to Hermes stops being used then.
+  through Hermes's approval. It checks server definitions at every turn, tool
+  call and wake. While a package server is active, it also checks for withdrawal
+  during idle sessions.
 - **Only its own profile.** Hermes keeps a profile's home, config and secrets
   in context variables. Every thread the plugin starts carries the caller's
   context, and the helper refuses to start outside the profile the plugin was

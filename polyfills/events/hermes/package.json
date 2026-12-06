@@ -1,7 +1,7 @@
 {
   "name": "mcp-events-hermes",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "A Hermes Agent plugin that adds MCP Events (SEP-3415) by webhook, push and poll: Hermes can watch events on your MCP servers, and an event wakes the idle session that asked for it.",
   "engines": {
@@ -19,10 +19,7 @@
     "typescript": "^5.9.3"
   },
   "license": "Apache-2.0",
-  "author": {
-    "name": "Ido Salomon",
-    "url": "https://github.com/idosal"
-  },
+  "author": "AgentPolyfill",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/idosal/AgentPolyfill.git",

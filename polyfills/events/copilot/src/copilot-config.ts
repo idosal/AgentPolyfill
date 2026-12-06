@@ -22,7 +22,8 @@
 //     offers (seen with 1.0.105), and goes with the server as `enabledTools`;
 //   - a server that signs in through Copilot (OAuth, `/mcp auth`) is left alone: Copilot keeps
 //     that sign-in to itself, and this extension never reads Copilot's stored credentials;
-//   - servers a plugin brings, servers given for one run (`--additional-mcp-config`) and the
+//   - plugin servers require a matching enabled installation reported by the session;
+//   - servers given for one run (`--additional-mcp-config`) and the
 //     built-in GitHub server are not read: they are listed as unavailable, with the reason.
 //
 // Narrow it with:
@@ -32,6 +33,7 @@
 //   MCP_EVENTS_SKIP     never these server names
 
 import { existsSync, readFileSync } from 'node:fs';
+import { checkLocalPaths, pluginEntry, type InstalledPlugin } from './plugin-servers.ts';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
@@ -46,7 +48,7 @@ export function copilotHome(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** What Copilot says about one configured server (`session.rpc.mcp.listConfigured()`). */
-export type Configured = { name: string; enabled: boolean; source?: string; sourcePlugin?: string };
+export type Configured = { name: string; enabled: boolean; source?: string; sourcePlugin?: string; sourcePluginVersion?: string };
 
 /**
  * Strict JSON, as Copilot reads it, with any `//` comment lines dropped first. Only MCP server files
@@ -101,7 +103,7 @@ export function expand(s: string, env: NodeJS.ProcessEnv, missing: Set<string>, 
 const stringMap = (v: unknown): Record<string, string> | undefined => (isTable(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string')) : undefined);
 
 /** A server as this reader gives it: with Copilot's own list of the server's tools it offers, when the entry limits them. */
-export type CopilotUpstream = UpstreamConfig & { enabledTools?: string[] };
+export type CopilotUpstream = UpstreamConfig & { enabledTools?: string[]; pluginIdentity?: string };
 
 /** The tools an entry's `tools` list lets Copilot offer: all of them (`*`, or no list), or only those named. */
 function enabledTools(v: Json): { enabledTools?: string[] } {
@@ -164,6 +166,8 @@ export type ReadOptions = {
     cwd?: string;
     /** What Copilot says it uses in this session; undefined when it could not say. */
     configured?: Configured[];
+    plugins?: InstalledPlugin[];
+    ownPlugin?: string;
 };
 
 export type CopilotServers = Omit<ServerTable, 'servers'> & {
@@ -171,6 +175,26 @@ export type CopilotServers = Omit<ServerTable, 'servers'> & {
     /** The values variables expanded to: secrets to keep out of logs and tool results. */
     expanded: string[];
 };
+
+export type DiscoveryRpc = {
+    mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> };
+    plugins?: { list?: () => Promise<{ plugins: InstalledPlugin[] }> };
+};
+
+export async function sessionServers(rpc: DiscoveryRpc | undefined, env: NodeJS.ProcessEnv, ownPlugin: string, log?: (s: string) => void) {
+    const options: ReadOptions = { ownPlugin };
+    if (!env.MCP_EVENTS_CONFIG) {
+        try {
+            options.configured = (await rpc?.mcp?.listConfigured?.())?.servers;
+            if (options.configured?.some(c => c.enabled && c.source === 'plugin' && c.sourcePlugin !== ownPlugin)) {
+                options.plugins = (await rpc?.plugins?.list?.())?.plugins;
+            }
+        } catch {
+            // An unavailable inventory grants no plugin servers.
+        }
+    }
+    return { ...readCopilotServers(env, log, options), configured: options.configured };
+}
 
 /** The servers this extension may connect to, and the ones left out with their reasons. */
 export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, o: ReadOptions = {}): CopilotServers {
@@ -214,12 +238,41 @@ export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s
         else out.servers[name] = r;
     };
     if (o.configured && !env.MCP_EVENTS_CONFIG) {
+        const seen = new Set<string>();
+        const ambiguous = new Set<string>();
         for (const c of o.configured) {
+            if (seen.has(c.name)) ambiguous.add(c.name);
+            seen.add(c.name);
+        }
+        for (const c of o.configured) {
+            if (ambiguous.has(c.name)) continue;
             if (!SERVER_NAME.test(c.name)) continue;
             if (!c.enabled) continue;
             if (c.source === 'builtin') continue;
             if (c.source === 'plugin') {
-                out.skipped[c.name] = `it comes from the plugin ${c.sourcePlugin ?? '(unnamed)'}, whose configuration this extension does not read`;
+                const matches = o.plugins?.filter(p => p.name === c.sourcePlugin && p.enabled === true);
+                const owner = matches?.length === 1 ? matches[0] : undefined;
+                let reason = `the plugin ${c.sourcePlugin ?? '(unnamed)'} has no matching enabled installation or supported declaration`;
+                if (owner && o.ownPlugin && owner.name !== o.ownPlugin && owner.installed !== false &&
+                    (!owner.source || owner.source === 'live' || owner.source === 'installed') &&
+                    owner.version === c.sourcePluginVersion) {
+                    try {
+                        const found = pluginEntry(c.name, owner, home, env);
+                        if (found) {
+                            const cfg = parseServer(found.entry, found.env, found.root, used);
+                            if ('skip' in cfg) reason = cfg.skip;
+                            else {
+                                if ('command' in cfg) checkLocalPaths(found.root, cfg);
+                                cfg.pluginIdentity = JSON.stringify([owner.id, owner.marketplace, owner.name, owner.version, found.root]);
+                                out.servers[c.name] = cfg;
+                                continue;
+                            }
+                        }
+                    } catch {
+                        // Invalid, missing or outside the installed root. Never log declaration contents.
+                    }
+                }
+                out.skipped[c.name] = reason;
                 continue;
             }
             // From where Copilot has it, and nowhere else: a project file can't stand in for your own.

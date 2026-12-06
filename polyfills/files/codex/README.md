@@ -32,7 +32,7 @@ You need:
 - **Codex 0.172 or newer.** Checked in Codex 0.172.0.
 - **Node 20.3 or newer** on the PATH Codex runs with.
 - **An MCP server that offers the extension** on protocol revision 2026-07-28, in
-  your `config.toml`. See [Which servers it works with](#which-servers-it-works-with).
+  your `config.toml` or in an enabled plugin. See [Which servers it works with](#which-servers-it-works-with).
 
 To remove it, run `codex plugin remove mcp-files@agent-polyfill`. Saved files and the
 plugin's log stay in `~/.codex/mcp-files/`.
@@ -110,11 +110,36 @@ file, and the plugin never deletes one, also when you cancel the call after it w
 | A server that can't be reached | Tried again the next time Codex asks for it. |
 | A server that offers another revision of the draft | Left alone, and named as such in `list_file_servers`. |
 | Where your organisation manages Codex's MCP servers (`requirements.toml`, a managed profile) | The plugin connects to none, because it can't apply that policy. |
-| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none: it reads only your own `config.toml`, so it could miss an `enabled = false` or a tool list there. |
+| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none because that file may restrict a server or its tools. |
 
-Codex's own tool rules for a server, `enabled_tools` and `disabled_tools`, are
-honoured. They are read from your `config.toml` only: not from a trusted project's
-`.codex/config.toml`, or from `-c` on Codex's command line, which the plugin can't see.
+### Servers shipped by plugins
+
+Plugin discovery requires Codex 0.172.0 or later with the CLI on the
+helper's PATH. The inventory format was checked in Codex 0.172.0.
+At startup the helper reads
+`codex plugin list --json` and each enabled plugin's cached
+`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+file. The default is `.mcp.json`. Inline declarations are skipped. The helper
+verifies each declared server key
+and local stdio transport with `codex mcp get <key> --json`. Discovery runs no
+publisher code. A personal entry reserves its name, even when disabled.
+A personal copy with the same command, arguments, working directory and
+environment keeps its configured name and permissions.
+
+Set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+the session directory, which the helper cannot recover. The helper skips
+plugin HTTP servers (no plugin directory identifies their origin), remote
+environments, host sign-ins, ambiguous names, manifest and launch paths
+outside the installed copy, and declarations containing `${...}`.
+Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
+to the helper and distinct from names in the server's `env` table. Entries
+that Codex cannot verify within the five-second discovery window are skipped.
+The helper applies the effective `enabled_tools` and `disabled_tools` lists.
+File tool approval and server filters apply to both sources. `MCP_FILES_CONFIG`
+replaces both sources. Project-only and command-line settings are outside
+the helper's configuration scope.
+[Codex plugin format](https://developers.openai.com/plugins/build/plugins)
+
 On Windows it doesn't see a policy set in the registry or by device management either.
 
 ## Settings
@@ -129,7 +154,7 @@ Set these in the environment Codex starts with.
 | `MCP_FILES_ORIGINS=<origins>` | Fetch files only from these origins, separated by commas (`https://files.example.com`), and from under each MCP server's own address. An origin on this list may also be on a private network, or plain `http` on your own computer, which a server you run yourself may need. |
 | `MCP_FILES_SERVERS=a,b` | Only these servers. |
 | `MCP_FILES_SKIP=a,b` | Never these servers. |
-| `MCP_FILES_CONFIG=<file>` | Read servers from this TOML or JSON file instead of `config.toml`. |
+| `MCP_FILES_CONFIG=<file>` | Use this TOML or JSON file as the only server source. |
 | `MCP_FILES_CONNECT_TIMEOUT_MS` | How long to wait for a server to answer at the start (10 s). |
 
 ### When Codex takes files itself

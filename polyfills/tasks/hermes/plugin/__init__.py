@@ -6,7 +6,7 @@ from queue import Queue, Empty
 from threading import Event, Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 USAGE = ('/mcp-tasks servers | list | start SERVER TOOL {"arg":"value"} | '
          'get ID | result ID | cancel ID | input ID [JSON answer]')
@@ -47,7 +47,7 @@ def register(ctx):
     def grants():
         _servers.check_profile(home)
         config = _servers.raw_config()
-        raw = config.get("mcp_servers") or {}
+        raw = _portable.entries("mcp-tasks", config)
         entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-tasks") or {}
         stored_settings = entry.get("settings") or {}
         granted, skip = _servers.server_limits(stored_settings, ctx.get_config)
@@ -172,16 +172,11 @@ def register(ctx):
             helper(key)
 
     def watch_config():
-        last = None
         while not stopping.wait(1):
-            try:
-                stat = (home / "config.yaml").stat()
-                stamp = (stat.st_ino, stat.st_mtime_ns)
-            except OSError:
-                stamp = ()
-            if last != stamp:
+            with lock:
+                active = bool(sessions)
+            if active:
                 drop_revoked()
-                last = stamp
 
     def close():
         stopping.set()

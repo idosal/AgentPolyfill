@@ -75,3 +75,43 @@ test('stock Copilot receives no duplicate tools, hooks or server connections', a
     }, {});
     await runtime.stop();
 });
+
+test('a plugin task keeps its tool filter and loses approval if the plugin is disabled during the question', async t => {
+    const home = mkdtempSync(join(tmpdir(), 'copilot-plugin-tasks-'));
+    t.after(() => rmSync(home, { force: true, recursive: true }));
+    const root = join(home, 'jobs-plugin');
+    mkdirSync(root);
+    writeFileSync(join(root, 'server.mjs'), readFileSync(fixture));
+    writeFileSync(join(root, 'plugin.json'), JSON.stringify({ name: 'queue', version: '1' }));
+    writeFileSync(join(root, '.mcp.json'), JSON.stringify({ jobs: {
+        command: 'node', args: ['server.mjs'], tools: ['echo'], env: { FIXTURE_LOG: 'requests.log' }
+    } }));
+    const plugin = { name: 'queue', marketplace: 'local', enabled: true, version: '1', rootPath: root };
+    const row = { name: 'jobs', source: 'plugin', sourcePlugin: 'queue', sourcePluginVersion: '1', enabled: true };
+    const sessionId = randomUUID();
+    let tools: Parameters<Join>[0]['tools'];
+    let revoke = false;
+    const runtime = await start(async config => {
+        tools = config.tools;
+        return {
+            sessionId, on: () => () => {}, send: async () => randomUUID(),
+            rpc: { mcp: { listConfigured: async () => ({ servers: [row] }) }, plugins: { list: async () => ({ plugins: [plugin] }) } },
+            capabilities: { ui: { elicitation: true } },
+            ui: { elicitation: async ({ requestedSchema }) => {
+                if (revoke) plugin.enabled = false;
+                const choices = (requestedSchema.properties as { decision: { enum: string[] } }).decision.enum;
+                return { action: 'accept', content: { decision: choices.at(-1) } };
+            } }
+        };
+    }, { MCP_TASKS_FALLBACK: '1', COPILOT_HOME: home });
+    t.after(() => runtime.stop());
+    const run = (tool: string) => tools!.find(t => t.name === 'start_task')!.handler({ server: 'jobs', tool, arguments: {} }, { sessionId });
+    assert.equal((await run('ask')).resultType, 'failure');
+    assert.equal((await run('echo')).resultType, 'success');
+    revoke = true;
+    assert.match((await run('echo')).textResultForLlm, /configuration changed/);
+    const list = await tools!.find(t => t.name === 'list_task_servers')!.handler({}, { sessionId });
+    assert.doesNotMatch(list.textResultForLlm, /jobs: offers Tasks/);
+    const requests = readFileSync(join(root, 'requests.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(requests.filter(r => r.method === 'tools/call').length, 1);
+});

@@ -75,9 +75,9 @@ function isSelf(arg: string): boolean {
 }
 
 /** Open the supported Muse connections: every one, or those the person chose for the plugin. */
-export function readMuseServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, managed?: string, choice = serverChoice(env)): ServerTable & { file: string } {
+export function readMuseServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, managed?: string, choice = serverChoice(env)): ServerTable & { file: string; pluginNames?: string[] } {
     const list = (v: string | undefined) => v?.split(',').map((s) => s.trim()).filter(Boolean);
-    return readSessionServers(env, { skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed }, choice);
+    return readSessionServers(env, { pluginOwner: 'mcp-event-monitor', skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed }, choice);
 }
 
 /** Show the source, event, filters and delivery timing before subscribing. */

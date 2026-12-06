@@ -25,6 +25,7 @@ export class App {
     readonly #o: AppOptions;
     readonly #threads = new Map<string, SkillsHost>();
     readonly #listedAt = new Map<string, { at: number; ttl: number }>();
+    readonly #pluginNames = new Set<string>();
     #table: ServerTable = { servers: {}, skipped: {} };
     #off = false;
     #omitted = 0;
@@ -41,7 +42,7 @@ export class App {
     start() { return this.#started ??= this.#start(); }
     async #start() {
         if (isOff(this.#o.env, this.store)) { await this.standDown(); return; }
-        this.#table = readConfig(this.#o.env, this.store);
+        this.#table = readConfig(this.#o.env, this.store, this.#pluginNames);
         this.unavailable.push(...Object.entries(this.#table.skipped).map(([name, why]) => ({ name, why })));
         const known = this.store.known();
         await Promise.all(Object.entries(this.#table.servers).map(async ([name, cfg]) => {
@@ -78,7 +79,7 @@ export class App {
     }
     async standDown() { this.#off = true; this.#threads.clear(); this.#sync(); await this.stop(); }
     async #ensure(server: string) {
-        const table = readConfig(this.#o.env, this.store), cfg = table.servers[server];
+        const table = readConfig(this.#o.env, this.store, this.#pluginNames), cfg = table.servers[server];
         let c = this.conns.get(server);
         if (!cfg) throw new LocalError(table.skipped[server] ?? `no MCP server named ${JSON.stringify(server)} serves skills in this session`);
         // The hook uses current config too. Reconnect on a move so its question cannot
@@ -101,6 +102,18 @@ export class App {
             await this.start();
             if (this.#off || isOff(this.#o.env, this.store)) { await this.standDown(); throw new LocalError('mcp-skills is turned off'); }
             if (tool === 'list_skills') {
+                if (this.#pluginNames.size) {
+                    this.#table = readConfig(this.#o.env, this.store);
+                    for (const name of this.#pluginNames) {
+                        const c = this.conns.get(name);
+                        if (c && !this.#table.servers[name]) {
+                            this.conns.delete(name);
+                            this.catalog.forget(name);
+                            for (const host of this.#threads.values()) host.forget(name);
+                            await c.close();
+                        }
+                    }
+                }
                 for (const name of this.conns.keys()) {
                     if (typeof args.server === 'string' && args.server && args.server !== name) continue;
                     const last = this.#listedAt.get(name);

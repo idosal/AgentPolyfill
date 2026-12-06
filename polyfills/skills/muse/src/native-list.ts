@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { museConfigDir } from '../../../events/muse/src/muse-config.ts';
-import { nativeFolder, inlineReferences } from './routes.ts';
+import { nativeFolder, nativeLabelDir, inlineReferences } from './routes.ts';
 import { join } from 'node:path';
-import { labelDir, MAX_STUBS, plain, stubNames } from '../../codex/src/stubs.ts';
+import { MAX_STUBS, plain, stubNames } from '../../codex/src/stubs.ts';
 import type { Listed } from '../../core/src/skills.ts';
 
 const prefix = 'mcp-skill-reference--';
@@ -57,7 +57,7 @@ export function syncNativeList(root: string, listed: Listed[], keep: Set<string>
                 if (lstatSync(tmp, { throwIfNoEntry: false })) unlinkSync(tmp);
             }
         }
-        const preserve = new Set([...keep].map(labelDir));
+        const preserve = new Set([...keep].map(nativeLabelDir));
         for (const item of readdirSync(root, { withFileTypes: true })) {
             const match = owned.exec(item.name);
             if (!match || !item.isDirectory() || wanted.has(item.name) || preserve.has(match[1]!)) continue;

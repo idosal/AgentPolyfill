@@ -104,6 +104,7 @@ class Plugin(unittest.TestCase):
         seen = {}
         from unittest.mock import patch
         stub = patch.object(self.mod._servers, "read_servers", lambda plugin, granted, **kw: (seen.setdefault("granted", granted), ({}, {}))[1])
+        self.enterContext(patch.object(self.mod._servers, "raw_config", return_value={}))
         stub.start()
         self.addCleanup(stub.stop)
         self.ctx.settings["servers"] = ["tickets"]

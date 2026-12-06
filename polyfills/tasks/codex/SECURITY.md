@@ -52,7 +52,7 @@ sees that call:
 - a reviewer's view of that tool;
 - Codex's hooks: a `PreToolUse` or `PostToolUse` hook on the server's tool
   (`mcp__<server>__…`) never sees the call (one on `start_task` would);
-- rules set anywhere but your own `$CODEX_HOME/config.toml`: a trusted
+- rules specific to the session, such as those from a trusted
   project's `.codex/config.toml`, or `-c` on Codex's command line, which the
   plugin can't see. A system-wide `/etc/codex/config.toml` that says anything
   about MCP servers makes the plugin connect to none.
@@ -135,9 +135,10 @@ a question the plugin writes, standing in for one Codex would ask.
   refused in arguments.
 - **A config file that can't be parsed** is reported as such, without the
   parser's message, which quotes the text around the error.
-- **It reads Codex's configuration and nothing else of Codex's:** not its
-  stored sign-ins, its sessions or its auth file. A server that signs in
-  through Codex is left alone.
+- Discovery reads personal configuration, enabled plugin manifests and the
+  effective transport and tool lists reported by Codex. Plugin servers must
+  have a unique name and a working directory inside the installed copy.
+  The same start approval applies. Codex keeps its stored sign-ins private.
 - **Where your organisation manages Codex's MCP servers,** it connects to none.
 
 **What it runs on your machine:**

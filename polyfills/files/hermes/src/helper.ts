@@ -9,7 +9,7 @@ import { FilesApp, PLUGIN, type Answer, type TargetMemory } from '../../core/src
 import { pages } from '../../core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 /**
  * How much of the question one chooser shows. Hermes's chooser draws the question as one paragraph in a box about 72
  * columns wide; a part of at most 10 lines of 64 stays whole with the choices in a terminal of 80 by 24.

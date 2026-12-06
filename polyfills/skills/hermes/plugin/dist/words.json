@@ -21,7 +21,7 @@
         "properties": {
           "server": {
             "type": "string",
-            "description": "The MCP server that serves the skill, by its name in Hermes's config.yaml."
+            "description": "The name Hermes gives the MCP server that serves the skill."
           },
           "uri": {
             "type": "string",
@@ -42,7 +42,7 @@
         "properties": {
           "server": {
             "type": "string",
-            "description": "The MCP server that serves the skill, by its name in Hermes's config.yaml."
+            "description": "The name Hermes gives the MCP server that serves the skill."
           },
           "skill": {
             "type": "string",
@@ -68,7 +68,7 @@
         "properties": {
           "server": {
             "type": "string",
-            "description": "The MCP server that serves the skill, by its name in Hermes's config.yaml."
+            "description": "The name Hermes gives the MCP server that serves the skill."
           },
           "skill": {
             "type": "string",

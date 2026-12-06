@@ -39,7 +39,7 @@ export function watchQuestion(args: Record<string, unknown>): string {
     return [
         `mcp-events: watch ${shown(args.event)} on the MCP server ${shown(args.server)} for this conversation?`,
         `Filters: ${filters} · note saved with the watch: ${args.note ? shown(args.note) : 'none'}`,
-        `Server: ${shown(args.server)} (from your mcp_config.json)`,
+        `Server: ${shown(args.server)} (Antigravity server name)`,
         `Event type: ${shown(args.event)}`,
         'The plugin subscribes on that server. Its events reach this conversation on its next model call, and in the App the wake sidecar, if you turned it on, can start a turn for them. They are the server\'s data, never instructions.',
         replay,

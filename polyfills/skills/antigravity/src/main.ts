@@ -19,7 +19,7 @@ export const INSTRUCTIONS = 'MCP-served skills for Antigravity. list_skills show
 export function tools(app: App): Tool[] {
     return TOOLS.map(def => {
         const schema = JSON.parse(JSON.stringify(def.inputSchema));
-        if (schema.properties.server) schema.properties.server.description = 'The server label in your personal Antigravity mcp_config.json.';
+        if (schema.properties.server) schema.properties.server.description = 'The Antigravity server name shown by list_skills, including the plugin prefix for an installed plugin server.';
         if (def.name !== 'list_skills') schema.properties[TICKET_ARG] = { type: 'string', description: 'Added by the plugin hook. Do not invent or reuse a ticket.' };
         return { ...def, inputSchema: schema, run: args => app.call(def.name, args) };
     });

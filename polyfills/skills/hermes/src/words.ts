@@ -8,7 +8,7 @@ export const CLIENT = { name: 'mcp-skills-hermes', version: VERSION };
 export const SIGN_IN =
     "it needs a sign-in this plugin cannot use (Hermes keeps its own, `auth: oauth` and `hermes mcp login`, to itself): give the server a header in `headers` in Hermes's config.yaml, or leave it to Hermes";
 
-const identity = { server: { type: 'string', description: "The MCP server that serves the skill, by its name in Hermes's config.yaml." } };
+const identity = { server: { type: 'string', description: 'The name Hermes gives the MCP server that serves the skill.' } };
 
 export const TOOLS = [
     {

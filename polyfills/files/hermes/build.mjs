@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const check = process.argv.includes('--check');
-const shared = ['_helper.py', '_servers.py'];
+const shared = {
+    '_helper.py': '../../../tools/hermes/shared/_helper.py',
+    '_servers.py': '../../../tools/hermes/shared/_servers.py',
+    '_portable.py': '../../events/hermes/plugin/_portable.py'
+};
 // The Tasks modules resolve the MCP SDK from their own folder: bundle the one copy, at the same version.
 const oneSdk = {
     name: 'one-sdk',
@@ -36,8 +40,8 @@ const result = await build({
 });
 const stale = [];
 if (check && result.outputFiles[0].text !== readFileSync(resolve(root, 'plugin/dist/helper.mjs'), 'utf8')) stale.push('plugin/dist/helper.mjs');
-for (const name of shared) {
-    const from = readFileSync(resolve(root, '../../../tools/hermes/shared', name), 'utf8');
+for (const [name, source] of Object.entries(shared)) {
+    const from = readFileSync(resolve(root, source), 'utf8');
     if (!check) writeFileSync(resolve(root, 'plugin', name), from);
     else if (readFileSync(resolve(root, 'plugin', name), 'utf8') !== from) stale.push(`plugin/${name}`);
 }

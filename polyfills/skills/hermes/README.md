@@ -29,8 +29,8 @@ as they are; details are in [Spec and conformance](#spec-and-conformance).
 hermes plugins install idosal/AgentPolyfill/polyfills/skills/hermes/plugin --enable
 ```
 
-It uses every server in Hermes's `mcp_servers` that serves skills. To limit
-it to some, name them in `~/.hermes/config.yaml` (or your profile's), in the
+It discovers eligible Skills servers in the profile and in enabled portable plugins. To limit
+it to some, name them in `$HERMES_HOME/config.yaml`, in the
 plugin's own settings; to leave some out, list them in `skip`:
 
 ```yaml
@@ -49,7 +49,7 @@ a connection of its own, so it has a grant of its own.
 
 You need:
 
-- **Hermes Agent v0.23.4** or newer. Checked in Hermes v0.23.4.
+- **Hermes Agent v0.23.4** or newer. Portable package discovery requires v0.23.6.
 - **Node 20 or newer** on the `PATH` of the Hermes gateway (`AGENTPOLYFILL_NODE`
   can name another `node`).
 
@@ -85,8 +85,7 @@ you first, naming the skill, its server and its files; to read its SKILL.md
 before you decide, deny and type the `/mcp-skills show` line the question
 gives you. Then the plugin fetches
 it from the server, checks it against the server's digests, and Hermes reads
-its reference files as it needs them
-([`test/interop_huggingface.py`](test/interop_huggingface.py)).
+its reference files as it needs them.
 
 ## How it works
 
@@ -157,11 +156,34 @@ implementation of the spec's rules for every host.
 
 ### Which servers work
 
+Starting with Hermes 0.23.6, the plugin also serves MCP servers from enabled
+[portable Agent Plugins v1 packages](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#portable-agent-plugins-v1-packages).
+Hermes reads `plugin.json` and `mcp.json` at the package root. The plugin uses
+the server name Hermes registered. For example, `Ticket.Board` becomes
+`ticket-board`. The same `settings.servers`, `settings.skip` and consent rules
+apply to both sources. A profile entry wins on a name collision, even when
+disabled. An inherited package spending policy leaves the server with Hermes.
+
+Discovery reads the active profile's registrations and the installed metadata.
+User packages live in the profile's `plugins/` directory. User and bundled
+packages must be named in `plugins.enabled` in the profile's `config.yaml`.
+Disabled, removed, project-only and self-owned packages are excluded. It skips
+ambiguous names, changed definitions, unresolved variables and explicit paths
+outside the package. Hermes supplies `PLUGIN_ROOT` and `PLUGIN_DATA` to local
+servers. A declaration that uses the external data folder as its working
+directory or an explicit file path is skipped. Package-specific trust gates,
+costs, deadlines and app requirements stay with Hermes. Managed plugin settings
+or a same-name managed server also exclude package declarations. Native Python
+plugins have no declarative MCP server entry. Without a compatible registry,
+the plugin serves eligible profile entries. A portable HTTP server on port 80
+with configured headers is skipped because the transport can forward those
+headers on an upgrade to HTTPS. Use the final HTTPS address.
+
 As for the [Events form](../../events/hermes/README.md#which-servers-it-works-with):
 local commands and URLs with or without `headers` work; a value that takes
 `${VAR}` from Hermes's `.env`, `auth: oauth`, client certificates, per-user
 identity headers and SSE don't; servers switched off, in `settings.skip`, or
-not in `settings.servers` where you set it are left alone. `list_skills` names each one it left alone, and why.
+not in `settings.servers` where you set it are left alone. `list_skills` reports exclusions for the entries it can resolve.
 
 The configuration is read again at every turn and tool call. When the
 servers the plugin may use change (one named or removed, its entry edited),
@@ -179,15 +201,12 @@ Hermes, as the Events form does.
 
 ### Hermes calls it uses
 
-Everything is on Hermes's documented plugin API or its published module list
-(`hermes_cli/data/plugin_api.json`), except one call:
-
-| Call | What for | Documented |
-|---|---|---|
-| `ctx.register_tool`, `register_hook` (`pre_tool_call`, `pre_llm_call`, `on_session_open`), `register_skill`, `register_command`, `register_system_prompt_section`, `on_unload`, `get_config`, `state` | The tools, approvals, listing, `/mcp-skills show`, the plugin's settings and saved state | Plugin guide |
-| `hermes_constants.get_hermes_home`, `gateway.session_context.get_session_env` | The profile, and the session a call is from | Published API |
-| `hermes_cli.config.read_raw_config` | `mcp_servers` and `skills.disabled`, as written (no `${VAR}` filled in) | Published API (`hermes_cli.config`). No plugin call lists the MCP servers |
-| `tools.approval._yolo_active`, `tools.approval_context._get_approval_mode`, `tools.approval.is_approval_bypass_active_for_session` | Whether Hermes would approve the plugin's question without asking (`--yolo`, `/yolo`, `hermes -z`, `approvals.mode: off`) | **Not published.** No published call says this. It's the test Hermes's approval gate uses (`tools/approval.py`, `_run_approval_gate`), evaluated in the same turn just before it. `hermes plugins validate` warns about it. Where it can't be evaluated (another Hermes, or `plugins.isolation: host`), the step is refused |
+The plugin reads profile settings with `hermes_cli.config.read_raw_config` and
+uses Hermes's plugin context for registration and approvals. Portable server
+discovery requires the in-process plugin manager's server and owner registries
+and its manifest reader. These interfaces are private to Hermes. A missing
+interface excludes package servers. The approval check also uses private host
+interfaces. If it cannot establish that Hermes will ask, the operation is refused.
 
 ## Security
 
@@ -237,33 +256,8 @@ The changes for all hosts are in
 
 ## Spec and conformance
 
-SEP-2640, Final at commit `2eb3a8e`. [`docs/conformance.md`](docs/conformance.md)
-takes the 60 client rules one by one, as this form meets them in Hermes (the
-client logic is the Codex form's, run as it is; X5, X8, X13b and W1 are
-where Hermes differs). The tests:
-
-| Test | What it covers |
-|---|---|
-| `test/helper-test.ts` | L1 and lazy retrieval with Hermes stubs, names Hermes accepts and that can't shadow another, stubs removed for a server left out, `list_skills` in Hermes's words, X14 (the approval binds the version, a change in between refuses the load, a server showing one version and serving another, a dynamic skill is asked every time, keys whole whatever the URI's length), X13b (the question says how to read the skill first; the preview is checked and loads nothing), a load Hermes never asked about refused, no markup into the system prompt |
-| `test/e2e_test.py` | In Hermes: listed in the next session and after a restart, Hermes's approval before a load (declined: nothing fetched), "always" covering one version only, X8 asked every time (a 45-character server name, which Hermes shortens, included), `skills.disabled`, `/mcp-skills show` answered to the person and never seen by the model, no load with `approvals.mode: off` |
-| `test/test_plugin.py` | The Python half: stubs, approvals, X8 kept across restarts, keyed per read, matched to servers as Hermes names their tools, and asked before every read when what a session loaded can't be read or saved or the call names no session, loads and cross-server reads refused where Hermes approves without asking, the generic resource tool refused for skills, `skills.disabled` (however the URI is spelled), the command, the configuration read again |
-| `test/plugin-test.ts` | The installed folder matches a fresh build |
-| `../codex` `npm test` | The client rules, against the code this form bundles |
-| `test/interop_huggingface.py` | Hugging Face's server, through Hermes: listing, the stubs in Hermes's skill list, a load after Hermes asks, `read_skill_file` |
-| The upstream conformance suite's SEP-2640 client scenarios (`main` at `96a6f94`), through the bundled helper: `test/conformance/run.sh` | `no-prefetch`, `verify-digest`, `verify-size`, `verify-frontmatter`: all four pass |
-| `hermes plugins validate` (Hermes's own admission check) | Manifest, loading in isolation, declared tools and hooks, security scan, unpublished imports: passes, with one warning, the approval check above |
-
-## Development
-
-```bash
-(cd ../core && npm ci) && (cd ../codex && npm ci) && npm ci
-npm run build
-npm test
-python3 -m unittest discover -s test -p 'test_*.py'
-../../../tools/hermes/setup.sh
-$HERMES_PYTHON test/e2e_test.py -v
-$HERMES_PYTHON test/interop_huggingface.py   # Hugging Face's public server; needs the network
-```
+The [client conformance notes](docs/conformance.md) describe the SEP-2640
+rules and the limits specific to Hermes.
 
 ## Licence
 

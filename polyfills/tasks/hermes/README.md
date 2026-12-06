@@ -32,7 +32,7 @@ plugins:
 ```
 
 Restart the gateway with Node 22 on its PATH. By default, all eligible servers in the
-profile’s MCP configuration can be used. A server must appear in every `servers` list
+profile and its enabled portable packages can be used. A server must appear in every `servers` list
 present in the profile's plugin settings and in Hermes’s loaded settings, including
 its legacy `config` fallback. An empty list grants none. A name in either `skip` list
 excludes the server. Each session owns its Tasks
@@ -41,28 +41,43 @@ filters, managed sign-in or dynamic identity are skipped. Task notifications
 require the injection grant. To disable the plugin, set `MCP_TASKS_OFF=1`
 before launching Hermes.
 
+Starting with Hermes 0.23.6, the plugin also serves MCP servers from enabled
+[portable Agent Plugins v1 packages](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#portable-agent-plugins-v1-packages).
+Hermes reads `plugin.json` and `mcp.json` at the package root. The plugin uses
+the server name Hermes registered. For example, `Ticket.Board` becomes
+`ticket-board`. The same `settings.servers`, `settings.skip` and consent rules
+apply to both sources. A profile entry wins on a name collision, even when
+disabled. An inherited package spending policy leaves the server with Hermes.
+
+Discovery reads the active profile's registrations and the installed metadata.
+User packages live in the profile's `plugins/` directory. User and bundled
+packages must be named in `plugins.enabled` in the profile's `config.yaml`.
+Disabled, removed, project-only and self-owned packages are excluded. It skips
+ambiguous names, changed definitions, unresolved variables and explicit paths
+outside the package. Hermes supplies `PLUGIN_ROOT` and `PLUGIN_DATA` to local
+servers. A declaration that uses the external data folder as its working
+directory or an explicit file path is skipped. Package-specific trust gates,
+costs, deadlines and app requirements stay with Hermes. Managed plugin settings
+or a same-name managed server also exclude package declarations. Native Python
+plugins have no declarative MCP server entry. Without a compatible registry,
+the plugin serves eligible profile entries. A portable HTTP server on port 80
+with configured headers is skipped because the transport can forward those
+headers on an upgrade to HTTPS. Use the final HTTPS address.
+
 ## Use
 
 1. Run `/mcp-tasks servers`, then `/mcp-tasks start jobs ask {}`. Review the
    server, tool and arguments in Hermes’s chooser. Declining makes no tool call.
 2. When the session wakes, use `/mcp-tasks input TASK` to see the requested
-   fields. Submit e.g. `/mcp-tasks input TASK {"name":"Luca"}` and confirm the
+   fields. Submit e.g. `/mcp-tasks input TASK {"name":"Operations"}` and confirm the
    exact answer. The command and its arguments may be retained in host history.
 3. Use `/mcp-tasks result TASK` for the result. The commands `list`, `get TASK`
    and `cancel TASK` inspect or stop a task. Reopen the original session after a gateway restart to resume polling.
    Running `/mcp-tasks list` also reattaches the session. Recovery also
    requires the upstream server to retain the task across connections.
 
-## Verification
+## Compatibility
 
-Install dependencies with `npm ci` in `../core` first. Run `npm ci && npm run typecheck && npm run build` here and
-`python3 test/gateway.py` with the environment described in
-[the Hermes harness](../../../tools/hermes). The fixture uses a real gateway,
-two separate sessions, a scripted model, and one local MCP server. The walkthrough
-uses the 0.23.4 terminal viewer and gateway on a local fixture. It shows the
-native chooser and one accepted name reaching the upstream server.
-
-This uses MCP revision 2026-07-28 and the shared [SEP-2663 Tasks
-client](../core). The isolated Hermes 0.23.4 MCP client negotiated 2025-11-25;
-the session helper negotiates the Tasks revision separately. Hermes desktop
-viewer and messaging-platform UIs have separate interaction requirements.
+The session helper uses MCP revision 2026-07-28 and the shared
+[SEP-2663 Tasks client](../core). The gateway viewer must support choice
+prompts. Portable package discovery requires Hermes 0.23.6.

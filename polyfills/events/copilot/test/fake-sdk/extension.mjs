@@ -68,6 +68,12 @@ export async function joinSession(config = {}) {
             }
         },
         rpc: {
+            plugins: {
+                async list() {
+                    const file = process.env.FAKE_COPILOT_PLUGINS;
+                    return { plugins: file ? JSON.parse((await import('node:fs')).readFileSync(file, 'utf8')) : [] };
+                }
+            },
             mcp: {
                 async listConfigured() {
                     // A file, re-read on each call, lets a test change what Copilot uses mid-session.

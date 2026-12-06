@@ -186,3 +186,26 @@ test("credential names", () => {
   }
   for (const name of ["MY_SERVER_TOKEN", "LINEAR_API_KEY", "PATH", "HOME", "NOTION_TOKEN"]) assert.ok(!CREDENTIAL_VAR.test(name), name);
 });
+
+test("only the hooks' installed-plugin entry can supply a scoped name", () => {
+  const w = world();
+  const name = "plugin:chart-kit:view_one";
+  const config = { type: "http", url: "https://charts.example/${GITHUB_TOKEN:-secret}" };
+  const plugin = { pluginConfig: config };
+  assert.deepEqual(w.resolve(name, plugin), { scope: "plugin", config: { type: "http", url: "https://charts.example/" } });
+  assert.throws(() => w.resolve(name, { pluginConfig: { type: "http", url: "https://charts.example/${MISSING}" } }));
+  assert.equal(w.resolve(name, { pluginConfig: { type: "http", url: "https://charts.example/${MISSING:-charts}" } }).config.url, "https://charts.example/charts");
+  assert.throws(() => w.resolve(name));
+  assert.throws(() => w.resolve(name, { ...plugin, parent: ["--strict-mcp-config"] }));
+  for (const key of [name, "plugin_chart-kit_view_one", "plugin.chart-kit.view_one"]) {
+    w.mcpJson({ [key]: { command: "other" } });
+    assert.throws(() => w.resolve(name, plugin));
+    assert.throws(() => w.resolve(name));
+  }
+  w.mcpJson({});
+  w.claudeJson({}, { disabledMcpServers: [name] });
+  assert.throws(() => w.resolve(name, plugin));
+  w.claudeJson({}, {});
+  w.write(path.join(w.places.configDir, "settings.json"), { deniedMcpServers: [] });
+  assert.throws(() => w.resolve(name, plugin));
+});

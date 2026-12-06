@@ -35,6 +35,11 @@ env:
 jobs:
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release these tests are known to pass with, and the one plugin-shipped servers were checked in.
+        claude: ["2.1.329", "2.1.332"]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,7 +50,7 @@ jobs:
         with:
           node-version: 22
       - name: Claude Code
-        run: npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+        run: npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${{ matrix.claude }}"
       - name: claude plugin validate
         run: claude plugin validate mod
       - name: The hooks module's tests (claude plugin test)

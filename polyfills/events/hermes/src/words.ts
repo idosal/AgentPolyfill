@@ -7,6 +7,7 @@ import { VERSION } from './version.ts';
 export const PLUGIN_ID = 'mcp-events';
 
 export const HERMES: Partial<HostWords> = {
+    pluginName: PLUGIN_ID,
     name: 'Hermes',
     kind: 'plugin',
     client: { name: 'mcp-events-hermes', version: VERSION },

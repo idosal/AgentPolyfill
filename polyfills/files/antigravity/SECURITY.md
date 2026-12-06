@@ -1,16 +1,17 @@
 # Security
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 This covers mcp-files for Antigravity. The client that calls the tool, checks an address and
 saves a file is the one the Codex plugin uses. How it treats a file, its address, your
 credential and the arguments of a call is described in
 [that plugin's security notes](../codex/SECURITY.md), and holds here. What is Antigravity's:
 
 - **It runs as Antigravity runs it:** its MCP server, started over stdio, and its hooks, each a
-  short process that reads the call and answers. It starts no process but the local MCP servers
-  in your configuration.
+  short process that reads the call and answers. It reads installed plugin metadata with `agy plugin list --json` and starts eligible local MCP servers when connecting.
 - **Calling the tool is your decision, made in Antigravity's approval card.** The plugin's
   `PreToolUse` hook answers `force_ask`, which ignores remembered permissions, with a question
-  whose first two lines name the tool, the server from your configuration, and every argument,
+  whose first two lines name the tool, the qualified server name, and every argument,
   with characters you couldn't see written out. A call it couldn't show whole is refused. The
   hook runs for the tool by its own name and through `call_mcp_tool`. For any other server's call
   it answers `allow` and nothing else, so it changes no other approval.
@@ -30,9 +31,7 @@ credential and the arguments of a call is described in
   Antigravity asking before it runs a terminal command in conversations that use this plugin.
 - **Through ACP**, the approval is the editor's permission request, which shows the tool and its
   arguments as the editor renders them, not the rest of the plugin's question.
-- **It reaches only your personal `mcp_config.json`'s servers,** never one that signs in through
-  Antigravity or that another plugin brings, and only the tools their `enabledTools` and
-  `disabledTools` let Antigravity use. It never reads Antigravity's sign-ins.
+- Personal declarations and enabled plugin declarations use the same tool filters and consent checks. Inventory discovery runs no plugin command. Disabling or removing a plugin before ticket redemption prevents the call. The adapter never reads Antigravity’s sign-ins.
 - **A local server gets the plugin's environment** (the one Antigravity starts the plugin with)
   and the server's own `env`.
 - **Antigravity's own approval of the server's tools doesn't apply** to a call this plugin makes:
@@ -42,7 +41,7 @@ credential and the arguments of a call is described in
   call whose arguments hold one is refused.
   The hook runs in a separate process, so its card can show a credential remembered only by the MCP server, which refuses the call before contacting the upstream tool.
 
-**What is stored:** in `~/.gemini/agentpolyfill/mcp-files/` (or `AGENTPOLYFILL_STATE_DIR`), private
+**What is stored:** in `<gemini-dir>/agentpolyfill/mcp-files/` (or `AGENTPOLYFILL_STATE_DIR`), private
 to you: saved files in `downloads/` (or `MCP_FILES_DIR`) until you delete them, unused tickets
 until they end, your `settings.json` if you wrote one, and a log: which servers offer the
 extension, which tool was called, and how many files it returned.

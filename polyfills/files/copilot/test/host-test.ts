@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -20,12 +20,20 @@ after(async () => {
 type Answer = (message: string, choices: string[]) => { action: 'accept' | 'decline' | 'cancel'; content?: Record<string, unknown> } | Promise<never>;
 const yes: Answer = (_, choices) => ({ action: 'accept', content: { decision: choices.at(-1) } });
 
-async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Record<string, unknown>; servers?: Record<string, unknown>; interactive?: boolean; env?: Record<string, string> } = {}) {
+async function world(o: { plugin?: boolean; server?: Parameters<typeof serveFiles>[0]; entry?: Record<string, unknown>; servers?: Record<string, unknown>; interactive?: boolean; env?: Record<string, string> } = {}) {
     const f = await serveFiles(o.server);
     const home = mkdtempSync(join(tmpdir(), 'copilot-files-'));
     const config = (servers: Record<string, unknown>) => writeFileSync(join(home, 'mcp-config.json'), JSON.stringify({ mcpServers: servers }));
     const servers = { shop: { type: 'http', url: f.url, tools: ['*'], ...o.entry }, ...o.servers };
-    config(servers);
+    const plugin = { name: 'orders', marketplace: 'local', version: '1', enabled: true, rootPath: join(home, 'orders') };
+    if (o.plugin) {
+        mkdirSync(plugin.rootPath);
+        writeFileSync(join(plugin.rootPath, 'plugin.json'), JSON.stringify({ name: 'orders', version: '1', mcpServers: servers }));
+        config({ shop: { type: 'http', url: 'http://127.0.0.1:1' } });
+    } else config(servers);
+    const rows = Object.keys(servers).map(name => o.plugin
+        ? { name, enabled: true, source: 'plugin', sourcePlugin: plugin.name, sourcePluginVersion: plugin.version }
+        : { name, enabled: true, source: 'user' });
     const sessionId = randomUUID();
     const questions: string[] = [];
     const s = { answer: yes, during: undefined as undefined | (() => void), reload: () => {} };
@@ -42,7 +50,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Rec
                     return () => {};
                 },
                 capabilities: { ui: { elicitation: o.interactive ?? true } },
-                rpc: { mcp: { listConfigured: async () => ({ servers: Object.keys(servers).map((name) => ({ name, enabled: true, source: 'user' })) }) } },
+                rpc: { mcp: { listConfigured: async () => ({ servers: rows }) }, plugins: { list: async () => ({ plugins: [plugin] }) } },
                 ui: {
                     elicitation: async ({ message, requestedSchema }) => {
                         questions.push(message);
@@ -59,7 +67,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Rec
     open.push(() => rmSync(home, { recursive: true, force: true }), () => f.close(), () => runtime.stop());
     const downloads = join(home, 'mcp-files', 'downloads');
     const run = async (name: string, args: Record<string, unknown>, id = sessionId) => (await tools.find((t) => t.name === name)!.handler(args, { sessionId: id })).textResultForLlm;
-    return { f, home, s, questions, tools: () => tools, context: () => context, config, run, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
+    return { f, home, s, plugin, questions, tools: () => tools, context: () => context, config, run, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
 }
 const save = (tool: string, args: Record<string, unknown> = { note: 'October' }, server = 'shop') => ({ server, tool, arguments: args });
 
@@ -118,6 +126,17 @@ test("only the tools a server's entry lets Copilot offer are used, and only for 
     assert.equal(narrow.f.calls().length, 0);
     assert.match(await w.run('call_file_tool', save('export_orders'), randomUUID()), /answers only the Copilot session it joined/);
     assert.equal(w.f.calls().length, 0);
+});
+
+test('an installed plugin can supply a file tool and disabling it during approval prevents the call', async () => {
+    const w = await world({ plugin: true, entry: { tools: ['export_orders'] } });
+    assert.match(await w.run('list_file_servers', {}), /^- shop: tools: export_orders$/m);
+    assert.match(await w.run('call_file_tool', save('export_orders')), /orders\.csv/);
+    assert.equal(w.f.calls().length, 1);
+    w.s.during = () => { w.plugin.enabled = false; };
+    assert.match(await w.run('call_file_tool', save('export_orders')), /changed while the question was open/);
+    assert.equal(w.f.calls().length, 1);
+    assert.doesNotMatch(await w.run('list_file_servers', {}), /shop: tools:/);
 });
 
 test('a question left open lapses, and a cancelled call cancels it', async () => {

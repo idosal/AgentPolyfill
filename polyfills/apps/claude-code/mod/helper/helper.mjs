@@ -630,6 +630,8 @@ iframe{display:block;border:0;background:transparent}
  * Error saying why the helper won't use one (see servers.mjs): nothing is
  * started, sent or expanded before this.
  */
+const pluginConfigs = new Map();
+
 function serverEntry(server) {
   if (args.pi) {
     if (server !== piEntry.server) throw new Error("server is outside this Pi view");
@@ -637,6 +639,7 @@ function serverEntry(server) {
   }
   return resolveServer(server, {
     places: placesHere(cwd),
+    pluginConfig: pluginConfigs.get(server),
     own: args.mcpConfig ?? [],
     parent: parentCommandWords(),
     log: (text) => log(text),
@@ -650,6 +653,34 @@ function serverUrl(server) {
   } catch {
     return undefined;
   }
+}
+
+const pluginTransports = new Map();
+const pluginRevocations = new Map();
+
+function gatePluginTransport(name, transport, client) {
+  pluginTransports.set(name, transport);
+  for (const method of ["start", "send"]) {
+    const perform = transport[method].bind(transport);
+    transport[method] = async (...args) => {
+      serverEntry(name);
+      const answer = await askMod({ type: "check", server: name }, REQUEST_TIMEOUT_MS);
+      if (!answer?.allow || answer.epoch < (pluginRevocations.get(name) ?? 0) || pluginTransports.get(name) !== transport) {
+        throw new Error("Claude Code stopped using this plugin server");
+      }
+      return perform(...args);
+    };
+  }
+  let busy = 0;
+  const request = client.request.bind(client);
+  client.request = async (...args) => {
+    if (++busy === 1) emit({ type: "busy", server: name, busy: true });
+    try {
+      return await request(...args);
+    } finally {
+      if (--busy === 0 && pluginTransports.get(name) === transport) emit({ type: "busy", server: name, busy: false });
+    }
+  };
 }
 
 const sideClients = new Map(); // server name -> Promise<Client>
@@ -687,10 +718,11 @@ function sideClient(name) {
         { name: "mcp-apps-cli", version: "0.1.0" },
         { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } } },
       );
+      if (scope === "plugin") gatePluginTransport(name, transport, client);
       await client.connect(transport);
       return client;
     })();
-    promise.catch(() => sideClients.delete(name));
+    promise.catch(() => { if (sideClients.get(name) === promise) sideClients.delete(name); });
     sideClients.set(name, promise);
   }
   return sideClients.get(name);
@@ -1578,14 +1610,18 @@ async function downloadBounded(view, contents) {
 }
 
 function requestFromMod(view, method, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+  return askMod({ type: "request", viewId: view.id, gen: view.gen, method, params }, timeoutMs);
+}
+
+function askMod(message, timeoutMs) {
   const id = nextRequestId++;
-  emit({ type: "request", id, viewId: view.id, gen: view.gen, method, params });
+  emit({ ...message, id });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);
-      reject(new Error(`${method} timed out`));
+      reject(new Error(`${message.method ?? message.type} timed out`));
     }, timeoutMs);
-    pending.set(id, { resolve, reject, timer, viewId: view.id, gen: view.gen });
+    pending.set(id, { resolve, reject, timer, viewId: message.viewId, gen: message.gen ?? "" });
   });
 }
 
@@ -3057,6 +3093,16 @@ const PAGELESS_ROUTES = new Set(["/ping", "/discover", "/prewarm", "/shown", "/r
 const routes = {
   "/ping": async () => ({ ok: true, views: [...views.keys()], rowHeights: [...views.values()].map((v) => v.cellH) }),
   "/discover": async ({ server, refresh }) => ({ ok: true, ...(await discover(server, refresh)) }),
+  "/revoke": async ({ server, epoch }) => {
+    if (!pluginConfigs.has(server) || !(epoch > (pluginRevocations.get(server) ?? 0))) return { ok: true, revoked: false };
+    pluginRevocations.set(server, epoch);
+    const transport = pluginTransports.get(server);
+    pluginTransports.delete(server);
+    sideClients.delete(server);
+    emit({ type: "busy", server, busy: false });
+    await transport?.close();
+    return { ok: true, revoked: true };
+  },
   "/pi/review": reviewPiView,
   "/pi/change": async ({viewId, kind}) => {
     if (!args.pi) return {ok:false};
@@ -3201,6 +3247,13 @@ const server = http.createServer((req, res) => {
         result = { ok: false, error: "not found" };
       } else {
         const input = body ? JSON.parse(body) : {};
+        if (!args.pi && ["/open", "/prewarm", "/discover"].includes(req.url) && input.server?.startsWith("plugin:")) {
+          const config = input.pluginConfig;
+          if (!config || typeof config !== "object") throw new Error("missing installed plugin declaration");
+          const previous = pluginConfigs.get(input.server);
+          if (previous && JSON.stringify(previous) !== JSON.stringify(config)) throw new Error("the installed plugin declaration changed");
+          pluginConfigs.set(input.server, config);
+        }
         // A view paused out of sight is woken for whatever is asked of its
         // page; not for what the helper answers itself (a picture sent
         // again comes about a dozen times a second in iTerm2).

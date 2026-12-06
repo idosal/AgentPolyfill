@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { appendFileSync, copyFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { codexServers } from '../src/codex-servers.ts';
+import { choose, FakeCodex, FIXTURE, temp } from './harness.ts';
+
+
+type Table = Record<string, unknown>;
+
+function installation() {
+    const home = realpathSync(temp());
+    const cache = join(home, 'plugins', 'cache', 'local');
+    const rows: Table[] = [];
+    const effective: Record<string, Table> = {};
+    const put = (path: string, value: unknown) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify(value));
+    };
+    const add = (name: string, servers: Table, status = { enabled: true, installed: true }) => {
+        const root = join(cache, name, '1');
+        rows.push({ name, marketplaceName: 'local', version: '1', ...status });
+        put(join(root, '.codex-plugin', 'plugin.json'), { name, version: '1', mcpServers: './servers.json' });
+        put(join(root, 'servers.json'), { mcpServers: servers });
+        writeFileSync(join(root, 'serve.js'), '');
+        for (const [key, value] of Object.entries(servers)) {
+            const declared = value as Table;
+            effective[key] = { name: key, enabled: true, disabled_reason: null,
+                enabled_tools: declared.enabled_tools ?? null, disabled_tools: declared.disabled_tools ?? null,
+                transport: { type: 'stdio', command: 'node', args: declared.args ?? [], env: declared.env ?? null, env_vars: declared.env_vars ?? [],
+                    cwd: declared.cwd ? join(root, String(declared.cwd)) : null } };
+        }
+        return root;
+    };
+    const stdio = { command: 'node', args: ['./serve.js'], cwd: '.' };
+    const root = add('publisher', {
+        'ticket-tools': { ...stdio, env: { MODE: 'local' }, env_vars: ['SHARED'], enabled_tools: ['list'], disabled_tools: ['erase'] },
+        personal: stdio, blocked: stdio, duplicate: stdio, session: { command: 'node' },
+        missing: { ...stdio, env_vars: ['PRIVATE'] }, privateValue: { ...stdio, env: { X: '${user_config.secret}' } },
+        outside: { ...stdio, cwd: '..' }, mismatch: stdio, hostDisabled: stdio, remote: { ...stdio, environment_id: 'remote' },
+        http: { url: 'https://example.invalid' }
+    });
+    add('second', { duplicate: stdio });
+    add('disabled', { disabledTool: stdio }, { enabled: false, installed: true });
+    add('removed', { removedTool: stdio }, { enabled: true, installed: false });
+    add('mcp-files', { ownAlias: stdio });
+    effective.hostDisabled!.enabled = false;
+    (effective.mismatch!.transport as Table).args = ['other'];
+    const env = { HOME: home, CODEX_HOME: home, PATH: home, SHARED: 'yes', UNLISTED: 'private' };
+    const script = `const fs = require('node:fs'), path = require('node:path');
+const read = name => JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME, name)));
+const [group, op, key] = process.argv.slice(2);
+const effective = read('effective.json');
+const value = group === 'plugin' && op === 'list' ? read('installed.json') :
+    group === 'mcp' && op === 'get' ? effective[key] : null;
+if (!value) process.exit(1);
+process.stdout.write(JSON.stringify(value));`;
+    if (process.platform === 'win32') {
+        const launcher = join(home, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+        mkdirSync(dirname(launcher), { recursive: true });
+        writeFileSync(launcher, script);
+    } else {
+        writeFileSync(join(home, 'codex'), '#!' + process.execPath + '\n' + script, { mode: 0o700 });
+    }
+    const save = () => { put(join(home, 'installed.json'), { installed: rows }); put(join(home, 'effective.json'), effective); };
+    save();
+    writeFileSync(join(home, 'config.toml'), '[mcp_servers.personal]\ncommand = "personal"\n[mcp_servers.blocked]\ncommand = "off"\nenabled = false\n');
+    return { home, env, root, add, save, stdio, put };
+}
+
+test('installed plugin servers use their effective name, transport and configuration limits', () => {
+    const x = installation();
+    const read = (servers?: string, config?: string) => codexServers(
+        { ...x.env, MCP_FILES_SERVERS: servers, MCP_FILES_CONFIG: config }, undefined, { managedFiles: [], systemFiles: [] }
+    );
+    const selfRoot = join(x.home, 'plugins', 'cache', 'local', 'mcp-files', '1');
+    const config = join(x.home, 'config.toml');
+    appendFileSync(config, '\n[mcp_servers.ownCopy]\ncommand = "node"\nargs = ["./dist/helper.js"]\ncwd = ' + JSON.stringify(selfRoot) + '\n');
+    const result = read();
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'ticket-tools']);
+    assert.deepEqual(result.servers['ticket-tools'], { command: 'node', cwd: x.root, args: ['./serve.js'], env: { MODE: 'local', SHARED: 'yes' }, enabledTools: ['list'], disabledTools: ['erase'] });
+    assert.equal((result.servers.personal as { command: string }).command, 'personal');
+    assert.deepEqual(Object.keys(read('personal').servers), ['personal']);
+    assert.deepEqual(Object.keys(read(undefined, config).servers), ['personal']);
+    appendFileSync(config, '\n[mcp_servers.myCopy]\ncommand = "node"\nargs = ["./serve.js"]\nenv = { MODE = "local" }\nenv_vars = ["SHARED"]\ncwd = ' + JSON.stringify(x.root) + '\n');
+    assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
+    writeFileSync(join(x.home, 'installed.json'), '{}');
+    assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
+});
+
+test('plugin manifests, declarations and working directories must stay inside the installed copy', t => {
+    if (process.platform === 'win32') return t.skip('file symlinks require a Windows privilege');
+    const x = installation();
+    const escaped = x.add('escape', { external: x.stdio });
+    x.put(join(x.home, 'external.json'), { mcpServers: { external: x.stdio } });
+    symlinkSync(join(x.home, 'external.json'), join(escaped, 'linked.json'));
+    x.put(join(escaped, '.codex-plugin', 'plugin.json'), { name: 'escape', mcpServers: './linked.json' });
+    const redirect = x.add('redirect', { redirected: { ...x.stdio, cwd: 'elsewhere' } });
+    symlinkSync(x.home, join(redirect, 'elsewhere'));
+    const launch = x.add('linked', { linked: { ...x.stdio, args: ['./outside.js'] } });
+    symlinkSync(join(x.root, 'serve.js'), join(launch, 'outside.js'));
+    x.save();
+    const result = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'ticket-tools']);
+});
+
+test('plugin file tools require approval and honour the effective tool list', async () => {
+    const x = installation();
+    const root = x.add('other', { reports: { ...x.stdio, enabled_tools: ['plain', 'slow'], disabled_tools: ['slow'] } });
+    x.put(join(root, 'package.json'), { type: 'module' });
+    copyFileSync(FIXTURE, join(root, 'serve.js'));
+    x.save();
+    const c = new FakeCodex('', { ...x.env, PATH: x.home + delimiter + dirname(process.execPath), MCP_FILES_SERVERS: 'reports' });
+    try {
+        await c.initialize();
+        const listing = await c.call('list_file_servers');
+        assert.match(listing.text, /reports: tools: plain/);
+        assert.doesNotMatch(listing.text, /slow/);
+        c.respond = choose('no');
+        const refused = await c.fetch('plain', {}, 'reports');
+        assert.equal(c.asked.length, 1);
+        assert.match(refused.text, /not to call|not called/i);
+        c.respond = choose('call');
+        const accepted = await c.fetch('plain', {}, 'reports');
+        assert.equal(accepted.isError, false, accepted.text);
+        assert.match(JSON.stringify(accepted.content), /plain:/);
+    } finally { await c.close(); }
+});

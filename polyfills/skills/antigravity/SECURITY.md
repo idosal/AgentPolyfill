@@ -1,5 +1,7 @@
 # Security
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 This covers `mcp-skills` for Google Antigravity. The
 [Codex](../codex/SECURITY.md), [Pi](../pi/SECURITY.md) and
 [OpenCode](../opencode/SECURITY.md) forms share the Skills client in
@@ -15,7 +17,7 @@ agent does next goes through Antigravity's own approvals.
   skill version.
 - **Antigravity:** its approval card, its hooks, its MCP connections and its
   sign-in.
-- **The plugin's state folder**, `~/.gemini/agentpolyfill/mcp-skills/`.
+- **The plugin's state folder**, `<gemini-dir>/agentpolyfill/mcp-skills/`.
   Anything that can write it, or run the plugin's hook as you, can make a
   ticket or an approval. Antigravity's terminal sandbox, on by default, keeps
   the agent's commands to the workspace and temporary folders; a command run
@@ -93,7 +95,9 @@ shows the model nothing of a skill before your yes.
 
 ### What it reads
 
-- `~/.gemini/config/mcp_config.json`, to find your servers. That file can hold
+The CLI inventory, host plugin switches and installed declarations determine each plugin server’s origin. Discovery runs no plugin command. Every load uses the same version-bound approval. A list refresh removes placeholders whose plugin is disabled or uninstalled.
+
+- `<gemini-dir>/config/mcp_config.json`, to find your servers. That file can hold
   header values, environment values and URL query values (API keys). The
   plugin uses them only to connect to that server, registers each with the
   shared redactor, and never logs or shows them: text is cleaned of
@@ -101,19 +105,18 @@ shows the model nothing of a skill before your yes.
   placeholder skills, every listing and every answer, also when a server
   echoes a secret back. A file it can't read as JSON is reported without
   quoting it.
-- Its own folder, `~/.gemini/agentpolyfill/mcp-skills/` (0700): settings,
+- Its own folder, `<gemini-dir>/agentpolyfill/mcp-skills/` (0700): settings,
   approvals, a cache of which servers serve skills, metadata snapshots, which
   servers' skills each conversation loaded, the log and the tickets.
 
-It never opens `~/.gemini/antigravity/mcp_oauth_tokens.json` or any sign-in
+It never opens `<gemini-dir>/antigravity/mcp_oauth_tokens.json` or any sign-in
 store. A server that needs Antigravity's own sign-in (`oauth`,
 `authProviderType`, or one that answers asking for a sign-in) is left out,
 with the reason.
 
 ### What it connects to
 
-The servers in your personal `mcp_config.json` only (not a plugin's or a
-workspace's), with what the file holds. It opens its own connection to each
+Eligible servers in the personal configuration and installed, enabled plugins. It opens its own connection to each
 (Antigravity gives a plugin no way to use its connections), asks whether it
 declares the Skills extension, and lists its skills. Nothing is fetched to
 write a placeholder; a skill's files are fetched only after your approval.
@@ -121,7 +124,7 @@ write a placeholder; a skill's files are fetched only after your approval.
 ### What it writes, and how long it keeps it
 
 - A placeholder skill per served skill, directly in
-  `~/.gemini/config/skills/`, as `mcp-skills-served--<server>-<6 hex>--<16 hex>/SKILL.md`,
+  `<gemini-dir>/config/skills/`, as `mcp-skills-served--<server>-<6 hex>--<16 hex>/SKILL.md`,
   0600 in a 0700 folder: the skill's name and the server's description
   (plain text, one line, secrets taken out), marked as served by an MCP
   server, and how to load it. Never a skill's content. The plugin creates,

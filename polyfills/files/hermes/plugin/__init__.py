@@ -6,7 +6,7 @@ helper per session (``dist/helper.mjs``, bundled from ``../src/helper.ts``) does
 client: it connects to the server, checks and downloads the files, and saves them. Sessions don't share a helper, so
 they don't share a server's connection either.
 
-Servers come from the profile's ``mcp_servers``, subject to the plugin's grants and exclusions.
+Profile servers and installed portable plugin servers use the same grants and exclusions.
 Hermes handles servers with a tool filter or cost settings itself.
 """
 import json
@@ -20,7 +20,7 @@ from queue import Empty, Queue
 from threading import Event, Lock
 from uuid import uuid4
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 USAGE = '/mcp-files servers | describe SERVER TOOL | call SERVER TOOL {"arg":"value"}'
 NO = "Do not call it"
@@ -115,7 +115,7 @@ def register(ctx):
     def configuration():
         _servers.check_profile(home)
         config = _servers.raw_config()
-        raw = config.get("mcp_servers") or {}
+        raw = _portable.entries("mcp-files", config)
         entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-files") or {}
         stored_settings = entry.get("settings") or {}
         granted, skip = _servers.server_limits(stored_settings, ctx.get_config)

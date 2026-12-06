@@ -1,4 +1,7 @@
 import { securePublisher } from '../../../../tools/muse-grok/config.ts';
+import { findMuse, museManaged, readSessionServers } from '../../../events/muse/src/muse-config.ts';
+import { isDeepStrictEqual } from 'node:util';
+import type { UpstreamConfig } from '../../core/src/upstream.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { ChatChoices } from './chat-choices.ts';
 import { TasksConnection } from '../../core/src/connection.ts';
@@ -19,13 +22,36 @@ function commandSettings(args: string[]) {
 const args = process.argv.slice(2);
 const chatChoices = args.includes('--chat-choices');
 const cfg: Settings = commandSettings(args.filter(arg => arg !== '--chat-choices'));
+const native = process.env.MUSE_PLUGIN_ID === 'mcp-task-monitor' && !!process.env.MUSE_PLUGIN_DATA_DIR &&
+    args.every(arg => arg === '--chat-choices');
+const explicitUrls = new Set(Object.values(cfg.sources).map(url => new URL(url).href));
+function museSources(only?: string[]): Record<string, UpstreamConfig> {
+    if (!native) return {};
+    const env = process.env;
+    const choice = { only, allUserServers: only === undefined };
+    const { servers } = readSessionServers(env, {
+        pluginOwner: 'mcp-task-monitor', managed: museManaged(findMuse(env), env)
+    }, choice);
+    return Object.fromEntries(Object.entries(servers).filter(([name, target]) =>
+        !Object.hasOwn(cfg.sources, name) && !('url' in target && explicitUrls.has(new URL(target.url).href))));
+}
+const inventory = museSources();
+const labels = [...Object.keys(cfg.sources), ...Object.keys(inventory)];
+function targetFor(label: string): UpstreamConfig {
+    if (Object.hasOwn(cfg.sources, label)) return { url: sourceUrl(cfg, label) };
+    if (Object.hasOwn(inventory, label)) {
+        const target = museSources([label])[label];
+        if (target) return target;
+    }
+    throw Error('Choose a configured source.');
+}
 for (const [source, names] of Object.entries(cfg.tools ?? {})) {
-    sourceUrl(cfg, source);
+    if (!native) sourceUrl(cfg, source);
     if (!Array.isArray(names) || !names.every(n => typeof n === 'string' && TOOL_NAME.test(n))) throw Error('Configure a list of allowed tool names for each source');
 }
 const allowed = (source: string) => Object.hasOwn(cfg.tools ?? {}, source) ? cfg.tools![source]! : [];
 async function connect(source: string) {
-    const wire = new TasksConnection(source, { url: sourceUrl(cfg, source) }, { name: 'agentpolyfill-task-monitor', version: '0.1.1' });
+    const wire = new TasksConnection(source, targetFor(source), { name: 'agentpolyfill-task-monitor', version: '0.1.1' });
     await wire.connect(10000);
     if (wire.offersTasks) return wire;
     await wire.close();
@@ -58,6 +84,11 @@ function remember(entry: RecordEntry, state: TaskState) {
 function lookup(handle: unknown) {
     const entry = entries.get(String(handle));
     if (!entry || entry.expires <= Date.now()) throw Error('Unknown or expired handle.');
+    if (Object.hasOwn(inventory, entry.source) && !isDeepStrictEqual(museSources([entry.source])[entry.source], entry.wire.cfg)) {
+        entries.delete(String(handle));
+        void entry.wire.close();
+        throw Error('The Muse publisher is no longer available for this handle.');
+    }
     return entry;
 }
 setInterval(() => {
@@ -68,7 +99,7 @@ setInterval(() => {
 }, 30000).unref();
 
 async function startJob(label: string, name: string, argumentsObject: unknown) {
-    sourceUrl(cfg, label);
+    if (!labels.includes(label)) throw Error('Choose a configured source');
     if (!allowed(label).includes(name)) throw Error('Select a tool enabled for this source: ' + allowed(label).join(', '));
     if (!argumentsObject || typeof argumentsObject !== 'object' || Array.isArray(argumentsObject)) throw Error('Supply an arguments object.');
     if (entries.size + starting >= 64) throw Error('Task limit reached.');
@@ -120,7 +151,6 @@ async function jobTools(source: string): Promise<Tool[]> {
     finally { if (timer) clearTimeout(timer); if (wire) await wire.close(); }
 }
 
-const labels = Object.keys(cfg.sources);
 const names = [...new Set(labels.flatMap(allowed))];
 const toolName = names.length ? { type: 'string', enum: names } : stringField;
 const source = labels.length ? { type: 'string', enum: labels } : stringField;
@@ -169,7 +199,9 @@ launch('mcp-task-monitor', instructions, [
         name: 'list_task_tools', description: 'List permitted tools and their schemas on a Tasks publisher.',
         inputSchema: schema({ source }), annotations: { readOnlyHint: true },
         async run(args) {
-            const label = String(args.source), wire = await connect(label);
+            const label = String(args.source);
+            if (Object.hasOwn(inventory, label) && !allowed(label).length) return text([]);
+            const wire = await connect(label);
             try { return text((await wire.listTools()).filter(t => allowed(label).includes(t.name))); }
             finally { await wire.close(); }
         }

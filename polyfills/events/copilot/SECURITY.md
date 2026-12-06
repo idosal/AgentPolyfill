@@ -104,6 +104,10 @@ so Copilot's stripping of sensitive variables from extensions holds.
     file of the same name, and project files are read only when Copilot uses
     a server from one (it reads them only in a trusted folder). So a
     repository you clone can't put its own command under your server's name.
+  - A plugin server must match one enabled installation in the session inventory.
+    Its name and version must match the session's server source. The reader checks
+    declaration paths against the installed root and skips private substitutions.
+    A disabled or removed installation loses its connection on the next check.
   - A server Copilot stops using during the session is let go: its watches
     stop, their webhook subscriptions are ended on the server (lasting ones
     too), nothing more from it is stored (not even a delivery or an answer

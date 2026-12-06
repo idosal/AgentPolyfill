@@ -128,11 +128,25 @@ describe('installed by Codex', () => {
 
     const codex = spawnSync('codex', ['--version'], { encoding: 'utf8' }).status === 0 ? 'codex' : undefined;
     test('in Codex itself: the installed plugin\'s stubs stay through a reinstall, and a new session lists them', { skip: codex ? false : 'codex is not installed here', timeout: 180_000 }, async () => {
-        const { home, codexHome } = homes();
+        const { home, codexHome, f } = homes();
         const project = join(temp(), 'project');
         mkdirSync(project, { recursive: true });
         const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome };
         const run = (...args: string[]) => execFileSync(codex!, args, { env, cwd: project, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+        const publisher = join(project, 'publisher');
+        mkdirSync(join(project, '.agents', 'plugins'), { recursive: true });
+        mkdirSync(join(publisher, '.codex-plugin'), { recursive: true });
+        writeFileSync(join(project, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({
+            name: 'local-fixture', plugins: [{ name: 'publisher', source: { source: 'local', path: './publisher' }, category: 'Developer Tools' }]
+        }));
+        writeFileSync(join(publisher, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'publisher', version: '1.0.0', description: 'Served skills' }));
+        cpSync(f.config.args!.at(-1)!, join(publisher, 'server.ts'));
+        writeFileSync(join(publisher, '.mcp.json'), JSON.stringify({ mcpServers: {
+            docs: { command: 'node', args: ['--no-warnings', './server.ts'], cwd: '.', env: f.config.env }
+        } }));
+        writeFileSync(join(codexHome, 'config.toml'), '');
+        run('plugin', 'marketplace', 'add', project);
+        run('plugin', 'add', 'publisher@local-fixture');
         run('plugin', 'marketplace', 'add', REPO);
         run('plugin', 'add', 'mcp-skills@agent-polyfill');
         // An app-server holds its sessions' MCP servers, as the daemon does; no turn, so no model is

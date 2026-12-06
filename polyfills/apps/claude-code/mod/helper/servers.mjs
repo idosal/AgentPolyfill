@@ -121,15 +121,18 @@ export function kindOf(config) {
 }
 
 /** `${NAME}` and `${NAME:-fallback}`; in a remote server's config a credential's name reads as empty. */
-export function expandValue(value, remote, env) {
+export function expandValue(value, remote, env, required = false) {
   if (typeof value === "string") {
-    return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, name, fallback) =>
-      remote && CREDENTIAL_VAR.test(name) ? "" : (env[name] ?? fallback ?? ""),
-    );
+    return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g, (_, name, fallback) => {
+      if (remote && CREDENTIAL_VAR.test(name)) return "";
+      const expanded = env[name] ?? fallback;
+      if (expanded === undefined && required) throw new Error(`the plugin declaration requires an unset variable: ${name}`);
+      return expanded ?? "";
+    });
   }
-  if (Array.isArray(value)) return value.map((v) => expandValue(v, remote, env));
+  if (Array.isArray(value)) return value.map((v) => expandValue(v, remote, env, required));
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandValue(v, remote, env)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, expandValue(v, remote, env, required)]));
   }
   return value;
 }
@@ -138,10 +141,10 @@ const keysOf = (p) => [...new Set([p, p.replaceAll("\\", "/")])];
 
 /**
  * The entry Claude Code would use for `name`: `{ config, scope }`, the config
- * expanded and `scope` one of "command line", "local", "project", "user".
+ * expanded and `scope` one of "command line", "local", "project", "user" or "plugin".
  * Throws an Error saying why when there's none the helper may use.
  */
-export function resolveServer(name, { places, own = [], parent = [], env = process.env, log = () => {} }) {
+export function resolveServer(name, { places, own = [], parent = [], pluginConfig, env = process.env, log = () => {} }) {
   if (name.startsWith("claude_ai_") || name.startsWith("plugin_")) {
     throw new Error(`"${name}" is how Claude Code names a claude.ai connector or a plugin's server, which no config file the helper reads defines`);
   }
@@ -170,20 +173,27 @@ export function resolveServer(name, { places, own = [], parent = [], env = proce
   if ([...projectSettings, userSettings].some((s) => s && POLICY_KEYS.some((k) => k in s))) {
     throw new Error("a settings file says which MCP servers are allowed or denied, and the helper can't apply such a list, so it connects to none");
   }
-  if (names(entry.disabledMcpServers).includes(name)) throw new Error("it is switched off for this project in Claude Code");
+  const plugin = name.startsWith("plugin:");
+  const spelling = (key) => key.replace(/[^A-Za-z0-9_-]/g, "_");
+  const matches = (key) => key === name || (plugin && spelling(key) === spelling(name));
+  const own_ = (table) => {
+    if (!table || typeof table !== "object") return undefined;
+    const key = Object.keys(table).find(matches);
+    return key === undefined ? undefined : table[key];
+  };
+  if (names(entry.disabledMcpServers).some(matches)) throw new Error("it is switched off for this project in Claude Code");
 
   let command;
   for (const source of [...own, ...mcpConfigArgs(parent)]) {
     try {
       const text = source.trim().startsWith("{") ? source : fs.readFileSync(path.resolve(places.project, source), "utf8");
-      const found = JSON.parse(text)?.mcpServers?.[name];
+      const found = own_(JSON.parse(text)?.mcpServers);
       if (command === undefined && found !== undefined) command = found;
     } catch (error) {
       log(`could not read MCP config ${source}: ${error.message}`);
     }
   }
   const strict = parent.includes("--strict-mcp-config");
-  const own_ = (table) => (table && typeof table === "object" && Object.hasOwn(table, name) ? table[name] : undefined);
   const inFiles = strict
     ? []
     : [
@@ -193,8 +203,14 @@ export function resolveServer(name, { places, own = [], parent = [], env = proce
       ];
   const expanded = (config, scope) => {
     const remote = kindOf(config) !== "stdio" || config?.url !== undefined;
-    return { config: expandValue(config, remote, env), scope };
+    return { config: expandValue(config, remote, env, scope === "plugin"), scope };
   };
+  if (plugin) {
+    if (!pluginConfig || typeof pluginConfig !== "object" || strict || command !== undefined || inFiles.some(([, value]) => value !== undefined)) {
+      throw new Error("no unambiguous installed plugin declaration for this server");
+    }
+    return expanded(pluginConfig, "plugin");
+  }
   if (command !== undefined) {
     if (inFiles.some(([, found]) => found !== undefined)) {
       throw new Error("it is named both on Claude Code's command line (--mcp-config) and in a config file, and the helper can't be sure which one Claude Code uses");

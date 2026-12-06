@@ -1,10 +1,11 @@
 // Reuse user-selected stdio and HTTP connections from Muse settings. Managed credentials
 // and environment substitutions require host support and stay unavailable here.
 import { readConfig, securePublisher } from '../../../../tools/muse-grok/config.ts';
+import { pluginServers } from './plugin-servers.ts';
 import { spawnSync } from 'node:child_process';
-import { lstatSync, accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
 type Json = Record<string, unknown>;
@@ -102,7 +103,16 @@ export function parseMuseServer(v: Json, base: string, isSelf: (arg: string) => 
     return { skip: `its transport (${type || 'none'}) is not supported (only stdio and streamable HTTP are)` };
 }
 
+// A configured alias owns the endpoint, including its credentials, exclusions and disabled state.
+function sameTarget(setting: unknown, entry: Json): boolean {
+    if (!isTable(setting)) return false;
+    if (typeof entry.url === 'string') return typeof setting.url === 'string' && URL.canParse(setting.url) &&
+        URL.canParse(entry.url) && new URL(setting.url).href === new URL(entry.url).href;
+    return entry.command === setting.command && JSON.stringify(entry.args) === JSON.stringify(setting.args ?? []);
+}
+
 type DiscoveryOptions = {
+    pluginOwner?: string;
     skip?: string[];
     isSelf?: (arg: string) => boolean;
     log?: (message: string) => void;
@@ -113,10 +123,10 @@ type DiscoveryOptions = {
  * The servers in Muse's user settings (or `o.file`, a JSON file with `mcpServers`), narrowed to
  * `o.only` and without `o.skip`. `o.isSelf` says which command is the plugin's own server.
  */
-export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & { file?: string; sessionDirectory?: string; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[] } = {}): ServerTable & { file: string } {
+export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & { file?: string; sessionDirectory?: string; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[] } = {}): ServerTable & { file: string; pluginNames?: string[] } {
     const log = o.log ?? (() => {});
     const file = o.file ? resolve(o.file) : museSettingsPath(env);
-    const out: ServerTable & { file: string } = { servers: Object.create(null), skipped: Object.create(null), file };
+    const out: ServerTable & { file: string; pluginNames?: string[] } = { servers: Object.create(null), skipped: Object.create(null), file };
     // Where an organisation manages Muse (museManaged), no server is reached.
     if (o.managed) {
         out.skipped['(all servers)'] = o.managed;
@@ -146,6 +156,7 @@ export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & {
                 if (o.publisherAccess?.has(name)) out.skipped[name] = 'Invalid protected publisher configuration.';
                 continue;
             }
+            if (o.pluginOwner && name.startsWith('plugin:' + o.pluginOwner + ':')) continue;
             const grant = o.publisherAccess?.get(name);
             if (grant) {
                 const type = value.type ?? 'http';
@@ -155,10 +166,41 @@ export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & {
                 } else out.servers[name] = {url:grant.url};
                 continue;
             }
-            const r = parseMuseServer(value, o.sessionDirectory ?? dirname(file), o.isSelf);
+            const base = o.sessionDirectory ?? dirname(file);
+            const self = (arg: string) => {
+                if (o.isSelf?.(arg)) return true;
+                if (!o.pluginOwner || !env.MUSE_PLUGIN_ROOT || !arg) return false;
+                try {
+                    const path = realpathSync(resolve(base, typeof value.cwd === 'string' ? value.cwd : '', arg));
+                    return path.startsWith(realpathSync(env.MUSE_PLUGIN_ROOT) + sep);
+                } catch { return false; }
+            };
+            const r = parseMuseServer(value, base, self);
             if (!r) continue;
             if ('skip' in r) out.skipped[name] = r.skip;
             else out.servers[name] = r;
+        }
+    }
+    if (o.pluginOwner && !o.file && isTable(config) && !(config.mcpServers && config.mcp_servers) && (table === undefined || isTable(table))) {
+        const entries = isTable(table) ? table : {};
+        const pluginEntries = pluginServers(env, findMuse(env), dirname(dirname(file)), o.pluginOwner, config.runtime_capabilities, Object.keys(entries),
+            o.allUserServers ? undefined : o.only);
+        for (const [name, entry] of pluginEntries) {
+            if (!SERVER_NAME.test(name)) continue;
+            if (Object.hasOwn(entries, name)) {
+                if (!sameTarget(entries[name], entry)) {
+                    delete out.servers[name];
+                    out.skipped[name] = 'a Muse setting and a plugin declare different servers with this name';
+                }
+                continue;
+            }
+            if (Object.values(entries).some(v => sameTarget(v, entry))) continue;
+            const parsed = parseMuseServer(entry, o.sessionDirectory ?? dirname(file), o.isSelf);
+            if (parsed && 'skip' in parsed) out.skipped[name] = parsed.skip;
+            else if (parsed) {
+                out.servers[name] = parsed;
+                (out.pluginNames ??= []).push(name);
+            }
         }
     }
     const skip = new Set(o.skip ?? []);

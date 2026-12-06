@@ -3,7 +3,6 @@
   "name": "mcp-events",
   "displayName": "MCP Events",
   "description": "Watch events from your configured MCP servers (SEP-3415).",
-  "version": "0.1.0",
-  "author": { "name": "Ido Salomon", "url": "https://github.com/idosal" },
+  "version": "0.1.1",
   "license": "Apache-2.0"
 }

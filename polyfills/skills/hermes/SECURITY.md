@@ -68,9 +68,8 @@ What the model does next goes through Hermes's own approvals.
   prompt; one that is granted but unreachable keeps them.
 - **Your servers or only those you name, only its own profile, no credentials
   read,** as for [mcp-events](../../events/hermes/SECURITY.md#what-the-plugin-does):
-  the servers in `mcp_servers`, or only those named in
-  `plugins.entries.mcp-skills.settings.servers`, less `settings.skip`, read as
-  `config.yaml` has them, and none whose entry takes `${VAR}` from `.env`;
+  eligible profile and portable plugin servers, or only those named in
+  `plugins.entries.mcp-skills.settings.servers`, less `settings.skip`, read from profile settings and installed package metadata, and none whose entry takes `${VAR}` from `.env`;
   the helper gets an allowlist of the gateway's environment.
 
 ## Limits

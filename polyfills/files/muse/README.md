@@ -31,7 +31,7 @@ muse plugins approve mcp-files
 `approve` enables the hooks that show the question and record your typed phrase.
 Start a new trusted session afterwards.
 
-With no selection file, the plugin checks every eligible Muse user connection. A named selection limits discovery to those names. An empty
+With no selection file, the plugin checks eligible user connections and servers shipped by enabled native Muse plugins. A named selection limits discovery to those names. An empty
 selection disables discovery. If Muse omits the plugin data directory, the plugin
 uses no connections.
 
@@ -55,7 +55,7 @@ Ask for a file from an eligible connection that offers the extension, on protoco
 
 | Tool | What it does |
 |---|---|
-| `list_file_servers` | Lists eligible user connections that offer the extension, with their tools, and the others with why each was left alone. |
+| `list_file_servers` | Lists eligible connections that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
 | `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
 
@@ -86,9 +86,8 @@ muse mcp add shop --user --url http://127.0.0.1:8931/mcp
 
 ## Settings
 
-Muse gives a plugin none of your environment. Settings go in `settings.json` in the
-plugin's folder (`muse/plugins/data/mcp-files/` in your data folder, normally
-`~/.local/share`), as strings:
+Muse passes a limited environment to plugins. Put Files settings in `settings.json`
+under `muse/plugins/data/mcp-files/` in the Muse data home. Use string values.
 
 ```json
 { "MCP_FILES_MAX_MB": "50", "MCP_FILES_ORIGINS": "https://files.example.com" }
@@ -113,11 +112,27 @@ typed yes. If a prompt hook cannot write to the database, the session needs a ne
 
 ## Servers and limits
 
+Plugin servers whose names produce the same Muse tool prefix are skipped, even with a named selection.
+
+If Muse uses a custom configuration directory, the adapter needs its absolute XDG configuration home as a JSON string in `native-config-home.json` in the adapter's plugin data directory.
+
 - **A server runs twice.** The plugin opens a connection of its own to each eligible
   server that offers MCP Files, because Muse's doesn't declare it. A local server is
-  started a second time, with the MCP SDK's default environment (`PATH`, `HOME`, `USER`
-  and a few others) and its own `env`.
-- **Discovery uses Muse user settings.** The plugin skips user connections that a
+  started a second time. User entries keep their configured `env`. Plugin servers
+  receive the publisher's package and data paths and the current Muse session ID
+  when available.
+- **Plugin servers.** Files 0.1.1 supports native plugin declarations in Muse Code 1.4.25.
+  The publisher name is `plugin:<plugin-id>:<server-id>`. Its installed definition must
+  have a current `trusted_enabled` decision. Put the full name in the JSON array
+  in `muse-servers.json` to select it explicitly. Files checks again before dispatch.
+  Disabling the publisher after typing the phrase prevents the call.
+- A configured alias takes precedence for the same URL or command and arguments.
+  Conflicting declarations under one name are skipped. Plugin HTTP requires HTTPS
+  or loopback HTTP with no inline credentials, query or fragment. Stdio supports a bare executable on `PATH` or
+  one package file that Muse resolves inside its cache. Imported manifests,
+  unresolved variables, other path arguments, names over 64 characters and the
+  Files plugin itself are skipped. [Muse plugin servers](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/mcp-servers/)
+- **Project and user settings.** The plugin skips connections that a
   project replaces or disables, Muse-managed sign-ins, and entries requiring environment
   substitution. Unreadable project settings or an enterprise policy disable discovery.
   The plugin never reads Muse's stored sign-ins.

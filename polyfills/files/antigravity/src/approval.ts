@@ -48,12 +48,12 @@ export function question(args: Json, table: ServerTable, s: Settings, memory?: T
     if (holdsSecret([server, tool, given], hide)) return hidden();
     if (typeof server !== 'string' || !Object.hasOwn(table.servers, server)) {
         const why = typeof server === 'string' && Object.hasOwn(table.skipped, server) ? table.skipped[server] : undefined;
-        return no(why ? `${server} is left alone: ${why}.` : 'No server of that name is in your mcp_config.json (list_file_servers lists the ones mcp-files can use).');
+        return no(why ? `${server} is left alone: ${why}.` : 'No server of that name is available (list_file_servers lists the ones mcp-files can use).');
     }
     if (typeof tool !== 'string' || !TOOL_NAME.test(tool)) return no('That is not a tool name.');
     if (typeof given !== 'object' || given === null || Array.isArray(given)) return no('arguments must be an object.');
     const cfg = table.servers[server]!;
-    if (!toolAllowed(cfg, tool)) return no(`Your mcp_config.json doesn't let Antigravity use ${tool} on ${server} (enabledTools / disabledTools), so it isn't used here either.`);
+    if (!toolAllowed(cfg, tool)) return no(`The server configuration doesn't let Antigravity use ${tool} on ${server} (enabledTools / disabledTools), so it isn't used here either.`);
     const shown = exactly(JSON.stringify(given));
     if (holdsSecret(shown.text, hide)) return hidden();
     if (shown.text.length > MAX_ARGS) return no(`The arguments are too long for Antigravity's approval card to show whole (${shown.text.length} characters as shown; at most ${MAX_ARGS}).`);

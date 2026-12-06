@@ -17,6 +17,7 @@ on:
       - "polyfills/tasks/core/**"
       - "polyfills/files/codex/src/mcp-server.ts"
       - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "polyfills/events/antigravity/src/plugin-servers.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/antigravity-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
@@ -29,6 +30,7 @@ on:
       - "polyfills/tasks/core/**"
       - "polyfills/files/codex/src/mcp-server.ts"
       - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "polyfills/events/antigravity/src/plugin-servers.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/antigravity-files-test.yml"
 

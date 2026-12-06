@@ -10,6 +10,7 @@ import { oneLine, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
 import { App, PLUGIN } from './app.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
+import { pluginServers } from './plugin-inventory.ts';
 import { serve } from './mcp-server.ts';
 import { threadOf } from './meta.ts';
 import { VERSION } from './version.ts';
@@ -44,7 +45,7 @@ const log = (s: string) => {
 process.on('unhandledRejection', (e) => log(`unexpected failure (${e instanceof Error ? e.message : String(e)})`));
 log(`mcp-tasks ${VERSION} for Codex started${off ? ' (MCP_TASKS_OFF=1: doing nothing)' : ''}`);
 
-const table = off ? { servers: {}, skipped: {} } : readCodexServers(env, log);
+const table = off ? { servers: {}, skipped: {} } : readCodexServers(env, log, { pluginServers });
 for (const cfg of Object.values(table.servers)) {
     if (isHttp(cfg)) secrets.add(...Object.values(cfg.headers ?? {}));
     else secrets.add(...Object.values(cfg.env ?? {}));

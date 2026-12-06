@@ -31,9 +31,9 @@ Hermes’s native webhook subscriptions. Details are in
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 ```
 
-It works with every server in Hermes's `mcp_servers` that offers events. Let
+It discovers eligible Events servers in the profile and in enabled portable plugins. Let
 it start a turn when an event arrives: Hermes lets no plugin start a turn
-until you allow it. In `~/.hermes/config.yaml` (or your profile's):
+until you allow it. In `$HERMES_HOME/config.yaml`:
 
 ```yaml
 plugins:
@@ -54,7 +54,7 @@ session; `list_watches` says so.
 
 You need:
 
-- **Hermes Agent v0.23.4** or newer. Checked in Hermes v0.23.4.
+- **Hermes Agent v0.23.4** or newer. Portable package discovery requires v0.23.6.
 - **Node 20 or newer** on the `PATH` of the Hermes gateway. Hermes's TUI and
   Desktop app run on Node, so it's usually there; `node --version` tells you.
   `AGENTPOLYFILL_NODE` can name a different `node`.
@@ -96,7 +96,7 @@ To stop: "Stop watching the demo button."
    is missing, its tools still answer, and say what's missing.
 2. **Node.** Without it, the tools answer that Node 20 or newer is needed, and
    nothing else happens.
-3. **A server with events** in Hermes's `mcp_servers`, not switched off, not
+3. **A server with events** in the profile or an enabled portable plugin, not switched off, not
    in `settings.skip`, and, if you set `settings.servers`, named there. A server you sign in to through
    Hermes (`auth: oauth`) doesn't work ([Limits](#limits)).
 4. **Ask for a watch**, in plain words. Starting and stopping a watch go
@@ -139,15 +139,33 @@ Hermes gateway ◄── ctx.inject_message ── mcp-events plugin (Python: pl
   logic is in [`src/session.ts`](src/session.ts); the line between the two
   halves is newline-delimited JSON-RPC over the helper's stdin and stdout
   ([`../../../tools/hermes/shared`](../../../tools/hermes/shared)).
-- **Why Node in a Python host.** Every rule of SEP-3415 the client must meet
-  lives in that one client, with its tests, for every host. A Python copy
-  would be a second implementation to keep in step with the spec. Hermes only
-  needs the parts that are Hermes's own: the tools, the approval, the session
-  key and `inject_message`. The cost is Node on the gateway's machine.
 
 ### Which servers it works with
 
-| A server in `mcp_servers` | Works |
+Starting with Hermes 0.23.6, the plugin also serves MCP servers from enabled
+[portable Agent Plugins v1 packages](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#portable-agent-plugins-v1-packages).
+Hermes reads `plugin.json` and `mcp.json` at the package root. The plugin uses
+the server name Hermes registered. For example, `Ticket.Board` becomes
+`ticket-board`. The same `settings.servers`, `settings.skip` and consent rules
+apply to both sources. A profile entry wins on a name collision, even when
+disabled. An inherited package spending policy leaves the server with Hermes.
+
+Discovery reads the active profile's registrations and the installed metadata.
+User packages live in the profile's `plugins/` directory. User and bundled
+packages must be named in `plugins.enabled` in the profile's `config.yaml`.
+Disabled, removed, project-only and self-owned packages are excluded. It skips
+ambiguous names, changed definitions, unresolved variables and explicit paths
+outside the package. Hermes supplies `PLUGIN_ROOT` and `PLUGIN_DATA` to local
+servers. A declaration that uses the external data folder as its working
+directory or an explicit file path is skipped. Package-specific trust gates,
+costs, deadlines and app requirements stay with Hermes. Managed plugin settings
+or a same-name managed server also exclude package declarations. Native Python
+plugins have no declarative MCP server entry. Without a compatible registry,
+the plugin serves eligible profile entries. A portable HTTP server on port 80
+with configured headers is skipped because the transport can forward those
+headers on an upgrade to HTTPS. Use the final HTTPS address.
+
+| Server configuration | Works |
 |---|---|
 | A local command (`command`, `args`, `env`, `cwd`) | Yes. The helper starts its own copy. |
 | A URL, with or without `headers` | Yes |
@@ -157,8 +175,9 @@ Hermes gateway ◄── ctx.inject_message ── mcp-events plugin (Python: pl
 | A client certificate (`client_cert`), a per-user identity header, or the legacy SSE transport | No |
 | `enabled: false`, in `settings.skip`, or not in `settings.servers` where you set it | Left alone |
 
-`list_event_types` names every server it left alone, and why. The
-configuration is read again at every turn and tool call. When the servers the
+`list_event_types` reports exclusions for the entries it can resolve. The
+configuration is read again at every turn, tool call and wake. While a package
+server is active, the plugin also checks for revocation during idle sessions. When the servers the
 plugin may use change (one named or removed, its entry edited, or switched to
 `events: true`), the helper starts again with the new set: saved watches
 resume on the servers still in it, and a watch on a server now left to Hermes
@@ -223,15 +242,12 @@ it.
 
 ### Hermes calls it uses
 
-All on Hermes's documented plugin API or its published module list
-(`hermes_cli/data/plugin_api.json`), except one call:
-
-| Call | What for | Documented |
-|---|---|---|
-| `ctx.register_tool`, `register_hook` (`pre_tool_call`, `pre_llm_call`, `on_session_open`), `inject_message`, `register_system_prompt_section`, `on_unload`, `get_config` | The tools, approvals, the wake, the plugin's settings | Plugin guide |
-| `hermes_constants.get_hermes_home`, `gateway.session_context.get_session_env` | The profile, and the session a call is from | Published API |
-| `hermes_cli.config.read_raw_config` | `mcp_servers` and `allow_gateway_injection`, as written (no `${VAR}` filled in) | Published API (`hermes_cli.config`). No plugin call lists the MCP servers |
-| `tools.approval._yolo_active`, `tools.approval_context._get_approval_mode`, `tools.approval.is_approval_bypass_active_for_session` | Whether Hermes would approve the plugin's question without asking (`--yolo`, `/yolo`, `hermes -z`, `approvals.mode: off`) | **Not published.** No published call says this. It's the test Hermes's approval gate uses (`tools/approval.py`, `_run_approval_gate`), evaluated in the same turn just before it. `hermes plugins validate` warns about it. Where it can't be evaluated (another Hermes, or `plugins.isolation: host`), the step is refused |
+The plugin reads profile settings with `hermes_cli.config.read_raw_config` and
+uses Hermes's plugin context for registration and approvals. Portable server
+discovery requires the in-process plugin manager's server and owner registries
+and its manifest reader. These interfaces are private to Hermes. A missing
+interface excludes package servers. The approval check also uses private host
+interfaces. If it cannot establish that Hermes will ask, the operation is refused.
 
 ## Limits
 
@@ -279,7 +295,7 @@ The changes for all hosts are in
   so the helper starts with the first session or turn, not with the gateway.
   The change: a gateway-started hook.
 - **Tool Search.** By default Hermes lists plugin tools by name only and the
-  model loads them with `tool_search` / `tool_call`. That works (tested), but
+  model loads them with `tool_search` / `tool_call`. This works, but
   a model may not find them there. `tools.tool_search.enabled: off` lists them
   directly.
 - **Events wake a session only so often**, as in the other forms: a watch at
@@ -288,11 +304,10 @@ The changes for all hosts are in
 - **After a crash, an event can be announced twice, or not at all.** Stored
   events are handed over at most once: one the plugin handed to Hermes but
   heard nothing back about counts as announced. They're all stored.
-- **Config changes are picked up at the next turn.** The plugin reads the
-  configuration again at each turn and tool call, not when you change it, so
-  between your `events: true` (with `/reload-mcp`) and the next turn, the
-  plugin may still be watching a server Hermes has started on. The change: a
-  hook when Hermes reloads its MCP configuration.
+- **Configuration changes.** The plugin checks the current server definitions
+  at each turn, tool call and wake. While a portable package server is active,
+  it also checks once a second and retires withdrawn watches. Without a package
+  server, a native configuration edit takes effect at the next host interaction.
 - **No new watches in YOLO.** Where Hermes approves without asking (above),
   no watch starts, and where the plugin can't tell (another Hermes version,
   `plugins.isolation: host`), none either. Unattended runs with an approve mode
@@ -318,48 +333,8 @@ In short, details in [`SECURITY.md`](SECURITY.md):
 
 ## Spec and conformance
 
-SEP-3415, Final as of 24 November 2026, with the shared client.
-[`docs/conformance.md`](docs/conformance.md) says which clauses this form's
-tests check end to end and what differs in Hermes; the clause-by-clause table
-of the shared client is the Claude Code form's.
-
-| Test | What it covers |
-|---|---|
-| `test/spec-test.ts` | LIST-1, DM-1, CAP-2, CAP-4, PUSH-1, PUSH-2, PUSH-11, POLL-1, POLL-2, POLL-5, STATE-1, DEDUP-1, SEC-1, SEC-2, the wake gate, refused and unanswered wakes, sessions kept apart, webhook setup, signed delivery and unsubscribe, no server text in a wake |
-| `test/e2e_test.py` | In Hermes: Hermes's approval for a watch (and a declined one), no watch with `approvals.mode: off` or in `hermes -z`, push and poll waking an idle session, `events: true` and servers not named left alone, a server switched to `events: true` mid-run no longer watched after the next turn, no injection grant, Tool Search |
-| `test/test_plugin.py`, `tools/hermes/shared/test_servers.py` | The Python half: approvals keyed by the whole watch and the server's entry, only the call asked about run, questions shown in full, no watch where Hermes approves without asking, a delegated child's turn not counted as the person, the grant read with `ctx.get_config`, the helper started again when the servers change; which servers it may use, no `${VAR}` filled in, its own profile only, a stuck helper ended, telling that Hermes approves without asking |
-| `test/plugin-test.ts` | The installed folder matches a fresh build |
-| The upstream conformance suite's Events client scenarios (`modelcontextprotocol/conformance#541` at `c8625de`), through the bundled helper: `test/conformance-driver.ts --suite` | Discovery, poll, push and webhook scenarios against the installed helper |
-| [`WakeHermes.tla`](../claude-code/model/README.md#wakehermestla-how-often-events-wake-a-hermes-session), TLC | The wake budget and hand-over, with the gateway stopping between any two steps: holds, with five documented limits |
-| `test/interop_hookbench.py` | [NHTanvir/hookbench](https://github.com/NHTanvir/hookbench)'s reference server, through Hermes: discovery, push, routing headers, filtering, payload as data, termination |
-| `test/e2e_shared_gateway.py` | In Hermes's shared gateway, which the TUI and Desktop attach to: a watch, then an event waking the idle session |
-| `hermes plugins validate` (Hermes's own admission check) | Manifest, loading in isolation, declared tools and hooks, security scan, unpublished imports: passes, with one warning, the approval check above |
-
-## Development
-
-```bash
-(cd ../core && npm ci) && npm ci
-npm run build        # plugin/dist and the shared Python modules
-npm test             # spec, freshness
-python3 -m unittest discover -s test -p 'test_*.py'
-../../../tools/hermes/setup.sh      # the pinned Hermes, from its release tag, into tools/hermes/.hermes-test
-$HERMES_PYTHON test/e2e_test.py -v
-$HERMES_PYTHON test/e2e_shared_gateway.py
-```
-
-The end-to-end tests need the pinned Hermes (`setup.sh`) and Node, and no
-account or API key: the harness in
-[`../../../tools/hermes`](../../../tools/hermes) brings its own model stub
-and servers.
-
-The interop check runs against a server others wrote, and needs a built
-checkout of it (commit `0df78ef`). hookbench is code this repository doesn't
-hold: read it before you run it. The script gives it only the system's basics
-and a temporary `HOME`.
-
-```bash
-HOOKBENCH=<checkout of NHTanvir/hookbench> $HERMES_PYTHON test/interop_hookbench.py
-```
+The [client conformance notes](docs/conformance.md) describe the SEP-3415
+rules and the limits specific to Hermes.
 
 ## Licence
 

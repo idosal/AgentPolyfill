@@ -20,9 +20,11 @@ server only when both of these hold:
    - A server that is not approved, rejected, switched off, refused by policy,
      waiting for a sign-in or unknown to the session gets no app, and the
      helper is told nothing about it.
-   - A claude.ai connector or a plugin's server gets no app either. Claude Code
-     runs those under other names, and no config file the helper reads defines
-     them.
+   - A plugin server requires a unique enabled installation in Claude Code's
+     inventory and a live connection under its exact scoped name. The mod
+     checks the inventory for each verdict. A change of installation or
+     declaration cannot reuse the previous installation's session grants.
+     Claude.ai connectors have no supported server declaration.
 2. **The helper finds the entry Claude Code would use,** in the files Claude
    Code reads, and refuses it otherwise:
    - With a managed MCP policy, or an allow or deny list for MCP servers in any
@@ -38,7 +40,15 @@ server only when both of these hold:
      user) decides. If that entry is refused, a lower scope's entry of the
      same name isn't used in its place, so a repository can't stand in for one
      of your servers.
-   - Names beginning `claude_ai_` or `plugin_` are never taken from a file.
+   - Personal, project and command-line configuration cannot claim the
+     `plugin:`, `plugin_` or `claude_ai_` namespace. A file entry that
+     shares a plugin server's callable spelling prevents that binding.
+     Only a declaration in the running Claude executable's plugin inventory
+     and inside the recorded plugin root can supply a plugin server. A
+     symlink outside that root, an ambiguous owner or a private plugin
+     option prevents discovery. The helper receives the verified declaration
+     over its authenticated channel. It applies its policy and credential
+     checks before connecting.
    - Servers given to `claude` with `--mcp-config` are used (only those, under
      `--strict-mcp-config`). But a name that is both there and in a config file
      is refused, because the helper can't be sure which one Claude Code uses.

@@ -95,10 +95,18 @@ Copilot doesn't tell an extension what it declares to a server, so it can't find
   platform's variables); if your Copilot passes only that, give a server that needs a
   setting from your environment that setting in its own `env`.
 - **Only the servers Copilot uses in the session,** read from where Copilot has each:
-  your `mcp-config.json`, or a project file once you trust the folder. A server that
-  signs in through Copilot, one a plugin brings, one given with `--additional-mcp-config`,
+  your `mcp-config.json`, a trusted project file, or an installed plugin. A server that
+  signs in through Copilot, one given with `--additional-mcp-config`,
   your organisation's, and the built-in GitHub server are left alone, with the reason.
   The extension never reads Copilot's stored sign-ins.
+- **Plugin servers require Copilot CLI 1.0.121 or later.** Files uses the name Copilot
+  reports and reads the declaration from the enabled plugin's directory. A plugin
+  can override a personal server of the same name. The tool filter and the save
+  dialog apply to both sources. Disabling the plugin during approval cancels the call.
+  `MCP_FILES_CONFIG` replaces all host sources. The reader skips its own plugin,
+  ambiguous owners, private settings, unsupported variables, relative working
+  directories and paths outside the plugin. The [Copilot discovery rules](../../events/copilot/README.md#servers-from-installed-plugins)
+  list the supported declaration formats and variable limits.
 - **A server's `tools` list holds.** Only the tools it names are listed or called, as in
   Copilot. With `*`, a tool that the server lists only to clients that take files can be
   called here too.

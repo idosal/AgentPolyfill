@@ -122,9 +122,7 @@ To stop: "Stop watching the demo button."
    when it starts. Choose **Yes**, or **Yes, and always allow** for that
    folder. **No** keeps the extension from loading, and nothing else happens.
 4. **An MCP server with events in your Copilot configuration.** That is a
-   server in `~/.copilot/mcp-config.json` (what `copilot mcp add` writes), or
-   in a trusted project's `.mcp.json` or `.github/mcp.json`, and not switched
-   off. A server you sign in to through Copilot (`/mcp auth`, OAuth) doesn't
+   server in your personal configuration, a trusted project, or an enabled plugin. A server you sign in to through Copilot (`/mcp auth`, OAuth) doesn't
    work ([Servers that need sign-in](#servers-that-need-sign-in)).
 5. **Ask for a watch**, in plain words. Copilot asks before `watch_event` and
    `unwatch_event` run, as for any tool that changes something ("Run
@@ -176,8 +174,7 @@ Copilot ── tool calls (joinSession tools) ───────────�
   session uses, whether each is on (after folder trust, your settings and
   your organisation's policy) and where each comes from, but not how to reach
   them. So the first time a tool is called, the extension reads how from the
-  file Copilot names for that server (your `mcp-config.json`, or the trusted
-  project's file), connects to each of those servers once, and keeps the ones
+  source Copilot names for that server (personal, workspace or installed plugin), connects to each of those servers once, and keeps the ones
   that offer events. A server found without events isn't asked again for a
   day. If Copilot can't say which servers the session uses, the extension
   connects to none, rather than guess at trust and policy.
@@ -213,6 +210,34 @@ Copilot ── tool calls (joinSession tools) ───────────�
 - **Servers that need credentials**, when the credential is in the server's
   configuration: a `headers` entry, which may name an environment variable as
   `${VAR}`, as Copilot allows ([below](#servers-that-need-credentials)).
+
+### Servers from installed plugins
+
+Plugin server discovery requires Copilot CLI 1.0.121 or later. The extension uses
+the server name and source reported by the session, including when a plugin
+overrides a personal server of the same name. The usual filters and watch
+approval apply. An explicit `MCP_EVENTS_CONFIG` replaces all host sources.
+
+Copilot supplies the enabled installation and its directory through
+`session.rpc.plugins.list`. For a local marketplace, Copilot records the directory
+in `extraKnownMarketplaces` and the plugin's enabled state in `enabledPlugins`
+in its `settings.json`. These plugins load in place. Copied installations use
+the root reported by the same session inventory. For legacy plugins the reader uses the first of `.mcp.json`,
+`.github/mcp.json` and the manifest's `mcpServers` object or relative JSON file.
+For Agent Plugins 1.0.0 and 1.1.0 it reads the matching root `mcp.json`.
+A local server starts in the plugin directory by default. Its root variables
+refer to the supplying plugin.
+
+The reader skips disabled or missing installations, ambiguous names, version
+mismatches, the extension's own plugin, and declarations outside the installation,
+including symlinks that lead outside. It skips relative working directories,
+private plugin settings, data-variable references, unavailable variables,
+unsupported transport options, SSE and host-managed sign-in. Portable remote
+declarations with variable references are skipped. Declaration files must be
+strict JSON. As with personal servers, names must start with an ASCII letter
+or digit, use only letters, digits or `_.:@-`, and fit in 64 characters.
+A session without plugin inventory can still use personal and trusted workspace
+servers. [Copilot CLI plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference)
 
 ### Servers that need credentials
 
@@ -322,8 +347,8 @@ the hand-over and the wake limits are the same code.
 | Asking before a tool runs | The first time Claude uses each tool | `watch_event`, `unwatch_event` go through Codex's approval | The same two through Copilot's tool prompt, and a watch then asks in the plugin's own dialog; once, the elevated-permissions question |
 | How a wake arrives | `$.prompt.submit` | `codex queue --thread <id> … --resume`, an input message | `session.send`, an automation turn |
 | After 30 wakes in an hour | Not woken again until you send a message | Not again for an hour, or until your own turn calls a plugin tool | Not again until you send a message (Copilot marks the plugin's own messages, so yours are told apart) |
-| Servers it reads | Claude Code's scopes, and only servers it uses | `config.toml` | The servers Copilot says it uses, read from `mcp-config.json` and trusted workspace files |
-| Servers it can't reach | `/mcp` OAuth, claude.ai connectors | `codex mcp login`, OAuth; tokens in variables it isn't given | `/mcp auth`, OAuth; servers from plugins or `--additional-mcp-config`; tokens in variables Copilot strips |
+| Servers it reads | Claude Code's scopes, and only servers it uses | `config.toml` | The servers Copilot says it uses, read from personal configuration, trusted workspace files and enabled plugins |
+| Servers it can't reach | `/mcp` OAuth, claude.ai connectors | `codex mcp login`, OAuth; tokens in variables it isn't given | `/mcp auth`, OAuth; servers from `--additional-mcp-config`; tokens in variables Copilot strips |
 | A session you come back to | Picks up when Claude Code starts in the project | Starts at the first call of a plugin tool | Starts when the session is resumed |
 | One prompt, then exit | `claude -p`: tools, no wake | `codex exec`: tools, no wake | `copilot -p`: tools, no wake |
 | Where state is kept | The plugin's data folder | `$CODEX_HOME/mcp-events` | `$COPILOT_HOME/mcp-events` |
@@ -388,7 +413,7 @@ The changes a host would need are in
 - **A server switched back on mid-session** is used again only from the next
   session: the extension lets a server go when Copilot stops using it, but
   doesn't connect anew while a session runs.
-- **Some servers aren't read:** ones a plugin brings, ones given for one run
+- **Some servers aren't read:** ones given for one run
   (`--additional-mcp-config`), the built-in GitHub server, and ones whose
   token is in a variable Copilot strips from extensions. Each is listed under
   `unavailable` with the reason. The connection change above would remove all

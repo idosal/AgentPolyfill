@@ -8,3 +8,4 @@ await build({ absWorkingDir: root, entryPoints: ['src/helper.ts'], outfile: 'plu
 for (const name of ['_helper.py','_servers.py']) {
     copyFileSync(new URL('../../../tools/hermes/shared/' + name, import.meta.url), new URL('plugin/' + name, import.meta.url));
 }
+copyFileSync(new URL('../../events/hermes/plugin/_portable.py', import.meta.url), new URL('plugin/_portable.py', import.meta.url));

@@ -8,7 +8,7 @@ import { serve } from '../../codex/src/mcp-server.ts';
 import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
 import { enabled, managedPolicy, readServers, sessionOf, stateDir, withSettings } from './muse.ts';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const base = stateDir();
 const log = openLog(base);
 const session = sessionOf(process.env.MUSE_SESSION_ID);

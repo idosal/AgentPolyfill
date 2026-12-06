@@ -24,7 +24,7 @@ import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
 import { ThreadSession } from '../../codex/src/threads.ts';
 import { THREAD_ID } from '../../codex/src/waker.ts';
-import { copilotHome, readCopilotServers, type Configured } from './copilot-config.ts';
+import { copilotHome, sessionServers, type CopilotUpstream, type DiscoveryRpc } from './copilot-config.ts';
 import { VERSION } from './version.ts';
 import { isThePersons, sendWake, type Sender } from './waker.ts';
 import { askByDefaultOff, COPILOT, INSTRUCTIONS, TOOLS, unshowable, WATCH_CHOICES, watchQuestion } from './words.ts';
@@ -35,7 +35,7 @@ type Json = Record<string, unknown>;
 export type JoinedSession = Sender & {
     sessionId: string;
     on(type: string, handler: (event: { type: string; data?: Json; agentId?: unknown }) => void): () => void;
-    rpc?: { mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> } };
+    rpc?: DiscoveryRpc;
     /** Copilot's dialogs; each throws where the host can't ask anyone (copilot -p, say). */
     ui?: { select?: (message: string, options: string[]) => Promise<string | null> };
 };
@@ -146,13 +146,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     /** Connects to each server Copilot uses once, and keeps those that offer events. */
     const discover = (id: string): Promise<void> =>
         (discovery ??= (async () => {
-            let configured: Configured[] | undefined;
-            try {
-                configured = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-            } catch (e) {
-                log(`Copilot did not list its MCP servers (${describeError(e)}); reading its files instead`);
-            }
-            const table = readCopilotServers(env, log, { cwd: process.cwd(), configured });
+            const table = await sessionServers(session?.rpc, env, 'mcp-events', log);
             for (const [name, why] of Object.entries(table.skipped)) unavailable.push({ name, why });
             secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey, ...table.expanded);
             for (const cfg of Object.values(table.servers)) {
@@ -220,16 +214,12 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     // connection removed and closed.
     const revoke = async (): Promise<void> => {
         if (env.MCP_EVENTS_CONFIG || !connections.size) return;
-        let listed: Configured[] | undefined;
-        try {
-            listed = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-        } catch {
-            return; // Copilot could not say: nothing is changed on a guess
-        }
-        if (!listed) return;
-        const enabled = new Set(listed.filter((c) => c.enabled).map((c) => c.name));
+        const table = await sessionServers(session?.rpc, env, 'mcp-events', log);
         for (const [name, c] of [...connections]) {
-            if (enabled.has(name)) continue;
+            const current = table.configured?.find(row => row.name === name);
+            if ((c.cfg as CopilotUpstream).pluginIdentity || current?.source === 'plugin') {
+                if (JSON.stringify(table.servers[name]) === JSON.stringify(c.cfg)) continue;
+            } else if (!table.configured || current?.enabled) continue;
             log(`${name}: Copilot no longer uses it in this session; its watches stop and wait until a session has it again`);
             await s?.manager.suspend(name).catch(() => {});
             connections.delete(name);
@@ -326,6 +316,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                     if (t.name === 'watch_event' && askToWatch) {
                         const refused = await askToWatch(input, ts);
                         if (refused) return toResult({ text: refused, isError: true });
+                        await reconcile();
                     }
                     try {
                         return toResult(await ts.call(t.name, input));

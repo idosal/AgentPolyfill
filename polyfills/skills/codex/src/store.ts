@@ -20,7 +20,7 @@ import { join } from 'node:path';
 
 export type Approval = { server: string; fingerprint: string; uri: string; hash: string };
 export type Known = { fingerprint: string; declares: boolean; at: number };
-export type Settings = { servers?: string[]; skip?: string[]; off?: boolean };
+export type Settings = { servers?: string[]; skip?: string[]; plugins?: boolean; off?: boolean };
 
 const MAX_APPROVALS = 2000;
 const names = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 500) : undefined);
@@ -104,6 +104,6 @@ export class Store {
     settings(): Settings {
         const raw = readJson(join(this.dir, 'settings.json')) as Record<string, unknown> | undefined;
         if (typeof raw !== 'object' || raw === null) return {};
-        return { servers: names(raw.servers), skip: names(raw.skip), off: raw.off === true };
+        return { servers: names(raw.servers), skip: names(raw.skip), plugins: raw.plugins !== false, off: raw.off === true };
     }
 }

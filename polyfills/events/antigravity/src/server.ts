@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { ProjectState, Spool } from '../../core/src/store.ts';
@@ -30,7 +31,8 @@ export function logger(base: string) {
 
 export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void) {
     const off = () => settings(base).MCP_EVENTS_OFF === '1';
-    const table = off() ? { servers: {}, skipped: {} } : readServers(env);
+    const pluginNames = new Set<string>();
+    const table = off() ? { servers: {}, skipped: {} } : readServers(env, pluginNames);
     const connections = new Map<string, EventsConnection>();
     const unavailable: Unavailable[] = Object.entries(table.skipped).map(([name, why]) => ({ name, why }));
     const timeout = Math.max(1, milliseconds(env.MCP_EVENTS_CONNECT_TIMEOUT_MS, 10000));
@@ -54,7 +56,7 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
                 await c.close(); return;
             }
             await c.list();
-            if (stopping || off()) { await c.close(); return; }
+            if (stopping || off() || !table.servers[name]) { await c.close(); return; }
             connections.set(name, c);
         } catch (e) {
             unavailable.push({ name, why: c.error ?? describeError(e) });
@@ -63,6 +65,23 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
     })).then(() => {});
 
     const sessions = new Map<string, { manager: WatchManager; tools: ReturnType<typeof createTools> }>();
+    let refreshing: Promise<void> | undefined;
+    function checkPlugins(): Promise<void> | undefined {
+        if (refreshing || !pluginNames.size) return refreshing;
+        const enabled = new Set<string>();
+        const current = readServers(env, enabled);
+        const removed = [...pluginNames].filter(n => !enabled.has(n) || !isDeepStrictEqual(table.servers[n], current.servers[n]));
+        if (!removed.length) return;
+        refreshing = Promise.all(removed.map(async name => {
+            pluginNames.delete(name);
+            delete table.servers[name];
+            await Promise.all([...sessions.values()].map(s => s.manager.suspend(name)));
+            const conn = connections.get(name);
+            connections.delete(name);
+            await conn?.close();
+        })).then(() => {}).finally(() => { refreshing = undefined; });
+        return refreshing;
+    }
     const session = (id: string) => {
         let s = sessions.get(id);
         if (!s) {
@@ -87,7 +106,9 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
             if (off() || !names.has(name)) return { text: 'mcp-events is turned off or has no tool by that name.', isError: true };
             const ticket = redeemConversation(base, name, args);
             if (!ticket.ok) return { text: `Call refused: ${ticket.why}.`, isError: true };
+            if (!discovering) await checkPlugins();
             await discover();
+            await checkPlugins();
             if (stopping || off()) return { text: 'mcp-events is turned off.', isError: true };
             const id = ticket.conversationId;
             try { recordSurface(base, id, ticket.surface); } catch { log('could not record where the conversation lives'); }
@@ -106,6 +127,7 @@ export function runServer(base: string, env: NodeJS.ProcessEnv, log: (s: string)
             void Promise.all([...connections.values()].map(c => c.close()));
             return;
         }
+        if ([...sessions.values()].some(s => s.manager.watches.length)) void checkPlugins();
         for (const [id, s] of sessions) {
             if (!s.manager.owner) session(id);
         }

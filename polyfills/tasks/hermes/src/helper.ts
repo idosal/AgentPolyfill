@@ -20,7 +20,7 @@ const bridge = new Bridge(async (method, params) => {
         }
         app = new TaskApp({
             base: String(params.base), host: 'Hermes', requireOwner: true, table,
-            clientInfo: { name: 'mcp-tasks-hermes', version: '0.1.0' },
+            clientInfo: { name: 'mcp-tasks-hermes', version: '0.2.0' },
             holdsSecret: value => secrets.holds(value),
             serverAllowed: (name, cfg) => table.servers[name] === cfg,
             wake: async (target, text) => target === thread && await bridge.request('wake', { text }) === true

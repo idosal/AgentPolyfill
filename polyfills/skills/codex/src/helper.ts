@@ -50,7 +50,7 @@ process.on('unhandledRejection', (e) => log(`unexpected failure (${describeError
 process.on('uncaughtException', (e) => log(`unexpected failure (${describeError(e)})`));
 
 const settings = store.settings();
-const config = readCodexConfig(codexHome, env, { only: settings.servers, skip: settings.skip });
+const config = readCodexConfig(codexHome, env, { only: settings.servers, skip: settings.skip, plugins: !settings.off && settings.plugins });
 // The home folder as Codex finds it for ~/.agents/skills: HOME, or on Windows the user's profile.
 const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir();
 const stubRoot = env.MCP_SKILLS_STUBS ? resolve(env.MCP_SKILLS_STUBS) : stubRootOf(home);

@@ -7,7 +7,7 @@ and holds here. What is Hermes's:
 
 - **It runs as a Hermes plugin:** Python in Hermes's process, which registers the `/mcp-files`
   command, and a Node helper it starts. The helper starts no process but the local MCP servers
-  in the profile's `mcp_servers` it may use: every one, or only those named in its settings,
+  from the profile or its enabled portable packages that it may use: every one, or only those named in its settings,
   less those in `skip`.
 - **Only a person starts a call.** The plugin offers the model no tool: a call comes from the
   `/mcp-files` command, typed by you.
@@ -24,7 +24,7 @@ and holds here. What is Hermes's:
 - **Configuration checks.** The plugin intersects every `servers` list present in the
   profile's plugin settings and in the settings Hermes returns, including its legacy
   `config` fallback. An empty list grants none. When both lists are absent, all eligible
-  servers qualify. A name in either `skip` list excludes the server.
+  profile and portable plugin servers qualify. A name in either `skip` list excludes the server.
   It compares the resulting table, raw server entries and Files settings before the question
   and again after the answer. Differences at either read prevent dispatch. A change restored
   between reads is invisible. The helper receives the validated server table. A filtered

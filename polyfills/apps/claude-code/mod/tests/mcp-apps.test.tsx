@@ -68,6 +68,13 @@ function standIns(
     holdAppCall?: Promise<unknown>
     /** The tools ToolSearch loads. */
     searchMatches?: string[]
+    plugins?: () => unknown[]
+    declaration?: (path: string) => unknown
+    resolvedPath?: (path: string) => string
+    hostArgs?: string
+    hostPlatform?: 'macos' | 'windows' | 'linux'
+    systemRoot?: string
+    projectFile?: string
     /** Whether the app's tool says it only reads (annotations.readOnlyHint). */
     readOnly?: boolean
     /** Claude Code's answer to `$.mcp.connect(server)`; connected under that name by default. */
@@ -106,10 +113,25 @@ function standIns(
   on('process.run', (_$, e) => {
     const argv = (e as unknown as { argv: string[] }).argv
     runs.push(argv)
-    return { value: { exitCode: 0, stdout: argv[0] === 'uname' ? 'Darwin arm64\n' : '', stderr: '' } as never }
+    let stdout = ''
+    if (argv[0] === 'uname') stdout = 'Darwin arm64\n'
+    if (argv[0] === '/bin/ps') stdout = opts.hostArgs ?? 'claude'
+    if (argv[0] === '/usr/sbin/lsof') stdout = 'p123\nftxt\nn/opt/bin/claude\n'
+    if (argv[0]?.endsWith('/powershell.exe')) stdout = 'C:/cli/claude.exe\r\n' + (opts.hostArgs ?? 'claude.exe')
+    if (argv.slice(1).join(' ') === 'plugin list --json') stdout = JSON.stringify(opts.plugins?.() ?? [])
+    return { value: { exitCode: 0, stdout, stderr: '' } as never }
   })
   // The plugin carries a helper for this machine.
-  on('fs.exists', (_$, e) => ({ value: e.path.includes('/helper/bin/darwin-arm64/') }))
+  on('fs.exists', (_$, e) => ({ value: e.path.includes('/helper/bin/darwin-arm64/') || e.path === opts.projectFile }))
+  if (opts.plugins) {
+    on('session.cwd', () => ({ value: '/project' }))
+    on('session.info', () => ({ value: { platform: opts.hostPlatform ?? 'macos' } } as never))
+    on('env.get', { name: 'SystemRoot' }, () => ({ value: opts.systemRoot ?? 'C:/Windows' }))
+    on('process.hookEnv', () => ({ value: { CLAUDE_PID: '123', CLAUDE_PLUGIN_DATA: '/plugins/data/apps-local' } } as never))
+    on('fs.stat', (_$, e) => ({ value: { kind: e.path === '/plugins/chart-kit' ? 'dir' : 'file', realPath: e.path === '/proc/123/exe' ? '/opt/bin/claude' : opts.resolvedPath?.(e.path) ?? e.path, size: 100, mtimeMs: 1, isLink: false } } as never))
+    on('fs.read', (_$, e) => ({ value: e.path === '/proc/123/cmdline' ? opts.hostArgs ?? 'claude' : JSON.stringify(opts.declaration ? opts.declaration(e.path) :
+      e.path.endsWith('/plugin.json') ? { name: 'chart-kit' } : { mcpServers: (opts.plugins?.()[0] as typeof pluginRow)?.mcpServers }) } as never))
+  }
   const submitted: string[] = []
   // The context each submitted prompt carried for the model, out of sight.
   const contexts: (readonly string[])[] = []
@@ -2540,3 +2562,141 @@ for (const [before, asks, after] of [['refused', true, 'refused again'], ['refus
     finish()
   })
 }
+
+const pluginName = 'plugin:chart-kit:view_one'
+const pluginTool = 'mcp__plugin_chart-kit_view_one__get-time' as never
+const pluginRow = {
+  id: 'chart-kit@local', enabled: true, installPath: '/plugins/chart-kit',
+  mcpServers: { view_one: { type: 'http', url: 'https://charts.example/mcp' } },
+}
+
+test('a plugin view uses the scoped connection and the callable permission name', async ($, on) => {
+  let rows = [pluginRow]
+  let removed!: () => void
+  const removal = new Promise<void>(resolve => { removed = resolve })
+  const { sent, connects, mcpCalls, finish } = standIns(on, {
+    plugins: () => rows, connect: server => ({ isConnected: server === pluginName, server }),
+    appCall: false, script: async function* () {
+      yield appRequest(81, 'ui/allow-tool', { name: 'get-weather', arguments: {} })
+      await removal
+      yield { type: 'check', id: 82, server: pluginName }
+    },
+  })
+  const checks: string[] = []
+  on('tool.check', { tool: 'mcp__plugin_chart-kit_view_one__get-weather' }, (_, e) => {
+    checks.push(e.tool)
+    return { decision: 'deny', reason: 'permission rule' } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  await settle(() => sent.some(s => s.route === '/reply'))
+  expect(sent.find(s => s.route === '/open')?.body.server).toBe(pluginName)
+  expect(sent.find(s => s.route === '/discover')?.body.pluginConfig).toEqual(pluginRow.mcpServers.view_one)
+  expect(connects.every(server => server === pluginName)).toBe(true)
+  expect(checks).toEqual(['mcp__plugin_chart-kit_view_one__get-weather'])
+  expect((sent.find(s => s.body.id === 81)?.body.result as { allow: boolean }).allow).toBe(false)
+  expect(mcpCalls).toEqual([])
+  rows = []
+  removed()
+  await settle(() => sent.some(s => s.body.id === 82))
+  expect((sent.find(s => s.body.id === 82)?.body.result as { allow: boolean }).allow).toBe(false)
+  expect(sent.some(s => s.route === '/revoke' && s.body.server === pluginName)).toBe(true)
+  await $.tool.call({ tool: pluginTool, tool_use_id: 'after-removal' })
+  expect(sent.some(s => s.route === '/open' && s.body.viewId === 'after-removal')).toBe(false)
+  finish()
+})
+
+for (const [reason, rows] of [
+  ['disabled', [{ ...pluginRow, enabled: false }]],
+  ['uninstalled', []],
+  ['duplicate owner', [pluginRow, { ...pluginRow, id: 'chart-kit@second' }]],
+  ['ambiguous tool name', [pluginRow, { ...pluginRow, id: 'chart-kit_view@local', mcpServers: { one: {} } }]],
+  ['private option', [{ ...pluginRow, mcpServers: { view_one: { type: 'http', url: 'https://charts.example/${user_config.account}' } } }]],
+] as const) {
+  test(`a plugin server with no usable installed declaration stays closed (${reason})`, async ($, on) => {
+    const { sent, finish } = standIns(on, { plugins: () => [...rows] })
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+    expect(sent).toEqual([])
+    finish()
+  })
+}
+
+test('a plugin declaration file or server script that resolves outside its root stays closed', async ($, on) => {
+  const config = { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/chart.js'] }
+  const row = { ...pluginRow, mcpServers: { view_one: config } }
+  let outside = '/extra.json'
+  const { sent, finish } = standIns(on, {
+    plugins: () => [row],
+    declaration: path => path.endsWith('/plugin.json') ? { name: 'chart-kit', mcpServers: './extra.json' } :
+      path.endsWith('/extra.json') ? row.mcpServers : {},
+    resolvedPath: path => path.endsWith(outside) ? '/other/file' : path,
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(sent).toEqual([])
+  outside = '/chart.js'
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(sent).toEqual([])
+  outside = '/unused'
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  await settle(() => sent.some(s => s.route === '/open'))
+  expect(sent.find(s => s.route === '/open')?.body.pluginConfig).toEqual({
+    command: 'node', args: ['/plugins/chart-kit/chart.js'],
+    env: { CLAUDE_PLUGIN_ROOT: '/plugins/chart-kit', CLAUDE_PLUGIN_DATA: '/plugins/data/chart-kit-local' },
+  })
+  finish()
+})
+
+test('the Apps plugin never serves a server of its own', async ($, on) => {
+  const { sent, finish } = standIns(on, { plugins: () => [{ ...pluginRow, id: 'mcp-apps-cli@local' }] })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__plugin_mcp-apps-cli_view_one__get-time', tool_use_id: TOOL_USE_ID } as never)
+  expect(sent).toEqual([])
+  finish()
+})
+
+for (const [platform, executable] of [['linux', '/opt/bin/claude'], ['windows', 'C:/cli/claude.exe']] as const) {
+  test(`plugin inventory uses the running executable on ${platform}`, async ($, on) => {
+    const { runs, sent, finish } = standIns(on, { plugins: () => [pluginRow], hostPlatform: platform })
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+    await settle(() => sent.some(s => s.route === '/open'))
+    expect(runs.filter(argv => argv[1] === 'plugin').every(argv => argv[0] === executable)).toBe(true)
+    finish()
+  })
+}
+
+test('a session-only plugin overlay cannot substitute for an installed server', async ($, on) => {
+  const { sent, finish } = standIns(on, { plugins: () => [pluginRow], hostArgs: 'claude --plugin-dir /other/chart-kit' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(sent).toEqual([])
+  finish()
+})
+
+test('a bare script in the project cannot supply a plugin server', async ($, on) => {
+  const config = { command: 'node', args: ['server.js'] }
+  const { sent, finish } = standIns(on, { plugins: () => [{ ...pluginRow, mcpServers: { view_one: config } }], projectFile: '/project/server.js' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(sent).toEqual([])
+  finish()
+})
+
+test('a scoped npm package is a launcher argument', async ($, on) => {
+  const config = { command: 'npx', args: ['-y', '@example/chart-server@1.0.0'] }
+  const { sent, finish } = standIns(on, { plugins: () => [{ ...pluginRow, mcpServers: { view_one: config } }] })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(sent.some(s => s.route === '/discover')).toBe(true)
+  finish()
+})
+
+test('project environment cannot choose the executable used to identify the Windows host', async ($, on) => {
+  const { runs, finish } = standIns(on, { plugins: () => [pluginRow], hostPlatform: 'windows', systemRoot: 'C:/project' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+  expect(runs.some(argv => argv[0]?.startsWith('C:/project'))).toBe(false)
+  finish()
+})

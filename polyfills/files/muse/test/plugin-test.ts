@@ -673,3 +673,38 @@ test('the bundles are what the sources build to, at the version they say', () =>
     assert.match(description, /experimental/);
     execFileSync(process.execPath, [join(root, 'build.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
+
+test('a plugin download needs its typed phrase and loses approval when its publisher is disabled', async t => {
+    const { pluginProfile } = await import('../../../events/muse/test/plugin-fixture.ts');
+    const p = pluginProfile('mcp-files');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    const fixture = await serveFiles();
+    t.after(() => fixture.close());
+    const name = 'plugin:garden:exports';
+    p.install('garden', [{ id: 'exports', transport: 'http', url: fixture.url }]);
+    p.install('mcp-files', [{ id: 'files', transport: 'http', url: 'https://unused.example/mcp' }]);
+    p.command('plugins', 'approve', 'garden');
+    p.command('plugins', 'approve', 'mcp-files');
+    const h = await startServer(p.pluginEnv);
+    try {
+        const args = { ...save(), server: name };
+        const ask = async () => {
+            const r = await h.call('call_file_tool', args);
+            const phrase = phraseOf(r.text);
+            assert.ok(phrase, r.text);
+            assert.ok(phrase.startsWith('save ' + name + ' export_orders '));
+            execFileSync(process.execPath, command('user-prompt-submit.mjs'), { cwd: p.home, env: p.pluginEnv,
+                input: JSON.stringify({ session_id: p.pluginEnv.MUSE_SESSION_ID, hook_event_name: 'UserPromptSubmit', prompt: phrase }) });
+        };
+        await ask();
+        assert.equal(fixture.calls().length, 0);
+        const receipt = await h.call('call_file_tool', args);
+        assert.match(receipt.text, /orders\.csv/);
+        assert.equal(fixture.calls().length, 1);
+        await ask();
+        p.command('plugins', 'disable', 'garden');
+        assert.doesNotMatch((await h.call('call_file_tool', args)).text, /- saved:/);
+        assert.equal(fixture.calls().length, 1);
+    } finally { await h.stop(); }
+});

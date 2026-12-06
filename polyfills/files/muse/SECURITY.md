@@ -71,7 +71,10 @@ in a separate destination remain there.
 
 - Muse's own approval of the plugin tool still applies. For upstream tools the typed
   phrase authorizes the plugin's separate connection.
-- An absent selection file permits every eligible user connection. Names restrict discovery
+- An absent selection file permits eligible user connections and native plugin servers.
+  Each plugin server requires a current Muse approval for its installed definition.
+  The Files plugin excludes its own servers. The typed phrase binds the selected
+  connection and Files checks its eligibility again before dispatch. Names restrict discovery
   to those entries. An empty selection permits none. Project overrides, Muse-managed sign-ins, entries requiring
   host environment substitution and connections under enterprise management are
   excluded. Local servers receive the MCP SDK's default environment and their configured

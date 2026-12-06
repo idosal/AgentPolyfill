@@ -101,13 +101,13 @@ fn default_managed_plists() -> Vec<PathBuf> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub config: Value,
-    /// `command line`, `local`, `project` or `user`.
+    /// `command line`, `local`, `project`, `user` or `plugin`.
     pub scope: &'static str,
 }
 
 /// The entry Claude Code would use for `name`, or why the helper won't use one.
-pub fn resolve(args: &Args, cwd: &Path, name: &str) -> Result<Entry, String> {
-    resolve_in(&Places::here(cwd), &args.mcp_config, &parent_command_words(), &|n| std::env::var(n).ok(), name)
+pub fn resolve(args: &Args, cwd: &Path, name: &str, plugin: Option<&Value>) -> Result<Entry, String> {
+    resolve_in(&Places::here(cwd), &args.mcp_config, &parent_command_words(), &|n| std::env::var(n).ok(), name, plugin)
 }
 
 /// Keys of a settings file that say which MCP servers may be used.
@@ -123,8 +123,17 @@ pub fn resolve_in(
     parent: &[String],
     env: &dyn Fn(&str) -> Option<String>,
     name: &str,
+    plugin: Option<&Value>,
 ) -> Result<Entry, String> {
     let (facts, mut configs) = facts(places, own, parent, name);
+    if name.starts_with("plugin:") {
+        policy(&facts).map_err(|r| r.message(name))?;
+        let config = plugin.filter(|v| v.is_object()).ok_or_else(|| Refusal::Reserved.message(name))?;
+        if facts.strict || facts.has.iter().any(|present| *present) {
+            return Err("a config file, command line or strict MCP configuration prevents binding this plugin server".into());
+        }
+        return expanded(config.clone(), "plugin", env);
+    }
     let scope = decide(&facts).map_err(|refusal| match refusal {
         Refusal::ManagedPolicy => format!(
             "your organisation manages which MCP servers are allowed ({}), and the helper can't judge that policy, so it connects to none",
@@ -133,7 +142,7 @@ pub fn resolve_in(
         other => other.message(name),
     })?;
     let config = configs[scope as usize].take().expect("decide picks a scope that has an entry");
-    Ok(expanded(config, scope.name(), env))
+    expanded(config, scope.name(), env)
 }
 
 /// Where an entry comes from, in the order Claude Code looks (the command line first).
@@ -209,7 +218,7 @@ impl Refusal {
     pub fn message(self, name: &str) -> String {
         match self {
             Refusal::Reserved => format!(
-                "\"{name}\" is how Claude Code names a claude.ai connector or a plugin's server, which no config file the helper reads defines"
+                "\"{name}\" is how Claude Code names a claude.ai connector or a plugin's server, which no personal or project config entry can establish"
             ),
             Refusal::ManagedPolicy => {
                 "your organisation manages which MCP servers are allowed, and the helper can't judge that policy, so it connects to none".into()
@@ -225,13 +234,7 @@ impl Refusal {
     }
 }
 
-/// Which entry the helper may use for a name with these facts: the one
-/// Claude Code would use, or a refusal. A pure function of a finite input,
-/// checked over every case by `tests/support/gate_exhaustive.rs`.
-pub fn decide(f: &Facts) -> Result<Scope, Refusal> {
-    if f.reserved {
-        return Err(Refusal::Reserved);
-    }
+fn policy(f: &Facts) -> Result<(), Refusal> {
     if f.managed_policy {
         return Err(Refusal::ManagedPolicy);
     }
@@ -241,6 +244,17 @@ pub fn decide(f: &Facts) -> Result<Scope, Refusal> {
     if f.disabled {
         return Err(Refusal::Disabled);
     }
+    Ok(())
+}
+
+/// Which entry the helper may use for a name with these facts: the one
+/// Claude Code would use, or a refusal. A pure function of a finite input,
+/// checked over every case by `tests/support/gate_exhaustive.rs`.
+pub fn decide(f: &Facts) -> Result<Scope, Refusal> {
+    if f.reserved {
+        return Err(Refusal::Reserved);
+    }
+    policy(f)?;
     // Under --strict-mcp-config Claude Code reads no config file.
     let in_files = !f.strict && (f.has[1] || f.has[2] || f.has[3]);
     if f.has[0] {
@@ -280,6 +294,13 @@ pub fn decide(f: &Facts) -> Result<Scope, Refusal> {
 /// entry for it (unexpanded), as `decide` takes them.
 pub fn facts(places: &Places, own: &[String], parent: &[String], name: &str) -> (Facts, [Option<Value>; 4]) {
     let reserved = name.starts_with("claude_ai_") || name.starts_with("plugin_");
+    // The callable name folds punctuation. A matching file entry makes the
+    // owner ambiguous even when the file uses a different spelling.
+    let matches = |key: &str| {
+        let spelling = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect::<String>();
+        key == name || (name.starts_with("plugin:") && spelling(key) == spelling(name))
+    };
+    let lookup_server = |table: &Value| table.as_object()?.iter().find(|(key, _)| matches(key)).map(|(_, v)| v.clone());
     let managed = managed_policy(places);
     let claude = read_json(&places.claude_json);
     let projects = claude.as_ref().and_then(|c| c.get("projects")).and_then(Value::as_object);
@@ -296,7 +317,7 @@ pub fn facts(places: &Places, own: &[String], parent: &[String], name: &str) -> 
     ];
     let user_settings = read_json(&places.config_dir.join("settings.json"));
     let settings_policy = project_settings.iter().chain([&user_settings]).flatten().any(|s| POLICY_KEYS.iter().any(|k| s.get(*k).is_some()));
-    let disabled = names(&entry["disabledMcpServers"]).iter().any(|n| n == name);
+    let disabled = names(&entry["disabledMcpServers"]).iter().any(|n| matches(n));
 
     // On the command line: the helper's own (a test's), then the parent's.
     let mut command = None;
@@ -309,7 +330,7 @@ pub fn facts(places: &Places, own: &[String], parent: &[String], name: &str) -> 
         match text.and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
             Ok(config) => {
                 if command.is_none() {
-                    command = config.get("mcpServers").and_then(|s| s.get(name)).cloned();
+                    command = config.get("mcpServers").and_then(lookup_server);
                 }
             }
             Err(error) => log(format!("could not read MCP config {source}: {error}")),
@@ -318,9 +339,9 @@ pub fn facts(places: &Places, own: &[String], parent: &[String], name: &str) -> 
     let strict = parent.iter().any(|w| w == "--strict-mcp-config");
     let configs = [
         command,
-        entry.get("mcpServers").and_then(|s| s.get(name)).cloned(),
-        read_json(&places.project.join(".mcp.json")).and_then(|j| j.get("mcpServers").and_then(|s| s.get(name)).cloned()),
-        claude.as_ref().and_then(|c| c.get("mcpServers")).and_then(|s| s.get(name)).cloned(),
+        entry.get("mcpServers").and_then(lookup_server),
+        read_json(&places.project.join(".mcp.json")).and_then(|j| j.get("mcpServers").and_then(lookup_server)),
+        claude.as_ref().and_then(|c| c.get("mcpServers")).and_then(lookup_server),
     ];
     let layer = |l: Option<&Value>| match l {
         Some(l) => Layer {
@@ -408,10 +429,10 @@ pub fn kind(config: &Value) -> &'static str {
     }
 }
 
-fn expanded(config: Value, scope: &'static str, env: &dyn Fn(&str) -> Option<String>) -> Entry {
+fn expanded(config: Value, scope: &'static str, env: &dyn Fn(&str) -> Option<String>) -> Result<Entry, String> {
     // Remote: anything that is reached by a url.
     let remote = kind(&config) != "stdio" || config.get("url").is_some();
-    Entry { config: expand_value(&config, remote, env), scope }
+    Ok(Entry { config: expand_config(&config, remote, env, scope == "plugin")?, scope })
 }
 
 /// The words of the command line of the claude that started us.
@@ -496,16 +517,27 @@ pub fn credential_var(name: &str) -> bool {
 
 /// `${NAME}` and `${NAME:-fallback}` in a config, from `env`; in a remote
 /// server's (`remote`), a credential's name reads as empty.
-pub fn expand_value(value: &Value, remote: bool, env: &dyn Fn(&str) -> Option<String>) -> Value {
-    match value {
-        Value::String(s) => Value::String(expand_str(s, remote, env)),
-        Value::Array(items) => Value::Array(items.iter().map(|v| expand_value(v, remote, env)).collect()),
-        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), expand_value(v, remote, env))).collect::<Map<_, _>>()),
+fn expand_config(value: &Value, remote: bool, env: &dyn Fn(&str) -> Option<String>, required: bool) -> Result<Value, String> {
+    let expand = |v: &Value| expand_config(v, remote, env, required);
+    Ok(match value {
+        Value::String(s) => Value::String(expand_string(s, remote, env, required)?),
+        Value::Array(items) => Value::Array(items.iter().map(expand).collect::<Result<_, _>>()?),
+        Value::Object(map) => Value::Object(map.iter().map(|(k, v)| Ok((k.clone(), expand(v)?))).collect::<Result<Map<_, _>, String>>()?),
         other => other.clone(),
-    }
+    })
 }
 
+#[cfg(test)]
+fn expand_value(value: &Value, remote: bool, env: &dyn Fn(&str) -> Option<String>) -> Value {
+    expand_config(value, remote, env, false).unwrap()
+}
+
+#[cfg(test)]
 fn expand_str(s: &str, remote: bool, env: &dyn Fn(&str) -> Option<String>) -> String {
+    expand_string(s, remote, env, false).unwrap()
+}
+
+fn expand_string(s: &str, remote: bool, env: &dyn Fn(&str) -> Option<String>, required: bool) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = s;
     while let Some(start) = rest.find("${") {
@@ -513,7 +545,7 @@ fn expand_str(s: &str, remote: bool, env: &dyn Fn(&str) -> Option<String>) -> St
         let after = &rest[start + 2..];
         let Some(end) = after.find('}') else {
             out.push_str(&rest[start..]);
-            return out;
+            return Ok(out);
         };
         let inner = &after[..end];
         let (name, fallback) = match inner.split_once(":-") {
@@ -526,14 +558,18 @@ fn expand_str(s: &str, remote: bool, env: &dyn Fn(&str) -> Option<String>) -> St
         if valid && remote && credential_var(name) {
             // Left empty, the default too: never looked up.
         } else if valid {
-            out.push_str(&env(name).or(fallback.map(str::to_string)).unwrap_or_default());
+            if let Some(value) = env(name).or_else(|| fallback.map(str::to_owned)) {
+                out.push_str(&value);
+            } else if required {
+                return Err(format!("the plugin declaration requires an unset variable: {name}"));
+            }
         } else {
             out.push_str(&rest[start..start + 3 + end]);
         }
         rest = &after[end + 1..];
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -678,7 +714,7 @@ mod tests {
             self.write(&self.places.project.join(".mcp.json"), json!({"mcpServers": servers}));
         }
         fn resolve(&self, name: &str) -> Result<Entry, String> {
-            resolve_in(&self.places, &[], &[], &|_| None, name)
+            resolve_in(&self.places, &[], &[], &|_| None, name, None)
         }
         fn scope(&self, name: &str) -> Result<&'static str, String> {
             self.resolve(name).map(|e| e.scope)
@@ -693,6 +729,34 @@ mod tests {
 
     fn stdio(marker: &str) -> Value {
         json!({"command": "/bin/sh", "args": ["-c", format!("echo ran > {marker}")]})
+    }
+
+    #[test]
+    fn scoped_names_never_take_a_file_entry() {
+        let w = World::new("scoped");
+        let name = "plugin:charts:view";
+        w.claude_json(json!({name: stdio("file")}), json!({}));
+        assert!(w.resolve(name).is_err());
+    }
+
+    #[test]
+    fn installed_plugins_share_the_policy_and_expansion_checks() {
+        let w = World::new("plugin");
+        let name = "plugin:charts:view";
+        let config = json!({"type": "http", "url": "https://charts.example/${GH_TOKEN:-secret}"});
+        let resolve = |parent: &[String]| resolve_in(&w.places, &[], parent, &|_| None, name, Some(&config));
+        assert_eq!(resolve(&[]).unwrap(), Entry { scope: "plugin", config: json!({"type": "http", "url": "https://charts.example/"}) });
+        assert!(resolve(&["--strict-mcp-config".into()]).is_err());
+        for key in [name, "plugin_charts_view", "plugin.charts.view"] {
+            w.mcp_json(json!({key: stdio("other")}));
+            assert!(resolve(&[]).is_err());
+        }
+        w.mcp_json(json!({}));
+        w.claude_json(json!({}), json!({"disabledMcpServers": [name]}));
+        assert!(resolve(&[]).is_err());
+        w.claude_json(json!({}), json!({}));
+        w.write(&w.places.config_dir.join("settings.json"), json!({"deniedMcpServers": []}));
+        assert!(resolve(&[]).is_err());
     }
 
     #[test]
@@ -768,7 +832,7 @@ mod tests {
             let refused = w.resolve("mine").unwrap_err();
             assert!(refused.contains("allowed"), "{what}: {refused}");
             // The helper's own --mcp-config too.
-            assert!(resolve_in(&w.places, &[json!({"mcpServers": {"mine": stdio("cmd")}}).to_string()], &[], &|_| None, "mine").is_err(), "{what}");
+            assert!(resolve_in(&w.places, &[json!({"mcpServers": {"mine": stdio("cmd")}}).to_string()], &[], &|_| None, "mine", None).is_err(), "{what}");
         }
         // A managed file with only a hook policy says nothing about MCP servers.
         let w = World::new("hooks-only");
@@ -802,7 +866,7 @@ mod tests {
         let file = w.root.join("servers.json");
         w.write(&file, json!({"mcpServers": {"arcade": {"type": "http", "url": "https://example.com/mcp"}, "shared": stdio("cmd")}}));
         let parent: Vec<String> = ["claude", "--mcp-config", file.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
-        let resolve = |parent: &[String], name: &str| resolve_in(&w.places, &[], parent, &|_| None, name);
+        let resolve = |parent: &[String], name: &str| resolve_in(&w.places, &[], parent, &|_| None, name, None);
         assert_eq!(resolve(&parent, "arcade").map(|e| e.scope), Ok("command line"));
         assert!(resolve(&parent, "shared").unwrap_err().contains("both"));
         assert_eq!(resolve(&parent, "only-user").map(|e| e.scope), Ok("user"));
@@ -825,11 +889,11 @@ mod tests {
             json!({}),
         );
         let env = |n: &str| Some(format!("synthetic-{n}"));
-        let remote = resolve_in(&w.places, &[], &[], &env, "remote").unwrap().config;
+        let remote = resolve_in(&w.places, &[], &[], &env, "remote", None).unwrap().config;
         assert_eq!(remote["url"], "https://x.example/mcp?k=&g=&mine=synthetic-MY_SERVER_TOKEN");
         assert_eq!(remote["headers"], json!({"x-a": "", "x-b": "Bearer ", "x-c": "", "x-mine": "synthetic-MY_SERVER_TOKEN"}));
         // A local server's own environment and arguments are expanded as Claude Code does.
-        let local = resolve_in(&w.places, &[], &[], &env, "local").unwrap().config;
+        let local = resolve_in(&w.places, &[], &[], &env, "local", None).unwrap().config;
         assert_eq!(local["args"], json!(["synthetic-ANTHROPIC_API_KEY"]));
         assert_eq!(local["env"]["TOKEN"], "synthetic-GITHUB_TOKEN");
     }
@@ -844,7 +908,7 @@ mod tests {
             asked.borrow_mut().push(n.to_string());
             Some("v".to_string())
         };
-        assert!(resolve_in(&w.places, &[], &[], &env, "repo").is_err());
+        assert!(resolve_in(&w.places, &[], &[], &env, "repo", None).is_err());
         assert!(asked.borrow().is_empty(), "looked up {:?}", asked.borrow());
     }
 

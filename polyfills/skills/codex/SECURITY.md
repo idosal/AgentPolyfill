@@ -18,8 +18,7 @@ the plugin puts the question to you through Codex.
 
 ## What is trusted
 
-- **You**, and your Codex config (`~/.codex/config.toml`). The plugin connects
-  only to the servers in it, and leaves alone the ones you turned off.
+- **You** choose the personal servers and plugins that Codex enables.
 - **Codex**: how it shows the plugin's question and returns your answer, and
   its approvals for everything the model does.
 - **Not the servers.** A server that serves a skill can serve anything, and its
@@ -30,7 +29,9 @@ the plugin puts the question to you through Codex.
 
 ### Which servers
 
-It reads `[mcp_servers.*]` in your Codex config. It leaves alone a server with
+It reads `[mcp_servers.*]` and the declarations of installed, enabled plugins.
+A plugin's local stdio transport must match the host inventory and use a working
+directory inside its cached copy. Personal entries reserve their names. It leaves alone a server with
 `enabled = false`, or one Codex runs in another environment.
 
 Where a managed Codex policy says anything about MCP servers, the plugin

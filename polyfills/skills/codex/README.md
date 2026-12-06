@@ -96,8 +96,8 @@ any time, including one not in the `$` picker yet.
 
 ### What to expect
 
-- **Nothing to set up per server.** Every server in `~/.codex/config.toml`
-  that declares the Skills extension has its skills listed, as
+- **Nothing to set up per server.** Eligible servers from your personal configuration and enabled
+  plugins list their skills as
   `mcp-skills:<server>:<name>`, each marked with its server.
 - **One question per skill.** The first time Codex loads a skill, you're
   asked, in Codex's own form. Your yes is kept for that skill as it is now:
@@ -130,7 +130,7 @@ any time, including one not in the `$` picker yet.
 
 ### Which servers work
 
-| How the server is in `config.toml` | Works |
+| Server configuration | Works |
 |---|---|
 | A local command (`command`, `args`, `env`, `cwd`) | Yes |
 | A URL with no credentials (Hugging Face) | Yes |
@@ -138,7 +138,33 @@ any time, including one not in the `$` picker yet.
 | A URL with `bearer_token_env_var` or `env_http_headers` | Only if the plugin's server has the variable, which it usually doesn't. Codex starts a plugin's MCP server with a small fixed environment (HOME, PATH, USER, ...). The server is left out, and you're told why. |
 | A URL you signed in to with `codex mcp login` (OAuth) | No |
 | `enabled = false`, or run in another environment | Left alone |
-| A server that comes with a plugin, or from a project's `.codex/config.toml` | Not looked at |
+| A server shipped by an installed, enabled plugin | Local stdio with a verifiable declaration. |
+| A server from a project's `.codex/config.toml` | Not looked at |
+
+### Servers shipped by plugins
+
+Plugin discovery requires Codex 0.172.0 or later with the CLI on the
+helper's PATH. The inventory format was checked in Codex 0.172.0.
+At startup the helper reads
+`codex plugin list --json` and each enabled plugin's cached
+`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+file. The default is `.mcp.json`. Inline declarations are skipped. The helper
+verifies each declared server key
+and local stdio transport with `codex mcp get <key> --json`. Discovery runs no
+publisher code. A personal entry reserves its name, even when disabled.
+A personal copy with the same command, arguments, working directory and
+environment keeps its configured name and permissions.
+
+Set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+the session directory, which the helper cannot recover. The helper skips
+plugin HTTP servers (no plugin directory identifies their origin), remote
+environments, host sign-ins, ambiguous names, manifest and launch paths
+outside the installed copy, and declarations containing `${...}`.
+Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
+to the helper and distinct from names in the server's `env` table. Entries
+that Codex cannot verify within the five-second discovery window are skipped.
+The same skill checks, approval and server filters apply to both sources.
+[Codex plugin format](https://developers.openai.com/plugins/build/plugins)
 
 ### Servers behind a sign-in
 
@@ -259,6 +285,7 @@ There's nothing to set. For the rare case that needs it, write
 
 | Key | What it does |
 |---|---|
+| `"plugins": false` | Skip plugin discovery. The default is true. |
 | `"servers": ["a", "b"]` | Look only at these servers. |
 | `"skip": ["c"]` | Never look at these servers. |
 | `"off": true` | Do nothing, without being uninstalled. |
@@ -367,7 +394,7 @@ Hugging Face's public server added as in [Try it](#try-it).
 
 | What | How to run it | Result |
 |---|---|---|
-| The client rules, one test per rule, against a hand-written server; the stubs; the config reader; the bundled plugin server spoken to as Codex speaks to it, its questions answered as Codex answers them; control and hidden characters from a server; the plugin as Codex installs it: its folder copied afresh as a marketplace update does, its stubs written by its first tool call, and, where `codex` is installed, a reinstall in Codex itself | `npm test` | 81 pass |
+| The client rules, one test per rule, against a hand-written server; the stubs; the config reader; the bundled plugin server spoken to as Codex speaks to it, its questions answered as Codex answers them; control and hidden characters from a server; the plugin as Codex installs it: its folder copied afresh as a marketplace update does, its stubs written by its first tool call, and, where `codex` is installed, a reinstall in Codex itself | `npm test` | 83 pass |
 | The official MCP conformance suite's client scenarios for SEP-2640 (it has four) | [`test/conformance/run.sh`](test/conformance/run.sh) | 4 of 4 pass |
 | Hugging Face's public server: 25 skills listed and written as stubs, every skill loaded, all 135 files verified | `npm run interop:real` | all verified |
 

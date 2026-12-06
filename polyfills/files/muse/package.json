@@ -1,7 +1,7 @@
 {
   "name": "mcp-files-muse",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "A Muse Code plugin for the experimental MCP Files extension: a tool of one of your MCP servers can return a file, which is saved on your computer without passing through the conversation.",
   "engines": { "node": ">=22" },

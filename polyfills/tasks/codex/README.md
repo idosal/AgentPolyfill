@@ -45,7 +45,7 @@ You need:
 - **Codex 0.172 or newer.** Checked in Codex 0.172.0.
 - **Node 20 or newer** on the PATH Codex runs with.
 - **An MCP server that offers the Tasks extension** on protocol revision
-  2026-07-28, in your `config.toml`. Checked with FastMCP 4.2.6
+  2026-07-28, in your `config.toml` or an enabled plugin. Checked with FastMCP 4.2.6
   (`fastmcp[tasks]`, tools marked `task=True`) only. Others that say they serve
   it: the Rust SDK ([rmcp PR 1020](https://github.com/modelcontextprotocol/rust-sdk/pull/1020)),
   the C# SDK's [`ModelContextProtocol.Extensions.Tasks`](https://csharp.sdk.modelcontextprotocol.io/v2/concepts/tasks/tasks.html),
@@ -118,12 +118,35 @@ stopped. Keep `tasks.json` to resume the tasks.
 | `enabled = false` | Left alone. |
 | A server that offers tasks only in the form from the 2025-11-25 specification (`params.task`, `tasks/result`, a top-level `tasks` capability), such as FastMCP 3 or ToolUniverse | Left alone, and named as such in `list_task_servers`. |
 | Where your organisation manages Codex's MCP servers (`requirements.toml`, a managed profile) | The plugin connects to none, because it can't apply that policy. |
-| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none: it reads only your own `config.toml`, so it could miss an `enabled = false` or a tool list there. |
+| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none because that file may restrict a server or its tools. |
 
-Codex's own tool rules for a server, `enabled_tools` and `disabled_tools`, are
-honoured: a tool Codex wouldn't offer isn't started here either. They are read
-from your `config.toml` only: not from a trusted project's `.codex/config.toml`,
-or from `-c` on Codex's command line, which the plugin can't see.
+### Servers shipped by plugins
+
+Plugin discovery requires Codex 0.172.0 or later with the CLI on the
+helper's PATH. The inventory format was checked in Codex 0.172.0.
+At startup the helper reads
+`codex plugin list --json` and each enabled plugin's cached
+`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+file. The default is `.mcp.json`. Inline declarations are skipped. The helper
+verifies each declared server key
+and local stdio transport with `codex mcp get <key> --json`. Discovery runs no
+publisher code. A personal entry reserves its name, even when disabled.
+A personal copy with the same command, arguments, working directory and
+environment keeps its configured name and permissions.
+
+Set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+the session directory, which the helper cannot recover. The helper skips
+plugin HTTP servers (no plugin directory identifies their origin), remote
+environments, host sign-ins, ambiguous names, manifest and launch paths
+outside the installed copy, and declarations containing `${...}`.
+Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
+to the helper and distinct from names in the server's `env` table. Entries
+that Codex cannot verify within the five-second discovery window are skipped.
+The helper applies the effective `enabled_tools` and `disabled_tools` lists.
+Task approval and server filters apply to both sources. `MCP_TASKS_CONFIG`
+replaces both sources. Project-only and command-line settings are outside
+the helper's configuration scope.
+[Codex plugin format](https://developers.openai.com/plugins/build/plugins)
 
 A task stays with the server it started on. If the server of that name in your
 config is later reached some other way (another address or command), the
@@ -139,7 +162,7 @@ Set these in the environment Codex starts with.
 | `MCP_TASKS_OFF=1` | The plugin does nothing: no tools, no connections. |
 | `MCP_TASKS_SERVERS=a,b` | Only these servers. |
 | `MCP_TASKS_SKIP=a,b` | Never these servers. |
-| `MCP_TASKS_CONFIG=<file>` | Read servers from this TOML or JSON file instead of `config.toml`. |
+| `MCP_TASKS_CONFIG=<file>` | Use this TOML or JSON file as the only server source. |
 | `MCP_TASKS_STATE=<dir>` | Keep tasks here instead of `~/.codex/mcp-tasks`. |
 | `MCP_TASKS_CODEX_BIN=<path>` | The `codex` to wake sessions with. |
 | `MCP_TASKS_CODEX_REMOTE=<addr>` | Wake through this app server (`ws://…`, `unix://…`), as `codex --remote` does. |

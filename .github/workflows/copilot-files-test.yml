@@ -16,6 +16,7 @@ on:
       - "polyfills/files/codex/test/fixture-files-server.mjs"
       - "polyfills/tasks/core/**"
       - "polyfills/events/copilot/src/copilot-config.ts"
+      - "polyfills/events/copilot/src/plugin-servers.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/copilot-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
@@ -27,6 +28,7 @@ on:
       - "polyfills/files/codex/test/fixture-files-server.mjs"
       - "polyfills/tasks/core/**"
       - "polyfills/events/copilot/src/copilot-config.ts"
+      - "polyfills/events/copilot/src/plugin-servers.ts"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/copilot-files-test.yml"
 

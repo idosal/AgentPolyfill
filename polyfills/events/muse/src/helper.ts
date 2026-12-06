@@ -60,14 +60,14 @@ const museCommand = findMuse(env, env.MCP_EVENTS_MUSE_BIN);
 const candidates = publisherAccess(base);
 const managed = off ? undefined : museManaged(museCommand, env);
 const choice = off ? { only: [], allUserServers: false } : serverChoice(env);
-const table: ServerTable = off ? { servers: {}, skipped: {} } : readMuseServers(env, log, managed, choice);
+const table: ServerTable & { pluginNames?: string[] } = off ? { servers: {}, skipped: {} } : readMuseServers(env, log, managed, choice);
 const grants = availablePublishers(candidates, env, managed, choice);
 for (const [name,grant] of candidates) {
     if (grants.has(name)) { table.servers[name] = {url:grant.url}; delete table.skipped[name]; }
     else { delete table.servers[name]; table.skipped[name]='The publisher login is disabled or unavailable for this destination.'; }
 }
 secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
-for (const cfg of Object.values(table.servers)) {
+for (const [name, cfg] of Object.entries(table.servers)) {
     if (isHttp(cfg)) {
         secrets.add(...Object.values(cfg.headers ?? {}));
         try {
@@ -76,7 +76,7 @@ for (const cfg of Object.values(table.servers)) {
         } catch {
             // not an address: it will fail to connect
         }
-    } else secrets.add(...Object.values(cfg.env ?? {}));
+    } else if (!table.pluginNames?.includes(name)) secrets.add(...Object.values(cfg.env ?? {}));
 }
 const unavailable: Unavailable[] = Object.entries(table.skipped).map(([name, why]) => ({ name, why }));
 const connections = new Map<string, EventsConnection>();

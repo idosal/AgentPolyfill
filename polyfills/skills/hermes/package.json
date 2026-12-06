@@ -1,7 +1,7 @@
 {
   "name": "mcp-skills-hermes",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "A Hermes Agent plugin that adds the client side of the MCP Skills extension (SEP-2640): skills served by your MCP servers are listed among Hermes's skills, and loaded on demand after Hermes asks you.",
   "engines": {
@@ -18,10 +18,7 @@
     "typescript": "^5.9.3"
   },
   "license": "Apache-2.0",
-  "author": {
-    "name": "Ido Salomon",
-    "url": "https://github.com/idosal"
-  },
+  "author": "AgentPolyfill",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/idosal/AgentPolyfill.git",

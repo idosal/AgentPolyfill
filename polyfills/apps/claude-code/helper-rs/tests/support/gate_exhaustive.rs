@@ -246,7 +246,7 @@ fn the_files_read_back_as_the_facts_they_were_written_from() {
         }
         let (read, _) = facts(&w.places, &[], &parent, name);
         assert_eq!(read, f, "read back differently");
-        let got = resolve_in(&w.places, &[], &parent, &|_| None, name).map(|e| e.scope);
+        let got = resolve_in(&w.places, &[], &parent, &|_| None, name, None).map(|e| e.scope);
         assert_eq!(got.ok(), decide(&f).ok().map(Scope::name), "{f:?}");
     });
 }

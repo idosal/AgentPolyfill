@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 logger = logging.getLogger("mcp-skills")
 
@@ -187,12 +187,13 @@ class Runtime:
             return [tuple(r) for e in (saved.get(key, {}), self._held_mem.get(key, {})) for r in e.get("roots", [])]
 
     def known_servers(self, key: str) -> set:
-        """Every MCP server name this plugin can see: Hermes's ``mcp_servers``, the servers it lists
-        skills from, and those this session loaded skills from."""
+        """Host server names, including package servers outside the Skills grant, for resource read approval."""
         names = {str(st.get("server") or "") for st in self.stubs}
         names.update((self.held_servers(key) or []) if key else [])
         try:
             names.update(str(k) for k in (_servers.raw_config().get("mcp_servers") or {}))
+            from hermes_cli.plugins import get_plugin_manager
+            names.update(get_plugin_manager().get_portable_mcp_servers())
         except Exception:  # noqa: BLE001
             pass
         names.discard("")
@@ -280,10 +281,10 @@ class Runtime:
     # ---- the helper ----
 
     def wanted(self) -> tuple[dict, dict]:
-        """The servers the plugin may use now: config.yaml as it is now: every server, or only those named in
-        this plugin's settings (``ctx.get_config("servers")``), less those in ``skip``."""
+        """Current profile and portable package servers subject to this plugin's grants."""
         return _servers.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
-                                     skip=_servers.names(self.ctx.get_config("skip", [])))
+                                     skip=_servers.names(self.ctx.get_config("skip", [])),
+                                     servers=_portable.entries(PLUGIN_ID, _servers.raw_config()))
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use."""

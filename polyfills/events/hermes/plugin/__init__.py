@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 logger = logging.getLogger("mcp-events")
 
@@ -63,13 +63,12 @@ class Runtime:
         self.unavailable = ""
         self.started_with: Optional[tuple] = None
 
-    def wanted(self) -> tuple[dict, dict]:
-        """The servers the plugin may use now, and why each other one is left out: from config.yaml as
-        it is now: every server, or only those named in this plugin's settings (``ctx.get_config("servers")``),
-        less those in ``skip``."""
+    def wanted(self, config=None) -> tuple[dict, dict]:
+        """Current server definitions subject to this plugin's grants and native Events ownership."""
         granted = _servers.grant(self.ctx.get_config("servers", None))
         skip = _servers.names(self.ctx.get_config("skip", []))
-        return _servers.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown)
+        raw = _portable.entries(PLUGIN_ID, _servers.raw_config() if config is None else config)
+        return _servers.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown, servers=raw)
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use (a server
@@ -134,14 +133,18 @@ class Runtime:
             state = self._state()
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
-                servers, skipped = self.wanted()
+                config = _servers.raw_config()
+                servers, skipped = self.wanted(config)
             except Exception as exc:  # noqa: BLE001
                 self.unavailable = f"Hermes's config.yaml could not be read ({exc})"
                 return None
             env = _helper.helper_env()
             env.pop("MCP_EVENTS_DEV", None)  # The anonymous loopback mode is for the helper test harness.
+            personal = config.get("mcp_servers")
+            personal_names = personal.keys() if isinstance(personal, dict) else ()
             helper = _helper.Helper(HERE / "dist" / "helper.mjs", node=node, env=env,
-                                    on_request=self._on_request, log_path=state / "helper-stderr.log")
+                                    on_request=lambda method, params: self._on_request(method, params, servers),
+                                    log_path=state / "helper-stderr.log")
             try:
                 helper.request("initialize", {"state": str(state), "servers": servers, "skipped": skipped}, timeout=30)
             except Exception as exc:  # noqa: BLE001
@@ -152,15 +155,25 @@ class Runtime:
             self.helper = helper
             self.started_with = (servers, skipped)
             self.unavailable = ""
+            if servers.keys() - personal_names:
+                _helper.spawn(self._watch_packages, helper)
             return helper
 
-    def _on_request(self, method: str, params: dict) -> Any:
+    def _watch_packages(self, helper) -> None:
+        while not helper.closed:
+            time.sleep(1)
+            if self.helper is not helper or self.restart_if_changed():
+                return
+
+    def _on_request(self, method: str, params: dict, servers=None) -> Any:
         if method != "wake":
             raise ValueError(f"no method {method}")
         key, text = params.get("session"), params.get("text")
         if not isinstance(key, str) or not key or not isinstance(text, str):
             return {"ok": False, "why": "a wake without a session or text"}
         try:
+            if servers is not None and self.wanted()[0] != servers:
+                return {"ok": False, "why": "the server configuration changed"}
             ok = bool(self.ctx.inject_message(text, role="user", session_key=key))
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "why": f"Hermes refused the message ({exc})"}

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "mcp-files",
   "displayName": "MCP Files (experimental)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Experimental. Saves the files your MCP servers' tools return, outside the conversation, after you type a confirmation.",
   "capabilities": {
     "mcpServers": [

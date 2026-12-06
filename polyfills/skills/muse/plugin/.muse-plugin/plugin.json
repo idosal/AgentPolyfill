@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "mcp-skill-reference",
   "displayName": "MCP Skills reference",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "List publisher skills in Muse and read their verified guides and supporting files.",
   "capabilities": {
     "mcpServers": [

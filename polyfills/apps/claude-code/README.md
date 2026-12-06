@@ -58,8 +58,8 @@ platform and needs nothing else installed, not even Node.
 
 You need:
 
-- **Claude Code** 2.1.329 or later, the version it is tested with. It runs as
-  a mod, Claude Code's plugin hooks module.
+- **Claude Code** 2.1.329 or later. Apps from plugin-shipped servers require
+  Claude Code 2.1.332 or later.
 - **macOS** (Apple Silicon or Intel), **Linux** (x64 or Arm64, any
   distribution) or **Windows** x64. Windows is new: its helper passes the same
   checks in CI on Windows. Not checked in a Claude Code session on Windows, so
@@ -133,6 +133,45 @@ binary, 8–10 MB). The helper reads the app's UI from its server, runs it in
 headless Chrome behind an MCP Apps host page, and streams it back as pictures
 or cells. Your clicks and keys go the other way.
 
+### Servers shipped by plugins
+
+From version 0.1.7, an installed, enabled Claude Code plugin can supply an
+app without a second MCP configuration entry. Claude Code 2.1.332 reports
+the server as `plugin:<plugin>:<server>`. Its callable tools use
+`mcp__plugin_<plugin>_<server>__<tool>`. Use the first name in **Structured
+results from text** and the second in permission rules. Apps use the same
+consent prompts and deny rules as personally configured servers.
+
+The mod reads the running Claude executable's `plugin list --json` inventory
+and checks the declaration under the directory Claude reads for that plugin.
+It accepts a root `.mcp.json`, inline `mcpServers` in the manifest, and JSON
+files listed there. The helper connects only while Claude reports that exact
+server connected. When Claude uses a personal entry for the same server,
+only the personal entry supplies its apps.
+
+The mod skips these declarations.
+
+- Disabled or uninstalled plugins, this plugin's own servers, duplicate
+  owners or declarations, and names that collide after punctuation becomes
+  underscores or contain the tool delimiter `__`. A personal, project or
+  command-line entry with a colliding name also prevents the plugin connection.
+- Declaration files or plugin-relative server paths that escape the plugin,
+  including through a symbolic link. Stdio supports a command on PATH or a
+  file under `${CLAUDE_PLUGIN_ROOT}`. File arguments must use the plugin
+  root. A scoped npm package name is supported as the package argument to
+  `npx`. The child receives its owner's plugin root and data directory.
+- Private `${user_config.*}` options, `${CLAUDE_PROJECT_DIR}` and
+  `${CLAUDE_PLUGIN_DATA}` placeholders. Stdio commands and arguments support
+  only the plugin root placeholder. Ordinary variables in stdio environment
+  values, URLs and headers need a value or a `${NAME:-default}` fallback.
+- Computed headers, MCP bundles, unknown transport fields, and transports other
+  than stdio, HTTP or SSE. A declaration supplied only by a marketplace
+  entry needs a matching declaration inside the plugin.
+- Sessions whose Claude executable cannot be identified, or whose command line
+  overrides the plugin inventory or settings. On Windows, the system directory
+  must be `C:\Windows`. A change of plugin owner, root, version or declaration
+  requires a new session.
+
 ## Settings
 
 The settings are in `/config`:
@@ -171,7 +210,7 @@ Or remove it with `claude plugin uninstall mcp-apps-cli@agent-polyfill`.
 
 - **Servers that need sign-in (OAuth) don't show apps yet.** Claude Code
   doesn't give plugins the UI metadata of a tool or of a resource. So the
-  helper opens its own connection to each server, from your MCP config, and
+  helper opens its own connection to each server, from its MCP declaration, and
   that connection can't sign in.
 - **A view gets Claude's tool result as the model reads it.** That is all
   Claude Code gives plugins: a result with `structuredContent` comes as one
@@ -204,7 +243,7 @@ Or remove it with `claude plugin uninstall mcp-apps-cli@agent-polyfill`.
   [What hosts would need to change](../../../docs/host-changes.md), change 4.
 - **Some servers get no apps.** The helper can't find or judge these the way
   Claude Code does, so it leaves them alone:
-  - claude.ai connectors and plugins' servers;
+  - claude.ai connectors;
   - a server named both on `claude`'s command line (`--mcp-config`) and in a
     config file;
   - every server, under a managed MCP policy.

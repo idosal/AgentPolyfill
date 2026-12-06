@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
-import { findMuse, museManaged, projectOverrides, readMuseSettings, selectedServers, serverEnabled } from '../../../events/muse/src/muse-config.ts';
+import { findMuse, museManaged, readSessionServers, selectedServers, serverEnabled } from '../../../events/muse/src/muse-config.ts';
 import type { UpstreamConfig } from '../../core/src/upstream.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
@@ -53,12 +53,8 @@ const approved = new Map<string, { host: SkillsHost; hash: string; publisherId: 
 const loading = new Set<string>();
 function musePublishers() {
     const env = process.env;
-    const overrides = projectOverrides(process.cwd());
-    if (!overrides) return Object.create(null) as Record<string, UpstreamConfig>;
-    const managed = museManaged(findMuse(env), env);
-    const restricted = existsSync(join(env.MUSE_PLUGIN_DATA_DIR!, 'muse-servers.json'));
-    return readMuseSettings(env, {
-        managed, skip: overrides, sessionDirectory: process.cwd(), only: restricted ? selectedServers(env) : undefined, allUserServers: !restricted,
+    return readSessionServers(env, {
+        pluginOwner: 'mcp-skill-reference', managed: museManaged(findMuse(env), env),
         isSelf: arg => arg === process.argv[1] || arg === '--native-catalog'
     }).servers;
 }

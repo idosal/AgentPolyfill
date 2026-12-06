@@ -1,19 +1,8 @@
-// Which MCP servers to look for files on: the ones in Antigravity's personal MCP configuration,
-// ~/.gemini/config/mcp_config.json, read under the rules the Events plugin for Antigravity reads it by
-// (polyfills/events/antigravity/src/config.ts). Never Antigravity's OAuth store or other credentials.
-//
-//   - a server that is `disabled`, or signs in through Antigravity (`authProviderType`, `oauth`), is left alone;
-//   - local `command`, `args`, `env` and `cwd` (relative to the file's folder), and remote `serverUrl` or `url`
-//     with plain `headers`. Values are literal: Antigravity documents no `${VAR}` expansion;
-//   - `enabledTools` and `disabledTools` limit the server's tools, as they do in Antigravity;
-//   - servers other plugins bring aren't read, and neither is this plugin itself.
-//
-// Narrow it with MCP_FILES_CONFIG (a file of your own, used instead), MCP_FILES_SERVERS and MCP_FILES_SKIP.
-
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
+import { pluginServers } from '../../../events/antigravity/src/plugin-servers.ts';
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const strings = (v: unknown): v is Record<string, string> => object(v) && Object.values(v).every((x) => typeof x === 'string');
@@ -35,25 +24,29 @@ export function readServers(env: NodeJS.ProcessEnv = process.env): ServerTable {
     const out: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
     let servers: unknown;
     try {
-        servers = (JSON.parse(readFileSync(file, 'utf8')) as { mcpServers?: unknown }).mcpServers;
+        const raw: unknown = JSON.parse(readFileSync(file, 'utf8'));
+        if (!object(raw)) throw Error();
+        servers = raw.mcpServers;
     } catch (e) {
         // A parser's message can quote a credential: it isn't repeated.
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return out;
-        out.skipped['(all servers)'] = 'mcp_config.json could not be read as JSON; no server was used';
-        return out;
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+            out.skipped['(all servers)'] = 'mcp_config.json could not be read as JSON; no server was used';
+            return out;
+        }
     }
-    if (servers === undefined) return out;
+    if (servers === undefined) servers = {};
     if (!object(servers)) {
         out.skipped['(all servers)'] = 'mcpServers in mcp_config.json is not an object; no server was used';
         return out;
     }
     const names = (list: string | undefined) => list?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
     const [only, skip] = [names(env.MCP_FILES_SERVERS), names(env.MCP_FILES_SKIP)];
-    for (const [name, v] of Object.entries(servers)) {
+    const plugins = env.MCP_FILES_CONFIG || env.MCP_FILES_PLUGINS === 'off' ? {} : pluginServers(file, servers, 'mcp-files', env);
+    for (const [name, v] of Object.entries({ ...plugins, ...servers })) {
         if (!/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,63}$/.test(name)) continue;
         const omit = (why: string) => (out.skipped[name] = why);
         if (!object(v)) omit('its configuration is not an object');
-        else if (/^mcp[-_]files(?:$|[_-])/.test(name)) omit('this is the Files plugin itself');
+        else if (!Object.hasOwn(plugins, name) && /^mcp[-_]files(?:$|[_-])/.test(name)) omit('this is the Files plugin itself');
         else if (v.disabled === true) omit('it is switched off in Antigravity (disabled: true)');
         else if ('authProviderType' in v || 'oauth' in v) omit("it signs in through Antigravity, and mcp-files can't use Antigravity's sign-in");
         else if ((only.length && !only.includes(name)) || skip.includes(name)) omit('excluded by MCP_FILES_SERVERS / MCP_FILES_SKIP');
@@ -63,7 +56,7 @@ export function readServers(env: NodeJS.ProcessEnv = process.env): ServerTable {
                 continue;
             }
             const args = (v.args ?? []) as string[];
-            if ([v.command, ...args].some((a) => SELF.test(a) || a === process.argv[1])) {
+            if (!Object.hasOwn(plugins, name) && [v.command, ...args].some((a) => SELF.test(a) || a === process.argv[1])) {
                 omit('this is the Files plugin itself');
                 continue;
             }

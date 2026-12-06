@@ -1,5 +1,6 @@
 # mcp-events for Antigravity
 
+
 Antigravity can watch events on your MCP servers: “tell me when a deploy
 fails.” New events reach the conversation at its next model call. In the
 Antigravity App, an optional sidecar can also wake the conversation.
@@ -18,9 +19,11 @@ This plugin implements the client side of MCP Events,
 the **Final text as of 24 November 2026**, the same revision as
 [the Codex form](../codex/README.md). It bundles the same [Events client](../core).
 
-Checked in Antigravity App 2.35.1 and CLI 1.5.17.
+Conversation hooks support Antigravity App 2.35.1 and CLI 1.5.17. Plugin server discovery requires CLI 1.5.25 or a compatible inventory.
 
 ## Install
+
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
 
 You need the Antigravity CLI (`agy`) to install a plugin: the App doesn't
 ship it. `agy` fetches the plugin with Git, so Git must be on your `PATH`.
@@ -34,7 +37,7 @@ agy plugin list
 
 `agy plugin install` fetches this repository from GitHub and copies `plugin/`
 (the committed bundle, manifests, hooks, skill and sidecar definition) to
-`~/.gemini/config/plugins/mcp-events/`, which the App and the CLI both read.
+`<gemini-dir>/config/plugins/mcp-events/`, which the App and the CLI both read.
 Run the same line again to update it. From a clone of this repository,
 `agy plugin install ./polyfills/events/antigravity/plugin` does the same. No
 npm install is needed to use it. Nothing is published to Antigravity's
@@ -48,11 +51,11 @@ agy plugin uninstall mcp-events
 
 That removes the plugin's folder (and with it the sidecar). It leaves:
 
-- its own folder, `~/.gemini/agentpolyfill/mcp-events/` (watches, the event
+- its own folder, `<gemini-dir>/agentpolyfill/mcp-events/` (watches, the event
   store, settings, log): delete it by hand;
-- the App's sidecar data, `~/.gemini/antigravity/sidecar_data/mcp-events/`;
+- the App's sidecar data, `<gemini-dir>/antigravity/sidecar_data/mcp-events/`;
 - the `"mcp-events/wake"` entry you added under `sidecars` in
-  `~/.gemini/config/config.json`, if you did: remove it yourself.
+  `<gemini-dir>/config/config.json`, if you did: remove it yourself.
 
 ### Where it runs
 
@@ -65,7 +68,7 @@ That removes the plugin's folder (and with it the sidecar). It leaves:
 ### Enable idle wakes in the App
 
 Sidecars are off by default. To turn this one on, merge this entry into
-`~/.gemini/config/config.json`, keeping any other settings:
+`<gemini-dir>/config/config.json`, keeping any other settings:
 
 ```json
 {
@@ -78,7 +81,7 @@ Sidecars are off by default. To turn this one on, merge this entry into
 The plugin never edits that file. No `projectId` is needed: this sidecar sends
 to existing conversations and never creates one. The App starts and restarts
 it. It runs `agentapi send-message <conversation_id> <fixed text>` with no
-shell: the App's own `~/.gemini/antigravity/bin/agentapi` when it's there (a
+shell: the App's own `<gemini-dir>/antigravity/bin/agentapi` when it's there (a
 shim to the App's `language_server`), else the first `agentapi` on its `PATH`.
 It passes `agentapi` only what it needs: `HOME`, `PATH`, the temporary folder,
 the locale, the user and the App's `ANTIGRAVITY_*` variables.
@@ -94,10 +97,22 @@ send failure is also reported. Only a conversation the plugin knows is the
 App's is woken. Without the sidecar, and always in the CLI, events wait for
 the conversation's next model call.
 
+## Plugin servers
+
+Plugin server discovery supports Antigravity CLI 1.5.25. The adapter reads the enabled installations from `agy plugin list --json`. The CLI must be on the adapter’s PATH or in the user’s local bin directory. The personal configuration directory contains `plugins/<plugin-name>/` and stores explicit enable and disable choices in `config.json` under `plugins.<plugin-name>.enabled`.
+
+Each installation declares servers in its root `mcp_config.json`. Antigravity names the `feed` server from the `release-kit` plugin `release-kit_feed`. Use that name in server filters. [Antigravity plugin format](https://antigravity.google/docs/build-plugins/#mcp-servers)
+
+A personal entry reserves its name, including when disabled. A personal copy with the same endpoint and headers or local launch configuration takes precedence. Workspace and external plugin directories, the adapter’s own plugin, ambiguous names and unreadable inventories are excluded. Server keys support letters, digits, underscores and hyphens and must start with a letter or digit. The qualified name can contain up to 64 characters.
+
+Plugin declarations that require host credentials, OAuth, `${PLUGIN_DATA}` or unresolved variables are skipped. Local working directories are relative to the installation. Arguments, working directories and environment values can use `${PLUGIN_ROOT}` as a path. Local path references must exist and resolve inside the plugin, including through symbolic links.
+
+Set `MCP_EVENTS_PLUGINS=off` for personal servers only. `MCP_EVENTS_CONFIG` restricts discovery to the specified file. Both name filters apply to qualified plugin names.
+
 ## Try it
 
 Add an Events server to `mcpServers` in
-`~/.gemini/config/mcp_config.json`. For example, merge in this public demo:
+`<gemini-dir>/config/mcp_config.json`. For example, merge in this public demo:
 
 ```json
 {
@@ -180,19 +195,8 @@ your configured MCP servers -- push / poll / webhook --> store
   `call_mcp_tool` instead doesn't reach the hook, carries no ticket, and is
   refused, saying how to call the tool. `_meta`, tool arguments, workspace
   paths and transcript filenames are never used to guess identity.
-- **Server discovery.** The first ticketed tool call reads the configured
-  servers and opens a separate connection to each, read-only tools included.
-  That starts a second copy of every enabled stdio server in your
-  `mcp_config.json`, not only Events servers (`MCP_EVENTS_SERVERS` limits
-  it), and restarts the conversation's saved watches. Local `command`,
-  `args`, `env`, `cwd`, and remote `serverUrl`/`url` with plain `headers`
-  work. Values are literal; no `${VAR}` expansion or header-helper command is
-  added. Relative `cwd` is resolved beside the configuration file.
-- **Servers left alone.** `disabled: true`, any `authProviderType` or `oauth`
-  field, and a server that requests sign-in are listed with reasons under
-  `unavailable`. The plugin never reads Antigravity's OAuth token store or
-  any other host's credentials. Servers supplied by other plugins or project
-  scopes aren't read. The plugin excludes itself.
+- **Server discovery.** The first ticketed call opens a separate connection to each eligible server. This can start a second copy of a local server. The same watch approval applies to personal and plugin servers.
+- **Plugin changes.** A tool call checks for removed, disabled or changed plugin servers. Active watches also check every five seconds. A withdrawn connection closes and its watches stop listening. Restart the adapter to discover new or re-enabled servers.
 - **Watches.** Each conversation owns its watches, cursors and events.
   Core's process claim allows only one server process to run its watches.
   A second process can list them and take over after the owner ends. On
@@ -227,7 +231,7 @@ connection and a public HTTPS callback. The shared client verifies signatures,
 timestamps and replay state before accepting a delivery. Set up a relay using
 the [existing relay instructions](../claude-code/mod/relay/README.md). Put its
 private `{ "url": "https://...", "accessKey": "..." }` settings in
-`~/.gemini/agentpolyfill/mcp-events/relay.json` (mode 0600), or explicitly
+`<gemini-dir>/agentpolyfill/mcp-events/relay.json` (mode 0600), or explicitly
 set `MCP_EVENTS_RELAY_FILE` to a relay file you already use. Not checked in
 Antigravity: a webhook watch.
 
@@ -240,7 +244,7 @@ your own forwarder. The plugin opens only a local receiver.
 ## Settings and state
 
 Everything the plugin writes is under `stateDir('mcp-events')`:
-`~/.gemini/agentpolyfill/mcp-events`, or
+`<gemini-dir>/agentpolyfill/mcp-events`, or
 `$AGENTPOLYFILL_STATE_DIR/mcp-events`. This directory is 0700 and files are
 private to the user. Give the server, hooks and sidecar the same HOME and
 state-root override.
@@ -327,7 +331,7 @@ No shared source is copied or modified. This adapter sets
 
 | | Codex | Antigravity |
 |---|---|---|
-| Servers | `config.toml` | `~/.gemini/config/mcp_config.json` |
+| Servers | Personal and enabled plugin servers | Personal and enabled plugin servers |
 | Conversation | `_meta.threadId` | UUID ticket from `PreToolUse` |
 | A watch is put to you | Codex's MCP approval | The plugin's `force_ask`, every time |
 | In-run delivery | Queue message | One `PreInvocation` step of fixed text per new batch |
@@ -346,39 +350,7 @@ removes it. No Events methods, fields or capabilities are invented here.
 The conversation ticket is a local adapter-tool argument, never an upstream
 Events parameter.
 
-The upstream Events client scenarios
-([conformance PR #541](https://github.com/modelcontextprotocol/conformance/pull/541),
-at `c8625de`) pass through this form's MCP server and hook: **17 of 17
-checks**. [docs/conformance.md](docs/conformance.md) maps this form's tests
-and the upstream run. `npm run interop -- http://127.0.0.1:<port>/mcp` drives
-the adapter against an Events server you run on loopback (`test/probe.ts`).
-
-Not checked: a webhook watch, and `--dangerously-skip-permissions` against
-the watch question.
-
-## Development
-
-Install the pinned dependencies in `events/codex`, `events/core` and
-`server-cards/antigravity` first. The build and typecheck use the Codex
-form's installed esbuild and TypeScript.
-
-```bash
-cd polyfills/events/antigravity
-npm run build       # committed plugin/dist/server.mjs and license notices
-npm run typecheck
-npm test            # bundled tests, temporary HOME, loopback only
-npm run check       # byte-identical fresh bundle and notices
-node build.mjs --out /tmp/events-build
-```
-
-The tests import the shared clause, hardening, recovery and relay suites;
-their lifecycle cases use this adapter's harness, which calls the tools by
-their eager names through the real hook and approves the watch question as a
-person would. The nine Codex end-to-end spec cases are adapted to the real
-gate, bundle, sidecar and invocation hook. The adapter tests cover
-configuration, tickets, isolation, hook JSON, matchers, wake budgets, crash
-recovery and a standalone installed copy. Property-fuzz and hosted-server
-runs are not part of this form's local suite.
+See [Antigravity conformance](docs/conformance.md) for protocol coverage and host limits.
 
 ## Licence
 

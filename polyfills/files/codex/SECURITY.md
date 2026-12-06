@@ -105,13 +105,15 @@ narrow:
 - **Not your secrets.** Those in your config of 8 characters or more are taken out of
   everything the plugin sends Codex.
 
-**What it runs on your machine:** its own copy of each local MCP server in your
-config, with that server's `env` and `env_vars`, and a server's `http_headers_helper`,
+**What it runs on your machine:** its own copy of each eligible local MCP server, with that server's `env` and `env_vars`, and a server's `http_headers_helper`,
 as Codex runs them. A local server that takes a variable Codex doesn't pass to the plugin
 isn't started.
 
-**What it reads:** your `config.toml`, or the file in `MCP_FILES_CONFIG`. Not Codex's
-stored sign-ins, its sessions or its auth file. Where your organisation manages
+Discovery reads personal configuration, enabled plugin manifests and the
+effective transport and tool lists reported by Codex. A plugin server must
+have a unique name and a working directory inside the installed copy. The
+same approval and file checks apply. `MCP_FILES_CONFIG` replaces both
+sources. Codex keeps its stored sign-ins private. Where your organisation manages
 Codex's MCP servers, it connects to none.
 
 ## What is stored

@@ -16,14 +16,15 @@
 //     helper connects to none, because it cannot apply that policy.
 //
 // Not read: a project's `.codex/config.toml`, profiles, `/etc/codex/config.toml`, and
-// servers that come with plugins. Nothing here reads Codex's stored sign-ins.
+// Codex's stored sign-ins. Enabled plugins can supply local stdio servers.
 //
 // `[[skills.config]]` (Codex's own per-skill enable and disable, by path or name) is
 // read too: a served skill turned off there is not offered, loaded or read.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
+import { pluginServers } from './plugin-inventory.ts';
 import { parse as parseToml } from 'smol-toml';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
@@ -33,6 +34,7 @@ export type CodexConfig = { table: ServerTable; skillRules: SkillRule[]; file: s
 export type ConfigOptions = {
     /** Managed policy files to look for (for tests; the default is the platform's own places). */
     managedFiles?: string[];
+    plugins?: boolean;
 };
 
 /** A server's name is repeated in tool results and in skill names: it has to look like a name. */
@@ -118,14 +120,15 @@ export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessE
         let cfg: UpstreamConfig;
         if (typeof v.command === 'string' && v.command) {
             const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
-            if ([v.command, ...args].some(isSelf)) continue;
+            const cwd = typeof v.cwd === 'string' ? resolve(baseDir, v.cwd) : undefined;
+            if ([v.command, ...args].some(arg => isSelf(arg) || (cwd && isSelf(resolve(cwd, arg))))) continue;
             const childEnv = strings(v.env);
             for (const item of Array.isArray(v.env_vars) ? v.env_vars : []) {
                 const variable = typeof item === 'string' ? item : isObject(item) && item.source !== 'remote' ? item.name : undefined;
                 const value = fromEnv(variable);
                 if (typeof variable === 'string' && value !== undefined) childEnv[variable] = value;
             }
-            cfg = { command: v.command, args, env: childEnv, cwd: typeof v.cwd === 'string' ? (isAbsolute(v.cwd) ? v.cwd : resolve(baseDir, v.cwd)) : undefined };
+            cfg = { command: v.command, args, env: childEnv, cwd };
         } else if (typeof v.url === 'string' && v.url) {
             const headers = strings(v.http_headers);
             for (const [header, variable] of Object.entries(strings(v.env_http_headers))) {
@@ -169,7 +172,9 @@ export function readCodexConfig(codexHome: string, env: NodeJS.ProcessEnv = proc
         if (existsSync(file)) return { table: { servers: {}, skipped: { '(all servers)': `${file} could not be read as TOML` } }, skillRules: [], file };
         void e;
     }
-    const table = parseServers(doc.mcp_servers, dirname(file), env);
+    const personal = isObject(doc.mcp_servers) ? doc.mcp_servers : {};
+    const plugins = o.plugins === false ? {} : pluginServers(codexHome, env, personal);
+    const table = parseServers({ ...plugins, ...personal }, dirname(file), env);
     for (const name of Object.keys(table.servers)) {
         if ((o.only?.length && !o.only.includes(name)) || o.skip?.includes(name)) {
             delete table.servers[name];

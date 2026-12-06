@@ -1,6 +1,8 @@
 # Files client conformance, in Codex
 
-How this client (mcp-files for Codex, 0.1.0) stands against the File Uploads and Downloads
+File tool approval, download origin restrictions and integrity checks apply to plugin servers and personal servers alike.
+
+How this client (mcp-files for Codex, 0.1.1) stands against the File Uploads and Downloads
 extension, **Experimental**, at commit `8a859b8` of
 `modelcontextprotocol/experimental-ext-file-uploads`. The rules, with their ids and where
 each is written, are in [`../../core/docs/client-rules.md`](../../core/docs/client-rules.md).

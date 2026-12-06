@@ -16,8 +16,8 @@ import { serve } from '../../codex/src/mcp-server.ts';
 import { CALL, handlers, redeem, SERVER, settingsKey } from './approval.ts';
 import { readServers } from './config.ts';
 
-const VERSION = '0.1.0';
-const KEYS = new Set(['OFF', 'DIR', 'MAX_MB', 'ORIGINS', 'SERVERS', 'SKIP', 'CONFIG', 'CONNECT_TIMEOUT_MS'].map((k) => `MCP_FILES_${k}`));
+const VERSION = '0.1.1';
+const KEYS = new Set(['OFF', 'DIR', 'MAX_MB', 'ORIGINS', 'SERVERS', 'SKIP', 'PLUGINS', 'CONFIG', 'CONNECT_TIMEOUT_MS'].map((k) => `MCP_FILES_${k}`));
 
 /**
  * The settings: the environment Antigravity starts the plugin with, over `settings.json` in the plugin's folder
@@ -128,7 +128,7 @@ if (hook) {
                 ask: async () => {
                     if (name !== CALL) return { unavailable: 'only call_file_tool is asked about' };
                     const same = (a: ReturnType<typeof read>) => JSON.stringify([a.table, settingsKey(a.settings), a.off]);
-                    if (same(read()) !== same(now)) return { unavailable: 'your mcp_config.json or the plugin\'s settings changed while the call was being made' };
+                    if (same(read()) !== same(now)) return { unavailable: 'the server configuration or plugin settings changed while the call was being made' };
                     const r = redeem(base, args, now.table, now.settings);
                     return r.ok ? { action: 'accept', content: { decision: 'call' } } : { unavailable: `Antigravity's approval did not reach mcp-files: ${r.why}` };
                 }

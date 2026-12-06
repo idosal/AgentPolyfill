@@ -8,6 +8,7 @@ import { Store } from '../../codex/src/store.ts';
 import { checkEntry, LIMITS, type Listed } from '../../core/src/skills.ts';
 import { answerHook, digestOf, gateMatcher, issueTicket, redeemTicket, stateDir, TICKET_TTL_MS } from '../../../server-cards/antigravity/src/gate.ts';
 import { handlers, MATCHER } from '../src/approval.ts';
+import { App } from '../src/app.ts';
 import { configPath, readConfig } from '../src/config.ts';
 import { MAX_STUBS, SHAPE, stubName, stubPath, stubRootOf, syncStubs } from '../src/stubs.ts';
 import { antigravityServer, closeAll, digest, Fixture, localWeb, matches, preToolUse, runHook, scenarioOf, skill, skillMd, sizeOf, startApp, tempHome, TOOL, writeConfig } from './harness.ts';
@@ -291,4 +292,49 @@ test('B-2 manifest schema fields and plugin-only copy: starts, lists tools, hook
     const h = runHook(serverFile, home, preToolUse(TOOL, { server: 'docs', uri: sk.uri })); assert.equal(h.out.decision, 'force_ask');
     const r = await call(s, 'load_skill', { server: 'docs', uri: sk.uri, ...h.out.overwrite });
     assert.equal(r.isError, false, text(r)); assert.match(text(r), /Body of git-workflow/);
+});
+
+test('installed plugin skills keep their qualified origin, require approval and disappear when disabled', async () => {
+    const home = tempHome(), root = join(home, '.gemini/config/plugins/release-kit');
+    const bin = join(home, 'bin'), env = { HOME: home, PATH: bin + ':' + process.env.PATH };
+    mkdirSync(root, { recursive: true }); mkdirSync(bin);
+    const row = { name: 'release-kit', enabled: true, path: root, mcpServers: ['docs', 'private'] };
+    const inventory = join(home, 'rows.json');
+    writeFileSync(inventory, JSON.stringify([row]));
+    writeFileSync(join(bin, 'agy'), '#!/bin/sh\n/bin/cat "$HOME/rows.json"\n', { mode: 0o700 });
+    const sk = skill('release-notes');
+    writeFileSync(join(root, 'plugin.json'), JSON.stringify({ name: row.name }));
+    cpSync(join(ROOT, 'test/.build/fixture.mjs'), join(root, 'serve.mjs'));
+    writeFileSync(join(root, 'scenario.json'), JSON.stringify(scenarioOf([sk])));
+    const local = { command: 'node', args: ['${PLUGIN_ROOT}/serve.mjs'], env: { FIXTURE_SCENARIO: '${PLUGIN_ROOT}/scenario.json' } };
+    writeFileSync(join(root, 'mcp_config.json'), JSON.stringify({ mcpServers: { docs: local, private: { ...local, variables: [{ name: 'KEY' }] } } }));
+    const store = new Store(join(home, 'state')), stubRoot = stubRootOf(home);
+    const server = 'release-kit_docs', args = { server, uri: sk.uri };
+    assert.deepEqual(Object.keys(readConfig(env, store).servers), [server]);
+    for (const settings of [{ plugins: false }, { skip: [server] }, { servers: ['elsewhere'] }]) {
+        writeFileSync(join(store.dir, 'settings.json'), JSON.stringify(settings));
+        assert.deepEqual(Object.keys(readConfig(env, store).servers), []);
+    }
+    writeFileSync(join(store.dir, 'settings.json'), '{}');
+    writeFileSync(join(store.dir, 'settings.json'), '{');
+    assert.deepEqual(Object.keys(readConfig(env, store).servers), []);
+    writeFileSync(join(store.dir, 'settings.json'), '{}');
+    writeConfig(home, { [server]: { disabled: true } });
+    assert.deepEqual(Object.keys(readConfig(env, store).servers), []);
+    writeConfig(home, {});
+    const app = new App({ env, store, stubRoot });
+    try {
+        assert.match((await app.call('list_skills', {})).text, /release-kit_docs/);
+        assert.equal((await app.call('load_skill', args)).isError, true);
+        const approval = await answerHook(preToolUse(TOOL, args), handlers(env, store), store.dir, Date.now(), 'mcp-skills_skills');
+        assert.equal(approval.decision, 'force_ask');
+        assert.ok(approval.overwrite && typeof approval.overwrite === 'object');
+        assert.match((await app.call('load_skill', { ...args, ...approval.overwrite })).text, /Body of release-notes/);
+        writeFileSync(inventory, JSON.stringify([{ ...row, enabled: false }]));
+        assert.doesNotMatch((await app.call('list_skills', {})).text, /release-notes/);
+        assert.deepEqual(readdirSync(stubRoot), []);
+        assert.equal((await app.call('load_skill', args)).isError, true);
+        writeFileSync(inventory, '[]');
+        assert.deepEqual(Object.keys(readConfig(env, store).servers), []);
+    } finally { await app.stop(); }
 });

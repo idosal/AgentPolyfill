@@ -1,6 +1,7 @@
 // Helper process lifecycle, discovery, HTTP transport, and incoming messages.
 
 import type { EngineInterface, On } from 'claude-code'
+import { pluginServer } from './plugin-servers'
 import type { HelperEndpoint, HelperMessage, UiTool, View } from './state'
 import { allowDownload, allowTool, appMessage, onNotify, openLink, plainText } from './consent'
 import { allowedForSession, discovered, earlyCalls, isLive, linksAllowed, messagesAllowed, modelContext, ranCalls, seenCalls, state, views } from './state'
@@ -72,8 +73,13 @@ const revocations = new Map<string, number>()
 const admitted = new Set<string>()
 
 /** Claude Code's verdict on `server`, asked now; a no tells the helper (/revoke). */
-export async function verdict($: EngineInterface, server: string): Promise<{ used: boolean; epoch: number }> {
+export async function verdict($: EngineInterface, server: string): Promise<{ used: boolean; epoch: number; pluginConfig?: Record<string, unknown> }> {
   const epoch = revocations.get(server) ?? 0
+  const plugin = server.startsWith('plugin:') ? await pluginServer($, server) : undefined
+  if (server.startsWith('plugin_') || (server.startsWith('plugin:') && !plugin)) {
+    revoke($, server)
+    return { used: false, epoch }
+  }
   const used = await $.mcp.connect(server).then(
     (found) => {
       const used = found.isConnected && found.server === server
@@ -95,7 +101,7 @@ export async function verdict($: EngineInterface, server: string): Promise<{ use
   // A no heard while this was asked outranks it.
   if ((revocations.get(server) ?? 0) !== epoch) return { used: false, epoch }
   admitted.add(server)
-  return { used: true, epoch }
+  return { used: true, epoch, pluginConfig: plugin?.config }
 }
 
 /**
@@ -103,9 +109,7 @@ export async function verdict($: EngineInterface, server: string): Promise<{ use
  * that name: `$.mcp.connect` says it is connected and lists it so. Asked
  * before the helper hears the name at all: it is never asked to start,
  * connect to or read from a server that Claude Code has not approved, has
- * switched off, refuses by policy or doesn't know. A server Claude Code runs
- * under another name (a claude.ai connector, a plugin's server) is not one
- * the helper could find in a config file, so it gets no app either. The
+ * switched off, refuses by policy or doesn't know. Plugin servers use their scoped connection name. The
  * helper checks the config files on its own as well (see helper-rs/src/config.rs).
  */
 export function usedByClaudeCode($: EngineInterface, server: string): Promise<boolean> {
@@ -220,8 +224,10 @@ async function request($: EngineInterface, route: string, body: unknown) {
   // Nothing about a server Claude Code doesn't use goes to the helper, nor
   // starts it.
   const server = SERVER_ROUTES.has(route) ? (body as { server?: unknown } | undefined)?.server : undefined
-  if (server !== undefined && !(typeof server === 'string' && (await usedByClaudeCode($, server)))) {
-    throw new Error(`Claude Code is not using an MCP server named ${JSON.stringify(plainText(server))} in this session`)
+  if (server !== undefined) {
+    const checked = typeof server === 'string' ? await verdict($, server) : undefined
+    if (!checked?.used) throw new Error(`Claude Code is not using an MCP server named ${JSON.stringify(plainText(server))} in this session`)
+    if (checked.pluginConfig) body = { ...body as object, pluginConfig: checked.pluginConfig }
   }
   const where = await startHelper($)
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-mcp-apps-cli-token': where.token }

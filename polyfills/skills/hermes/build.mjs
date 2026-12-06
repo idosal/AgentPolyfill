@@ -27,3 +27,4 @@ const words = await import(pathToFileURL(join(root, 'src', 'words.ts')).href);
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, 'words.json'), JSON.stringify({ tools: words.TOOLS, instructions: words.INSTRUCTIONS }, null, 2) + '\n');
 for (const f of ['_helper.py', '_servers.py']) copyFileSync(join(root, '..', '..', '..', 'tools', 'hermes', 'shared', f), join(root, 'plugin', f));
+copyFileSync(join(root, '../../events/hermes/plugin/_portable.py'), join(root, 'plugin/_portable.py'));

@@ -1,7 +1,7 @@
 name: mcp-tasks
-version: "0.1.0"
+version: "0.2.0"
 description: Run MCP tasks in the originating Hermes session with /mcp-tasks.
-author: Ido Salomon
+author: AgentPolyfill
 provides_hooks:
   - pre_llm_call
   - on_session_open
