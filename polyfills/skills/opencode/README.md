@@ -60,6 +60,28 @@ yourself, in the global configuration or a project's `opencode.json`:
 The folder is one bundled file, [`plugin/server.js`](plugin/), its licence
 notices, and a `package.json` that names it. Nothing else is downloaded.
 
+## Bundle Skills in another plugin
+
+On OpenCode 2.4 or later, a V2 plugin that declares MCP servers with
+`ctx.mcp.transform` can carry Skills for those servers. From an AgentPolyfill
+checkout, run:
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host opencode skills
+```
+
+Ship the six files listed in [bundle-manifest.json](bundle-manifest.json)
+under `vendor/skills` along with the generated wrappers for the package's
+server and terminal exports. Both use the original server plugin's exported
+ID. The copy adds four tools and a skill entry for each listed skill.
+The default starts discovery immediately. OpenCode still checks each load.
+
+In `vendor/skills/bundle.json`, set `"ask": true` to ask before discovery
+or `"combine": false` to serve the plugin separately. Otherwise, the newest
+copy serves participating owners, with ties resolved by plugin ID. The
+command palette's **Change Skills for `<plugin>`** controls one owner.
+[Bundled copies guide](https://agentpolyfill.com/guide/bundled-copies)
+
 ## Try it
 
 Add Hugging Face's public MCP server, which serves 25 skills and needs no
@@ -283,8 +305,10 @@ From this folder (`polyfills/skills/opencode` in the repository):
 npm ci
 npm test                                 # Node 22.18 or newer
 npm run typecheck
-npm run build                            # plugin/server.js; npm run check fails when it is stale
+npm run build                            # Full plugin and the bundled server and terminal
+npm run test:bundled-host                # Installed OpenCode, temporary home, no model call
 node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --bundle server.js
+node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundles.ts --entry src/bundle-tui.ts --bundle bundled.mjs
 ```
 
 `src/` is what is specific to OpenCode: its plugin API (`opencode.ts`), its MCP

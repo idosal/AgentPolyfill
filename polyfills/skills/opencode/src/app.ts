@@ -16,7 +16,7 @@ import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { Connection } from '../../core/src/wire.ts';
 import { directoryText, fileText, loadedText, statusText, type ServerNote } from './format.ts';
 import { VERSION } from './version.ts';
-import { ACTIONS } from './words.ts';
+import { FULL_NAMES, type Names } from './words.ts';
 
 /** Asks OpenCode's permission rules about one action on one resource; resolves when allowed, throws otherwise. */
 export type Ask = (action: string, resource: string, o: { save: boolean; metadata: Record<string, unknown> }) => Promise<void>;
@@ -24,18 +24,17 @@ export type CallContext = { ask: Ask; session: string };
 export type ToolAnswer = { text: string; isError?: boolean };
 
 const SIGN_IN = "it needs a sign-in this plugin cannot use (OpenCode's own sign-in for a server is not available to plugins): give it a header in its OpenCode configuration, or leave it to OpenCode";
-const CLIENT = { name: 'mcp-skills-opencode', version: VERSION };
 /** Sessions a load is held for at once; the oldest is let go past this. */
 const MAX_SESSIONS = 64;
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /** The id OpenCode lists a served skill by: `mcp-skills:<server>:<name>`, made unique where two share a name. */
-export function skillIds(listed: Listed[]): Map<Listed, string> {
+export function skillIds(listed: Listed[], prefix = FULL_NAMES.prefix): Map<Listed, string> {
     const out = new Map<Listed, string>();
     const taken = new Set<string>();
     for (const l of listed) {
-        let id = `mcp-skills:${l.label}:${l.entry.frontmatter.name}`;
+        let id = `${prefix}:${l.label}:${l.entry.frontmatter.name}`;
         if (taken.has(id)) id = `${id}-${sha(l.entry.uri).slice(0, 6)}`;
         taken.add(id);
         out.set(l, id);
@@ -52,6 +51,9 @@ export class App {
     /** Per OpenCode session, what it loaded and the entry it was loaded from ("the held entry"). */
     readonly #sessions = new Map<string, SkillsHost>();
     readonly #log: (line: string) => void;
+    readonly #names: Names;
+    readonly #active: () => boolean;
+    #closed = false;
     readonly #timeout: number;
     readonly #listedAt = new Map<string, { at: number; ttlMs: number }>();
     #settled!: () => void;
@@ -61,7 +63,9 @@ export class App {
     /** Called when a session loaded a skill of a server, before its text is handed over (X8 keeps it). */
     onLoaded?: (session: string, server: string, skillUri: string) => Promise<void>;
 
-    constructor(o: { log?: (line: string) => void; connectTimeoutMs?: number } = {}) {
+    constructor(o: { log?: (line: string) => void; connectTimeoutMs?: number; names?: Names; active?: () => boolean } = {}) {
+        this.#names = o.names ?? FULL_NAMES;
+        this.#active = () => !this.#closed && (o.active?.() ?? true);
         this.#log = o.log ?? (() => {});
         this.#timeout = o.connectTimeoutMs ?? 10_000;
         this.catalog = this.#host();
@@ -70,7 +74,7 @@ export class App {
     #host(): SkillsHost {
         return new SkillsHost((label) => {
             const c = this.conns.get(label);
-            return c?.connected ? c : undefined;
+            return this.#active() && c?.connected ? c : undefined;
         });
     }
 
@@ -117,13 +121,15 @@ export class App {
     }
 
     async #look(name: string, cfg: ServerTable['servers'][string]): Promise<void> {
-        const c = new Connection(name, cfg, { client: CLIENT, signInNote: SIGN_IN });
+        if (!this.#active()) return;
+        const c = new Connection(name, cfg, { client: { name: this.#names.client, version: VERSION }, signInNote: SIGN_IN });
         try {
             await c.connect(this.#timeout);
         } catch {
             this.unavailable.push({ name, why: c.error ?? 'it could not be connected to' });
             return this.#log(`${name}: not connected: ${c.error}`);
         }
+        if (!this.#active()) return c.close();
         const d = declarationOf(c);
         if (!d.declared) {
             if (d.reason) this.unavailable.push({ name, why: d.reason });
@@ -148,6 +154,7 @@ export class App {
 
     /** A connection that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
+        if (!this.#active()) throw new LocalError('this Skills connection is inactive');
         const c = this.conns.get(label);
         if (!c) throw new LocalError(`no MCP server named ${JSON.stringify(label)} serves skills in this OpenCode`);
         if (c.connected) return;
@@ -156,6 +163,10 @@ export class App {
             await again.connect(this.#timeout);
         } catch {
             throw new LocalError(`the MCP server ${JSON.stringify(label)} is not reachable now (${again.error ?? 'no connection'})`);
+        }
+        if (!this.#active()) {
+            await again.close();
+            throw new LocalError('this Skills connection is inactive');
         }
         if (!declarationOf(again).declared) {
             await again.close();
@@ -197,7 +208,7 @@ export class App {
     /** The skills OpenCode lists, with the id each goes by. */
     get offered(): { listed: Listed; id: string }[] {
         const usable = this.catalog.listed().filter((l) => !l.declined);
-        const ids = skillIds(usable);
+        const ids = skillIds(usable, this.#names.prefix);
         return usable.map((l) => ({ listed: l, id: ids.get(l)! }));
     }
 
@@ -218,7 +229,7 @@ export class App {
             unavailable: only === undefined ? this.unavailable : this.unavailable.filter((u) => u.name === only),
             without: only === undefined ? this.without : [],
             ids: new Map(offered.map((o) => [o.listed, o.id]))
-        });
+        }, this.#names);
     }
 
     /** Serves one tool. Whatever goes wrong is said in this plugin's own words, never a server's; OpenCode's own refusals pass through. */
@@ -247,7 +258,7 @@ export class App {
                     await this.#ensure(server);
                     const host = this.#session(ctx.session);
                     const file = await host.readFile(server, skill, path);
-                    return { text: fileText(file, this.#nameOf(host, server, skill)) };
+                    return { text: fileText(file, this.#nameOf(host, server, skill), this.#names) };
                 }
                 case 'list_skill_directory': {
                     const [server, skill] = [text('server'), text('skill')];
@@ -283,7 +294,7 @@ export class App {
         // A skill inside another skill's folder needs its own yes, and the request says so (R4, X12).
         const root = rootOf(entry.uri) ?? '';
         const outer = this.catalog.listed(server).find((l) => l.entry.uri !== entry.uri && root.startsWith(`${rootOf(l.entry.uri)}/`));
-        await ask(ctx, ACTIONS.load, `${server}:${entry.uri}@${hash ?? 'dynamic'}`, {
+        await ask(ctx, this.#names.actions.load, `${server}:${entry.uri}@${hash ?? 'dynamic'}`, {
             // A "dynamic" skill has no digest an approval could be bound to: it is asked about every time.
             save: hash !== undefined,
             metadata: {
@@ -300,7 +311,7 @@ export class App {
         // subagent of it, or after a restart, is checked against it.
         await this.onLoaded?.(ctx.session, server, entry.uri);
         this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}`);
-        return { text: loadedText(loaded) };
+        return { text: loadedText(loaded, this.#names) };
     }
 
     #nameOf(host: SkillsHost, server: string, skillUri: string): string {
@@ -308,6 +319,7 @@ export class App {
     }
 
     async stop(): Promise<void> {
+        this.#closed = true;
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }
 }
