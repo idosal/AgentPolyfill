@@ -62,9 +62,16 @@ if (selection === "--list") {
   console.log(JSON.stringify(families));
 } else {
   if (selection) assert.ok(families.includes(selection), "Unknown polyfill: " + selection);
+  // Several families register the same suite. A run of every family checks it once.
+  const checked = new Set();
   for (const family of selection ? [selection] : families) {
     for (const suite of Object.values(coverage[family].suites)) {
       const dir = path.join(polyfills, family, suite.directory);
+      if (checked.has(dir)) {
+        console.log("\n" + family + " / " + suite.directory + ": checked above");
+        continue;
+      }
+      checked.add(dir);
       console.log("\n" + family + " / " + suite.directory);
       execFileSync(process.execPath, [path.join(dir, "check.mjs")], { stdio: "inherit" });
       if (suite.observations) {

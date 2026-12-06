@@ -56,18 +56,24 @@
       "pi": {
         "directory": "pi/model",
         "observations": "ViewBinding"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "claude-code": {
-        "suite": "views",
-        "source": "claude-code/mod/hooks/register.tsx",
-        "regression": "claude-code/mod/tests/mcp-apps.test.tsx"
+        "suite": ["views", "bundled"],
+        "source": ["claude-code/mod/hooks/register.tsx", "claude-code/src/hooks/apps-bundled.tsx"],
+        "regression": ["claude-code/mod/tests/mcp-apps.test.tsx", "claude-code/test/bundle.test.mjs"],
+        "realHostRegression": "claude-code/test/bundled-host.py"
       },
       "pi": {
-        "suite": "pi",
-        "source": "pi/native.mjs",
-        "regression": "pi/test/native.test.mjs"
+        "suite": ["pi", "bundled"],
+        "source": ["pi/native.mjs", "pi/src/bundled.ts"],
+        "regression": ["pi/test/native.test.mjs", "pi/test/bundle.test.mjs"],
+        "realHostRegression": "pi/test/real-bundle.py"
       }
     }
   },
@@ -79,28 +85,36 @@
       },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "antigravity": {
-        "suite": "search",
-        "source": "antigravity/src/main.ts",
-        "regression": "antigravity/test/adapter.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["antigravity/src/main.ts", "antigravity/src/bundled.ts"],
+        "regression": ["antigravity/test/adapter.test.ts", "antigravity/test/bundled.test.ts"],
+        "realHostRegression": "antigravity/test/real-bundles.mjs"
       },
       "claude-code": {
-        "suite": "search",
-        "source": "claude-code/mod/hooks/register.ts",
-        "regression": "claude-code/mod/tests/registry.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["claude-code/mod/hooks/register.ts", "claude-code/src/hooks/ard-bundled.ts"],
+        "regression": ["claude-code/mod/tests/registry.test.ts", "claude-code/test/bundled.test.ts"],
+        "realHostRegression": "claude-code/test/real-bundles.py"
       },
       "codex": {
-        "suite": "search",
-        "source": "codex/src/ard.ts",
-        "regression": "codex/test/adapter.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["codex/src/ard.ts", "codex/src/bundled.ts"],
+        "regression": ["codex/test/adapter.test.ts", "codex/test/bundled.test.ts"],
+        "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "copilot": {
-        "suite": "search",
-        "source": "copilot/src/main.ts",
-        "regression": "copilot/test/adapter.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["copilot/src/main.ts", "copilot/src/bundled.ts"],
+        "regression": ["copilot/test/adapter.test.ts", "copilot/test/bundled.test.ts"],
+        "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "grok-bot": {
         "suite": "host-kit",
@@ -108,24 +122,28 @@
         "regression": "../server-cards/grok-bot/test/card-to-connector-test.ts"
       },
       "hermes": {
-        "suite": "search",
-        "source": "hermes/src/main.ts",
-        "regression": "hermes/test/adapter.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["hermes/src/main.ts", "hermes/src/bundled.ts"],
+        "regression": ["hermes/test/adapter.test.ts", "hermes/test/bundled.test.ts"],
+        "realHostRegression": "hermes/test/real_bundles.py"
       },
       "muse": {
-        "suite": "host-kit",
-        "source": "muse/src/main.ts",
-        "regression": "muse/test/adapter.test.ts"
+        "suite": ["host-kit", "bundled"],
+        "source": ["muse/src/main.ts", "muse/src/bundled.ts"],
+        "regression": ["muse/test/adapter.test.ts", "muse/test/copy-cases.ts"],
+        "realHostRegression": "muse/test/real-bundles.ts"
       },
       "opencode": {
-        "suite": "search",
-        "source": "opencode/src/plugin.ts",
-        "regression": "opencode/test/e2e.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["opencode/src/plugin.ts", "opencode/src/bundles.ts"],
+        "regression": ["opencode/test/e2e.test.ts", "opencode/test/bundles.test.ts"],
+        "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": "search",
-        "source": "pi/src/index.ts",
-        "regression": "pi/test/ard.test.ts"
+        "suite": ["search", "bundled"],
+        "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
+        "regression": ["pi/test/ard.test.ts", "pi/test/bundled.test.ts"],
+        "realHostRegression": "pi/test/real-bundles.test.ts"
       }
     }
   },
@@ -200,9 +218,7 @@
         "regression": "t3/test/waker-test.ts"
       }
     },
-    "sharedDirectories": [
-      "core"
-    ]
+    "sharedDirectories": ["core"]
   },
   "files": {
     "suites": {
@@ -221,48 +237,57 @@
       "muse-consent": {
         "directory": "muse/model",
         "observations": "MuseConfirmation"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "antigravity": {
-        "suite": ["download", "antigravity-consent"],
-        "source": "antigravity/src/main.ts",
-        "regression": "antigravity/test/plugin-test.ts"
+        "suite": ["download", "antigravity-consent", "bundled"],
+        "source": ["antigravity/src/main.ts", "antigravity/src/main.ts", "antigravity/src/bundle-main.ts"],
+        "regression": ["antigravity/test/plugin-test.ts", "antigravity/test/plugin-test.ts", "antigravity/test/bundle-test.ts"],
+        "realHostRegression": "antigravity/test/real-bundles.mjs"
       },
       "codex": {
-        "suite": "download",
-        "source": "codex/src/helper.ts",
-        "regression": "codex/test/flow-test.ts"
+        "suite": ["download", "bundled"],
+        "source": ["codex/src/helper.ts", "codex/src/bundled.ts"],
+        "regression": ["codex/test/flow-test.ts", "codex/test/bundled-test.ts"],
+        "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "copilot": {
-        "suite": "download",
-        "source": "copilot/src/main.ts",
-        "regression": "copilot/test/host-test.ts"
+        "suite": ["download", "bundled"],
+        "source": ["copilot/src/main.ts", "copilot/src/bundled.ts"],
+        "regression": ["copilot/test/host-test.ts", "copilot/test/bundled-test.ts"],
+        "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "hermes": {
-        "suite": ["download", "hermes-consent"],
-        "source": "hermes/src/helper.ts",
-        "regression": "hermes/test/gateway.py"
+        "suite": ["download", "hermes-consent", "bundled"],
+        "source": ["hermes/src/helper.ts", "hermes/src/helper.ts", "hermes/src/bundled.py"],
+        "regression": ["hermes/test/gateway.py", "hermes/test/gateway.py", "hermes/test/test_files_bundle.py"],
+        "realHostRegression": "hermes/test/real_bundles.py"
       },
       "muse": {
-        "suite": ["download", "muse-consent"],
-        "source": "muse/src/server.ts",
-        "regression": "muse/test/plugin-test.ts"
+        "suite": ["download", "muse-consent", "bundled"],
+        "source": ["muse/src/server.ts", "muse/src/server.ts", "muse/src/bundled.ts"],
+        "regression": ["muse/test/plugin-test.ts", "muse/test/plugin-test.ts", "muse/test/bundle-test.mjs"],
+        "realHostRegression": "muse/test/real-bundles.mjs"
       },
       "opencode": {
-        "suite": "download",
-        "source": "opencode/src/plugin.ts",
-        "regression": "opencode/test/host-test.ts"
+        "suite": ["download", "bundled"],
+        "source": ["opencode/src/plugin.ts", "opencode/src/bundled.ts"],
+        "regression": ["opencode/test/host-test.ts", "opencode/test/bundled-test.ts"],
+        "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": "download",
-        "source": "pi/src/index.ts",
-        "regression": "pi/test/host-test.ts"
+        "suite": ["download", "bundled"],
+        "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
+        "regression": ["pi/test/host-test.ts", "pi/test/bundled-test.ts"],
+        "realHostRegression": "pi/test/real-bundles.ts"
       }
     },
-    "sharedDirectories": [
-      "core"
-    ]
+    "sharedDirectories": ["core"]
   },
   "server-cards": {
     "suites": {
@@ -276,28 +301,36 @@
       },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "antigravity": {
-        "suite": "install",
-        "source": "antigravity/src/tools.ts",
-        "regression": "antigravity/test/adapter.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["antigravity/src/tools.ts", "antigravity/src/bundled.ts"],
+        "regression": ["antigravity/test/adapter.test.ts", "antigravity/test/bundled.test.ts"],
+        "realHostRegression": "antigravity/test/real-bundles.mjs"
       },
       "claude-code": {
-        "suite": "install",
-        "source": "claude-code/mod/hooks/register.tsx",
-        "regression": "claude-code/mod/tests/register.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["claude-code/mod/hooks/register.tsx", "claude-code/src/hooks/cards-bundled.ts"],
+        "regression": ["claude-code/mod/tests/register.test.ts", "claude-code/test/bundled.test.ts"],
+        "realHostRegression": "claude-code/test/bundled-host.py"
       },
       "codex": {
-        "suite": "install",
-        "source": "codex/src/tools.ts",
-        "regression": "codex/test/adapter.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["codex/src/tools.ts", "codex/src/bundled.ts"],
+        "regression": ["codex/test/adapter.test.ts", "codex/test/bundled.test.ts"],
+        "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "copilot": {
-        "suite": "install",
-        "source": "copilot/src/tools.ts",
-        "regression": "copilot/test/adapter.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["copilot/src/tools.ts", "copilot/src/bundled.ts"],
+        "regression": ["copilot/test/adapter.test.ts", "copilot/test/bundled.test.ts"],
+        "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "cursor": {
         "suite": "cursor",
@@ -310,24 +343,28 @@
         "regression": "grok-bot/test/card-to-connector-test.ts"
       },
       "hermes": {
-        "suite": "install",
-        "source": "hermes/src/main.ts",
-        "regression": "hermes/test/test_plugin.py"
+        "suite": ["install", "bundled"],
+        "source": ["hermes/src/main.ts", "hermes/src/bundled.ts"],
+        "regression": ["hermes/test/test_plugin.py", "hermes/test/bundled.test.ts"],
+        "realHostRegression": "hermes/test/real_bundles.py"
       },
       "muse": {
-        "suite": "host-kit",
-        "source": "muse/src/muse.ts",
-        "regression": "muse/test/adapter.test.ts"
+        "suite": ["host-kit", "bundled"],
+        "source": ["muse/src/muse.ts", "muse/src/bundled.ts"],
+        "regression": ["muse/test/adapter.test.ts", "muse/test/copy-cases.ts"],
+        "realHostRegression": "muse/test/real-bundles.ts"
       },
       "opencode": {
-        "suite": "install",
-        "source": "opencode/src/cards.ts",
-        "regression": "opencode/test/e2e.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["opencode/src/cards.ts", "opencode/src/bundled.ts"],
+        "regression": ["opencode/test/e2e.test.ts", "opencode/test/bundled.test.ts"],
+        "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": "install",
-        "source": "pi/src/tools.ts",
-        "regression": "pi/test/adapter.test.ts"
+        "suite": ["install", "bundled"],
+        "source": ["pi/src/tools.ts", "pi/src/bundled.ts"],
+        "regression": ["pi/test/adapter.test.ts", "pi/test/bundle.test.ts"],
+        "realHostRegression": "pi/test/real-bundles.mjs"
       }
     },
     "aliases": {
@@ -342,18 +379,24 @@
       },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "antigravity": {
-        "suite": "manifest",
-        "source": "antigravity/src/app.ts",
-        "regression": "antigravity/test/verification.test.ts"
+        "suite": ["manifest", "bundled"],
+        "source": ["antigravity/src/app.ts", "antigravity/src/bundled.ts"],
+        "regression": ["antigravity/test/verification.test.ts", "antigravity/test/bundled.test.ts"],
+        "realHostRegression": "antigravity/test/real-bundles.mjs"
       },
       "codex": {
-        "suite": "manifest",
-        "source": "codex/src/app.ts",
-        "regression": "codex/test/client-rules-test.ts"
+        "suite": ["manifest", "bundled"],
+        "source": ["codex/src/app.ts", "codex/src/bundled.ts"],
+        "regression": ["codex/test/client-rules-test.ts", "codex/test/bundled-test.ts"],
+        "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "grok-bot": {
         "suite": "host-kit",
@@ -361,29 +404,31 @@
         "regression": "../../tools/muse-grok/integration.test.mjs"
       },
       "hermes": {
-        "suite": "manifest",
-        "source": "hermes/src/helper.ts",
-        "regression": "hermes/test/helper-test.ts"
+        "suite": ["manifest", "bundled"],
+        "source": ["hermes/src/helper.ts", "hermes/src/bundled.py"],
+        "regression": ["hermes/test/helper-test.ts", "hermes/test/bundle-test.ts"],
+        "realHostRegression": "hermes/test/real_bundles.py"
       },
       "muse": {
-        "suite": "host-kit",
-        "source": "muse/src/reference.ts",
-        "regression": "../../tools/muse-grok/integration.test.mjs"
+        "suite": ["host-kit", "bundled"],
+        "source": ["muse/src/reference.ts", "muse/src/bundled.ts"],
+        "regression": ["../../tools/muse-grok/integration.test.mjs", "muse/test/bundle.test.ts"],
+        "realHostRegression": "muse/test/real-bundles.ts"
       },
       "opencode": {
-        "suite": "manifest",
-        "source": "opencode/src/app.ts",
-        "regression": "opencode/test/units.test.ts"
+        "suite": ["manifest", "bundled"],
+        "source": ["opencode/src/app.ts", "opencode/src/bundles.ts"],
+        "regression": ["opencode/test/units.test.ts", "opencode/test/bundles.test.ts"],
+        "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": "manifest",
-        "source": "pi/src/app.ts",
-        "regression": "pi/test/hardening-test.ts"
+        "suite": ["manifest", "bundled"],
+        "source": ["pi/src/app.ts", "pi/src/bundled.ts"],
+        "regression": ["pi/test/hardening-test.ts", "pi/test/bundled-test.ts"],
+        "realHostRegression": "pi/test/real-bundles-test.ts"
       }
     },
-    "sharedDirectories": [
-      "core"
-    ]
+    "sharedDirectories": ["core"]
   },
   "tasks": {
     "suites": {
@@ -393,18 +438,24 @@
       },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
+      },
+      "bundled": {
+        "directory": "../events/claude-code/model/bundled",
+        "observations": "SharedClaims"
       }
     },
     "forms": {
       "codex": {
-        "suite": "sessions",
-        "source": "codex/src/app.ts",
-        "regression": "codex/test/owner-test.ts"
+        "suite": ["sessions", "bundled"],
+        "source": ["codex/src/app.ts", "codex/src/bundled.ts"],
+        "regression": ["codex/test/owner-test.ts", "codex/test/bundled-test.ts"],
+        "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "copilot": {
-        "suite": "sessions",
-        "source": "copilot/src/main.ts",
-        "regression": "copilot/test/adapter-test.ts"
+        "suite": ["sessions", "bundled"],
+        "source": ["copilot/src/main.ts", "copilot/src/bundled.ts"],
+        "regression": ["copilot/test/adapter-test.ts", "copilot/test/bundled-test.ts"],
+        "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "grok-bot": {
         "suite": "host-kit",
@@ -412,24 +463,28 @@
         "regression": "../../tools/muse-grok/integration.test.mjs"
       },
       "hermes": {
-        "suite": "sessions",
-        "source": "hermes/src/helper.ts",
-        "regression": "hermes/test/gateway.py"
+        "suite": ["sessions", "bundled"],
+        "source": ["hermes/src/helper.ts", "hermes/src/bundled.py"],
+        "regression": ["hermes/test/gateway.py", "hermes/test/test_tasks_bundle.py"],
+        "realHostRegression": "hermes/test/real_bundles.py"
       },
       "muse": {
-        "suite": "host-kit",
-        "source": "muse/src/tasks.ts",
-        "regression": "../../tools/muse-grok/integration.test.mjs"
+        "suite": ["host-kit", "bundled"],
+        "source": ["muse/src/tasks.ts", "muse/src/bundled.ts"],
+        "regression": ["../../tools/muse-grok/integration.test.mjs", "muse/test/bundle.test.ts"],
+        "realHostRegression": "muse/test/real-bundles.ts"
       },
       "opencode": {
-        "suite": "sessions",
-        "source": "opencode/src/server.ts",
-        "regression": "opencode/test/host-test.ts"
+        "suite": ["sessions", "bundled"],
+        "source": ["opencode/src/server.ts", "opencode/src/bundled.ts"],
+        "regression": ["opencode/test/host-test.ts", "opencode/test/bundled-test.ts"],
+        "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": "sessions",
-        "source": "pi/src/index.ts",
-        "regression": "pi/test/host-test.ts"
+        "suite": ["sessions", "bundled"],
+        "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
+        "regression": ["pi/test/host-test.ts", "pi/test/bundled-test.ts"],
+        "realHostRegression": "pi/test/real-bundles.ts"
       },
       "t3": {
         "suite": "sessions",
@@ -437,8 +492,6 @@
         "regression": "pi/test/host-test.ts"
       }
     },
-    "sharedDirectories": [
-      "core"
-    ]
+    "sharedDirectories": ["core"]
   }
 }
