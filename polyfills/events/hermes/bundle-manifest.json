@@ -1,13 +1,18 @@
 {
   "extension": "events",
   "host": "hermes",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "folder": "mcp/lib/events",
   "files": [
     {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "6c469237b5c6536aef04c214fc238dd35d440e3f08bf9417db125e8d0433f710"
+    },
+    {
       "from": "plugin/__init__.py",
       "to": "__init__.py",
-      "sha256": "2fc557e74bbeba42499a2a8051bb1269be74e67becd9913ee4ee23a6313d0e37"
+      "sha256": "2680361f9405baa8b3abb3f3e957fba5e7c71a616c5846f10ffbf05f6506df29"
     },
     {
       "from": "plugin/_helper.py",
@@ -27,22 +32,22 @@
     {
       "from": "plugin/_bundled.py",
       "to": "_bundled.py",
-      "sha256": "7ba83bc725f8fe5d671fae0ff6ef024911119e36b580891be2f65f274d706e43"
+      "sha256": "3b6af49a90b188e8a4cc86110e1a93830dfb46bcd082ac6c3bcb0fef16ad6560"
     },
     {
       "from": "plugin/_choice.py",
       "to": "_choice.py",
-      "sha256": "b17e784a5746b2c4e084d44f109cd2ab01ae3c8187e9e8ba24985ef7d36ad3de"
+      "sha256": "8bd124b89e1ef02bb90c8340e583dff5850d12fabbf59439b40c0aeebf2d1b35"
     },
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "3b233cb102dede86249cd4167d30d0a8a4603bcb8371a47e894d629eb42f00fc"
+      "sha256": "ccef178892d55c8cff6d6de0f3abdec8f9205cf28d69d978643d56a8fe9a2961"
     },
     {
       "from": "plugin/dist/words.json",
       "to": "dist/words.json",
-      "sha256": "f7c9f5249ac90ffaba2c2a7a5889885992b861fcd5d937fe67eb148dfa2a450e"
+      "sha256": "8d8c825969e67197343814353008b5774eb009b45ff5127dafbc2879feb4e87b"
     },
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",
@@ -91,13 +96,25 @@
         "def _register_bundled_events():",
         "    from importlib.util import module_from_spec, spec_from_file_location",
         "    from pathlib import Path",
+        "    import logging",
         "    import sys",
-        "    path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
-        "    spec = spec_from_file_location(__name__ + \"._events\", path)",
-        "    module = module_from_spec(spec)",
-        "    sys.modules[spec.name] = module",
-        "    spec.loader.exec_module(module)",
-        "    module.register_bundle(ctx)",
+        "    name = __name__ + \"._events\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_events_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"Events for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_events_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_events_load_warned\", None)",
         "_register_bundled_events()"
       ]
     }

@@ -1,6 +1,6 @@
 # Events client conformance for Hermes
 
-mcp-events 0.4.1 implements the Final text of SEP-3415 through the
+mcp-events 0.4.2 implements the Final text of SEP-3415 through the
 [shared Events client](../../core). With `MCP_EVENTS_PRE_STANDARD=off`,
 80 client clauses apply and six are inapplicable. The default compatibility
 mode has two exceptions, CAP-2 and CAP-4. The [clause table](../../claude-code/docs/conformance.md)

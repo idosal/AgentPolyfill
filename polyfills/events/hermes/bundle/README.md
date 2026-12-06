@@ -1,0 +1,58 @@
+# What this is
+
+Events comes with the Hermes plugin that contains this folder. It lets that
+plugin's servers notify Hermes, which starts a turn in the session that asked
+for the notification. When a notification arrives, the agent can start working
+on its own without you typing anything. This is the plugin's own copy,
+included with your install.
+Events comes from [AgentPolyfill](https://github.com/idosal/AgentPolyfill),
+an independent open-source project.
+
+## What it does on this machine in Hermes
+
+Hermes loads the copy with the plugin. When you first use an Events tool,
+or when Hermes resumes saved notifications, it starts a Node helper. The
+helper can start the plugin's local server programs or connect to its remote
+servers. Hermes asks before starting or stopping an individual subscription.
+
+Plugins that carry Events can share one helper, which serves each of those
+plugins' servers. By default it connects to nothing else. For webhook
+delivery it can also contact a relay if you set `MCP_EVENTS_RELAY=public`,
+set `MCP_EVENTS_RELAY_URL`, or supply a relay settings file
+(`MCP_EVENTS_RELAY_FILE` or `relay.json` in the plugin's Events data folder).
+The relay can read those notifications. With your own HTTPS forwarder,
+the helper listens on the configured local port.
+
+The default profile is `~/.hermes`. Other profiles use their own
+`$HERMES_HOME`. For a plugin named `deploy-watch`, Events stores subscriptions,
+session keys, received events, delivery progress and logs under
+`~/.hermes/bundled-events/deploy-watch/`. Hermes saves your answer in
+`~/.hermes/plugin-data/agent-plugin-deploy-watch-runtime-fc2480bc/state.json`.
+The same folder holds a state lock, an `events-picker-offered` marker for
+the one-time question, and an `events-grant-notice` marker for the permission
+reminder. Each plugin has its own folder name.
+
+## Turn it off
+
+Type `/deploy-watch-events` and choose
+**Not now** to turn Events off or **Turn on** to turn it on again. Replace
+`deploy-watch` with your plugin's name. This works even if the plugin has
+never asked.
+
+Use `hermes --tui`, Hermes Desktop, or another local gateway session where
+you can answer approval prompts. In the classic CLI, chat apps, unattended runs
+and sessions that skip approvals, the command directs you to `hermes --tui`.
+Desktop, other local clients and this message are unconfirmed in a live session.
+
+If permission is missing, run the terminal command Hermes shows for your profile.
+For example, `hermes config set plugins.entries.deploy-watch/runtime.allow_gateway_injection true`.
+If you pasted that dotted key into `config.yaml` as a single key, remove that line first.
+
+To turn off Events for every plugin, run `export MCP_EVENTS_OFF=1`
+in the shell that starts Hermes and restart Hermes from that shell.
+Run `unset MCP_EVENTS_OFF` and restart Hermes to restore the previous settings.
+
+## More
+
+[Guide to bundled Events](https://agentpolyfill.com/guide/bundled-events) ·
+[Report a security issue](https://github.com/idosal/AgentPolyfill/security)

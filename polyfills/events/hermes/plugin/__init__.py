@@ -271,10 +271,10 @@ def _describe(name: str, args: dict) -> str:
         note = str(args.get("note") or "")
         replay = f" When it resumes after Hermes was stopped, it replays at most {args['maxAgeMs']} ms of missed events." if args.get("maxAgeMs") is not None else ""
         return _servers.shown(
-            f"Start watching the event type {json.dumps(str(args.get('event')))} on the MCP server "
-            f"{json.dumps(str(args.get('server')))}, with the filters {filters}. Its events will wake this session"
+            f"Start notifications for {json.dumps(str(args.get('event')))} from server "
+            f"{json.dumps(str(args.get('server')))}, with the filters {filters}. Hermes will start a turn in this session"
             + (f", with the note {json.dumps(note, ensure_ascii=False)}" if note else ", with no note") + f".{replay}")
-    return _servers.shown(f"Stop the event watch {json.dumps(str(args.get('watch')))} and end its subscription.")
+    return _servers.shown(f"Stop notifications for subscription {json.dumps(str(args.get('watch')))}.")
 
 
 def _rule(name: str, args: dict, entry: Optional[dict] = None) -> str:
@@ -299,14 +299,13 @@ def approval(rt, tool_name=None, args=None, **kwargs):
         # so it starts only with the user's own yes; stopping one is still put to Hermes.
         bypass = _servers.approvals_bypassed(_session_key(kwargs))
         if bypass:
-            return {"action": "block", "message": (f"The watch isn't started: {bypass}, and a watch starts turns "
-                                                   "later by itself, so it starts only with the user's own yes. "
-                                                   "This needs a session where Hermes asks the user: not --yolo, "
-                                                   "/yolo, hermes -z or approvals.mode: off.")}
+            return {"action": "block", "message": (f"The subscription isn't started because {bypass}. "
+                                                   "Use an interactive session with approvals on and without "
+                                                   "--yolo, /yolo or hermes -z.")}
     try:
         message = _describe(tool_name, a)
     except ValueError as exc:
-        return {"action": "block", "message": f"This watch can't be put to the user: {exc}. Ask with shorter filters or note."}
+        return {"action": "block", "message": f"Hermes cannot show the request ({exc}). Use shorter filters or a shorter note."}
     rule = rt.rule(tool_name, a)
     rt.asked(_session_key(kwargs), rule)
     return {"action": "approve", "message": message, "rule_key": rule}

@@ -136,7 +136,7 @@ def main() -> int:
             w.wait_turn(sid, n, 60)
             wake = [u for u in w.user_messages() if u.startswith("[mcp-events]")][-1]
             # The wake points to the notice, without quoting the server; the notice itself is a tool result.
-            assert "notice about watch" in wake, wake
+            assert "notice about subscription" in wake, wake
             w.turn(sid, "status of watches")
             assert "build.finished" not in w.tool_texts("[")[-1], w.tool_texts("[")[-1]
             w.turn(sid, "show recent events")

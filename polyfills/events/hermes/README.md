@@ -31,9 +31,9 @@ Hermes’s native webhook subscriptions. Details are in
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 ```
 
-It discovers eligible Events servers in the profile and in enabled portable plugins. Let
-it start a turn when an event arrives: Hermes lets no plugin start a turn
-until you allow it. In `$HERMES_HOME/config.yaml`:
+It discovers eligible Events servers in the profile and in enabled portable plugins.
+To let the full plugin start a gateway turn when an event arrives, add the
+following to `$HERMES_HOME/config.yaml` (normally `~/.hermes/config.yaml`).
 
 ```yaml
 plugins:
@@ -49,8 +49,9 @@ plugins:
 with `ctx.get_config`). It isn't Hermes's `mcp_allowlist`, which lets a
 plugin call a server's tools over Hermes's own connection: this plugin opens
 a connection of its own, so it has a grant of its own. Without
-`allow_gateway_injection`, watches still store every event, but can't wake a
-session; `list_watches` says so.
+`allow_gateway_injection`, the full plugin still registers its tools and
+records events. If the gateway refuses a turn, `list_watches` reports the
+last failed delivery after the attempt. The bundled copy behaves differently below.
 
 You need:
 
@@ -65,13 +66,18 @@ To remove it, run `hermes plugins remove mcp-events`. Its state is in
 ## Bundle Events in another plugin
 
 A publisher can ship Events with its own MCP servers. Installing the publisher's
-plugin installs the copy. The default starts without an Events setup question.
+plugin installs the copy. By default Events starts without a question unless
+you have turned it off for that plugin.
 Starting or stopping an individual watch still goes through Hermes approval.
 
-Hermes 0.23.6 loads the two parts of one user-installed distribution separately.
-The distribution root is a collection, with no plugin manifest at its root.
-Use the same owner name in both child manifests. For a plugin named `weather`,
-the installed layout under the profile's `plugins/` directory is:
+The setup command creates `runtime/` for the Python plugin and `mcp/` for its
+server declarations and Events copy. Hermes 0.23.6 needs both folders because
+it loads native code and portable server declarations as separate plugins.
+Follow the printed steps to move an existing native plugin into `runtime/`
+and leave the collection root free of plugin manifests. Use the same plugin
+name in both child manifests. For a plugin named `weather`, the default
+installed copy is `~/.hermes/plugins/weather/mcp/lib/events/`. In another
+profile, use `$HERMES_HOME/plugins/weather/mcp/lib/events/`.
 
 ```text
 weather/
@@ -84,20 +90,29 @@ weather/
 
 Enable the collection and grant the native entry permission to wake sessions.
 Only the profile operator can grant this permission. A publisher cannot supply
-it in its manifest. For example, merge these settings into the profile config:
+it in its manifest. Under `plugins` → `entries`, move any settings you want
+to keep from `weather` to `"weather/runtime"`. In `~/.hermes/config.yaml` (or the active
+profile's `$HERMES_HOME/config.yaml`), merge the following with existing entries.
 
 ```yaml
 plugins:
   enabled: [weather]
   entries:
-    weather/runtime:
+    "weather/runtime":
       allow_gateway_injection: true
 ```
 
+For a plugin named `weather`, run `hermes config set plugins.entries.weather/runtime.allow_gateway_injection true`
+in a terminal using the plugin's Hermes profile.
+Without this permission, the copy registers no Events tools. In the local gateway,
+type `/weather-events` for the command and profile path. Hermes can also show that
+instruction once per plugin in each profile on an interactive local gateway turn. The permission reminder
+is unconfirmed in a live session.
+
 **Files and entry.** [bundle-manifest.json](bundle-manifest.json) is the copy
 list. Copy each `files[].from` from this adapter to `files[].to` under the
-selected folder. It includes the Python package, the built Node helper, the
-tool definitions, the Apache licence and third-party notices. Keep the paths
+selected folder. Its 11 files include a reader's README, the Python package,
+the built Node helper, the tool definitions, the Apache licence and third-party notices. Keep the paths
 inside the folder. Put it anywhere inside the installed owner distribution.
 
 Each key in `entry` names a file relative to the distribution root. Replace
@@ -109,6 +124,9 @@ bundle path. Apply these operations once:
 | `jsonSet` | Set each value at the sequence of object keys in `path`. Create missing objects and retain other keys. The portable manifest identifies the copy by its relative folder. |
 | `createLines` | Create a missing file from the listed lines. An existing native manifest must already name the owner. |
 | `pythonRegister` | Insert the lines inside the owner's synchronous `register(ctx)`, before any return. Create that function if absent. Substitute placeholders as **quoted Python string literals** in this operation. Keep the rest of the owner's registration. |
+
+If you added the loader by hand, replace the old `_register_bundled_events`
+function and its call when updating the copy.
 
 **What the person sees.** Each participating owner has six tools. For example,
 `ev_weather_watch_event` creates a watch and `ev_weather_get_event` reads an
@@ -128,17 +146,18 @@ Without the file, or with an empty object, `ask` defaults to false and
 a non-object, a nonboolean value for either key, an unreadable or nonregular
 file, or more than 65,536 bytes requires a choice and keeps the owner separate.
 
-With `ask` enabled, the first eligible local turn offers the native picker
-through the owner's choice tool. For example:
+With `ask` enabled, Hermes shows its picker directly on the first eligible
+local turn, before the model answers.
 
-> Turn on Events for weather so its watched servers can wake this session?
+> Turn on Events for weather? weather's servers can then notify Hermes (for example when a job finishes), and Hermes starts a turn in this session when they do. Change your answer with /weather-events.
 
-**Not now** comes first and **Turn on** second. A refusal or dismissal keeps
-the owner off. Hermes saves the answer in the native owner's profile state.
-Type `/weather-events` to change either answer. The command also opens the
-picker directly if the model does not open it. An unattended run cannot
-supply an answer or use an owner that requires the question. If a surface cannot display the picker, open the command in a local session
-with approvals on.
+Choose **Not now** to turn Events off or **Turn on** to enable it. Hermes
+saves that answer for the plugin in this profile. Closing the picker keeps
+your previous setting. Timeouts also keep it, although that behavior is
+unconfirmed in a live session. The automatic picker appears at most
+once per plugin and profile. In a local gateway session that asks before approving actions, type
+`/weather-events` to open it yourself, whether or not the publisher chose `ask`.
+An unattended run cannot supply an answer or use an owner that requires the question.
 Open a fresh session if Hermes still shows an earlier tool list.
 
 **Several publishers.** Copies register with one coordinator on the profile's
@@ -149,7 +168,8 @@ saved refusal stays out. An owner with `combine: false` serves itself.
 Only the elected copy registers the combined owners' Events tools. It runs
 a separate helper for each declaring owner that needs one. While the full
 `mcp-events` plugin is active, copies stay dormant, including copies loaded
-during that time. If the full plugin unloads, the next session elects from
+during that time. Their slash commands explain which plugin handles Events.
+If the full plugin unloads, the next session elects from
 the enabled copies with the same consent rules. `MCP_EVENTS_OFF=1` disables both modes.
 
 Watches, cursors, received payloads and wake counts stay under
@@ -160,13 +180,18 @@ For separate HTTPS forwarders, set `MCP_EVENTS_PUBLIC_URL__<owner>` and
 These override the shared settings for that owner. A relay supports multiple
 watching sessions.
 
-Bundling requires the in-process gateway, its session-keyed wake route, the
-owner's injection grant, and Node 20 or newer. Host-process isolation and
-classic in-process CLI queues without session-keyed delivery cannot provide this mode. The owner and its portable server definitions must match
+Delivering bundled Events requires the in-process gateway, its session-keyed wake
+route, the owner's injection grant, and Node 20 or newer. In plugin-host
+isolation the slash command explains the missing grant or the isolation limit.
+In the classic in-process CLI the command directs you to `hermes --tui`.
+The message is unconfirmed in a live classic CLI session.
+The owner and its portable server definitions must match
 the installed registrations. Personal servers and plugins without a copy are
 outside bundled scope. The [portable server limits](#which-servers-it-works-with)
 apply, including native Events, name conflicts, managed policies and sign-in.
-The bundled integration was checked with Hermes 0.23.6 on macOS.
+The copy imports private Hermes modules for server discovery, consent and
+notifications. A Hermes update can change these interfaces and make a picker,
+notice or server unavailable.
 
 ## Try it
 
@@ -198,8 +223,9 @@ To stop: "Stop watching the demo button."
 
 ### From install to the first event
 
-1. **Install and enable** (above). If the plugin's server or injection grant
-   is missing, its tools still answer, and say what's missing.
+1. **Install and enable** the full plugin as above. Its tools list eligible
+   servers. After the gateway refuses a notification, `list_watches` reports
+   the delivery failure.
 2. **Node.** Without it, the tools answer that Node 20 or newer is needed, and
    nothing else happens.
 3. **A server with events** in the profile or an enabled portable plugin, not switched off, not
@@ -422,7 +448,7 @@ The changes for all hosts are in
   "session" or "always" answer covers its exact watch there too. Telling this
   needs Hermes's unpublished gate test. The change: the approval mode in hook
   arguments, or a published call for it.
-- **Not checked on Windows.**
+- **Windows support is unconfirmed.**
 
 ## Security
 

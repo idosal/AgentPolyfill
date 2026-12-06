@@ -106,6 +106,17 @@ apply alongside any server restrictions configured for the full plugin.
 Hermes's native Events handling, transport checks, watch approvals and
 webhook signature checks also apply.
 
+The copy needs permission to register its Events tools.
+For a plugin named `weather`, run `hermes config set plugins.entries.weather/runtime.allow_gateway_injection true`
+in a terminal using the plugin's Hermes profile. Its
+`/<name>-events` command can show the missing permission without starting a
+turn. The picker accepts answers only in local sessions where Hermes asks before
+approving actions and can deliver notifications to that session. The classic in-process CLI queues
+messages without checking their destination, so bundled delivery stays off there.
+Choosing **Not now** excludes the plugin's servers from bundled Events,
+including when another plugin's copy serves them. Only an explicit choice
+changes the saved answer.
+
 Combining trusts the elected publisher's installed Python and helper code
 with each participating owner's verified server definitions, headers, watch
 secrets, cursors and event payloads. Election compares version and owner

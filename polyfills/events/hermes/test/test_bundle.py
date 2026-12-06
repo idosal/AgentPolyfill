@@ -25,7 +25,8 @@ class Context:
         self.settings = {}
         self.get_config = self.settings.get
         self.saved = {}
-        self.state = SimpleNamespace(get=self.saved.get, set=self.saved.__setitem__)
+        self.state = SimpleNamespace(get=self.saved.get, set=self.saved.__setitem__,
+                                     data_dir=manager.home_path / "plugin-data" / owner)
         self.tools, self.commands, self.hooks, self.unloads = {}, {}, {}, []
         self.ask_choice = Mock(return_value="Turn on")
         self.inject_message = Mock(return_value=True)
@@ -62,12 +63,15 @@ class Bundles(unittest.TestCase):
             get_hermes_home=lambda: self.home)))
         self.contexts = {}
 
-    def owner(self, owner, version=None, settings=None):
+    def owner(self, owner, version=None, settings=None, grant=True, saved_answer=None):
         root = self.home / "plugins" / owner
         base = build(root, owner, version=version)
         if settings is not None:
             (base / "bundle.json").write_text(json.dumps(settings))
         ctx = Context(self.manager, owner)
+        ctx.settings["wake"] = grant
+        if saved_answer is not None:
+            ctx.state.set("mcp-events.bundle.enabled", saved_answer)
         mod = native(root, "test_events_" + owner.replace(".", "_dot_"))
         mod.register(ctx)
         ctx.member = self.manager._agentpolyfill_events_v1.members.get(owner)
@@ -84,10 +88,10 @@ class Bundles(unittest.TestCase):
         self.assertEqual(manifest["version"], json.loads((ROOT / "package.json").read_text())["version"])
         self.assertIn(f'version: "{manifest["version"]}"', (ROOT / "plugin/plugin.yaml").read_text())
         self.assertTrue(all((ROOT / f["from"]).is_file() for f in manifest["files"]))
-        self.assertTrue({"LICENSE", "THIRD_PARTY_LICENSES.txt"} <= {f["to"] for f in manifest["files"]})
+        self.assertTrue({"README.md", "LICENSE", "THIRD_PARTY_LICENSES.txt"} <= {f["to"] for f in manifest["files"]})
         a = self.owner("alpha")
         self.assertEqual(len(a.tools), 6)
-        self.assertFalse(a.commands)
+        self.assertEqual(set(a.commands), {"alpha-events"})
 
     def test_manifest_operations_preserve_owner_and_run_copied_helper(self):
         root = self.home / "plugins" / "alpha"
@@ -128,6 +132,268 @@ class Bundles(unittest.TestCase):
         ctx = Context(self.manager, "alpha")
         native(root, "missing_metadata_alpha").register(ctx)
         self.assertFalse(ctx.tools or ctx.hooks or ctx.commands)
+
+    def test_probe_and_absent_copy_preserve_publishers_tool(self):
+        root = self.home / "plugins/alpha"
+        runtime = root / "runtime"
+        runtime.mkdir(parents=True)
+        (runtime / "__init__.py").write_text("def register(ctx):\n    ctx.register_tool('deploy')\n")
+        folder = build(root, "alpha")
+        probe = SimpleNamespace(register_tool=Mock())
+        native(root, "validation_alpha").register(probe)
+        folder.rename(folder.with_name("removed"))
+        with self.assertLogs("missing_copy_alpha", level="WARNING") as logs:
+            native(root, "missing_copy_alpha").register(probe)
+        self.assertEqual([r.getMessage() for r in logs.records], ["Events for alpha could not load (FileNotFoundError)."])
+        self.assertEqual([c.args for c in probe.register_tool.call_args_list], [("deploy",), ("deploy",)])
+
+    def test_broken_copy_logs_once_and_publisher_still_registers(self):
+        for failure in ("import", "registration"):
+            with self.subTest(failure=failure):
+                root = self.home / "plugins" / failure
+                runtime = root / "runtime"
+                runtime.mkdir(parents=True)
+                (runtime / "__init__.py").write_text("def register(ctx):\n    register = ctx.register_tool\n    register('deploy')\n")
+                folder = build(root, failure)
+                if failure == "import":
+                    damaged = folder / "_servers.py"
+                    original = damaged.read_bytes()
+                    damaged.unlink()
+                else:
+                    damaged = folder / "__init__.py"
+                    original = damaged.read_bytes()
+                    with damaged.open("a") as entry:
+                        entry.write("\ndef register_bundle(ctx):\n    raise RuntimeError('registration failed')\n")
+                owner = native(root, "broken_" + failure)
+                ctx = SimpleNamespace(register_tool=Mock())
+                with self.assertLogs(owner.__name__, level="WARNING") as logs:
+                    for _ in range(2):
+                        owner.register(ctx)
+                        prefix = owner.__name__ + "._events"
+                        self.assertFalse(any(k == prefix or k.startswith(prefix + ".") for k in sys.modules))
+                reason = "ImportError" if failure == "import" else "RuntimeError"
+                self.assertEqual([r.getMessage() for r in logs.records], [f"Events for {failure} could not load ({reason})."])
+                damaged.write_bytes(original)
+                owner.register(ctx)
+                self.assertIn(prefix, sys.modules)
+                self.assertEqual([c.args for c in ctx.register_tool.call_args_list], [("deploy",)] * 3)
+
+    def test_missing_grant_command_and_one_visible_notice_per_profile(self):
+        for ask in (False, True):
+            name = "deploy-watch" if ask else "weather"
+            ctx = self.owner(name, settings={"ask": ask}, grant=False)
+            self.assertFalse(ctx.tools)
+            member = ctx.member
+            message = (f"To allow Events for {name}, run `hermes config set plugins.entries.{name}/runtime.allow_gateway_injection true` "
+                       f"in a terminal using this Hermes profile ({self.home}/config.yaml).")
+            if ask:
+                message += f" To choose now, type /{name}-events in Hermes."
+            notices = Mock(return_value=True)
+            module = sys.modules["test_events_" + name + "._events._choice"]
+            with patch.object(module, "notice", notices, create=True), patch.object(member, "interactive", return_value=True):
+                for session in ("one", "two"):
+                    member.turn(user_message="Hello", is_first_turn=True, session_id=session)
+                    self.assertFalse(ctx.tools)
+                    self.assertEqual(ctx.commands[name + "-events"](""), message)
+            notices.assert_called_once_with(ctx, f"/{name}-events shows the full command. {message}")
+            ctx.unload()
+            ctx = self.owner(name, settings={"ask": ask}, grant=False)
+            module = sys.modules["test_events_" + name + "._events._choice"]
+            with patch.object(module, "notice", notices, create=True), patch.object(ctx.member, "interactive", return_value=True):
+                ctx.member.turn(user_message="Hello", is_first_turn=True, session_id="three")
+            self.assertEqual(notices.call_count, 1)
+
+    def test_permission_takes_effect_without_a_slash_command(self):
+        for ask in (False, True):
+            with self.subTest(ask=ask):
+                ctx = self.owner("weather", settings={"ask": ask}, grant=False)
+                self.assertFalse(ctx.tools)
+                ctx.settings["wake"] = True
+                with patch.object(ctx.member, "interactive", return_value=True), patch.object(ctx.member, "pick", return_value=True) as pick:
+                    ctx.member.turn(user_message="Hello", session_id="one")
+                if ask:
+                    pick.assert_called_once_with(False)
+                else:
+                    pick.assert_not_called()
+                self.assertIn("ev_weather_list_watches", ctx.tools)
+                ctx.unload()
+
+    def test_permission_command_preserves_literal_dots_in_plugin_names(self):
+        ctx = self.owner("weather.uk", grant=False)
+        self.assertIn(r"`hermes config set 'plugins.entries.weather\.uk/runtime.allow_gateway_injection' true`",
+                      ctx.commands["weather.uk-events"](""))
+
+    def test_undelivered_notice_is_retried_on_a_visible_surface(self):
+        ctx = self.owner("alpha", grant=False)
+        ctx.post_message = Mock(return_value=SimpleNamespace(ok=False))
+        callback = Mock()
+        agent = SimpleNamespace(notice_callback=None)
+        host = SimpleNamespace(get_active_subagent_parent=lambda: agent)
+        with patch.object(ctx.member, "interactive", side_effect=lambda kwargs, *, choosing=True: not choosing), \
+                patch.dict(sys.modules, {"agent.subagent_lifecycle": host,
+                                         "agent.credits_tracker": SimpleNamespace(AgentNotice=SimpleNamespace)}):
+            ctx.member.turn(user_message="Hello")
+            ctx.post_message.assert_called_once()
+            agent.notice_callback = callback
+            ctx.member.turn(user_message="Hello again")
+            ctx.member.turn(user_message="And again")
+            callback.assert_called_once()
+            self.assertEqual(callback.call_args.args[0].text,
+                             "/alpha-events shows the full command. " + ctx.commands["alpha-events"](""))
+
+    def test_native_first_turn_picker_without_a_model_call(self):
+        ctx = self.owner("alpha", settings={"ask": True})
+        ask = Mock(return_value={"outcome": "submitted", "answers": {"q0": "Not now"}})
+        host = SimpleNamespace(get_active_subagent_parent=lambda: SimpleNamespace(clarify_callback=ask))
+        with patch.dict(sys.modules, {"agent.subagent_lifecycle": host}), patch.object(ctx.member, "interactive", return_value=True):
+            turn, = ctx.hooks["pre_llm_call"]
+            turn(user_message="Hello", session_id="one", is_first_turn=True)
+            turn(user_message="Hello again", session_id="two", is_first_turn=True)
+        ask.assert_called_once()
+        question, = ask.call_args.args[0]
+        self.assertEqual(question["question"], self.question("alpha"))
+        self.assertEqual(question["choices"], ["Not now", "Turn on"])
+        self.assertFalse(ctx.tools)
+
+    @staticmethod
+    def question(name):
+        return (f"Turn on Events for {name}? {name}'s servers can then notify Hermes (for example when a job "
+                f"finishes), and Hermes starts a turn in this session when they do. Change your answer with /{name}-events.")
+
+    def test_default_on_copy_can_be_turned_off_and_back_on(self):
+        ctx = self.owner("alpha")
+        with patch.object(ctx.member, "interactive", return_value=True), patch.object(ctx.member, "pick", side_effect=[False, True]):
+            command = ctx.commands["alpha-events"]
+            self.assertEqual(command(""), "Events for alpha is off.")
+            ctx.member.session(session_id="another")
+            self.assertFalse(ctx.tools)
+            self.assertEqual(command(""), "Events for alpha is on.")
+            self.assertEqual(len(ctx.tools), 6)
+
+    def test_combined_default_on_copy_honors_saved_off_without_asking(self):
+        leader = self.owner("alpha")
+        owner = self.owner("beta")
+        command = owner.commands["beta-events"]
+        service = leader.member.group.services["beta"]
+        self.assertIs(service.leader, leader.member)
+        with patch.object(owner.member, "interactive", return_value=True), patch.object(owner.member, "pick") as picker:
+            owner.member.turn(user_message="Hello")
+            picker.assert_not_called()
+            owner.state.set("mcp-events.bundle.enabled", False)
+            self.assertFalse(service.permitted())
+            leader.member.session()
+            self.assertEqual(set(leader.member.group.services), {"alpha"})
+            owner.member.turn(user_message="Hi again")
+            picker.assert_not_called()
+            picker.return_value = True
+            self.assertEqual(command(""), "Events for beta is on.")
+            self.assertIs(leader.member.group.services["beta"].leader, leader.member)
+
+    def test_default_on_copy_with_saved_off_at_startup(self):
+        owner = self.owner("beta", version="9.0.0", saved_answer=False)
+        self.assertFalse(owner.tools or owner.member.group.services)
+        self.assertIn("beta-events", owner.commands)
+        peer = self.owner("alpha")
+        self.assertEqual(self.assignments(), {"alpha": ["ev_alpha_list_watches"], "beta": []})
+        self.assertIs(peer.member.group.services["alpha"].leader, peer.member)
+
+    def test_serving_copy_checks_saved_off_for_an_older_member(self):
+        leader = self.owner("alpha")
+        owner = self.owner("beta")
+        service = leader.member.group.services["beta"]
+        # Earlier copies checked only host availability in this method.
+        with patch.object(owner.member, "available", return_value=True):
+            owner.state.set("mcp-events.bundle.enabled", False)
+            self.assertFalse(service.permitted())
+            leader.member.session()
+            self.assertNotIn("ev_beta_list_watches", leader.tools)
+
+    def test_auto_picker_dismissal_or_timeout_leaves_only_slash_command(self):
+        for name, reply in (("dismissed", {"outcome": "cancelled"}), ("timeout", {"outcome": "timed_out"})):
+            with self.subTest(name=name):
+                ctx = self.owner(name, settings={"ask": True})
+                offer = ctx.tools[f"ev_{name}_choose"]
+                ask = Mock(return_value=reply)
+                host = SimpleNamespace(get_active_subagent_parent=lambda: SimpleNamespace(clarify_callback=ask))
+                with patch.dict(sys.modules, {"agent.subagent_lifecycle": host}), patch.object(ctx.member, "interactive", return_value=True):
+                    ctx.member.turn(user_message="Hello")
+                    ctx.member.turn(user_message="Hello again")
+                    offer({})
+                ask.assert_called_once()
+                self.assertIsNone(ctx.member.answer())
+                self.assertFalse(ctx.tools)
+                ctx.unload()
+                ctx = self.owner(name, settings={"ask": True})
+                with patch.object(ctx.member, "interactive", return_value=True), patch.object(ctx.member, "pick", return_value=True) as pick:
+                    ctx.member.turn(user_message="New session")
+                    pick.assert_not_called()
+                    self.assertEqual(ctx.commands[name + "-events"](""), f"Events for {name} is on.")
+                    pick.assert_called_once_with(True)
+
+    def test_slash_command_rejects_arguments_without_opening_picker(self):
+        ctx = self.owner("alpha")
+        with patch.object(ctx.member, "interactive", return_value=True), patch.object(ctx.member, "pick") as pick:
+            self.assertEqual(ctx.commands["alpha-events"]("on"), "/alpha-events takes no arguments. Type /alpha-events.")
+            pick.assert_not_called()
+        self.assertIsNone(ctx.member.answer())
+
+    def test_slash_choice_requires_a_local_viewer_and_approval_prompts(self):
+        ctx = self.owner("alpha")
+        ctx.in_delegated_child = ctx.fork_origin = ctx.turn_origin = lambda: False
+        ctx.session_viewers = lambda: []
+        approvals = Mock()
+        approvals._is_cron_approval_context.return_value = False
+        approvals._is_single_query_approval_context.return_value = False
+        servers = sys.modules["test_events_alpha._events._servers"]
+        cases = [("tui", True, False), ("desktop", True, False), ("local", True, False),
+                 ("telegram", True, False), ("local", False, False), ("tui", True, True)]
+        for surface, viewer, bypass in cases:
+            with self.subTest(surface=surface, viewer=viewer, bypass=bypass):
+                ctx.session_surface = lambda: surface
+                approvals.is_viewer_turn_with_approver.return_value = viewer
+                with patch.dict(sys.modules, {"approval": SimpleNamespace(context=approvals),
+                                              "gateway.session_context": SimpleNamespace(bound_session_env=lambda key: surface),
+                                              "tui_gateway.server": None}), \
+                        patch.object(servers, "approvals_bypassed", return_value=bypass), \
+                        patch.object(ctx.member, "pick", return_value=True) as pick:
+                    result = ctx.commands["alpha-events"]("")
+                if surface in ("tui", "desktop", "local") and viewer and not bypass:
+                    self.assertEqual(result, "Events for alpha is on.")
+                    pick.assert_called_once_with(True)
+                else:
+                    self.assertEqual(result, "Run hermes --tui with Hermes set to ask before approving actions. Then type /alpha-events.")
+                    pick.assert_not_called()
+
+    def test_classic_cli_queue_cannot_route_to_the_asking_session(self):
+        self.manager._cli_ref = object()
+        ctx = self.owner("alpha", settings={"ask": True})
+        with patch.object(ctx.member, "interactive", return_value=True), patch.object(ctx.member, "pick") as pick:
+            choice = sys.modules["test_events_alpha._events._choice"]
+            with patch.object(choice, "notice") as notice:
+                for grant in (False, True):
+                    ctx.settings["wake"] = grant
+                    self.assertEqual(ctx.commands["alpha-events"](""), "Run hermes --tui with Hermes set to ask before approving actions. Then type /alpha-events.")
+                    ctx.member.turn(user_message="Hello", is_first_turn=True)
+                notice.assert_not_called()
+            pick.assert_not_called()
+        self.assertFalse(ctx.tools)
+
+    def test_isolated_host_can_explain_permissions_without_tools(self):
+        root = self.home / "plugins/alpha"
+        build(root, "alpha")
+        ctx = Context(self.manager, "alpha")
+        del ctx._manager
+        with patch.dict(os.environ, HERMES_PLUGIN_HOST_PROCESS="1"):
+            native(root, "isolated_events_alpha").register(ctx)
+            server_module = sys.modules["isolated_events_alpha._events._servers"]
+            command = ctx.commands["alpha-events"]
+            with patch.object(server_module, "raw_config", return_value={}):
+                self.assertEqual(command(""), "To allow Events for alpha, run `hermes config set plugins.entries.alpha/runtime.allow_gateway_injection true` "
+                                 f"in a terminal using this Hermes profile ({self.home}/config.yaml).")
+            with patch.object(server_module, "raw_config", return_value={"plugins": {"entries": {
+                    "alpha/runtime": {"allow_gateway_injection": True}}}}):
+                self.assertEqual(command(""), "Events for alpha is unavailable in Hermes plugin-host isolation.")
+            self.assertFalse(ctx.tools or ctx.hooks)
 
     def test_manifest_quotes_a_numeric_yaml_name(self):
         root = self.home / "plugins/123"
@@ -254,8 +520,8 @@ class Bundles(unittest.TestCase):
         self.assertEqual(len(a.tools), 6)
         self.assertEqual(len(b.tools), 6)
 
-    def test_consent_answers_dismissal_unattended_and_reversal(self):
-        for name, reply in (("yes", True), ("no", False), ("dismiss", False)):
+    def test_consent_answers_unattended_and_reversal(self):
+        for name, reply in (("yes", True), ("no", False)):
             ctx = self.owner(name, settings={"ask": True, "combine": False})
             member = ctx.member
             offer = ctx.tools["ev_" + name + "_choose"]
@@ -273,13 +539,17 @@ class Bundles(unittest.TestCase):
             self.assertEqual(bool(ctx.tools), not reply)
 
     def test_picker_text_order_and_dismissal(self):
-        ctx = self.owner("alpha", settings={"ask": True})
-        with patch.dict("sys.modules", {"hermes_cli.plugin_choices": SimpleNamespace(asker_bound=lambda: True)}):
+        ctx = self.owner("alpha")
+        with patch.dict("sys.modules", {"hermes_cli.plugin_choices": SimpleNamespace(asker_bound=lambda: True)}), \
+                patch.object(ctx.member, "interactive", return_value=True):
             ctx.ask_choice.return_value = None
-            self.assertIs(ctx.member.pick(True), False)
+            for answer in (None, False, True):
+                if answer is not None:
+                    ctx.state.set("mcp-events.bundle.enabled", answer)
+                ctx.commands["alpha-events"]("")
+                self.assertIs(ctx.member.answer(), answer)
             question, choices = ctx.ask_choice.call_args.args
-            self.assertIn("alpha", question)
-            self.assertIn("wake", question)
+            self.assertEqual(question, self.question("alpha"))
             self.assertEqual(choices, ["Not now", "Turn on"])
 
     def test_owner_webhook_receivers_remain_distinct_after_election(self):
@@ -322,13 +592,15 @@ class Bundles(unittest.TestCase):
         self.manager.full = True
         self.owner("beta")
         a.member.group.refresh()
-        self.assertFalse(any(c.tools or c.commands for c in self.contexts.values()))
+        self.assertFalse(any(c.tools for c in self.contexts.values()))
+        self.assertIn("mcp-events", a.commands["alpha-events"](""))
         self.assertFalse(a.saved)
         self.manager.full = False
         with patch.dict(os.environ, MCP_EVENTS_OFF="1"):
             self.owner("charlie")
             a.member.group.refresh()
-            self.assertFalse(any(c.tools or c.commands for c in self.contexts.values()))
+            self.assertFalse(any(c.tools for c in self.contexts.values()))
+            self.assertIn("MCP_EVENTS_OFF", self.contexts["charlie"].commands["charlie-events"](""))
 
     def test_copy_loaded_under_full_plugin_serves_next_session_after_unload(self):
         from plugin._bundled import full_loaded
@@ -344,7 +616,8 @@ class Bundles(unittest.TestCase):
                     hook(session_id=key)
 
         open_session("first")
-        self.assertFalse(alpha.tools or beta.tools or beta.commands)
+        self.assertFalse(alpha.tools or beta.tools)
+        self.assertIn("beta-events", beta.commands)
         self.assertFalse(self.manager._agentpolyfill_events_v1.services)
         full.unload()
         self.manager.full = False
@@ -364,9 +637,10 @@ class Bundles(unittest.TestCase):
                 patch.object(a.member, "servers", side_effect=AssertionError("peer inventory used")):
             self.assertEqual(set(svc.wanted()[0]), {"board"})
             for key in ("one", "two"):
-                self.assertTrue(svc._on_request("wake", {"session": key, "text": "[mcp-events] event e1"})["ok"])
+                text = sys.modules["test_events_beta._events"].WORDS["wakeHeader"] + "\n[mcp-events] event e1"
+                self.assertTrue(svc._on_request("wake", {"session": key, "text": text})["ok"])
             self.assertEqual([c.kwargs["session_key"] for c in b.inject_message.call_args_list], ["one", "two"])
-            self.assertIn("beta", b.inject_message.call_args.args[0])
+            self.assertEqual(b.inject_message.call_args.args[0], "[mcp-events] Automatic Events notification from beta. Read event IDs with ev_beta_get_event.\n[mcp-events] event e1")
         a.inject_message.assert_not_called()
         b.settings["wake"] = False
         a.member.group.refresh()

@@ -109,28 +109,38 @@ class GatewayBundle(unittest.TestCase):
         try:
             w.start(runtime_env(source, empty_skills))
             sid = w.session()
-            if ask:
+            if not full:
                 questions = []
+                answers = iter(([None] if ask else []) + ["Not now", "Turn on"])
                 def answer(method, params):
                     if method == "clarify":
                         question, = params["questions"]
                         questions.append(question)
-                        return {"answers": {"q0": "Not now" if len(questions) == 1 else "Turn on"}}
+                        choice = next(answers)
+                        return {"answers": {"q0": choice}} if choice else {"answers": {}, "outcome": "cancelled"}
                     return w._answer(method, params)
                 w.gw.answer = answer
-                w.rules({"when": {"last_role": "user", "contains": "ev_beta_choose"},
-                         "reply": {"tool": "ev_beta_choose", "args": {}}})
+                w.rules({"when": {"last_role": "user", "contains": "Hello"}, "reply": {"text": "Hello."}})
                 w.turn(sid, "Hello", timeout=30)
-                self.assertEqual(len(questions), 1)
+                w.turn(sid, "Hello again", timeout=30)
+                self.assertEqual(len(questions), int(ask))
+                wrong = w.gw.request("slash.exec", {"session_id": sid, "command": "beta-events on"}, timeout=20)
+                self.assertEqual(wrong["output"], "/beta-events takes no arguments. Type /beta-events.")
+                self.assertEqual(len(questions), int(ask))
+                command = {"session_id": sid, "command": "beta-events"}
+                reply = w.gw.request("slash.exec", command, timeout=20)
+                self.assertEqual(reply["output"], "Events for beta is off.")
                 self.assertEqual(questions[0]["choices"], ["Not now", "Turn on"])
-                self.assertIn("beta", questions[0]["question"])
+                self.assertEqual(questions[0]["question"], "Turn on Events for beta? beta's servers can then notify Hermes "
+                                 "(for example when a job finishes), and Hermes starts a turn in this session when "
+                                 "they do. Change your answer with /beta-events.")
                 sid = w.session()
                 w.turn(sid, "Hello again", timeout=30)
-                self.assertEqual(len(questions), 1)
+                self.assertEqual(len(questions), 1 + int(ask))
                 self.assertNotIn("ev_beta_list_watches", w.requests()[-1]["tools"])
                 reply = w.gw.request("slash.exec", {"session_id": sid, "command": "beta-events"}, timeout=20)
-                self.assertIn("on.", reply["output"])
-                self.assertEqual(len(questions), 2)
+                self.assertEqual(reply["output"], "Events for beta is on.")
+                self.assertEqual(len(questions), 2 + int(ask))
                 sid = w.session()
 
             def tool(name, owner):
