@@ -130,15 +130,39 @@ Copilot doesn't tell an extension what it declares to a server, so it can't find
 [`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
 [`docs/conformance.md`](docs/conformance.md) has the checks.
 
+## Bundle Files in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your plugin’s path:
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host copilot files
+```
+
+The [manifest](bundle-manifest.json) installs the copy in `lib/files` and adds
+two extensions, `<plugin>-files` and `<plugin>-files-inventory`. Copilot CLI
+needs experimental mode to launch them and can ask permission for each.
+The service offers three tools with the serving plugin’s Files prefix. It
+uses only the participating plugins’ enabled server declarations. Copilot’s
+ordinary tool permissions and the transfer dialog apply.
+
+The newest copy serves the group. When versions match, the first plugin name in alphabetical order leads.
+Set `"combine": false` in the copy’s `bundle.json` to serve only your plugin.
+The default is to start without a setup question. Set `"ask": true` to ask
+before enabling Files for this plugin. An enabled full installation takes
+over. Each declaring plugin keeps its own downloads and log in Copilot’s home.
+The [installed README](bundle/README.md) explains the per-plugin switch and
+`MCP_FILES_OFF`.
+
 ## Development
 
 ```bash
 for d in tasks/core files/core files/copilot; do npm ci --prefix polyfills/$d; done
 cd polyfills/files/copilot
 npm run typecheck
-npm run build       # plugin/extensions/mcp-files/extension.mjs (committed)
+npm run build       # standalone extension and portable Files modules
 npm test
 node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/extension.ts --bundle extensions/mcp-files/extension.mjs
+node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --entry src/choice.ts --bundle bundle.mjs
 ```
 
 The shared client is [`../core`](../core). The server reader is the Events extension's

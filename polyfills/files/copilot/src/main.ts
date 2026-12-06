@@ -11,6 +11,9 @@ import { FilesApp, instructionsFor, PLUGIN, TOOLS, type TargetMemory } from '../
 import { pages } from '../../core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
+// The portable build supplies the name in Copilot's form and fallback text.
+declare global { interface ImportMeta { filesLabel?: string } }
+
 type Json = Record<string, unknown>;
 type Elicit = (params: { message: string; requestedSchema: Json }) => Promise<{ action: 'accept' | 'decline' | 'cancel'; content?: Json }>;
 type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
@@ -24,7 +27,7 @@ export type Session = {
 export type Tool = { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> };
 export type Join = (options: { hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> }; tools?: Tool[] }) => Promise<Session>;
 
-const VERSION = '0.1.1';
+export const VERSION = '0.1.1';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
     "To get the user a file from an MCP server (an export, a download, a report or document to keep), call list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server's own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server's data.";
@@ -42,7 +45,7 @@ export function result(answer: ToolAnswer) {
     for (const b of answer.content ?? []) {
         if (b.type === 'text') parts.push(String(b.text));
         else if (b.type === 'resource_link' || typeof (b.resource as { text?: unknown } | undefined)?.text === 'string') parts.push(JSON.stringify(b));
-        else parts.push(`The tool also returned data of a type (${String(b.type)}) that mcp-files does not pass to Copilot.`);
+        else parts.push(`The tool also returned data of a type (${String(b.type)}) that ${import.meta.filesLabel ?? 'mcp-files'} does not pass to Copilot.`);
     }
     return { textResultForLlm: secrets.scrub(parts.join('\n\n')), resultType: answer.isError ? ('failure' as const) : ('success' as const) };
 }
@@ -74,7 +77,7 @@ export function askCopilot(session: Session, callSignal: AbortSignal, timeoutMs 
             for (const [index, text] of parts.entries()) {
                 const last = index === parts.length - 1;
                 const positive = last ? YES : MORE;
-                const title = parts.length > 1 ? `mcp-files (part ${index + 1} of ${parts.length})` : 'mcp-files';
+                const title = parts.length > 1 ? `${import.meta.filesLabel ?? 'mcp-files'} (part ${index + 1} of ${parts.length})` : (import.meta.filesLabel ?? 'mcp-files');
                 const answer = await elicit({ message: `${title}\n${text}`, requestedSchema: { type: 'object', properties: { decision: { type: 'string', title: 'Your choice', enum: [NO, positive] } }, required: ['decision'] } });
                 if (answer.action !== 'accept') return { action: answer.action };
                 if (answer.content?.decision !== positive) return { action: 'decline' };

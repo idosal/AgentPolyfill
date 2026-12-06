@@ -1,11 +1,7 @@
-// Bundles the extension, with the shared client (../core), into plugin/extensions/mcp-files/extension.mjs, so the
-// installed folder runs on its own. Copilot provides its own SDK module. The bundle is committed;
-// `node build.mjs --check` (and the tests) fail when it is stale.
-//
-//   node build.mjs [file]    build the bundle, or into the file given
-//   node build.mjs --check   fail if the committed bundle is not what the sources build
+// Build the standalone plugin and the Files copy, or check their committed bytes with --check.
+// A positional filename builds only the standalone extension at that path.
 import { build } from 'esbuild';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,10 +17,8 @@ const oneSdk = {
         b.onResolve({ filter: /^@modelcontextprotocol\/client/ }, (a) => (a.resolveDir === resolveDir ? undefined : b.resolve(a.path, { resolveDir, kind: a.kind })));
     }
 };
-const result = await build({
+const options = {
     absWorkingDir: root,
-    entryPoints: ['src/extension.ts'],
-    outfile: out,
     write: !check,
     platform: 'node',
     format: 'esm',
@@ -41,11 +35,27 @@ const result = await build({
     // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
     banner: { js: 'import { createRequire as __agentpolyfillRequire } from "node:module"; const require = __agentpolyfillRequire(import.meta.url);' },
     logLevel: check ? 'silent' : 'info'
-});
+};
+const full = await build({ ...options, define: { 'import.meta.filesLabel': 'undefined' }, entryPoints: ['src/extension.ts'], outfile: out });
+const outputs = full.outputFiles ?? [];
+if (!given) {
+    const copy = await build({
+        ...options, define: { 'import.meta.filesLabel': '"Files"' },
+        entryPoints: ['src/bundled.ts'], outfile: resolve(root, 'bundle/bundle.mjs'),
+        target: 'node22'
+    });
+    // Keep the settings command's status and diagnostics.
+    const choice = await build({ ...options, entryPoints: ['src/choice.ts'], outfile: resolve(root, 'bundle/choice.mjs'), drop: [], target: 'node22' });
+    outputs.push(...copy.outputFiles ?? [], ...choice.outputFiles ?? []);
+    const { name, version } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    const path = resolve(root, 'bundle/release.json');
+    const text = JSON.stringify({ extension: name, host: 'copilot', version }, null, 2) + '\n';
+    if (check) outputs.push({ path, text });
+    else writeFileSync(path, text);
+}
 if (check) {
-    if (result.outputFiles[0].text !== readFileSync(out, 'utf8')) {
-        console.error('plugin/extensions/mcp-files/extension.mjs is stale: run npm run build');
-        process.exit(1);
+    for (const file of outputs) {
+        if (file.text !== readFileSync(file.path, 'utf8')) throw Error(file.path + ' is stale: run npm run build');
     }
     console.log('the bundle is up to date');
 }
