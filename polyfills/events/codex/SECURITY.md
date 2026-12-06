@@ -213,11 +213,14 @@ instructions to the model, are what tell it apart from what you typed.
 The full plugin keeps its state in `$CODEX_HOME/mcp-events/` or
 `MCP_EVENTS_STATE`. A bundle keeps its state under
 `bundled-events/<owner>@<marketplace>/` in `CODEX_HOME` or the selected state directory.
-An owner that sets `ask` requires an explicit Turn on choice in a Codex form
-before the bundled runtime starts. A user dismissal or Not now saves a refusal.
-An unattended call, a hidden form and a timeout grant no access. The choice
+An owner that sets `ask` requires an explicit on answer from the settings command
+or the Codex form before the bundled runtime starts. A user dismissal or Not now saves a refusal.
+An unattended call, a hidden form and a timeout grant no new access. A saved off
+answer excludes the owner from both separate and combined service, even without `ask`. The choice
 lives under `$CODEX_HOME/bundled-events/<owner>@<marketplace>/choice`, even
 when watch storage uses a different directory.
+The installed helper accepts `--choice on`, `--choice off` and `--choice reset`
+for its verified plugin and marketplace. Reset restores the author's default.
 The helper requires real directories for both `bundled-events` and the
 owner folder to read, save or clear an answer. It accepts a saved approval
 only from a regular file with a single link.

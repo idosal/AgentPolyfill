@@ -44,7 +44,7 @@ On Codex 0.172.0, a plugin can ship Events for its local stdio and Streamable HT
 One copy can serve several publishers through its six tools. Each publisher
 has at most one serving copy per thread. Starting a watch uses Codex's normal approval. The bundle adds no skill or slash command.
 
-Copy these four files into one directory anywhere inside the owner plugin.
+Copy these five files into one directory anywhere inside the owner plugin.
 Keep the destination filenames shown here. [bundle-manifest.json](bundle-manifest.json) lists the same paths relative to this adapter.
 
 | Source in this repository | Destination in the owner plugin |
@@ -53,6 +53,7 @@ Keep the destination filenames shown here. [bundle-manifest.json](bundle-manifes
 | `polyfills/events/codex/plugin/dist/package.json` | `lib/events/package.json` |
 | `polyfills/events/codex/plugin/THIRD_PARTY_LICENSES.txt` | `lib/events/THIRD_PARTY_LICENSES.txt` |
 | `polyfills/events/codex/LICENSE` | `lib/events/LICENSE` |
+| `polyfills/events/codex/bundle/README.md` | `lib/events/README.md` |
 
 For a plugin named `alpha-kit`, add this entry to the `mcpServers` object in
 its existing MCP JSON file. Keep the other entries. Use the exact plugin name
@@ -92,28 +93,42 @@ the thread ID on tool calls. Other clients can connect and ping the helper.
 They receive an empty tool list and the helper starts no Events runtime.
 
 Put optional settings in `bundle.json` beside `helper.js`. With no file or
-with `{}`, Events starts without asking and can combine with other copies.
+with `{}`, Events starts without asking unless you have turned it off for this plugin.
+It can combine with other copies.
 In a JSON object, `ask` defaults to false and `combine` defaults to true.
 Both fields require booleans when present. An unreadable file, invalid JSON,
 a non-object, a nonboolean field value or a file over 16 KiB requires the
 question and keeps this owner separate. Use `{ "ask": true }` to ask.
 
-Until you choose, Codex lists the six tools. The first call in a turn you
-start in the TUI or composer opens a Codex form. For example, it asks
-“Turn on Events for alpha-kit? Codex can watch events on this plugin's own
-servers and wake this session when one arrives.” The choices are **Not now**
-and **Turn on**, in that order. Turn on continues the original call. Not now
-or dismissing the form keeps Events off and hides its tools in later sessions.
+When a plugin asks first and you have no saved answer, Codex lists the six tools.
+The first call in a turn you start in the TUI or composer requests a Codex form.
+It asks whether to turn on Events for the named plugin and gives the commands
+to change your answer.
+The choices are **Not now** and **Turn on**, in that order. **Turn on**
+continues the original call. **Not now** or dismissing the form keeps Events
+off and hides its tools in later sessions. Both answers give the command
+to reverse your choice, with the full path to the installed helper. A copy that
+starts without asking gives its off command on first use. How the TUI and composer
+display these commands is not confirmed in a live session.
 Codex still applies its usual approval to a watch.
 
-The answer belongs to the owner name and marketplace in `CODEX_HOME`. To
-change it, run `node <installed-bundle-folder>/helper.js --reset-choice` with
-the same Codex home, then start a new session and call an Events tool. Use
-the installed owner's copy while it is enabled and the full plugin is off.
-`codex plugin list --json` gives its marketplace, name and version. Inside
-the Codex home, its copy is in
-`plugins/cache/<marketplace>/<owner>/<version>/<bundle-folder>/`. The command
-clears either answer and lets you choose again in Codex.
+The answer belongs to the plugin name and marketplace in your Codex home.
+The default folder is `~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/lib/events/`.
+If `CODEX_HOME` is set, it replaces `~/.codex`. A plugin can choose another
+bundle folder in place of `lib/events`.
+
+To turn Events off for one plugin, run this command on macOS or Linux
+from any directory with the same Codex home. Use `--choice on` to turn it on again.
+
+```sh
+node "${CODEX_HOME:-$HOME/.codex}/plugins/cache/<marketplace>/<plugin>/<version>/lib/events/helper.js" --choice off
+```
+
+Fill in the marketplace, plugin name and installed version from
+`codex plugin list --json`. The plugin must be enabled, the full Events
+plugin disabled and Events enabled globally (`MCP_EVENTS_OFF` unset or `0`).
+Start a new Codex session to use the setting. To restore the author's default,
+use `--choice reset`. The older `--reset-choice` command also clears the answer.
 
 An unattended turn, including `codex exec`, cannot answer. If Codex lacks
 form support, hides the form, or the 30-second wait expires, Events stays
@@ -124,7 +139,8 @@ If the helper exits with a form open, its question marker expires after
 The owner manifest can name the MCP JSON file with a relative `mcpServers`
 path. The default is `.mcp.json`. The bundle checks its installed path,
 owner manifest and Codex's enabled server inventory. Each stdio upstream needs an
-explicit `cwd` inside the owner plugin, usually `"."`. Its command,
+explicit `cwd` inside the owner plugin, usually `"."`. Without it the server
+is omitted from the Events list without a message. Its command,
 arguments, working directory and environment must match the inventory.
 A name in the person's own configuration is reserved, even when disabled.
 `MCP_EVENTS_SERVERS` and `MCP_EVENTS_SKIP` can narrow the list.
@@ -132,7 +148,13 @@ A name in the person's own configuration is reserved, even when disabled.
 
 For Streamable HTTP, declare `url` in the plugin's MCP file. Optional
 `http_headers`, `env_http_headers` and `bearer_token_env_var` must match
-Codex's effective transport. A plugin server is skipped if it names `CODEX_HOME`,
+Codex's effective transport. If an HTTP server uses
+`"env_http_headers": { "X-Key": "TEAM_KEY" }`, also add `"TEAM_KEY"` to
+`env_vars` on the `<plugin>-events` launcher in this same MCP JSON file,
+and set the variable in the environment that starts Codex. This also applies
+to `bearer_token_env_var`. When a variable is missing or empty,
+`list_event_types` lists the server under `unavailable` and names the variable.
+A plugin server is skipped if it names `CODEX_HOME`,
 an `MCP_EVENTS_` setting or an owner’s `_EVENTS_PUBLIC_URL` or
 `_EVENTS_RECEIVER_PORT` setting as an HTTP credential. A combined copy can use a peer launcher's
 literal variables and variables forwarded to both launchers. A personal
@@ -201,7 +223,8 @@ Use `{ "combine": false }` in the owner's `bundle.json` to keep its servers
 on its own copy. Both settings can appear in the same file. An owner awaiting
 an answer offers its own tools. Turn on activates that copy for the rest of
 the session. From the next session it can join the other owners. An owner
-that declined stays outside the group.
+with a saved off answer stays outside the group. For plugins that normally start
+without asking, the serving helper must be version 0.4.4 or later to honor that answer.
 
 The serving copy connects only to verified upstreams declared by the
 participating owners. Tool answers identify the declaring plugin. A wake

@@ -1,9 +1,20 @@
 // The choice belongs to the installed owner across versions and state overrides.
-import { closeSync, constants, fstatSync, openSync, readSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, openSync, readSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, renameSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Ask } from './mcp-server.ts';
 
 type Choice = 'on' | 'off' | 'pending';
+
+export function choiceCommand(entry: string, setting: 'on' | 'off' | 'reset'): string {
+    // Quote the absolute path for PowerShell on Windows or a POSIX shell.
+    const quoted = process.platform === 'win32' ? entry.replace(/[$`]/g, '`$&') : entry.replace(/["$`\\]/g, '\\$&');
+    return `node "${quoted}" --choice ${setting}`;
+}
+
+export function onNotice(name: string, entry: string): string {
+    return `Events is on for ${name}. To turn it off, run ${choiceCommand(entry, 'off')}.`;
+}
 
 export function bundleSettings(entry: string): { ask: boolean; combine: boolean } {
     const file = join(dirname(entry), 'bundle.json');
@@ -75,6 +86,21 @@ export function resetChoice(file: string): void {
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 }
 
+// Replace the directory entry atomically, without writing through any existing link.
+export function setChoice(file: string, setting: 'on' | 'off'): void {
+    const dir = choiceDirectory(file, true);
+    const temp = join(dir, 'choice-' + randomUUID());
+    const fd = openSync(temp, 'wx', 0o600);
+    try {
+        try { writeFileSync(fd, setting + '\n'); }
+        finally { closeSync(fd); }
+        renameSync(temp, file);
+    } catch (error) {
+        unlinkSync(temp);
+        throw error;
+    }
+}
+
 // A form times out after 30 seconds. Allow another 30 seconds for cleanup.
 function freshQuestion(path: string): boolean {
     const marker = lstatSync(path, { throwIfNoEntry: false });
@@ -88,7 +114,7 @@ function removeQuestion(path: string): void {
 
 // Each contender publishes a unique claim before inspecting the others. At most
 // one sees no live competitor. Removing a dead claim cannot remove a newer one.
-export async function requestChoice(file: string, owner: string, ask: Ask): Promise<Choice | 'busy'> {
+export async function requestChoice(file: string, ask: () => ReturnType<Ask>): Promise<Choice | 'busy'> {
     const dir = choiceDirectory(file, true);
     const claim = mkdtempSync(join(dir, 'asking-' + process.pid + '-'));
     try {
@@ -111,7 +137,7 @@ export async function requestChoice(file: string, owner: string, ask: Ask): Prom
         }
         const saved = choice(file);
         if (saved !== 'pending') return saved;
-        const answer = await ask(`Turn on Events for ${owner}? Codex can watch events on this plugin's own servers and wake this session when one arrives.`);
+        const answer = await ask();
         const decision = answer?.action === 'accept' && (answer.content as { decision?: unknown } | undefined)?.decision;
         const reason = (answer?._meta as { codex_approval_cancellation_reason?: unknown } | undefined)?.codex_approval_cancellation_reason;
         const dismissed = answer?.action === 'cancel' && (reason === undefined || reason === 'user');
@@ -119,7 +145,11 @@ export async function requestChoice(file: string, owner: string, ask: Ask): Prom
         choiceDirectory(file);
         if (!freshQuestion(claim)) return 'pending';
         const result = decision === 'on' ? 'on' : 'off';
-        writeFileSync(file, result + '\n', { mode: 0o600, flag: 'wx' });
+        try { writeFileSync(file, result + '\n', { mode: 0o600, flag: 'wx' }); }
+        catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'EEXIST') return choice(file);
+            throw e;
+        }
         return result;
     } finally {
         choiceDirectory(file);

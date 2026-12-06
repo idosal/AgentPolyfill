@@ -83,10 +83,10 @@ async function phase(label, full, watches, off = false) {
     const stock = label === 'partial-peer';
     const combined = stock || label === 'combined' || label === 'restored';
     if (stock || label === 'partial') writeFileSync(partialOwner, owners[stock ? 1 : 0]);
-    const refused = label === 'refused';
+    const onlyOwner = label === 'refused' ? owners[1] : label === 'default-off' ? owners[0] : undefined;
     const prompt = ({ bundled: 'on', refuse: 'no', dismiss: 'cancel' })[label];
     const quiet = ['unattended', 'refuse', 'dismiss'].includes(label);
-    const names = off ? [] : refused ? [owners[1] + '-events'] : full ? ['mcp-events'] : combined && !stock ? [owners[0] + '-events'] : owners.map(o => o + '-events');
+    const names = off ? [] : onlyOwner ? [onlyOwner + '-events'] : full ? ['mcp-events'] : combined && !stock ? [owners[0] + '-events'] : owners.map(o => o + '-events');
     const serverFor = owner => full ? 'mcp-events' : (combined ? owners[0] : owner) + '-events';
     const actions = names.map(name => ({ namespace: ns(name), name: 'list_event_types', arguments: {} }));
     if (watches) for (const owner of owners) actions.push({ namespace: ns(serverFor(owner)), name: 'watch_event', arguments: { server: owner, event: 'ticket.created' } });
@@ -249,6 +249,9 @@ async function phase(label, full, watches, off = false) {
             const result = calls.find(c => c.tool === 'list_event_types' && c.server === name)?.result;
             const content = result?.content[0].text;
             assert.ok(content, JSON.stringify(calls));
+            if (label === 'bundled') {
+                assert.match(result.content[1].text, /To turn it off, run node ".+\/helper\.js" --choice off\.$/);
+            }
             if (stock && name === owners[1] + '-events') {
                 assert.match(content, /already served.*alpha-kit-events/);
                 console.log(label, name, 'defers to alpha-kit-events');
@@ -367,14 +370,27 @@ try {
     assert.equal(JSON.parse(codex('plugin', 'list', '--json')).installed.find(p => p.name === 'mcp-events').enabled, false);
     await phase('restored', false, false);
     await phase('off', false, false, true);
-    const alpha = JSON.parse(codex('plugin', 'list', '--json')).installed.find(p => p.name === owners[0]);
-    const reset = () => execFileSync(process.execPath, [join(home, 'plugins/cache/local-events', alpha.name, alpha.version, 'lib/events/helper.js'), '--reset-choice'], { env, cwd: dir });
-    reset();
+    const installed = JSON.parse(codex('plugin', 'list', '--json')).installed;
+    function setChoice(name, value) {
+        const plugin = installed.find(p => p.name === name);
+        const root = join(home, 'plugins/cache/local-events', name, plugin.version);
+        const { mcpServers } = JSON.parse(readFileSync(join(root, '.mcp.json'), 'utf8'));
+        const helper = join(root, mcpServers[name + '-events'].args[0]);
+        execFileSync(process.execPath, [helper, '--choice', value], { env, cwd: dir });
+    }
+    setChoice(owners[0], 'off');
+    await phase('refused', false, false);
+    setChoice(owners[0], 'on');
+    setChoice(owners[1], 'off');
+    await phase('default-off', false, false);
+    setChoice(owners[1], 'on');
+    await phase('restored', false, false);
+    setChoice(owners[0], 'reset');
     await phase('exec', false, false);
     await phase('unattended', false, false);
     await phase('refuse', false, false);
     await phase('refused', false, false);
-    reset();
+    setChoice(owners[0], 'reset');
     await phase('dismiss', false, false);
     await phase('refused', false, false);
 } finally {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread } from 'node:worker_threads';
 import { bundleResults } from './bundle-results.ts';
-import { choice, choiceFile, requestChoice, resetChoice } from './bundle-choice.ts';
+import { choice, choiceCommand, choiceFile, onNotice, requestChoice, resetChoice, setChoice } from './bundle-choice.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
 import { serve, type ServerOptions } from './mcp-server.ts';
 import { threadOf } from './meta.ts';
@@ -17,19 +17,51 @@ if (!isMainThread) {
     const { runOwner } = await import('./combined.ts');
     await runOwner();
 } else {
-    main();
+    try { main(); }
+    catch (error) {
+        console.error((error as Error).message);
+        process.exitCode = 1;
+    }
 }
 
 function main() {
     const entry = realpathSync(fileURLToPath(import.meta.url));
     const home = codexHome();
-    const mode = process.argv[2];
-    if (mode === '--reset-choice') {
+    const args = process.argv.slice(2);
+    const [mode, value] = args;
+    const bundledEntry = requiresBundle(entry);
+    const setting = args.length === 1 && mode === '--reset-choice' ? 'reset' :
+        args.length === 2 && mode === '--choice' && (value === 'on' || value === 'off' || value === 'reset') ? value : undefined;
+    const usage = bundledEntry
+        ? `Invalid Events arguments. Run ${choiceCommand(entry, 'off')}, or replace off with on or reset.`
+        : 'Invalid arguments for the full Events helper. Run codex plugin list --json to find your plugin.';
+    if (setting && bundledEntry) {
+        const command = choiceCommand(entry, setting);
+        if (process.env.MCP_EVENTS_OFF === '1') throw Error(`Events is disabled by MCP_EVENTS_OFF=1. Unset it, then run ${command}.`);
         const owner = bundlePlan(entry, home, process.env)?.owner;
-        if (!owner) throw Error('Run the installed helper of an enabled owner with the full Events plugin disabled.');
-        resetChoice(choiceFile(home, owner.id));
-        console.log('Choice cleared. Start a new Codex session to choose again.');
+        if (!owner) throw Error('Codex could not verify this copy. Check CODEX_HOME, then run codex plugin list --json to find the enabled plugin and check that the full Events plugin is off.');
+        const file = choiceFile(home, owner.id);
+        try {
+            if (setting === 'reset') resetChoice(file);
+            else setChoice(file, setting);
+        } catch { throw Error(`Could not change the Events answer. Check folder permissions, then run ${command}.`); }
+        if (setting === 'reset') console.log(`Cleared the Events answer for ${owner.name}. New Codex sessions use the plugin default.`);
+        else {
+            const other = setting === 'on' ? 'off' : 'on';
+            console.log(`Events is ${setting} for ${owner.name} in new Codex sessions. To turn it ${other}, run ${choiceCommand(entry, other)}.`);
+        }
         return;
+    }
+    if (args.length && !(args.length === 1 && mode === '--bundled')) throw Error(usage);
+    if (mode === undefined && bundledEntry) {
+        if (process.stdin.isTTY) throw Error(usage);
+        // Older launchers send MCP over stdin without a flag. An empty invocation has neither.
+        process.stdin.once('end', () => {
+            if (!process.stdin.readableDidRead) {
+                console.error(usage);
+                process.exitCode = 1;
+            }
+        });
     }
     const idle: ServerOptions = {
         name: 'mcp-events', title: 'Events', version: VERSION, instructions: '',
@@ -44,9 +76,8 @@ function main() {
     async function forCodex(): Promise<ServerOptions> {
         await sweepClaims(home).catch(() => {});
         const launcher = process.argv[1]!;
-        const bundled = mode === '--bundled' || requiresBundle(entry) || (launcher !== entry && requiresBundle(launcher));
+        const bundled = mode === '--bundled' || bundledEntry || (launcher !== entry && requiresBundle(launcher));
         if (!bundled) {
-            if (mode) throw Error('Unknown Events helper option.');
             const { runtime } = await import('./runtime.ts');
             return runtime();
         }
@@ -87,6 +118,7 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
     }
 
     const { name, instructions, tools } = wordsFor(owner.name);
+    const turnOn = choiceCommand(entry, 'on');
     let permission: Promise<string> | undefined;
     let active: ServerOptions | undefined;
     let closed = false;
@@ -98,7 +130,7 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
             if (active) active.onClose();
             else process.exit(0);
         },
-        async call(tool, args, meta, ask) {
+        async call(tool, args, meta, ask, setNotice) {
             if (!tools.some(t => t.name === tool)) return { text: 'Unknown Events tool.', isError: true };
             const thread = threadOf(meta);
             if (!thread) return { text: 'Events needs the Codex thread ID on this call.', isError: true };
@@ -108,21 +140,25 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
                 const trigger = (meta['x-codex-turn-metadata'] as { turn_trigger?: unknown })?.turn_trigger;
                 let answer: string = choice(file);
                 if (answer === 'pending' && ask && (trigger === 'user' || trigger === 'composer')) {
-                    permission ??= requestChoice(file, owner.name, ask).catch(() => 'pending');
+                    let askedHere = false;
+                    permission ??= requestChoice(file, () => {
+                        askedHere = true;
+                        return ask(`Turn on Events for ${owner.name}? ${owner.name}'s servers can then notify Codex (for example when a job finishes), and Codex starts a turn in this session when they do. To change your answer later, run ${turnOn} or ${choiceCommand(entry, 'off')}.`);
+                    }).catch(() => 'pending');
                     answer = await permission;
                     if (answer === 'busy') permission = undefined;
+                    if (askedHere && answer === 'on') setNotice?.(onNotice(owner.name, entry));
                 }
                 if (answer !== 'on') {
-                    const how = answer === 'off'
-                        ? 'Run the installed helper with --reset-choice, then start a new session to choose Turn on.'
-                        : 'Call an Events tool in a new interactive Codex session and choose Turn on.';
-                    return { text: `Events is off for ${owner.name}. ${how}`, isError: true };
+                    // This reply reaches the model, so it says whose decision turning it on is.
+                    return { text: `Events is off for ${owner.name}. Turning it on is the person's choice. They can run ${turnOn}.`, isError: true };
                 }
             }
             if (!active) {
                 const { runtime } = await import('./runtime.ts');
                 if (closed) return { text: 'Events is closed.', isError: true };
                 if (!active) {
+                    if (owner.defaultEntry) setNotice?.(onNotice(owner.name, entry));
                     const table = plan.rows && readCodexServers(process.env, undefined, { pluginScope: owner, inventoryRows: plan.rows });
                     active = runtime(owner, undefined, table);
                 }

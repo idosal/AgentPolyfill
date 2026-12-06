@@ -20,7 +20,7 @@ export type ServerOptions = {
     endAfterList?: boolean;
     sessionStart?: (meta: Json) => Promise<boolean>;
     tools: () => readonly ToolSpec[];
-    call: (name: string, args: Json, meta: Json, ask?: Ask) => Promise<CallResult>;
+    call: (name: string, args: Json, meta: Json, ask?: Ask, setNotice?: (text: string) => void) => Promise<CallResult>;
     /** The client went away (end of standard input). */
     onClose: () => void;
     log?: (s: string) => void;
@@ -124,6 +124,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                 const args = isObject(params.arguments) ? params.arguments : {};
                 const meta = isObject(params._meta) ? params._meta : {};
                 let r: CallResult;
+                let notice: string | undefined;
                 try {
                     if (name === 'events_session_start' && o.sessionStart) {
                         const update = (show: boolean) => {
@@ -136,13 +137,15 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                         void o.sessionStart(meta).then(update, () => update(false));
                         r = { text: '' };
                     } else {
-                        r = await o.call(name, args, meta, canAsk ? message => ask(m.id, message) : undefined);
+                        r = await o.call(name, args, meta, canAsk ? message => ask(m.id, message) : undefined, text => { notice = text; });
                     }
                 } catch (e) {
                     o.log?.(`tools/call ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
                     r = { text: `${o.name} failed to answer this call; its log says why.`, isError: true };
                 }
-                return reply(m.id, { content: [{ type: 'text', text: r.text }], isError: r.isError === true });
+                const content = [{ type: 'text', text: r.text }];
+                if (notice) content.push({ type: 'text', text: notice });
+                return reply(m.id, { content, isError: r.isError === true });
             }
             default:
                 return error(m.id, -32601, 'Method not found');

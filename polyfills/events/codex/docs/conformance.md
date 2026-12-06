@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Codex
 
-The Codex Events adapter 0.4.3 implements the Final text of SEP-3415 with
+The Codex Events adapter 0.4.4 implements the Final text of SEP-3415 with
 the [shared client](../../core). The [clause table](../../claude-code/docs/conformance.md)
 covers 86 client clauses. With `MCP_EVENTS_PRE_STANDARD=off`, 80 apply and
 6 are inapplicable. The default has two documented exceptions, CAP-2 and
@@ -44,7 +44,9 @@ belong to an owner and a thread under `bundled-events/<owner>@<marketplace>/` (S
 Its wake identifies the tool namespace for those event IDs. An inactive
 bundle creates no watch and makes no Events requests. A bundle with `ask`
 enabled can list tools before consent. It makes its first upstream request
-only after the person chooses Turn on in a Codex form. A combined namespace
+only after the person chooses Turn on in a Codex form or runs the installed
+helper with `--choice on`. In a new session a saved off excludes the owner
+from separate and combined service, regardless of `ask`. A combined namespace
 identifies the declaring owner in its answers and wake messages. Each
 declaring owner keeps its client identity, watches, cursors, stored events
 and wake budget when the serving plugin changes.

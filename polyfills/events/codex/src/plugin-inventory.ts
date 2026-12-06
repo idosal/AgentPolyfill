@@ -78,7 +78,13 @@ function installed(env: NodeJS.ProcessEnv): Table[] | undefined {
     return list.installed.filter(p => p.installed && p.enabled);
 }
 
-type BundlePlan = { owner: Plugin; members: Plugin[]; pending?: boolean; follower?: boolean; wait?: boolean; rows?: unknown[] };
+export type BundleMember = Plugin & { defaultEntry?: string };
+type BundlePlan = { owner: BundleMember; members: BundleMember[]; pending?: boolean; follower?: boolean; wait?: boolean; rows?: unknown[] };
+
+function permission(home: string, plugin: Plugin, ask: boolean) {
+    const answer = choice(choiceFile(home, plugin.id));
+    return answer === 'pending' && !ask ? 'on' : answer;
+}
 
 function bundleEntry(plugin: Plugin): string | undefined {
     if (plugin.name === 'mcp' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plugin.name)) return;
@@ -127,19 +133,18 @@ export function bundlePlan(entry: string, home: string, env: NodeJS.ProcessEnv):
     const enabled = installed(env);
     if (!enabled || enabled.some(p => p.name === 'mcp-events')) return;
     const path = realpathSync(entry);
-    let owner: Plugin | undefined;
+    let owner: BundleMember | undefined;
     for (const row of enabled) {
         const plugin = installedCopy(row, home, path);
         if (plugin && bundleEntry(plugin) === path) { owner = plugin; break; }
     }
     if (!owner) return;
-    const solo = { owner, members: [owner] };
     const settings = bundleSettings(path);
-    if (settings.ask) {
-        const answer = choice(choiceFile(home, owner.id));
-        if (answer === 'off') return { owner, members: [] };
-        if (answer === 'pending') return { ...solo, pending: true };
-    }
+    const answer = permission(home, owner, settings.ask);
+    if (answer === 'off') return { owner, members: [] };
+    if (!settings.ask) owner.defaultEntry = path;
+    const solo = { owner, members: [owner] };
+    if (answer === 'pending') return { ...solo, pending: true };
     if (!settings.combine) return solo;
     const backup = { ...solo, wait: true };
     if (enabled.length > 128) return backup;
@@ -153,7 +158,7 @@ export function bundlePlan(entry: string, home: string, env: NodeJS.ProcessEnv):
             return ['CODEX_HOME', 'HOME', 'PATH', 'MCP_EVENTS_CODEX_BIN', 'MCP_EVENTS_CODEX_REMOTE'].map(key => env[key]);
         };
         const ownControls = controls(owner);
-        const candidates: { plugin: Plugin; version: string[] }[] = [];
+        const candidates: { plugin: BundleMember; version: string[] }[] = [];
         for (const row of enabled) {
             const key = row.name + '-events';
             const effective = rows.find(r => table(r) && r.name === key && r.enabled === true && !r.disabled_reason);
@@ -167,9 +172,12 @@ export function bundlePlan(entry: string, home: string, env: NodeJS.ProcessEnv):
                 !matches(declared, effective.transport, plugin.root, env, true)) return fallback;
             if (table(declared.env) && declared.env.MCP_EVENTS_OFF === '1') continue;
             const options = bundleSettings(file);
-            if (!options.combine || (options.ask && choice(choiceFile(home, plugin.id)) !== 'on')) continue;
+            if (!options.combine || permission(home, plugin, options.ask) !== 'on') continue;
             if (!isDeepStrictEqual(controls(plugin), ownControls)) return fallback;
-            candidates.push({ plugin, version: versionAt(file) });
+            const version = versionAt(file);
+            // Older installed helpers cannot run the direct settings command.
+            const defaultEntry = !options.ask && newest(version, ['0', '4', '4']) <= 0 ? file : undefined;
+            candidates.push({ plugin: { ...plugin, defaultEntry }, version });
         }
         if (!candidates.some(c => c.plugin.id === owner.id) || new Set(candidates.map(c => c.plugin.name)).size !== candidates.length) return fallback;
         candidates.sort((a, b) => newest(a.version, b.version) || (a.plugin.name < b.plugin.name ? -1 : 1));

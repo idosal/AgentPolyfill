@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { bundleSettings, choice, choiceFile, requestChoice, resetChoice } from '../src/bundle-choice.ts';
+import { bundleSettings, choice, choiceFile, requestChoice, resetChoice, setChoice } from '../src/bundle-choice.ts';
 import { bundlePlan, requiresBundle } from '../src/plugin-inventory.ts';
 import { readCodexServers } from '../src/codex-config.ts';
 import { Helper, FIXTURE, PLUGIN, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
@@ -152,6 +152,31 @@ test('plugin HTTP servers need one enabled owner and the declared effective cred
     assert.equal(read(), undefined);
 });
 
+test('the installed copy explains a missing HTTP variable and silently omits stdio without cwd', async () => {
+    const x = installation(['alpha-kit']);
+    const file = join(x.roots[0]!, '.mcp.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const noCwd = { ...config.mcpServers['alpha-kit'] };
+    delete noCwd.cwd;
+    config.mcpServers.noCwd = noCwd;
+    x.rows.push({ ...x.rows[0], name: 'noCwd' });
+    const http = { url: 'https://publisher.invalid/events', env_http_headers: { 'X-Key': 'TEAM_KEY' } };
+    config.mcpServers.tickets = http;
+    x.rows.push({ name: 'tickets', enabled: true, auth_status: 'unknown', transport: {
+        type: 'streamable_http', ...http, http_headers: null, bearer_token_env_var: null, http_headers_helper: null
+    } });
+    writeFileSync(file, JSON.stringify(config));
+    x.listed();
+    const h = x.start(0);
+    try {
+        const r = await h.call('list_event_types', {}, newThread());
+        assert.equal(r.isError, false, r.text);
+        const { servers, unavailable } = JSON.parse(r.text.slice(r.text.indexOf('\n') + 1));
+        assert.deepEqual(servers.map((s: { server: string }) => s.server), ['alpha-kit']);
+        assert.deepEqual(unavailable, [{ plugin: 'alpha-kit', name: 'tickets', why: 'its credentials come from the environment variable TEAM_KEY, which Codex does not pass to this plugin\'s helper (see "Servers that need credentials" in the README)' }]);
+    } finally { await h.stop(); }
+});
+
 test('full discovery includes effective plugin servers and keeps explicit config, scope and identity', async () => {
     const x = installation();
     x.listed(true);
@@ -285,6 +310,88 @@ test('hosts sharing the personal config reader keep their original discovery sco
 const preferences = (root: string, contents: string) => writeFileSync(join(root, 'lib/events/bundle.json'), contents);
 const countTools = async (h: Helper) => ((await h.request('tools/list')).result as { tools: unknown[] }).tools.length;
 
+test('a default copy with a saved off offers no tools', async () => {
+    const x = installation(['alpha-kit']);
+    const dir = join(x.w.codexHome, 'bundled-events/alpha-kit@local');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'choice'), 'off\n');
+    const h = x.start(0);
+    try {
+        assert.equal(await countTools(h), 0);
+        assert.deepEqual(h.forms, []);
+        assert.deepEqual(x.w.fixtureMethods(), []);
+    } finally { await h.stop(); }
+});
+
+test('a combined helper skips a default peer with a saved off', async () => {
+    const x = installation(['alpha-kit', 'beta-kit', 'gamma-kit'], true);
+    const dir = join(x.w.codexHome, 'bundled-events/beta-kit@local');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'choice'), 'off\n');
+    const leader = x.start(0);
+    try {
+        assert.deepEqual(await catalog(leader), ['alpha-kit', 'gamma-kit']);
+        assert.deepEqual(leader.forms, []);
+        assert.equal(existsSync(join(dir, 'threads')), false);
+    } finally { await leader.stop(); }
+});
+
+for (const ask of [true, false]) {
+    test(`direct settings work before any question with ask=${ask}`, async () => {
+        const x = installation(['alpha-kit']);
+        preferences(x.roots[0]!, JSON.stringify({ ask }));
+        const entry = realpathSync(join(x.roots[0]!, 'lib/events/helper.js'));
+        const file = choiceFile(x.w.codexHome, 'alpha-kit@local');
+        for (const value of ['off', 'on', 'reset'] as const) {
+            const r = spawnSync(process.execPath, [entry, '--choice', value], { cwd: x.w.dir, env: x.env, encoding: 'utf8' });
+            assert.equal(r.status, 0, r.stderr);
+            assert.equal(r.stderr, '');
+            const other = value === 'on' ? 'off' : 'on';
+            assert.equal(r.stdout, value === 'reset' ? 'Cleared the Events answer for alpha-kit. New Codex sessions use the plugin default.\n' :
+                `Events is ${value} for alpha-kit in new Codex sessions. To turn it ${other}, run node "${entry}" --choice ${other}.\n`);
+            assert.equal(choice(file), value === 'reset' ? 'pending' : value);
+            const h = x.start(0);
+            try {
+                if (value === 'off') {
+                    assert.equal(await countTools(h), 0);
+                    assert.deepEqual(x.w.fixtureMethods(), []);
+                } else {
+                    h.answerForm = () => ({ action: 'accept', content: { decision: 'no' } });
+                    const result = await h.call('list_event_types', {}, newThread());
+                    const pending = value === 'reset' && ask;
+                    assert.equal(result.isError, pending, result.text);
+                    assert.equal(h.forms.length, pending ? 1 : 0);
+                    if (!ask) {
+                        assert.equal(result.notice, `Events is on for alpha-kit. To turn it off, run node "${entry}" --choice off.`);
+                        assert.equal((await h.call('list_watches', {}, newThread())).notice, undefined);
+                    }
+                }
+            } finally { await h.stop(); }
+        }
+    });
+}
+
+test('combined notices give each default plugin its own command and respect the result on restart', async () => {
+    const x = installation(['alpha-kit', 'beta-kit', 'older'], true);
+    version(x.roots[2]!, '0.4.3');
+    const entries = x.roots.map(root => realpathSync(join(root, 'lib/events/helper.js')));
+    const h = x.start(0);
+    try {
+        const r = await h.call('list_event_types', {}, newThread());
+        assert.equal(r.notice, ['alpha-kit', 'beta-kit'].map((name, i) =>
+            `Events is on for ${name}. To turn it off, run node "${entries[i]}" --choice off.`).join('\n'));
+        assert.deepEqual(h.forms, []);
+        assert.equal((await h.call('list_watches', {}, newThread())).notice, undefined);
+    } finally { await h.stop(); }
+    const command = (value: string) => execFileSync(process.execPath, [entries[1]!, '--choice', value], { cwd: x.w.dir, env: x.env });
+    for (const value of ['off', 'on']) {
+        command(value);
+        const leader = x.start(0);
+        try { assert.deepEqual(await catalog(leader), value === 'off' ? ['alpha-kit', 'older'] : ['alpha-kit', 'beta-kit', 'older']); }
+        finally { await leader.stop(); }
+    }
+});
+
 for (const [label, response, allowed, remembered] of [
     ['turn on', { action: 'accept', content: { decision: 'on' } }, true, true],
     ['not now', { action: 'accept', content: { decision: 'no' } }, false, true],
@@ -303,15 +410,21 @@ for (const [label, response, allowed, remembered] of [
             const result = await h.call('list_event_types', {}, newThread(), 'composer');
             assert.equal(h.forms.length, 1);
             const form = h.forms[0]!;
-            assert.match(String(form.message), /alpha-kit/);
+            const command = `node "${realpathSync(join(x.roots[0]!, 'lib/events/helper.js'))}" --choice`;
+            assert.equal(form.message, `Turn on Events for alpha-kit? alpha-kit's servers can then notify Codex (for example when a job finishes), and Codex starts a turn in this session when they do. To change your answer later, run ${command} on or ${command} off.`);
             const schema = form.requestedSchema as { properties: { decision: { enumNames: string[] } } };
             assert.deepEqual(schema.properties.decision.enumNames, ['Not now', 'Turn on']);
-            if (allowed) assert.match(result.text, /"server": "alpha-kit"/);
-            else {
-                assert.match(result.text, /off for alpha-kit/i);
+            const off = `Events is off for alpha-kit. Turning it on is the person's choice. They can run ${command} on.`;
+            if (allowed) {
+                assert.match(result.text, /"server": "alpha-kit"/);
+                assert.equal(result.notice, `Events is on for alpha-kit. To turn it off, run ${command} off.`);
+            } else {
+                assert.equal(result.text, off);
                 assert.deepEqual(x.w.fixtureMethods(), []);
             }
-            await h.call('list_watches', {}, newThread());
+            const later = await h.call('list_watches', {}, newThread());
+            if (!allowed && remembered) assert.equal(later.text, off);
+            assert.equal(later.notice, undefined);
             assert.equal(h.forms.length, 1);
         } finally { await h.stop(); }
         const next = x.start(0);
@@ -350,6 +463,20 @@ test('unattended calls and full plugin never prompt or start the bundled runtime
     finally { await full.stop(); }
 });
 
+test('an accepted answer still confirms how to reverse it if the requested operation fails', async () => {
+    const x = installation(['alpha-kit']);
+    preferences(x.roots[0]!, '{"ask":true}');
+    writeFileSync(x.w.state, 'unavailable');
+    const h = x.start(0, { MCP_EVENTS_STATE: x.w.state });
+    try {
+        h.answerForm = () => ({ action: 'accept', content: { decision: 'on' } });
+        const r = await h.call('list_event_types', {}, newThread());
+        assert.equal(choice(choiceFile(x.w.codexHome, 'alpha-kit@local')), 'on');
+        assert.equal(r.isError, true);
+        assert.ok(r.notice?.includes(`node "${realpathSync(join(x.roots[0]!, 'lib/events/helper.js'))}" --choice off`));
+    } finally { await h.stop(); }
+});
+
 test('malformed settings ask and each owner has its own choice', async () => {
     for (const settings of ['{', '{"ask":"no"}', '{"ask":null}']) {
         const x = installation();
@@ -380,8 +507,73 @@ test('the installed command clears either choice and the next form can reverse i
             assert.equal((await h.call('list_watches', {}, newThread())).isError, decision === 'no');
             assert.equal(h.forms.length, 1);
         } finally { await h.stop(); }
-        assert.match(execFileSync(process.execPath, [entry, '--reset-choice'], { env: x.env, encoding: 'utf8' }), /choice cleared/i);
+        assert.equal(execFileSync(process.execPath, [entry, '--reset-choice'], { env: x.env, encoding: 'utf8' }), 'Cleared the Events answer for alpha-kit. New Codex sessions use the plugin default.\n');
     }
+});
+
+test('settings errors give one actionable line and leave the saved answer alone', () => {
+    const x = installation(['alpha-kit']);
+    const entry = realpathSync(join(x.roots[0]!, 'lib/events/helper.js'));
+    const command = `node "${entry}" --choice`;
+    const file = choiceFile(x.w.codexHome, 'alpha-kit@local');
+    const folder = join(x.w.codexHome, 'bundled-events/alpha-kit@local');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, 'off\n');
+    function fails(helper: string, args: string[], env: NodeJS.ProcessEnv, message: string, nodeArgs: string[] = []) {
+        const r = spawnSync(process.execPath, [...nodeArgs, helper, ...args], { cwd: x.w.dir, env, encoding: 'utf8', timeout: 5000 });
+        assert.equal(r.error, undefined);
+        assert.equal(r.status, 1);
+        assert.equal(r.stdout, '');
+        assert.ok(r.stderr.length < 1024, `unexpected ${r.stderr.length} bytes on stderr`);
+        assert.equal(r.stderr, message + '\n');
+    }
+    const unverified = "Codex could not verify this copy. Check CODEX_HOME, then run codex plugin list --json to find the enabled plugin and check that the full Events plugin is off.";
+    fails(entry, ['--reset-choice'], { ...x.env, CODEX_HOME: x.w.dir }, unverified);
+    for (const args of [['--reset-choice'], ['--choice', 'on'], ['typo']]) {
+        fails(join(PLUGIN, 'dist/helper.js'), args, x.env, 'Invalid arguments for the full Events helper. Run codex plugin list --json to find your plugin.');
+    }
+    x.listed(true);
+    fails(entry, ['--choice', 'on'], x.env, unverified);
+    x.listed();
+    for (const value of ['on', 'off', 'reset']) {
+        fails(entry, ['--choice', value], { ...x.env, MCP_EVENTS_OFF: '1' },
+            `Events is disabled by MCP_EVENTS_OFF=1. Unset it, then run ${command} ${value}.`);
+    }
+    const usage = `Invalid Events arguments. Run ${command} off, or replace off with on or reset.`;
+    for (const args of [[], ['--choice'], ['--choice', 'yes'], ['--choice', 'off', 'extra'], ['--reset-choices'], ['--reset-choice', 'extra'], ['--bundled', '--reset-choice']]) {
+        fails(entry, args, x.env, usage);
+    }
+    fails(entry, [], x.env, usage,
+        ['--import', "data:text/javascript,Object.defineProperty(process.stdin,'isTTY',{value:true})"]);
+    assert.equal(readFileSync(file, 'utf8'), 'off\n');
+    renameSync(file, file + '.saved');
+    mkdirSync(file);
+    for (const value of ['on', 'off', 'reset']) {
+        fails(entry, ['--choice', value], x.env, `Could not change the Events answer. Check folder permissions, then run ${command} ${value}.`);
+    }
+    assert.deepEqual(readdirSync(folder).sort(), ['choice', 'choice.saved']);
+});
+
+test('the displayed on command works from another directory with shell characters in the installed path', { skip: process.platform === 'win32' }, async () => {
+    const x = installation(['alpha-kit']);
+    const root = x.roots[0]!;
+    preferences(root, '{"ask":true}');
+    const folder = 'events "$HOME"';
+    renameSync(join(root, 'lib/events'), join(root, 'lib', folder));
+    const file = join(root, '.mcp.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    config.mcpServers['alpha-kit-events'].args[0] = `./lib/${folder}/helper.js`;
+    writeFileSync(file, JSON.stringify(config));
+    const h = new Helper(x.env, join(root, 'lib', folder, 'helper.js'), ['--bundled']);
+    try {
+        h.answerForm = () => ({ action: 'accept', content: { decision: 'no' } });
+        const r = await h.call('list_event_types', {}, newThread());
+        const command = r.text.match(/They can run (node .+ --choice on)\.$/)?.[1];
+        assert.ok(command, r.text);
+        assert.equal(choice(choiceFile(x.w.codexHome, 'alpha-kit@local')), 'off');
+        execFileSync('/bin/sh', ['-c', command], { cwd: x.w.dir, env: x.env });
+        assert.equal(choice(choiceFile(x.w.codexHome, 'alpha-kit@local')), 'on');
+    } finally { await h.stop(); }
 });
 
 const allOwners = ['beta-kit', 'alpha-kit', 'gamma-kit'];
@@ -415,11 +607,11 @@ test('a live PID holds a fresh question marker only until the form and its margi
     mkdirSync(marker, { recursive: true });
     let questions = 0;
     const ask = async () => { questions++; return { action: 'accept', content: { decision: 'no' } }; };
-    assert.equal(await requestChoice(file, 'alpha-kit', ask), 'busy');
+    assert.equal(await requestChoice(file, ask), 'busy');
     assert.equal(questions, 0);
     const old = new Date(Date.now() - 90_000);
     utimesSync(marker, old, old);
-    assert.equal(await requestChoice(file, 'alpha-kit', ask), 'off');
+    assert.equal(await requestChoice(file, ask), 'off');
     assert.equal(questions, 1);
     assert.deepEqual(readdirSync(dir), ['choice']);
 });
@@ -429,16 +621,27 @@ test('an expired question cannot save a late answer over a new question', async 
     const owner = 'alpha-kit@local';
     const dir = join(w.codexHome, 'bundled-events', owner);
     const file = choiceFile(w.codexHome, owner);
-    const late = await requestChoice(file, owner, async () => {
+    const late = await requestChoice(file, async () => {
         const [marker] = readdirSync(dir);
         const old = new Date(Date.now() - 90_000);
         utimesSync(join(dir, marker!), old, old);
-        assert.equal(await requestChoice(file, owner, async () => ({ action: 'cancel' })), 'off');
+        assert.equal(await requestChoice(file, async () => ({ action: 'cancel' })), 'off');
         return { action: 'accept', content: { decision: 'on' } };
     });
     assert.notEqual(late, 'on');
     assert.equal(readFileSync(file, 'utf8'), 'off\n');
     assert.deepEqual(readdirSync(dir), ['choice']);
+});
+
+test('a form cannot overwrite a command issued while it was open', async () => {
+    const w = world();
+    const file = choiceFile(w.codexHome, 'alpha-kit@local');
+    const result = await requestChoice(file, async () => {
+        setChoice(file, 'off');
+        return { action: 'accept', content: { decision: 'on' } };
+    });
+    assert.equal(result, 'off');
+    assert.equal(choice(file), 'off');
 });
 
 test('a question rechecks the owner directory when its answer arrives', async () => {
@@ -447,7 +650,7 @@ test('a question rechecks the owner directory when its answer arrives', async ()
     const dir = join(w.codexHome, 'bundled-events', owner);
     const moved = join(w.dir, 'moved');
     const file = choiceFile(w.codexHome, owner);
-    const result = await requestChoice(file, owner, async () => {
+    const result = await requestChoice(file, async () => {
         renameSync(dir, moved);
         symlinkSync(moved, dir, 'junction');
         return { action: 'accept', content: { decision: 'on' } };
@@ -471,10 +674,11 @@ for (const linked of ['bundled-events', 'owner']) {
         writeFileSync(saved, 'on\n');
         assert.equal(choice(file), 'off');
         assert.throws(() => resetChoice(file));
+        assert.throws(() => setChoice(file, 'off'));
         assert.equal(readFileSync(saved, 'utf8'), 'on\n');
         rmSync(saved);
         let asked = false;
-        await requestChoice(file, owner, async () => {
+        await requestChoice(file, async () => {
             asked = true;
             return { action: 'accept', content: { decision: 'no' } };
         }).catch(() => {});
@@ -672,6 +876,7 @@ test('parallel interactive calls share one modern form before any discovery', as
         const results = await Promise.all([h.call('list_watches', {}, thread), h.call('list_event_types', {}, thread)]);
         assert.equal(h.forms.length, 1);
         assert.ok(results.every(r => !r.isError));
+        assert.equal(results.filter(r => r.notice).length, 1);
     } finally { await h.stop(); }
 });
 

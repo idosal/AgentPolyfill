@@ -186,14 +186,14 @@ export class Helper {
      * from a turn the person typed in the Codex TUI ("user"), which is what lets the plugin wake the
      * session; a test that means a woken turn says "queue".
      */
-    async call(name: string, args: Json, thread: string, trigger = 'user'): Promise<{ text: string; isError: boolean }> {
+    async call(name: string, args: Json, thread: string, trigger = 'user'): Promise<{ text: string; notice?: string; isError: boolean }> {
         const r = await this.request('tools/call', {
             name,
             arguments: args,
             _meta: { threadId: thread, sessionId: thread, 'x-codex-turn-metadata': { session_id: thread, thread_id: thread, turn_id: randomUUID(), turn_trigger: trigger, thread_source: 'user' } }
         });
         const result = r.result as { content: { text: string }[]; isError: boolean };
-        return { text: result.content.map((c) => c.text).join(''), isError: result.isError };
+        return { text: result.content[0]!.text, notice: result.content[1]?.text, isError: result.isError };
     }
 
     async stop(): Promise<number | null> {

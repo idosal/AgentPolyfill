@@ -134,5 +134,12 @@ test('bundle manifest lists the files in the README and carries the plugin versi
         assert.ok(existsSync(join(ROOT, from)));
         return [relative(REPO, join(ROOT, from)).split(sep).join('/'), manifest.folder + '/' + to];
     }), rows);
-    assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'THIRD_PARTY_LICENSES.txt', 'helper.js', 'package.json']);
+    assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'helper.js', 'package.json']);
+    const readme = readFileSync(join(ROOT, manifest.files.find((f: { to: string }) => f.to === 'README.md').from), 'utf8');
+    assert.ok(readme.trimEnd().split('\n').length < 60);
+    const settings = readme.split('## Turn it off')[1]!;
+    for (const setting of ['off', 'on', 'reset']) assert.ok(settings.includes(`node "./helper.js" --choice ${setting}`));
+    assert.ok(settings.includes('~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/lib/events/'));
+    assert.doesNotMatch(settings, /alpha-kit|bundle\.json/);
+    assert.match(readme, /https:\/\/agentpolyfill\.com\/guide\/bundled-events/);
 });
