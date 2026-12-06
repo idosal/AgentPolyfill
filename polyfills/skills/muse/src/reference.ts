@@ -27,7 +27,11 @@ const remote = process.argv.includes('--http');
 const ownerDialog = remote && process.argv.includes('--owner-approval');
 if (ownerDialog && process.platform !== 'darwin') throw Error('--owner-approval requires a signed-in Mac desktop.');
 const chatFlag = process.argv.includes('--grok-chat-approval');
-if (chatFlag && (!remote || !process.argv.includes('--config'))) throw Error('Grok chat approval requires --http and an explicit public publisher configuration.');
+// Over HTTP the reader is shared by every Bot on the account, so its publishers are named explicitly.
+// Over stdio it is a Grok plugin's Command connector on the Bot's own computer: Hugging Face's public
+// catalog is the default and `--config` can replace it. Muse sessions never pass this flag.
+if (chatFlag && remote && !process.argv.includes('--config')) throw Error('Grok chat approval over HTTP requires an explicit public publisher configuration.');
+if (chatFlag && !remote && process.env.MUSE_PLUGIN_DATA_DIR) throw Error('Grok chat approval is not for Muse sessions.');
 let chatEnabled = chatFlag;
 let chatLifetime = new AbortController();
 const pendingPublic = new PendingPublicReads();

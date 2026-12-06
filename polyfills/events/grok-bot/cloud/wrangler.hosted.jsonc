@@ -1,0 +1,29 @@
+{
+  // The public AgentPolyfill Events Cloud, which the optional Grok Bot add-on connects to:
+  //   npm run deploy:hosted
+  // Same Worker as wrangler.jsonc, with the operator named. Keep the two files in step.
+  "name": "agentpolyfill-events-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-30",
+  // Outbound fetches reach only the public internet: a watch can't name an internal address.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "durable_objects": { "bindings": [{ "name": "KEYS", "class_name": "Tenant" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tenant"] }],
+  "ratelimits": [
+    // New watch keys, for everyone together: Grok's requests come from a few shared addresses.
+    { "name": "RL_NEW_KEY", "namespace_id": "1203", "simple": { "limit": 300, "period": 60 } },
+    // Requests per watch key (and listing event types, per address).
+    { "name": "RL_KEY", "namespace_id": "1204", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "vars": {
+    // Refuse requests when a rate limit can't be checked.
+    "REQUIRE_LIMITS": "1",
+    "OPERATOR": "Ido Salomon (https://github.com/idosal)",
+    "ABUSE_CONTACT": "https://github.com/idosal/AgentPolyfill/security/advisories/new",
+    "MCP_EVENTS_PRE_STANDARD": ""
+  },
+  // Watch keys are capabilities: keep request logs off.
+  "observability": { "enabled": false },
+  "send_metrics": false,
+  "dev": { "ip": "127.0.0.1", "port": 8799 }
+}

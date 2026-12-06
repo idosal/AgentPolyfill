@@ -1,0 +1,24 @@
+{
+  "name": "agentpolyfill",
+  "displayName": "AgentPolyfill",
+  "owner": {
+    "name": "Ido Salomon",
+    "url": "https://github.com/idosal"
+  },
+  "metadata": {
+    "description": "New MCP features for Grok Bot before it ships them: Skills over MCP, MCP Tasks, Server Cards, ARD and MCP Events",
+    "pluginRoot": "plugins"
+  },
+  "plugins": [
+    {
+      "name": "agentpolyfill-grok-bot",
+      "source": "grok-bot",
+      "description": "Skills over MCP, MCP Tasks, Server Cards and ARD for Grok Bot, running on the Bot's own computer; offers ways to add MCP Events"
+    },
+    {
+      "name": "agentpolyfill-grok-bot-events-cloud",
+      "source": "grok-bot-events-cloud",
+      "description": "Optional: MCP Events alerts without asking, through the hosted AgentPolyfill Events Cloud (stored encrypted). Self-hosting is the private alternative"
+    }
+  ]
+}

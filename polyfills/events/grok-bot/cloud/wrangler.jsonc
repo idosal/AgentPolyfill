@@ -1,0 +1,31 @@
+{
+  // AgentPolyfill Events Cloud: MCP Events for Grok Bot, with nothing to connect.
+  // This file deploys your own copy (npm run deploy, or Cloudflare's Deploy button). The public
+  // instance uses wrangler.hosted.jsonc. A copy anyone else uses belongs on a Workers Paid account
+  // that holds nothing else, with billing notifications on.
+  "name": "agentpolyfill-events-cloud",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-30",
+  // Outbound fetches reach only the public internet: a watch can't name an internal address.
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "durable_objects": { "bindings": [{ "name": "KEYS", "class_name": "Tenant" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tenant"] }],
+  "ratelimits": [
+    // New watch keys, for everyone together: Grok's requests come from a few shared addresses.
+    { "name": "RL_NEW_KEY", "namespace_id": "1103", "simple": { "limit": 300, "period": 60 } },
+    // Requests per watch key (and listing event types, per address).
+    { "name": "RL_KEY", "namespace_id": "1104", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "vars": {
+    // Refuse requests when a rate limit can't be checked.
+    "REQUIRE_LIMITS": "1",
+    // Said on the front page. Set both if others will use your copy.
+    "OPERATOR": "",
+    "ABUSE_CONTACT": "",
+    "MCP_EVENTS_PRE_STANDARD": ""
+  },
+  // Watch keys are capabilities: keep request logs off.
+  "observability": { "enabled": false },
+  "send_metrics": false,
+  "dev": { "ip": "127.0.0.1", "port": 8799 }
+}

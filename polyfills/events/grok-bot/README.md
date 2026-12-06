@@ -43,10 +43,15 @@ node polyfills/events/grok-bot/dist/watch.mjs read BATCH
 
 The reader uses the same private profile as the watcher. It opens an exact batch after the watcher records acceptance or you confirm delivery. Held batches, unissued ranges, expired batches and references from another profile are refused.
 
+## On Cloudflare instead
+
+[`worker/`](worker/README.md) is a separate form of the same polyfill: one Cloudflare Worker with a SQLite Durable Object, deployed to your own account. It polls or receives webhooks from remote HTTP publishers around the clock, signs in to OAuth publishers with PKCE, and wakes a webhook-only routine, so nothing runs on your machine. It does not reach local `stdio` publishers or push-only ones; use the watcher above for those. Setup and operator commands are in [worker/README.md](worker/README.md).
+
 ## Storage and recovery
 
 - The profile is `~/.grok-events`; set `GROK_EVENTS_HOME` for another routine. Only one watcher can own a profile. URL changes require a new profile. Set `GROK_ROUTINE_FILE` to use another private credentials file. Existing `GROK_ROUTINE_URL` and `GROK_ROUTINE_KEY` launch environments are supported.
-- An uncertain POST stays held across restarts. Check the Bot’s run history. If it arrived, run `follow --accepted BATCH`. If you decide to resend, run `follow --retry`. The retry uses the exact original body and can start another run.
+- When Grok refuses a wake with HTTP 408 or 429, it started no run, so the watcher sends the same batch again: when `Retry-After` says, otherwise after 1, 2, 4, 8, then every 15 minutes. A refusal is recorded, so a restart sends it again too.
+- Any other outcome, such as a timeout or a 5xx, is uncertain: the POST stays held across restarts. Check the Bot’s run history. If it arrived, run `follow --accepted BATCH`. If you decide to resend, run `follow --retry`. The retry uses the exact original body and can start another run.
 - Accepted batches remain readable for 24 hours by default. Set `retentionHours` to 1–720 hours. Under the 64 MiB event-data budget, older accepted batches can expire earlier. SQLite reuses their storage. Unsent and held events remain until resolved. If they fill the budget, collection applies backpressure. Recovery then depends on the publisher retaining events for replay.
 - On upgrade, stop the old watcher first. The new watcher imports its JSONL records and delivery ledger transactionally. Outstanding retries keep their original body. Existing profiles continue sending reference-only wakes until you set `"payload": "summary"`. Historical accepted data ages out; the old ledger did not record exact historical batch boundaries for the reader to verify. Use the updated watcher for subsequent runs.
 - HTTP and stdio publishers are supported. Keep source credentials on the watcher machine. Webhook-only publishers also need their own Events receiver, such as the shared Events relay or an operator-managed HTTPS endpoint. The Grok routine webhook is the outgoing destination.
