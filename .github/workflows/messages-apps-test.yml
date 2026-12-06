@@ -50,6 +50,21 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Host bundle
         run: npm run build
+      # The extension embeds the built web host and its license notices. Both must
+      # match a fresh build; the renderer is compared after inflating, since deflate
+      # output can differ between zlib versions.
+      - name: Embedded renderer is current
+        run: |
+          git diff --exit-code -- ios/THIRD_PARTY_LICENSES.txt
+          asset=ios/MessagesAssets.xcassets/DirectRenderer.dataset/renderer.bin
+          git show "HEAD:./$asset" > "$RUNNER_TEMP/renderer.bin"
+          node -e '
+            const {readFileSync} = require("node:fs"), {inflateRawSync} = require("node:zlib");
+            const open = path => inflateRawSync(readFileSync(path).subarray(4));
+            if (!open(process.argv[1]).equals(open(process.argv[2]))) {
+              console.error("renderer.bin is stale: run npm run build and commit the asset.");
+              process.exit(1);
+            }' "$RUNNER_TEMP/renderer.bin" "$asset"
       - name: Broker tests
         run: node --test "test/*.test.mjs"
       # Every file the direct release lists must exist, and nothing outside the allowlist ships.
