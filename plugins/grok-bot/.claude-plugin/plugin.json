@@ -1,6 +1,6 @@
 {
   "name": "agentpolyfill-grok-bot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Skills over MCP, MCP Tasks, Server Cards and ARD for Grok Bot, in one install, running on the Bot's own computer. When you ask to be told about MCP events, it offers two ways to add them: your own Events Cloud, or the optional hosted AgentPolyfill Events Cloud add-on.",
   "author": {
     "name": "Ido Salomon",
