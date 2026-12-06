@@ -28,6 +28,19 @@ the arguments of a call is described in
 `MCP_FILES_DIR`, until you delete them, and a log beside them: which servers offer the extension,
 which tool was called, and how many files it returned.
 
+## Bundled copy
+
+A copy uses the declarations of the packages that enabled it. Pi’s personal and
+trusted project configuration can shadow a registration. The copy makes its own
+connections and checks Pi’s tool visibility before asking and again before calling.
+Turning the copy off for a package withdraws its tools or removes its servers from
+the shared tools, closes its connections and cancels its open transfer questions.
+
+Downloads and logs stay in the declaring package’s directory under
+`<agentDir>/mcp-files-pi/bundled/`, including when another copy serves it.
+The standalone extension’s `MCP_FILES_DIR` setting applies to that extension.
+The copy uses the same transfer limits, origin policy and Pi confirmation dialog.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on

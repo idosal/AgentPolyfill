@@ -1,8 +1,5 @@
-// Bundles the extension, with the shared client (../core), into extension/dist/index.js, so the installed
-// folder runs on its own, with no node_modules and nothing outside it. Pi's own packages stay imports: Pi maps
-// them to its own copies when it loads an extension. extension/dist/ is committed; test/bundle-test.ts fails
-// when it is stale.
 import { build } from 'esbuild';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,22 +12,37 @@ const oneSdk = {
         b.onResolve({ filter: /^@modelcontextprotocol\/client/ }, (a) => (a.resolveDir === resolveDir ? undefined : b.resolve(a.path, { resolveDir, kind: a.kind })));
     }
 };
-await build({
-    absWorkingDir: root,
-    entryPoints: ['src/index.ts'],
-    entryNames: '[name]',
-    outdir: process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'extension', 'dist'),
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    bundle: true,
-    minify: true,
-    sourcemap: false,
-    external: ['@earendil-works/*'],
-    plugins: [oneSdk],
-    // The MCP SDK writes text of a server's to stderr, which is Pi's own terminal.
-    drop: ['console'],
-    // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
-    banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
-    logLevel: 'info'
-});
+const [destination, ...extra] = process.argv.slice(2);
+const check = destination === '--check';
+if (extra.length || (destination?.startsWith('-') && !check)) throw Error('Usage: node build.mjs [--check | output-folder]');
+
+const entries = [
+    ['src/index.ts', 'extension/dist', 'index.js'],
+    ['src/bundled.ts', 'bundle', 'bundled.js'],
+];
+for (const [entry, folder, file] of entries) {
+    const outfile = destination && !check ? resolve(destination, file) : resolve(root, folder, file);
+    const result = await build({
+        absWorkingDir: root,
+        entryPoints: [entry],
+        outfile,
+        write: !check,
+        platform: 'node',
+        format: 'esm',
+        target: 'node22',
+        bundle: true,
+        minify: true,
+        sourcemap: false,
+        external: ['@earendil-works/*'],
+        plugins: [oneSdk],
+        // The MCP SDK writes text of a server's to stderr, which is Pi's own terminal.
+        drop: ['console'],
+        // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
+        banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
+        logLevel: 'info'
+    });
+    if (check && !Buffer.from(result.outputFiles[0].contents).equals(await readFile(outfile))) {
+        throw Error(file + ' is stale. Run npm run build.');
+    }
+}
+if (check) console.log('Both Pi entry points match the build.');

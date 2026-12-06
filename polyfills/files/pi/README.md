@@ -99,15 +99,40 @@ doesn't tell an extension what it declares to a server, so it can't find out.
 [`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
 [`docs/conformance.md`](docs/conformance.md) has the checks.
 
+## Bundle Files in another plugin
+
+A Pi package can carry Files for the MCP servers its extensions register with
+`pi.registerMcpServer()`. From this checkout, run the following with the path
+to the owning package.
+
+```bash
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/package --host pi files
+```
+
+The command copies the files listed in the manifest to `vendor/files` and appends
+`./vendor/files/bundled.js` to `pi.extensions` in the package’s `package.json`.
+The package needs a name. Keep the extension that declares its servers.
+
+Files starts without a setup question. In `vendor/files/bundle.json`, set
+`"ask": true` to ask before this package participates, or `"combine": false` to
+give it its own tool set. By default the newest enabled copy serves the group,
+with package name order breaking ties. The tool names begin with `files_` and
+identify the serving package. Pi still asks before each transfer. Each plugin’s
+downloads stay with its own log under Pi’s agent directory.
+
+[Bundle manifest](bundle-manifest.json) · [Storage and preferences](bundle/README.md)
+
 ## Development
 
 ```bash
 for d in tasks/core files/core files/pi; do npm ci --prefix polyfills/$d; done
 cd polyfills/files/pi
 npm run typecheck
-npm run build       # extension/dist/index.js (committed)
+npm run build       # extension/dist/index.js and bundle/bundled.js
+node build.mjs --check
 npm test
 node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts
+node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js
 ```
 
 The shared client is [`../core`](../core). `npm run interop` runs the extension in Pi against

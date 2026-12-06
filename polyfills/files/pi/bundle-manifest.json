@@ -1,0 +1,25 @@
+{
+  "extension": "files",
+  "host": "pi",
+  "version": "0.1.0",
+  "folder": "vendor/files",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "5064011376c5ac107b5181da3c884e1b2e4dfd51b7a2afb91789f33d462210b1" },
+    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "4719da1f6cced06799038d1b66adfdddeabd91bde3a29f7b9ca149a96404bb31" },
+    { "from": "bundle/version.json", "to": "version.json", "sha256": "734f08a15e8ac10dcd292a2d2c60c1a316cd4e02d22e0cc7cd8296d16fb4d356" },
+    { "from": "bundle/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "843b54b09164d0d1abbc8799a1989f0cff179ecb5e0ce05a6037877ee4805b3c" }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": "package.json",
+        "path": [
+          "pi",
+          "extensions"
+        ],
+        "append": "./{folder}/bundled.js"
+      }
+    ]
+  }
+}
