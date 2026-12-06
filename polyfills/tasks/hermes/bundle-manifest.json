@@ -1,0 +1,122 @@
+{
+  "extension": "tasks",
+  "host": "hermes",
+  "version": "0.2.0",
+  "folder": "mcp/lib/tasks",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "372a6aeb69c6736c1eaad6fa6e54de8131e5de63ec781275e80c3734fd7afb54"
+    },
+    {
+      "from": "bundle/__init__.py",
+      "to": "__init__.py",
+      "sha256": "a66807e6672fb2e9e88e772f88e196c2012ab1f73e37faf0ebd7b7786694d167"
+    },
+    {
+      "from": "bundle/_bundle_kit.py",
+      "to": "_bundle_kit.py",
+      "sha256": "d44e46ecdcd78228c58a73f16029a81bf2f7345d1955e263bafa4f80ed9d1be3"
+    },
+    {
+      "from": "bundle/_bundle_choice.py",
+      "to": "_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
+    },
+    {
+      "from": "plugin/_helper.py",
+      "to": "_helper.py",
+      "sha256": "822a5406ced01cc05c3392543851b82ce00b21f636b296de9a6e70b29ac6d07b"
+    },
+    {
+      "from": "plugin/_portable.py",
+      "to": "_portable.py",
+      "sha256": "81da8929940a85538c9b9f845898b3a3cf22c3a7fd8da9b8b874134f60557254"
+    },
+    {
+      "from": "plugin/_servers.py",
+      "to": "_servers.py",
+      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+    },
+    {
+      "from": "bundle/dist/helper.mjs",
+      "to": "dist/helper.mjs",
+      "sha256": "17851689d3cddbd3eefbf716bc375ed40aaca7523437483b1850d377f156e40f"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "5b48b7643b8f155b8d88363a020460dac96123750c3369ea5ddab2f897f2dc92"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "6d859bc7c021be4daba208138285e9db774cca33d38bf544a4c423c813af603b"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.tasks",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_tasks():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import logging",
+        "    import sys",
+        "    name = __name__ + \"._tasks\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_tasks_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"Tasks for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_tasks_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_tasks_load_warned\", None)",
+        "_register_bundled_tasks()"
+      ]
+    }
+  }
+}

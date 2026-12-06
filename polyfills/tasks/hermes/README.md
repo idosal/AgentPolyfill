@@ -81,3 +81,24 @@ headers on an upgrade to HTTPS. Use the final HTTPS address.
 The session helper uses MCP revision 2026-07-28 and the shared
 [SEP-2663 Tasks client](../core). The gateway viewer must support choice
 prompts. Portable package discovery requires Hermes 0.23.6.
+
+## Bundle Tasks in another plugin
+
+From an AgentPolyfill checkout, run
+`node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/collection --host hermes tasks`.
+The setup command places the copy
+in `mcp/lib/tasks/` beside your portable `mcp/plugin.json` and `mcp/mcp.json`,
+and wires it into the collection's native `runtime/__init__.py`. Enable the
+collection in Hermes 0.23.6 or later and put Node 22 on the gateway's PATH.
+
+For a collection named `weather`, use `/weather-tasks servers`. The copy
+starts without a question by default. Each task start still needs approval.
+Type `/weather-tasks` without arguments to turn Tasks off or on for that
+plugin. The newest combining copy runs the group's task command and keeps
+the existing session's task handles. The plugin named `mcp` uses
+`/mcp--tasks` because the full plugin provides `/mcp-tasks`.
+
+To let the active command wake the originating session, the operator grants
+its native plugin permission with, for example,
+`hermes config set plugins.entries.weather/runtime.allow_gateway_injection true`.
+Polling works without this grant. See the [installed copy's guide](bundle/README.md).

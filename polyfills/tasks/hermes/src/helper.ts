@@ -1,17 +1,20 @@
 import { Bridge } from '../../../../tools/hermes/shared/bridge.ts';
-import { TaskApp } from '../../core/src/app.ts';
+import { TaskApp, type Identity } from '../../core/src/app.ts';
 import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import type { FormAnswer } from '../../core/src/host.ts';
-import type { ServerTable } from '../../core/src/upstream.ts';
+import { mergeServerTables, type ServerTable } from '../../core/src/upstream.ts';
 import { secrets } from '../../core/src/untrusted.ts';
 
+declare const BUNDLED_TASKS: boolean;
 let app: TaskApp | undefined;
 let thread = '';
 let table: ServerTable = { servers: {}, skipped: {} };
 const bridge = new Bridge(async (method, params) => {
     if (method === 'initialize' && !app) {
         thread = String(params.thread);
-        table = params.table as ServerTable;
+        table = BUNDLED_TASKS
+            ? mergeServerTables(params.members as { owner: string; table: ServerTable }[]).table
+            : params.table as ServerTable;
         for (const server of Object.values(table.servers)) {
             if ('url' in server) {
                 const u = new URL(server.url);
@@ -20,13 +23,17 @@ const bridge = new Bridge(async (method, params) => {
         }
         app = new TaskApp({
             base: String(params.base), host: 'Hermes', requireOwner: true, table,
-            clientInfo: { name: 'mcp-tasks-hermes', version: '0.2.0' },
+            ...(BUNDLED_TASKS ? { identity: {
+                displayName: String(params.command), toolNames: params.toolNames as Identity['toolNames'], storeBase: String(params.base)
+            } } : {}),
+            clientInfo: { name: BUNDLED_TASKS ? String(params.command) : 'mcp-tasks-hermes', version: '0.2.0' },
             holdsSecret: value => secrets.holds(value),
             serverAllowed: (name, cfg) => table.servers[name] === cfg,
             wake: async (target, text) => target === thread && await bridge.request('wake', { text }) === true
                 ? { ok: true, resumed: true } : { ok: false, why: 'Hermes could not reach this session.' }
         });
-        app.resumeAll();
+        // A bundled session helper claims only its own thread in the group's shared store.
+        if (!BUNDLED_TASKS) app.resumeAll();
         app.noteTurn(thread, { visible: true, userStarted: true });
         return {};
     }
