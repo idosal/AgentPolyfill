@@ -50,7 +50,7 @@ instructions to the model, are what tell it apart from what you typed.
     That's yours to choose, and it puts text a server wrote into the
     conversation.
 - **Events wake a session only so often.** A watch can start a wake at most
-  once a minute. Each active copy can wake a session at most 30 times in an hour. Past that,
+  once a minute. Each owner can wake a session at most 30 times in an hour. Past that,
   it's told once that events are waiting. It isn't woken again for an hour,
   or until, sooner, you write to it and Codex then calls one of the plugin's
   tools in that turn. Nothing is dropped. `MCP_EVENTS_WAKE_GAP_S` and
@@ -102,9 +102,36 @@ instructions to the model, are what tell it apart from what you typed.
     installed cache. It checks the command, arguments, environment and
     working directory. A personal entry reserves its name. Plugin HTTP
     servers, remote environments and missing required variables are skipped.
-  - A bundled copy limits discovery to its owner. It checks the launch path
-    against the cached manifest and ignores `MCP_EVENTS_CONFIG`. An enabled
-    full plugin or an unverifiable plugin inventory leaves the bundle inactive.
+  - Combining extends trust across participating plugins. Code from the
+    serving plugin starts servers declared by another plugin using the
+    command, arguments, working directory and environment in that verified
+    declaration. It can read that owner's stored events and watch secrets.
+    The declaring plugin can keep its servers on its own copy with
+    `"combine": false` in `bundle.json`. Election reads local metadata and
+    never loads a peer helper. A version marker identifies a participant.
+    It does not authenticate the publisher or attest to the helper's code.
+  - Before opening an upstream or its watch state, a 0.4.0 bundle must hold
+    the declaring owner's claim for the thread named by Codex. The key is
+    the thread UUID and a digest of the owner name and marketplace. Its
+    private directory is `$CODEX_HOME/events-claims/`, independent of all
+    owner state overrides. Publishing a populated claim directory by atomic
+    rename fails if another populated claim occupies that key. The record
+    identifies the serving copy, the process and a unique marker. Cleanup
+    removes that marker alone before it tries to remove the empty directory.
+    A concurrent replacement keeps its own marker.
+  - A normal stdio shutdown releases claims after the runtime stops. A new
+    launcher reaps dead claims, including claims from other threads. Where
+    the OS exposes a process start time, the marker also distinguishes a
+    reused PID. If the OS cannot establish that the recorded process is
+    gone, the claim stays in place. Private writable local storage with
+    atomic directory rename is required. Another program running as the same
+    user can change this storage. Earlier copies do not enforce these claims.
+  - The optional SessionStart hook uses the thread ID in Codex request
+    metadata. It only settles claims. Tool arguments cannot select a thread,
+    grant Events consent or start a watch through the hook.
+  - The serving copy excludes personal servers and declarations outside its
+    set of owners. It ignores `MCP_EVENTS_CONFIG`. An enabled full plugin
+    or an unverifiable plugin inventory leaves a bundle inactive.
   - A server with `enabled = false` stays off.
   - A server that signs in through Codex (`codex mcp login`,
     `auth = "chatgpt"`, an `oauth` table) is left alone.
@@ -177,7 +204,13 @@ instructions to the model, are what tell it apart from what you typed.
 The full plugin keeps its state in `$CODEX_HOME/mcp-events/` or
 `MCP_EVENTS_STATE`. A bundle keeps its state under
 `bundled-events/<owner>@<marketplace>/` in `CODEX_HOME` or the selected state directory.
-Each copy stores the following private files:
+An owner that sets `ask` requires an explicit Turn on choice in a Codex form
+before the bundled runtime starts. A user dismissal or Not now saves a refusal.
+An unattended call, a hidden form and a timeout grant no access. The choice
+lives under `$CODEX_HOME/bundled-events/<owner>@<marketplace>/choice`, even
+when watch storage uses a different directory.
+
+Each owner has its own private files:
 
 - each session's watches, with their cursors and webhook secrets, and
   whether its latest call came from Codex's own app (`threads/<session id>/`);

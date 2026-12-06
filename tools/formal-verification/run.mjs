@@ -43,7 +43,10 @@ for (const [family, { forms, suites, sharedDirectories = [], aliases = {} }] of 
   compare([...new Set(Object.values(forms).flatMap(form => form.suite))], Object.keys(suites), family + " suite");
   for (const { suite, source, regression } of Object.values(forms)) {
     assert.ok(!Array.isArray(suite) || suite.length > 0, source + " has no registered suites");
-    for (const file of [source, regression]) assert.ok(statSync(path.join(directory, file)).isFile(), file);
+    for (const paths of [source, regression]) {
+      if (Array.isArray(paths)) assert.ok(Array.isArray(suite) && paths.length === suite.length, "Expected one path per suite");
+      for (const file of [paths].flat()) assert.ok(statSync(path.join(directory, file)).isFile(), file);
+    }
   }
   for (const suite of Object.values(suites)) {
     const dir = path.join(directory, suite.directory);

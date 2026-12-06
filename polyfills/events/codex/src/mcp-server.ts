@@ -4,10 +4,12 @@
 // every tools/call's `_meta` (`threadId`), which is how a watch knows whose it is.
 
 import type { Readable, Writable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
 type Json = Record<string, unknown>;
 export type ToolSpec = { name: string; description: string; inputSchema: Json; annotations?: Json };
+export type Ask = (message: string) => Promise<Json | undefined>;
 export type CallResult = { text: string; isError?: boolean };
 export type ServerOptions = {
     name: string;
@@ -15,8 +17,9 @@ export type ServerOptions = {
     version: string;
     instructions: string;
     endAfterList?: boolean;
+    sessionStart?: (meta: Json) => Promise<boolean>;
     tools: () => readonly ToolSpec[];
-    call: (name: string, args: Json, meta: Json) => Promise<CallResult>;
+    call: (name: string, args: Json, meta: Json, ask?: Ask) => Promise<CallResult>;
     /** The client went away (end of standard input). */
     onClose: () => void;
     log?: (s: string) => void;
@@ -30,6 +33,10 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 export function serve(o: ServerOptions, input: Readable = process.stdin, output: Writable = process.stdout): { close: () => void } {
     let closed = false;
+    let canAsk = false;
+    let visible = true;
+    let modernForm = false;
+    const forms = new Map<string, { call: unknown; finish: (result?: Json) => void; cancel: () => void }>();
     const send = (m: Json, flushed?: () => void) => {
         if (closed) return;
         try {
@@ -43,33 +50,79 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
     const close = () => {
         if (closed) return;
         closed = true;
+        for (const form of forms.values()) form.finish();
         o.onClose();
     };
     output.on('error', close);
 
+    const ask = (call: unknown, message: string): ReturnType<Ask> => new Promise(resolve => {
+        const id = randomUUID();
+        const finish = (answer?: Json) => {
+            clearTimeout(timer);
+            forms.delete(id);
+            resolve(answer);
+        };
+        const cancel = () => {
+            send({ method: 'notifications/cancelled', params: { requestId: id } });
+            finish();
+        };
+        const timer = setTimeout(cancel, 30_000);
+        forms.set(id, { call, finish, cancel });
+        const choices = [{ const: 'no', title: 'Not now' }, { const: 'on', title: 'Turn on' }];
+        const decision = { type: 'string', title: 'Your answer', ...(modernForm ? { oneOf: choices } :
+            { enum: choices.map(c => c.const), enumNames: choices.map(c => c.title) }) };
+        send({ id, method: 'elicitation/create', params: {
+            ...(modernForm && { mode: 'form' }), message,
+            requestedSchema: { type: 'object', properties: { decision }, required: ['decision'] }
+        } });
+    });
+
     const handle = async (m: Json) => {
         const method = typeof m.method === 'string' ? m.method : undefined;
         const hasId = 'id' in m && (typeof m.id === 'string' || typeof m.id === 'number');
-        if (!method) return; // a response, or nothing: this server sends no requests
-        if (!hasId) return; // notifications (initialized, cancelled): nothing to do
         const params = isObject(m.params) ? m.params : {};
+        if (!method) {
+            if (typeof m.id === 'string') forms.get(m.id)?.finish(isObject(m.result) ? m.result : undefined);
+            return;
+        }
+        if (!hasId) {
+            if (method === 'notifications/cancelled') {
+                for (const form of forms.values()) if (form.call === params.requestId) form.cancel();
+            }
+            return;
+        }
         switch (method) {
             case 'initialize': {
                 const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
                 const version = PROTOCOL_VERSIONS.includes(asked) ? asked : '2025-06-18';
-                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+                const elicitation = isObject(params.capabilities) && params.capabilities.elicitation;
+                canAsk = isObject(elicitation) && (isObject(elicitation.form) || !Object.keys(elicitation).length);
+                modernForm = version >= '2025-11-25';
+                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!o.sessionStart } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
             }
             case 'ping':
                 return reply(m.id, {});
             case 'tools/list':
-                return send({ id: m.id, result: { tools: o.tools().map((t) => ({ ...t })) } }, o.endAfterList ? close : undefined);
+                return send({ id: m.id, result: { tools: visible ? o.tools().map((t) => ({ ...t })) : [] } }, o.endAfterList ? close : undefined);
             case 'tools/call': {
                 const name = typeof params.name === 'string' ? params.name : '';
                 const args = isObject(params.arguments) ? params.arguments : {};
                 const meta = isObject(params._meta) ? params._meta : {};
                 let r: CallResult;
                 try {
-                    r = await o.call(name, args, meta);
+                    if (name === 'events_session_start' && o.sessionStart) {
+                        const update = (show: boolean) => {
+                            if (visible !== show) {
+                                visible = show;
+                                send({ method: 'notifications/tools/list_changed' });
+                            }
+                        };
+                        // Codex can start the turn while a backup waits for its owner.
+                        void o.sessionStart(meta).then(update, () => update(false));
+                        r = { text: '' };
+                    } else {
+                        r = await o.call(name, args, meta, canAsk ? message => ask(m.id, message) : undefined);
+                    }
                 } catch (e) {
                     o.log?.(`tools/call ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
                     r = { text: `${o.name} failed to answer this call; its log says why.`, isError: true };

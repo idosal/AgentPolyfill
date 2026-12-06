@@ -8,8 +8,8 @@ export const SERVER_NAME = 'mcp-events';
 
 const RELAY_SETUP = 'A relay of your own (a small Cloudflare Worker on your account) is set up from a clone of the AgentPolyfill repository: cd polyfills/events/claude-code/mod/relay && npm install && npx wrangler login && npm run setup. Codex and Claude Code share it.';
 
-function hostWords(owner?: string, forwarder?: string): Partial<HostWords> {
-    const namespace = owner ? 'mcp__' + owner.replaceAll('-', '_') + '_events.' : '';
+function hostWords(owner?: string, forwarder?: string, serving = owner): Partial<HostWords> {
+    const namespace = serving ? 'mcp__' + serving.replaceAll('-', '_') + '_events.' : '';
     const operator = owner ? 'the MCP Events public relay operator' : 'the author of this plugin';
     return {
         name: 'Codex',
@@ -112,15 +112,15 @@ function toolsFor(sender: string, scope: string): readonly Tool[] {
 }
 export const TOOLS = toolsFor(SERVER_NAME, personalScope);
 
-export function wordsFor(owner?: string, forwarder?: string) {
+export function wordsFor(owner?: string, forwarder?: string, serving?: string) {
     const name = owner ? owner + '-events' : SERVER_NAME;
-    const namespace = 'mcp__' + name.replaceAll('-', '_');
+    const namespace = 'mcp__' + (serving ? serving + '-events' : name).replaceAll('-', '_');
     if (!owner) return { name, wakeHeader: undefined, instructions: INSTRUCTIONS, tools: TOOLS, words: CODEX };
 
     const scope = 'shipped by ' + owner;
     const instructions = instructionsFor(owner, name, scope);
     const tools = toolsFor(owner, scope);
-    const words = hostWords(owner, forwarder);
-    const wakeHeader = `[${owner}] (Sent by the ${owner} plugin, not typed by the user. Read these IDs with ${namespace}.get_event or ${namespace}.recent_events.)`;
+    const words = hostWords(owner, forwarder, serving);
+    const wakeHeader = `[${owner}] (Sent by the ${owner} plugin, not typed by the user. Read these IDs with ${namespace}.get_event or ${namespace}.recent_events${serving ? ' with plugin ' + owner : ''}.)`;
     return { name, wakeHeader, instructions, tools, words };
 }

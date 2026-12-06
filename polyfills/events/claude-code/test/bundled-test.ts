@@ -139,3 +139,225 @@ test('two owner names keep separate watches even with the same data directory', 
         }
     }
 });
+
+type Hook = (host: unknown, event: object, next: (event: object) => object) => Promise<unknown>;
+
+type ConsentOptions = {
+    interactive?: boolean;
+    full?: boolean;
+    off?: boolean;
+    noRuntime?: boolean;
+    unreadable?: boolean;
+    writeFails?: () => boolean;
+    read?: () => Promise<unknown>;
+    claimed?: Set<string>;
+};
+
+// Load a fresh copy for each session, as the host loads each installed plugin.
+async function consentSession(owner: string, settings: string | undefined, store: Map<string, unknown>, options: ConsentOptions = {}) {
+    const { build } = await import('esbuild');
+    const { outputFiles } = await build({
+        entryPoints: [join(MOD, 'hooks/bundled.ts')], bundle: true, write: false, format: 'esm',
+        define: { 'import.meta.dir': JSON.stringify('/plugins/' + owner + '/custom/hooks') }
+    });
+    const module = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0]!.contents).toString('base64') + '#' + Math.random());
+    const hooks = new Map<string, Hook>();
+    module.register((name: string, ...args: Hook[]) => hooks.set(name, args.at(-1)!));
+    const registered: string[] = [];
+    const spawned: string[][] = [];
+    const routes: string[] = [];
+    let holder: string | undefined;
+    const questions: { text: string; options: string[] }[] = [];
+    let answer: (value?: string) => void = () => {}, dismiss: () => void = () => {};
+    const host = {
+        plugin: { name: owner, root: '/plugins/' + owner },
+        env: { get: async (name: string) => options.off && name === 'MCP_EVENTS_OFF' ? '1' : options.noRuntime && name === 'MCP_EVENTS_RUNTIME' ? '/missing-node' : undefined },
+        fs: {
+            list: async () => settings === undefined ? [] : [{ name: 'bundle.json', kind: 'file' }],
+            read: async (path: string) => {
+                if (options.unreadable) throw new Error('EACCES');
+                if (path.endsWith('/bundle.json') && settings !== undefined) return settings;
+                throw new Error('ENOENT');
+            }
+        },
+        store: {
+            get: async (key: string) => options.read ? options.read() : store.get(key),
+            set: async (key: string, value: unknown) => {
+                if (options.writeFails?.()) throw new Error('store unavailable');
+                store.set(key, value);
+            }
+        },
+        process: {
+            run: async (args: string[], init?: {stdin?: string}) => {
+                if (args[0] === '/missing-node') return { exitCode: 1, stdout: '' };
+                if (args.at(-1)?.endsWith('/dist/claims.js')) {
+                    const { action } = JSON.parse(init!.stdin!);
+                    const members = [];
+                    if (action === 'start' || action === 'solo') {
+                        holder = owner;
+                        members.push({ name: owner, root: '/plugins/' + owner, data: '/plugin-data/' + owner });
+                    } else if (action === 'release') holder = undefined;
+                    return { exitCode: 0, stdout: JSON.stringify({ members, holder }) };
+                }
+                if (args[0] === '/bin/mkdir' && options.claimed) {
+                    const key = args.at(-1)!;
+                    const exists = options.claimed.has(key);
+                    options.claimed.add(key);
+                    return { exitCode: exists ? 1 : 0, stdout: '' };
+                }
+                if (args[0] === 'claude') {
+                    const plugins = options.full ? [{ id: 'mcp-events@market', enabled: true }] : [];
+                    return { exitCode: 0, stdout: JSON.stringify(plugins) };
+                }
+                return { exitCode: 0, stdout: 'v22.0.0' };
+            },
+            hookEnv: async () => ({ CLAUDE_CODE_SESSION_ID: 'session', CLAUDE_PLUGIN_DATA: '/plugin-data/' + owner }),
+            spawn: async function* ({ argv }: { argv: string[] }) {
+                spawned.push(argv);
+                yield { stream: 'stdout', text: '{"t":"ready","url":"http://localhost","token":"test"}\n' };
+                await new Promise(() => {});
+            }
+        },
+        http: { fetch: async (url: string) => { routes.push(new URL(url).pathname); return { ok: true, text: '{}' }; } },
+        clock: { after: (_ms: number, fn: () => void) => setImmediate(fn) },
+        ui: {
+            ask: (text: string, spec: { options: string[] }) => {
+                questions.push({ text, options: spec.options });
+                return new Promise<string | undefined>((resolve, reject) => { answer = resolve; dismiss = () => reject(new Error('dismissed')); });
+            }, log() {}, toast() {}
+        },
+        tool: { register: async ({ name }: { name: string }) => { registered.push(name); return { tool: 'mcp__' + owner + '__' + name }; } },
+        command: { register: async () => {} }
+    };
+    await hooks.get('session.start')!(host, { cwd: '/', isInteractive: options.interactive !== false }, e => e);
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    await flush();
+    async function change(origin: string) {
+        await hooks.get('command.run')!(host, { command: owner + '-events', args: 'preference', origin: { kind: origin } }, e => e);
+        await flush();
+    }
+    return { questions, registered, spawned, routes, change, flush, answer: (value: string) => answer(value), dismiss: () => dismiss() };
+}
+
+test('missing settings and ask false serve immediately without a question', async () => {
+    for (const settings of [undefined, '{}', '{"combine":true}', '{"combine":false}', '{"ask":false}']) {
+        const host = await consentSession('weather', settings, new Map());
+        assert.equal(host.questions.length, 0);
+        assert.equal(host.registered.length, 6);
+    }
+});
+
+for (const answer of ['Turn on', 'Not now', 'dismiss']) {
+    test('the session continues while the question is open and remembers ' + answer, async () => {
+        const store = new Map<string, unknown>();
+        const host = await consentSession('weather', '{"ask":true}', store);
+        assert.equal(host.questions.length, 1);
+        assert.match(host.questions[0]!.text, /weather/);
+        assert.deepEqual(host.questions[0]!.options, ['Not now', 'Turn on']);
+        assert.deepEqual([host.registered.length, host.spawned.length], [0, 0]);
+        if (answer === 'dismiss') host.dismiss(); else host.answer(answer);
+        await host.flush();
+        const serves = answer === 'Turn on';
+        assert.deepEqual([host.registered.length, host.spawned.length], serves ? [6, 1] : [0, 0]);
+        const next = await consentSession('weather', '{"ask":true}', store);
+        assert.deepEqual([next.questions.length, next.registered.length], [0, serves ? 6 : 0]);
+    });
+}
+
+test('an unattended run, full takeover and the off switch leave an unanswered owner untouched', async () => {
+    for (const options of [{ interactive: false }, { full: true }, { off: true }]) {
+        const store = new Map<string, unknown>();
+        const host = await consentSession('weather', '{"ask":true}', store, options);
+        assert.deepEqual([host.questions.length, host.registered.length, host.spawned.length, store.size], [0, 0, 0, 0]);
+    }
+});
+
+test('malformed settings and nonboolean ask require consent', async () => {
+    for (const settings of ['{', 'null', '[]', '{"ask":"false"}', '{"ask":null}', '{"ask":false,"combine":null}', '{"ask":false,"padding":"' + 'x'.repeat(65536) + '"}']) {
+        const host = await consentSession('weather', settings, new Map());
+        assert.deepEqual([host.questions.length, host.registered.length], [1, 0]);
+    }
+});
+
+test('two owners keep separate preferences', async () => {
+    const store = new Map<string, unknown>();
+    const ships = await consentSession('ships', '{"ask":true}', store);
+    ships.answer('Turn on');
+    await ships.flush();
+    const weather = await consentSession('weather', '{"ask":true}', store);
+    assert.equal(weather.questions.length, 1);
+    weather.answer('Not now');
+    await weather.flush();
+    assert.equal((await consentSession('ships', '{"ask":true}', store)).registered.length, 6);
+    assert.equal((await consentSession('weather', '{"ask":true}', store)).registered.length, 0);
+});
+
+test('two first sessions that read an unset preference together show one question', async () => {
+    const store = new Map<string, unknown>();
+    const claimed = new Set<string>();
+    let readers = 0;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const read = async () => {
+        if (++readers === 2) release();
+        await ready;
+        return undefined;
+    };
+    const start = () => consentSession('ships', '{"ask":true}', store, { read, claimed });
+    const sessions = await Promise.all([start(), start()]);
+    assert.equal(sessions.reduce((count, host) => count + host.questions.length, 0), 1);
+    assert.ok(sessions.every(host => !host.registered.length && !host.spawned.length));
+});
+
+test('only a person can reopen the question and reverse the saved choice', async () => {
+    const store = new Map<string, unknown>();
+    const first = await consentSession('ships', '{"ask":true}', store);
+    first.dismiss();
+    await first.flush();
+    const next = await consentSession('ships', '{"ask":true}', store);
+    for (const origin of ['plugin', 'sdk', 'scheduled-trigger']) await next.change(origin);
+    assert.equal(next.questions.length, 0);
+    await next.change('composer');
+    assert.equal(next.questions.length, 1);
+    next.answer('Turn on');
+    await next.flush();
+    assert.equal(next.registered.length, 6);
+    const unattended = await consentSession('ships', '{"ask":true}', store, { interactive: false });
+    assert.deepEqual([unattended.questions.length, unattended.registered.length, unattended.spawned.length], [0, 0, 0]);
+    await next.change('bridge');
+    next.answer('Not now');
+    await next.flush();
+    assert.ok(next.routes.includes('/stop'), 'reversing approval stops the running helper');
+
+    assert.equal((await consentSession('ships', '{"ask":true}', store)).registered.length, 0);
+});
+
+test('a failed preference write cannot start Events or prevent a local shutdown', async () => {
+    let fail = false;
+    const store = new Map<string, unknown>();
+    const host = await consentSession('ships', '{"ask":true}', store, { writeFails: () => fail });
+    fail = true;
+    host.answer('Turn on');
+    await host.flush();
+    assert.deepEqual([host.registered.length, host.spawned.length], [0, 0]);
+    fail = false;
+    await host.change('composer');
+    host.answer('Turn on');
+    await host.flush();
+    assert.equal(host.spawned.length, 1);
+    fail = true;
+    await host.change('composer');
+    host.dismiss();
+    await host.flush();
+    assert.ok(host.routes.includes('/stop'));
+});
+
+test('an unreadable settings file asks and a missing runtime still remembers an answer', async () => {
+    const store = new Map<string, unknown>();
+    const host = await consentSession('weather', '{}', store, { unreadable: true, noRuntime: true });
+    assert.equal(host.questions.length, 1);
+    host.answer('Turn on');
+    await host.flush();
+    assert.equal(store.get('mcp-events/bundle/weather'), true);
+    assert.equal(host.spawned.length, 0);
+});

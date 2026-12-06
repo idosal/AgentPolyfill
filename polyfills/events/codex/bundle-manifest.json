@@ -1,0 +1,12 @@
+{
+  "extension": "events",
+  "host": "codex",
+  "version": "0.4.0",
+  "folder": "lib/events",
+  "files": [
+    { "from": "plugin/dist/helper.js", "to": "helper.js" },
+    { "from": "plugin/dist/package.json", "to": "package.json" },
+    { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" }
+  ]
+}

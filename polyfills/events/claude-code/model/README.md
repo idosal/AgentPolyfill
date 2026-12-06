@@ -7,6 +7,7 @@ wake a Codex session in the Codex form, mcp-events for Codex (`polyfills/events/
 rules for waking differ ([`wakeCodex.qnt`](#wakecodexqnt-how-often-events-wake-a-codex-session)).
 A fifth, in TLA+ only, models the same for the Hermes form
 ([`WakeHermes.tla`](#wakehermestla-how-often-events-wake-a-hermes-session)).
+A sixth covers [bundled service](#bundled-service) on Claude Code and Codex.
 The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `wake.qnt`, `relay.qnt`,
 `wakeCodex.qnt`) and, by hand from the Quint file, in TLA+ (`Delivery.tla`, `Wake.tla`,
 `Relay.tla`, `WakeCodex.tla`) for the TLC model checker.
@@ -582,3 +583,45 @@ events waiting, the gateway stopping between any two steps.
 Run them with the others: `node model/check.mjs WakeHermesKept.cfg …`. The two that hold need
 about 3 GB of state on disk (`MODEL_STATE_MB=3000`); `check.mjs` removes each configuration's
 state when it ends, so at most one is on disk at a time.
+
+## Bundled service
+
+[Bundled.tla](bundled/Bundled.tla) covers Events 0.10.0 for Claude Code 2.1.332 and Events 0.4.0 for Codex 0.172.0. A server is served when a copy has permission to route requests to it. A tool listing, an open question or a claim by itself grants no such permission.
+
+Each enabled owner declares one distinct server. Two other servers belong to the person and to a plugin without a bundle. Exclusivity is per declaration. Two owners naming the same physical endpoint are outside this bound. Owner numbers follow ordinal name order. Two version ranks cover equal versions, a newer copy and a tie at the higher rank. The model takes the ranks and verified declarations as inputs. SemVer parsing, filesystem primitives, server discovery and delivery are outside its bounds.
+
+| Configuration | Bounds |
+| --- | --- |
+| `bounded-two`, `bounded-three` | Two or three copies start in any order. All can see every owner, or one copy can miss any nonempty subset of its peers. Each copy sees itself. A locally preferred copy attempts each member of its group. Followers get one timeout and attempt only their own owner. |
+| `bounded-policy` | Two owners in one interactive session. One owner can be disabled or separate. It can require no question, have a saved yes or no, or start with the question unanswered. It may accept, refuse or leave the question open. The full plugin can be on or off. |
+| `bounded-mixed` | Three owners share a session. One can require consent and another stays separate. Either of these two can have the highest version. |
+| `bounded-remember` | Two sessions start in sequence with one shared preference. An initial yes starts that owner alone for its session. The next session can combine it. A refusal suppresses the next question. |
+| `bounded-sessions` | Two copies in each of two concurrent sessions compete for the same owners. A claim lookup and the observed service both carry the session identity. |
+| `bounded-recovery` | One holder and its workers can stop once. Their service ends immediately and their claims remain stale. A different copy can take a stale claim before the stopped copy starts again. |
+
+Each acquisition is atomic for one session and owner. Attempts for different owners can interleave. This includes Codex's per-owner renames and permits more interleavings than Claude Code's group lock. A follower can act before or after a preferred copy during the wait. The model uses one timeout step for Claude Code's one second and Codex's 250 ms. Codex can also delay a single-owner plan. Other copies can act before that owner's acquisition in the model. A takeover needs a subsequent acquisition and a process known to be gone. An open worker or an indeterminate live PID can delay recovery.
+
+| Invariant | What it requires | Altered configuration |
+| --- | --- | --- |
+| `ExclusiveService` | At most one serving copy per session and server. | `control-overwrite-live` lets a fallback overwrite a live holder. |
+| `ClaimRequired` | Every serving copy holds the live claim for that session and owner. | `control-election-only` serves on the election result alone. |
+| `ConsentRequired` | A required question has a yes before service. | `control-skip-consent` admits owners without a yes. |
+| `RefusalRemembered` | A later session honors the first session's refusal. | `control-forget-refusal` drops the saved no. |
+| `FullStandsDown` | No bundle serves when the full plugin is enabled at startup. | `control-skip-full` ignores the full plugin. |
+| `SeparateServesItself` | Only the owner's own copy serves it when combining is off. | `control-ignore-separate` admits it to the group. |
+| `DeclaredServersOnly` | Service reaches only enabled bundling owners' declarations. | `control-unscoped` adds personal and unbundled servers to a serving copy's routes. |
+| `SessionIsolation` | A live claim from another session cannot refuse a local acquisition. | `control-shared-key` drops the session from the key. |
+| `StartupCoverage` | When the full plugin is off and a session's starts have settled, every enabled, permitted owner has service. | `control-drop-fallback` skips the follower's attempt. `control-keep-stale` leaves dead claims in place. |
+| `PreferredCopy` | A copy serving a peer ranks first among its visible eligible owners. | `control-ignore-version` ignores version precedence. `control-reverse-tie` reverses the owner tie break. |
+
+The five `witness-*.cfg` configurations reach a copy serving three owners, a follower serving after timeout, a different copy replacing a dead holder, the same owner served in two concurrent sessions and a refusal honored in a later session. [check.mjs](bundled/check.mjs) names the expected invariant for each witness and control.
+
+Claude Code keys claims by session ID and plugin name. Codex uses the thread UUID and the owner name plus marketplace. The model assumes distinct names, one shared private claim directory per host, and reliable process-death detection. Service requires a working runtime and verified server. Consent cases assume an interactive Claude Code session or a Codex turn that can open the form. Codex can reserve an unanswered owner's claim without serving it. Its startup is settled after a thread-bearing hook or tool call has completed claim acquisition. A stopped holder needs another participating start or call to restore service. Unattended runs, mid-session preference resets and changes to installed plugins are outside these bounds.
+
+The passing configurations assume the full-plugin signal is accurate even when a peer is missing. `limit-hidden-full.cfg` violates `FullStandsDown` with the ordinary claim rules when one copy cannot see the enabled full plugin. Codex checks its returned plugin list. Claude Code also checks the engine's loaded plugins at creation.
+
+The Claude Code hook calls the claim allocator. Its regressions exercise real claim publication, split inventories, worker attachment, startup consent and declared-server filtering. [Hook](../mod/hooks/bundled.ts) · [Allocator](../src/claims.ts) · [Claim store](../src/claim-store.ts) · [Claim regressions](../test/claims-test.ts) · [Bundle regressions](../test/bundled-test.ts)
+
+The Codex helper elects from plugin inventory, reads the owner's choice and acquires claims before routing a call. Its regressions cover both start orders with a partial inventory, live exclusion, per-thread service and replacement after process exit. [Helper](../../codex/src/helper.ts) · [Election](../../codex/src/plugin-inventory.ts) · [Choice](../../codex/src/bundle-choice.ts) · [Claims](../../codex/src/service-claims.ts) · [Combined calls](../../codex/src/combined.ts) · [Bundle regressions](../../codex/test/bundled-test.ts)
+
+From the repository root, `node tools/formal-verification/run.mjs events` runs the registered Events suites. To run only bundled service, use `node polyfills/events/claude-code/model/bundled/check.mjs`.

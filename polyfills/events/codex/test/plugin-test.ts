@@ -118,3 +118,21 @@ registerHooks({ resolve(specifier, context, next) {
         }
     });
 });
+
+test('bundle manifest lists the files in the README and carries the plugin version', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'bundle-manifest.json'), 'utf8'));
+    assert.equal(manifest.extension, 'events');
+    assert.equal(manifest.host, 'codex');
+    assert.equal(manifest.version, VERSION);
+    assert.equal(manifest.folder, 'lib/events');
+    assert.deepEqual(readFileSync(join(ROOT, 'LICENSE')), readFileSync(join(REPO, 'LICENSE')));
+    const marker = JSON.parse(readFileSync(join(PLUGIN, 'dist/package.json'), 'utf8'));
+    assert.deepEqual(marker, { name: 'mcp-events-codex', version: VERSION, type: 'module' });
+    const guide = readFileSync(join(ROOT, 'README.md'), 'utf8').split('## Bundle Events in another plugin')[1]!.split('## Try it')[0]!;
+    const rows = [...guide.matchAll(/^\| `([^`]+)` \| `([^`]+)` \|$/gm)].map(m => m.slice(1, 3));
+    assert.deepEqual(manifest.files.map(({ from, to }: { from: string; to: string }) => {
+        assert.ok(existsSync(join(ROOT, from)));
+        return [relative(REPO, join(ROOT, from)).split(sep).join('/'), manifest.folder + '/' + to];
+    }), rows);
+    assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'THIRD_PARTY_LICENSES.txt', 'helper.js', 'package.json']);
+});

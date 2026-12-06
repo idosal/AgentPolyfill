@@ -81,11 +81,21 @@ prevented.
     (`$.mcp.connect`). The helper is told to leave alone any server Claude
     Code reports as switched off, unapproved, refused by policy, not listed,
     or waiting for a sign-in.
-  - A bundled copy can connect only to servers declared inside its owner plugin. The full
-    installation reads plugin declarations from Claude Code's enabled plugin
-    inventory. Both require a connected verdict for the exact qualified server
-    name and skip ambiguous declarations. A bundle ignores the alternate
-    servers file and keeps its state in the owner's plugin data directory.
+  - Combining trusts the serving plugin's code to connect to another plugin's
+    declared servers with the commands, transport settings and credentials in
+    that declaration. The serving copy uses its own helper and the declaring
+    plugin's data directory. Put `{"combine":false}` in `bundle.json` to
+    keep that plugin's servers with its own copy. Claims coordinate cooperating
+    copies running as the same user. Plugins with that user's filesystem access
+    can read or change the files.
+  - The full installation uses the enabled plugin inventory. Both modes require a
+    connected host verdict for the exact qualified plugin server name. Bundled
+    helpers ignore the alternate servers file and alternate state directory.
+  - With `ask` enabled, an interactive session needs the person's approval
+    before the copy exposes tools, starts a helper or resumes watches. An
+    unattended session stays off. The saved answer belongs to the declaring
+    plugin. Only a command from the composer or Remote Control can reopen
+    the question. Turning a publisher off stops its helper in that session, including a helper started by a different plugin.
   - The second check is by name. The mod can't ask Claude Code for a server's
     address, which is why the first check stays.
   - A watch saved earlier isn't run while its server is one this session may

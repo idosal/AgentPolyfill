@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { MOD, ROOT, temp, waitFor } from './harness.ts';
 
-const names = ['helper.js', 'package.json'];
+const names = ['claims.js', 'helper.js', 'package.json'];
 
 test('committed bundles are byte-identical to a fresh build', () => {
     const dir = temp('mcp-events-build-');
@@ -124,4 +124,23 @@ test('the full plugin opts into personal server discovery through its own entry 
     assert.match(entry, /registerEvents\(on, 'full'\)/);
     const bundled = readFileSync(join(MOD, 'hooks/bundled.ts'), 'utf8');
     assert.match(bundled, /registerEvents\(on, 'bundled'\)/);
+});
+
+test('the bundle manifest matches the plugin version and every file in the README', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'bundle-manifest.json'), 'utf8'));
+    assert.equal(manifest.extension, 'events');
+    assert.equal(manifest.host, 'claude-code');
+    assert.equal(manifest.version, JSON.parse(readFileSync(join(MOD, '.claude-plugin/plugin.json'), 'utf8')).version);
+    const readme = readFileSync(join(ROOT, 'README.md'), 'utf8').split('## Bundled mode')[1]!;
+    const [folder, ...files] = readme.match(/```text\n([^\x60]+)\n```/)![1]!.trim().split('\n').map(line => line.trim());
+    assert.equal(folder, manifest.folder + '/');
+    assert.deepEqual(manifest.files.map((file: { to: string }) => file.to).sort(), files.sort());
+    for (const file of manifest.files) assert.ok(readFileSync(join(ROOT, file.from)).length, file.from);
+    assert.ok(files.includes('LICENSE') && files.includes('THIRD_PARTY_LICENSES.txt'));
+});
+
+test('a copied package identifies the Claude Code Events adapter and its release', () => {
+    const plugin = JSON.parse(readFileSync(join(MOD, '.claude-plugin/plugin.json'), 'utf8'));
+    const metadata = JSON.parse(readFileSync(join(MOD, 'dist/package.json'), 'utf8'));
+    assert.deepEqual(metadata, { name: 'mcp-events-claude-code', version: plugin.version, type: 'module' });
 });

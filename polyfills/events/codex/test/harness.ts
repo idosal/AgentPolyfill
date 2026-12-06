@@ -128,6 +128,8 @@ export class Helper {
     readonly child: ChildProcess;
     readonly exited: Promise<number | null>;
     stderr = '';
+    forms: Json[] = [];
+    answerForm?: (form: Json) => unknown;
     #id = 0;
     #waiting = new Map<number, (m: Json) => void>();
 
@@ -139,6 +141,11 @@ export class Helper {
         createInterface({ input: this.child.stdout! }).on('line', (line) => {
             try {
                 const m = JSON.parse(line) as Json;
+                if (m.method === 'elicitation/create') {
+                    this.forms.push(m.params as Json);
+                    if (this.answerForm) this.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: this.answerForm(m.params as Json) }));
+                    return;
+                }
                 if (typeof m.id === 'number') this.#waiting.get(m.id)?.(m);
             } catch {
                 // not ours

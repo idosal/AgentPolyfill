@@ -134,6 +134,9 @@
       "delivery": {
         "directory": "claude-code/model"
       },
+      "bundled": {
+        "directory": "claude-code/model/bundled"
+      },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
       }
@@ -145,14 +148,14 @@
         "regression": "antigravity/test/sidecar.test.ts"
       },
       "claude-code": {
-        "suite": "delivery",
-        "source": "claude-code/src/helper.ts",
-        "regression": "claude-code/test/wake-test.ts"
+        "suite": ["delivery", "bundled"],
+        "source": ["claude-code/src/helper.ts", "claude-code/mod/hooks/bundled.ts"],
+        "regression": ["claude-code/test/wake-test.ts", "claude-code/test/claims-test.ts"]
       },
       "codex": {
-        "suite": "delivery",
+        "suite": ["delivery", "bundled"],
         "source": "codex/src/helper.ts",
-        "regression": "codex/test/wake-test.ts"
+        "regression": ["codex/test/wake-test.ts", "codex/test/bundled-test.ts"]
       },
       "copilot": {
         "suite": "delivery",

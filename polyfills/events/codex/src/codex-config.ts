@@ -33,6 +33,7 @@ export type ReadOptions = {
     managedFiles?: string[];
     /** The Codex helper can include installed plugins. Other hosts use just the personal configuration. */
     pluginScope?: Plugin | 'all';
+    inventoryRows?: unknown[];
 };
 
 /** Codex's home: CODEX_HOME, else ~/.codex. */
@@ -150,7 +151,7 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
     }
     const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
     const personal = isTable(configured) ? configured : {};
-    const plugins = o.pluginScope && !override ? pluginServers(home, env, owner) : {};
+    const plugins = o.pluginScope && !override ? pluginServers(home, env, owner, o.inventoryRows) : {};
     // A personal entry, including an explicit disable, reserves the name.
     for (const name of Object.keys(personal)) delete plugins[name];
     const table = owner ? plugins : { ...plugins, ...personal };

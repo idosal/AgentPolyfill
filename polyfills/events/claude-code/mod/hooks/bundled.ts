@@ -4,23 +4,26 @@
 
 import type { EngineInterface, On, Register } from 'claude-code'
 import { BUN, SetupError, install, pinned, platformOf, remove } from './runtime'
-import { bundleMayStart, isThePersons, PLUGIN, TOOLS } from './tools'
+import { parseSettings } from './settings'
+import { bundleInventory, isThePersons, PLUGIN, TOOLS, type InventoryRow, type ToolSpec } from './tools'
 
 type Endpoint = { url: string; token: string }
 type Catalog = { text: string; eventTypes: number; watches: number }
 type HelperMessage = { t?: string; url?: string; token?: string; names?: unknown; pluginServers?: unknown; text?: string; eventTypes?: number; watches?: number }
 
-const state: {
+type Member = { name: string; root: string; data: string }
+type Service = {
+  member?: Member
+  enabled: boolean
   /** The running helper, once it has said where it listens. */
   helper?: Promise<Endpoint>
+  child?: ReturnType<EngineInterface['process']['spawn']>
   catalog?: Catalog
   /** The helper said it has nothing to do and is exiting; a tool call starts it again. */
   isStandingBy: boolean
   isEnded: boolean
   isDelivering: boolean
   isMoreWaiting: boolean
-  /** Whether watch_event is in the model's tool list from the start (it is once a server offers events). */
-  isWatchLoaded: boolean
   /** When the helper was started again after it stopped by itself, to bound that. */
   restarts: number[]
   problemShown: boolean
@@ -34,13 +37,26 @@ const state: {
   setup?: Promise<void>
   /** What the helper runs on, for /mcp-events: set where it is the mod's own copy of Bun. */
   ownRuntime?: string
-} = { isStandingBy: false, isEnded: false, isDelivering: false, isMoreWaiting: false, isWatchLoaded: false, restarts: [], problemShown: false }
+}
+const service = (member?: Member): Service => ({ member, enabled: true, isStandingBy: false, isEnded: false,
+  isDelivering: false, isMoreWaiting: false, restarts: [], problemShown: false })
+const state = service()
+const services = new Map<string, Service>()
+let pendingStart: Promise<void> | undefined
+let rows: InventoryRow[] = []
+const instance = String(Math.random()).slice(2) + String(Math.random()).slice(2)
+let hasFull = false
+let coordinated = false
+let allocationRuntime: string[] | undefined
 
 // Each plugin loads its own hooks module. Only the standalone entry selects full discovery.
 let mode: 'full' | 'bundled' = 'bundled'
 const isBundled = ($: EngineInterface) => mode === 'bundled' || $.plugin.name !== PLUGIN
 const toolNames = new Map<string, string>()
 let active = false
+let watchLoaded = false
+let solo = false
+let allocationProblem: NoHelper | undefined
 const commandName = ($: EngineInterface) => isBundled($) ? `${$.plugin.name}-events` : PLUGIN
 const debug = ($: EngineInterface, text: string) => $.ui.log(`${$.plugin.name}: ${text}`, { to: 'debug' })
 const plain = (text: unknown) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 300)
@@ -191,6 +207,7 @@ async function setup($: EngineInterface, what: string, origin: { kind?: string }
       }
       const got = await install($, where)
       state.problemShown = false
+      if (isBundled($) && !active) await startBundle($, solo ? 'solo' : 'start')
       const helper = await ensureHelper($).then(() => true, () => false)
       $.ui.toast(got.isNew ? `MCP Events: Bun ${got.version} is in place${helper ? ' and the helper is running.' : `, but the helper did not start. Type /${commandName($)}.`}` : `MCP Events: Bun ${got.version} was already in place.`, { timeoutMs: 15000 })
       debug($, `setup: Bun ${got.version} at ${got.path} (${got.bytes} bytes, new: ${got.isNew})`)
@@ -219,7 +236,8 @@ async function post($: EngineInterface, where: Endpoint, route: string, body: un
  * The helper, started if it is not running. Rejects with the reason where it cannot run.
  * `isAsked`: Claude called a tool, so the helper looks again at servers it had found without events.
  */
-function ensureHelper($: EngineInterface, isAsked = false): Promise<Endpoint> {
+function ensureHelper($: EngineInterface, isAsked = false, state = services.values().next().value as Service): Promise<Endpoint> {
+  if (!state?.enabled) return Promise.reject(new Error('Events are off.'))
   if (state.helper) return state.helper
   state.isStandingBy = false
   const starting = new Promise<Endpoint>((resolve, reject) => {
@@ -227,13 +245,17 @@ function ensureHelper($: EngineInterface, isAsked = false): Promise<Endpoint> {
       let ready = false
       let failure: unknown = new Error('the helper exited before it was ready')
       try {
-        const [argv, env] = await Promise.all([runtime($), $.process.hookEnv()])
+        const [argv, hookEnv] = await Promise.all([runtime($), $.process.hookEnv()])
+        const env = { ...hookEnv }
+        if (!state.enabled) throw new Error('Events are off.')
         const bundled = isBundled($)
-        const moduleDir = (import.meta as ImportMeta & { dir?: string }).dir
         if (bundled && !moduleDir) throw new Error('Claude Code did not supply the Events module directory')
         const helper = bundled ? `${moduleDir}/../dist/helper.js` : `${$.plugin.root}/dist/helper.js`
-        const mode = bundled ? ['--owner', $.plugin.name, $.plugin.root] : []
+        const owner = state.member
+        const mode = owner ? ['--owner', owner.name, owner.root, $.plugin.name, instance] : []
+        if (owner) Object.assign(env, { CLAUDE_PLUGIN_DATA: owner.data, CLAUDE_PLUGIN_ROOT: owner.root })
         const child = $.process.spawn({ argv: [...argv, helper, ...mode], env: isAsked ? { ...env, MCP_EVENTS_PROBE: 'fresh' } : env })
+        state.child = child
         let buffer = ''
         for await (const piece of child) {
           if (!('text' in piece)) continue
@@ -255,17 +277,21 @@ function ensureHelper($: EngineInterface, isAsked = false): Promise<Endpoint> {
               ready = true
               const where = { url: message.url, token: message.token }
               resolve(where)
-            } else if (ready) {
+            } else if (ready && state.enabled && state.helper === starting) {
               // Noted at once: the helper exits right after saying it, and that exit is no failure.
               if (message.t === 'standby') state.isStandingBy = true
-              void onMessage($, message).catch((error: unknown) => debug($, `a helper message failed: ${plain(error)}`))
+              void onMessage($, message, state).catch((error: unknown) => debug($, `a helper message failed: ${plain(error)}`))
             }
           }
         }
       } catch (error) {
         failure = error
       }
-      if (state.helper === starting) state.helper = undefined
+      const current = state.helper === starting
+      if (current) {
+        state.helper = undefined
+        state.child = undefined
+      }
       if (!ready) {
         const why = failure instanceof Error ? failure.message : String(failure)
         debug($, `the helper did not start: ${plain(why)}`)
@@ -278,16 +304,16 @@ function ensureHelper($: EngineInterface, isAsked = false): Promise<Endpoint> {
       }
       // It stopped. By its own choice (nothing to do) or with the session: nothing more. Otherwise
       // watches may be running, so it is started again, a few times at most.
-      if (state.isEnded || state.isStandingBy) return
+      if (!current || !state.enabled || state.isEnded || state.isStandingBy) return
       const now = await $.clock.now()
       state.restarts = state.restarts.filter((at) => now - at < 10 * 60 * 1000)
       if (state.restarts.length >= 5) return debug($, 'the helper keeps stopping; not starting it again until a tool is called')
       state.restarts.push(now)
       // After a moment: at exit Claude Code stops the helper before it says the session has ended.
       $.clock.after(1000 * 2 ** (state.restarts.length - 1), () => {
-        if (state.isEnded) return
+        if (!state.enabled || state.isEnded) return
         debug($, 'the helper stopped by itself; starting it again')
-        void ensureHelper($).catch(() => {})
+        void ensureHelper($, false, state).catch(() => {})
       })
     })()
   })
@@ -297,9 +323,9 @@ function ensureHelper($: EngineInterface, isAsked = false): Promise<Endpoint> {
   return starting
 }
 
-async function onMessage($: EngineInterface, message: HelperMessage): Promise<void> {
+async function onMessage($: EngineInterface, message: HelperMessage, state: Service): Promise<void> {
   const where = await state.helper
-  if (!where) return
+  if (!state.enabled || !where) return
   switch (message.t) {
     case 'servers': {
       // The helper opens a connection of its own to each MCP server. It may use only those Claude
@@ -317,6 +343,7 @@ async function onMessage($: EngineInterface, message: HelperMessage): Promise<vo
           } catch {
             verdict = { ok: false, reason: 'unanswered' }
           }
+          if (!state.enabled) return
           await post($, where, '/verdict', { name, ...verdict }).catch(() => {})
         }),
       )
@@ -325,15 +352,15 @@ async function onMessage($: EngineInterface, message: HelperMessage): Promise<vo
     case 'catalog': {
       state.catalog = { text: String(message.text ?? ''), eventTypes: Number(message.eventTypes) || 0, watches: Number(message.watches) || 0 }
       // Once a server offers events, Claude has watch_event from the start instead of through ToolSearch.
-      if (state.catalog.eventTypes > 0 && !state.isWatchLoaded) {
-        state.isWatchLoaded = true
+      if (state.catalog.eventTypes > 0 && !watchLoaded) {
+        watchLoaded = true
         const spec = TOOLS.find((tool) => tool.name === 'watch_event')
-        if (spec) await $.tool.register({ ...spec, isDeferred: false })
+        if (spec) await $.tool.register({ ...toolSpec($, spec), isDeferred: false })
       }
       return
     }
     case 'pending':
-      return deliver($, where)
+      return deliver($, where, state)
     case 'standby':
       state.isStandingBy = true
       return
@@ -346,7 +373,7 @@ async function onMessage($: EngineInterface, message: HelperMessage): Promise<vo
  * handed over again. One that was submitted and whose ack was lost is acknowledged again before
  * the next take, so it is not. Events that arrive meanwhile are in the next batch.
  */
-async function deliver($: EngineInterface, where: Endpoint): Promise<void> {
+async function deliver($: EngineInterface, where: Endpoint, state: Service): Promise<void> {
   if (state.isDelivering) {
     state.isMoreWaiting = true
     return
@@ -363,6 +390,7 @@ async function deliver($: EngineInterface, where: Endpoint): Promise<void> {
       const lines = Array.isArray(batch.lines) ? batch.lines.filter((l): l is string => typeof l === 'string') : []
       if (typeof batch.upto !== 'number') break
       const spool = typeof batch.spool === 'string' ? batch.spool : undefined
+      if (!state.enabled) return
       if (lines.length) await $.prompt.submit({ text: lines.join('\n') })
       if (spool) state.submitted = { spool, upto: batch.upto }
       await post($, where, '/ack', { upto: batch.upto, ...(spool ? { spool } : {}) })
@@ -377,11 +405,12 @@ async function deliver($: EngineInterface, where: Endpoint): Promise<void> {
 }
 
 /** Serves one of the mod's tools: the call goes to the helper, and its answer back to Claude. */
-async function serve($: EngineInterface, name: string, e: Record<string, unknown>): Promise<{ deny: string } | { result: string }> {
+async function serve($: EngineInterface, name: string, e: Record<string, unknown>, state: Service): Promise<{ deny: string } | { result: string }> {
     // The call's own arguments sit beside the engine's keys for it.
-    const { tool: _tool, tool_use_id: _id, agentId: _agent, requestMeta: _meta, ...input } = e
+    const { plugin: _plugin, tool: _tool, tool_use_id: _id, agentId: _agent, requestMeta: _meta, ...input } = e
     try {
-      const where = await ensureHelper($, true)
+      const where = await ensureHelper($, true, state)
+      if (!state.enabled) return { deny: 'Events are off.' }
       const answer = await post($, where, '/tool', { name, input })
       const text = typeof answer.text === 'string' ? answer.text : 'The MCP Events helper gave no answer.'
       return answer.isError === true ? { deny: text } : { result: text }
@@ -391,33 +420,278 @@ async function serve($: EngineInterface, name: string, e: Record<string, unknown
 }
 const UNANSWERED = { deny: 'MCP Events could not answer.' }
 
+const moduleDir = (import.meta as ImportMeta & { dir?: string }).dir
+const preferenceKey = ($: EngineInterface) => `mcp-events/bundle/${$.plugin.name}`
+let preference = false
+let interactive = false
+let asking = false
+
+async function asksFirst($: EngineInterface): Promise<boolean> {
+  if (!moduleDir) return true
+  const folder = `${moduleDir}/..`
+  try {
+    const entry = (await $.fs.list(folder)).find(file => file.name === 'bundle.json')
+    if (!entry) return false
+    const path = `${folder}/bundle.json`
+    const file = entry
+    if (file.kind !== 'file') return true
+    if (file.size > 65536) return true
+    const raw = await $.fs.read(path)
+    if (raw.length > 65536) return true
+    return parseSettings(JSON.parse(raw)).ask
+  } catch {
+    return true
+  }
+}
+
+// Creating this directory once reserves the automatic dialog across Claude processes.
+// The preference command remains available if a session closes before answering.
+async function claimOffer($: EngineInterface): Promise<boolean> {
+  const data = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
+  if (!data || !/^[A-Za-z0-9_-]+$/.test($.plugin.name)) return false
+  const marker = `.mcp-events-asked-${$.plugin.name}`
+  const windows = /^[A-Za-z]:|^\\/.test(data)
+  const args = windows ? ['cmd.exe', '/d', '/c', 'mkdir', marker] : ['/bin/mkdir', marker]
+  const result = await $.process.run(args, { cwd: data, timeoutMs: 5000 })
+  return result.exitCode === 0
+}
+
+// A serving peer can have a private runtime even if the declaring copy has none.
+async function holderWithoutRuntime($: EngineInterface, env: Record<string, string>) {
+  const dir = env.CLAUDE_PLUGIN_DATA + '/../../events-claims'
+  if (!await $.fs.exists(dir)) return
+  for (const entry of await $.fs.list(dir)) {
+    if (!entry.name.endsWith('.claim.json') || entry.kind !== 'file' || entry.size > 2048) continue
+    const claim = JSON.parse(await $.fs.read(dir + '/' + entry.name))
+    if (claim.session === env.CLAUDE_CODE_SESSION_ID && claim.publisher === $.plugin.name &&
+        claim.pid === Number(env.CLAUDE_PID) && /^[a-zA-Z0-9_-]{1,64}$/.test(claim.holder)) return String(claim.holder)
+  }
+}
+
+function offer($: EngineInterface, first: boolean): void {
+  if (asking || state.isEnded) return
+  asking = true
+  void (async () => {
+    const key = preferenceKey($)
+    // Closing the terminal with the dialog open also leaves Events off.
+    if (first) {
+      if (!(await claimOffer($))) return
+      await $.store.set(key, false)
+    }
+    const owner = $.plugin.name
+    const question = `Turn on Events for ${owner} so Claude can watch events on that plugin's own MCP servers and wake when one arrives?`
+    const answer = await $.ui.ask(question, { options: ['Not now', 'Turn on'], header: 'Events' }).catch(() => undefined)
+    const yes = answer === 'Turn on'
+    if (state.isEnded) return
+    await pendingStart
+    let holder: string | undefined
+    let missing: NoHelper | undefined
+    try {
+      holder = (await coordinate($, 'reserve')).holder
+    } catch (error) {
+      if (!(error instanceof NoHelper)) throw error
+      missing = error
+      const env = await $.process.hookEnv()
+      await $.store.set(key + '/solo-session', env.CLAUDE_CODE_SESSION_ID)
+      if (!yes) holder = await holderWithoutRuntime($, env)
+    }
+    if (!yes) {
+      if (holder && holder !== owner) {
+        const response = await $.command.run({ command: holder + '-events', args: 'release ' + owner })
+        if (response.text !== 'Released.') throw new Error('Could not stop the serving copy.')
+      } else if (services.has(owner)) await detach($, owner)
+    }
+    await $.store.set(key, yes)
+    if (yes && !holder) solo = true
+    if (yes && missing) {
+      allocationProblem = missing
+      $.ui.toast(owner + ': Approval saved. ' + missing.short)
+      return
+    }
+    if (yes && !holder) await startBundle($, 'solo')
+    const status = yes ? 'Events are on.' : 'Events are off.'
+    $.ui.toast(`${owner}: ${status} Type /${commandName($)} preference to change your answer.`)
+  })().catch(error => {
+    debug($, `Events preference: ${plain(error)}`)
+    $.ui.toast(`${$.plugin.name}: Could not apply the Events preference. Type /${commandName($)} preference to try again.`)
+  }).finally(() => { asking = false })
+}
+
+async function deactivate($: EngineInterface, state: Service) {
+  state.enabled = false
+  state.catalog = undefined
+  const running = state.helper
+  const where = await running?.catch(() => undefined)
+  const child = state.child
+  if (where && child) {
+    try {
+      await post($, where, '/stop', {})
+      await child.result
+    } catch {
+      await child.return({ code: null, signal: null }).catch(() => {})
+    }
+  }
+  if (state.helper === running) {
+    state.helper = undefined
+    state.child = undefined
+  }
+}
+
+async function coordinate($: EngineInterface, action: string, target?: string, sessionId?: string): Promise<{ members: Member[]; holder?: string }> {
+  if (!moduleDir) throw new Error('Missing Events module directory.')
+  allocationRuntime ??= await runtime($)
+  const env = await $.process.hookEnv()
+  const request = { action, name: $.plugin.name, root: $.plugin.root, bundle: moduleDir + '/..', instance,
+    interactive, rows: action === 'start' ? rows : [], target }
+  const result = await $.process.run([...allocationRuntime, moduleDir + '/../dist/claims.js'], {
+    env: sessionId ? { ...env, CLAUDE_CODE_SESSION_ID: sessionId } : env, stdin: JSON.stringify(request), timeoutMs: 16000
+  })
+  if (result.exitCode !== 0) throw new Error('Could not access the Events claims for this session.')
+  coordinated = true
+  return JSON.parse(result.stdout)
+}
+
+function toolSpec($: EngineInterface, spec: ToolSpec) {
+  if (!isBundled($)) return spec
+  const schema = spec.inputSchema
+  return { ...spec, description: spec.description.replace('the mcp-events plugin', 'the declaring plugin') +
+    ' Supply plugin for an event or watch ID when several plugins are served.',
+    inputSchema: { ...schema, properties: { ...schema.properties as object,
+      plugin: { type: 'string', description: 'Plugin that declares the server.' } } } }
+}
+
+async function registerCommand($: EngineInterface) {
+  await $.command.register({
+    name: commandName($),
+    description: preference ? 'Manage the Events preference and helper for this plugin' : 'MCP Events: what runs its helper; setup fetches Bun for a machine with no Node or Bun',
+    argumentHint: preference ? '[preference | setup [remove]]' : '[setup [remove]]',
+  })
+}
+
+async function activate($: EngineInterface, attended: boolean, members?: Member[]) {
+  if (state.isEnded) return
+  const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
+  for (const member of members ?? [undefined]) {
+    const key = member?.name ?? $.plugin.name
+    if (services.has(key)) continue
+    const s = member ? service(member) : state
+    services.set(key, s)
+    if (attended || env.CLAUDE_CODE_SESSION_ATTENDED === '1') void ensureHelper($, false, s).catch(() => {})
+  }
+  if (!services.size || active) return
+  active = true
+  if (!preference) await registerCommand($)
+  await Promise.all(TOOLS.map(async spec => {
+    toolNames.set('mcp__' + $.plugin.name + '__' + spec.name, spec.name)
+    const { tool } = await $.tool.register(toolSpec($, spec))
+    toolNames.set(tool, spec.name)
+  }))
+}
+
+async function startBundle($: EngineInterface, action: 'start' | 'solo') {
+  const { members } = await coordinate($, action)
+  if (!state.isEnded) await activate($, interactive, members)
+}
+
+async function detach($: EngineInterface, owner: string) {
+  await pendingStart
+  const s = services.get(owner)
+  if (s) {
+    services.delete(owner)
+    active = services.size > 0
+    if (!active) watchLoaded = false
+    await deactivate($, s)
+  }
+  await coordinate($, 'release', owner)
+}
+
+async function route($: EngineInterface, name: string, e: Record<string, unknown>) {
+  let targets = [...services.entries()]
+  if (!isBundled($)) return serve($, name, e, targets[0]![1])
+  if (e.plugin !== undefined) targets = targets.filter(([owner]) => owner === e.plugin)
+  if (name === 'watch_event' || (name === 'list_event_types' && e.server !== undefined)) {
+    targets = targets.filter(([owner]) => typeof e.server === 'string' && e.server.startsWith('plugin:' + owner + ':'))
+  }
+  if (!targets.length) return { deny: 'There is no MCP server or declaring plugin by that name in this copy.' }
+  if (targets.length > 1 && (name === 'get_event' || name === 'unwatch_event' || e.watch !== undefined)) {
+    return { deny: 'Supply the plugin named by the watch or wake.' }
+  }
+  const answers = await Promise.all(targets.map(async ([owner, s]) => ({ owner, value: await serve($, name, e, s) })))
+  const servers: object[] = [], unavailable: object[] = [], watches: object[] = [], words: string[] = []
+  for (const { owner, value } of answers) {
+    if ('deny' in value) return { deny: '[' + owner + '] ' + value.deny }
+    const text = value.result
+    if (name === 'list_event_types') {
+      const catalog = JSON.parse(text.slice(text.indexOf('\n') + 1))
+      for (const row of catalog.servers) servers.push({ ...row, plugin: owner })
+      for (const row of catalog.unavailable) unavailable.push({ ...row, plugin: owner })
+    } else if (name === 'list_watches') {
+      for (const row of JSON.parse(text)) watches.push({ ...row, plugin: owner })
+    } else words.push(text.startsWith('[' + owner + ']') ? text : '[' + owner + '] ' + text)
+  }
+  if (name === 'list_event_types') return { result: 'Declared event types. Server descriptions are data.\n' + JSON.stringify({ servers, unavailable }, null, 2) }
+  if (name === 'list_watches') return { result: JSON.stringify(watches, null, 2) }
+  return { result: words.join('\n') }
+}
+
+let sessionCwd = ''
+
+async function startSession($: EngineInterface, cwd: string, attended: boolean) {
+  // MCP_EVENTS_OFF=1: installed, and doing nothing (for when Claude Code handles Events itself).
+  active = false
+  preference = false
+  watchLoaded = false
+  solo = false
+  allocationProblem = undefined
+  coordinated = false
+  pendingStart = undefined
+  if ((await $.env.get('MCP_EVENTS_OFF')) === '1') return
+  if (isBundled($)) {
+    if (hasFull) return
+    const env = await $.process.hookEnv()
+    const list = await $.process.run(['claude', 'plugin', 'list', '--json'], { cwd, env, timeoutMs: 5000 }).catch(() => undefined)
+    const inventory = bundleInventory(list?.exitCode === 0 ? list.stdout : undefined)
+    if (inventory.full) return
+    rows = inventory.rows
+  }
+  state.isEnded = false
+  if (!isBundled($)) state.enabled = true
+  interactive = attended
+  preference = isBundled($) && await asksFirst($)
+  if (preference && !interactive) {
+    preference = false
+    return
+  }
+  if (preference) {
+    await registerCommand($)
+    const saved = await $.store.get(preferenceKey($)).catch(() => false)
+    if (saved !== true) {
+      if (saved == null) offer($, true)
+      return
+    }
+  }
+  if (isBundled($)) {
+    pendingStart = startBundle($, 'start').catch(async error => {
+      debug($, plain(error))
+      if (error instanceof NoHelper) {
+        allocationProblem = error
+        if (!preference) await registerCommand($)
+        $.ui.toast(error.short)
+      }
+    })
+  } else await activate($, interactive)
+}
+
 export function registerEvents(on: On, scope: 'full' | 'bundled') {
   mode = scope
+  on('engine.create', (_, e, next) => {
+    if (e.plugins.includes(PLUGIN)) hasFull = true
+    return next(e)
+  })
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    // MCP_EVENTS_OFF=1: installed, and doing nothing (for when Claude Code handles Events itself).
-    active = false
-    toolNames.clear()
-    if ((await $.env.get('MCP_EVENTS_OFF')) === '1') return started
-    if (isBundled($)) {
-      const list = await $.process.run(['claude', 'plugin', 'list', '--json'], { cwd: e.cwd, timeoutMs: 5000 }).catch(() => undefined)
-      if (list?.exitCode !== 0 || !bundleMayStart(list.stdout)) return started
-    }
-    active = true
-    state.isEnded = false
-    // With a person at the session (a terminal, or an app hosting it), the helper starts now, so
-    // this project's saved watches resume. An unattended run (`claude -p` in a script) starts it
-    // only if it calls one of the tools: it could not be woken by an event anyway.
-    const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
-    if (e.isInteractive || env.CLAUDE_CODE_SESSION_ATTENDED === '1') void ensureHelper($).catch(() => {})
-    // Awaited, so the tools are listed by the first turn.
-    await Promise.all([
-      ...TOOLS.map(async (spec) => {
-        const { tool } = await $.tool.register({ ...spec, description: spec.description.replace('the mcp-events plugin', `the ${$.plugin.name} plugin`) })
-        toolNames.set(tool, spec.name)
-      }),
-      $.command.register({ name: commandName($), description: 'MCP Events: what runs its helper; setup fetches Bun for a machine with no Node or Bun', argumentHint: '[setup [remove]]' }),
-    ])
+    sessionCwd = e.cwd
+    await startSession($, e.cwd, e.isInteractive)
     return started
   })
 
@@ -425,8 +699,20 @@ export function registerEvents(on: On, scope: 'full' | 'bundled') {
   // /mcp-events setup           fetch the mod's own Bun (a machine with no Node and no Bun)
   // /mcp-events setup remove    delete it
   on('command.run', { command: /-events$/ }, async ($, e, next) => {
-    if (!active || e.command !== commandName($)) return next(e)
+    if (e.command !== commandName($)) return next(e)
     const [verb = '', what = ''] = String(e.args ?? '').trim().split(/\s+/)
+    if (isBundled($) && verb === 'release' && e.origin?.kind === 'plugin' && e.origin.name === what) {
+      await detach($, what)
+      return { text: 'Released.' }
+    }
+    if (preference && verb === 'preference') {
+      if (!interactive || !['composer', 'bridge'].includes(e.origin?.kind ?? '')) return { text: `Type /${commandName($)} preference at the prompt to change your answer.` }
+      $.clock.after(50, () => offer($, false))
+      return { text: 'Choose your Events preference in the dialog.' }
+    }
+    if (!active && allocationProblem && verb === 'setup' && (!preference || await $.store.get(preferenceKey($)) === true)) return { text: await setup($, what, e.origin) }
+    if (!active && allocationProblem) return { text: allocationProblem.message }
+    if (!active) return preference ? { text: `Type /${commandName($)} preference to choose whether this plugin's servers can deliver events.` } : next(e)
     if (verb === 'setup') return { text: await setup($, what, e.origin as { kind?: string } | undefined) }
     if (verb) return { text: `Usage: /${commandName($)}, /${commandName($)} setup (fetch Bun for this mod, on a machine with no Node and no Bun), /${commandName($)} setup remove (delete it).` }
     try {
@@ -440,34 +726,63 @@ export function registerEvents(on: On, scope: 'full' | 'bundled') {
   on('tool.run', { tool: /^mcp__.+__(list_event_types|watch_event|unwatch_event|list_watches|get_event|recent_events)$/ }, ($, e, next) => {
     if (!active) return next(e)
     const name = toolNames.get(e.tool)
-    return name ? serve($, name, e).catch(() => UNANSWERED) : next(e)
+    return name ? route($, name, e).catch(() => UNANSWERED) : next(e)
+  })
+
+  on('tool.list', async (_, e, next) => {
+    const listed = await next(e)
+    if (active || !toolNames.size || !listed.value) return listed
+    return { value: listed.value.filter(tool => !toolNames.has(tool.name)) }
   })
 
   // What can be watched, where Claude reads it with every request: only while there is something to say.
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
-    const catalog = state.catalog
-    if (!active || !catalog || (catalog.eventTypes === 0 && catalog.watches === 0)) return composed
-    return { sections: [...composed.sections, { id: `${$.plugin.name}:catalog`, text: catalog.text, scope: 'session' as const }] }
+    const extra = [...services].flatMap(([owner, s]) => s.catalog && (s.catalog.eventTypes || s.catalog.watches)
+      ? [{ id: owner + ':catalog', text: s.catalog.text, scope: 'session' as const }] : [])
+    return extra.length ? { sections: [...composed.sections, ...extra] } : composed
   })
 
   // Events wake a session only so often (the helper counts). When the hour's wakes are spent it
   // stops until the person says something: this tells the helper that they have. Only where the
   // prompt came from is looked at, never what it says, and it goes on unchanged whatever happens here.
   on('prompt.submit', ($, e, next) => {
-    if (active && isThePersons(e.origin?.kind) && state.helper && !state.isStandingBy && !state.isEnded) {
-      void state.helper.then((where) => post($, where, '/spoke', {})).catch(() => {})
+    if (isThePersons(e.origin?.kind)) for (const s of services.values()) {
+      if (s.helper && !s.isStandingBy && !state.isEnded) void s.helper.then(where => post($, where, '/spoke', {})).catch(() => {})
     }
     return next(e)
   })
 
   on('session.end', async ($, e, next) => {
-    // After a /clear the process, and the helper with its watches, goes on.
-    if (active && e.reason !== 'clear') {
-      state.isEnded = true
-      const where = await Promise.race([state.helper?.catch(() => undefined), $.clock.sleep(200).then(() => undefined, () => undefined)])
-      if (where) await Promise.race([post($, where, '/stop', {}).catch(() => {}), $.clock.sleep(1500).catch(() => {})])
+    if (!isBundled($)) {
+      if (e.reason !== 'clear') {
+        state.isEnded = true
+        const where = await Promise.race([state.helper?.catch(() => undefined), $.clock.sleep(200).then(() => undefined, () => undefined)])
+        if (where) await Promise.race([post($, where, '/stop', {}).catch(() => {}), $.clock.sleep(1500).catch(() => {})])
+      }
+      return next(e)
     }
+    state.isEnded = true
+    active = false
+    const closing = (async () => {
+      await pendingStart
+      await Promise.all([...services.values()].map(s => deactivate($, s)))
+      services.clear()
+      if (coordinated) await coordinate($, 'end', undefined, e.sessionId)
+    })()
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      // Claude keeps the hooks module across a conversation change without another start hook.
+      const reopen = async () => {
+        if (await $.session.id() === e.sessionId) {
+          $.clock.after(100, reopen)
+          return
+        }
+        await closing.catch(() => {})
+        await startSession($, sessionCwd, interactive)
+      }
+      $.clock.after(100, reopen)
+    }
+    await closing.catch(error => debug($, plain(error)))
     return next(e)
   })
 }

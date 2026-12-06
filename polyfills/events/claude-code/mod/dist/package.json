@@ -1,1 +1,5 @@
-{ "type": "module" }
+{
+  "name": "mcp-events-claude-code",
+  "version": "0.10.0",
+  "type": "module"
+}

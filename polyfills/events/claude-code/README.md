@@ -65,14 +65,18 @@ Claude Code 2.1.332 supports both layouts below. The owner needs its own
 plugin name and a declared MCP server. Reserve the six Events tool names and
 `/<owner>-events` in that plugin.
 
-Copy these files from `mod/` into one folder anywhere in the owner plugin.
-Keep the relative paths. Copy the repository's Apache `LICENSE` beside the notices.
+Copy these files into one folder in the owner plugin. Keep the paths inside
+that folder. [bundle-manifest.json](bundle-manifest.json) gives the source and
+destination of every file, including the Apache license and third-party notices.
+The copied `dist/package.json` identifies `mcp-events-claude-code` and its version.
 
 ```text
 vendor/events/
   hooks/bundled.ts
   hooks/runtime.ts
   hooks/tools.ts
+  hooks/settings.ts
+  dist/claims.js
   dist/helper.js
   dist/package.json
   THIRD_PARTY_LICENSES.txt
@@ -97,17 +101,87 @@ relative to its own file. The copy reads the owner's root `.mcp.json` and
 `mcpServers` declarations in `.claude-plugin/plugin.json`, including referenced
 JSON files inside the owner folder. Claude Code must report the exact
 `plugin:<owner>:<server>` as connected. Use that name in watches and filters.
-The tool names start with `mcp__<owner>__`, and wake messages start with `[<owner>]`.
+Tool names start with `mcp__<serving-plugin>__`. A wake starts with
+`[<declaring-plugin>]`. The catalog and watch list identify that plugin.
+When one copy serves several plugins, pass `plugin` with an event or watch ID.
+For example, use `{"plugin":"weather","id":"e1"}` with `get_event`.
 
-At session start the copy checks `claude plugin list --json` in the session's
-working directory. With an enabled `mcp-events` from any marketplace, an
-unavailable listing, or `MCP_EVENTS_OFF=1`, it registers nothing and starts
-no helper. Full plugin version 0.8.0 or later discovers declared servers
-that Claude Code lists for enabled installations. Older full versions also
-make the copy stand down. Each copy keeps its watches, events and runtime
-under `mcp-events/<owner>/` in the owner's plugin data directory. Watches stay with
-the installation that created them. A fresh session resumes the owner's
-watches when the full plugin is disabled.
+At startup the copy reads the installed plugins from `claude plugin list --json`
+in the session's working directory. An enabled full `mcp-events` plugin or
+`MCP_EVENTS_OFF=1` keeps bundled copies idle. Full plugin version 0.8.0 or
+later supports declared servers in the installed plugin inventory.
+
+### Combine installed copies
+
+Eligible copies expose one set of six tools. The highest Events bundle version
+serves. For equal versions the first plugin name in ordinal order serves.
+Put `{"combine":false}` in a plugin's `bundle.json` to give that plugin its
+own tools and keep its servers with its own copy. Copies before 0.10.0 run
+independently. A plugin that requires approval joins only in an interactive
+session with a saved **Turn on** answer at startup.
+
+The serving copy claims each declaring plugin before opening its connections.
+A follower checks for its own claim for up to one second in the background.
+With an incomplete inventory, an unclaimed plugin can start its own tools.
+A live claim keeps a second copy from serving the same publisher. Different
+sessions have separate claims in `plugins/events-claims/` under the Claude
+configuration directory. The directory must be private and writable on a local
+filesystem with atomic hard links and renames. Session
+end releases the claims. A later participating start removes claims left by
+dead processes. A worker still shutting down retains its claim. Where the OS
+hides process start times, a reused live process ID delays reclamation.
+
+Discovery reads metadata inside enabled installation roots. It looks through
+up to 128 inventory rows, 512 directory entries per root and six nested folders.
+It skips hidden folders, dependency folders and symbolic links. A peer needs
+one identifiable bundle with a semantic version and a matching plugin manifest.
+A copy that cannot identify its peers can claim its own plugin.
+
+Each declaring plugin keeps its watches and events at
+`plugins/data/<owner>-<marketplace>/mcp-events/<owner>/` under the Claude
+configuration directory. Changing the serving plugin leaves these files in
+place. The serving plugin runs its own helper code for each publisher using
+that publisher's root and data directory. Each copy manages its own runtime.
+
+### Ask before turning on Events
+
+By default the copy starts automatically. To ask the person first, place
+`bundle.json` beside `LICENSE` in the copy, for example at
+`vendor/events/bundle.json`.
+
+```json
+{ "ask": true }
+```
+
+With no file, Events starts without asking and combining is on. In a JSON
+object, `ask` defaults to false and `combine` defaults to true. An unreadable
+file, a file larger than 64 KiB, a non-object or invalid JSON, or a nonboolean
+value for either setting requires approval and turns combining off.
+
+In the first eligible interactive session Claude Code opens its **Events**
+dialog. A plugin named `weather` displays this question.
+
+> Turn on Events for weather so Claude can watch events on that plugin's own MCP servers and wake when one arrives?
+
+The plugin offers **Not now** first and **Turn on** second. Claude Code also
+shows its standard text entry and chat controls. The session continues
+while the dialog is open. **Turn on** starts the helper and makes the six tools
+available under that plugin for the rest of that session. It can join the combined set in the next session. **Not now**, closing the dialog, or closing the
+session with the dialog open leaves the copy off. Claude Code keeps the preference in the owner's
+plugin store. A marker in its plugin data directory reserves the first dialog
+when two sessions open together. The automatic offer needs a writable plugin
+data directory. Turning Events on requires a successful preference write.
+Serving needs Node 20 or newer, or Bun. Approval can be saved before a runtime is installed.
+
+Type `/weather-events preference` at the prompt or through Remote Control to
+open the dialog again. Changing the answer takes effect in that session and in
+future sessions. Turning Events off stops service for that publisher, including service
+from another plugin. Other publishers keep their tools.
+Other sessions already open keep their current preference. If Claude Code
+cannot save a change, future sessions use the last saved answer.
+
+An unattended session with `ask` enabled always stays off and saves no answer.
+An enabled full plugin or `MCP_EVENTS_OFF=1` suppresses the dialog and command.
 
 The copy ignores `MCP_EVENTS_CONFIG` and `MCP_EVENTS_STATE`. The other
 filters and delivery settings apply. For separate direct webhook forwarders,

@@ -16,12 +16,12 @@ import { EventsConnection, preStandardPolicy } from '../../core/src/events-clien
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
 import { readRelaySettings } from '../../core/src/relay.ts';
-import { pruneSessions } from '../../core/src/store.ts';
+import { pruneSessions, writeAtomic } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
-import { isHttp } from '../../core/src/upstream.ts';
+import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
-import { serve } from './mcp-server.ts';
+import type { ServerOptions } from './mcp-server.ts';
 import { isThePersons, shownBy, threadOf } from './meta.ts';
 import { ThreadSession } from './threads.ts';
 import { VERSION } from './version.ts';
@@ -29,7 +29,7 @@ import { codexNotFound, findCodex, queueMessage, THREAD_ID, type Wake } from './
 import type { Plugin } from './plugin-inventory.ts';
 import { wordsFor } from './words.ts';
 
-export function start(owner?: Plugin): void {
+export function runtime(owner?: Plugin, serving?: string, inventory?: ServerTable): ServerOptions {
     const env = { ...process.env };
     let forwarder: string | undefined;
     if (owner) {
@@ -43,7 +43,7 @@ export function start(owner?: Plugin): void {
             delete env[variable];
         }
     }
-    const { name: serverName, instructions, tools, words, wakeHeader } = wordsFor(owner?.name, forwarder);
+    const { name: serverName, instructions, tools, words, wakeHeader } = wordsFor(owner?.name, forwarder, serving);
     configureHost(words);
     const off = env.MCP_EVENTS_OFF === '1';
     const base = owner ? join(env.MCP_EVENTS_STATE || codexHome(env), 'bundled-events', owner.id) : env.MCP_EVENTS_STATE || join(codexHome(env), 'mcp-events');
@@ -75,7 +75,7 @@ export function start(owner?: Plugin): void {
 
     // ---- Which servers ----
 
-    const table = off ? { servers: {}, skipped: {} } : readCodexServers(process.env, log, { pluginScope: owner ?? 'all' });
+    const table = off ? { servers: {}, skipped: {} } : inventory ?? readCodexServers(process.env, log, { pluginScope: owner ?? 'all' });
     secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
     for (const cfg of Object.values(table.servers)) {
         if (isHttp(cfg)) {
@@ -112,7 +112,7 @@ export function start(owner?: Plugin): void {
         else without[fingerprint] = Date.now();
         for (const [k, at] of Object.entries(without)) if (Date.now() - at >= PROBE_TTL_MS) delete without[k];
         try {
-            writeFileSync(probeFile, JSON.stringify(without), { mode: 0o600 });
+            writeAtomic(probeFile, JSON.stringify(without));
         } catch {
             // asked again next time
         }
@@ -195,7 +195,7 @@ export function start(owner?: Plugin): void {
     };
 
     const names = new Set(tools.map((t) => t.name));
-    const server = serve({
+    const server: ServerOptions = {
         name: serverName,
         title: owner ? serverName : 'MCP Events',
         version: VERSION,
@@ -218,7 +218,7 @@ export function start(owner?: Plugin): void {
             if (isThePersons(meta)) s.spoke();
             return s.call(name, args);
         }
-    });
+    };
 
     // Saved sessions that ended long ago have nobody left to read their events.
     try {
@@ -259,7 +259,6 @@ export function start(owner?: Plugin): void {
         if (stopping) return;
         stopping = true;
         clearInterval(tick);
-        server.close();
         // Whatever happens below, this process ends.
         setTimeout(() => process.exit(0), 8000).unref();
         await Promise.all([...sessions.values()].map((s) => s.stop().catch(() => {})));
@@ -270,4 +269,5 @@ export function start(owner?: Plugin): void {
     process.on('SIGTERM', () => void stop());
     process.on('SIGHUP', () => void stop());
     process.on('SIGINT', () => void stop());
+    return server;
 }

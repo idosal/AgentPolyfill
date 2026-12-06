@@ -43,10 +43,19 @@ import { WakeBudget, wakeLimits } from './wake.ts';
 import { WatchManager } from './watcher.ts';
 
 const env = process.env;
-const [, , mode, name, root] = process.argv;
+const [, , mode, name, root, serving, instance] = process.argv;
 const owner = mode === '--owner' ? { name: name ?? '', root: root ?? '' } : undefined;
 if (owner && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(owner.name) || !isAbsolute(owner.root) || !env.CLAUDE_PLUGIN_DATA || !isAbsolute(env.CLAUDE_PLUGIN_DATA))) {
     throw new Error('Bundled Events needs the owner name, plugin root and plugin data directory.');
+}
+let releaseDirect: (() => Promise<void>) | undefined;
+if (owner) {
+    const claims = await import('./claim-store.ts');
+    if (instance && serving) await claims.attach(owner.name, serving, instance);
+    else {
+        releaseDirect = await claims.claimDirect(owner.name);
+        if (!releaseDirect) process.exit(0);
+    }
 }
 const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, 'mcp-events', owner.name) : stateDir();
 if (owner) {
@@ -57,7 +66,9 @@ if (owner) {
     configureHost({
         pluginName: owner.name,
         client: { name: owner.name, version: VERSION },
-        instructionsHead: CLAUDE_CODE.instructionsHead.replaceAll('mcp-events', owner.name),
+        instructionsHead: CLAUDE_CODE.instructionsHead.replaceAll('mcp-events', owner.name)
+            .replace('messages from the ' + owner.name + ' plugin', 'messages from the ' + (serving ?? owner.name) + ' plugin')
+            + (serving ? ' For event and watch IDs from [' + owner.name + '], pass plugin: "' + owner.name + '".' : ''),
         relaySetup: 'Set MCP_EVENTS_RELAY_URL and MCP_EVENTS_RELAY_ACCESS_KEY to use your own relay',
         relayAlternative: 'configure your own relay with MCP_EVENTS_RELAY_URL',
         noPublicUrl: 'This event needs a public HTTPS receiver. Configure your own Events relay, set MCP_EVENTS_RELAY=public to opt into the public relay, or configure a forwarder and receiver port for this plugin.'
@@ -226,7 +237,11 @@ const routes: Record<string, (p: Record<string, unknown>) => Promise<unknown> | 
     async '/tool'(p) {
         // A tool called while servers are still being looked at waits for them, within reason.
         await Promise.race([allSettled, new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
-        return tools.call(String(p.name ?? ''), p.input);
+        const answer = await tools.call(String(p.name ?? ''), p.input);
+        if (owner && serving && serving !== owner.name && p.name === 'watch_event' && !answer.isError) {
+            answer.text = answer.text.replace('in a message from the ' + owner.name + ' plugin', 'in a message from the ' + serving + ' plugin');
+        }
+        return answer;
     },
     '/verdict'(p) {
         const name = String(p.name ?? '');
@@ -456,7 +471,8 @@ void Promise.all(
 // Another session ran this project's watches when this one started. If it goes, this one takes over.
 // The same tick notices that Claude Code itself has gone (this helper's standard input is closed from
 // the start, so that is no signal), and that there is nothing to do.
-const parent = Number(env.CLAUDE_PID) || process.ppid;
+const originalParent = process.ppid;
+const parent = Number(env.CLAUDE_PID) || originalParent;
 const alive = (pid: number): boolean => {
     try {
         process.kill(pid, 0);
@@ -466,7 +482,7 @@ const alive = (pid: number): boolean => {
     }
 };
 tick = setInterval(() => {
-    if (!alive(parent)) return void stop();
+    if (!alive(parent) || (instance && process.platform !== 'win32' && process.ppid !== originalParent)) return void stop();
     if (!started) return;
     if (!manager.owner && manager.start()) {
         log("the session that ran this project's watches has gone; this one runs them now");
@@ -479,7 +495,7 @@ tick = setInterval(() => {
         emit({ t: 'standby' });
         void stop();
     }
-}, Math.min(5000, Math.max(250, STANDBY_MS / 4 || 5000)));
+}, Math.min(instance ? 500 : 5000, Math.max(250, STANDBY_MS / 4 || 5000)));
 
 async function stop(): Promise<void> {
     if (stopping) return;
@@ -492,6 +508,7 @@ async function stop(): Promise<void> {
     await Promise.all(conns.map((c) => c.close().catch(() => {})));
     http.close();
     http.closeAllConnections();
+    await releaseDirect?.().catch(() => {});
     process.exit(0);
 }
 process.on('SIGTERM', () => void stop());

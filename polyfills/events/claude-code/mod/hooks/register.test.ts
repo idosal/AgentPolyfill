@@ -4,7 +4,7 @@
 
 import type { EngineInterface, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { bundleMayStart, isThePersons } from './tools'
+import { bundleInventory, isThePersons } from './tools'
 
 // The test environment has timers; the mod API's types leave them out.
 declare const setTimeout: (fn: () => void, ms: number) => unknown
@@ -176,12 +176,12 @@ test("the helper is told when the person speaks, and not when a plugin's prompt 
   expect(['plugin', 'task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'channel', 'unclassified', undefined].map(isThePersons)).toEqual(Array(8).fill(false))
 })
 
-test('only a conclusively disabled or absent full installation allows a bundled copy to start', async () => {
-  expect(bundleMayStart('[{"id":"mcp-events@elsewhere","enabled":true}]')).toBe(false)
-  expect(bundleMayStart('[{"id":"mcp-events@elsewhere","enabled":false}]')).toBe(true)
-  expect(bundleMayStart('[{"id":"mcp-events-extra@elsewhere","enabled":true}]')).toBe(true)
-  expect(bundleMayStart('[{"id":"mcp-events@elsewhere"}]')).toBe(false)
-  expect(bundleMayStart('unavailable')).toBe(false)
+test('full plugin inventory takes precedence and incomplete discovery has no peers', async () => {
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere","enabled":true}]').full).toBe(true)
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere","enabled":false}]').full).toBe(false)
+  expect(bundleInventory('[{"id":"mcp-events-extra@elsewhere","enabled":true}]').full).toBe(false)
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere"}]').full).toBe(true)
+  expect(bundleInventory('unavailable')).toEqual({ full: false, rows: [] })
 })
 
 test('plugin servers need a connected verdict for their exact qualified name', async ($, on) => {

@@ -1,30 +1,35 @@
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
+import { bundleSettings } from '../src/bundle-choice.ts';
 import { readCodexServers } from '../src/codex-config.ts';
-import { Helper, FIXTURE, PLUGIN, newThread, untilActive, waitFor, world } from './harness.ts';
+import { Helper, FIXTURE, PLUGIN, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
 
-function installation() {
+afterEach(cleanup);
+
+function installation(names = ['alpha-kit', 'beta-kit'], combine = false) {
     const w = world({}, { serverName: 'personal' });
     const inventory = join(w.dir, 'inventory');
     const env = w.env({ FAKE_CODEX_INVENTORY: inventory, MCP_EVENTS_STATE: undefined });
-    const plugins = ['alpha-kit', 'beta-kit'].map(name => ({ name, version: '1.0', marketplaceName: 'local', installed: true, enabled: true }));
+    const plugins = names.map(name => ({ name, version: '1.0', marketplaceName: 'local', installed: true, enabled: true }));
     const full = { ...plugins[0]!, name: 'mcp-events', marketplaceName: 'other-market' };
     const rows: Record<string, unknown>[] = [];
     const roots = plugins.map(({ name, version }) => {
         const root = join(w.codexHome, 'plugins', 'cache', 'local', name, version);
         mkdirSync(join(root, '.codex-plugin'), { recursive: true });
         cpSync(join(PLUGIN, 'dist'), join(root, 'lib', 'events'), { recursive: true });
+        if (!combine) writeFileSync(join(root, 'lib/events/bundle.json'), '{"ask":false,"combine":false}');
         const write = (file: string, data: unknown) => writeFileSync(join(root, file), JSON.stringify(data));
         write('.codex-plugin/plugin.json', { name, version, mcpServers: './.mcp.json' });
         const server = { command: process.execPath, args: ['--no-warnings', FIXTURE], cwd: '.', env: { FIXTURE_UPSTREAM: w.upstream, FIXTURE_LOG: w.fixtureLog, FIXTURE_ALLOW_HTTP: '1' } };
-        const helper = { command: 'node', args: ['./lib/events/helper.js', '--bundled'], cwd: '.' };
+        const helper = { command: 'node', args: ['./lib/events/helper.js', '--bundled'], cwd: '.', env_vars: ['CODEX_HOME', 'MCP_EVENTS_STATE', 'MCP_EVENTS_BATCH_MS', 'MCP_EVENTS_WAKE_GAP_S'] };
         write('.mcp.json', { mcpServers: { [name]: server, [name + '-events']: helper, absent: server, shadowed: server, disabled: server, elsewhere: { ...server, environment_id: 'remote' } } });
         for (const [key, t] of [[name, server], [name + '-events', helper], ['disabled', server], ['elsewhere', server], ['shadowed', { ...server, args: ['other'] }]] as const) {
-            rows.push({ name: key, enabled: key !== 'disabled', auth_status: 'unsupported', transport: { type: 'stdio', ...t, cwd: root, env_vars: [] } });
+            rows.push({ name: key, enabled: key !== 'disabled', auth_status: 'unsupported', transport: { type: 'stdio', ...t, cwd: root, env_vars: 'env_vars' in t ? t.env_vars : [] } });
         }
         return root;
     });
@@ -34,7 +39,7 @@ function installation() {
     }
     listed();
     const start = (index: number, extra = {}) => new Helper({ ...env, ...extra }, join(roots[index]!, 'lib', 'events', 'helper.js'), ['--bundled']);
-    return { w, env, roots, inventory, listed, start, rows };
+    return { w, env, roots, inventory, listed, start, rows, plugins };
 }
 
 async function catalog(h: Helper, thread = newThread()) {
@@ -51,7 +56,7 @@ test('one copied folder serves only effective owner declarations under conflicti
         assert.deepEqual(await catalog(h), ['alpha-kit']);
         assert.ok(existsSync(join(x.w.state, 'bundled-events', 'alpha-kit@local')));
         assert.equal(existsSync(join(x.w.state, 'threads')), false);
-        assert.deepEqual(readdirSync(join(x.roots[0]!, 'lib', 'events')).sort(), ['helper.js', 'package.json']);
+        assert.deepEqual(readdirSync(join(x.roots[0]!, 'lib', 'events')).sort(), ['bundle.json', 'helper.js', 'package.json']);
     } finally { await h.stop(); }
     const excluded = x.start(0, { MCP_EVENTS_SKIP: 'alpha-kit' });
     try { assert.deepEqual(await catalog(excluded), []); } finally { await excluded.stop(); }
@@ -236,4 +241,503 @@ test('two direct webhook receivers use and identify their own forwarders', async
 test('hosts sharing the personal config reader keep their original discovery scope', () => {
     const x = installation();
     assert.deepEqual(Object.keys(readCodexServers(x.env).servers), ['personal']);
+});
+
+const preferences = (root: string, contents: string) => writeFileSync(join(root, 'lib/events/bundle.json'), contents);
+const countTools = async (h: Helper) => ((await h.request('tools/list')).result as { tools: unknown[] }).tools.length;
+
+for (const [label, response, allowed, remembered] of [
+    ['turn on', { action: 'accept', content: { decision: 'on' } }, true, true],
+    ['not now', { action: 'accept', content: { decision: 'no' } }, false, true],
+    ['dismiss', { action: 'cancel', _meta: { codex_approval_cancellation_reason: 'user' } }, false, true],
+    ['hidden', { action: 'decline' }, false, false],
+    ['host cancellation', { action: 'cancel', _meta: { codex_approval_cancellation_reason: 'timeout' } }, false, false]
+] as const) {
+    test('bundle question: ' + label, async () => {
+        const x = installation();
+        preferences(x.roots[0]!, '{"ask":true}');
+        const h = x.start(0);
+        try {
+            await h.initialize();
+            assert.equal(await countTools(h), 6);
+            h.answerForm = () => response;
+            const result = await h.call('list_event_types', {}, newThread(), 'composer');
+            assert.equal(h.forms.length, 1);
+            const form = h.forms[0]!;
+            assert.match(String(form.message), /alpha-kit/);
+            const schema = form.requestedSchema as { properties: { decision: { enumNames: string[] } } };
+            assert.deepEqual(schema.properties.decision.enumNames, ['Not now', 'Turn on']);
+            if (allowed) assert.match(result.text, /"server": "alpha-kit"/);
+            else {
+                assert.match(result.text, /off for alpha-kit/i);
+                assert.deepEqual(x.w.fixtureMethods(), []);
+            }
+            await h.call('list_watches', {}, newThread());
+            assert.equal(h.forms.length, 1);
+        } finally { await h.stop(); }
+        const next = x.start(0);
+        try {
+            await next.initialize();
+            assert.equal(await countTools(next), !allowed && remembered ? 0 : 6);
+            if (allowed) {
+                assert.deepEqual(await catalog(next), ['alpha-kit']);
+                assert.deepEqual(next.forms, []);
+            } else if (!remembered) {
+                next.answerForm = () => ({ action: 'accept', content: { decision: 'on' } });
+                assert.deepEqual(await catalog(next), ['alpha-kit']);
+                assert.equal(next.forms.length, 1);
+            }
+        } finally { await next.stop(); }
+    });
+}
+
+test('unattended calls and full plugin never prompt or start the bundled runtime', async () => {
+    const x = installation();
+    preferences(x.roots[0]!, '{"ask":true}');
+    const h = x.start(0);
+    try {
+        await h.initialize();
+        for (const trigger of ['exec', 'queue', 'automation', 'realtime', '']) {
+            const r = await h.call('list_watches', {}, newThread(), trigger);
+            assert.match(r.text, /off for alpha-kit/i);
+        }
+        assert.equal(h.forms.length, 0);
+        assert.deepEqual(x.w.fixtureMethods(), []);
+        assert.equal(existsSync(join(x.w.codexHome, 'bundled-events')), false);
+    } finally { await h.stop(); }
+    x.listed(true);
+    const full = x.start(0);
+    try { await full.initialize(); assert.equal(await countTools(full), 0); assert.equal(full.forms.length, 0); }
+    finally { await full.stop(); }
+});
+
+test('malformed settings ask and each owner has its own choice', async () => {
+    for (const settings of ['{', '{"ask":"no"}', '{"ask":null}']) {
+        const x = installation();
+        preferences(x.roots[0]!, settings);
+        preferences(x.roots[1]!, '{"ask":false}');
+        const a = x.start(0), b = x.start(1);
+        try {
+            await a.initialize(); await b.initialize();
+            a.answerForm = () => ({ action: 'cancel' });
+            assert.match((await a.call('watch_event', { server: 'alpha-kit', event: 'ticket.created' }, newThread())).text, /off for alpha-kit/i);
+            assert.equal(a.forms.length, 1);
+            assert.deepEqual(x.w.fixtureMethods(), []);
+            assert.deepEqual(await catalog(b), ['beta-kit']);
+            assert.equal(b.forms.length, 0);
+        } finally { await Promise.all([a.stop(), b.stop()]); }
+    }
+});
+
+test('the installed command clears either choice and the next form can reverse it', async () => {
+    const x = installation();
+    preferences(x.roots[0]!, '{"ask":true}');
+    const entry = join(x.roots[0]!, 'lib/events/helper.js');
+    for (const decision of ['on', 'no', 'on']) {
+        const h = x.start(0);
+        try {
+            h.answerForm = () => ({ action: 'accept', content: { decision } });
+            await h.initialize();
+            assert.equal((await h.call('list_watches', {}, newThread())).isError, decision === 'no');
+            assert.equal(h.forms.length, 1);
+        } finally { await h.stop(); }
+        assert.match(execFileSync(process.execPath, [entry, '--reset-choice'], { env: x.env, encoding: 'utf8' }), /choice cleared/i);
+    }
+});
+
+const allOwners = ['beta-kit', 'alpha-kit', 'gamma-kit'];
+function version(root: string, value: string) {
+    const file = join(root, 'lib/events/package.json');
+    const pkg = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...pkg, version: value }));
+}
+
+for (const [versions, elected] of [
+    [['1.2.0', '1.2.0'], 1], [['1.10.0', '1.9.0'], 0],
+    [['1.0.0', '1.0.0', '1.0.0'], 1], [['2.0.0', '2.0.0', '2.1.0'], 2]
+] as const) {
+    test('combined election ' + versions.join(', '), async () => {
+        const names = allOwners.slice(0, versions.length);
+        const x = installation(names, true);
+        versions.forEach((v, i) => version(x.roots[i]!, v));
+        const leader = x.start(elected);
+        const thread = newThread();
+        try {
+            await leader.initialize();
+            assert.equal((await leader.call('events_session_start', {}, thread)).isError, false);
+            for (const i of names.keys()) {
+                if (i === elected) continue;
+                const follower = x.start(i);
+                try {
+                    await follower.initialize();
+                    assert.equal((await follower.call('events_session_start', {}, thread)).isError, false);
+                    await waitFor(async () => await countTools(follower) === 0);
+                    assert.deepEqual((await follower.request('ping')).result, {});
+                    assert.equal(existsSync(join(x.w.codexHome, 'bundled-events')), false);
+                    assert.deepEqual(x.w.fixtureMethods(), []);
+                } finally { await follower.stop(); }
+            }
+            assert.deepEqual(await catalog(leader, thread), names.sort());
+        } finally { await leader.stop(); }
+    });
+}
+
+test('combined membership excludes separate, unanswered and refused owners', async () => {
+    const names = ['alpha-kit', 'beta-kit', 'solo', 'pending', 'refused'];
+    const x = installation(names, true);
+    preferences(x.roots[2]!, '{"combine":false}');
+    for (const i of [3, 4]) preferences(x.roots[i]!, '{"ask":true}');
+    const no = x.start(4);
+    try {
+        await no.initialize();
+        no.answerForm = () => ({ action: 'accept', content: { decision: 'no' } });
+        await no.call('list_watches', {}, newThread());
+    } finally { await no.stop(); }
+    const leader = x.start(0), solo = x.start(2), pending = x.start(3), refused = x.start(4);
+    try {
+        assert.deepEqual(await catalog(leader), ['alpha-kit', 'beta-kit']);
+        assert.deepEqual(await catalog(solo), ['solo']);
+        assert.equal(await countTools(refused), 0);
+        await pending.initialize();
+        pending.answerForm = () => ({ action: 'accept', content: { decision: 'on' } });
+        assert.deepEqual(await catalog(pending), ['pending']);
+        assert.deepEqual(await catalog(leader), ['alpha-kit', 'beta-kit']);
+    } finally { await Promise.all([leader, solo, pending, refused].map(h => h.stop())); }
+    const next = x.start(0);
+    try { assert.deepEqual(await catalog(next), ['alpha-kit', 'beta-kit', 'pending']); } finally { await next.stop(); }
+});
+
+test('unreadable peer metadata leaves each owner on its own', async () => {
+    const x = installation(undefined, true);
+    writeFileSync(join(x.roots[1]!, 'lib/events/package.json'), '{"type":"module","version":false}');
+    for (const i of [0, 1]) {
+        const h = x.start(i);
+        try { assert.deepEqual(await catalog(h), [x.plugins[i]!.name]); } finally { await h.stop(); }
+    }
+    x.listed(true);
+    for (const i of [0, 1]) {
+        const h = x.start(i);
+        try { assert.equal(await countTools(h), 0); } finally { await h.stop(); }
+    }
+});
+
+test('combined owners keep watches, cursors and colliding event IDs when the serving plugin changes', async () => {
+    const x = installation(undefined, true);
+    const thread = newThread();
+    const leader = x.start(0);
+    try {
+        for (const server of ['alpha-kit', 'beta-kit']) {
+            const r = await leader.call('watch_event', { server, event: 'ticket.created' }, thread);
+            assert.equal(r.isError, false, r.text);
+            assert.ok(r.text.includes(server));
+        }
+        await untilActive(leader, thread);
+        x.w.emit('ticket.created', { ticket: 'first' });
+        await waitFor(() => x.w.queued().length === 2);
+        for (const plugin of ['alpha-kit', 'beta-kit']) {
+            const msg = x.w.queued().find(m => m.message.startsWith('[' + plugin + ']'));
+            assert.ok(msg?.message.includes('mcp__alpha_kit_events.get_event'));
+            const read = await leader.call('get_event', { plugin, id: 'e1' }, thread);
+            assert.match(read.text, /"ticket": "first"/);
+            assert.ok(read.text.includes(plugin));
+        }
+        assert.equal((await leader.call('get_event', { id: 'e1' }, thread)).isError, true);
+    } finally { await leader.stop(); }
+    version(x.roots[1]!, '9.0.0');
+    const next = x.start(1, { MCP_EVENTS_WAKE_GAP_S: '0.1' });
+    try {
+        const rows = JSON.parse((await next.call('list_watches', {}, thread)).text);
+        assert.deepEqual(rows.map((r: { plugin: string }) => r.plugin).sort(), ['alpha-kit', 'beta-kit']);
+        await untilActive(next, thread);
+        for (const plugin of ['alpha-kit', 'beta-kit'])
+            assert.match((await next.call('get_event', { plugin, id: 'e1' }, thread)).text, /"ticket": "first"/);
+        x.w.emit('ticket.created', { ticket: 'after handover' });
+        await waitFor(() => x.w.queued().length === 4);
+        for (const plugin of ['alpha-kit', 'beta-kit']) {
+            assert.ok(x.w.queued().slice(2).some(m => m.message.startsWith('[' + plugin + ']') && m.message.includes('mcp__beta_kit_events.get_event')));
+            assert.match((await next.call('get_event', { plugin, id: 'e2' }, thread)).text, /after handover/);
+        }
+    } finally { await next.stop(); }
+    x.plugins[1]!.enabled = false;
+    x.listed();
+    const remaining = x.start(0);
+    try { assert.match((await remaining.call('get_event', { id: 'e1' }, thread)).text, /"ticket": "first"/); }
+    finally { await remaining.stop(); }
+});
+
+test('combined owners retain their state directory and cannot inherit a value pinned by the serving launcher', async () => {
+    const x = installation(undefined, true);
+    const privateState = join(x.w.dir, 'beta-state');
+    for (const [i, name] of ['alpha-kit', 'beta-kit'].entries()) {
+        const path = join(x.roots[i]!, '.mcp.json');
+        const data = JSON.parse(readFileSync(path, 'utf8'));
+        const local = i === 0 ? { PRIVATE_WORKSPACE: 'alpha-only' } : { MCP_EVENTS_STATE: privateState };
+        const launcher = data.mcpServers[name + '-events'];
+        launcher.env = local;
+        launcher.env_vars = launcher.env_vars.filter((key: string) => !(key in local));
+        (x.rows.find(row => row.name === name + '-events')!.transport as Record<string, unknown>).env_vars = launcher.env_vars;
+        (x.rows.find(row => row.name === name + '-events')!.transport as Record<string, unknown>).env = local;
+        if (i === 1) {
+            data.mcpServers[name].env_vars = ['PRIVATE_WORKSPACE'];
+            (x.rows.find(row => row.name === name)!.transport as Record<string, unknown>).env_vars = ['PRIVATE_WORKSPACE'];
+        }
+        writeFileSync(path, JSON.stringify(data));
+    }
+    x.listed();
+    const h = x.start(0, { PRIVATE_WORKSPACE: 'alpha-only' });
+    try {
+        assert.deepEqual(await catalog(h), ['alpha-kit']);
+        assert.ok(existsSync(join(privateState, 'bundled-events/beta-kit@local')));
+    } finally { await h.stop(); }
+});
+
+test('a combined catalog excludes a native plugin and personal overrides', async () => {
+    const x = installation(['alpha-kit', 'beta-kit', 'native'], true);
+    const path = join(x.roots[2]!, '.mcp.json');
+    const { mcpServers } = JSON.parse(readFileSync(path, 'utf8'));
+    delete mcpServers['native-events'];
+    writeFileSync(path, JSON.stringify({ mcpServers }));
+    const config = join(x.w.codexHome, 'config.toml');
+    writeFileSync(config, readFileSync(config, 'utf8') + '\n[mcp_servers.beta-kit]\nenabled = false\ncommand = "reserved"\n');
+    const h = x.start(0);
+    try { assert.deepEqual(await catalog(h), ['alpha-kit']); } finally { await h.stop(); }
+});
+
+test('a cancelled tool call saves no answer and never reaches an upstream', async () => {
+    const x = installation();
+    preferences(x.roots[0]!, '{"ask":true}');
+    const h = x.start(0);
+    try {
+        await h.initialize();
+        const waiting = h.call('list_event_types', {}, newThread());
+        await waitFor(() => h.forms.length === 1);
+        h.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } }));
+        assert.match((await waiting).text, /off for alpha-kit/i);
+        assert.equal(existsSync(join(x.w.codexHome, 'bundled-events/alpha-kit@local/choice')), false);
+        assert.deepEqual(x.w.fixtureMethods(), []);
+    } finally { await h.stop(); }
+});
+
+test('parallel interactive calls share one modern form before any discovery', async () => {
+    const x = installation();
+    preferences(x.roots[0]!, '{"ask":true}');
+    const h = x.start(0);
+    try {
+        await h.request('initialize', { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } } });
+        const thread = newThread();
+        h.answerForm = form => {
+            const schema = form.requestedSchema as { properties: { decision: { oneOf: { title: string }[] } } };
+            assert.deepEqual(schema.properties.decision.oneOf.map(c => c.title), ['Not now', 'Turn on']);
+            assert.equal(form.mode, 'form');
+            assert.deepEqual(x.w.fixtureMethods(), []);
+            return { action: 'accept', content: { decision: 'on' } };
+        };
+        const results = await Promise.all([h.call('list_watches', {}, thread), h.call('list_event_types', {}, thread)]);
+        assert.equal(h.forms.length, 1);
+        assert.ok(results.every(r => !r.isError));
+    } finally { await h.stop(); }
+});
+
+test('a form with no reply expires after thirty seconds and records no choice', async () => {
+    const x = installation();
+    preferences(x.roots[0]!, '{"ask":true}');
+    const h = x.start(0);
+    try {
+        await h.initialize();
+        const before = Date.now();
+        const r = await h.request('tools/call', { name: 'list_watches', arguments: {},
+            _meta: { threadId: newThread(), 'x-codex-turn-metadata': { turn_trigger: 'user' } } }, 40_000);
+        assert.ok(Date.now() - before >= 29_900);
+        assert.equal(h.forms.length, 1);
+        assert.match(JSON.stringify(r.result), /Events is off for alpha-kit/);
+        assert.deepEqual(x.w.fixtureMethods(), []);
+        assert.equal(existsSync(join(x.w.codexHome, 'bundled-events/alpha-kit@local/choice')), false);
+    } finally { await h.stop(); }
+});
+
+test('bundle.json defaults each missing boolean and rejects every invalid file', () => {
+    const x = installation(['alpha-kit'], true);
+    const entry = join(x.roots[0]!, 'lib/events/helper.js');
+    assert.deepEqual(bundleSettings(entry), { ask: false, combine: true });
+    for (const [contents, ask, combine] of [
+        ['{}', false, true], ['{"other":1}', false, true], ['{"ask":true}', true, true],
+        ['{"combine":false}', false, false], ['{"ask":false,"combine":true}', false, true],
+        ['{"ask":true,"combine":false}', true, false], ['null', true, false], ['[]', true, false],
+        ['false', true, false], ['1', true, false], ['"ok"', true, false], ['{', true, false],
+        ['{"ask":"yes","combine":true}', true, false], ['{"ask":false,"combine":null}', true, false],
+        ['{"combine":1}', true, false], [' '.repeat(16_384) + '{}', true, false],
+    ] as const) {
+        preferences(x.roots[0]!, contents);
+        assert.deepEqual(bundleSettings(entry), { ask, combine }, contents.slice(-40));
+    }
+    const settings = join(x.roots[0]!, 'lib/events/bundle.json');
+    writeFileSync(settings, '{}'.padEnd(16_384));
+    assert.deepEqual(bundleSettings(entry), { ask: false, combine: true });
+    if (process.getuid && process.getuid() !== 0) {
+        chmodSync(settings, 0);
+        try { assert.deepEqual(bundleSettings(entry), { ask: true, combine: false }); }
+        finally { chmodSync(settings, 0o600); }
+    }
+    const other = installation(['other'], true);
+    const folder = join(other.roots[0]!, 'lib/events');
+    mkdirSync(join(folder, 'bundle.json'));
+    assert.deepEqual(bundleSettings(join(folder, 'helper.js')), { ask: true, combine: false });
+});
+
+function partialInventory(x: ReturnType<typeof installation>, index: number) {
+    const file = x.inventory + '-partial';
+    writeFileSync(file + '.plugin', JSON.stringify({ installed: [x.plugins[index]] }));
+    writeFileSync(file + '.mcp', JSON.stringify(x.rows));
+    return { FAKE_CODEX_INVENTORY: file };
+}
+
+async function offered(h: Helper, thread: string) {
+    if (!await countTools(h)) return [];
+    const r = await h.call('list_event_types', {}, thread);
+    if (r.isError && /already served/.test(r.text)) return [];
+    assert.equal(r.isError, false, r.text);
+    return (JSON.parse(r.text.slice(r.text.indexOf('\n') + 1)).servers as { server: string }[]).map(s => s.server);
+}
+
+for (const partial of [0, 1]) for (const first of [0, 1]) {
+    test(`split inventory, partial copy ${partial}, first copy ${first}`, async () => {
+        const x = installation(undefined, true);
+        const thread = newThread();
+        const extra = partialInventory(x, partial);
+        const helpers: Helper[] = [];
+        const seen: string[] = [];
+        try {
+            for (const index of [first, 1 - first]) {
+                const h = x.start(index, index === partial ? extra : {});
+                helpers.push(h);
+                await h.initialize();
+                seen.push(...await offered(h, thread));
+            }
+            assert.deepEqual(seen.sort(), ['alpha-kit', 'beta-kit']);
+            assert.equal(x.w.fixtureMethods().filter(m => m === 'events/list').length, 2);
+        } finally { await Promise.all(helpers.map(h => h.stop())); }
+    });
+}
+
+test('each thread can claim the same owner while two helpers share a parent', async () => {
+    const x = installation(['alpha-kit'], true);
+    const helpers = [x.start(0), x.start(0)];
+    const threads = [newThread(), newThread()];
+    try {
+        const lists = await Promise.all(helpers.map((h, i) => offered(h, threads[i]!)));
+        assert.deepEqual(lists, [['alpha-kit'], ['alpha-kit']]);
+        const dir = join(x.w.codexHome, 'events-claims');
+        for (const thread of threads) assert.ok(readdirSync(dir).some(key => key.includes(thread)));
+    } finally { await Promise.all(helpers.map(h => h.stop())); }
+    assert.deepEqual(readdirSync(join(x.w.codexHome, 'events-claims')), []);
+});
+
+test('a killed holder leaves a stale claim and concurrent replacements serve once', async () => {
+    const x = installation(['alpha-kit'], true);
+    const thread = newThread();
+    const original = x.start(0);
+    try { assert.deepEqual(await offered(original, thread), ['alpha-kit']); }
+    finally { original.child.kill('SIGKILL'); await original.exited; }
+    const dir = join(x.w.codexHome, 'events-claims');
+    assert.ok(readdirSync(dir).some(key => key.includes(thread)));
+    const contenders = [x.start(0), x.start(0), x.start(0)];
+    try {
+        const lists = await Promise.all(contenders.map(h => offered(h, thread)));
+        assert.deepEqual(lists.flat(), ['alpha-kit']);
+    } finally { await Promise.all(contenders.map(h => h.stop())); }
+    assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a follower can answer startup and serve its owner when its leader is absent', async () => {
+    const x = installation(undefined, true);
+    const h = x.start(1);
+    try {
+        const start = performance.now();
+        await h.initialize();
+        assert.equal(await countTools(h), 6);
+        assert.ok(performance.now() - start < 2000, 'initialize and tools/list must finish well inside the 30 s launcher timeout');
+        const wait = performance.now();
+        assert.deepEqual(await offered(h, newThread()), ['beta-kit']);
+        assert.ok(performance.now() - wait < 2000, 'bounded wait for the preferred copy');
+    } finally { await h.stop(); }
+});
+
+test('a hook gives the leader priority without making the follower wait at startup', async () => {
+    const x = installation(undefined, true);
+    const follower = x.start(1), leader = x.start(0);
+    const thread = newThread();
+    try {
+        await Promise.all([follower.initialize(), leader.initialize()]);
+        const start = performance.now();
+        assert.equal((await follower.call('events_session_start', {}, thread)).isError, false);
+        assert.ok(performance.now() - start < 150, 'the hook must return before the 250 ms fallback wait');
+        assert.equal((await leader.call('events_session_start', {}, thread)).isError, false);
+        await waitFor(async () => await countTools(follower) === 0);
+        assert.deepEqual(await catalog(leader, thread), ['alpha-kit', 'beta-kit']);
+    } finally { await Promise.all([follower.stop(), leader.stop()]); }
+});
+
+test('startup in a different thread reaps a crashed process without taking a live claim', async () => {
+    const x = installation(['alpha-kit'], true);
+    const first = x.start(0, { MCP_EVENTS_STATE: join(x.w.dir, 'first') });
+    const thread = newThread();
+    try { assert.deepEqual(await offered(first, thread), ['alpha-kit']); }
+    finally { first.child.kill('SIGKILL'); await first.exited; }
+    const other = x.start(0, { MCP_EVENTS_STATE: join(x.w.dir, 'other') });
+    const second = newThread();
+    const dir = join(x.w.codexHome, 'events-claims');
+    try {
+        await other.initialize();
+        assert.deepEqual(readdirSync(dir), []);
+        assert.deepEqual(await offered(other, second), ['alpha-kit']);
+        const [key] = readdirSync(dir);
+        const [marker] = readdirSync(join(dir, key!));
+        const record = JSON.parse(readFileSync(join(dir, key!, marker!), 'utf8'));
+        assert.deepEqual([record.thread, record.owner, record.copy, record.pid], [second, 'alpha-kit@local', 'alpha-kit@local', other.child.pid]);
+        const rival = x.start(0, { MCP_EVENTS_STATE: x.w.state });
+        try { assert.deepEqual(await offered(rival, second), []); }
+        finally { await rival.stop(); }
+    } finally { await other.stop(); }
+});
+
+test('an idle launcher releases its hook claims on termination', async () => {
+    const x = installation(['alpha-kit']);
+    const h = x.start(0);
+    try {
+        await h.initialize();
+        assert.equal((await h.call('events_session_start', {}, newThread())).isError, false);
+        await waitFor(() => readdirSync(join(x.w.codexHome, 'events-claims')).length === 1);
+    } finally { h.child.kill('SIGTERM'); await h.exited; }
+    assert.deepEqual(readdirSync(join(x.w.codexHome, 'events-claims')), []);
+});
+
+test('a reused process ID cannot retain a previous process claim', { skip: !['darwin', 'linux', 'win32'].includes(process.platform) }, async () => {
+    const x = installation(['alpha-kit'], true);
+    const dir = join(x.w.codexHome, 'events-claims');
+    const thread = newThread();
+    const original = x.start(0);
+    try { await offered(original, thread); }
+    finally { original.child.kill('SIGKILL'); await original.exited; }
+    const [key] = readdirSync(dir);
+    const path = join(dir, key!);
+    const [marker] = readdirSync(path);
+    renameSync(join(path, marker!), join(path, process.pid + '.00000000000000000000.' + newThread()));
+    const next = x.start(0);
+    try { assert.deepEqual(await offered(next, thread), ['alpha-kit']); }
+    finally { await next.stop(); }
+});
+
+test('an inactive bundle also sweeps claims left by an earlier crash', async () => {
+    const x = installation(['alpha-kit']);
+    const first = x.start(0);
+    try { await offered(first, newThread()); }
+    finally { first.child.kill('SIGKILL'); await first.exited; }
+    const dir = join(x.w.codexHome, 'events-claims');
+    assert.equal(readdirSync(dir).length, 1);
+    const inactive = x.start(0, { MCP_EVENTS_OFF: '1' });
+    try {
+        assert.equal(await countTools(inactive), 0);
+        await inactive.exited;
+        assert.deepEqual(readdirSync(dir), []);
+    } finally { await inactive.stop(); }
 });

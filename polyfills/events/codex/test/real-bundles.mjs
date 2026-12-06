@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -19,6 +19,8 @@ const env = { PATH: process.env.PATH, HOME: dir, CODEX_HOME: home, TMPDIR: dir, 
     XDG_CACHE_HOME: join(dir, 'cache'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
     DISABLE_AUTOUPDATER: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
 const config = join(home, 'config.toml');
+const partialCLI = join(dir, 'partial-inventory');
+const partialOwner = join(dir, 'partial-owner');
 const fixture = resolve(root, '../claude-code/test/fixture-events-server.ts');
 const ns = name => 'mcp__' + name.replaceAll('-', '_');
 const json = (path, value) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, JSON.stringify(value)); };
@@ -29,7 +31,20 @@ function codex(...args) {
 
 function setup() {
     mkdirSync(home);
-    writeFileSync(config, '[mcp_servers.personal]\ncommand = "node"\nargs = [' + JSON.stringify(fixture) + ']\n[mcp_servers.personal.env]\nFIXTURE_UPSTREAM = ' + JSON.stringify(join(dir, 'personal.feed')) + '\nFIXTURE_LOG = ' + JSON.stringify(join(dir, 'personal.log')) + '\n');
+    writeFileSync(partialCLI, `#!/usr/bin/env node
+const { execFileSync } = require('node:child_process');
+const { sep } = require('node:path');
+const owner = require('node:fs').readFileSync(${JSON.stringify(partialOwner)}, 'utf8');
+const args = process.argv.slice(2);
+const output = execFileSync('codex', args, { encoding: 'utf8' });
+if (args.join(' ') === 'plugin list --json' && process.cwd().split(sep).includes(owner)) {
+    const plugins = JSON.parse(output);
+    plugins.installed = plugins.installed.filter(p => p.name === owner);
+    process.stdout.write(JSON.stringify(plugins));
+} else process.stdout.write(output);
+`);
+    chmodSync(partialCLI, 0o700);
+    writeFileSync(config, '[features]\nmcp_tool_list_changed = true\n[mcp_servers.personal]\ncommand = "node"\nargs = [' + JSON.stringify(fixture) + ']\n[mcp_servers.personal.env]\nFIXTURE_UPSTREAM = ' + JSON.stringify(join(dir, 'personal.feed')) + '\nFIXTURE_LOG = ' + JSON.stringify(join(dir, 'personal.log')) + '\n');
     json(join(market, '.agents/plugins/marketplace.json'), { name: 'local-events', plugins: [...owners, 'mcp-events'].map(name => ({
         name, source: { source: 'local', path: './' + name }, category: 'Developer Tools', policy: { installation: 'AVAILABLE' }
     })) });
@@ -40,9 +55,12 @@ function setup() {
         const plugin = join(market, name);
         const folder = name === owners[0] ? 'lib/events' : 'vendor/extras/events';
         json(join(plugin, '.codex-plugin/plugin.json'), { name, version: '1.0.0', description: 'Local ticket events', mcpServers: './.mcp.json' });
-        cpSync(join(root, 'plugin/dist'), join(plugin, folder), { recursive: true });
-        copyFileSync(join(root, 'plugin/THIRD_PARTY_LICENSES.txt'), join(plugin, folder, 'THIRD_PARTY_LICENSES.txt'));
-        copyFileSync(resolve(root, '../../../LICENSE'), join(plugin, folder, 'LICENSE'));
+        const hook = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)][1][1];
+        json(join(plugin, 'hooks/hooks.json'), JSON.parse(hook.replaceAll('alpha-kit', name)));
+        mkdirSync(join(plugin, folder), { recursive: true });
+        const manifest = JSON.parse(readFileSync(join(root, 'bundle-manifest.json'), 'utf8'));
+        for (const { from, to } of manifest.files) copyFileSync(join(root, from), join(plugin, folder, to));
+        if (name === owners[0]) json(join(plugin, folder, 'bundle.json'), { ask: true });
         copyFileSync(fixture, join(plugin, 'tickets.mts'));
         writeFileSync(join(dir, name + '.feed'), '');
         const prefix = name.toUpperCase().replaceAll('-', '_') + '_EVENTS_';
@@ -60,12 +78,19 @@ async function listen(server) {
     return server.address().port;
 }
 async function phase(label, full, watches, off = false) {
-    const names = off ? [] : full ? ['mcp-events'] : owners.map(o => o + '-events');
-    const serverFor = owner => full ? 'mcp-events' : owner + '-events';
+    const stock = label === 'partial-peer';
+    const combined = stock || label === 'combined' || label === 'restored';
+    if (stock || label === 'partial') writeFileSync(partialOwner, owners[stock ? 1 : 0]);
+    const refused = label === 'refused';
+    const prompt = ({ bundled: 'on', refuse: 'no', dismiss: 'cancel' })[label];
+    const quiet = ['unattended', 'refuse', 'dismiss'].includes(label);
+    const names = off ? [] : refused ? [owners[1] + '-events'] : full ? ['mcp-events'] : combined && !stock ? [owners[0] + '-events'] : owners.map(o => o + '-events');
+    const serverFor = owner => full ? 'mcp-events' : (combined ? owners[0] : owner) + '-events';
     const actions = names.map(name => ({ namespace: ns(name), name: 'list_event_types', arguments: {} }));
     if (watches) for (const owner of owners) actions.push({ namespace: ns(serverFor(owner)), name: 'watch_event', arguments: { server: owner, event: 'ticket.created' } });
     actions.push(null);
     let seq = 0;
+    const headlessResults = new Map();
     let error;
     const model = createServer(async (req, res) => {
         try {
@@ -76,17 +101,30 @@ async function phase(label, full, watches, off = false) {
             if (req.headers['content-encoding'] === 'gzip') bytes = gunzipSync(bytes);
             const body = JSON.parse(bytes);
             const tools = body.tools.filter(t => t.name?.startsWith('mcp__'));
-            assert.deepEqual(tools.map(t => t.name).sort(), names.map(ns).sort());
+            const visible = tools.map(t => t.name).sort();
+            // The first model request can already hold Codex's startup catalog.
+            if (combined && !stock && seq === 0) {
+                assert.ok(visible.includes(ns(names[0])));
+                assert.ok(visible.every(name => owners.some(o => ns(o + '-events') === name)));
+            }
+            else assert.deepEqual(visible, names.map(ns).sort());
             for (const t of tools) assert.equal(t.tools.length, 6);
+            if (label === 'exec') {
+                for (const item of body.input) {
+                    if (item.type === 'function_call_output') headlessResults.set(item.call_id, JSON.stringify(item.output));
+                }
+            }
             let action = actions.shift();
             if (action === 'wake') {
                 const message = body.input.filter(i => i.role === 'user').at(-1);
                 const text = message.content.map(c => c.text).join('');
+                const plugin = owners.find(name => text.includes('[' + name + ']'));
+                if (combined) assert.ok(plugin, text);
                 const id = /\[event (e\d+);/.exec(text)?.[1];
                 assert.ok(id, text);
                 const namespace = full ? ns('mcp-events') : /(mcp__\w+)\.get_event/.exec(text)?.[1];
                 assert.ok(namespace, text);
-                action = { namespace, name: 'get_event', arguments: { id } };
+                action = { namespace, name: 'get_event', arguments: { id, ...(combined && { plugin }) } };
             }
             assert.notEqual(action, undefined, 'unexpected model turn');
             const id = String(++seq);
@@ -102,14 +140,35 @@ async function phase(label, full, watches, off = false) {
         } catch (e) { error = e; res.writeHead(500).end(); }
     });
     const port = await listen(model);
+    const options = ['-c', 'model="local-events"', '-c', 'model_provider="fixture"',
+        '-c', `model_providers.fixture={name="Fixture",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",requires_openai_auth=false,stream_max_retries=0,request_max_retries=0}`,
+        '-c', 'check_for_update_on_startup=false',
+        ...(stock ? ['-c', 'features.hooks=false', '-c', 'features.mcp_tool_list_changed=false', '-c', 'thread_unload_delay_secs=0'] : [])];
+    if (label === 'exec') {
+        try {
+            const proc = spawn('codex', ['exec', '--skip-git-repo-check', ...options, 'List ticket events.'], {
+                cwd: dir, env, stdio: 'ignore', timeout: 30000, killSignal: 'SIGKILL'
+            });
+            const [code] = await once(proc, 'close');
+            if (error) throw error;
+            assert.equal(code, 0);
+            assert.deepEqual(actions, []);
+            assert.match(headlessResults.get('call_1') ?? '', /Events is off for alpha-kit/);
+            assert.match(headlessResults.get('call_2') ?? '', /beta-kit/);
+            assert.equal(existsSync(join(home, 'bundled-events/alpha-kit@local-events/choice')), false);
+            console.log('codex exec left alpha-kit off and saved no answer');
+        } finally {
+            model.closeAllConnections();
+            await new Promise(resolve => model.close(resolve));
+        }
+        return;
+    }
     const probe = createServer();
     const url = 'ws://127.0.0.1:' + await listen(probe);
     await new Promise(resolve => probe.close(resolve));
-    const args = ['app-server', '--listen', url, '-c', 'model="local-events"', '-c', 'model_provider="fixture"',
-        '-c', `model_providers.fixture={name="Fixture",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",requires_openai_auth=false,stream_max_retries=0,request_max_retries=0}`,
-        '-c', 'check_for_update_on_startup=false'];
+    const args = ['app-server', '--listen', url, ...options];
     console.log('codex', ...args);
-    const proc = spawn('codex', args, { env: { ...env, MCP_EVENTS_OFF: off ? '1' : '0', MCP_EVENTS_CODEX_REMOTE: url, MCP_EVENTS_BATCH_MS: '100' },
+    const proc = spawn('codex', args, { env: { ...env, ...((stock || label === 'partial') && { MCP_EVENTS_CODEX_BIN: partialCLI }), MCP_EVENTS_OFF: off ? '1' : '0', MCP_EVENTS_CODEX_REMOTE: url, MCP_EVENTS_BATCH_MS: '100' },
         cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
     const exited = once(proc, 'close');
     let stderr = '';
@@ -133,7 +192,8 @@ async function phase(label, full, watches, off = false) {
             return open;
         }, 'app-server');
         const pending = new Map(), calls = [], approvals = [];
-        let done = 0, counter = 0;
+        let done = 0, counter = 0, questions = 0;
+        const closedThreads = new Set();
         const send = msg => socket.send(JSON.stringify(msg));
         const rpc = (method, params) => {
             const id = ++counter;
@@ -145,7 +205,19 @@ async function phase(label, full, watches, off = false) {
         };
         socket.onmessage = ({ data }) => {
             const m = JSON.parse(data);
+            if (m.method === 'thread/closed') closedThreads.add(m.params.threadId);
+            if (m.method === 'hook/completed' && m.params.run.status !== 'completed') error = Error(JSON.stringify(m.params.run));
             if (m.method === 'mcpServer/elicitation/request') {
+                if (m.params.requestedSchema?.properties?.decision) {
+                    questions++;
+                    assert.equal(m.params.serverName, owners[0] + '-events');
+                    assert.ok(m.params.message.includes(owners[0]));
+                    const decision = m.params.requestedSchema.properties.decision;
+                    assert.deepEqual(decision.enumNames ?? decision.oneOf.map(c => c.title), ['Not now', 'Turn on']);
+                    send({ id: m.id, result: prompt === 'cancel' ? { action: 'cancel', content: null, _meta: null } :
+                        { action: 'accept', content: { decision: prompt }, _meta: null } });
+                    return;
+                }
                 const meta = m.params._meta;
                 const allow = owners.includes(meta.tool_params?.server) && m.params.serverName === serverFor(meta.tool_params.server) && meta.tool_name === 'watch_event';
                 if (allow) approvals.push(m.params.serverName);
@@ -156,15 +228,37 @@ async function phase(label, full, watches, off = false) {
         };
         await rpc('initialize', { clientInfo: { name: 'events-check', version: '1' }, capabilities: { experimentalApi: true } });
         send({ method: 'initialized', params: {} });
+        if (label === 'bundled') {
+            const { data } = await rpc('hooks/list', { cwds: [dir] });
+            const hooks = data[0].hooks;
+            assert.deepEqual(hooks.map(h => h.server).sort(), owners.map(o => o + '-events'), JSON.stringify(data));
+            const value = {};
+            for (const hook of hooks) {
+                assert.equal(hook.tool, 'events_session_start');
+                value[hook.key] = { trusted_hash: hook.currentHash };
+            }
+            await rpc('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }] });
+        }
         const { thread } = await rpc('thread/start', { cwd: dir, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
-        await rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'List ticket events and set the requested fixture watches.', text_elements: [] }], turnTrigger: 'user' });
+        await rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'List ticket events and set the requested fixture watches.', text_elements: [] }], turnTrigger: label === 'unattended' ? 'exec' : 'user' });
         await until(() => done === 1, 'the first turn');
+        assert.equal(questions, prompt ? 1 : 0);
         for (const name of names) {
             const result = calls.find(c => c.tool === 'list_event_types' && c.server === name)?.result;
             const content = result?.content[0].text;
             assert.ok(content, JSON.stringify(calls));
+            if (stock && name === owners[1] + '-events') {
+                assert.match(content, /already served.*alpha-kit-events/);
+                console.log(label, name, 'defers to alpha-kit-events');
+                continue;
+            }
+            if (quiet && name === owners[0] + '-events') {
+                assert.match(content, /Events is off for alpha-kit/);
+                console.log(label, name, 'stayed off');
+                continue;
+            }
             const servers = JSON.parse(content.slice(content.indexOf('\n') + 1)).servers.map(s => s.server).sort();
-            assert.deepEqual(servers, full ? [...owners, 'personal'].sort() : [name.slice(0, -7)]);
+            assert.deepEqual(servers, full ? [...owners, 'personal'].sort() : combined ? owners : [name.slice(0, -7)]);
             console.log(label, name, 'lists', servers.join(', '));
         }
         if (watches) {
@@ -185,7 +279,29 @@ async function phase(label, full, watches, off = false) {
                 console.log(label, get.server, get.arguments.id, ticket);
             }
         }
+        if (stock) {
+            const claims = id => readdirSync(join(home, 'events-claims')).filter(key => key.startsWith(id + '.'));
+            const firstClaims = claims(thread.id);
+            assert.equal(firstClaims.length, 2);
+            const { thread: other } = await rpc('thread/start', { cwd: dir, approvalPolicy: 'on-request', sandbox: 'read-only' });
+            const oldCount = calls.length, oldTurns = done;
+            for (const name of names) actions.push({ namespace: ns(name), name: 'list_event_types', arguments: {} });
+            actions.push(null);
+            await rpc('turn/start', { threadId: other.id, input: [{ type: 'text', text: 'List ticket events.', text_elements: [] }] });
+            await until(() => done === oldTurns + 1, 'the second open thread');
+            const [primary, backup] = calls.slice(oldCount);
+            const catalog = primary.result.content[0].text;
+            assert.deepEqual(JSON.parse(catalog.slice(catalog.indexOf('\n') + 1)).servers.map(s => s.server).sort(), owners);
+            assert.match(backup.result.content[0].text, /already served.*alpha-kit-events/);
+            assert.equal(claims(other.id).length, 2);
+            assert.equal((await rpc('thread/unsubscribe', { threadId: other.id })).status, 'unsubscribed');
+            await until(() => closedThreads.has(other.id), 'Codex thread/closed');
+            await until(() => claims(other.id).length === 0, 'claim release on thread unload');
+            assert.deepEqual(claims(thread.id), firstClaims);
+            console.log('Unloading one of two threads releases only its claims.');
+        }
         assert.deepEqual(actions, []);
+        assert.doesNotMatch(stderr, /(?:MCP client for|failed to start MCP server).*?(?:alpha-kit|beta-kit)-events/i);
         if (off) {
             assert.deepEqual(calls, []);
             console.log(label, 'no Events tools');
@@ -207,6 +323,9 @@ try {
     codex('plugin', 'marketplace', 'add', market);
     for (const owner of owners) codex('plugin', 'add', owner + '@local-events');
     await phase('bundled', false, true);
+    await phase('partial', false, true);
+    await phase('partial-peer', false, true);
+    await phase('combined', false, true);
     const personalCalls = readFileSync(join(dir, 'personal.log'), 'utf8');
     assert.ok(personalCalls.includes('initialize'));
     assert.ok(!personalCalls.includes('"method":"events/'));
@@ -219,6 +338,16 @@ try {
     assert.equal(JSON.parse(codex('plugin', 'list', '--json')).installed.find(p => p.name === 'mcp-events').enabled, false);
     await phase('restored', false, false);
     await phase('off', false, false, true);
+    const alpha = JSON.parse(codex('plugin', 'list', '--json')).installed.find(p => p.name === owners[0]);
+    const reset = () => execFileSync(process.execPath, [join(home, 'plugins/cache/local-events', alpha.name, alpha.version, 'lib/events/helper.js'), '--reset-choice'], { env, cwd: dir });
+    reset();
+    await phase('exec', false, false);
+    await phase('unattended', false, false);
+    await phase('refuse', false, false);
+    await phase('refused', false, false);
+    reset();
+    await phase('dismiss', false, false);
+    await phase('refused', false, false);
 } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
