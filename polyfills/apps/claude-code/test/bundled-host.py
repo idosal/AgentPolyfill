@@ -205,7 +205,9 @@ if __name__ == '__main__':
     mode.add_argument('--helper', type=Path, help='the native release helper for this machine')
     mode.add_argument('--validate', action='store_true', help='only assemble and validate the two-family plugin')
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='bundled-apps-') as tmp:
+    # The helper's Unix socket is in the session's temporary folder, and a socket path is at most about 100 bytes.
+    short = '/tmp' if os.path.isdir('/tmp') else None
+    with tempfile.TemporaryDirectory(prefix='apps-', dir=short) as tmp:
         root = Path(tmp).resolve()
         if args.validate:
             fixture(root / OWNER)
