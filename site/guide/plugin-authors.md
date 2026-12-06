@@ -34,12 +34,12 @@ things:
 | --- | --- | --- |
 | [Claude Code](#claude-code) | Events | Apps, Server Cards, ARD |
 | [Codex](#codex) | Events | Skills, Tasks, Server Cards, ARD |
-| [Copilot CLI](#copilot-cli) | | Events, Tasks, Server Cards, ARD |
-| [Pi](#pi) | | Events, Apps, Skills, Tasks, Server Cards |
-| [OpenCode](#opencode) | | Events, Skills, Server Cards, ARD |
-| [Hermes](#hermes) | | Events, Skills, Tasks, Server Cards, ARD |
-| [Antigravity](#antigravity) | | Events, Skills, Server Cards, ARD |
-| [Muse Code](#muse-code) | | Events, Skills, Tasks, Server Cards, ARD |
+| [Copilot CLI](#copilot-cli) | Events | Tasks, Server Cards, ARD |
+| [Pi](#pi) | Events | Apps, Skills, Tasks, Server Cards |
+| [OpenCode](#opencode) | Events | Skills, Server Cards, ARD |
+| [Hermes](#hermes) | Events | Skills, Tasks, Server Cards, ARD |
+| [Antigravity](#antigravity) | Events | Skills, Server Cards, ARD |
+| [Muse Code](#muse-code) | Events | Skills, Tasks, Server Cards, ARD |
 
 - It sets up every host the folder is certainly a plugin for: Claude Code
   (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Pi (a
@@ -72,8 +72,10 @@ another plugin's servers.
 - **Nobody is asked, unless you choose.** The person chose your plugin, and the
   copy does only your plugin's work. With `--ask`, the host's own question asks
   once whether to turn the extension on for your plugin. "Not now" comes
-  first, is remembered, and can be reversed. An unattended run is not asked
-  and the copy stays off for it.
+  first where the host lets a plugin order the choices, is remembered, and can
+  be reversed. An unattended run is not asked and the copy stays off for it.
+  Muse Code gives a plugin no question: there the copy stays off, shows one
+  notice, and turns on when the person types the line the notice gives.
 - **Several plugins combine.** When more than one installed plugin bundles a
   copy, one copy serves them all, so the model sees one set of tools. The copy
   with the newest polyfill version serves. No server is served twice, and
@@ -85,8 +87,13 @@ another plugin's servers.
 - **It updates with your plugin.** The copy is the version you bundled. Run
   the setup command again to bring in a newer one.
 
+- **It keeps the host's own checks.** Starting a watch still goes through the
+  host's approval, and an event wakes the session the way the full polyfill
+  wakes it on that host.
+
 `--ask` and `--no-combine` are kept in a `bundle.json` beside the copy:
-`{ "ask": true }` and `{ "combine": false }`.
+`{ "ask": true }` and `{ "combine": false }`. Each host's section below says
+what the command adds, what the person sees and how they reverse an answer.
 
 ## The offer
 
@@ -125,7 +132,7 @@ versions that do:
 | Host | Events | Skills | Tasks | Apps |
 | --- | --- | --- | --- | --- |
 | Claude Code | 0.8.0 | | | 0.1.7 |
-| Codex | 0.2.0 | 0.1.8 | 0.1.2 | |
+| Codex | 0.2.0 (HTTP: 0.4.1) | 0.1.8 (HTTP: 0.1.9) | 0.1.2 (HTTP: 0.1.3) | |
 | Copilot CLI | 0.1.1 | | 0.1.1 | |
 | Hermes | 0.3.0 | 0.2.0 | 0.2.0 | |
 | Antigravity | 0.1.1 | 0.1.2 | | |
@@ -137,10 +144,11 @@ disabled plugin is not served. Each polyfill's README lists the declarations
 it skips. The common ones: a declaration that needs a value only the host can
 fill in, a path outside the plugin's folder, and a name that two plugins
 share. In Codex, the polyfills serve a plugin's local stdio servers that
-declare a `cwd`, and not a server the plugin reaches over HTTP. The
-experimental Files polyfill serves plugin-shipped servers too, from 0.1.1 in
-Codex, Copilot CLI, Antigravity and Muse Code and from 0.2.0 in Hermes. Server
-Cards and ARD do not depend on where a server is declared.
+declare a `cwd` and its Streamable HTTP servers, except one that needs a
+sign-in Codex holds. The experimental Files polyfill serves plugin-shipped
+servers too, from 0.1.1 in Codex (HTTP: 0.1.2), Copilot CLI, Antigravity and
+Muse Code and from 0.2.0 in Hermes. Server Cards and ARD do not depend on
+where a server is declared.
 
 ## Claude Code
 
@@ -209,6 +217,20 @@ Windows.
 
 ## Copilot CLI
 
+### Events, bundled
+
+The command copies the Events client into `lib/events/` in your plugin and
+adds one small extension, `extensions/<your-plugin>-events/`, that loads it.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/copilot#bundle-events-in-another-plugin).
+
+- Copilot loads extensions only in experimental mode, as for the full plugin.
+- With `--ask`, Copilot's dialog asks once before the copy starts. The
+  copy's `choice.mjs` resets or sets the answer.
+
+Checked in Copilot CLI 1.0.121 on macOS.
+
+### The other polyfills, offered
+
 An extension asks in Copilot's own dialog, installs, and reloads plugins.
 [Example and files](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill/copilot).
 
@@ -225,6 +247,19 @@ An extension asks in Copilot's own dialog, installs, and reloads plugins.
 Checked in Copilot CLI 1.0.121 on macOS.
 
 ## Pi
+
+### Events, bundled
+
+The command copies one file into `vendor/events/` in your package and names
+it in `pi.extensions` in your `package.json`.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/pi#bundle-events-in-a-pi-package).
+
+- With `--ask`, Pi's dialog asks once, naming your package. Typing
+  `events preference <your-package>` opens the question again.
+
+Checked in Pi 1.6.0 on macOS.
+
+### The other polyfills, offered
 
 An extension asks at startup. In Pi, one install adds every AgentPolyfill form
 at once (Apps, Events, Skills, Server Cards and Tasks), and the question says
@@ -244,6 +279,21 @@ so.
 Checked in Pi 1.6.0 on macOS.
 
 ## OpenCode
+
+### Events, bundled
+
+The command copies the Events client into `vendor/events/` in your plugin and
+adds two small modules that wrap your plugin's own server and terminal
+entries with it.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/opencode#bundle-events-in-another-plugin).
+
+- With `--ask`, the terminal's dialog asks once, naming your plugin. The
+  command palette's "Change Events for" entry reverses the answer. The
+  question needs a local terminal.
+
+Checked in OpenCode 2.4.1 on macOS.
+
+### The other polyfills, offered
 
 A terminal part asks in OpenCode's dialog and installs for all projects.
 [Example and files](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill/opencode).
@@ -268,8 +318,8 @@ The command copies the Events client into `lib/events/` in your plugin and
 adds one server, `<your-plugin>-events`, to your plugin's `.mcp.json`.
 [Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/codex#bundle-events-in-another-plugin).
 
-- The copy serves the local stdio servers your plugin declares. A server your
-  plugin reaches over HTTP is not served by a bundled copy.
+- The copy serves the local stdio servers your plugin declares and, from
+  0.4.1, its Streamable HTTP servers that need no sign-in held by Codex.
 - With `--ask`, Codex's form asks on the first Events tool call that a person
   triggers, naming your plugin: "Turn on Events for acme-deploys? Codex can
   watch events on this plugin's own servers and wake this session when one
@@ -313,6 +363,21 @@ Checked in Codex CLI 0.172.0 on macOS.
 
 ## Hermes
 
+### Events, bundled
+
+The command copies the Events client into `mcp/lib/events/` in your plugin
+package and registers it from your plugin's `register(ctx)`.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/hermes#bundle-events-in-another-plugin).
+
+- Waking a session needs `allow_gateway_injection` granted in Hermes's
+  settings, as for the full plugin.
+- With `--ask`, Hermes's picker asks once, naming your plugin.
+  `/<your-plugin>-events` opens it again.
+
+Checked in Hermes Agent 0.23.6 on macOS.
+
+### The other polyfills, offered
+
 Hermes hooks cannot ask, so the question is opened by a tool or a slash
 command.
 [Example and files](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill/hermes).
@@ -334,6 +399,24 @@ Checked in Hermes Agent 0.23.6 on macOS.
 
 ## Antigravity
 
+### Events, bundled
+
+The command copies the Events client into `lib/events/` in your plugin and
+adds one server to `mcp_config.json` and two entries to `hooks.json`.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/antigravity#bundle-events-in-another-plugin).
+
+- In the CLI an event is delivered at the next turn. The App wakes an idle
+  conversation through the sidecar the copy brings.
+- With `--ask`, the copy raises one approval card naming your plugin.
+  Antigravity sets the card's buttons, and the agent can skip the offer.
+  `server.mjs --choice on`, `off` or `reset` in the copy's folder sets the
+  answer.
+
+Checked with the Antigravity CLI 1.5.25 on macOS. A signed-in turn and the
+approval card have not been checked in a live session.
+
+### The other polyfills, offered
+
 Antigravity gives a plugin no question at session start. The one question it
 can show is its approval card on a tool call.
 [Example and files](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill/antigravity).
@@ -354,6 +437,21 @@ can show is its approval card on a tool call.
 Checked with the Antigravity CLI 1.5.25 on macOS.
 
 ## Muse Code
+
+### Events, bundled
+
+The command copies the Events client into `lib/events/` in your plugin and
+adds its entries to `.muse-plugin/plugin.json`. Approving your plugin in Muse
+is all the person does.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/muse#bundle-events-in-another-plugin).
+
+- Muse gives a plugin no question. With `--ask`, the copy stays off and shows
+  one notice naming your plugin. Typing `turn on events for <your-plugin>`
+  turns it on, and `turn off events for <your-plugin>` reverses it.
+
+Checked in Muse Code 1.4.25 on macOS.
+
+### The other polyfills, offered
 
 Muse gives a plugin no way to ask, and approving a plugin is Muse's own
 consent step. So this piece is a notice.

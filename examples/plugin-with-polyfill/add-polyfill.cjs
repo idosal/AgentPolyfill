@@ -117,7 +117,14 @@ async function main() {
   const dir = fs.realpathSync(opts.plugin)
   const files = new Files()
   const selected = []
+  const collection = !fs.existsSync(path.join(dir, 'plugin.yaml')) &&
+    ['mcp/plugin.json', 'runtime/plugin.yaml'].some(file => fs.existsSync(path.join(dir, file)))
   function readManifest(host) {
+    if (host === HOSTS.hermes && collection) {
+      const file = withoutLinks(dir, 'runtime/plugin.yaml')
+      if (files.entry(file).next) return files.text(file)
+      return { file, plain: true, value: '', text: '' }
+    }
     const file = pluginPath(dir, host.manifest)
     if (host.manifest === 'plugin.yaml') return files.text(file)
     const manifest = files.json(file)
@@ -127,7 +134,7 @@ async function main() {
   for (const [id, host] of Object.entries(HOSTS)) {
     const named = opts.hosts.includes(id)
     const file = path.join(dir, host.manifest)
-    const found = fs.existsSync(file) && (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
+    const found = (id === 'hermes' && collection) || fs.existsSync(file) && (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
     if (host.explicit && !named && found) {
       console.log(`Found ${host.manifest}. Use --host ${id} to set up ${host.title}.`)
     }
@@ -145,30 +152,38 @@ async function main() {
     }
     for (const [name, form] of Object.entries(host.aliases || {})) aliases.set(name, form)
   }
-  const forms = new Set()
-  for (const name of opts.names) {
-    const form = aliases.get(name)
-    if (!selected.some(id => Object.hasOwn(HOSTS[id].names, form))) {
-      throw Error(`No selected host offers "${name}". Nothing was changed.\n${USAGE}`)
+  const forms = new Set(opts.names.map(name => safeKey(aliases.get(name) || name)))
+  const sources = new Map(selected.map(id => [id, sourceFor(opts.from, id)]))
+  const manifests = new Map()
+  for (const form of forms) {
+    let supported = false
+    for (const id of selected) {
+      const bundle = !opts.offer && await bundleManifest(sources.get(id), form, id)
+      if (bundle) manifests.set(id + '/' + form, bundle)
+      if (bundle || Object.hasOwn(HOSTS[id].names, form)) supported = true
     }
-    forms.add(form)
+    if (!supported) throw Error(`No selected host offers "${form}". Nothing was changed.\n${USAGE}`)
   }
 
   // All hosts share a plan. Two edits to the same manifest build on each other.
   const reports = []
   for (const id of selected) {
     const host = HOSTS[id]
-    const source = sourceFor(opts.from, id)
+    const source = sources.get(id)
     const done = new Map()
     const todo = []
     const lines = []
     const names = []
     const manifest = readManifest(host)
     const ctx = {
-      dir, files, manifest, names, todo, done,
+      dir, files, manifest, names, todo, done, id, collection,
       offerBytes: () => source.read(id + '/' + host.source, false, true),
       save(doc, description, firstLine) {
-        if (files.save(doc, firstLine)) done.set(doc.file, description)
+        if (files.save(doc, firstLine)) {
+          done.set(doc.file, description)
+          doc.text = files.entry(doc.file).next.toString('utf8')
+          if (!doc.plain) doc.original = JSON.stringify(doc.value)
+        }
       },
       async copy(destination = host.source, alternate) {
         const bytes = offerModule(await source.read(id + '/' + host.source), id, ctx.state)
@@ -180,44 +195,60 @@ async function main() {
           if (!files.fits(file, bytes, owner)) throw Error(`Both ${destination} and ${alternate} are in use. Choose a free module path before setup.`)
         }
         if (files.copy(file, bytes, owner)) done.set(file, 'written')
+        if (!['codex', 'claude-code'].includes(id)) ctx.state.offerHash = digest(bytes)
         return file
       },
     }
-    const managed = id === 'claude-code' || id === 'codex'
-    const state = managed && files.json(pluginPath(dir, path.dirname(host.manifest) + '/.add-polyfill.json'), {})
-    if (state) ctx.state = object(state.value, state.file)
+    const stateFile = ['claude-code', 'codex'].includes(id) ? path.dirname(host.manifest) + '/.add-polyfill.json' : '.add-polyfill-' + id + '.json'
+    const state = files.json(withoutLinks(dir, stateFile), {})
+    ctx.state = object(state.value, state.file)
+    migrateBundle(ctx)
+    const wrappers = new Map(Object.entries(ctx.state.bundles || {}).filter(([, record]) => record.wrapperEntry))
+    // Unwind outer wrappers first. Compose them in the same order after the offers.
+    for (const record of [...wrappers.values()].reverse()) undoEntry(ctx, record)
     for (const form of forms) {
-      const name = host.names[form]
-      if (!name) {
-        lines.push(`${host.title} has no polyfill for ${form}. Skipping it.`)
-        continue
-      }
-      const bundle = !opts.offer && await bundleManifest(source, form, id)
+      const name = Object.hasOwn(host.names, form) && host.names[form]
+      const bundle = manifests.get(id + '/' + form)
       if (bundle) {
-        if (!managed || form !== 'events') throw Error(`No bundle registration for ${form}/${id}.`)
-        const installed = await installBundle(ctx, bundle, source, opts)
-        if (id === 'claude-code') await removeClaudeOffer(ctx, name)
-        else {
-          await removeCodexOffer(ctx, name)
-          codexBundleEntry(ctx, installed.folder)
+        const record = ctx.state.bundles?.[form] || {}
+        if (name) await removeOffer(ctx, name)
+        const installed = await installBundle(ctx, bundle, source, opts, record)
+        if (!ctx.state.bundles) ctx.state.bundles = {}
+        ctx.state.bundles[form] = record
+        if (Object.hasOwn(bundle.entry, 'modules')) {
+          record.wrapperEntry = bundle.entry
+          wrappers.set(form, record)
+        } else {
+          wrappers.delete(form)
+          delete record.wrapperEntry
+          applyBundleEntry(ctx, bundle.entry, record)
         }
         lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. People are ${installed.ask ? 'asked once before it starts' : 'not asked'}.`)
+      } else if (!name) {
+        lines.push(`${host.title} has no polyfill for ${form}. Skipping it.`)
       } else if (opts['no-offer']) {
         lines.push(`${host.title}: ${form} skipped (no bundle).`)
       } else {
-        if (managed && form === 'events' && ctx.state.folder) deactivateBundle(ctx, id)
+        if (Object.hasOwn(ctx.state.bundles || {}, form)) deactivateBundle(ctx, form)
+        wrappers.delete(form)
         names.push(name)
       }
     }
     const skipped = (names.length || ctx.refreshOffer) && await host.setup(ctx)
+    for (const record of wrappers.values()) applyBundleEntry(ctx, record.wrapperEntry, record)
     for (const name of names) lines.push(skipped ? `${host.title}: ${name} skipped. ${skipped}` :
       `${host.title}: ${name} offered. People are asked once whether to install it.`)
     if (id === 'claude-code' && (names.length || ctx.bundleChanged)) await configureClaudeHooks(ctx)
-    if (state) ctx.save(state, 'records setup')
+    ctx.save(state, 'records setup')
+    for (const file of done.keys()) {
+      const { before, next } = files.entry(file)
+      if (before === next || (before && next && before.equals(next))) done.delete(file)
+    }
     for (const [file, detail] of done) lines.push(`  ${shown(file)}: ${detail}`)
     if (!done.size) lines.push('Nothing changed.')
     for (const step of todo) lines.push(`\nLeft for you: ${step}`)
-    if (host.check && (done.size || todo.length)) lines.push(`\nCheck it with: ${host.check} ${shown(dir)}`)
+    const checkDir = id === 'hermes' && ctx.bundleChanged ? path.join(dir, 'runtime') : dir
+    if (host.check && (done.size || todo.length)) lines.push(`\nCheck it with: ${host.check} ${shown(checkDir)}`)
     reports.push(lines.join('\n'))
   }
   files.commit()
@@ -276,7 +307,10 @@ function offerModule(bytes, host, state) {
     // Antigravity can still offer Events from the root list.
     from = "json(join(root, 'polyfills.json'))"
     to = "json(join(root, 'polyfills.codex.json'))"
-  } else if (host === 'claude-code' && state.folder) {
+  } else if (host === 'antigravity' && state.separate) {
+    from = "json(join(root, 'polyfills.json'))"
+    to = "json(join(root, 'polyfills.antigravity.json'))"
+  } else if (host === 'claude-code' && activeHooks(state).length) {
     // The bundle also handles session.start. Claude Code permits one
     // unfiltered handler. The offer already requires an interactive session.
     from = "on('session.start', async"
@@ -315,7 +349,6 @@ function sourceFor(from, id) {
 }
 
 const RECEIPT = '.add-polyfill-files.json'
-const HOOK = 'hooks/bundled.ts'
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function payloadPath(value) {
@@ -342,17 +375,16 @@ async function bundleManifest(source, extension, host) {
       paths.add(to.toLowerCase())
       return { from: adapter + from, to }
     })
-    const entry = host === 'claude-code' ? HOOK : 'helper.js'
-    if (!files.some(file => file.to === entry)) throw Error(`Missing bundle entry: ${entry}`)
-    return { host, extension, folder, version: data.version, files }
+    if (!files.length) throw Error('Expected at least one bundle file.')
+    return { host, extension, folder, version: data.version, files, entry: object(data.entry, 'bundle entry') }
   } catch (error) { throw Error(`${where}: ${error.message}`) }
 }
 
-function readReceipt(ctx, folder, host) {
+function readReceipt(ctx, folder, host, extension) {
   const root = withoutLinks(ctx.dir, bundlePath(folder, 'installed folder'))
   const doc = ctx.files.json(withoutLinks(root, RECEIPT), {})
   const old = object(doc.value, doc.file)
-  if (doc.text !== undefined && (old.extension !== 'events' || old.host !== host ||
+  if (doc.text !== undefined && (old.extension !== extension || old.host !== host ||
       typeof old.version !== 'string' || !old.files)) throw Error(`Invalid bundle record: ${doc.file}`)
   for (const [name, hash] of Object.entries(object(old.files ?? {}, doc.file))) {
     payloadPath(name)
@@ -378,10 +410,14 @@ function removeFile(ctx, file, detail) {
   }
 }
 
-async function installBundle(ctx, bundle, source, opts) {
+async function installBundle(ctx, bundle, source, opts, record) {
   const { host, extension, version } = bundle
-  const folder = ctx.state.folder ?? bundle.folder
-  const receipt = readReceipt(ctx, folder, host)
+  let folder = record.folder ?? bundle.folder
+  if (!record.folder) {
+    const other = ctx.files.json(withoutLinks(ctx.dir, folder + '/' + RECEIPT), {}).value
+    if (other.host && (other.host !== host || other.extension !== extension)) folder += '-' + host
+  }
+  const receipt = readReceipt(ctx, folder, host, extension)
   const owned = Object.create(null)
   const keep = new Set()
   for (const { from, to } of bundle.files) {
@@ -409,24 +445,379 @@ async function installBundle(ctx, bundle, source, opts) {
     if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw Error(`${config.file}: ${key} must be true or false.`)
   }
   ctx.save(config, 'updated bundle settings')
-  ctx.state.folder = folder
+  record.folder = folder
   ctx.bundleChanged = true
   return { folder, ask: settings.ask === true }
 }
 
-function deactivateBundle(ctx, host) {
-  const folder = ctx.state.folder
-  const receipt = readReceipt(ctx, folder, host)
-  if (host === 'codex') codexBundleEntry(ctx, folder, true)
-  else ctx.oldHook = pluginPath(ctx.dir, path.join(folder, HOOK))
-  // A publisher-owned hook may still import the entry until the author edits it.
-  if (host === 'claude-code' && claudeHookFiles(ctx).own) {
-    ctx.todo.push(`Remove the bundled Events import and events(on) call from your hooks module if present. The copy remains at ${folder}.`)
+function safeKey(key) {
+  if (typeof key !== 'string' || !key || ['__proto__', 'constructor', 'prototype'].includes(key)) {
+    throw Error('Invalid bundle entry key: ' + key)
+  }
+  return key
+}
+
+function shape(value, required, optional = []) {
+  object(value, 'bundle entry')
+  for (const key of Object.keys(value)) {
+    if (![...required, ...optional].includes(key)) throw Error('Unknown bundle entry operation: ' + key)
+  }
+  for (const key of required) if (!Object.hasOwn(value, key)) throw Error('Missing bundle entry field: ' + key)
+}
+
+function destination(ctx, name) {
+  name = bundlePath(name, 'entry')
+  if (name.split('/').some(part => /^\.add-polyfill(?:[-.]|$)|^bundle\.json$/i.test(part))) {
+    throw Error('Reserved bundle entry path: ' + name)
+  }
+  return withoutLinks(ctx.dir, name)
+}
+
+function registrationDoc(ctx, file) {
+  return file === ctx.manifest.file ? ctx.manifest : ctx.files.json(file, {})
+}
+
+function jsonEdit(ctx, edits, file, keys, value, mode = 'merge') {
+  if (!Array.isArray(keys) || !keys.length) throw Error('Expected an entry path with object keys.')
+  keys.forEach(safeKey)
+  const doc = registrationDoc(ctx, destination(ctx, file))
+  let node = object(doc.value, file)
+  if (doc.text === undefined && !ctx.files.entry(doc.file).next) edits.push({ file, path: [], value: {} })
+  for (const [i, key] of keys.slice(0, -1).entries()) {
+    if (!Object.hasOwn(node, key)) {
+      node[key] = {}
+      edits.push({ file, path: keys.slice(0, i + 1), value: {} })
+    }
+    node = object(node[key], file + ' ' + key)
+  }
+  const key = keys.at(-1)
+  if (mode === 'append') {
+    if (!Object.hasOwn(node, key)) {
+      node[key] = []
+      edits.push({ file, path: keys, value: [] })
+    }
+    const list = array(node[key], file + ' ' + key)
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (list.some(old => isDeepStrictEqual(old, item))) continue
+      if (item?.id && list.some(old => old?.id === item.id)) throw Error(`${file}: entry id ${item.id} is in use.`)
+      list.push(item)
+      edits.push({ file, path: keys, append: item })
+    }
+  } else if (!isDeepStrictEqual(node[key], value)) {
+    if (Object.hasOwn(node, key) && mode !== 'set') {
+      throw Error(`${file}: ${keys.join('.')} is in use.\nLeft for you: Resolve the conflict before setup. The bundle requires ${JSON.stringify(value)} at this key.`)
+    }
+    edits.push({ file, path: keys, value: structuredClone(value), before: structuredClone(node[key]) })
+    node[key] = value
+  }
+  ctx.save(doc, 'registered ' + keys.join('.'))
+}
+
+function writeEntry(ctx, edits, name, text) {
+  const file = destination(ctx, name)
+  const bytes = Buffer.from(text)
+  const current = ctx.files.entry(file).next
+  if (current?.equals(bytes)) return
+  if (current) throw Error(`${name} is in use.\nLeft for you: Reserve this file for the following bundle entry, then run setup again:\n\n${text}`)
+  ctx.files.document(file).next = bytes
+  ctx.done.set(file, 'wrote bundle entry')
+  edits.push({ file: name, hash: digest(bytes) })
+}
+
+// Reverse only owned values. Other keys, list members and author edits survive.
+function undoEntry(ctx, record) {
+  if (record.legacyServer) {
+    const { doc, servers } = codexConfig(ctx)
+    const current = servers[safeKey(record.legacyServer)]
+    if (current && digest(Buffer.from(JSON.stringify(current))) !== record.serverHash) throw Error('Codex bundle server is in use.')
+    delete servers[record.legacyServer]
+    ctx.save(doc, 'removed previous server registration')
+    delete record.legacyServer
+    delete record.serverHash
+  }
+  for (const edit of [...array(record.edits, 'bundle entry record')].reverse()) {
+    const file = destination(ctx, edit.file)
+    if (edit.hash) {
+      const current = ctx.files.entry(file).next
+      if (current && digest(current) === edit.hash) removeFile(ctx, file, 'removed previous bundle entry')
+      continue
+    }
+    const doc = registrationDoc(ctx, file)
+    if (!Array.isArray(edit.path)) throw Error('Invalid recorded entry path.')
+    edit.path.forEach(safeKey)
+    if (!edit.path.length) {
+      if (!Object.keys(doc.value).length && file !== ctx.manifest.file) removeFile(ctx, file, 'removed empty bundle entry')
+      continue
+    }
+    let node = doc.value
+    for (const key of edit.path.slice(0, -1)) node = node?.[key]
+    const key = edit.path.at(-1)
+    if (!node || !Object.hasOwn(node, key)) continue
+    if (Object.hasOwn(edit, 'append')) {
+      const list = node[key]
+      const i = Array.isArray(list) ? list.findIndex(item => isDeepStrictEqual(item, edit.append)) : -1
+      if (i >= 0) list.splice(i, 1)
+    } else if (isDeepStrictEqual(node[key], edit.value)) {
+      if (Object.hasOwn(edit, 'before') && edit.before !== undefined) node[key] = edit.before
+      else delete node[key]
+    }
+    ctx.save(doc, 'removed previous bundle entry')
+  }
+  record.edits = []
+}
+
+function yamlOwner(text) {
+  return /^name:[ \t]+(?:"([\w.-]+)"|'([\w.-]+)'|([\w.-]+))[ \t]*(?:#.*)?$/m.exec(text)?.slice(1).find(Boolean)
+}
+
+function applyBundleEntry(ctx, entry, record) {
+  undoEntry(ctx, record)
+  if (record.hook) {
+    ctx.oldHooks = [...(ctx.oldHooks || []), destination(ctx, record.hook.file)]
+    delete record.hook
+  }
+  delete record.manual
+  delete record.serverKeys
+  const edits = record.edits
+  const folder = record.folder
+  const portable = ctx.id === 'hermes' && ctx.files.json(withoutLinks(ctx.dir, 'mcp/plugin.json'), {}).value
+  const owner = portable ? portable.name || yamlOwner(ctx.manifest.value) : ctx.manifest.value.name
+  if (typeof owner !== 'string' || !owner || /[\x00-\x1f\x7f]/.test(owner)) throw Error('The bundle needs a plugin name.')
+  const expand = (s, python = false) => {
+    if (typeof s !== 'string') throw Error('Expected a string in the bundle entry.')
+    return s.replace(/\{(owner|folder|ownerEnv)\}/g, (_, key) => {
+      const value = key === 'folder' ? folder : key === 'owner' ? owner : owner.toUpperCase().replace(/[^A-Z0-9]/g, '_')
+      return python ? JSON.stringify(value) : value
+    })
+  }
+  function render(v) {
+    if (typeof v === 'string') return expand(v)
+    if (Array.isArray(v)) return v.map(render)
+    if (!v || typeof v !== 'object') return v
+    if (Object.hasOwn(v, '$shell')) {
+      shape(v, ['$shell'])
+      return strings(v.$shell, '$shell').map(word => "'" + expand(word).replaceAll("'", "'\\''") + "'").join(' ')
+    }
+    return Object.fromEntries(Object.entries(v).map(([k, val]) => [safeKey(expand(k)), render(val)]))
+  }
+  const merge = (name, additions, prefix = []) => {
+    for (const [key, value] of Object.entries(object(additions, name))) {
+      const keys = [...prefix, safeKey(key)]
+      if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length) merge(name, value, keys)
+      else jsonEdit(ctx, edits, name, keys, value)
+    }
+  }
+  const lines = (items, python = false) => strings(items, 'entry lines').map(line => expand(line, python)).join('\n') + '\n'
+  function setValues(name, items) {
+    for (const op of array(items, 'jsonSet')) {
+      shape(op, ['path', 'value'])
+      jsonEdit(ctx, edits, name, render(op.path), render(op.value), 'set')
+    }
+  }
+  function createLines(name, items) {
+    const expected = lines(items)
+    const current = ctx.files.entry(destination(ctx, name)).next
+    const content = current?.toString() ?? expected
+    if (!current) writeEntry(ctx, edits, name, expected)
+    else if (name.endsWith('.yaml') && yamlOwner(content) !== owner) throw Error(name + ' must name ' + owner)
+    if (portable && name.endsWith('plugin.yaml')) {
+      const fields = { version: portable.version || '1.0.0', description: portable.description || owner + ' plugin' }
+      const missing = Object.entries(fields).filter(([key]) => !new RegExp('^' + key + ':', 'm').test(content))
+      if (missing.length) ctx.todo.push('Supply your plugin version and description in ' + name + ', for example:\n\n' +
+        missing.map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n'))
+    }
+  }
+  function pythonRegister(name, items) {
+    const body = lines(items, true).trimEnd().split('\n').map(line => '    ' + line).join('\n')
+    const current = ctx.files.entry(destination(ctx, name)).next
+    if (!current) writeEntry(ctx, edits, name, 'def register(ctx):\n' + body + '\n')
+    else {
+      record.manual = true
+      const register = current.toString().replaceAll('\r\n', '\n').match(/^def register\(ctx\):\s*?\n((?:[ \t].*\n|\n)*)/m)
+      if (!register?.[1].includes(body)) ctx.todo.push(`Inside register(ctx) in ${name}, before any return, include these lines:\n\n${body}`)
+    }
+  }
+  function appendValues(ops) {
+    for (const op of ops) {
+      shape(op, ['file', 'path', 'append'])
+      if (ctx.id === 'pi' && op.file === 'package.json' && isDeepStrictEqual(op.path, ['pi', 'extensions'])) {
+        preservePiResources(ctx, edits)
+      }
+      jsonEdit(ctx, edits, expand(op.file), render(op.path), render(op.append), 'append')
+    }
+  }
+  function mergeFile(name, values) {
+    const data = render(object(values, name))
+    if (ctx.id === 'copilot' && name === 'plugin.json') {
+      const extensions = ctx.manifest.value.extensions
+      if (extensions && data.extensions && extensions !== data.extensions) {
+        destination(ctx, extensions.replace(/\/$/, ''))
+        if (path.resolve(ctx.dir, extensions) !== path.resolve(ctx.dir, data.extensions)) {
+          ctx.todo.push(`Move the existing extensions from ${extensions} into ${data.extensions}, then set "extensions": ${JSON.stringify(data.extensions)} in plugin.json.`)
+        }
+        delete data.extensions
+      }
+    }
+    if (ctx.id === 'antigravity' && name === 'mcp_config.json') {
+      for (const [server, declaration] of Object.entries(data.mcpServers || {})) {
+        for (const tool of Object.keys(declaration.tools || {})) {
+          if ((`mcp_${owner}_${server}_${tool}`).length > 64) throw Error('Bundled tool name exceeds 64 characters. Use a shorter plugin name.')
+        }
+      }
+    }
+    merge(name, data)
+  }
+  const operations = { jsonSet: setValues, createLines, pythonRegister }
+
+  if (!Object.keys(entry).length) throw Error('Empty bundle entry.')
+  if (['pi', 'opencode'].includes(ctx.id) && ctx.manifest.value.files !== undefined) {
+    const published = strings(ctx.manifest.value.files, 'package files')
+    if (!published.includes('./' + folder)) jsonEdit(ctx, edits, 'package.json', ['files'], folder, 'append')
+  }
+  if (ctx.id === 'hermes' && !ctx.collection) {
+    ctx.todo.push('Hermes loads this layout as a collection. Move the root plugin.yaml and your native Python package into runtime/, merging the generated fields and register(ctx) body. Put your portable MCP declarations in mcp/mcp.json. Keep the collection root free of plugin manifests.')
+  }
+  if (Object.hasOwn(entry, 'modules')) {
+    shape(entry, ['package', 'argument', 'modules'])
+    wrapModules(ctx, edits, render(entry))
+  } else if (Object.hasOwn(entry, 'claudeHook')) {
+    shape(entry, ['claudeHook'])
+    if (ctx.id !== 'claude-code') throw Error('claudeHook requires Claude Code.')
+    const hook = render(entry.claudeHook)
+    shape(hook, ['file', 'export', 'as'])
+    identifier(hook.export)
+    identifier(hook.as)
+    if (!ctx.files.entry(destination(ctx, hook.file)).next) throw Error('Missing bundle hook: ' + hook.file)
+    record.hook = hook
+  } else if (Object.hasOwn(entry, 'codexServers')) {
+    shape(entry, ['codexServers'], ['reservedOwners'])
+    if (ctx.id !== 'codex' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || strings(entry.reservedOwners, 'reserved owners').includes(owner)) {
+      throw Error('The Codex bundle needs a distinct lowercase plugin name using letters, digits and single hyphens.')
+    }
+    const { doc } = codexServerFile(ctx)
+    const servers = render(entry.codexServers)
+    record.serverKeys = Object.keys(object(servers, 'codexServers'))
+    const name = path.relative(ctx.dir, doc.file).split(path.sep).join('/')
+    // Publish the inline map before editing the selected file.
+    ctx.save(doc, 'names the owner servers')
+    for (const [key, server] of Object.entries(servers)) jsonEdit(ctx, edits, name, ['mcpServers', key], server)
+  } else {
+    for (const [kind, ops] of Object.entries(entry)) {
+      if (kind === 'json' && Array.isArray(ops)) {
+        appendValues(ops)
+      } else if (kind === 'json' || kind === 'lines') {
+        for (const [template, value] of Object.entries(object(ops, kind))) {
+          if (template.includes('{owner}') && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(owner)) throw Error('Invalid owner in bundle entry filename.')
+          const name = expand(template)
+          destination(ctx, name)
+          if (kind === 'lines') writeEntry(ctx, edits, name, lines(value))
+          else mergeFile(name, value)
+        }
+      } else {
+        const name = expand(kind)
+        destination(ctx, name)
+        const keys = Object.keys(object(ops, name))
+        if (keys.some(key => Object.hasOwn(operations, key))) {
+          for (const key of keys) {
+            if (!Object.hasOwn(operations, key)) throw Error('Unknown bundle entry operation: ' + key)
+            operations[key](name, ops[key])
+          }
+        } else if (name.endsWith('.json')) mergeFile(name, ops)
+        else throw Error('Unknown bundle entry operation or file: ' + name)
+      }
+    }
+  }
+}
+
+function preservePiResources(ctx, edits) {
+  const resources = ['extensions', 'skills', 'prompts', 'themes']
+  if (resources.some(key => ctx.manifest.value.pi?.[key] !== undefined)) return
+  for (const key of resources) {
+    if (fs.statSync(path.join(ctx.dir, key), { throwIfNoEntry: false })?.isDirectory()) {
+      jsonEdit(ctx, edits, 'package.json', ['pi', key], './' + key, 'append')
+    }
+  }
+}
+
+function identifier(value) {
+  if (typeof value !== 'string' || !/^[a-zA-Z_$][\w$]*$/.test(value)) throw Error('Invalid module identifier: ' + value)
+  return value
+}
+
+function wrapModules(ctx, edits, entry) {
+  const name = entry.package
+  const file = destination(ctx, name)
+  const pkg = registrationDoc(ctx, file).value
+  const declare = (keys, value) => jsonEdit(ctx, edits, name, keys, value, 'set')
+  const previous = pkg.exports
+  if (typeof previous === 'string' || (previous && !Object.keys(previous).some(key => key.startsWith('.')))) {
+    declare(['exports'], { '.': previous })
+  }
+  for (const item of array(entry.modules, 'entry.modules')) {
+    shape(item, ['file', 'module', 'factory', 'export'], ['fallback'])
+    const target = destination(ctx, item.file)
+    const factory = identifier(item.factory)
+    const module = destination(ctx, item.module)
+    const key = safeKey(item.export)
+    const original = registrationDoc(ctx, file).value.exports?.[key] ?? (item.fallback && pkg[safeKey(item.fallback)])
+    const spec = file => JSON.stringify(relative(path.dirname(target), file))
+    if (original && typeof original !== 'string') {
+      function candidates(branch) {
+        if (typeof branch === 'string') return [branch]
+        return branch && typeof branch === 'object' ? Object.values(branch).flatMap(candidates) : []
+      }
+      const paths = [...new Set(candidates(original))]
+      if (!paths.length) throw Error(`No module path in ${name} export ${key}.`)
+      for (const candidate of paths) {
+        const ownerFile = destination(ctx, candidate)
+        const from = JSON.stringify(relative(path.dirname(ownerFile), module))
+        ctx.todo.push(`If OpenCode loads ${candidate} for export ${key}, name its previous default export original and use these lines:\n\n    import { ${factory} as wrap } from ${from}\n    export default wrap(original, ${JSON.stringify(entry.argument)})`)
+      }
+      continue
+    }
+    if (item.fallback && !original) {
+      ctx.todo.push(`Set ${name} export ${key} or its ${item.fallback} field to the path of your original server module, then run setup again.`)
+      continue
+    }
+    const prior = original && destination(ctx, original)
+    if (prior === target || target === module) throw Error('Bundle wrapper would import itself: ' + item.file)
+    const body = (prior ? 'import original from ' + spec(prior) + '\n' : '') +
+      `import { ${factory} } from ${spec(module)}\nexport default ${factory}(${prior ? 'original' : 'undefined'}, ${JSON.stringify(entry.argument)})\n`
+    writeEntry(ctx, edits, item.file, body)
+    declare(['exports', key], './' + item.file)
+  }
+}
+
+function migrateBundle(ctx) {
+  const { state, dir, files, id } = ctx
+  if (!state.folder) return
+  const folder = bundlePath(state.folder, 'installed folder')
+  const receipt = files.json(withoutLinks(dir, folder + '/' + RECEIPT)).value
+  if (receipt.host !== id || !/^[a-z0-9][a-z0-9-]*$/.test(receipt.extension)) throw Error('Invalid installed bundle record.')
+  const record = { folder }
+  if (id === 'claude-code') record.hook = { file: folder + '/hooks/bundled.ts', export: 'register', as: receipt.extension }
+  if (id === 'codex') {
+    record.legacyServer = ctx.manifest.value.name + '-' + receipt.extension
+    record.serverHash = state.serverHash
+    delete state.serverHash
+  }
+  state.bundles = { [receipt.extension]: record }
+  delete state.folder
+}
+
+function deactivateBundle(ctx, extension) {
+  const record = ctx.state.bundles[extension]
+  const receipt = readReceipt(ctx, record.folder, ctx.id, extension)
+  const manualHook = record.hook && claudeHookFiles(ctx).own
+  if (record.hook) ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
+  undoEntry(ctx, record)
+  if (manualHook || record.manual) {
+    ctx.todo.push(`Remove the manual registration for ${extension} from your module. Its copy remains at ${record.folder}.`)
   } else {
     removeObsolete(ctx, receipt, new Set())
     removeFile(ctx, receipt.doc.file, 'removed bundle record')
   }
-  delete ctx.state.folder
+  delete ctx.state.bundles[extension]
   ctx.bundleChanged = true
 }
 
@@ -646,6 +1037,87 @@ function claudeDependency(item) {
   return typeof item === 'string' ? item.endsWith('@' + MARKETPLACE) : item?.marketplace === MARKETPLACE
 }
 
+async function removeOffer(ctx, name) {
+  const { id, dir, files, manifest, state } = ctx
+  if (id === 'claude-code') return removeClaudeOffer(ctx, name)
+  if (id === 'codex') return removeCodexOffer(ctx, name)
+  const modulePath = id === 'hermes' ? path.join(path.dirname(manifest.file), '_offer_polyfill.py')
+    : id === 'copilot' ? path.join(manifest.value.extensions || 'extensions', 'offer-polyfill/extension.mjs') : HOSTS[id].source
+  let module = pluginPath(dir, modulePath)
+  if (id === 'opencode' && !files.entry(module).next?.toString().split('\n', 1)[0].includes('OpenCode plugin')) {
+    const alternate = pluginPath(dir, 'offer-polyfill.opencode.mjs')
+    if (files.entry(alternate).next) module = alternate
+  }
+  const bytes = files.entry(module).next
+  if (!bytes) return
+  if (!state.offerHash || digest(bytes) !== state.offerHash) {
+    const source = await ctx.offerBytes()
+    if (!source || !bytes.equals(source)) return
+  }
+  const detail = 'removed the install offer for ' + name
+  if (id === 'hermes') {
+    const updated = yamlLists(manifest.value, { requires_plugins: [] }, { requires_plugins: [name] })
+    if (updated === undefined) {
+      ctx.todo.push(`Remove ${name} from requires_plugins in ${path.relative(dir, manifest.file)}.`)
+    } else if (updated !== manifest.value) {
+      manifest.value = updated
+      ctx.save(manifest, detail)
+    }
+    return
+  }
+  if (id === 'pi' || id === 'opencode') {
+    const pkg = manifest.value
+    const list = strings(pkg.agentPolyfill, 'agentPolyfill')
+    if (!list.includes(name)) return
+    pkg.agentPolyfill = list.filter(value => value !== name)
+    if (!pkg.agentPolyfill.length) {
+      delete pkg.agentPolyfill
+      const entry = relative(dir, module)
+      if (id === 'pi' && Array.isArray(pkg.pi?.extensions)) {
+        pkg.pi.extensions = pkg.pi.extensions.filter(value => value !== entry && value !== path.basename(module))
+      }
+      if (id === 'opencode' && pkg.exports?.['./tui'] === entry) delete pkg.exports['./tui']
+      // A publisher's TUI can still import the offer helper.
+      if (id === 'pi' || !pkg.exports?.['./tui']) {
+        removeFile(ctx, module, 'removed the unused offer module')
+        if (Array.isArray(pkg.files)) pkg.files = pkg.files.filter(value => value !== path.basename(module) && value !== entry)
+      }
+    }
+    ctx.save(manifest, detail)
+    return
+  }
+  const filename = id === 'antigravity' && state.separate ? 'polyfills.antigravity.json' : 'polyfills.json'
+  const list = files.json(pluginPath(dir, path.join(path.dirname(module), filename)), [])
+  const previous = strings(list.value, list.file)
+  if (!previous.includes(name)) return
+  list.value = previous.filter(item => item !== name)
+  const codexSharesList = id === 'antigravity' && !state.separate && usesCodexOfferList(ctx)
+  if (codexSharesList && list.value.length) {
+    state.separate = true
+    listFile(pluginPath(dir, 'polyfills.antigravity.json'), list.value, ctx)
+    await ctx.copy()
+  } else if (!codexSharesList) ctx.save(list, detail)
+  if (list.value.length) return
+  if (id === 'muse') {
+    const caps = manifest.value.capabilities
+    if (Array.isArray(caps?.hooks)) {
+      caps.hooks = caps.hooks.filter(h => !isDeepStrictEqual(h, museOfferHook()))
+      ctx.save(manifest, detail)
+    }
+  }
+  if (id === 'antigravity') {
+    const { group, deps } = antigravityOffer(manifest.value.name)
+    const hooks = files.json(pluginPath(dir, 'hooks.json'), {})
+    const config = files.json(pluginPath(dir, 'mcp_config.json'), {})
+    if (isDeepStrictEqual(hooks.value['polyfill-offer'], group)) delete hooks.value['polyfill-offer']
+    if (isDeepStrictEqual(config.value.mcpServers?.deps, deps)) delete config.value.mcpServers.deps
+    ctx.save(hooks, detail)
+    ctx.save(config, detail)
+  }
+  removeFile(ctx, module, 'removed the unused offer module')
+  if (!codexSharesList) removeFile(ctx, list.file, detail)
+}
+
 async function removeClaudeOffer(ctx, name) {
   const { manifest, files, dir, state } = ctx
   const deps = array(manifest.value.optionalDependencies, 'optionalDependencies')
@@ -675,18 +1147,22 @@ function claudeHookFiles(ctx) {
   const { dir, manifest, files, state } = ctx
   const offer = pluginPath(dir, claudeOfferPath(state))
   const combined = pluginPath(dir, 'hooks/register-polyfills.ts')
-  const bundled = state.folder && withoutLinks(dir, bundlePath(state.folder, 'folder') + '/' + HOOK)
+  const bundled = activeHooks(state).map(hook => withoutLinks(dir, bundlePath(hook.file, 'hook')))
   const declaration = manifest.value.hooks
   const inline = declaration !== undefined && typeof declaration !== 'string'
   const file = pluginPath(dir, inline ? 'hooks/hooks.json' : declaration || 'hooks/hooks.json')
   const doc = inline ? undefined : files.json(file, {})
   const modules = strings(doc ? object(doc.value, file).modules : undefined, 'modules')
   const entries = modules.map(entry => pluginPath(dir, path.resolve(path.dirname(file), entry)))
-  const known = [bundled, ctx.oldHook]
+  const known = [...bundled, ...(ctx.oldHooks || [])]
   const bytes = files.entry(offer).next
   if (files.entry(offer).owner || (bytes && state.offerHash === digest(bytes))) known.push(offer)
   if (state.combinedHash && files.entry(combined).next && digest(files.entry(combined).next) === state.combinedHash) known.push(combined)
   return { offer, combined, bundled, file, inline, doc, modules, own: entries.find(entry => !known.includes(entry)) }
+}
+
+function activeHooks(state) {
+  return Object.values(state.bundles || {}).map(record => record.hook).filter(Boolean)
 }
 
 async function configureClaudeHooks(ctx) {
@@ -695,12 +1171,14 @@ async function configureClaudeHooks(ctx) {
   const hooks = []
   if (array(ctx.manifest.value.optionalDependencies, 'optionalDependencies').some(claudeDependency) &&
       (ctx.names.length || state.offerHash || files.entry(offer).next?.toString('utf8').startsWith('// offer-polyfill.ts:'))) {
-    if (bundled && !ctx.names.length) {
+    if (bundled.length && !ctx.names.length) {
       await copyClaudeOffer(ctx)
     }
     hooks.push({ entry: offer, imported: 'offerPolyfills', call: 'offerPolyfills' })
   }
-  if (bundled) hooks.push({ entry: bundled, imported: 'register as events', call: 'events' })
+  for (const [i, hook] of activeHooks(state).entries()) {
+    hooks.push({ entry: bundled[i], imported: hook.export + ' as ' + hook.as, call: hook.as })
+  }
   const importLine = (from, hook) => {
     const spec = relative(path.dirname(from), hook.entry).replace(/\.ts$/, '')
     return `import { ${hook.imported} } from '${spec.replaceAll("'", "\\'")}'`
@@ -731,6 +1209,10 @@ async function configureClaudeHooks(ctx) {
     }
   }
   if (!own && !inline) {
+    if (!hooks.length && modules.length && ctx.oldHooks?.length) {
+      delete doc.value.modules
+      ctx.save(doc, 'removed the previous hooks module')
+    }
     for (const [key, entry, needed] of [['offerHash', offer, hooks.some(h => h.entry === offer)], ['combinedHash', combined, hooks.length > 1]]) {
       if (needed || !state[key]) continue
       const bytes = files.entry(entry).next
@@ -758,23 +1240,7 @@ function codexConfig({ dir, files, manifest }) {
   return { doc, servers: object(config.mcpServers, 'mcpServers') }
 }
 
-const EVENT_ENV = [
-  'CODEX_HOME', 'MCP_EVENTS_OFF', 'MCP_EVENTS_STATE', 'MCP_EVENTS_SERVERS', 'MCP_EVENTS_SKIP', 'MCP_EVENTS_PRE_STANDARD',
-  'MCP_EVENTS_CODEX_BIN', 'MCP_EVENTS_CODEX_REMOTE', 'MCP_EVENTS_BATCH_MS', 'MCP_EVENTS_WAKE_GAP_S',
-  'MCP_EVENTS_WAKES_PER_HOUR', 'MCP_EVENTS_WAKE_VALUES', 'MCP_EVENTS_MIN_POLL_MS', 'MCP_EVENTS_CONNECT_TIMEOUT_MS',
-  'MCP_EVENTS_RELAY', 'MCP_EVENTS_RELAY_URL', 'MCP_EVENTS_RELAY_ACCESS_KEY', 'MCP_EVENTS_RELAY_FILE',
-  'MCP_EVENTS_PUBLIC_URL', 'MCP_EVENTS_RECEIVER_PORT',
-]
-
-function codexBundleEntry(ctx, folder, remove = false) {
-  const owner = ctx.manifest.value.name
-  if (typeof owner !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || ['mcp', 'mcp-events'].includes(owner)) {
-    throw Error('Codex Events needs a distinct lowercase plugin name using letters, digits and single hyphens.')
-  }
-  const key = owner + '-events'
-  const prefix = owner.toUpperCase().replaceAll('-', '_') + '_EVENTS_'
-  const entry = { command: 'node', args: ['./' + folder + '/helper.js', '--bundled'], cwd: '.',
-    env_vars: [...EVENT_ENV, prefix + 'PUBLIC_URL', prefix + 'RECEIVER_PORT'], startup_timeout_sec: 30 }
+function codexServerFile(ctx) {
   let { doc, servers } = codexConfig(ctx)
   if (doc === ctx.manifest) {
     // The bundle reads the owner's JSON file. A second host may already
@@ -792,18 +1258,7 @@ function codexBundleEntry(ctx, folder, remove = false) {
     ctx.save(doc, 'names the MCP server file')
     doc = external
   }
-  const current = servers[key]
-  if (current && !isDeepStrictEqual(current, entry) && !(ctx.state.serverHash && digest(Buffer.from(JSON.stringify(current))) === ctx.state.serverHash)) {
-    throw Error(`Codex server ${key} is in use in ${shown(doc.file)}. The bundle requires this key.`)
-  }
-  if (remove) {
-    delete servers[key]
-    delete ctx.state.serverHash
-  } else {
-    servers[key] = entry
-    ctx.state.serverHash = digest(Buffer.from(JSON.stringify(entry)))
-  }
-  ctx.save(doc, (remove ? 'removed ' : 'registered ') + key)
+  return { doc, servers }
 }
 
 function codexWrapper(dir, server) {
@@ -887,7 +1342,7 @@ async function codex(ctx) {
   const { dir, manifest, names, copy, save, todo, files, state } = ctx
   const { doc, servers } = codexConfig(ctx)
   const local = Object.entries(servers).filter(([key, server]) =>
-    !(state.folder && key === manifest.value.name + '-events') &&
+    !Object.values(state.bundles || {}).some(record => record.serverKeys?.includes(key)) &&
     typeof server?.command === 'string' && server.command && !server.url && (!server.type || server.type === 'stdio'))
   if (!local.length) return 'This Codex plugin needs a local stdio server to offer a polyfill. Nothing changed for Codex.'
 
@@ -897,7 +1352,7 @@ async function codex(ctx) {
   }
   const module = 'offer-polyfill.mjs'
   const alternate = 'offer-polyfill.codex.mjs'
-  if (state.folder) state.separate = true
+  if (Object.keys(state.bundles || {}).length) state.separate = true
   const wrapped = local.find(([, server]) => codexWrapper(dir, server))
   const moduleFile = wrapped ? await copy(codexWrapper(dir, wrapped[1])) : await copy(module, alternate)
   if (!files.entry(moduleFile).before || state.module === path.basename(moduleFile)) {
@@ -1005,13 +1460,17 @@ async function opencode({ dir, files, manifest, names, copy, save, todo }) {
   save(manifest, 'names the requested polyfills and terminal module')
 }
 
+function museOfferHook() {
+  return { id: 'offer-polyfill', event: 'SessionStart',
+    command: ['node', '--disable-warning=ExperimentalWarning', 'hooks/offer-polyfill.mjs'], timeoutMs: 6000 }
+}
+
 async function muse(ctx) {
   const { dir, manifest, names, copy, save, todo } = ctx
   const pkg = manifest.value
   const capabilities = object(pkg.capabilities === undefined ? {} : pkg.capabilities, 'capabilities')
   const hooks = array(capabilities.hooks, 'capabilities.hooks')
-  const hook = { id: 'offer-polyfill', event: 'SessionStart',
-    command: ['node', '--disable-warning=ExperimentalWarning', 'hooks/offer-polyfill.mjs'], timeoutMs: 6000 }
+  const hook = museOfferHook()
   const existing = hooks.find(entry => entry?.id === hook.id)
   if (!existing) {
     hooks.push(hook)
@@ -1025,15 +1484,31 @@ async function muse(ctx) {
   listFile(pluginPath(dir, 'hooks/polyfills.json'), names, ctx)
 }
 
+function usesCodexOfferList(ctx) {
+  const state = ctx.files.json(withoutLinks(ctx.dir, '.codex-plugin/.add-polyfill.json'), {}).value
+  if (state.separate) return false
+  if (state.module) return true
+  const file = pluginPath(ctx.dir, HOSTS.codex.manifest)
+  if (!ctx.files.entry(file).next) return false
+  const { servers } = codexConfig({ ...ctx, manifest: ctx.files.json(file) })
+  return Object.values(servers).some(server => codexWrapper(ctx.dir, server))
+}
+
+function antigravityOffer(name) {
+  const matcher = 'mcp_' + name + '_deps_offer'
+  const command = mode => ({ type: 'command', command: 'node ./offer-polyfill.mjs ' + mode, timeout: 15 })
+  const group = { SessionStart: [command('start')], PreToolUse: [{ matcher, hooks: [command('gate')] }] }
+  const deps = { command: 'node', args: ['${PLUGIN_ROOT}/offer-polyfill.mjs', 'server'], timeoutSeconds: 600, tools: { offer: { eager: true } } }
+  return { group, deps }
+}
+
 async function antigravity(ctx) {
   const { dir, files, manifest, names, copy, save, todo } = ctx
   const name = manifest.value.name
   if (typeof name !== 'string' || !name.trim()) throw Error('Antigravity needs a name in plugin.json.')
   const matcher = 'mcp_' + name + '_deps_offer'
   if (matcher.length > 64) return 'The tool name ' + matcher + ' exceeds 64 characters. Use a shorter plugin name. Nothing changed for Antigravity.'
-  const command = mode => ({ type: 'command', command: 'node ./offer-polyfill.mjs ' + mode, timeout: 15 })
-  const group = { SessionStart: [command('start')], PreToolUse: [{ matcher, hooks: [command('gate')] }] }
-  const deps = { command: 'node', args: ['${PLUGIN_ROOT}/offer-polyfill.mjs', 'server'], timeoutSeconds: 600, tools: { offer: { eager: true } } }
+  const { group, deps } = antigravityOffer(name)
   const hooks = files.json(pluginPath(dir, 'hooks.json'), {})
   const groups = object(hooks.value, 'hooks.json')
   if (!Object.hasOwn(groups, 'polyfill-offer')) {
@@ -1054,11 +1529,11 @@ async function antigravity(ctx) {
       JSON.stringify({ mcpServers: { deps } }, null, 2))
   }
   await copy()
-  listFile(pluginPath(dir, 'polyfills.json'), names, ctx)
+  listFile(pluginPath(dir, ctx.state.separate ? 'polyfills.antigravity.json' : 'polyfills.json'), names, ctx)
 }
 
 /** Edit only top-level lists of plugin, tool and hook names. */
-function yamlLists(text, wanted) {
+function yamlLists(text, wanted, remove = {}) {
   const eol = text.match(/\r?\n/)?.[0] || '\n'
   const lines = text.split(/(?<=\n)/)
   const fields = []
@@ -1093,12 +1568,17 @@ function yamlLists(text, wanted) {
       const item = /^( *)-[ \t]+(.+?)(?:[ \t]+#.*)?$/.exec(body)
       if (!item || (indent !== undefined && item[1] !== indent)) return
       indent = item[1]
-      items.push(nameOf(item[2]))
+      const name = nameOf(item[2])
+      if (remove[key]?.includes(name)) lines[i] = ''
+      items.push(name)
       last = i
     }
     if (indent !== undefined) {
       if (value && !value.startsWith('#')) return
       if (items.includes(undefined)) return
+      if (items.length && items.every(name => remove[key]?.includes(name))) {
+        lines[index] = lines[index].replace(/:(?=\s|$)/, ': []')
+      }
       const ending = lines[last].match(/\r?\n$/)?.[0] || ''
       for (const name of wanted[key].filter(name => !items.includes(name))) {
         lines[last] += ending ? indent + '- ' + name + ending : eol + indent + '- ' + name
@@ -1109,6 +1589,11 @@ function yamlLists(text, wanted) {
       const body = flow[1].trimEnd()
       if (body) items.push(...body.replace(/,$/, '').split(',').map(item => nameOf(item.trim())))
       if (items.includes(undefined)) return
+      if (remove[key]?.some(name => items.includes(name))) {
+        const kept = body.split(',').filter(part => !remove[key].includes(nameOf(part.trim())))
+        const pos = lines[index].indexOf('[') + 1
+        lines[index] = lines[index].slice(0, pos) + kept.join(',').trimStart() + lines[index].slice(pos + body.length)
+      }
       const missing = wanted[key].filter(name => !items.includes(name))
       if (missing.length) {
         const pos = lines[index].indexOf('[') + 1 + body.length
@@ -1117,7 +1602,7 @@ function yamlLists(text, wanted) {
       }
     }
   }
-  const missing = Object.entries(wanted).filter(([key]) => !seen.has(key)).map(([key, names]) => key + ': [' + names.join(', ') + ']')
+  const missing = Object.entries(wanted).filter(([key]) => !remove[key]).filter(([key]) => !seen.has(key)).map(([key, names]) => key + ': [' + names.join(', ') + ']')
   if (missing.length) {
     const before = lines.slice(0, end).join('')
     const after = lines.slice(end).join('')
@@ -1127,10 +1612,17 @@ function yamlLists(text, wanted) {
 }
 
 async function hermes({ dir, files, manifest, names, copy, save, todo }) {
-  const python = files.text(pluginPath(dir, '__init__.py')).text
+  const native = path.dirname(manifest.file)
+  const init = pluginPath(dir, path.join(native, '__init__.py'))
+  const python = files.entry(init).next ? files.text(init).text : undefined
+  if (python === undefined && native === dir) throw Error('There is no __init__.py.')
+  if (!manifest.value && native !== dir) {
+    const owner = files.json(withoutLinks(dir, 'mcp/plugin.json')).value.name
+    manifest.value = 'name: ' + JSON.stringify(owner) + '\n'
+  }
   manifest.name = manifest.text.match(/^name:[ \t]+['"]?([\w.-]+)/m)?.[1]
   const wanted = { requires_plugins: names, provides_tools: ['offer_polyfill'], provides_hooks: ['pre_llm_call', 'pre_tool_call'] }
-  const updated = yamlLists(manifest.text, wanted)
+  const updated = yamlLists(manifest.value, wanted)
   if (updated === undefined) {
     const lines = Object.entries(wanted).map(([key, names]) => '    ' + key + ': [' + names.join(', ') + ']')
     todo.push('In plugin.yaml, add these names to the existing lists:\n\n' + lines.join('\n'))
@@ -1138,7 +1630,12 @@ async function hermes({ dir, files, manifest, names, copy, save, todo }) {
     manifest.value = updated
     save(manifest, 'names the requested plugins, tool and hooks')
   }
-  await copy()
+  await copy(path.join(native, '_offer_polyfill.py'))
+  if (python === undefined) {
+    const doc = { file: init, plain: true, value: 'def register(ctx):\n    from ._offer_polyfill import offer_polyfills\n    offer_polyfills(ctx)\n' }
+    save(doc, 'registers the install offer')
+    return
+  }
   const lines = python.split(/\r?\n/)
   const start = lines.findIndex(line => /^def\s+register\s*\(.*\).*:\s*(?:#.*)?$/.test(line))
   const body = []

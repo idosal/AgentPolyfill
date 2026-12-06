@@ -40,5 +40,8 @@
       "from": "mod/dist/claims.js",
       "to": "dist/claims.js"
     }
-  ]
+  ],
+  "entry": {
+    "claudeHook": { "file": "{folder}/hooks/bundled.ts", "export": "register", "as": "events" }
+  }
 }
