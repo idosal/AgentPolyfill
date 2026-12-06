@@ -7,7 +7,7 @@ wake a Codex session in the Codex form, mcp-events for Codex (`polyfills/events/
 rules for waking differ ([`wakeCodex.qnt`](#wakecodexqnt-how-often-events-wake-a-codex-session)).
 A fifth, in TLA+ only, models the same for the Hermes form
 ([`WakeHermes.tla`](#wakehermestla-how-often-events-wake-a-hermes-session)).
-A sixth covers [bundled service](#bundled-service) on Claude Code and Codex.
+The [bundled service models](#bundled-service) cover eight host adapters.
 The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `wake.qnt`, `relay.qnt`,
 `wakeCodex.qnt`) and, by hand from the Quint file, in TLA+ (`Delivery.tla`, `Wake.tla`,
 `Relay.tla`, `WakeCodex.tla`) for the TLC model checker.
@@ -32,8 +32,7 @@ The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `
   is also a scenario in the Quint file, and Quint reproduces it;
   the rest is by reading. The TLA+ is written by hand because Quint's
   own translation (`quint compile --target tlaplus`) needs Apalache.
-- **All of it checks the models, not the code.** That a model says what the code does is by
-  reading; the tables below say what stands for what.
+- The delivery, wake and relay tables map model actions to implementation entry points. The bundled claim-store probe also checks observed operations against its model.
 
 Run them, from `polyfills/events/claude-code`:
 
@@ -586,7 +585,7 @@ state when it ends, so at most one is on disk at a time.
 
 ## Bundled service
 
-[Bundled.tla](bundled/Bundled.tla) covers Events 0.10.0 for Claude Code 2.1.332 and Events 0.4.0 for Codex 0.172.0. A server is served when a copy has permission to route requests to it. A tool listing, an open question or a claim by itself grants no such permission.
+[Bundled.tla](bundled/Bundled.tla) covers election and per-owner claims across processes. Its interactive question and reservation rules cover Events 0.10.0 for Claude Code 2.1.332 and Events 0.4.0 for Codex 0.172.0. A server is served when a copy has permission to route requests to it. A tool listing, an open question or a claim by itself grants no such permission.
 
 Each enabled owner declares one distinct server. Two other servers belong to the person and to a plugin without a bundle. Exclusivity is per declaration. Two owners naming the same physical endpoint are outside this bound. Owner numbers follow ordinal name order. Two version ranks cover equal versions, a newer copy and a tie at the higher rank. The model takes the ranks and verified declarations as inputs. SemVer parsing, filesystem primitives, server discovery and delivery are outside its bounds.
 
@@ -614,14 +613,56 @@ Each acquisition is atomic for one session and owner. Attempts for different own
 | `StartupCoverage` | When the full plugin is off and a session's starts have settled, every enabled, permitted owner has service. | `control-drop-fallback` skips the follower's attempt. `control-keep-stale` leaves dead claims in place. |
 | `PreferredCopy` | A copy serving a peer ranks first among its visible eligible owners. | `control-ignore-version` ignores version precedence. `control-reverse-tie` reverses the owner tie break. |
 
-The five `witness-*.cfg` configurations reach a copy serving three owners, a follower serving after timeout, a different copy replacing a dead holder, the same owner served in two concurrent sessions and a refusal honored in a later session. [check.mjs](bundled/check.mjs) names the expected invariant for each witness and control.
+Five witnesses for `Bundled.tla` reach a copy serving three owners, a follower serving after timeout, a different copy replacing a dead holder, the same owner served in two concurrent sessions and a refusal honored in a later session. [check.mjs](bundled/check.mjs) names the expected invariant for each witness and control.
 
 Claude Code keys claims by session ID and plugin name. Codex uses the thread UUID and the owner name plus marketplace. The model assumes distinct names, one shared private claim directory per host, and reliable process-death detection. Service requires a working runtime and verified server. Consent cases assume an interactive Claude Code session or a Codex turn that can open the form. Codex can reserve an unanswered owner's claim without serving it. Its startup is settled after a thread-bearing hook or tool call has completed claim acquisition. A stopped holder needs another participating start or call to restore service. Unattended runs, mid-session preference resets and changes to installed plugins are outside these bounds.
 
-The passing configurations assume the full-plugin signal is accurate even when a peer is missing. `limit-hidden-full.cfg` violates `FullStandsDown` with the ordinary claim rules when one copy cannot see the enabled full plugin. Codex checks its returned plugin list. Claude Code also checks the engine's loaded plugins at creation.
+The passing `Bundled.tla` configurations assume the full-plugin signal is accurate even when a peer is missing. `limit-hidden-full.cfg` violates `FullStandsDown` with the ordinary claim rules when one copy cannot see the enabled full plugin. Codex checks its returned plugin list. Claude Code also checks the engine's loaded plugins at creation.
 
 The Claude Code hook calls the claim allocator. Its regressions exercise real claim publication, split inventories, worker attachment, startup consent and declared-server filtering. [Hook](../mod/hooks/bundled.ts) · [Allocator](../src/claims.ts) · [Claim store](../src/claim-store.ts) · [Claim regressions](../test/claims-test.ts) · [Bundle regressions](../test/bundled-test.ts)
 
 The Codex helper elects from plugin inventory, reads the owner's choice and acquires claims before routing a call. Its regressions cover both start orders with a partial inventory, live exclusion, per-thread service and replacement after process exit. [Helper](../../codex/src/helper.ts) · [Election](../../codex/src/plugin-inventory.ts) · [Choice](../../codex/src/bundle-choice.ts) · [Claims](../../codex/src/service-claims.ts) · [Combined calls](../../codex/src/combined.ts) · [Bundle regressions](../../codex/test/bundled-test.ts)
 
-From the repository root, `node tools/formal-verification/run.mjs events` runs the registered Events suites. To run only bundled service, use `node polyfills/events/claude-code/model/bundled/check.mjs`.
+### Shared claim store
+
+Copilot CLI, Antigravity and Muse Code use the same POSIX claim store. The election, partial inventory, fallback, separate service and stale-holder configurations of `Bundled.tla` apply to these hosts. Their preferred copies acquire a batch in one update. Antigravity has a separate advertisement for tool discovery. Service still requires a conversation claim. Copilot can reload plugins after a terminal choice. Antigravity binds its approval card to a conversation ticket. Muse applies a new opt-in when a new session loads the tool set.
+
+[SharedClaims.tla](bundled/SharedClaims.tla) models two claimants, two declaring owners and two sessions. Each claimant has a store instance in each session. It can acquire one or both owners, release one owner or exit once. A live read after exit returns empty even if the disk record remains. A repeat acquisition of its own live slot returns empty. The more general `Bundled.tla` also permits a copy to continue under a claim it already holds. The store model covers completed operations. Filesystem interleavings, writer crashes, timeouts and PID reuse are outside this bound.
+
+`BatchAcquisition` requires a batch to acquire every requested free owner. `control-partial-batch` drops one free owner. `witness-batch` reaches a two-owner acquisition. The [observation](bundled/observe.mjs) records the production store's return values and all four live reads in both claimant orders. The probe calls the stores in one process with two live holder PIDs. Two requests race for the same pair of free slots. Their return values must admit a serial order consistent with the live reads. Each trace also includes a repeated batch, a release by the wrong instance, a partly occupied batch, independent sessions and a second claimant taking over after the holder exits.
+
+### In-process coordination
+
+[InProcess.tla](bundled/InProcess.tla) covers one live session, two copies with distinct owner declarations, equal versions or a newer second copy, and a second owner that can be separate or require consent. Membership, consent and the full-plugin signal can change. Closing the entire registry ends the run, including any refresh in progress. A serialized refresh retires obsolete routes before publishing replacements. The model counts callable routes. OpenCode can create the runtime lazily on a call. Watch data, pending network calls and host teardown internals are outside this bound.
+
+| Invariant | Altered configuration | Reachable outcome with ordinary rules |
+| --- | --- | --- |
+| `NoStaleClaim` | `control-keep-departed` retains a route for an unregistered copy or owner after retirement. | `witness-departure` reaches a surviving owner served by another copy after its previous leader leaves. `witness-close` reaches an empty registry after closing one with active routes. Neither operation needs a timeout or a PID check. |
+| `ExclusiveService` | `control-publish-first` publishes replacement routes before retiring their predecessors. | `witness-live-handoff` reaches a newly permitted leader serving the same owner while its former leader is still registered. |
+| `PreferredCopy` | `control-pin-leader` keeps an eligible former leader after the election changes. | The live handover completes within the same session. |
+| `FullStandsDown` | `limit-pi-late-full` misses a full-plugin arrival after startup. | `witness-full-arrival` reaches active bundle routes withdrawn after full Events arrives. |
+
+Pi gathers copies through its session-start inventory and reconciles changes to consent and server registrations. It detects a full extension registered before that scan in either load order. If the full extension registers after that scan without restarting the session, the existing bundle misses it. Pi's live handover covers changes between copies in the startup inventory. OpenCode tracks members and full-plugin markers per location. Hermes tracks them under the profile manager's lock. Both can retire active bundle service on full-plugin registration.
+
+### Muse Code consent
+
+[MuseConsent.tla](bundled/MuseConsent.tla) covers one owner with `ask: true`, its saved choice and successive attended or unattended sessions. Prompt input distinguishes the owner's exact on, off and decline commands from all other text. This model covers access to the declaring owner's service. Each watch has its own confirmation.
+
+| Invariant | Altered configuration | Witness |
+| --- | --- | --- |
+| `TypedConsentOnly` | `control-notice-grants` saves an opt-in on an ordinary first prompt. | `witness-typed-opt-in` reaches service in a new attended session after the on command. |
+| `NoQuestion` | `control-open-dialog` opens a question with the first status notice. | `witness-notice` reaches the notice with service off. |
+| `ConsentRequired` | `control-unattended` loads an approved owner in an unattended session. | `witness-unattended` reaches that session with approval saved and service off. |
+
+### Adapter coverage
+
+| Host and bundled Events version | Implementation | Bundled regression | Installed-host script |
+| --- | --- | --- | --- |
+| Pi 1.6.0, Events 0.2.0 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
+| OpenCode 2.4.1, Events 0.2.0 | [Location registry](../../opencode/src/bundles.ts) | [Host lifecycle](../../opencode/test/bundle-host.test.ts), [election](../../opencode/test/bundles.test.ts) | [Installed plugins](../../opencode/test/real-bundles.ts) |
+| Hermes 0.23.6, Events 0.4.0 | [Bundle entry](../../hermes/plugin/__init__.py), [profile registry](../../hermes/plugin/_bundled.py) | [Bundle lifecycle](../../hermes/test/test_bundle.py) | [Installed gateway](../../hermes/test/bundled_gateway.py) |
+| Copilot CLI 1.0.121, Events 0.2.0 | [Bundled extension](../../copilot/src/bundled.ts) | [Session allocation](../../copilot/test/bundled-test.ts) | [Installed CLI](../../copilot/test/real-bundles.mjs) with `--terminal` |
+| Antigravity CLI 1.5.25, Events 0.2.0 | [Bundled server](../../antigravity/src/bundle-main.ts) | [Claims and tickets](../../antigravity/test/bundled.test.ts) | [Installed CLI](../../antigravity/test/real-bundles.mjs) |
+| Muse Code 1.4.25, Events 0.3.0 | [Bundled server](../../muse/src/bundled.ts), [typed choice](../../muse/src/bundle-policy.ts) | [Bundle cases](../../muse/test/bundle-cases.ts) | [Installed CLI](../../muse/test/real-bundles.ts), [terminal choice](../../muse/test/terminal-choice.py) |
+
+From the repository root, `node tools/formal-verification/run.mjs events` runs the Events suites and the shared-store observation. `node polyfills/events/claude-code/model/bundled/check.mjs` checks the bundled model configurations. Add `--trace` to print witness steps.
