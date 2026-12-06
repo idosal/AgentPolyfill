@@ -6,6 +6,7 @@ import { after, afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
@@ -863,8 +864,10 @@ function bundleSource() {
   for (const [id, folder] of Object.entries(bundleFolders)) {
     const to = id === 'codex' ? 'helper.js' : hookEntry
     const files = [{ from: 'published/' + to, to }, { from: 'COPYING', to: 'LICENSE' }]
-    write(description(id), { extension: 'events', host: id, version: '0.9.0', folder, files,
-      entry: json(join(REPO, 'polyfills/events', id, 'bundle-manifest.json')).entry })
+    // The 0.9.0 Claude stand-in exports only register.
+    const entry = id === 'claude-code' ? { claudeHook: { file: '{folder}/' + hookEntry, export: 'register', as: 'events' } }
+      : json(join(REPO, 'polyfills/events', id, 'bundle-manifest.json')).entry
+    write(description(id), { extension: 'events', host: id, version: '0.9.0', folder, files, entry })
     write(join(adapter(id), files[0].from), id === 'codex' ? 'process.exitCode = 0\n' : bundledHook)
     write(join(adapter(id), 'COPYING'), id + ' license\n')
   }
@@ -1503,7 +1506,10 @@ export default pi => pi.registerCommand('bundle-tools', { handler() {
 
 test('OpenCode combines a bundled terminal with an install offer for another form', () => {
   const p = plugin(ownerFiles.opencode)
-  const args = ['--from', EXAMPLES, '--host', 'opencode', 'events', 'skills']
+  const base = ['--from', EXAMPLES, '--host', 'opencode']
+  ok(p.run(...base, 'events'))
+  // Skills has a copy of its own on OpenCode, so the offer is asked for by name.
+  const args = [...base, '--offer', 'skills']
   assert.doesNotMatch(ok(p.run(...args)), /Left for you/)
   const pkg = p.json('package.json')
   assert.deepEqual(pkg.agentPolyfill, ['mcp-skills'])
@@ -1517,7 +1523,7 @@ test('removing an offer the bundled OpenCode terminal wraps takes its module out
   const start = contents(p.root)
   ok(p.run(...base, 'events'))
   const bundled = contents(p.root)
-  ok(p.run(...base, 'skills'))
+  ok(p.run(...base, '--offer', 'skills'))
   assert.match(ok(p.run(...base, '--remove', 'skills')), /offer-polyfill\.mjs: removed the unused offer module/)
   assert.deepEqual(contents(p.root), bundled)
   again(p, ...base)
@@ -2035,7 +2041,8 @@ test('Codex\'s own server list is laid out like the list it was made from, and a
   const servers = '{\n    "mcpServers": {\n        "acme": { "command": "node", "args": ["server.mjs"], "cwd": "." }\n    }\n}\n'
   const text = hand({ ...manifest, keywords: ['deploys', 'acme'] }) + '\n'
   const p = plugin({ [claude]: text, [codex]: text, '.mcp.json': servers }, listing)
-  ok(p.run('--from', EXAMPLES, 'events', 'server-cards@claude-code'))
+  ok(p.run('--from', EXAMPLES, 'events'))
+  ok(p.run('--from', EXAMPLES, '--offer', 'server-cards@claude-code'))
   const own = p.read('.codex-plugin/mcp-servers.json')
   assert.ok(own.startsWith('{\n    "mcpServers": {\n        "acme": { "command": "node", "args": ["server.mjs"], "cwd": "." },\n        "acme-deploys-events": {\n            "command": "node",\n'), own)
   assert.match(p.read(claude), /\n    "optionalDependencies": \["mcp-server-cards@agent-polyfill"\]/)
@@ -2226,7 +2233,7 @@ test('a host named once is remembered by later runs, --list, --check and --remov
     assert.doesNotMatch(list, /--host/)
     assert.equal(p.run(...from, '--check').status, 0)
     // Another polyfill goes to the remembered host without naming it again.
-    assert.match(ok(p.run(...from, 'server-cards')), new RegExp(title + ': mcp-server-cards offered'))
+    assert.match(ok(p.run(...from, '--offer', 'server-cards')), new RegExp(title + ': mcp-server-cards offered'))
     assert.match(ok(p.run(...from, '--remove', 'all')), new RegExp(title + ': events removed'))
     assert.deepEqual(contents(p.root), before)
   }
@@ -2645,6 +2652,34 @@ test('the command printed for an empty required list fills it from the same sour
   assert.deepEqual(contents(p.dir), before)
 })
 
+test('requiredAny offers one command per list and either command meets the requirement', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { lists: cardLists, required: [], requiredAny: ['origins', 'registries'] })
+  const args = ['--from', f.source, 'server-cards']
+  const inactive = /server-cards bundled[^\n]*copy does nothing until[^\n]*origins or registries[^\n]*has an entry/
+  for (const [key, flag] of [['origins', '--origin'], ['registries', '--registry']]) {
+    const p = plugin({ ...ownerFiles.codex, 'add-polyfill.cjs': read(SCRIPT) })
+    const out = ok(p.run(...args))
+    assert.match(out, inactive)
+    assert.match(out, /Left for you: Add an entry to origins or registries/)
+    const commands = [...out.matchAll(/^    (node add-polyfill\.cjs server-cards@codex --(?:origin|registry) https:\/\/example\.com[^\n]*)$/gm)].map(m => m[1])
+    assert.equal(commands.length, 2)
+    const before = snapshot(p.dir)
+    assert.match(ok(p.run('--from', f.source, '--list')), /origins: none\n    registries: none/)
+    assert.match(ok(p.run(...args, '--check', flag, 'https://example.com')), inactive)
+    assert.deepEqual(snapshot(p.dir), before)
+    const filled = ok(spawnSync(commands.find(line => line.includes(flag)), { cwd: p.dir, shell: true, encoding: 'utf8' }))
+    assert.match(filled, new RegExp(key + ' list has 1 entry'))
+    assert.doesNotMatch(filled, /copy does nothing|Left for you:/)
+    assert.deepEqual(p.json(config), { [key]: [key === 'origins' ? 'https://example.com' : 'https://example.com/'] })
+    const saved = snapshot(p.dir)
+    assert.match(ok(p.run('--from', f.source, '--list')), new RegExp(key + ': https://example.com'))
+    assert.doesNotMatch(ok(p.run(...args, '--check', flag.replace('--', '--remove-'), 'https://example.com')), /copy does nothing|Left for you:/)
+    assert.deepEqual(snapshot(p.dir), saved)
+    assert.match(ok(p.run(...args, flag.replace('--', '--remove-'), 'https://example.com')), inactive)
+  }
+})
+
 test('list options merge, normalize and remove entries in order on each copy that uses them', () => {
   const f = bundleSource()
   const pi = cardManifest(f, 'pi', { lists: cardLists, required: ['registries'] })
@@ -2751,6 +2786,10 @@ test('a malformed settings declaration names the manifest and the offending key 
     [{ lists: { origins: { ...cardLists.origins, default: [] } } }, 'settings.lists.origins.default'],
     [{ required: 'origins' }, 'settings.required'], [{ required: ['origins'] }, 'settings.required'],
     [{ lists: cardLists, required: ['hosts'] }, 'settings.required'], [{ lists: cardLists, required: [1] }, 'settings.required'],
+    ...[null, 'origins', [], ['origins'], ['origins', 'origins'], ['origins', 'other'], ['origins', 2]]
+      .map(requiredAny => [{ lists: cardLists, requiredAny }, 'settings.requiredAny']),
+    [{ requiredAny: ['origins', 'registries'] }, 'settings.requiredAny'],
+    [{ lists: cardLists, requiredAny: ['origins', 'registries'], required: ['origins'] }, 'settings.requiredAny'],
   ]) {
     write(file, { ...doc, settings: value })
     const message = new RegExp('polyfills/server-cards/codex/bundle-manifest\\.json: .*' + key.replaceAll('.', '\\.') + '.*Nothing was changed\\.')
@@ -2762,7 +2801,8 @@ test('a malformed settings declaration names the manifest and the offending key 
 
 test('Claude Code reserves bundled.ts for Events and each hook name for one copy', () => {
   const f = bundleSource()
-  const { file } = cardManifest(f, 'claude-code', {})
+  writeClaudeFamily(f.source, 'events')
+  const file = writeClaudeFamily(f.source, 'server-cards', { as: 'serverCards', hooks: 'family_register' })
   const doc = json(file)
   const hook = doc.entry.claudeHook
   const p = plugin(ownerFiles['claude-code'])
@@ -2829,6 +2869,22 @@ test('--list shows the source’s bundled and offer-only forms for each host bef
   assert.deepEqual(snapshot(p.root), before)
 })
 
+test('a run that names no polyfill keeps an offer an offer and says when a copy can be bundled', () => {
+  const f = bundleSource()
+  const p = plugin()
+  ok(p.run('--from', f.source, '--offer', 'events'))
+  const offered = contents(p.root)
+  const out = ok(p.run('--from', f.source))
+  assert.match(out, /Nothing changed\./)
+  assert.match(out, /Claude Code can carry a copy of events now\. To bundle it in place of the offer, run: node add-polyfill\.cjs events@claude-code/)
+  assert.deepEqual(contents(p.root), offered)
+  // A check says nothing about what could be added.
+  assert.doesNotMatch(ok(p.run('--from', f.source, '--check')), /can carry a copy/)
+  // Naming the polyfill is what turns the offer into a copy.
+  assert.match(ok(p.run('--from', f.source, 'events')), /Claude Code: events bundled/)
+  assert.doesNotMatch(ok(p.run('--from', f.source)), /can carry a copy/)
+})
+
 test('--list still prints what is set up when the source cannot be reached', () => {
   const p = plugin({ ...ownerFiles.pi })
   ok(p.run('skills', '--host', 'pi', '--offer'))
@@ -2852,4 +2908,521 @@ test('the Claude Code budget gives back the files and empty folders a refresh re
   write(file, current)
   assert.match(ok(p.run(...args)), /511 of 512 entries/)
   assert.equal(Object.keys(contents(p.dir)).length, 511)
+})
+
+// Include the setup records, empty directories and binary payloads in tree comparisons.
+function bundleTree(dir, root = dir, result = {}) {
+  for (const item of readdirSync(dir, { withFileTypes: true })) {
+    const file = join(dir, item.name)
+    const key = relative(root, file)
+    if (item.isDirectory()) {
+      result[key + '/'] = null
+      bundleTree(file, root, result)
+    } else result[key] = sha256(readFileSync(file))
+  }
+  return result
+}
+
+function checkedAgain(p, args) {
+  again(p, ...args)
+  const before = bundleTree(p.dir)
+  assert.match(ok(p.run(...args, '--check')), /Everything matches\./)
+  assert.deepEqual(bundleTree(p.dir), before)
+}
+
+// One entry for every list a copy declares, so a copy gets the same lists alone and beside the others.
+function requiredFlags(descriptions) {
+  const lists = new Set(descriptions.flatMap(data => Object.keys(data.settings?.lists || {})))
+  return [...lists].sort().flatMap(key => key === 'origins' ? ['--origin', 'https://origin.example'] : ['--registry', 'https://registry.example/index'])
+}
+
+test('every repository bundle composes and restores the complete owner plugin', async t => {
+  const root = join(REPO, 'polyfills')
+  const hosts = new Map()
+  const directories = folder => readdirSync(folder, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  for (const form of directories(root)) {
+    for (const host of directories(join(root, form))) {
+      const file = join(root, form, host, 'bundle-manifest.json')
+      if (!existsSync(file)) continue
+      let data
+      try { data = json(file) } catch (error) { throw Error(relative(REPO, file) + ': ' + error.message) }
+      assert.equal(data.extension, form, file)
+      assert.equal(data.host, host, file)
+      if (!hosts.has(host)) hosts.set(host, [])
+      hosts.get(host).push(data)
+    }
+  }
+  assert.ok(hosts.size > 0)
+  for (const [host, manifests] of hosts) {
+    await t.test(host + ' (' + manifests.map(m => m.extension).join(', ') + ')', () => {
+      const args = ['--from', REPO, '--host', host]
+      const create = () => plugin(ownerFiles[host])
+      const install = (p, copies) => {
+        const out = ok(p.run(...args, ...copies.map(m => m.extension), ...requiredFlags(copies)))
+        for (const m of copies) assert.ok(out.includes(': ' + m.extension + ' bundled,'), out)
+      }
+      const together = create()
+      const initial = bundleTree(together.dir)
+      const individually = create()
+      for (const data of manifests) {
+        const alone = create()
+        install(alone, [data])
+        checkedAgain(alone, args)
+        ok(alone.run(...args, '--remove', 'all'))
+        assert.deepEqual(bundleTree(alone.dir), initial)
+        install(individually, [data])
+      }
+      install(together, manifests)
+      checkedAgain(together, args)
+      checkedAgain(individually, args)
+      assert.deepEqual(bundleTree(together.dir), bundleTree(individually.dir))
+      const removed = manifests[0]
+      const remaining = create()
+      if (manifests.length > 1) install(remaining, manifests.slice(1))
+      ok(together.run(...args, '--remove', removed.extension))
+      assert.deepEqual(bundleTree(together.dir), bundleTree(remaining.dir))
+      for (const p of [together, individually]) {
+        ok(p.run(...args, '--remove', 'all'))
+        assert.deepEqual(bundleTree(p.dir), initial)
+      }
+    })
+  }
+})
+
+function copilotServer(form) {
+  return { copilotServers: { ['{owner}-' + form]: { type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--bundled'], tools: ['*'] } } }
+}
+
+function writeClaudeFamily(source, key, { as = key, hooks = 'registerHooks', plugins = 'sessionPlugins', legacy = false } = {}) {
+  const host = 'claude-code'
+  const dir = resolve(source, '../../polyfills', key, host)
+  const module = key === 'events' ? hookEntry : 'hooks/' + key + '-bundled.ts'
+  const event = key === 'beta' ? 'session.start' : 'session.end'
+  const expose = legacy ? '' : 'export '
+  const body = `export const received = []
+${expose}function ${hooks}(on) {
+  on('${event}', {}, (_, e, next) => next(e))
+}
+${expose}function ${plugins}(names) { received.push(names) }
+export function register(on) {
+  ${hooks}(on)
+  on('engine.*', {}, (_, e, next) => {
+    if (next.is('engine.create', e)) ${plugins}(e.plugins)
+    return next(e)
+  })
+}
+`
+  const file = join(dir, 'bundle-manifest.json')
+  const claudeHook = { file: '{folder}/' + module, export: 'register', as }
+  if (!legacy) Object.assign(claudeHook, { hooks, plugins })
+  write(join(dir, module), body)
+  write(file, { extension: key, host, version: '1.2.3', folder: 'vendor/' + key,
+    files: [{ from: module, to: module, sha256: sha256(body) }], entry: { claudeHook } })
+  return file
+}
+
+// Build two small, executable families alongside the published Events copy for this host.
+function extraFamilies(host, servers = false) {
+  const source = twoFamilies(host)
+  const root = resolve(source, '../../polyfills')
+  const events = json(join(root, 'events', host, 'bundle-manifest.json'))
+  for (const [key, short] of [['alpha', 'aa'], ['beta', 'bb']]) {
+    if (host === 'claude-code') {
+      writeClaudeFamily(source, key)
+      continue
+    }
+    const title = key[0].toUpperCase() + key.slice(1)
+    const folder = events.folder.replace('events', key)
+    const data = { ...events, extension: key, folder, entry: JSON.parse(JSON.stringify(events.entry)
+      .replaceAll('events', key).replaceAll('Events', title).replaceAll('hooks/bundled.ts', 'hooks/' + key + '-bundled.ts')) }
+    const files = { 'server.mjs': 'export default {}\n' }
+    if (host === 'copilot' && servers) data.entry = copilotServer(key)
+    if (host === 'antigravity') {
+      data.tools = ['lookup']
+      data.entry = { json: {
+        'mcp_config.json': { mcpServers: { [short]: { command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--agentpolyfill-' + key + '-bundle'] } } },
+        'hooks.json': { ['{owner}-' + key]: { SessionStart: [{ type: 'command', command: 'node ./{folder}/server.mjs' }] } },
+      } }
+    }
+    if (host === 'opencode') {
+      for (const { factory, module } of data.entry.modules) {
+        files[module.replace('{folder}/', '')] = `export function ${factory}(previous, id) {
+  if (previous && previous.id !== id) throw Error('Owner mismatch')
+  return { ...previous, id, families: [...(previous?.families || []), '${key}'] }
+}\n`
+      }
+    }
+    if (host === 'hermes') {
+      files['__init__.py'] = `def register_bundle(ctx):\n    ctx.append('${key}')\n`
+    }
+    for (const { to } of events.files) {
+      const name = to.replace('hooks/bundled.ts', 'hooks/' + key + '-bundled.ts').replaceAll('events-', key + '-')
+      files[name] ??= '// ' + key + '\n'
+    }
+    const dir = join(root, key, host)
+    data.files = Object.entries(files).map(([to, content]) => {
+      write(join(dir, to), content)
+      return { from: to, to, sha256: sha256(content) }
+    })
+    write(join(dir, 'bundle-manifest.json'), data)
+  }
+  return source
+}
+
+for (const host of [...Object.keys(ownerFiles), 'copilot-servers']) {
+  test(host + ' adds and removes three families independently in either order', () => {
+    const id = host === 'copilot-servers' ? 'copilot' : host
+    const from = extraFamilies(id, host === 'copilot-servers')
+    const args = ['--from', from, '--host', id]
+    const create = () => plugin(ownerFiles[id])
+    for (const order of [['events', 'alpha', 'beta'], ['beta', 'alpha', 'events']]) {
+      const reference = create()
+      ok(reference.run(...args, ...order))
+      if (id === 'muse') {
+        const capabilities = reference.json(muse).capabilities
+        assert.deepEqual(capabilities.mcpServers.map(server => server.id), order.map(key => key + '-copy'))
+        assert.deepEqual(capabilities.hooks.map(hook => hook.id), order.flatMap(key =>
+          ['prompt', 'question', 'stop'].map(suffix => key + '-copy-' + suffix)))
+      }
+      for (const key of order) {
+        if (id === 'codex') assert.deepEqual(codexServers(reference)[manifest.name + '-' + key].args, ['./lib/' + key + '/helper.js', '--bundled'])
+        if (host === 'copilot') assert.ok(existsSync(join(reference.dir, 'extensions', manifest.name + '-' + key, 'extension.mjs')))
+        if (id === 'antigravity') {
+          const short = { events: 'ev', alpha: 'aa', beta: 'bb' }[key]
+          assert.ok(reference.json('mcp_config.json').mcpServers[short].args.includes('--agentpolyfill-' + key + '-bundle'))
+          assert.ok(reference.json('hooks.json')[manifest.name + '-' + key].SessionStart.length)
+        }
+      }
+      for (const remove of [order, [...order].reverse()]) {
+        const p = create()
+        const before = bundleTree(p.dir)
+        for (const key of order) ok(p.run(...args, key))
+        assert.deepEqual(bundleTree(p.dir), bundleTree(reference.dir))
+        checkedAgain(p, args)
+        const remaining = [...order]
+        for (const key of remove) {
+          const out = ok(p.run(...args, '--remove', key))
+          assert.ok(out.includes(key + ' removed.'), out)
+          remaining.splice(remaining.indexOf(key), 1)
+          const fresh = create()
+          if (remaining.length) {
+            ok(fresh.run(...args, ...remaining))
+            checkedAgain(p, args)
+          }
+          assert.deepEqual(bundleTree(p.dir), bundleTree(fresh.dir))
+          if (id === 'opencode' && remaining.length && !remaining.includes('events')) {
+            for (const file of Object.values(p.json('package.json').exports)) {
+              const ran = spawnSync(process.execPath, ['--input-type=module', '-e',
+                `import plugin from ${JSON.stringify(file)}; console.log(JSON.stringify(plugin.families))`], { cwd: p.dir, encoding: 'utf8' })
+              assert.deepEqual(JSON.parse(ok(ran)), remaining)
+            }
+          }
+        }
+        assert.deepEqual(bundleTree(p.dir), before)
+      }
+    }
+  })
+}
+
+test('Copilot registers both servers in the declaration it actually reads', () => {
+  const args = ['--from', extraFamilies('copilot', true), '--host', 'copilot']
+  const own = { clock: stdio }
+  const declared = { ...manifest, mcpServers: './config/servers.json' }
+  for (const [files, file, inline, wrap] of [
+    [{ 'plugin.json': manifest }, '.mcp.json', false, true],
+    [{ 'plugin.json': { ...manifest, mcpServers: own } }, 'plugin.json', true, false],
+    [{ 'plugin.json': declared, 'config/servers.json': '\uFEFF \r\n{  "mcpServers" : { "clock" : {"command" : "node"} ,   "watch":{}  }, "other" : true } \r\n' }, 'config/servers.json', false, true],
+    [{ 'plugin.json': declared, 'config/servers.json': '{ \r\n }' }, 'config/servers.json', false, false],
+    [{ 'plugin.json': declared, 'config/servers.json': hand(own) }, 'config/servers.json', false, false],
+    [{ 'plugin.json': declared, 'config/servers.json': hand(mcp(own)) }, 'config/servers.json', false, true],
+    [{ 'plugin.json': declared, 'config/servers.json': own, '.github/mcp.json': own }, '.github/mcp.json', false, false],
+    [{ 'plugin.json': declared, 'config/servers.json': own, '.github/mcp.json': own, '.mcp.json': mcp(own) }, '.mcp.json', false, true],
+  ]) {
+    const p = plugin(files)
+    const initial = bundleTree(p.dir)
+    const servers = () => {
+      const value = JSON.parse(p.read(file).replace(/^\uFEFF/, ''))
+      return inline || wrap ? value.mcpServers : value
+    }
+    for (const key of ['alpha', 'beta']) ok(p.run(...args, key))
+    if (!files['.mcp.json'] && !files['.github/mcp.json'] && !files['plugin.json'].mcpServers) {
+      assert.equal(p.json('plugin.json').mcpServers, './.mcp.json')
+    } else if (!inline) assert.deepEqual(p.json('plugin.json'), files['plugin.json'])
+    for (const key of ['alpha', 'beta']) {
+      assert.deepEqual(servers()[manifest.name + '-' + key], { type: 'local', command: 'node',
+        args: ['${PLUGIN_ROOT}/lib/' + key + '/server.mjs', '--bundled'], tools: ['*'] })
+    }
+    checkedAgain(p, args)
+    ok(p.run(...args, '--remove', 'alpha'))
+    assert.ok(servers()[manifest.name + '-beta'])
+    ok(p.run(...args, '--remove', 'all'))
+    assert.deepEqual(bundleTree(p.dir), initial)
+  }
+})
+
+test('Antigravity counts the full name of each tool in the manifest', () => {
+  const source = extraFamilies('antigravity')
+  const args = ['--from', source, '--host', 'antigravity', 'alpha']
+  const file = resolve(source, '../../polyfills/alpha/antigravity/bundle-manifest.json')
+  const doc = json(file)
+  const p = plugin(ownerFiles.antigravity)
+  const prefix = 'mcp_' + manifest.name + '_aa_'
+  doc.tools = ['x'.repeat(64 - prefix.length)]
+  write(file, doc)
+  ok(p.run(...args))
+  checkedAgain(p, args)
+  doc.tools[0] += 'x'
+  write(file, doc)
+  fails(p, args, /64 characters.*Nothing was changed/)
+})
+
+test('each host refuses an occupied registration before writing any of the plan', () => {
+  const occupied = { command: 'mine' }
+  for (const [host, files, message] of [
+    ['copilot-servers', { 'plugin.json': manifest, '.mcp.json': { [manifest.name + '-alpha']: {
+      type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/lib/alpha/server.mjs', '--bundled'], tools: ['*'] } } }, /alpha is in use/],
+    ['copilot', { ...ownerFiles.copilot, ['extensions/' + manifest.name + '-alpha/extension.mjs']: 'export default {}' }, /extension\.mjs is in use/],
+    ['antigravity', { ...ownerFiles.antigravity, 'mcp_config.json': { mcpServers: { aa: { ownerOnly: true } } } }, /aa is in use/],
+    ['antigravity', { ...ownerFiles.antigravity, 'hooks.json': { [manifest.name + '-alpha']: { Stop: [] } } }, /alpha is in use/],
+    ['muse', { [muse]: { ...manifest, capabilities: { mcpServers: [{ id: 'alpha-copy', command: ['another'] }] } } }, /alpha-copy is in use/],
+    ['hermes', { ...ownerFiles.hermes, 'mcp/plugin.json': { name: manifest.name, extensions: { 'org.agentpolyfill.alpha': occupied } } }, /alpha.*in use/],
+    ['codex', { [codex]: manifest, '.mcp.json': mcp({ [manifest.name + '-alpha']: occupied }) }, /alpha is in use/],
+    ['pi', { ...ownerFiles.pi, 'vendor/alpha/bundled.js': 'export default {}' }, /destination is in use/],
+    ['opencode', { ...ownerFiles.opencode, 'vendor/alpha/owner-server.mjs': 'export default {}' }, /owner-server\.mjs is in use/],
+    ['claude-code', { ...ownerFiles['claude-code'], 'hooks/register-polyfills.ts': 'export default {}' }, /register-polyfills\.ts is in use/],
+  ]) {
+    const id = host === 'copilot-servers' ? 'copilot' : host
+    const args = ['--from', extraFamilies(id, host === 'copilot-servers'), '--host', id, 'beta', 'alpha']
+    const p = plugin(files)
+    fails(p, args, message)
+    assert.match(p.run(...args).stderr, /Nothing was changed\./)
+  }
+})
+
+test('Hermes runs each generated loader once and names only the edited family in a manual step', () => {
+  const p = plugin(ownerFiles.hermes)
+  const args = ['--from', extraFamilies('hermes'), '--host', 'hermes']
+  ok(p.run(...args, 'beta', 'alpha'))
+  const file = join(p.dir, 'runtime/__init__.py')
+  const run = spawnSync('python3', ['-B', '-c', "import runpy; calls = []; runpy.run_path('runtime/__init__.py')['register'](calls); print(','.join(calls))"],
+    { cwd: p.dir, encoding: 'utf8' })
+  assert.equal(ok(run).trim(), 'alpha,beta')
+  const edited = read(file) + '    ctx.append("owner")\n'
+  write(file, edited)
+  let out = ok(p.run(...args, '--remove', 'alpha'))
+  assert.match(out, /remove these lines from register\(ctx\):[\s\S]*def _register_bundled_alpha/)
+  assert.doesNotMatch(out, /_register_bundled_beta/)
+  assert.equal(read(file), edited)
+  const first = edited.indexOf('    def _register_bundled_alpha')
+  const next = edited.indexOf('    def _register_bundled_beta')
+  const remaining = edited.slice(0, first) + edited.slice(next)
+  write(file, remaining)
+  ok(p.run(...args, '--remove', 'alpha'))
+  out = ok(p.run(...args, 'alpha'))
+  assert.match(out, /include these lines:[\s\S]*def _register_bundled_alpha/)
+  assert.doesNotMatch(out, /_register_bundled_beta/)
+  assert.equal(read(file), remaining)
+  assert.deepEqual(Object.keys(p.json('mcp/plugin.json').extensions).sort(), ['org.agentpolyfill.alpha', 'org.agentpolyfill.beta'])
+})
+
+test('Files is bundled by name and never offered, and clone-only installs are not offered either', () => {
+  for (const host of ['codex', 'copilot', 'opencode', 'antigravity', 'hermes', 'muse', 'pi']) {
+    const p = plugin(host === 'hermes' ? { 'plugin.yaml': yaml, '__init__.py': init } : ownerFiles[host])
+    fails(p, ['--offer', 'files@' + host], /has no bundled copy of files in this source\. Files is experimental, so it is bundled where a copy exists and never offered\. Nothing was changed/)
+    assert.doesNotMatch(ok(p.run('--list', '--host', host)), /files/)
+  }
+  for (const [host, form] of [['pi', 'ard'], ['opencode', 'tasks']]) {
+    fails(plugin(ownerFiles[host]), ['--offer', form + '@' + host], /has no polyfill.*Nothing was changed/)
+  }
+  const p = plugin(ownerFiles.copilot)
+  assert.match(ok(p.run('--from', extraFamilies('copilot', true), '--help', '--host', 'copilot')), /Can bundle: .*alpha.*beta/)
+})
+
+function claudeFamilies() {
+  const root = mkdtempSync(join(scratch, 'claude-families-'))
+  const source = join(root, 'examples/plugin-with-polyfill')
+  write(join(source, 'claude-code', assets['claude-code']), read(join(offerSource, 'claude-code', assets['claude-code'])))
+  writeClaudeFamily(source, 'alpha')
+  writeClaudeFamily(source, 'beta', { hooks: 'ordinary', plugins: 'setNames' })
+  return source
+}
+
+test('the generated Claude module registers hooks directly and shares one engine.create observation', t => {
+  const source = claudeFamilies()
+  const args = ['--from', source]
+  const require = createRequire(import.meta.url)
+  const ts = require(require.resolve('typescript', { paths: [join(REPO, 'polyfills/events/claude-code')] }))
+  for (const order of [['alpha', 'beta'], ['beta', 'alpha']]) {
+    const p = plugin(ownerFiles['claude-code'], listing)
+    const out = ok(p.run(...args, ...order, 'apps'))
+    assert.doesNotMatch(out, /Left for you:/)
+    const modules = order.map(key => 'vendor/' + key + '/hooks/' + key + '-bundled.ts')
+    const generated = 'hooks/register-polyfills.ts'
+    for (const file of [assets['claude-code'], ...modules, generated]) {
+      const result = ts.transpileModule(p.read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+      write(join(p.dir, file.replace(/\.ts$/, '.js')), result.outputText)
+    }
+    const load = file => require(join(p.dir, file.replace(/\.ts$/, '.js')))
+    const registrations = []
+    const on = (...args) => registrations.push(args)
+    const families = modules.map(load)
+    const ordinary = families.map((family, i) => t.mock.method(family, order[i] === 'beta' ? 'ordinary' : 'registerHooks'))
+    load(generated).register(on)
+    for (const method of ordinary) assert.deepEqual(method.mock.calls.map(call => call.arguments), [[on]])
+    assert.deepEqual(registrations.map(([event]) => event), ['session.start',
+      ...order.map(key => key === 'beta' ? 'session.start' : 'session.end'), 'engine.*'])
+    assert.deepEqual(registrations.map(args => args[1]), [{ isInteractive: true }, {}, {}, {}])
+    const engine = registrations.at(-1)[2]
+    for (const kind of ['engine.create', 'engine.resume']) {
+      const e = { kind, plugins: ['owner', 'full-polyfill'] }
+      const result = {}
+      let calls = 0
+      const next = Object.assign(event => {
+        assert.equal(event, e)
+        for (const family of families) assert.equal(family.received.length, 1)
+        calls++
+        return result
+      }, { is: (pattern, event) => pattern === event.kind })
+      assert.equal(engine({}, e, next), result)
+      assert.equal(calls, 1)
+      if (kind === 'engine.create') for (const family of families) assert.equal(family.received[0], e.plugins)
+    }
+  }
+})
+
+test('Claude restores the single hook entry and the complete plugin in both add and removal orders', () => {
+  const args = ['--from', claudeFamilies()]
+  for (const order of [['alpha', 'beta'], ['beta', 'alpha']]) {
+    for (const [first, last] of [order, [...order].reverse()]) {
+      const p = plugin()
+      const initial = bundleTree(p.dir)
+      const alone = plugin()
+      ok(alone.run(...args, last))
+      ok(p.run(...args, order[0]))
+      assert.deepEqual(claudeModules(p), ['../vendor/' + order[0] + '/hooks/' + order[0] + '-bundled.ts'])
+      ok(p.run(...args, order[1]))
+      assert.deepEqual(claudeModules(p), ['./register-polyfills.ts'])
+      checkedAgain(p, args)
+      ok(p.run(...args, '--remove', first))
+      assert.deepEqual(bundleTree(p.dir), bundleTree(alone.dir))
+      checkedAgain(p, args)
+      ok(p.run(...args, '--remove', last))
+      assert.deepEqual(bundleTree(p.dir), initial)
+    }
+  }
+})
+
+test('refreshing all Claude copies regenerates their imports and observer from the manifests', () => {
+  const source = claudeFamilies()
+  const p = plugin()
+  ok(p.run('--from', source, 'alpha', 'beta'))
+  const both = bundleTree(p.dir)
+  writeClaudeFamily(source, 'alpha', { hooks: 'load', plugins: 'names', as: 'first' })
+  ok(p.run('--from', source))
+  const entry = p.read('hooks/register-polyfills.ts')
+  assert.match(entry, /import \{ load as firstHooks, names as firstPlugins \}/)
+  assert.match(entry, /firstHooks\(on\)[\s\S]*firstPlugins\(e\.plugins\)/)
+  writeClaudeFamily(source, 'alpha')
+  ok(p.run('--from', source))
+  assert.deepEqual(bundleTree(p.dir), both)
+})
+
+test('an author’s Claude hooks module gets direct calls and a single shared observer', () => {
+  const source = claudeFamilies()
+  const file = 'hooks/author.ts'
+  const owner = 'export function register(on) {}\n'
+  const p = plugin({ [claude]: manifest, 'hooks/hooks.json': { modules: ['./author.ts'] }, [file]: owner })
+  const args = ['--from', source]
+  const output = ok(p.run(...args, 'alpha', 'beta'))
+  assert.equal(p.read(file), owner)
+  const imports = output.match(/^    import .*$/gm)
+  const calls = output.match(/  alphaHooks\(on\)[\s\S]*?^  \}\)/m)[0]
+  assert.equal(imports.length, 2)
+  assert.match(calls, /betaHooks\(on\)[\s\S]*alphaPlugins\(e\.plugins\)[\s\S]*betaPlugins\(e\.plugins\)/)
+  write(join(p.dir, file), imports.join('\n') + '\nexport function register(on) {\n' + calls + '\n}\n')
+  assert.doesNotMatch(ok(p.run(...args)), /Left for you:/)
+  const before = snapshot(p.dir)
+  assert.match(ok(p.run(...args, '--remove', 'alpha')), /remove the import .* and the calls to alphaHooks and alphaPlugins/)
+  assert.deepEqual(snapshot(p.dir), before)
+})
+
+test('Claude refuses a legacy copy beside any other copy before writing', () => {
+  const source = claudeFamilies()
+  const args = ['--from', source]
+  writeClaudeFamily(source, 'alpha', { legacy: true })
+  const error = /Refresh .*alpha copy \(version 1\.2\.3\).*from a source that has the newer copy.*Nothing was changed/
+  for (const order of [['alpha', 'beta'], ['beta', 'alpha']]) {
+    const p = plugin()
+    fails(p, [...args, ...order], error)
+    ok(p.run(...args, order[0]))
+    fails(p, [...args, order[1]], error)
+  }
+  const p = plugin(ownerFiles['claude-code'], listing)
+  ok(p.run(...args, 'alpha', 'apps'))
+  assert.match(p.read('hooks/register-polyfills.ts'), /import \{ register as alpha \}/)
+  assert.doesNotMatch(p.read('hooks/register-polyfills.ts'), /on\('engine\.\*'/)
+  writeClaudeFamily(source, 'beta', { legacy: true })
+  fails(p, [...args, 'beta'], /Refresh .*alpha copy \(version 1\.2\.3\).*beta copy \(version 1\.2\.3\).*newer copy/)
+  writeClaudeFamily(source, 'alpha')
+  writeClaudeFamily(source, 'beta')
+  ok(p.run(...args, 'alpha', 'beta'))
+  checkedAgain(p, args)
+})
+
+test('Claude requires both split hook exports to be identifiers', () => {
+  const source = claudeFamilies()
+  const file = resolve(source, '../../polyfills/beta/claude-code/bundle-manifest.json')
+  const doc = json(file)
+  const hook = doc.entry.claudeHook
+  const p = plugin()
+  for (const [key, value, error] of [
+    ['hooks', undefined, /both hooks and plugins/], ['plugins', undefined, /both hooks and plugins/],
+    ['hooks', 'some.hooks', /Invalid module identifier/], ['plugins', null, /Invalid module identifier/],
+  ]) {
+    write(file, { ...doc, entry: { claudeHook: { ...hook, [key]: value } } })
+    fails(p, ['--from', source, 'alpha', 'beta'], error)
+  }
+})
+
+test('Claude validates the generated static hooks for two bundled families', { skip: !onPath('claude') && 'no claude command on PATH' }, () => {
+  const p = plugin()
+  ok(p.run('--from', claudeFamilies(), 'alpha', 'beta'))
+  const out = ok(hostRun('claude', ['plugin', 'validate', p.dir], p.dir))
+  const hooks = out.match(/register-polyfills\.ts hooks: ([^\n]+)/)?.[1]
+  assert.deepEqual(hooks?.match(/session\.end|session\.start|engine\.\*/g)?.sort(), ['engine.*', 'session.end', 'session.start'], out)
+})
+
+test('Hermes recognizes a generated register recorded by file hash when adding another family', () => {
+  const args = ['--from', extraFamilies('hermes'), '--host', 'hermes']
+  const p = plugin(ownerFiles.hermes)
+  const initial = bundleTree(p.dir)
+  ok(p.run(...args, 'alpha'))
+  const stateFile = '.add-polyfill-hermes.json'
+  const state = p.json(stateFile)
+  const first = state.bundles.alpha
+  const file = first.register.file
+  delete first.register
+  first.edits.push({ file, hash: sha256(p.read(file)) })
+  write(join(p.dir, stateFile), state)
+  assert.doesNotMatch(ok(p.run(...args, 'beta')), /include these lines/)
+  assert.match(p.read(file), /def _register_bundled_alpha[\s\S]*def _register_bundled_beta/)
+  checkedAgain(p, args)
+  ok(p.run(...args, '--remove', 'all'))
+  assert.deepEqual(bundleTree(p.dir), initial)
+})
+
+test('a second Pi bundle keeps the conventional resources after the first one is removed', () => {
+  const args = ['--from', extraFamilies('pi'), '--host', 'pi']
+  const files = { 'package.json': { ...manifest, files: ['extensions'], pi: {} }, 'extensions/owner.js': 'export default () => {}' }
+  const p = plugin(files)
+  const start = bundleTree(p.dir)
+  ok(p.run(...args, 'alpha'))
+  ok(p.run(...args, 'beta'))
+  ok(p.run(...args, '--remove', 'alpha'))
+  const alone = plugin(files)
+  ok(alone.run(...args, 'beta'))
+  assert.deepEqual(bundleTree(p.dir), bundleTree(alone.dir))
+  checkedAgain(p, args)
+  ok(p.run(...args, '--remove', 'all'))
+  assert.deepEqual(bundleTree(p.dir), start)
 })

@@ -45,7 +45,7 @@ function checkSettings(settings, where) {
   const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
   const distinct = (list) => Array.isArray(list) && new Set(list).size === list.length
   if (!plain(settings)) fail(' must be an object')
-  for (const key of Object.keys(settings)) if (!['ask', 'fixed', 'lists', 'required'].includes(key)) fail(` has an unknown key "${key}"`)
+  for (const key of Object.keys(settings)) if (!['ask', 'fixed', 'lists', 'required', 'requiredAny'].includes(key)) fail(` has an unknown key "${key}"`)
   if (settings.ask !== undefined && typeof settings.ask !== 'boolean') fail('.ask must be true or false')
   if (settings.fixed !== undefined && !(distinct(settings.fixed) && settings.fixed.every((key) => key === 'ask'))) fail('.fixed can list only "ask"')
   const lists = settings.lists ?? {}
@@ -59,6 +59,13 @@ function checkSettings(settings, where) {
   if (settings.required !== undefined && !(distinct(settings.required) && settings.required.every((key) => Object.hasOwn(lists, key)))) {
     fail('.required can name only the lists in settings.lists')
   }
+  // requiredAny names lists of which one entry in any is enough for the copy to do something.
+  const any = settings.requiredAny
+  if (any !== undefined && !(distinct(any) && any.length > 1 && any.every((key) => Object.hasOwn(lists, key)))) {
+    fail('.requiredAny names two or more of the lists in settings.lists')
+  }
+  if (any !== undefined && settings.required?.length) fail(' takes required or requiredAny, not both')
+  if (settings.fixed?.includes('ask') && settings.ask !== true) fail('.ask must be true when settings.fixed names ask')
 }
 const stale = []
 let files = 0
