@@ -366,7 +366,8 @@ recording has the path a README would give it on `main`, for example
   it.
 
 To add or replace a recording, commit it to the `media` branch: open a pull
-request against `media`, or, with push access, from a clone:
+request against `media` from a branch that starts at `media` (not at `main`),
+or, with push access, from a clone:
 
 ```bash
 git fetch origin media

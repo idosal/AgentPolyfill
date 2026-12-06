@@ -256,11 +256,12 @@ function poster(video) {
   rmSync(frame, { force: true })
 }
 
-// From the repository's root. The media branch is checked out beside the
-// repository, the videos are committed to it, and its new commit goes in
-// "store" in media.json.
+// The media branch is checked out beside the repository, the videos are
+// committed to it, and its new commit goes in "store" in media.json. The
+// commands start at the repository's root, wherever they are pasted.
 function printStore() {
   const files = rendered().map(({ video }) => `site/public/media/${video.file}`)
+  console.log('cd "$(git rev-parse --show-toplevel)"')
   console.log('git fetch origin media')
   console.log('git worktree add ../agentpolyfill-media media')
   console.log(`cp ${files.join(' ')} ../agentpolyfill-media/site/public/media/`)
