@@ -1,0 +1,16 @@
+{
+  "extension": "events",
+  "host": "pi",
+  "version": "0.2.0",
+  "folder": "vendor/events",
+  "files": [
+    { "from": "extension/dist/bundled.js", "to": "bundled.js" },
+    { "from": "extension/LICENSE", "to": "LICENSE" },
+    { "from": "extension/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" }
+  ],
+  "entry": {
+    "json": [
+      { "file": "package.json", "path": ["pi", "extensions"], "append": "./{folder}/bundled.js" }
+    ]
+  }
+}

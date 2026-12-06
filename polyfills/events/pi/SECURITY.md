@@ -67,8 +67,7 @@ call Pi cancels while you're being asked isn't started either.
 - **It connects only where Pi does, and with only what Pi's configuration
   holds.** Each server's transport is chosen as Pi chooses it, and an entry
   Pi would reject is left alone, before any value in it is resolved: the
-  extension applies Pi 1.6.0's own checks of an entry, and a test holds them
-  to Pi's own function.
+  extension applies Pi 1.6.0's entry checks.
   - When Pi's MCP support is off for a session (`--no-mcp`,
     `"extensions": ["-builtin:mcp"]` in the settings, or an extension that
     replaces it), Pi reads no `mcp.json` and connects no server, and the
@@ -105,6 +104,30 @@ call Pi cancels while you're being asked isn't started either.
 - **It listens on nothing**, unless a webhook watch uses
   `MCP_EVENTS_PUBLIC_URL`, which opens a local receiver on 127.0.0.1 for your
   own forwarder. It downloads nothing.
+
+## Bundled copies
+
+A copy serves MCP servers registered by extensions in a participating package.
+Pi supplies each registrar's path. The copy resolves its package origin and
+checks for a personal or trusted project override before resolving any server
+environment or header values. Servers in other packages and personal transports
+receive no Events requests. Pi separately controls its own MCP connections.
+A change in Pi's registration list withdraws the old Events service.
+
+Combining allows the elected publisher's code to handle other consenting
+members' server configurations, watch parameters, events and private watch
+state. Choose publishers you trust with those values. Set `"combine": false`
+in the owner's `bundle.json` to have its own code handle its servers. All Pi
+extensions still run with the process's filesystem and environment privileges.
+
+A bundled watch requires the same Pi confirmation as a full-extension watch.
+The setup preference never authorizes an individual subscription. Tool results
+and wakes identify the owner. An event ID can identify different records for
+different owners. Each owner has a private state directory under
+`MCP_EVENTS_STATE/bundled`, or under the default state directory. The directory
+key is a digest of its name and canonical package path. Setup choices live in
+`mcp-events-choices` in Pi's configuration directory, independent of
+`MCP_EVENTS_STATE`. The package supplies neither the choice nor the session ID.
 
 ## What is stored
 

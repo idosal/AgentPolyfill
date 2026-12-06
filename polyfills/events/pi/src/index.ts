@@ -8,7 +8,7 @@
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -18,8 +18,9 @@ import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { agentDir, mayUseOAuth, piRunsMcp, readPiServers } from './pi-config.ts';
+import type { WakeBudget } from '../../core/src/wake.ts';
 import { PiSession } from './session.ts';
-import { CUSTOM_TYPE, inPisWords, PI, TOOLS, unshowable, VERSION, watchQuestion } from './words.ts';
+import { WAKE_HEADER, CUSTOM_TYPE, inPisWords, PI, TOOLS, unshowable, VERSION, watchQuestion } from './words.ts';
 
 const SECTION = 'mcp_events';
 /** How long the first prompt of a session waits for the servers to be looked at. */
@@ -36,13 +37,32 @@ type Running = {
     tick: NodeJS.Timeout;
 };
 
-export default function mcpEvents(pi: ExtensionAPI): void {
-    configureHost(PI);
-    const env = process.env;
-    // There is no sound way yet to tell that Pi supports Events itself, so this is how to stand it down.
-    if (env.MCP_EVENTS_OFF === '1') return;
+export const BUNDLE_CHANNEL = 'agentpolyfill.events.pi.inventory.v1';
 
-    const base = env.MCP_EVENTS_STATE || join(agentDir(env), 'mcp-events');
+export default function mcpEvents(pi: ExtensionAPI): void {
+    if (process.env.MCP_EVENTS_OFF === '1') return;
+    pi.events.on(BUNDLE_CHANNEL, scan => { (scan as { full: boolean }).full = true; });
+    serveEvents(pi);
+}
+
+export type OwnerService = {
+    name: string;
+    prefix: string;
+    key: string;
+    env: NodeJS.ProcessEnv;
+    base: string;
+    table: () => ServerTable;
+    context: ExtensionContext;
+    budget: WakeBudget;
+};
+
+export function serveEvents(pi: ExtensionAPI, owner?: OwnerService) {
+    configureHost(PI);
+    const env = owner?.env ?? process.env;
+    const base = owner?.base ?? (env.MCP_EVENTS_STATE || join(agentDir(env), 'mcp-events'));
+    const prefix = owner?.prefix ?? '';
+    const label = owner ? `[${owner.name}] ` : '';
+    const toolWords = (value: string) => owner ? value.replace(/\b(list_event_types|watch_event|unwatch_event|list_watches|get_event|recent_events)\b/g, name => prefix + name) : value;
     const logFile = join(base, 'mcp-events.log');
     const log = (s: string) => {
         try {
@@ -63,18 +83,21 @@ export default function mcpEvents(pi: ExtensionAPI): void {
         await Promise.race([running.discovery, new Promise((r) => setTimeout(r, ms).unref())]);
     };
 
+    const definitions: ToolDefinition[] = [];
+    const subscriptions: (() => void)[] = [];
     for (const spec of TOOLS) {
-        pi.registerTool({
-            name: spec.name,
-            label: spec.label,
-            description: spec.description,
+        const tool: ToolDefinition = {
+            name: prefix + spec.name,
+            label: label + spec.label,
+            description: label + toolWords(spec.description),
             parameters: spec.parameters as never,
             annotations: spec.annotations,
             async execute(_id, params, signal, _onUpdate, ctx) {
-                const text = (t: string, isError?: boolean) => ({ content: [{ type: 'text' as const, text: t }], details: {}, ...(isError ? { isError: true } : {}) });
+                const text = (t: string, isError?: boolean) => ({ content: [{ type: 'text' as const, text: label + t }], details: {}, ...(isError ? { isError: true } : {}) });
                 if (mcpOff) return text(MCP_OFF, true);
                 if (!running) return text('mcp-events has not started in this session yet.', true);
                 await waitForServers(FIRST_PROMPT_WAIT_MS + 5000);
+                if (!running) return text('This session has closed.', true);
                 const { session } = running;
                 if (!session.manager.owner) session.start();
                 const p = (params ?? {}) as Record<string, unknown>;
@@ -88,9 +111,9 @@ export default function mcpEvents(pi: ExtensionAPI): void {
                     // The question shows what is sent, or there is no watch: one whose filters or note hold
                     // a secret of the configuration can't be shown as it is.
                     if (secrets.scrub(q.message) !== q.message || secrets.scrub(q.title) !== q.title) return text('The watch is not started: its filters or note hold a value your MCP configuration keeps secret, which the question to the user would have to hide.', true);
-                    const ok = await ctx.ui.confirm(q.title, q.message, { signal });
+                    const ok = await ctx.ui.confirm(label + q.title, q.message, { signal });
                     // A call Pi cancelled while the user was asked starts nothing, whatever the answer.
-                    if (signal?.aborted) return text('The call was cancelled, so nothing is watched.', true);
+                    if (signal?.aborted || running?.session !== session) return text('The call was cancelled, so nothing is watched.', true);
                     if (!ok) {
                         log(`watch of ${oneLine(p.server, 40)}/${oneLine(p.event, 80)} declined by the user`);
                         return text('The user did not confirm the watch, so nothing is watched. Ask them before trying again.', true);
@@ -98,12 +121,18 @@ export default function mcpEvents(pi: ExtensionAPI): void {
                 }
                 const answer = await session.call(spec.name, p);
                 const extra = spec.name === 'list_watches' && session.lastWakeError ? `\n\nHanding events to this session failed the last time it was tried; it is tried again.` : '';
-                return text(inPisWords(answer.text) + extra, answer.isError);
+                let message = owner && spec.name !== 'watch_event' ? answer.text : inPisWords(answer.text);
+                if (owner && spec.name === 'watch_event' && !answer.isError) {
+                    message = message.replace('; get_event returns one. Stop with unwatch_event ', '; ' + prefix + 'get_event returns one. Stop with ' + prefix + 'unwatch_event ');
+                }
+                return text(message + extra, answer.isError);
             }
-        });
+        };
+        definitions.push(tool);
+        if (!owner) pi.registerTool(tool);
     }
 
-    pi.on('session_start', (_event, ctx) => {
+    function open(ctx: ExtensionContext) {
         if (running || mcpOff) return;
         if (!piRunsMcp(pi.getCommands())) {
             mcpOff = true;
@@ -117,37 +146,51 @@ export default function mcpEvents(pi: ExtensionAPI): void {
             // best effort
         }
         running = start(ctx);
-    });
+    }
+    if (owner) open(owner.context);
+    else pi.on('session_start', (_event, ctx) => open(ctx));
 
     // The catalog of event types goes into the system prompt, as a section of the extension's own.
-    pi.on('before_agent_start', async (event) => {
+    subscriptions.push(pi.on('before_agent_start', async (event) => {
         if (!running) return;
         await waitForServers(FIRST_PROMPT_WAIT_MS);
-        event.systemPromptOptions.sections[SECTION] = running.session.instructions();
-    });
+        if (running) {
+            const instructions = running.session.instructions();
+            const head = PI.instructionsHead!;
+            event.systemPromptOptions.sections[owner ? SECTION + '_' + owner.key : SECTION] = owner
+                ? label + 'Use plugin ' + JSON.stringify(owner.name) + ' for these servers. ' + instructions.replace(head, () => toolWords(head))
+                : instructions;
+        }
+    }));
 
     // The person wrote: past the hour's wakes, waking starts again.
-    pi.on('input', (event) => {
+    subscriptions.push(pi.on('input', (event) => {
         if (running && event.source !== 'extension') running.session.spoke();
-    });
+    }));
 
-    pi.on('session_shutdown', async () => {
+    async function close(withdrawn: string[] = []) {
         const r = running;
         running = undefined;
         if (!r) return;
         clearInterval(r.tick);
         r.abort.abort();
-        await r.session.stop().catch(() => {});
+        await Promise.all([r.session.stop(withdrawn).catch(() => {}), r.discovery.catch(() => {})]);
         await Promise.all([...r.connections.values()].map((c) => c.close().catch(() => {})));
         log('session closed');
-    });
+    }
+    subscriptions.push(pi.on('session_shutdown', () => close()));
+    async function withdraw(withdrawn: string[]) {
+        const closing = close(withdrawn);
+        for (const off of subscriptions) off();
+        await closing;
+    }
+    return { tools: definitions, stop: withdraw };
 
     function start(ctx: ExtensionContext): Running {
         const id = ctx.sessionManager.getSessionId();
         log(`mcp-events ${VERSION} for Pi started in session ${id.slice(0, 8)}`);
         const trusted = ctx.isProjectTrusted();
-        const registered = pi.getMcpServers().map((s) => ({ name: s.name, config: s.config as unknown }));
-        const table: ServerTable = readPiServers({ env, cwd: ctx.cwd, trusted, registered });
+        const table = owner ? owner.table() : readPiServers({ env, cwd: ctx.cwd, trusted, registered: pi.getMcpServers() });
         secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
         for (const cfg of Object.values(table.servers)) {
             if (isHttp(cfg)) {
@@ -166,12 +209,14 @@ export default function mcpEvents(pi: ExtensionAPI): void {
         const session = new PiSession(id, {
             base,
             connections,
+            budget: owner?.budget,
+            watchPrefix: owner ? owner.key + '/' : undefined,
             unavailable: () => unavailable,
             log,
             env,
             // A wake starts a turn (now if idle, else after the current one); the notice is added to the
             // conversation without one, where the user sees it at once and the model with the next turn.
-            send: (text, o) => pi.sendMessage({ customType: CUSTOM_TYPE, content: text, display: true }, o.wake ? { triggerTurn: true, deliverAs: 'followUp' } : {})
+            send: (text, o) => pi.sendMessage({ customType: owner ? prefix + CUSTOM_TYPE : CUSTOM_TYPE, content: owner ? text.replace(WAKE_HEADER, () => WAKE_HEADER + ' ' + label.trim()) + '\nRead these events with ' + prefix + 'get_event and plugin ' + JSON.stringify(owner.name) + '.' : text, display: true }, o.wake ? { triggerTurn: true, deliverAs: 'followUp' } : {})
         });
         const discovery = discover({ table, connections, unavailable, signal: abort.signal, log }).then(() => {
             if (!abort.signal.aborted) session.start();
@@ -233,6 +278,7 @@ export default function mcpEvents(pi: ExtensionAPI): void {
                         o.unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         return void (await c.close());
                     }
+                    if (o.signal.aborted) return void (await c.close());
                     o.connections.set(name, c);
                     remember(c.fingerprint, true);
                     return o.log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);

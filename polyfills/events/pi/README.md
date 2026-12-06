@@ -27,14 +27,14 @@ Install the Pi forms of Apps, Events, Skills, Server Cards and Tasks together:
 pi install git:github.com/idosal/AgentPolyfill
 ```
 
-You need **Pi 1.6.0**, the version tested, and **Node 22 or newer**. Pi clones
-the repository into its agent folder (under `~/.pi/agent/git/`) and loads
-the three extensions from there. Nothing is published to npm or Pi's package
+You need **Pi 1.6.0**, the checked host version, and **Node 22 or newer**. Pi clones
+the repository into its package directory and loads
+the extensions from there. Nothing is published to npm or Pi's package
 gallery, and nothing is built.
 
-Update installed packages with `pi update --extensions`. Remove all three
+Update installed packages with `pi update --extensions`. Remove the package
 and Pi's copy of the repository with
-`pi remove git:github.com/idosal/AgentPolyfill`. For one run of all three
+`pi remove git:github.com/idosal/AgentPolyfill`. For one run
 without installing:
 
 ```bash
@@ -61,10 +61,101 @@ request to a registry after asking each time. Install it separately from a
 clone.
 
 Removal leaves watches and events in `mcp-events/`, and approvals and skill
-stubs in `mcp-skills/`, in Pi's agent folder (`~/.pi/agent`, or
-`PI_CODING_AGENT_DIR`); delete those folders too to remove that data.
+stubs in `mcp-skills/`, in Pi's agent folder (`PI_CODING_AGENT_DIR`); delete those folders too to remove that data.
 Servers you added stay in `mcp.json`; remove one with
 `pi mcp remove <name>`.
+
+## Bundle Events in a Pi package
+
+A Pi package can carry Events for its own MCP servers. The person installs the
+package once. The default requires no extra setup and shows no setup question.
+Pi still asks before starting each watch. Bundled mode supports Pi 1.6.0.
+
+Copy these files from this adapter. The default destination is `vendor/events`
+in the declaring package.
+
+| Source | File inside the destination |
+|---|---|
+| `extension/dist/bundled.js` | `bundled.js` |
+| `extension/LICENSE` | `LICENSE` |
+| `extension/THIRD_PARTY_LICENSES.txt` | `THIRD_PARTY_LICENSES.txt` |
+
+Append `"./vendor/events/bundled.js"` to `pi.extensions` in the package's
+`package.json`. Keep the existing entries, including the extension that calls
+`pi.registerMcpServer()`. Use the actual relative path if the destination
+changes. The package needs an npm package name. The copy locates its package
+and its settings from its loaded file.
+
+[bundle-manifest.json](bundle-manifest.json) describes the entire copy.
+Each `files` row maps an adapter-relative source to a destination relative
+to the bundle folder. For each `entry.json` operation, open the owner's
+`file`, follow the object keys in `path` and append `append` to the array
+once. Create missing objects and the array as needed. Substitute the chosen
+relative directory for `{folder}`. The copy runs with the dependencies already in its built file.
+
+### Settings and consent
+
+Place an optional `bundle.json` beside `bundled.js`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `ask` | `false` | Require a saved decision for this owner before offering its tools or opening an Events connection. |
+| `combine` | `true` | Let the elected copy serve this owner's servers. With `false`, this owner serves itself. |
+
+A missing file uses both defaults. In a JSON object each omitted setting
+uses its own default. An invalid object, a present nonboolean setting,
+invalid UTF-8 or JSON, a link, an unreadable file or more than 16,384 bytes
+requires consent and selects separate service.
+
+With `ask` enabled, Pi names the owner and asks whether its servers may be
+watched and wake this session. **Not now** comes first, **Turn on** second.
+Closing the dialog saves a refusal. A timeout after 30 seconds or a session
+ending leaves the question unanswered. Print and JSON runs keep that owner
+off, including when an interactive session previously approved it. An RPC
+client can answer Pi's native selector. Other approved owners keep working
+while the question is open.
+
+To change either answer, type **`events preference alpha`** in Pi, replacing
+`alpha` with the owner shown in the question. Pi opens the selector again.
+The change applies in that session and on subsequent starts. A preference
+belongs to the package name and its canonical installation directory.
+Moving the installation creates a new identity. Moving the bundle folder
+within the installation preserves the identity.
+
+### Scope and shared tools
+
+Only loaded copies participate. Pi identifies a registered MCP server by
+the declaring extension's path in the package manifest. A personal or trusted project entry
+that shadows its name wins in Pi and excludes that server from bundled
+Events. The built-in MCP extension must be enabled. Loading the full Events
+extension or setting `MCP_EVENTS_OFF=1` suppresses all bundled tools,
+questions and connections. Full Events 0.2.0 announces its presence even
+when Pi filters tools. Detection of an older full release requires at least
+one of its Events tools to be visible in Pi's configured tool catalog.
+
+Copies exchange their registrations on Pi's runtime event bus. The highest
+Events version serves the combined group through one set of six tools.
+Equal versions use the first package name in lexical order. Separate
+owners each expose their own six tools. Each session elects independently.
+A change of serving copy closes the old connections before opening the new
+ones. Pi retains withdrawn tool definitions with hidden exposure.
+
+For a serving package named `alpha`, the catalog tool is
+`events_alpha_list_event_types`. The catalog, watches and recent events can
+be listed together or filtered by `plugin`. When several owners share the
+tools, supply `plugin` for starting or stopping a watch and for reading an
+event by ID. Wake messages and answers identify the declaring owner. Long,
+scoped or ambiguous names have a shortened tool prefix with a digest.
+Two installations with the same name have distinct identities.
+
+Each declaring owner keeps its own watches, cursors, relay keys and stored
+events. The session wake budget covers all owners, including separate
+copies. Bundles use the full extension's transport and watch checks. A direct
+webhook forwarder needs one URL and local port per owner using it. For
+`alpha`, set `EVENTS_ALPHA_PUBLIC_URL` and `EVENTS_ALPHA_RECEIVER_PORT`.
+Use the owner's tool prefix in uppercase for other names. A single owner
+can use the ordinary `MCP_EVENTS_PUBLIC_URL` and `MCP_EVENTS_RECEIVER_PORT`.
+A relay supports multiple owners without separate local ports.
 
 ## Try it
 
@@ -144,8 +235,7 @@ and a server started elsewhere counts as another server.
   it exactly.
 - **Servers with a credential in Pi's configuration**: an `Authorization`
   header, written out or as a `${VARIABLE}` or a `!command`, resolved the way
-  Pi resolves it. It's tested against a server that refuses requests without
-  the header.
+  Pi resolves it.
 
 Servers turned off in Pi (`enabled: false`) or hidden (`exposure: "hidden"`)
 are left alone, and so is an entry Pi would reject. When Pi's MCP support is
@@ -159,8 +249,7 @@ provider's token with `auth.provider`) is out of reach on Pi 1.6.0. Pi keeps
 that sign-in to its own connection and doesn't give the connection to other
 extensions, and this extension never reads Pi's stored credentials
 (`mcp-auth.json`). `list_event_types` lists such a server under
-`unavailable`, saying why. It's tested: Pi signs in to a test server, and the
-extension reports it can't reach it.
+`unavailable`, saying why.
 
 Two changes in Pi would close this: letting extensions send their own
 requests over Pi's connection, with its sign-in, and Pi's client speaking
@@ -202,7 +291,7 @@ don't need any of them to start.
 | `MCP_EVENTS_CONNECT_TIMEOUT_MS` | How long to wait for a server. Default 10000. |
 | `MCP_EVENTS_RELAY=public`, `MCP_EVENTS_RELAY_URL`, `MCP_EVENTS_RELAY_ACCESS_KEY`, `MCP_EVENTS_RELAY_FILE` | The relay ([Webhook delivery](#webhook-delivery-the-relay)). |
 | `MCP_EVENTS_PUBLIC_URL`, `MCP_EVENTS_RECEIVER_PORT` | A forwarder of your own to the local receiver. |
-| `MCP_EVENTS_STATE` | Where watches and events are kept. Default `mcp-events` in Pi's agent directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). |
+| `MCP_EVENTS_STATE` | Where watches and events are kept. Default `mcp-events` in Pi's agent directory (`PI_CODING_AGENT_DIR`). |
 
 ### When Pi supports Events itself
 
@@ -280,38 +369,9 @@ advertise events in the form from before the standard
 ([Which servers it works with](#which-servers-it-works-with)).
 `MCP_EVENTS_PRE_STANDARD=off` makes it follow the SEP exactly.
 
-The clause-by-clause table is in the Claude Code form's
-[`docs/conformance.md`](../claude-code/docs/conformance.md), and holds here
-because the client is the same. This form's
-[`docs/conformance.md`](docs/conformance.md) says which clauses its own tests
-check end to end, what is different in Pi (SEC-3 and SEC-4, where state is
-kept, resuming a stdio watch, CAP-1), and how the upstream conformance
-suite's Events client scenarios went: all 17 checks pass with the shared
-client as this form runs it, and end to end through a real Pi, 11 pass and
-none fails (6 can't be evaluated there, because the suite's server also sees
-Pi's own client). What this form's own tests check, in a real Pi 1.6.0:
-
-- the user confirms a watch, the session goes idle, an event arrives, and the
-  session wakes by itself and reads it; the wake message carries nothing the
-  server sent (`test/wake-test.ts`);
-- a declined watch sends nothing to the server (`test/wake-test.ts`);
-- against an HTTP server behind a token, `events/list` goes out with the
-  credential; behind OAuth, the extension reports that it can't reach it
-  (`test/connection-test.ts`);
-- a session closed and resumed resumes its watch, and an event that arrived
-  meanwhile is handed over; past the hourly cap the session is told once,
-  with no turn started, and is woken again once the user writes; print mode
-  starts no watch (`test/lifecycle-test.ts`);
-- Pi's configuration is read as Pi reads it: an untrusted project's
-  `.pi/mcp.json` is never read and none of its commands run, servers that sign
-  in through Pi are left alone, the transport is chosen as Pi chooses it
-  before anything is resolved, an entry Pi rejects is left out (checked
-  against Pi's own entry check), and the watch question shows filters and
-  note whole, with hidden characters written out (`test/config-test.ts`);
-- with Pi's MCP support off (`--no-mcp`), the extension reaches no server and
-  runs no command (`test/lifecycle-test.ts`);
-- a second process that takes over the watches inherits the saved wake count
-  and pause (`test/session-test.ts`).
+The [Pi conformance notes](docs/conformance.md) cover session ownership,
+consent, delivery and the supported protocol revisions. The
+[shared client table](../claude-code/docs/conformance.md) lists the SEP clauses.
 
 ## Development
 
@@ -322,8 +382,8 @@ From this folder (`polyfills/events/pi` in the repository):
 npm ci                    # Pi 1.6.0 itself is a devDependency: the tests run it
 npm test
 npm run typecheck
-npm run build             # extension/dist/index.js; a test fails when it is stale
-node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts
+npm run build             # Both entry points under extension/dist
+node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --entry src/bundled.ts
 ```
 
 CI: [`pi-events-test.yml`](../../../.github/workflows/pi-events-test.yml).

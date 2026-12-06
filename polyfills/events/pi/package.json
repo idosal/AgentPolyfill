@@ -1,7 +1,7 @@
 {
   "name": "mcp-events-pi",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
   "description": "A Pi extension that adds MCP Events (SEP-3415): Pi can watch events on your MCP servers, and an event wakes the idle session that asked for it.",
   "engines": {
@@ -19,10 +19,6 @@
     "typescript": "^5.9.3"
   },
   "license": "Apache-2.0",
-  "author": {
-    "name": "Ido Salomon",
-    "url": "https://github.com/idosal"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/idosal/AgentPolyfill.git",
