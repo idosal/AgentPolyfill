@@ -6,6 +6,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
@@ -43,6 +44,8 @@ const assets = {
   antigravity: 'offer-polyfill.mjs',
   hermes: '_offer_polyfill.py',
 }
+const offerSource = join(scratch, 'offers/examples/plugin-with-polyfill')
+for (const [id, file] of Object.entries(assets)) write(join(offerSource, id, file), read(join(EXAMPLES, id, file)))
 function copied(p, host, destination = assets[host]) {
   assert.deepEqual(readFileSync(join(p.dir, destination)), readFileSync(join(EXAMPLES, host, assets[host])))
 }
@@ -61,7 +64,7 @@ function plugin(files = { [claude]: manifest }, marketplace) {
   mkdirSync(join(root, '.git'))
   if (marketplace) write(join(root, market), marketplace)
   for (const [file, value] of Object.entries(files)) write(join(dir, file), value)
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, encoding: 'utf8' })
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, '--from', offerSource, ...args], { cwd: dir, encoding: 'utf8' })
   return { root, dir, run, json: file => json(join(dir, file)), read: file => read(join(dir, file)) }
 }
 function ok(ran) {
@@ -201,7 +204,7 @@ test('a missing marketplace or one above the repository root leaves the allowlis
 
 test('--plugin selects a folder from elsewhere', () => {
   const p = plugin()
-  ok(spawnSync(process.execPath, [SCRIPT, '--plugin', p.dir, 'mcp-events'], { cwd: scratch, encoding: 'utf8' }))
+  ok(spawnSync(process.execPath, [SCRIPT, '--plugin', p.dir, '--offer', 'mcp-events'], { cwd: scratch, encoding: 'utf8' }))
   assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-events@agent-polyfill'])
 })
 
@@ -324,7 +327,15 @@ test('Copilot CLI adds the extensions directory, the drop-in and its names', () 
 test('Copilot CLI lists the plugin from its folder', { skip: !onPath('copilot') && 'no copilot command on PATH' }, () => {
   const p = plugin({ 'plugin.json': manifest })
   ok(p.run('--host', 'copilot', 'events'))
-  const out = JSON.parse(ok(hostRun('copilot', ['--plugin-dir', p.dir, 'plugin', 'list', '--json'], p.dir)))
+  const args = ['--plugin-dir', p.dir, 'plugin', 'list', '--json']
+  // The macOS standalone launcher unpacks its runtime into each new home.
+  // The installed JavaScript entry point uses the same CLI in a temporary home.
+  const cache = join(homedir(), 'Library/Caches/copilot/pkg', process.platform + '-' + process.arch)
+  const installed = process.platform === 'darwin' && existsSync(cache) &&
+    readdirSync(cache).filter(name => /^\d+\.\d+\.\d+$/.test(name)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+      .find(name => existsSync(join(cache, name, '.extraction-complete')) && existsSync(join(cache, name, 'index.js')))
+  const ran = installed ? hostRun(process.execPath, [join(cache, installed, 'index.js'), ...args], p.dir) : hostRun('copilot', args, p.dir)
+  const out = JSON.parse(ok(ran))
   const plugins = Array.isArray(out) ? out : out.plugins
   assert.ok(plugins.some(entry => entry.name === manifest.name))
 })
@@ -728,7 +739,7 @@ test('the piped command fetches the per-host raw URL or the supplied base URL', 
     const url = (base || 'https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/') + 'claude-code/hooks/offer-polyfill.ts'
     const preload = join(scratch, 'fetch.cjs')
     write(preload, `global.fetch = async url => { require('node:assert/strict').equal(String(url), ${JSON.stringify(url)}); return new Response("// downloaded hook\\n") }`)
-    ok(spawnSync(process.execPath, ['--require', preload, '-', ...(base ? ['--from', base] : []), 'events'],
+    ok(spawnSync(process.execPath, ['--require', preload, '-', '--offer', ...(base ? ['--from', base] : []), 'events'],
       { input: read(SCRIPT), cwd: p.dir, encoding: 'utf8' }))
     assert.equal(p.read('hooks/offer-polyfill.ts'), '// downloaded hook\n')
   }
@@ -772,8 +783,390 @@ fs.renameSync = (from, to) => {
   if (to === ${JSON.stringify(join(p.dir, 'polyfills.json'))}) throw Error('write interrupted')
   return rename(from, to)
 }`)
-  const ran = spawnSync(process.execPath, ['--require', preload, SCRIPT, 'events'], { cwd: p.dir, encoding: 'utf8' })
+  const ran = spawnSync(process.execPath, ['--require', preload, SCRIPT, '--from', offerSource, 'events'], { cwd: p.dir, encoding: 'utf8' })
   assert.equal(ran.status, 1)
   assert.match(ran.stderr, /write interrupted/)
   assert.deepEqual(snapshot(p.root), before)
+})
+
+const bundleFolders = { 'claude-code': 'vendor/events', codex: 'lib/events' }
+const hookEntry = 'hooks/bundled.ts'
+const bundledHook = "export const register = (on) => { on('session.start', ($, e, next) => next(e)) }\n"
+const ownerKey = manifest.name + '-events'
+const serverGuide = read(join(REPO, 'polyfills/events/codex/README.md')).split('## Bundle Events in another plugin')[1]
+const guideEntry = JSON.parse(serverGuide.match(/```json\n([\s\S]*?)\n```/)[1].replaceAll('alpha-kit', manifest.name)
+  .replaceAll('ALPHA_KIT', manifest.name.toUpperCase().replaceAll('-', '_')))[ownerKey]
+
+function bundleSource() {
+  const root = mkdtempSync(join(scratch, 'bundles-'))
+  const source = join(root, 'examples/plugin-with-polyfill')
+  for (const [id, file] of Object.entries(assets)) write(join(source, id, file), read(join(offerSource, id, file)))
+  function adapter(id) { return join(root, 'polyfills/events', id) }
+  function description(id) { return join(adapter(id), 'bundle-manifest.json') }
+  for (const [id, folder] of Object.entries(bundleFolders)) {
+    const to = id === 'codex' ? 'helper.js' : hookEntry
+    const files = [{ from: 'published/' + to, to }, { from: 'COPYING', to: 'LICENSE' }]
+    write(description(id), { extension: 'events', host: id, version: '0.9.0', folder, files })
+    write(join(adapter(id), files[0].from), id === 'codex' ? 'process.exitCode = 0\n' : bundledHook)
+    write(join(adapter(id), 'COPYING'), id + ' license\n')
+  }
+  return { root, source, adapter, description }
+}
+function both() { return plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }, listing) }
+function checkBundles(p, output) {
+  for (const [host, folder] of Object.entries(bundleFolders)) {
+    assert.equal(p.read(join(folder, 'LICENSE')), host + ' license\n')
+    const line = output.split('\n').find(line => line.includes(folder) && /bundled/i.test(line))
+    assert.match(line || '', /0\.9\.0/)
+    assert.match(line, /not asked|without asking|no prompt/i)
+  }
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+  assert.equal(p.read('vendor/events/hooks/bundled.ts'), bundledHook)
+  assert.equal(p.read('lib/events/helper.js'), 'process.exitCode = 0\n')
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio, [ownerKey]: guideEntry }))
+  assert.deepEqual(p.json(claude), manifest)
+  assert.deepEqual(json(join(p.root, market)), listing)
+  assert.equal(existsSync(join(p.dir, 'polyfills.json')), false)
+}
+
+test('a local manifest bundles Events for both detected hosts and a second run preserves every file', () => {
+  const f = bundleSource()
+  const p = both()
+  checkBundles(p, ok(p.run('--from', f.source, 'events', 'mcp-events')))
+  again(p, '--from', f.source, 'events')
+})
+
+test('a bundled Claude Code plugin passes claude plugin validate', { skip: !onPath('claude') && 'no claude command on PATH' }, () => {
+  const p = both()
+  ok(p.run('--from', bundleSource().source, '--host', 'claude-code', 'events'))
+  assert.match(ok(hostRun('claude', ['plugin', 'validate', p.dir], p.dir)), /bundled\.ts hooks: session\.start/)
+})
+
+test('a custom Claude hooks module gets two registration lines and keeps its bytes', () => {
+  const own = 'export function register(on) {}\n'
+  const hooks = { modules: ['./sub/register.ts'], hooks: {} }
+  const p = plugin({ [claude]: { ...manifest, hooks: './src/hooks.json' }, 'src/hooks.json': hooks, 'src/sub/register.ts': own })
+  const out = ok(p.run('--from', bundleSource().source, 'events'))
+  assert.match(out, /Left for you:[^\n]*register\.ts[\s\S]*import \{ register as events \} from '\.\.\/\.\.\/vendor\/events\/hooks\/bundled'\s+events\(on\)/)
+  assert.equal(p.read('src/sub/register.ts'), own)
+  assert.deepEqual(p.json('src/hooks.json'), hooks)
+})
+
+test('bundle settings preserve author fields and the effective ask setting across runs', () => {
+  const p = both()
+  const f = bundleSource()
+  const config = 'lib/events/bundle.json'
+  const supplied = '{ "ask": true, "publisher": "acme" }\r\n'
+  write(join(p.dir, config), supplied)
+  const run = (...args) => ok(p.run('--from', f.source, '--host', 'codex', 'events', ...args))
+  assert.match(run(), /asked once/i)
+  assert.equal(p.read(config), supplied)
+  run('--no-ask', '--no-combine')
+  assert.deepEqual(p.json(config), { ask: false, publisher: 'acme', combine: false })
+  run('--ask')
+  assert.deepEqual(p.json(config), { ask: true, publisher: 'acme', combine: false })
+  again(p, '--from', f.source, '--host', 'codex', 'events')
+})
+
+test('a new version refreshes its record and removes only its obsolete files', () => {
+  const f = bundleSource()
+  const p = both()
+  const args = ['--from', f.source, '--host', 'codex', 'events']
+  ok(p.run(...args))
+  const folder = join(p.dir, bundleFolders.codex)
+  const record = readdirSync(folder).find(name => name.endsWith('.json') && read(join(folder, name)).includes('0.9.0'))
+  assert.ok(record)
+  write(join(folder, 'notes.txt'), 'keep me')
+  write(join(folder, 'bundle.json'), '{ "combine": false }')
+  const next = json(f.description('codex'))
+  next.version = '0.10.0'
+  next.files.pop()
+  next.files.push({ from: 'NOTICE', to: 'NOTICE.txt' })
+  write(f.description('codex'), next)
+  write(join(f.adapter('codex'), 'NOTICE'), 'new')
+  write(join(f.adapter('codex'), 'published/helper.js'), '// updated\n')
+  assert.match(ok(p.run(...args)), /0\.10\.0/)
+  assert.match(read(join(folder, record)), /0\.10\.0/)
+  assert.equal(read(join(folder, 'helper.js')), '// updated\n')
+  assert.equal(existsSync(join(folder, 'LICENSE')), false)
+  assert.equal(read(join(folder, 'NOTICE.txt')), 'new')
+  assert.equal(read(join(folder, 'notes.txt')), 'keep me')
+  assert.equal(read(join(folder, 'bundle.json')), '{ "combine": false }')
+  again(p, ...args)
+})
+
+test('switching from offers to bundles and back replaces the active registrations', () => {
+  const p = both()
+  const f = bundleSource()
+  const args = ['--from', f.source, 'events']
+  assert.match(ok(p.run(...args, '--offer')), /offer.*asked once.*install/i)
+  assert.deepEqual(p.json('polyfills.json'), ['mcp-events'])
+  const out = ok(p.run(...args))
+  assert.match(out, /removed.*offer/i)
+  assert.deepEqual(p.json('.mcp.json').mcpServers.clock, stdio)
+  assert.equal(existsSync(join(p.dir, assets.codex)), false)
+  assert.equal(existsSync(join(p.dir, assets['claude-code'])), false)
+  assert.ok(!p.json(claude).optionalDependencies?.includes('mcp-events@agent-polyfill'))
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+  assert.ok(p.json('.mcp.json').mcpServers[ownerKey])
+  ok(p.run(...args, '--offer'))
+  assert.equal(p.json('.mcp.json').mcpServers[ownerKey], undefined)
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['./offer-polyfill.ts'])
+  again(p, ...args, '--offer')
+})
+
+test('one run bundles Events, offers unrelated names and preserves their registrations on refresh', () => {
+  const f = bundleSource()
+  const p = both()
+  const args = ['--from', f.source, 'events', 'server-cards']
+  ok(p.run('--offer', ...args))
+  const out = ok(p.run(...args))
+  assert.match(out, /server-cards.*offered.*asked once/i)
+  assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-server-cards@agent-polyfill'])
+  assert.deepEqual(p.json('polyfills.codex.json'), ['mcp-server-cards'])
+  assert.equal(p.json('.mcp.json').mcpServers.clock.args[1], '--')
+  assert.deepEqual(p.json('.mcp.json').mcpServers[ownerKey], guideEntry)
+  again(p, ...args)
+})
+
+test('a missing manifest offers the install unless --no-offer skips that host', () => {
+  const f = bundleSource()
+  const p = plugin({ [muse]: manifest, [claude]: manifest })
+  const args = ['--from', f.source, 'events']
+  assert.match(ok(p.run('--no-offer', ...args)), /Muse Code[^\n]*skip/i)
+  assert.deepEqual(p.json(muse), manifest)
+  assert.equal(existsSync(join(p.dir, assets.muse)), false)
+  assert.match(ok(p.run(...args)), /offered.*asked once.*install/i)
+  copied(p, 'muse')
+})
+
+for (const flags of [['--offer', '--no-offer'], ['--ask', '--no-ask'], ['--offer', '--ask'], ['--no-combine', '--offer'], ['--offer', '--no-ask']]) {
+  test(flags.join(' ') + ' is contradictory', () => fails(both(), [...flags, 'events'], /conflict|together|incompatible/i))
+}
+
+test('malformed manifests, escaping paths and reserved names leave both hosts untouched', () => {
+  const f = bundleSource()
+  const p = both()
+  const file = f.description('codex')
+  const valid = json(file)
+  for (const bad of ['{', { ...valid, host: 'pi' }, { ...valid, extension: 'tasks' }, { ...valid, version: '' },
+    { ...valid, folder: '../outside' }, { ...valid, files: [] }, ...[
+      { from: '../COPYING', to: 'license' }, { from: 'COPYING', to: '../license' }, { from: '/LICENSE', to: 'license' },
+      { from: 'COPYING', to: 'bundle.json' }, { from: 'COPYING', to: 'helper.js' },
+    ].map(extra => ({ ...valid, files: [...valid.files, extra] }))]) {
+    write(file, bad)
+    fails(p, ['--from', f.source, 'events'], /manifest|outside|path|bundle|version/i)
+  }
+  write(file, valid)
+  const sourceFile = join(f.adapter('codex'), 'COPYING')
+  rmSync(sourceFile)
+  symlinkSync(f.description('claude-code'), sourceFile)
+  fails(p, ['--from', f.source, 'events'], /link|outside/i)
+})
+
+async function withHttpSource(f, fn) {
+  const requests = []
+  const server = createServer((request, response) => {
+    requests.push(request.url)
+    const file = join(f.root, request.url)
+    if (request.url.endsWith('/unavailable')) response.writeHead(503).end()
+    else if (!existsSync(file)) response.writeHead(404).end()
+    else response.end(readFileSync(file))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  async function run(p, ...args) {
+    const url = 'http://127.0.0.1:' + server.address().port + '/examples/plugin-with-polyfill/'
+    const child = spawn(process.execPath, [SCRIPT, '--from', url, ...args], { cwd: p.dir })
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    const [status] = await once(child, 'close')
+    return { status, stdout, stderr }
+  }
+  try { await fn(run, requests) } finally { server.closeAllConnections(); await new Promise(done => server.close(done)) }
+}
+
+test('HTTP bundles both hosts and a missing manifest falls back to the offer', async () => {
+  const f = bundleSource()
+  const p = both()
+  await withHttpSource(f, async (run, requests) => {
+    checkBundles(p, ok(await run(p, 'events')))
+    const other = plugin({ [muse]: manifest })
+    assert.match(ok(await run(other, 'events')), /offered/i)
+    assert.ok(requests.includes('/polyfills/events/muse/bundle-manifest.json'))
+    copied(other, 'muse')
+  })
+})
+
+test('a late HTTP file failure leaves the whole plugin untouched', async () => {
+  const f = bundleSource()
+  const p = both()
+  const before = snapshot(p.root)
+  const file = f.description('codex')
+  const data = json(file)
+  data.files.push({ from: 'unavailable', to: 'extra' })
+  write(file, data)
+  await withHttpSource(f, async run => {
+    const result = await run(p, 'events')
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /unavailable.*503/)
+    assert.deepEqual(snapshot(p.root), before)
+  })
+})
+
+test('Antigravity can offer Events while Codex bundles Events in the same plugin', () => {
+  const f = bundleSource()
+  const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const args = ['--from', f.source, '--host', 'antigravity,codex', 'events']
+  ok(p.run(...args))
+  assert.deepEqual(p.json('polyfills.json'), ['mcp-events'])
+  assert.deepEqual(p.json('.mcp.json').mcpServers.clock, stdio)
+  ok(p.run(...args, 'server-cards'))
+  assert.deepEqual(p.json('polyfills.json'), ['mcp-events', 'mcp-server-cards'])
+  const wrapper = p.json('.mcp.json').mcpServers.clock.args[0]
+  assert.deepEqual(p.json('polyfills.codex.json'), ['mcp-server-cards'])
+  assert.match(p.read(wrapper), /json\(join\(root, 'polyfills\.codex\.json'\)\)/)
+  again(p, ...args, 'server-cards')
+})
+
+test('a bundle cannot write through a link into another part of the plugin', () => {
+  const p = both()
+  const f = bundleSource()
+  mkdirSync(join(p.dir, 'private'))
+  symlinkSync(join(p.dir, 'private'), join(p.dir, 'lib'), 'dir')
+  const ran = p.run('--from', f.source, 'events')
+  assert.equal(ran.status, 1)
+  assert.match(ran.stderr, /link/)
+  assert.deepEqual(readdirSync(join(p.dir, 'private')), [])
+  assert.equal(existsSync(join(p.dir, 'vendor')), false)
+})
+
+test('a failed bundle update restores both a retired file and the previous version', () => {
+  const f = bundleSource()
+  const p = both()
+  ok(p.run('--from', f.source, 'events'))
+  const before = snapshot(p.root)
+  const file = f.description('codex')
+  const next = json(file)
+  next.files.pop()
+  next.version = '0.10.0'
+  write(file, next)
+  const preload = join(f.root, 'interrupt.cjs')
+  write(preload, `const fs = require('node:fs')
+const rename = fs.renameSync
+let interrupted = false
+fs.renameSync = (from, to) => {
+  if (!interrupted && to.endsWith('/lib/events/bundle.json')) {
+    interrupted = true
+    throw Error('interrupted bundle update')
+  }
+  return rename(from, to)
+}`)
+  const ran = spawnSync(process.execPath, ['--require', preload, SCRIPT, '--from', f.source, '--ask', 'events'], { cwd: p.dir, encoding: 'utf8' })
+  assert.equal(ran.status, 1)
+  assert.match(ran.stderr, /interrupted bundle update/)
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('an offer from a plugin without a setup record loses its generated registration and module', () => {
+  const p = both()
+  const f = bundleSource()
+  ok(p.run('--offer', 'events'))
+  for (const folder of ['.claude-plugin', '.codex-plugin']) {
+    rmSync(join(p.dir, folder, '.add-polyfill.json'), { force: true })
+  }
+  ok(p.run('--from', f.source, 'events'))
+  assert.equal(existsSync(join(p.dir, assets['claude-code'])), false)
+  assert.equal(existsSync(join(p.dir, assets.codex)), false)
+  assert.deepEqual(p.json('.mcp.json').mcpServers.clock.args, stdio.args)
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+})
+
+test('a publisher hook that shares the offer filename is still a publisher hook', () => {
+  const p = plugin({ [claude]: manifest, 'hooks/hooks.json': { modules: ['./offer-polyfill.ts'] }, 'hooks/offer-polyfill.ts': 'export function register(on) {}' })
+  const out = ok(p.run('--from', bundleSource().source, 'events'))
+  assert.match(out, /Left for you:[^\n]*offer-polyfill.ts/)
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['./offer-polyfill.ts'])
+})
+
+test('Claude Code validates one hooks module for a bundle and an offer together', { skip: !onPath('claude') }, () => {
+  const p = both()
+  ok(p.run('--from', bundleSource().source, 'events', 'server-cards'))
+  assert.match(ok(hostRun('claude', ['plugin', 'validate', p.dir], p.dir)), /register-polyfills\.ts hooks: session\.start/)
+})
+
+test('Codex reads the bundle server and the publisher server together', { skip: !onPath('codex') }, async () => {
+  const p = both()
+  ok(p.run('--from', bundleSource().source, 'events'))
+  const file = join(p.dir, '.agents/plugins/marketplace.json')
+  write(file, { name: 'acme', plugins: [{ name: manifest.name, source: { source: 'local', path: './' } }] })
+  const reply = await hostReply('codex', ['app-server'], p.dir, [
+    { id: 1, method: 'initialize', params: { clientInfo: { name: 'plugin-test', version: '1' }, capabilities: { experimentalApi: true } } },
+    { method: 'initialized' },
+    { id: 2, method: 'plugin/read', params: { pluginName: manifest.name, marketplacePath: file } },
+  ])
+  assert.deepEqual(reply.result.plugin.mcpServers.sort(), [ownerKey, 'clock'])
+})
+
+test('Codex moves inline servers to a file the bundled helper can read', () => {
+  const local = { clock: stdio }
+  const f = bundleSource()
+  for (const declaration of [local, mcp(local)]) {
+    const p = plugin({ [codex]: { ...manifest, mcpServers: declaration } })
+    const args = ['--from', f.source, 'events']
+    ok(p.run(...args))
+    assert.equal(p.json(codex).mcpServers, './.mcp.json')
+    assert.deepEqual(p.json('.mcp.json'), mcp({ ...local, [ownerKey]: guideEntry }))
+    again(p, ...args)
+  }
+})
+
+test('the first local source is beside the script and a named config keeps its path', () => {
+  const p = plugin({ [codex]: { ...manifest, mcpServers: './configs/codex.json' }, 'configs/codex.json': mcp({ clock: stdio }) })
+  const f = bundleSource()
+  const script = join(f.source, 'add-polyfill.cjs')
+  write(script, read(SCRIPT))
+  assert.match(ok(spawnSync(process.execPath, [script, 'events'], { cwd: p.dir, encoding: 'utf8' })), /bundled/)
+  assert.deepEqual(p.json('configs/codex.json'), mcp({ clock: stdio, [ownerKey]: guideEntry }))
+  assert.equal(existsSync(join(p.dir, '.mcp.json')), false)
+})
+
+test('bundle setup preserves a Claude dependency declared without an offer module', () => {
+  const own = { ...manifest, optionalDependencies: ['mcp-events@agent-polyfill'] }
+  const p = plugin({ [claude]: own })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  assert.deepEqual(p.json(claude), own)
+  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+})
+
+test('mixed Claude setup leaves a publisher module at the standard offer path alone', () => {
+  const own = "export function register(on) {}\n"
+  const hooks = { modules: ['./offer-polyfill.ts'] }
+  const p = plugin({ [claude]: manifest, 'hooks/hooks.json': hooks, 'hooks/offer-polyfill.ts': own })
+  const args = ['--from', bundleSource().source, 'events', 'server-cards']
+  const out = ok(p.run(...args))
+  assert.equal(p.read('hooks/offer-polyfill.ts'), own)
+  assert.deepEqual(p.json('hooks/hooks.json'), hooks)
+  assert.match(out, /Left for you:[^\n]*offer-polyfill.ts[\s\S]*events\(on\)/)
+  again(p, ...args)
+})
+
+test('a bundle preserves a root list belonging to a plugin without a Codex offer', () => {
+  const list = ['mcp-events', 'another']
+  const p = plugin({ [codex]: manifest, 'polyfills.json': list })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  assert.deepEqual(p.json('polyfills.json'), list)
+})
+
+test('--no-combine alone keeps a new Claude bundle silent and preserves an existing ask choice', () => {
+  const f = bundleSource()
+  const p = both()
+  const args = ['--from', f.source, '--host', 'claude-code', '--no-combine', 'events']
+  ok(p.run(...args))
+  const config = 'vendor/events/bundle.json'
+  assert.deepEqual(p.json(config), { ask: false, combine: false })
+  write(join(p.dir, config), { ask: true, combine: true })
+  assert.match(ok(p.run(...args)), /asked once/)
+  assert.deepEqual(p.json(config), { ask: true, combine: false })
 })

@@ -1,5 +1,5 @@
 ---
-description: How a plugin whose MCP server uses an extension brings the polyfill for it along, host by host. What the plugin author adds, and what the person who installs the plugin sees.
+description: How a plugin whose MCP server uses an extension brings the polyfill for it along, host by host. One command bundles the polyfill where it can be bundled and offers the install elsewhere. What the plugin author adds, and what the person who installs the plugin sees.
 ---
 
 # For plugin authors
@@ -20,8 +20,26 @@ curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/
 ```
 
 The extensions are `events`, `apps`, `skills`, `server-cards`, `tasks` and
-`ard`. The command uses each host's own plugin name for the polyfill, and
-skips a host that has no polyfill for that extension.
+`ard`. For each host your folder is a plugin for, the command does one of two
+things:
+
+- **It bundles the polyfill**, where the polyfill can be bundled. Your plugin
+  carries a copy that serves your plugin's own MCP servers and nothing else.
+  The people who install your plugin install nothing more and, unless you
+  choose otherwise, are asked nothing.
+- **It sets up an offer**, everywhere else. The person is asked once, in the
+  host's own way, whether to install the polyfill.
+
+| Host | Bundled | Offered |
+| --- | --- | --- |
+| [Claude Code](#claude-code) | Events | Apps, Server Cards, ARD |
+| [Codex](#codex) | Events | Skills, Tasks, Server Cards, ARD |
+| [Copilot CLI](#copilot-cli) | | Events, Tasks, Server Cards, ARD |
+| [Pi](#pi) | | Events, Apps, Skills, Tasks, Server Cards |
+| [OpenCode](#opencode) | | Events, Skills, Server Cards, ARD |
+| [Hermes](#hermes) | | Events, Skills, Tasks, Server Cards, ARD |
+| [Antigravity](#antigravity) | | Events, Skills, Server Cards, ARD |
+| [Muse Code](#muse-code) | | Events, Skills, Tasks, Server Cards, ARD |
 
 - It sets up every host the folder is certainly a plugin for: Claude Code
   (`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Pi (a
@@ -29,13 +47,48 @@ skips a host that has no polyfill for that extension.
   Hermes (`plugin.yaml` beside `__init__.py`).
 - Copilot CLI, OpenCode and Antigravity plugins are not certain from their
   files alone. Name them: `node - --host copilot events`.
-- It keeps the rest of your files as they were, and a second run changes
-  nothing. Where it cannot make an edit safely, it prints the lines to add.
+- It skips a host that has no polyfill for the extension, keeps the rest of
+  your files as they were, and prints what it did for each host. Where it
+  cannot make an edit safely, it prints the lines to add.
+- Run it again before a release to refresh a bundled copy. A second run with
+  nothing new changes nothing.
+
+| Option | What it does |
+| --- | --- |
+| `--ask` | The people who install your plugin are asked once before a bundled copy does anything. `--no-ask` turns that off again. |
+| `--no-combine` | Your plugin's servers stay with your own copy when other plugins bundle one too. |
+| `--offer` | Sets up the offer instead of bundling, for an author who wants people on the full polyfill. |
+| `--no-offer` | Bundles where it can and skips the hosts where the polyfill can only be offered. |
 
 The command needs Node.js 18 or later. To make the changes by hand, each
-host's example below lists them.
+host's section below lists them.
 
-## What each host allows
+## A bundled copy
+
+A bundled copy is part of your plugin. It reads the MCP servers your plugin
+declares and serves those. It does not read the person's own configuration or
+another plugin's servers.
+
+- **Nobody is asked, unless you choose.** The person chose your plugin, and the
+  copy does only your plugin's work. With `--ask`, the host's own question asks
+  once whether to turn the extension on for your plugin. "Not now" comes
+  first, is remembered, and can be reversed. An unattended run is not asked
+  and the copy stays off for it.
+- **Several plugins combine.** When more than one installed plugin bundles a
+  copy, one copy serves them all, so the model sees one set of tools. The copy
+  with the newest polyfill version serves. No server is served twice, and
+  each plugin's watches stay with that plugin whichever copy serves. With
+  `--no-combine`, your plugin's servers are served only by your own copy.
+- **The full polyfill takes over.** If the person has the polyfill itself
+  installed and enabled, every bundled copy does nothing, and the polyfill
+  serves your plugin's servers along with their own.
+- **It updates with your plugin.** The copy is the version you bundled. Run
+  the setup command again to bring in a newer one.
+
+`--ask` and `--no-combine` are kept in a `bundle.json` beside the copy:
+`{ "ask": true }` and `{ "combine": false }`.
+
+## The offer
 
 Each host gives a plugin a different way to ask the person, so the experience
 differs. The rule is the same in all of them: nothing is installed without the
@@ -65,12 +118,55 @@ Everywhere:
 
 ### A server that ships inside your plugin
 
-The Events polyfill serves the MCP servers in the person's own configuration.
-In Claude Code and Codex it does not serve a server that a plugin ships. If
-your plugin ships its server, installing the polyfill is not enough for Events
-there: the person also has to add your server to their own configuration.
+Once installed, the polyfill serves a server that your plugin ships, the same
+way it serves a server in the person's own configuration. These are the
+versions that do:
+
+| Host | Events | Skills | Tasks | Apps |
+| --- | --- | --- | --- | --- |
+| Claude Code | 0.8.0 | | | 0.1.7 |
+| Codex | 0.2.0 | 0.1.8 | 0.1.2 | |
+| Copilot CLI | 0.1.1 | | 0.1.1 | |
+| Hermes | 0.3.0 | 0.2.0 | 0.2.0 | |
+| Antigravity | 0.1.1 | 0.1.2 | | |
+| Muse Code | 0.2.1 | 0.4.1 | 0.1.4 | |
+| Pi, OpenCode | every version | every version | every version | every version (Pi) |
+
+The plugin has to be installed and enabled in the host, and a server from a
+disabled plugin is not served. Each polyfill's README lists the declarations
+it skips. The common ones: a declaration that needs a value only the host can
+fill in, a path outside the plugin's folder, and a name that two plugins
+share. In Codex, the polyfills serve a plugin's local stdio servers that
+declare a `cwd`, and not a server the plugin reaches over HTTP. The
+experimental Files polyfill serves plugin-shipped servers too, from 0.1.1 in
+Codex, Copilot CLI, Antigravity and Muse Code and from 0.2.0 in Hermes. Server
+Cards and ARD do not depend on where a server is declared.
 
 ## Claude Code
+
+### Events, bundled
+
+The command copies the Events client into `vendor/events/` in your plugin and
+names its module in `hooks/hooks.json`. If your plugin has a hooks module
+already, the command leaves it alone and prints the two lines to add.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/claude-code#bundled-mode).
+
+- The copy serves the stdio and Streamable HTTP servers your plugin declares
+  in `.mcp.json` or `plugin.json`, once Claude Code reports them connected.
+  The tools are named `mcp__<your-plugin>__...`, and a wake message names the
+  plugin whose server sent the event.
+- With `--ask`, Claude Code's question dialog asks once, in the first session
+  with a person at the prompt, naming your plugin: "Turn on Events for
+  acme-deploys so Claude can watch events on that plugin's own MCP servers and
+  wake when one arrives?"
+  The session does not wait for the answer. `/<your-plugin>-events preference`
+  opens the question again.
+- The helper needs Node 20 or later, or Bun. `MCP_EVENTS_OFF=1` turns every
+  copy off.
+
+Checked in Claude Code 2.1.332 on macOS.
+
+### The other polyfills, offered
 
 The polyfill is an entry in your `optionalDependencies`, and a hooks module
 asks where it is missing.
@@ -165,6 +261,29 @@ A terminal part asks in OpenCode's dialog and installs for all projects.
 Checked in OpenCode 2.4.1 on macOS.
 
 ## Codex
+
+### Events, bundled
+
+The command copies the Events client into `lib/events/` in your plugin and
+adds one server, `<your-plugin>-events`, to your plugin's `.mcp.json`.
+[Files, settings and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/codex#bundle-events-in-another-plugin).
+
+- The copy serves the local stdio servers your plugin declares. A server your
+  plugin reaches over HTTP is not served by a bundled copy.
+- With `--ask`, Codex's form asks on the first Events tool call that a person
+  triggers, naming your plugin: "Turn on Events for acme-deploys? Codex can
+  watch events on this plugin's own servers and wake this session when one
+  arrives." After "Not
+  now" the copy offers no tools in later sessions. The adapter's README has
+  the command that resets the answer.
+- When several plugins bundle a copy, Codex can list a second copy's tools
+  before the session has settled which copy serves. Only one answers; the
+  other names it. An optional hook entry settles this before the first call.
+- `MCP_EVENTS_OFF=1` turns every copy off.
+
+Checked in Codex CLI 0.172.0 on macOS.
+
+### The other polyfills, offered
 
 A Codex plugin can ask only from its MCP server, so one file starts your
 server and relays it unchanged.
@@ -261,21 +380,29 @@ Checked in Muse Code 1.4.25 on macOS.
   install line beside your own. [Getting started](./getting-started#install)
   has it for each host.
 
-## Why it asks
+## Why the offer asks, and a bundled copy does not
 
-Each piece could install the polyfill without a question. It asks because the
+The offer could install the polyfill without a question. It asks because the
 install adds another publisher's plugin, and often a marketplace, and that
 choice is the person's.
 
+A bundled copy adds no plugin and no marketplace. It is part of the plugin the
+person chose, and it serves only that plugin's servers. So it starts without a
+question, and `--ask` is there for an author who wants one anyway.
+
 ## One copy
 
-Don't list the polyfill in your own marketplace or copy its files into your
-plugin. That makes a second plugin beside this project's, and a host can load
-both for someone who also installs the polyfill from here. The pieces above
-install this project's copy, the one that receives updates.
+Bundle with the setup command, and don't list the polyfill in your own
+marketplace or copy its whole plugin into yours. A bundled copy is built to
+live beside others: it serves only plugins that bundle, combines with other
+copies, and does nothing when the polyfill itself is installed. A second copy
+of the full plugin does none of that, and a host can load both for someone who
+also installs the polyfill from here.
 
 ## Removing it
 
+- A bundled copy is removed with your plugin. To take it out of your plugin,
+  delete its folder and the one entry the setup command added.
 - The person can turn the polyfill off or uninstall it. Your plugin keeps
   loading, and it is not asked about again.
 - In Claude Code, a polyfill that came in as a dependency is removed by
@@ -288,4 +415,5 @@ A polyfill can leave this project once a host supports its extension, as the
 [Skills polyfill](./skills#migrate-from-the-retired-plugin) did in Claude
 Code. An install from the question would then fail, so remove the polyfill
 from the one place your plugin names it in your next release. With none named,
-the piece asks nothing.
+the piece asks nothing. Take a bundled copy out of your plugin
+in the same release.
