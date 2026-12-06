@@ -127,18 +127,26 @@ within the installation preserves the identity.
 Only loaded copies participate. Pi identifies a registered MCP server by
 the declaring extension's path in the package manifest. A personal or trusted project entry
 that shadows its name wins in Pi and excludes that server from bundled
-Events. The built-in MCP extension must be enabled. Loading the full Events
-extension or setting `MCP_EVENTS_OFF=1` suppresses all bundled tools,
-questions and connections. Full Events 0.2.0 announces its presence even
-when Pi filters tools. Detection of an older full release requires at least
-one of its Events tools to be visible in Pi's configured tool catalog.
+Events. The built-in MCP extension must be enabled. Setting `MCP_EVENTS_OFF=1`
+or loading the full Events extension at startup suppresses all bundled tools,
+questions and connections. Full Events 0.2.0 and later announce their presence
+even when Pi filters tools. Earlier full releases need at least one visible
+Events tool in Pi's configured tool catalog for startup detection.
+
+With Events 0.2.1 in the full extension and the coordinating bundle, the
+full extension can also take over during a session. Registration cancels
+the bundled setup question and hides the bundled tools. The full extension
+opens its connections after bundled watches stop and their connections close.
+Each package keeps its saved watches, cursors and events for the next time
+it serves that session. Full Events uses its own watch state.
 
 Copies exchange their registrations on Pi's runtime event bus. The highest
 Events version serves the combined group through one set of six tools.
 Equal versions use the first package name in lexical order. Separate
 owners each expose their own six tools. Each session elects independently.
 A change of serving copy closes the old connections before opening the new
-ones. Pi retains withdrawn tool definitions with hidden exposure.
+ones. Pi 1.6.0 retains hidden tool definitions in its inventory. It excludes
+them from model requests and rejects calls to them.
 
 For a serving package named `alpha`, the catalog tool is
 `events_alpha_list_event_types`. The catalog, watches and recent events can

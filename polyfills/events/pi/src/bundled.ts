@@ -7,7 +7,7 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-w
 import type { ServerTable } from '../../core/src/upstream.ts';
 import { configureHost } from '../../core/src/host.ts';
 import { WakeBudget, wakeLimits } from '../../core/src/wake.ts';
-import { BUNDLE_CHANNEL, serveEvents, type OwnerService } from './index.ts';
+import { BUNDLE_CHANNEL, FULL_CHANNEL, serveEvents, type FullArrival, type OwnerService } from './index.ts';
 import { agentDir, parseEntry, piRunsMcp, readPiEntries, shellCommand } from './pi-config.ts';
 import { bundleSettings, choose, saved } from './bundle-settings.ts';
 import { PI, TOOLS, VERSION } from './words.ts';
@@ -181,7 +181,9 @@ export function joinBundle(pi: ExtensionAPI, entry: string, version: string) {
     });
 }
 
-async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, signal: AbortSignal) {
+async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, shutdown: AbortSignal) {
+    const takeover = new AbortController();
+    const signal = AbortSignal.any([shutdown, takeover.signal]);
     configureHost(PI);
     copies.sort(precedence);
     const members = copies.filter((m, i) => copies.findIndex(peer => peer.pkg.root === m.pkg.root) === i);
@@ -258,6 +260,10 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
                 name, env, prefix, key: owner.stateKey, base: join(base, 'bundled', owner.stateKey),
                 context: ctx, budget,
             }, registered);
+            if (signal.aborted) {
+                await runtime.stop(takeover.signal.aborted ? registered.map(row => row.name) : []);
+                return;
+            }
             active.set(owner, { server, rows: registered, runtime });
         }
         if (signal.aborted) return;
@@ -265,7 +271,9 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
             if (groups.has(server)) continue;
             const owners = [...active.keys()].filter(m => active.get(m)!.server === server);
             const tools = new Map(owners.map(m => [memberLabel(m), active.get(m)!.runtime.tools]));
-            groups.set(server, { members: owners, hide: server.publish(prefixFor(server, members), tools) });
+            const hide = server.publish(prefixFor(server, members), tools);
+            if (signal.aborted) { hide(); return; }
+            groups.set(server, { members: owners, hide });
         }
     }
 
@@ -274,10 +282,21 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
         pending = pending.then(reconcile, reconcile);
         return pending;
     }
-    pi.on('mcp_servers_change', event => {
+    const offServers = pi.on('mcp_servers_change', event => {
         latest = event.servers;
         return refresh();
     });
+    const offFull = pi.events.on(FULL_CHANNEL, data => {
+        takeover.abort();
+        for (const group of groups.values()) group.hide();
+        groups.clear();
+        // A refresh can already be draining a runtime that left the active map.
+        const stopping = [...active.values()].map(({ runtime, rows }) => runtime.stop(rows.map(row => row.name)));
+        active.clear();
+        pending = Promise.all([pending, ...stopping]).then(() => {});
+        (data as FullArrival).session = { context: ctx, shutdown, stopped: pending };
+    });
+    signal.addEventListener('abort', () => { offServers(); offFull(); }, { once: true });
     pi.on('session_shutdown', () => pending);
     await refresh();
     // An unanswered dialog cannot hold up owners whose preferences permit them.

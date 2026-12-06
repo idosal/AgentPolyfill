@@ -1,6 +1,6 @@
 # SEP-3415 client conformance in Pi
 
-Events 0.2.0 supports Pi 1.6.0. The full and bundled entry points use the
+Events 0.2.1 supports Pi 1.6.0. The full and bundled entry points use the
 same SEP-3415 client. With `MCP_EVENTS_PRE_STANDARD=off`, the shared
 clause inventory records 80 met and six inapplicable client requirements.
 Default compatibility also accepts a pre-standard declaration for CAP-2 and
@@ -17,8 +17,10 @@ CAP-4. [Shared client conformance](../../claude-code/docs/conformance.md)
 
 ## Bundled service
 
-The full extension takes precedence over all participating copies. A consent
-decision applies to one installed package. The highest eligible Events version
+The full extension takes precedence at startup and on later registration.
+Pi hides the bundled tools and the bundled runtimes close before the full
+extension connects. A consent decision applies to one installed package.
+The highest eligible Events version
 serves combined owners. An owner that disables combining serves itself.
 Changing the serving copy preserves the owner's watches, read position and
 events. All owners share the session's wake cap. Stored events remain readable

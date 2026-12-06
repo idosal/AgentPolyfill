@@ -635,14 +635,14 @@ Copilot CLI, Antigravity and Muse Code use the same POSIX claim store. The elect
 
 [InProcess.tla](bundled/InProcess.tla) covers one live session, two copies with distinct owner declarations, equal versions or a newer second copy, and a second owner that can be separate or require consent. Membership, consent and the full-plugin signal can change. Closing the entire registry ends the run, including any refresh in progress. A serialized refresh retires obsolete routes before publishing replacements. The model counts callable routes. OpenCode can create the runtime lazily on a call. Watch data, pending network calls and host teardown internals are outside this bound.
 
-| Invariant | Altered configuration | Reachable outcome with ordinary rules |
+| Invariant | Configuration | Reachable outcome with ordinary rules |
 | --- | --- | --- |
 | `NoStaleClaim` | `control-keep-departed` retains a route for an unregistered copy or owner after retirement. | `witness-departure` reaches a surviving owner served by another copy after its previous leader leaves. `witness-close` reaches an empty registry after closing one with active routes. Neither operation needs a timeout or a PID check. |
 | `ExclusiveService` | `control-publish-first` publishes replacement routes before retiring their predecessors. | `witness-live-handoff` reaches a newly permitted leader serving the same owner while its former leader is still registered. |
 | `PreferredCopy` | `control-pin-leader` keeps an eligible former leader after the election changes. | The live handover completes within the same session. |
-| `FullStandsDown` | `limit-pi-late-full` misses a full-plugin arrival after startup. | `witness-full-arrival` reaches active bundle routes withdrawn after full Events arrives. |
+| `FullStandsDown` | `memory.cfg` requires every bundle route to retire when full Events registers. | `witness-full-arrival` reaches an empty set of routes after full Events takes over from an active bundle. |
 
-Pi gathers copies through its session-start inventory and reconciles changes to consent and server registrations. It detects a full extension registered before that scan in either load order. If the full extension registers after that scan without restarting the session, the existing bundle misses it. Pi's live handover covers changes between copies in the startup inventory. OpenCode tracks members and full-plugin markers per location. Hermes tracks them under the profile manager's lock. Both can retire active bundle service on full-plugin registration.
+Pi gathers copies at session start. A full extension already in the inventory suppresses bundled startup. A later full registration cancels pending consent, hides bundled tools and waits for the bundled runtimes to close before opening its connections. Changes between bundled copies use the startup inventory. OpenCode tracks members and full-plugin markers per location. Hermes tracks them under the profile manager's lock.
 
 ### Muse Code consent
 
@@ -658,7 +658,7 @@ Pi gathers copies through its session-start inventory and reconciles changes to 
 
 | Host and bundled Events version | Implementation | Bundled regression | Installed-host script |
 | --- | --- | --- | --- |
-| Pi 1.6.0, Events 0.2.0 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
+| Pi 1.6.0, Events 0.2.1 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
 | OpenCode 2.4.1, Events 0.2.0 | [Location registry](../../opencode/src/bundles.ts) | [Host lifecycle](../../opencode/test/bundle-host.test.ts), [election](../../opencode/test/bundles.test.ts) | [Installed plugins](../../opencode/test/real-bundles.ts) |
 | Hermes 0.23.6, Events 0.4.0 | [Bundle entry](../../hermes/plugin/__init__.py), [profile registry](../../hermes/plugin/_bundled.py) | [Bundle lifecycle](../../hermes/test/test_bundle.py) | [Installed gateway](../../hermes/test/bundled_gateway.py) |
 | Copilot CLI 1.0.121, Events 0.2.0 | [Bundled extension](../../copilot/src/bundled.ts) | [Session allocation](../../copilot/test/bundled-test.ts) | [Installed CLI](../../copilot/test/real-bundles.mjs) with `--terminal` |

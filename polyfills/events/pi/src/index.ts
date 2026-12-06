@@ -38,11 +38,20 @@ type Running = {
 };
 
 export const BUNDLE_CHANNEL = 'agentpolyfill.events.pi.inventory.v1';
+export const FULL_CHANNEL = 'agentpolyfill.events.pi.full.v1';
+export type FullArrival = { session?: { context: ExtensionContext; shutdown: AbortSignal; stopped: Promise<void> } };
 
-export default function mcpEvents(pi: ExtensionAPI): void {
+export default async function mcpEvents(pi: ExtensionAPI): Promise<void> {
     if (process.env.MCP_EVENTS_OFF === '1') return;
     pi.events.on(BUNDLE_CHANNEL, scan => { (scan as { full: boolean }).full = true; });
-    serveEvents(pi);
+    const arrival: FullArrival = {};
+    pi.events.emit(FULL_CHANNEL, arrival);
+    if (!arrival.session) {
+        serveEvents(pi);
+        return;
+    }
+    await arrival.session.stopped;
+    if (!arrival.session.shutdown.aborted) serveEvents(pi, undefined, arrival.session.context);
 }
 
 export type OwnerService = {
@@ -56,7 +65,7 @@ export type OwnerService = {
     budget: WakeBudget;
 };
 
-export function serveEvents(pi: ExtensionAPI, owner?: OwnerService) {
+export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = owner?.context) {
     configureHost(PI);
     const env = owner?.env ?? process.env;
     const base = owner?.base ?? (env.MCP_EVENTS_STATE || join(agentDir(env), 'mcp-events'));
@@ -111,7 +120,9 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService) {
                     // The question shows what is sent, or there is no watch: one whose filters or note hold
                     // a secret of the configuration can't be shown as it is.
                     if (secrets.scrub(q.message) !== q.message || secrets.scrub(q.title) !== q.title) return text('The watch is not started: its filters or note hold a value your MCP configuration keeps secret, which the question to the user would have to hide.', true);
-                    const ok = await ctx.ui.confirm(label + q.title, q.message, { signal });
+                    const runtimeSignal = running.abort.signal;
+                    const confirmSignal = signal ? AbortSignal.any([signal, runtimeSignal]) : runtimeSignal;
+                    const ok = await ctx.ui.confirm(label + q.title, q.message, { signal: confirmSignal });
                     // A call Pi cancelled while the user was asked starts nothing, whatever the answer.
                     if (signal?.aborted || running?.session !== session) return text('The call was cancelled, so nothing is watched.', true);
                     if (!ok) {
@@ -147,7 +158,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService) {
         }
         running = start(ctx);
     }
-    if (owner) open(owner.context);
+    if (context) open(context);
     else pi.on('session_start', (_event, ctx) => open(ctx));
 
     // The catalog of event types goes into the system prompt, as a section of the extension's own.

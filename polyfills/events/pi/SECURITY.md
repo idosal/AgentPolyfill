@@ -113,6 +113,9 @@ checks for a personal or trusted project override before resolving any server
 environment or header values. Servers in other packages and personal transports
 receive no Events requests. Pi separately controls its own MCP connections.
 A change in Pi's registration list withdraws the old Events service.
+When full Events takes over, bundled tools become unreachable and an
+unanswered setup question grants no permission. Bundled watches stop before
+full Events connects. Their stored state stays with the declaring package.
 
 Combining allows the elected publisher's code to handle other consenting
 members' server configurations, watch parameters, events and private watch

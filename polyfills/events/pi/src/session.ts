@@ -58,6 +58,7 @@ export class PiSession {
     #timer?: NodeJS.Timeout;
     #at = 0;
     #stopped = false;
+    #pendingCalls = new Set<Promise<ToolAnswer>>();
     /** Why the last hand-over failed, until one succeeds. */
     lastWakeError?: string;
 
@@ -104,8 +105,12 @@ export class PiSession {
         return this.#tools.instructions();
     }
 
-    call(name: string, input: Record<string, unknown>): Promise<ToolAnswer> {
-        return this.#tools.call(name, input);
+    async call(name: string, input: Record<string, unknown>): Promise<ToolAnswer> {
+        if (this.#stopped) return { text: 'This session has closed.', isError: true };
+        const call = this.#tools.call(name, input);
+        this.#pendingCalls.add(call);
+        try { return await call; }
+        finally { this.#pendingCalls.delete(call); }
     }
 
     /** The person wrote to the session: if waking had stopped at its hourly limit, it starts again. */
@@ -172,6 +177,8 @@ export class PiSession {
     async stop(withdrawn: string[] = []): Promise<void> {
         this.#stopped = true;
         clearTimeout(this.#timer);
+        // A confirmed call may still be opening a webhook receiver.
+        if (this.#pendingCalls.size) await Promise.allSettled(this.#pendingCalls);
         await Promise.all(withdrawn.map(server => this.manager.suspend(server)));
         await this.manager.stop();
     }

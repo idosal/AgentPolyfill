@@ -28,7 +28,6 @@ Retire ==
                          (Target \cup {r \in routes : r[1] \notin members \/ r[2] \notin members})
                   [] Fault = "publish-first" -> routes \cup Target
                   [] Fault = "pin-leader" /\ ~full -> routes \cap (Eligible \X Eligible)
-                  [] Fault = "miss-full" /\ full -> routes
                   [] OTHER -> routes \cap Target
     /\ UNCHANGED <<members, granted, full, separate, newer, previous, newGrant>>
 

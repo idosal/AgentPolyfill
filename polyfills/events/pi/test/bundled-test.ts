@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { EventsConnection } from '../../core/src/events-client.ts';
 import full from '../src/index.ts';
 import { bundleSettings, joinBundle } from '../src/bundled.ts';
+import { PiSession } from '../src/session.ts';
 
 function directory(t: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'pi-events-bundled-'));
@@ -59,6 +61,12 @@ test('settings default each missing boolean and fail closed on invalid files', t
 });
 
 type Handler = (...args: any[]) => any;
+function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+}
+
 function runtime(root: string, hasUI = true, answer: string | undefined = 'Turn on') {
     const bus = new EventEmitter();
     const hooks = new Map<string, Handler[]>();
@@ -66,11 +74,12 @@ function runtime(root: string, hasUI = true, answer: string | undefined = 'Turn 
     const questions: { title: string; options: string[] }[] = [];
     const id = randomUUID();
     const ctx = { hasUI, mode: hasUI ? 'rpc' : 'print', cwd: root, isProjectTrusted: () => true, sessionManager: { getSessionId: () => id },
-        ui: { select: async (title: string, options: string[]): Promise<string | undefined> => { questions.push({ title, options }); return answer; }, notify() {} } };
-    const registrations = new Map<string, { name: string; execute: Handler }[]>();
+        ui: { select: async (title: string, options: string[], _opts?: { signal?: AbortSignal }): Promise<string | undefined> => { questions.push({ title, options }); return answer; }, notify() {} } };
+    type Tool = { name: string; execute: Handler; exposure?: string };
+    const registrations = new Map<string, Tool[]>();
     const seen = new Map<string, { name: string; config: object; extensionPath: string }[]>();
     function api(label: string) {
-        const tools: { name: string; execute: Handler }[] = [];
+        const tools: Tool[] = [];
         registrations.set(label, tools);
         return {
             registerTool(tool: typeof tools[number]) {
@@ -177,9 +186,122 @@ for (const order of ['full-first', 'full-last', 'off']) {
         try {
             assert.equal(r.registrations.get('alpha')!.length + r.questions.length + r.commands.size, 0);
             assert.equal(existsSync(join(root, 'mcp-events', 'bundled')), false);
+            if (order !== 'off') {
+                const tool = r.registrations.get('full')!.find(t => t.name === 'list_watches')!;
+                assert.ok(!(await tool.execute('id', {}, undefined, undefined, r.ctx)).isError);
+            }
         } finally { await r.stop(); }
     });
 }
+
+test('full registration hides every group immediately and waits for its watches to stop', async t => {
+    const root = setup(t), r = runtime(root);
+    for (const name of ['alpha', 'beta']) joinBundle(r.api(name), owner(root, name, { combine: false }), '1.0.0');
+    await r.start();
+    const tools = [...r.registrations.values()].flat();
+    assert.equal(tools.length, 12);
+    const stopping = deferred<void>();
+    const original = PiSession.prototype.stop;
+    const stops = t.mock.method(PiSession.prototype, 'stop', async function (this: PiSession, withdrawn?: string[]) {
+        assert.deepEqual(withdrawn ?? [], []);
+        await stopping.promise;
+        await original.call(this, withdrawn);
+    });
+    const fullApi = r.api('full');
+    const opens = t.mock.method(fullApi, 'getMcpServers');
+    try {
+        const takeover = full(fullApi);
+        for (const name of ['alpha', 'beta']) {
+            assert.ok(r.registrations.get(name)!.every(tool => tool.exposure === 'hidden'));
+        }
+        assert.equal(stops.mock.callCount(), 2);
+        assert.equal(opens.mock.callCount(), 0);
+        for (const tool of tools) assert.ok((await tool.execute('stale', {}, undefined, undefined, r.ctx)).isError);
+        stopping.resolve();
+        await takeover;
+        assert.equal(opens.mock.callCount(), 1);
+        await r.fire('mcp_servers_change', { servers: [] });
+        const list = r.registrations.get('full')!.find(t => t.name === 'list_watches')!;
+        assert.ok(!(await list.execute('id', {}, undefined, undefined, r.ctx)).isError);
+    } finally { stopping.resolve(); await r.stop(); }
+});
+
+test('full registration while bundled startup is queued prevents publication and discovery', async t => {
+    const root = setup(t), r = runtime(root);
+    joinBundle(r.api('alpha'), owner(root, 'alpha'), '1.0.0');
+    const startup = r.fire('session_start');
+    try {
+        await full(r.api('full'));
+        await startup;
+        assert.deepEqual(r.registrations.get('alpha'), []);
+        assert.equal(existsSync(join(root, 'mcp-events', 'bundled')), false);
+        const list = r.registrations.get('full')!.find(t => t.name === 'list_watches')!;
+        assert.ok(!(await list.execute('id', {}, undefined, undefined, r.ctx)).isError);
+    } finally { await r.stop(); }
+});
+
+test('full Events waits for a bundled connection still in discovery to close', async t => {
+    const root = setup(t), r = runtime(root);
+    joinBundle(r.api('alpha'), owner(root, 'alpha'), '1.0.0');
+    r.seen.set('alpha', [{ name: 'tickets', config: { command: 'fixture' }, extensionPath: join(root, 'alpha/server.js') }]);
+    const connecting = deferred<void>(), connected = deferred<void>();
+    const order: string[] = [];
+    t.mock.method(EventsConnection.prototype, 'connect', () => { connecting.resolve(); return connected.promise; });
+    t.mock.method(EventsConnection.prototype, 'close', async () => { order.push('bundled closed'); });
+    const fullApi = r.api('full');
+    t.mock.method(fullApi, 'getMcpServers', () => { order.push('full opened'); return []; });
+    await r.fire('session_start');
+    try {
+        await connecting.promise;
+        const takeover = full(fullApi);
+        assert.deepEqual(order, []);
+        connected.resolve();
+        await takeover;
+        assert.deepEqual(order, ['bundled closed', 'full opened']);
+    } finally { connected.resolve(); await r.stop(); }
+});
+
+test('full registration cancels the owner question and discards a late answer', async t => {
+    const root = setup(t), r = runtime(root);
+    const dialog = deferred<string>();
+    let question: AbortSignal | undefined;
+    r.ctx.ui.select = (_title, _options, opts) => { question = opts?.signal; return dialog.promise; };
+    joinBundle(r.api('alpha'), owner(root, 'alpha', { ask: true }), '1.0.0');
+    await r.start();
+    try {
+        assert.ok(question);
+        const takeover = full(r.api('full'));
+        assert.ok(question.aborted);
+        dialog.resolve('Turn on');
+        await takeover;
+        await r.fire('input', { source: 'rpc', text: 'events preference alpha' });
+        await r.fire('mcp_servers_change', { servers: [] });
+        assert.deepEqual(r.registrations.get('alpha'), []);
+        const choices = join(root, 'mcp-events-choices');
+        for (const dir of readdirSync(choices)) assert.deepEqual(readdirSync(join(choices, dir)), []);
+    } finally { dialog.resolve('Turn on'); await r.stop(); }
+});
+
+test('a pending watch confirmation closes when full Events takes over', async t => {
+    const root = setup(t), r = runtime(root);
+    joinBundle(r.api('alpha'), owner(root, 'alpha'), '1.0.0');
+    await r.start();
+    const answer = deferred<boolean>(), question = deferred<AbortSignal>();
+    const ctx = { ...r.ctx, ui: { ...r.ctx.ui, confirm(_title: string, _message: string, opts: { signal: AbortSignal }) {
+        question.resolve(opts.signal);
+        return answer.promise;
+    } } };
+    try {
+        const watch = r.registrations.get('alpha')!.find(t => t.name.endsWith('_watch_event'))!;
+        const call = watch.execute('id', { server: 'sample', event: 'updated' }, new AbortController().signal, undefined, ctx);
+        const signal = await question.promise;
+        const takeover = full(r.api('full'));
+        assert.ok(signal.aborted);
+        answer.resolve(true);
+        assert.ok((await call).isError);
+        await takeover;
+    } finally { answer.resolve(false); await r.stop(); }
+});
 
 test('a partial inventory at the winner still serves a peer, excluding personal, shadowed and unrelated declarations', async t => {
     const root = setup(t), r = runtime(root);

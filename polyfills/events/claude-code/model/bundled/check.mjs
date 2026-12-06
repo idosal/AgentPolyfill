@@ -30,7 +30,6 @@ runChecks(import.meta.dirname, [
   ["control-keep-departed.cfg", "InProcess.tla", "NoStaleClaim"],
   ["control-publish-first.cfg", "InProcess.tla", "ExclusiveService"],
   ["control-pin-leader.cfg", "InProcess.tla", "PreferredCopy"],
-  ["limit-pi-late-full.cfg", "InProcess.tla", "FullStandsDown"],
   ["witness-live-handoff.cfg", "InProcess.tla", "NeverHandedOver"],
   ["witness-close.cfg", "InProcess.tla", "NeverClearedOnClose"],
   ["witness-departure.cfg", "InProcess.tla", "NeverReplacedDeparted"],

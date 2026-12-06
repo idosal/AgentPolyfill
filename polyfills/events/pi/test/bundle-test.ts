@@ -71,12 +71,17 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         { when: '^catalog (alpha|beta)$', call: { name: 'events_alpha_list_event_types', args: { plugin: '$1' } } },
         { when: '^watch beta$', call: { name: 'events_alpha_watch_event', args: { plugin: 'beta', server: 'beta_tickets', event: 'ticket.created' } } },
         { when: '^old event$', call: { name: 'events_beta_get_event', args: { id: 'e1' } } },
+        { when: '^full catalog$', call: { name: 'list_event_types', args: {} } },
     ];
     const probe = join(root, 'inventory.js'), report = join(root, 'tools.json');
     writeFileSync(probe, `import { writeFileSync } from 'node:fs';
-        export default pi => pi.on('before_agent_start', () => {
+        import full from ${JSON.stringify(EXTENSION)};
+        export default pi => {
+          pi.registerCommand('enable-full-events', { handler: () => full(pi) });
+          pi.on('before_agent_start', () => {
             writeFileSync(${JSON.stringify(report)}, JSON.stringify(pi.getAllTools().filter(t => t.name.startsWith('events_') && t.exposure !== 'hidden')));
-        });`);
+          });
+        };`);
     const toolsFrom = (path: string) => {
         const tools = JSON.parse(readFileSync(report, 'utf8')) as { sourceInfo: { path: string } }[];
         assert.equal(tools.length, 6);
@@ -103,9 +108,14 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         emit('before-change');
         await waitFor(() => first.messages('custom').some(m => /beta[\s\S]*new event/.test(String(m.content))), 20000, 'owner wake');
         await waitFor(() => first.records.filter(r => r.type === 'agent_settled').length >= 4);
+        first.send({ type: 'prompt', id: 'takeover', message: '/enable-full-events' });
+        await waitFor(() => first.records.some(r => r.type === 'response' && r.id === 'takeover' && r.success));
+        emit('after-change');
+        await first.prompt('full catalog');
+        assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), []);
+        assert.match(first.toolResults('list_event_types').at(-1)!.text, /beta_tickets[\s\S]*ticket\.created/);
     } finally { await first.stop(); }
     settings([beta]);
-    emit('after-change');
     const second = new Pi(options);
     try {
         await second.ready();
