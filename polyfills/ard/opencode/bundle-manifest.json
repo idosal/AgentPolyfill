@@ -1,0 +1,53 @@
+{
+  "extension": "ard",
+  "host": "opencode",
+  "version": "0.1.1",
+  "folder": "vendor/ard",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "b251725ed8669be91b2d5705c17f30f1af5fe1f56fe807a5ad86a18bb3a8f717" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "a7411c508c8508fff33e609d11c192cb4ae628937945efa32a0618a5c3333d6f" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "01df1bd9389a03fb1744e2cfcbb354325d0f66a04754b76ba8f4412e9831b9ef" },
+    { "from": "bundle/version.json", "to": "version.json", "sha256": "02fa643c0dd3afa4b500fc2ba659ae4a16485a7ee058c971904f22a95fa777c5" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withARD"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withARDTerminal"
+      }
+    ]
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

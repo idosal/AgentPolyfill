@@ -60,6 +60,20 @@ or environment. What ARD adds is the registry search.
 - **Other plugins.** A plugin runs inside OpenCode's server with the same
   access as this one.
 
+## Bundled copy
+
+The terminal asks once for each plugin. A hand-edited `"ask": false` still
+requires a saved **Turn on** answer. Discovery fetches documents on the listed
+origin and refuses redirects. The bundled tools can display a command and
+never access the person's MCP server configuration.
+
+A search uses the author's registry list, ignores `ARD_DISCOVERY_REGISTRY`
+and refuses a registry supplied in tool arguments. Each query goes through
+OpenCode's `ard_search` permission on the registry hosts with the exact query
+and endpoints in the request. The permission offers no saved approval.
+Referrals and result URLs are shown as text and never fetched.
+The terminal's permission prompt may show only the action name.
+
 ## Reporting
 
 Report a vulnerability privately, through this repository's **Security →
