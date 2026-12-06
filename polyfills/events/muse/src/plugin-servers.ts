@@ -19,7 +19,7 @@ function inside(root: string, file: string) {
     return !!rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 }
 
-function declaration(cap: Json, root: string, owner: string, data: string, env: NodeJS.ProcessEnv): Json | undefined {
+export function declaration(cap: Json, root: string, owner: string, data: string, env: NodeJS.ProcessEnv): Json | undefined {
     if (cap.cwd != null) return;
     if (cap.transport === 'http' && typeof cap.url === 'string') return { type: 'http', url: cap.url };
     const argv = cap.command;
@@ -72,7 +72,35 @@ export function pluginServers(env: NodeJS.ProcessEnv, muse: string | undefined, 
             server && id.test(server) && object(approval) && approval.enabled === true &&
             (!requested || requested.has(toolNamespace('plugin:' + plugin + ':' + server)))) owners.add(plugin);
     }
-    const hostEnv = { ...hostEnvironment(env), XDG_CONFIG_HOME: config, XDG_DATA_HOME: dirname(dirname(plugins)) };
+    for (const row of inspectPlugins(env, muse, config, plugins, owners, approvals)) {
+        for (const cap of row.servers) {
+            const name = 'plugin:' + row.owner + ':' + cap.id;
+            recordName(name);
+            if (row.owner === owner || (only && !only.includes(name)) || isBundleServer(cap)) continue;
+            try {
+                const server = declaration(cap, row.root, row.owner, join(dirname(own), row.owner), env);
+                if (server) servers.set(name, server);
+            } catch { /* One missing file does not hide a sibling server. */ }
+        }
+    }
+    for (const name of servers.keys()) {
+        if (namespaces.get(toolNamespace(name))!.size > 1) servers.delete(name);
+    }
+    return servers;
+}
+
+export function isBundleServer(cap: Json) {
+    return cap.transport === 'stdio' && cap.id === 'events-copy' && Array.isArray(cap.command) && cap.command[0] === 'node' &&
+        typeof cap.source_relative_path === 'string' && basename(cap.source_relative_path) === 'events-bundle.mjs' &&
+        cap.command[1] === cap.source_relative_path && typeof cap.command[2] === 'string' && cap.command[2].startsWith('--events=');
+}
+
+export function museProfileEnvironment(env: NodeJS.ProcessEnv, config: string, plugins: string) {
+    return { ...hostEnvironment(env), XDG_CONFIG_HOME: config, XDG_DATA_HOME: dirname(dirname(plugins)) };
+}
+
+export function* inspectPlugins(env: NodeJS.ProcessEnv, muse: string, config: string, plugins: string, owners: Iterable<string>, approvals: Json) {
+    const hostEnv = museProfileEnvironment(env, config, plugins);
     for (const plugin of owners) {
         try {
             const run = spawnSync(muse, ['plugins', 'inspect', plugin, '--json'], { env: hostEnv, encoding: 'utf8',
@@ -87,28 +115,21 @@ export function pluginServers(env: NodeJS.ProcessEnv, muse: string | undefined, 
             const cache = join(plugins, 'cache');
             if (!isAbsolute(root) || !inside(cache, root) || realpathSync(root) !== join(realpathSync(cache), relative(cache, root))) continue;
             const caps: Json[] = row.plugin.capabilities.mcp_servers.filter(object);
-            for (const cap of caps) {
-                if (typeof cap.id !== 'string' || !id.test(cap.id) || caps.filter(c => c.id === cap.id).length !== 1) continue;
-                const key = 'plugin:' + plugin + ':mcp_server:' + cap.id;
+            const trusted = (kind: string, id: string) => {
+                const key = 'plugin:' + plugin + ':' + kind + ':' + id;
                 const approval = approvals[key];
                 const reviews = row.runtime_capabilities.filter((r: Json) => object(r?.candidate) && r.candidate.stable_id === key);
-                if (!object(approval) || approval.enabled !== true || reviews.length !== 1) continue;
+                if (!object(approval) || approval.enabled !== true || reviews.length !== 1) return false;
                 const { candidate, status } = reviews[0];
-                if (status !== 'trusted_enabled' || candidate.kind !== 'mcp_server' || candidate.plugin_id !== plugin ||
-                    candidate.capability_id !== cap.id || candidate.source_digest !== record.package_sha256 ||
-                    candidate.definition_hash !== approval.trusted_definition_hash || !digest.test(candidate.definition_hash)) continue;
-                const name = 'plugin:' + plugin + ':' + cap.id;
-                recordName(name);
-                if (plugin === owner || (only && !only.includes(name))) continue;
-                try {
-                    const server = declaration(cap, root, plugin, join(dirname(own), plugin), env);
-                    if (server) servers.set(name, server);
-                } catch { /* One missing file does not hide a sibling server. */ }
-            }
+                return status === 'trusted_enabled' && candidate.kind === kind && candidate.plugin_id === plugin &&
+                    candidate.capability_id === id && candidate.source_digest === record.package_sha256 &&
+                    candidate.definition_hash === approval.trusted_definition_hash && digest.test(candidate.definition_hash);
+            };
+            const servers = caps.filter(cap => typeof cap.id === 'string' && id.test(cap.id) &&
+                caps.filter(c => c.id === cap.id).length === 1 && trusted('mcp_server', cap.id));
+            const hooks: Json[] = (row.plugin.capabilities.hooks ?? []).filter((cap: Json) =>
+                typeof cap.id === 'string' && trusted('hook', cap.id));
+            yield { owner: plugin, root, servers, hooks };
         } catch { /* Unreadable inventory or package. */ }
     }
-    for (const name of servers.keys()) {
-        if (namespaces.get(toolNamespace(name))!.size > 1) servers.delete(name);
-    }
-    return servers;
 }

@@ -1,0 +1,99 @@
+{
+  "extension": "events",
+  "host": "muse",
+  "version": "0.3.0",
+  "folder": "lib/events",
+  "files": [
+    {
+      "from": "plugin/dist/inbox.mjs",
+      "to": "events-bundle.mjs"
+    },
+    {
+      "from": "plugin/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/events-prompt.mjs",
+      "to": "events-prompt.mjs"
+    },
+    {
+      "from": "bundle/events-question.mjs",
+      "to": "events-question.mjs"
+    },
+    {
+      "from": "bundle/events-stop.mjs",
+      "to": "events-stop.mjs"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "events-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/events-bundle.mjs",
+              "--events=0.3.0"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "events-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/events-prompt.mjs",
+              "--events=0.3.0",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          },
+          {
+            "id": "events-copy-question",
+            "event": "PostToolUse",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/events-question.mjs",
+              "--events=0.3.0",
+              "--question"
+            ],
+            "timeoutMs": 10000
+          },
+          {
+            "id": "events-copy-stop",
+            "event": "Stop",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/events-stop.mjs",
+              "--events=0.3.0",
+              "--stop"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

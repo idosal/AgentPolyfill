@@ -65,9 +65,10 @@ export function applyPluginSettings(env: NodeJS.ProcessEnv, base: string): { app
 }
 
 /** This plugin's own helper, if someone added it to Muse's settings by hand: connecting to it would loop. */
-function isSelf(arg: string): boolean {
+export function isSelf(arg: string): boolean {
     return (
         arg.endsWith('/dist/inbox.mjs') ||
+        /(?:^|[\\/])events-bundle\.mjs$/.test(arg) ||
         /mcp-events[^\\/]*(?:[\\/][^\\/]+){0,4}[\\/]dist[\\/]helper\.js$/.test(arg) ||
         /[\\/]events[\\/]codex[\\/](?:plugin[\\/](?:muse[\\/])?dist[\\/]helper\.js|src[\\/]helper\.ts)$/.test(arg) ||
         /[\\/]events[\\/]muse[\\/]src[\\/]helper\.ts$/.test(arg)

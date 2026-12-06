@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import assert from 'node:assert/strict';
 
-export function pluginProfile(owner: string) {
+export function pluginProfile(owner: string, defaultConfig = false) {
     const home = mkdtempSync(join(tmpdir(), 'muse-plugins-'));
-    const config = join(home, 'config');
+    const config = join(home, defaultConfig ? '.config' : 'config');
     const data = join(home, 'data');
     const own = join(data, 'muse/plugins/data', owner);
     mkdirSync(own, { recursive: true });
@@ -15,7 +15,7 @@ export function pluginProfile(owner: string) {
         XDG_DATA_HOME: data, XDG_CACHE_HOME: join(home, 'cache'), XDG_STATE_HOME: join(home, 'state') };
     const pluginEnv = { HOME: home, PATH: env.PATH, TMPDIR: home, MUSE_PLUGIN_ID: owner, MUSE_PLUGIN_DATA_DIR: own,
         MUSE_SESSION_ID: randomUUID() };
-    writeFileSync(join(own, 'native-config-home.json'), JSON.stringify(config));
+    if (!defaultConfig) writeFileSync(join(own, 'native-config-home.json'), JSON.stringify(config));
     function command(...args: string[]) {
         const json = args[0] === 'plugins';
         const run = spawnSync('muse', json ? [...args, '--json'] : args, { cwd: home, env, encoding: 'utf8' });

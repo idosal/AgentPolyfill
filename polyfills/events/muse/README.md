@@ -1,6 +1,6 @@
 # MCP Events for Muse Code
 
-The recurring Events inbox in version 0.2.1 discovers user connections and servers shipped by enabled native Muse plugins. Muse Code 1.4.25 registers a plugin server as `plugin:<plugin-id>:<server-id>`. The server must offer Events. Starting or stopping a watch requires the usual typed confirmation.
+The recurring Events inbox discovers user connections and servers shipped by enabled native Muse plugins. Muse Code 1.4.25 registers a plugin server as `plugin:<plugin-id>:<server-id>`. The server must offer Events. Starting or stopping a watch requires the usual typed confirmation.
 
 Discovery reads the current approval from Muse settings and the installed capability from `muse plugins inspect`. Only a `trusted_enabled` definition qualifies. The inbox takes this inventory at startup. Open a new session after installing, removing, updating or disabling a plugin.
 
@@ -13,3 +13,36 @@ Plugin servers whose names produce the same Muse tool prefix are skipped, even w
 If Muse uses a custom configuration directory, the adapter needs its absolute XDG configuration home as a JSON string in `native-config-home.json` in the adapter's plugin data directory.
 
 [Setup and watch delivery](../../../docs/muse-grok.md) · [Muse plugin servers](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/mcp-servers/)
+
+## Bundle Events in another plugin
+
+Muse Code 1.4.25 can load Events with a native publisher plugin. The person installs and approves the publisher in Muse as usual. With the default settings there is no separate Events installation or question.
+
+Use [bundle-manifest.json](bundle-manifest.json) to assemble the copy. For each `files` record, copy `from` relative to this adapter to `to` inside a directory in the owner package. The default is `lib/events`. Keep all six files together, including both licences. The three small hook modules load the server module beside them.
+
+Each `entry.json` operation names an owner JSON `file`, an array `path` of object keys, and the values to `append` to the array at that path. Create missing objects and arrays. Preserve existing entries. Replace `{folder}` with the package-relative directory and `{owner}`, wherever present, with the native plugin ID. Reserve the server ID `events-copy` and hook IDs `events-copy-prompt`, `events-copy-question` and `events-copy-stop` in the owner manifest. Muse qualifies them with the plugin ID. Use plugin and server IDs with distinct Muse tool prefixes.
+
+### Settings and consent
+
+Place an optional UTF-8 `bundle.json` beside `events-bundle.mjs`.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `ask` | `false` | Require the person's permission for this owner before serving its publishers. |
+| `combine` | `true` | Allow another approved Events copy to serve this owner's publishers. |
+
+An absent file uses both defaults. A missing key in a JSON object uses its own default. A non-object, malformed JSON, a nonboolean flag, a link, an unreadable file or more than 16,384 bytes selects `ask: true` and `combine: false`.
+
+Muse has no plugin question dialog. With `ask` enabled, the first prompt in a terminal session shows one status notice naming the owner. Dismissing it leaves Events off. Type `turn on events for alpha` to enable the plugin named `alpha`. Type `not now for alpha` to decline or `turn off events for alpha` to reverse an approval. Substitute the exact plugin ID. Open a new session to load the resulting tool set. Each owner remembers its own answer across versions. Unattended sessions neither show the notice nor use an opt-in copy, even after a terminal approval.
+
+### Service and delivery
+
+The highest Events version among permitted combined copies serves their approved servers. Equal versions use ascending plugin ID. A separate copy serves only its own plugin. A session claim identifies the serving process for each declaring plugin. If an owner cannot see its preferred copy claim it, it can claim itself. Other sessions elect independently. Muse starts statically registered commands to discover their tools. Inactive commands return an empty list and exit. Installing and enabling `mcp-event-monitor` gives the full plugin precedence.
+
+Recurring watches retain their typed start and stop confirmations. Notices accompany the next user message and name the declaring plugin. For an idle alert on a pollable event, call `prepare_watch`, attach the returned WebSocket with Muse's native monitor, call `read_notice`, and type the displayed phrase. An arrival wakes the attached monitor. Its message identifies the source and keeps publisher payloads in the tool response. Use the declaring `plugin` argument for watch IDs, event IDs and monitor notices when one server serves several publishers.
+
+Watches, cursors, recent events and unread monitor results live under `mcp-events` in the **declaring** plugin's Muse data directory. A live WebSocket lasts for its session and serving process. After the process exits, attach a new monitor for a future alert. An already saved result can be read once after takeover.
+
+`MCP_EVENTS_OFF=1` disables bundled service. Muse strips user environment variables from plugin commands. Set `"MCP_EVENTS_OFF": "1"` in the full plugin data directory's `settings.json` for a profile-wide switch, or in the declaring plugin's `mcp-events/settings.json` for one owner. The full plugin's server selection and exclusions also restrict copies. An owner can narrow them with `mcp-events/muse-servers.json` and `MCP_EVENTS_SKIP`. With a nondefault XDG config home, each owner needs the same `native-config-home.json` hint described above. Open a new session after changing host approval, configuration or the installed plugins.
+
+[Security](SECURITY.md) · [Conformance](docs/conformance.md)

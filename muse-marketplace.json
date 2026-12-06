@@ -38,7 +38,7 @@
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:49ed13a7c5a849f8821c030f2425a1b7954d2173284ed0110cdb89650027a1a3"
+        "digest": "sha256:ebfaf5f2667b50da604ba3217bf8eb089f5c8f8a0571f4c89b4ab7677df6540d"
       },
       "availability": {
         "status": "available"
@@ -46,13 +46,13 @@
     },
     {
       "name": "mcp-event-monitor",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "install": {
         "transport": "local-path",
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:49629a30926a147753c53caf7d25a4eee7c4cf453d2e3ae7dafc539c1e337d04"
+        "digest": "sha256:defa45757c633f8b1813e4c01a306b4ab59b8fb3370578cd3489984d2a91989b"
       },
       "availability": {
         "status": "available"
@@ -66,7 +66,7 @@
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:9784f6e77bf3fb079fc82f7073b647d2f0384dcb96e28f683482fa769e029d51"
+        "digest": "sha256:a64759c793dcd513e66cdb7287e6734ebdf44d659f6fc52887852a017978c3bd"
       },
       "availability": {
         "status": "available"
@@ -80,7 +80,7 @@
         "source": "polyfills/files/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:f9e69cdbb50b2754986b498ba3d6c26dbd9cc47520ae1de9f7ee15f9d1f2fd96"
+        "digest": "sha256:ace34a5240660f791e491511621f4dead0997447828707d53c3a686e25021e78"
       },
       "availability": {
         "status": "available"

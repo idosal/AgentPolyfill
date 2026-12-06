@@ -104,7 +104,7 @@ export function parseMuseServer(v: Json, base: string, isSelf: (arg: string) => 
 }
 
 // A configured alias owns the endpoint, including its credentials, exclusions and disabled state.
-function sameTarget(setting: unknown, entry: Json): boolean {
+export function sameTarget(setting: unknown, entry: Json): boolean {
     if (!isTable(setting)) return false;
     if (typeof entry.url === 'string') return typeof setting.url === 'string' && URL.canParse(setting.url) &&
         URL.canParse(entry.url) && new URL(setting.url).href === new URL(entry.url).href;

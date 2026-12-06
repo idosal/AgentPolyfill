@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "mcp-event-monitor",
   "displayName": "MCP Events monitor",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Receive one immediate alert or collect subscribed events with your next message.",
   "capabilities": {
     "mcpServers": [
