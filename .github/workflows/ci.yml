@@ -2,7 +2,8 @@
 # every plugin manifest are valid JSON, Claude Code's own validator accepts
 # the marketplace and each plugin in this repository, each entry of the
 # marketplace that points into this repository points at a plugin that is
-# there, and the agent-polyfill bundle depends on every polyfill. Each
+# there, the agent-polyfill bundle depends on every polyfill, and each
+# adapter's bundle manifest holds the hash of every file it lists. Each
 # polyfill's own tests run in its own workflow
 # (<plugin>-test.yml), filtered to its folder.
 
@@ -78,6 +79,12 @@ jobs:
           echo "marketplace: $listed"
           echo "bundle:      $bundled"
           [ "$listed" = "$bundled" ] || { echo "::error file=plugins/agent-polyfill/.claude-plugin/plugin.json::its dependencies must be every MCP polyfill in the marketplace: $listed"; exit 1; }
+      # The setup command (examples/plugin-with-polyfill/add-polyfill.cjs)
+      # refuses a copied file whose bytes differ from its entry in the
+      # adapter's bundle-manifest.json, so a rebuilt file needs its hash
+      # written again: node tools/bundle-manifest.mjs
+      - name: Each bundle manifest's hashes match the files it lists
+        run: node tools/bundle-manifest.mjs --check
       - name: Claude Code
         run: npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
       - name: claude plugin validate (the marketplace)

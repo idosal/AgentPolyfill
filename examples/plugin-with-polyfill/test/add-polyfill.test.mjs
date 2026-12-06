@@ -5,6 +5,7 @@
 import { after, afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
@@ -26,6 +27,9 @@ const write = (file, value) => {
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2) + '\n')
 }
+const sha256 = value => createHash('sha256').update(value).digest('hex')
+/** A published file list whose files hold `text` in a stand-in source, with the hashes to match. */
+const standIns = (files, text) => files.map(item => ({ ...item, sha256: sha256(text) }))
 const manifest = { name: 'acme-deploys', version: '1.0.0', description: 'Deploys' }
 const claude = '.claude-plugin/plugin.json'
 const codex = '.codex-plugin/plugin.json'
@@ -1259,7 +1263,7 @@ for (const host of Object.keys(ownerFiles)) {
     for (const { from, to } of data.files) assert.ok(readFileSync(join(p.dir, data.folder, to)).equals(readFileSync(join(adapter, from))), to)
     again(p, ...args)
     const f = bundleSource()
-    const files = data.files.filter(item => item.to !== 'LICENSE')
+    const files = standIns(data.files.filter(item => item.to !== 'LICENSE'), 'revised')
     for (const { from } of files) write(join(f.adapter(host), from), 'revised')
     write(f.description(host), { ...data, files, version: '9.0.0' })
     const settings = join(p.dir, data.folder, 'bundle.json')
@@ -1450,6 +1454,7 @@ test('a changed Muse server registration replaces the managed id and preserves o
   const p = plugin({ [muse]: { ...manifest, capabilities: { mcpServers: [{ id: 'feed' }] } } })
   const f = bundleSource()
   const args = ['--from', f.source, '--host', 'muse', 'events']
+  data.files = standIns(data.files, 'module')
   for (const { from } of data.files) write(join(f.adapter('muse'), from), 'module')
   write(f.description('muse'), data)
   ok(p.run(...args))
@@ -1671,8 +1676,7 @@ for (const transport of ['local', 'HTTP']) {
     const p = both()
     const f = bundleSource()
     const spec = json(f.description('codex'))
-    const { createHash } = await import('node:crypto')
-    spec.files[1].sha256 = createHash('sha256').update('codex license\n').digest('hex')
+    spec.files[1].sha256 = sha256('codex license\n')
     write(f.description('codex'), spec)
     async function check(run) {
       ok(await run(p, 'events'))

@@ -6,42 +6,55 @@
   "files": [
     {
       "from": "mod/hooks/bundled.ts",
-      "to": "hooks/bundled.ts"
+      "to": "hooks/bundled.ts",
+      "sha256": "3c8ee67232c8ee9ec49c1eede18801e3a37050bfa5f8bf485b0e09af1f5d2eea"
     },
     {
       "from": "mod/hooks/runtime.ts",
-      "to": "hooks/runtime.ts"
+      "to": "hooks/runtime.ts",
+      "sha256": "492f3d40e8e223d92e685d22609d9492b48e78bcc5bd30cb5a1817d7b367ef26"
     },
     {
       "from": "mod/hooks/tools.ts",
-      "to": "hooks/tools.ts"
+      "to": "hooks/tools.ts",
+      "sha256": "841108a4aef5da128c42a820c7a4bec1a3c36a7579c8dcb54d778cfd32213b9d"
     },
     {
       "from": "mod/dist/helper.js",
-      "to": "dist/helper.js"
+      "to": "dist/helper.js",
+      "sha256": "455e7e2bf14934935d0313b0f7efe67fd0423dcc20aa0e40a35e289efaa2f21c"
     },
     {
       "from": "mod/dist/package.json",
-      "to": "dist/package.json"
+      "to": "dist/package.json",
+      "sha256": "f48b7e7cb2bab57c6df4aed1f62dc62e7367de676327fe45ad82d9118ceb1f0b"
     },
     {
       "from": "mod/THIRD_PARTY_LICENSES.txt",
-      "to": "THIRD_PARTY_LICENSES.txt"
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "aa8e59c4ad2a5fe958ae409aa254b56c96738c30e057cc0819456c5ff68a6cec"
     },
     {
       "from": "LICENSE",
-      "to": "LICENSE"
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
     },
     {
       "from": "mod/hooks/settings.ts",
-      "to": "hooks/settings.ts"
+      "to": "hooks/settings.ts",
+      "sha256": "982f1d67c349b61e5efeea6fb28d85a22a4737504601ddbf48f43684ea854730"
     },
     {
       "from": "mod/dist/claims.js",
-      "to": "dist/claims.js"
+      "to": "dist/claims.js",
+      "sha256": "c09b10187709740337e615f02e280513abe1c6a37b501ada93e94da0e29dc4f9"
     }
   ],
   "entry": {
-    "claudeHook": { "file": "{folder}/hooks/bundled.ts", "export": "register", "as": "events" }
+    "claudeHook": {
+      "file": "{folder}/hooks/bundled.ts",
+      "export": "register",
+      "as": "events"
+    }
   }
 }
