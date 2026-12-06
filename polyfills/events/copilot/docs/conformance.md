@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Copilot
 
-How this client (the Copilot form of mcp-events, 0.2.1) stands against the
+How this client (the Copilot form of mcp-events, 0.2.2) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the other forms.
@@ -82,7 +82,9 @@ service. A copy serves only its own plugin when the shared claim store is
 unavailable. A partial inventory can also require an owner to serve itself. The winning copy uses the full adapter's
 connection checks, watch confirmation, store, delivery and automation turn
 for each declaring plugin. Server provenance and saved state follow the
-declaring owner. A disabled or unverifiable owner grants no server access.
+declaring owner. A saved off excludes that owner's servers from the combined
+catalog even when its copy starts by default. A disabled or unverifiable
+owner grants no server access.
 
 ## The upstream conformance suite
 

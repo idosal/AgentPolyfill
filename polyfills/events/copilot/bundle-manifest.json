@@ -1,23 +1,23 @@
 {
   "extension": "events",
   "host": "copilot",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "folder": "lib/events",
   "files": [
     {
       "from": "dist/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "af31efa06a884c76fe2077e7db49ec3f72205040910b83b7647dc1cabe4f6bd3"
+      "sha256": "1b11842ecbb7bdadd832fa41d9e2350e0d1aa99f323219b9d4bb997794b2e9cc"
     },
     {
       "from": "dist/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "681839c6031135db2da6b2542674608037458a0642eb3946b93afb49312d9848"
+      "sha256": "31038b9f56f586cab226f814754a5a441f6add25bccbe8cbce00aaaac62d5e4e"
     },
     {
       "from": "dist/release.json",
       "to": "release.json",
-      "sha256": "70e2bdf873a5b2238708e760a7cbc5115eedb0a6b5929f69f8a12a5debd164b9"
+      "sha256": "2e5379c13799a4ace2b86f348f498726a9d0b0586838a835bb7211931c8afb68"
     },
     {
       "from": "LICENSE",
@@ -28,6 +28,11 @@
       "from": "plugin/THIRD_PARTY_LICENSES.txt",
       "to": "THIRD_PARTY_LICENSES.txt",
       "sha256": "2a72fd47079b585f274c4ac62b5bab1a0d8cc61673409be96ba581ca84603492"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "356013887297bdab0524b62f2f3d2e20c2a9149e77e4b0f6c7821374059fa767"
     }
   ],
   "entry": {
@@ -60,7 +65,7 @@
         "const { inspect } = await import(module.href);",
         "const pending = await inspect();",
         "if (!pending) process.exit(0);",
-        "pending.finished.then(() => process.exit(0), () => process.exit(1));"
+        "pending.finished.then(() => { if (!pending.mounted) process.exit(0); }, () => process.exit(1));"
       ]
     }
   }

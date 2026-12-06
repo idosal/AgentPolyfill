@@ -7,7 +7,9 @@ import { localLock, sharedClaims } from './bundle-lock.ts';
 import { THREAD_ID } from '../../codex/src/waker.ts';
 import { allocate, environmentFor, inventory, type Member } from './bundle.ts';
 import { sessionBudget } from './bundle-wake.ts';
-import { changeChoice, choice, saveChoice, terminalOpen } from './choice.ts';
+import { changeChoice, choice, firstUnavailableNotice, saveChoice, terminalOpen } from './choice.ts';
+import { choiceCommand, shellQuote } from './choice-command.ts';
+import { rememberMount } from './mounted-copies.ts';
 import { copilotHome } from './copilot-config.ts';
 import { start, type JoinedSession } from './main.ts';
 import { rendezvous, replyInventory, requestInventory } from './session-inventory.ts';
@@ -36,48 +38,91 @@ export async function inspect() {
     const home = copilotHome(process.env), id = session.sessionId;
     if (!THREAD_ID.test(id) || id !== process.env.SESSION_ID) return;
     const folder = realpathSync(dirname(fileURLToPath(import.meta.url)));
+    const firstMessage = new AbortController();
+    const off = session.on('user.message', e => { if (isThePersons(e.data, e.agentId)) firstMessage.abort(); });
     const rows = async () => (await session.rpc?.plugins?.list?.())?.plugins ?? [];
     const plugins = await startupRows(session);
     const listing = async () => inventory(await rows(), home);
     const self = inventory(plugins, home).find(m => m.folder === folder);
-    await replyInventory(rendezvous(home, id, folder), self ? plugins : []);
-    if (!self?.ask || self.permitted || choice(home, self.key)) return;
-    // Return control to Copilot so a terminal can finish opening during first-run folder trust.
+    try {
+        await replyInventory(rendezvous(home, id, folder), self ? plugins : []);
+    } catch (error) { off(); throw error; }
+    if (!self) { off(); return; }
+    let forgetMount;
+    try { forgetMount = rememberMount(home, id, self); }
+    catch { await report(session, 'Events could not record the folder for ' + self.owner + '. Check permissions on events-mounts in your Copilot home.'); }
+    if (forgetMount) {
+        process.once('exit', forgetMount);
+        const end = () => process.exit(0);
+        session.on('session.shutdown', end);
+        for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, end);
+    }
     const finished = (async () => {
-        let received!: () => void;
-        const firstMessage = new Promise<void>(resolve => { received = resolve; });
-        const off = session.on('user.message', e => { if (isThePersons(e.data, e.agentId)) received(); });
         try {
-            for (let n = 0; n < 10 && !terminalOpen(home, id); n++) await delay(80);
-            if (!terminalOpen(home, id)) await firstMessage;
-            if (terminalOpen(home, id)) await askOwner(session, home, self, listing);
+            if (!self.ask || self.permitted || choice(home, self.key)) return;
+            while (!terminalOpen(home, id)) {
+                if (firstMessage.signal.aborted) {
+                    if (!(await listing()).some(m => m.key === self.key) || choice(home, self.key)) return;
+                    if (terminalOpen(home, id)) break;
+                    await reportUnavailable(session, home, self);
+                    return;
+                }
+                try { await delay(80, undefined, { signal: firstMessage.signal }); }
+                catch (error) { if (!firstMessage.signal.aborted) throw error; }
+            }
+            await askOwner(session, home, self, listing);
         } finally { off(); }
     })();
-    return { finished };
+    return { finished, mounted: !!forgetMount };
+}
+
+function question(owner: Member) {
+    return `Turn on Events for ${owner.owner}? ${owner.owner}'s servers can then notify Copilot (for example when a job finishes), and Copilot starts a turn in this session when they do.`;
+}
+
+function change(owner: Member, answer: 'on' | 'off') {
+    const mount = owner.origin.startsWith('path:') ? 'Keep copilot --experimental --plugin-dir ' + shellQuote(owner.root) + ' open. ' : '';
+    return mount + 'To turn it ' + answer + ', run ' + choiceCommand(owner.folder, owner.owner, owner.origin, answer);
+}
+
+async function reportUnavailable(session: Session, home: string, owner: Member) {
+    if (firstUnavailableNotice(home, owner.key)) {
+        await report(session, question(owner) + ' Events for ' + owner.owner + ' is off because Copilot could not show the question. ' + change(owner, 'on'));
+    }
+}
+
+async function report(session: Session, text: string) {
+    if (session.log) {
+        try { await session.log(text); return; }
+        catch { /* Some hosts have no session timeline. */ }
+    }
+    process.stderr.write(text + '\n');
 }
 
 async function askOwner(session: Session, home: string, owner: Member, listing: () => Promise<Member[]>) {
-    const change = 'Run node choice.mjs ' + owner.owner + ' ' + ("'" + owner.origin.replaceAll("'", "'\"'\"'") + "'") + ' on in the bundle folder, then reload plugins.';
     let granted = false;
     await changeChoice(home, owner.key, async () => {
         if (choice(home, owner.key) || !(await listing()).some(m => m.key === owner.key)) return;
         let answer: string | null;
         try {
-            if (!session.capabilities?.ui?.elicitation || !session.ui?.select) throw Error('No terminal dialog.');
-            answer = await session.ui.select('Turn on Events for ' + owner.owner + ' so its servers can wake this session when a watch receives an event?', ['Not now', 'Turn on']);
+            if (!session.capabilities?.ui?.elicitation || !session.ui?.select) throw Error();
+            answer = await session.ui.select(question(owner), ['Not now', 'Turn on']);
         } catch {
-            if (!terminalOpen(home, session.sessionId)) return;
-            await session.log?.(owner.owner + ' Events is off because this host cannot ask. ' + change);
-            saveChoice(home, owner.key, 'off');
+            if ((await listing()).some(m => m.key === owner.key)) {
+                if (terminalOpen(home, session.sessionId)) saveChoice(home, owner.key, 'off');
+                await reportUnavailable(session, home, owner);
+            }
             return;
         }
         if (!(await listing()).some(m => m.key === owner.key)) return;
-        saveChoice(home, owner.key, answer === 'Turn on' ? 'on' : 'off');
         granted = answer === 'Turn on';
+        const state = granted ? 'on' : 'off';
+        saveChoice(home, owner.key, state);
+        await report(session, 'Events for ' + owner.owner + ' is ' + state + '. ' + change(owner, granted ? 'off' : 'on'));
     });
     if (granted) {
         try { await session.rpc!.plugins!.reload!(); }
-        catch { await session.log?.('Events is on for ' + owner.owner + '. Reload plugins to use it.'); }
+        catch { await report(session, 'Restart this Copilot session to use Events for ' + owner.owner + '.'); }
     }
 }
 

@@ -53,18 +53,31 @@ try {
         await delay(50);
     }
     const a = plugin(dir, 'alpha'), b = plugin(dir, 'beta');
-    const roots = [a.rootPath, b.rootPath];
     const claimsDir = join(env.COPILOT_HOME, 'events-claims');
-    for (const mode of ['bundled', 'separate', 'full', 'unattended']) {
+    const sessions = join(env.COPILOT_HOME, 'session-state');
+    const modes = ['bundled', 'separate', 'full', 'unattended', 'repeat-unattended'];
+    if (process.argv.includes('--terminal')) modes.push('saved-off');
+    for (const mode of modes) {
         const full = mode === 'full';
         const separate = mode === 'separate';
-        const unattended = mode === 'unattended';
+        const unattended = mode.endsWith('unattended');
+        const savedOff = mode === 'saved-off';
+        if (savedOff) {
+            // The terminal switches default-on beta off with its own choice.mjs before any setup question.
+            const terminal = spawnSync('python3', [join(adapter, 'test/terminal-choice.py'), process.execPath, join(runtime, 'index.js'), '--experimental',
+                '--allow-all-tools', '--plugin-dir', a.rootPath, '--plugin-dir', b.rootPath], { cwd: dir, env: { ...env, TERM: 'xterm-256color', FAKE_MODEL_LOG: modelLog }, encoding: 'utf8', timeout: 60000 });
+            assert.equal(terminal.status, 0, terminal.stderr || terminal.stdout);
+            console.log(terminal.stdout.trim());
+        }
+        const owners = savedOff ? [a, b, plugin(dir, 'gamma')] : [a, b];
+        const roots = owners.map(p => p.rootPath);
+        const leader = unattended ? b : a;
+        const previousSessions = new Set(existsSync(sessions) ? readdirSync(sessions) : []);
         if (separate) chmodSync(claimsDir, 0o755);
         if (unattended) write(join(a.rootPath, 'nested/arbitrary copy/bundle.json'), { ask: true });
         const paths = full ? [...roots, join(adapter, 'plugin')] : roots;
         const calls = separate ? 'CALL alpha_events_list_event_types {} ;; CALL beta_events_list_event_types {}'
-            : full ? 'CALL list_event_types {}' : unattended ? 'CALL beta_events_list_event_types {}'
-            : 'CALL alpha_events_list_event_types {}';
+            : full ? 'CALL list_event_types {}' : 'CALL ' + leader.name + '_events_list_event_types {}';
         const offset = readFileSync(modelLog).length;
         const child = launch(process.execPath, [join(runtime, 'index.js'), '--experimental', ...paths.flatMap(p => ['--plugin-dir', p]), '--allow-all-tools', '-p', calls]);
         let out = '';
@@ -78,17 +91,21 @@ try {
         const tools = new Set(lines.flatMap(l => l.tools || []));
         const results = lines.flatMap(l => l.msgs || []).filter(m => m.role === 'tool').map(m => JSON.stringify(m.content));
         assert.equal(code, 0, out);
-        for (const owner of [a, b]) {
+        for (const owner of owners) {
             const name = owner.name + '_events_list_event_types';
-            assert.equal(tools.has(name), separate || (!full && owner === (unattended ? b : a)), name + '\n' + out);
-            if (unattended && owner === a) {
-                assert.ok(!results.some(s => s.includes('alpha-server')));
+            assert.equal(tools.has(name), separate || (!full && owner === leader), name + '\n' + out);
+            if ((unattended && owner === a) || (savedOff && owner === b)) {
+                assert.ok(!results.some(s => s.includes(owner.name + '-server')));
                 continue;
             }
             assert.ok(results.some(s => s.includes(owner.name + '-server') && s.includes('ticket.created')), owner.name + '\n' + out);
         }
         assert.equal(tools.has('list_event_types'), full);
-        if (!full) assert.equal([...tools].filter(n => /^(alpha|beta)_events_/.test(n)).length, separate ? 12 : 6);
+        if (!full) assert.equal([...tools].filter(n => /^(alpha|beta|gamma)_events_/.test(n)).length, separate ? 12 : 6);
+        if (savedOff) {
+            console.log('PASS alpha served alpha and gamma with default-on beta switched off.');
+            continue;
+        }
         if (separate) {
             for (const result of results) assert.ok(!(result.includes('alpha-server') && result.includes('beta-server')));
             chmodSync(claimsDir, 0o700);
@@ -98,7 +115,13 @@ try {
         if (full) assert.ok(![...tools].some(n => /^(alpha|beta)_events_/.test(n)));
         if (unattended) {
             assert.ok(!existsSync(join(env.COPILOT_HOME, 'events-choices')));
-            console.log('PASS unattended session left the unanswered owner off and saved no choice.');
+            const notice = 'Events for alpha is off because Copilot could not show the question.';
+            const reported = [out, ...readdirSync(sessions).filter(id => !previousSessions.has(id)).flatMap(id => {
+                const events = join(sessions, id, 'events.jsonl');
+                return existsSync(events) ? [readFileSync(events, 'utf8')] : [];
+            })].some(text => text.includes(notice) && text.includes('choice.mjs'));
+            assert.equal(reported, mode === 'unattended', mode + ' notice');
+            console.log('PASS ' + mode + ' session showed the expected notice count and saved no choice.');
             continue;
         }
         if (!full) {
@@ -108,12 +131,5 @@ try {
             assert.ok(existsSync(claimsDir));
         }
         console.log(full ? 'PASS full plugin served both plugin servers with bundled tools absent.' : 'PASS one extension process served both owners with six tools.');
-    }
-    if (process.argv.includes('--terminal')) {
-        write(join(a.rootPath, 'nested/arbitrary copy/bundle.json'), { ask: true });
-        const terminal = spawnSync('python3', [join(adapter, 'test/terminal-choice.py'), process.execPath, join(runtime, 'index.js'), '--experimental',
-            '--allow-all-tools', '--plugin-dir', a.rootPath, '--plugin-dir', b.rootPath], { cwd: dir, env: { ...env, TERM: 'xterm-256color', FAKE_MODEL_LOG: modelLog }, encoding: 'utf8', timeout: 60000 });
-        assert.equal(terminal.status, 0, terminal.stderr || terminal.stdout);
-        console.log(terminal.stdout.trim());
     }
 } finally { cleanup(); process.removeListener('exit', cleanup); }

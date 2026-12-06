@@ -38,7 +38,7 @@ export function sessionBudget(home: string, session: JoinedSession, env: NodeJS.
                 if (gate.kind === 'paused' || gate.kind === 'wait') return held;
                 if (gate.kind === 'notice') b.handNotice();
                 else if (!b.handBatch([], 0)) return { ok: false, why: 'Could not record the wake allowance.' };
-                const msg = gate.kind === 'notice' ? '[mcp-events] ' + owner + ' has events waiting. This session reached its hourly Events wake limit.' : text;
+                const msg = gate.kind === 'notice' ? '[Events] ' + owner + ' has events waiting. This session reached its hourly Events wake limit.' : text;
                 const result = await sendWake(session, msg, Number(env.MCP_EVENTS_SEND_TIMEOUT_MS ?? 60000));
                 if (gate.kind === 'notice') {
                     if (result.ok || result.maybe) b.pause();

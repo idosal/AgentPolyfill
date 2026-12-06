@@ -9,6 +9,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -27,6 +28,7 @@ chosen = False
 trusted = False
 watch_sent = False
 confirmed = False
+reversal_shown = False
 emitted = False
 passed = False
 home = Path(os.environ["COPILOT_HOME"])
@@ -41,6 +43,8 @@ try:
             except OSError:
                 break
         text = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output)
+        if b"Events for alpha is on." in text and b"choice.mjs" in text:
+            reversal_shown = True
         if b"Do you trust the files in this folder?" in text and not trusted:
             os.write(fd, b"\r")
             trusted = True
@@ -86,8 +90,15 @@ try:
             wake = any(m["role"] == "user" and "Read event IDs with alpha_events_get_event" in str(m.get("content")) for m in messages)
             fetched = any(m["role"] == "tool" and "T-555" in str(m.get("content")) for m in messages)
             if wake and fetched:
+                if not reversal_shown:
+                    raise RuntimeError("Copilot did not show the Events confirmation and reversal command.")
+                for owner, answer in [("alpha", "off"), ("alpha", "on"), ("beta", "off")]:
+                    script = Path.cwd() / owner / "nested/arbitrary copy/choice.mjs"
+                    result = subprocess.run([sys.argv[1], str(script), answer], capture_output=True, text=True, timeout=15)
+                    if result.returncode or f"Events for {owner} is {answer}." not in result.stdout:
+                        raise RuntimeError("The running mount could not change its answer: " + result.stderr)
                 passed = True
-                print("PASS native consent, watch confirmation, idle wake and event retrieval.")
+                print("PASS native consent, visible reversal command, watch confirmation, idle wake, event retrieval and directory-mount settings.")
                 break
         time.sleep(0.05)
     else:

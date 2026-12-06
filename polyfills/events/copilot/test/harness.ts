@@ -215,10 +215,10 @@ export function eventIdsIn(recentEventsText: string): string[] {
 }
 
 /** Until the session's watches are all active: the server has confirmed the subscription. */
-export async function untilActive(e: Extension, timeoutMs = 15000): Promise<void> {
+export async function untilActive(e: Extension, timeoutMs = 15000, tool = 'list_watches'): Promise<void> {
     await waitFor(
         async () => {
-            const list = JSON.parse((await e.call('list_watches', {})).text.split('\n\n')[0]!) as { status: string }[];
+            const list = JSON.parse((await e.call(tool, {})).text.split('\n\n')[0]!) as { status: string }[];
             return list.length > 0 && list.every((w) => w.status === 'active');
         },
         timeoutMs,

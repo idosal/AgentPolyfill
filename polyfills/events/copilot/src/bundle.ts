@@ -34,30 +34,35 @@ function member(p: InstalledPlugin, home: string) {
     if (typeof pointer.folder !== 'string' || isAbsolute(pointer.folder) || pointer.folder.split(/[/\\]/).includes('..')) return;
     const folder = inside(root, resolve(root, pointer.folder));
     inside(folder, join(folder, 'bundle.mjs'));
+    inside(folder, join(folder, 'choice.mjs'));
     const release = metadata(folder, join(folder, 'release.json'));
     if (release.extension !== 'events' || release.host !== 'copilot' || typeof release.version !== 'string') return;
     const origin = p.marketplace ? 'marketplace:' + p.marketplace : p.directSourceId ? 'direct:' + p.directSourceId : 'path:' + root;
     const key = ownerKey(p.name, origin);
     const { ask, combine } = readSettings(join(folder, 'bundle.json'));
     return { owner: p.name, root, folder, key, origin, version: release.version as string,
-        plugin: p, ask, combine, permitted: !ask || choice(home, key) === 'on' };
+        plugin: p, ask, combine, permitted: (choice(home, key) ?? (ask ? 'off' : 'on')) === 'on' };
 }
 
 export type Member = NonNullable<ReturnType<typeof member>>;
+
+// Settings can be changed for disabled installations and for same-named copies.
+export function installedMembers(plugins: InstalledPlugin[], home: string): Member[] {
+    const copies: Member[] = [];
+    for (const plugin of plugins) {
+        try {
+            const copy = member(plugin, home);
+            if (copy) copies.push(copy);
+        } catch { /* Unreadable metadata cannot identify this installation. */ }
+    }
+    return copies;
+}
 
 export function inventory(plugins: InstalledPlugin[], home: string): Member[] {
     if (!Array.isArray(plugins) || plugins.some(p => !p || typeof p.name !== 'string' || typeof p.enabled !== 'boolean')
         || plugins.some(p => p.enabled && p.name === 'mcp-events')) return [];
     const enabled = plugins.filter(p => p.enabled);
-    const copies: Member[] = [];
-    for (const p of enabled) {
-        if (enabled.filter(other => other.name === p.name).length !== 1) continue;
-        try {
-            const copy = member(p, home);
-            if (copy) copies.push(copy);
-        } catch { /* Unreadable metadata cannot authorize this installation. */ }
-    }
-    return copies;
+    return installedMembers(enabled.filter(p => enabled.filter(other => other.name === p.name).length === 1), home);
 }
 
 export async function allocate(self: Member, members: Member[], store: ReturnType<typeof createClaimStore>) {

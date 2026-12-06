@@ -25,13 +25,23 @@ export function saveChoice(home: string, key: string, answer: 'on' | 'off' | 're
     } finally { rmSync(tmp, { force: true }); }
 }
 
-export function terminalOpen(home: string, id: string) {
+export function firstUnavailableNotice(home: string, key: string) {
+    const dir = join(home, 'events-notices');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try { writeFileSync(join(dir, key), '', { flag: 'wx', mode: 0o600 }); return true; }
+    catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw e;
+    }
+}
+
+export function terminalOpen(home: string, id: string, hostPid = process.ppid) {
     try {
         const row = JSON.parse(readFileSync(join(home, 'open-sessions-state.json'), 'utf8'))[id];
-        const file = join(home, 'session-state', id, 'inuse.' + process.ppid + '.lock');
+        const file = join(home, 'session-state', id, 'inuse.' + hostPid + '.lock');
         const created = statSync(file).birthtimeMs;
         return row?.schemaVersion === 1 && created > 0 && Date.parse(row.openedAt) >= Math.floor(created)
-            && readFileSync(file, 'utf8').trim() === String(process.ppid);
+            && readFileSync(file, 'utf8').trim() === String(hostPid);
     } catch { return false; }
 }
 

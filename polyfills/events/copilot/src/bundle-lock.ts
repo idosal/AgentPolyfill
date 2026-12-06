@@ -1,7 +1,6 @@
 // An exclusive SQLite transaction is released by the OS when the process exits.
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { createClaimStore } from '../../core/src/bundle/index.ts';
 import { privateDirectory } from './session-inventory.ts';
 
@@ -16,6 +15,7 @@ export function localLock(home: string, session: string, key: string) {
     const dir = join(home, 'events-locks');
     privateDirectory(dir);
     const name = createHash('sha256').update(JSON.stringify([session, key])).digest('hex');
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
     const db = new DatabaseSync(join(dir, name));
     try { db.exec('BEGIN EXCLUSIVE'); }
     catch (error) {

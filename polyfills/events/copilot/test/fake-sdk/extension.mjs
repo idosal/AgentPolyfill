@@ -45,7 +45,7 @@ export async function joinSession(config = {}) {
     let inventoryReads = 0;
     const session = {
         sessionId: process.env.SESSION_ID,
-        capabilities: { ui: { elicitation: true } },
+        capabilities: { ui: { elicitation: !process.env.FAKE_NO_DIALOG } },
         on(type, fn) {
             const l = { type, fn };
             listeners.push(l);
@@ -61,7 +61,7 @@ export async function joinSession(config = {}) {
                 waitingSends.set(id, { resolve, reject });
             });
         },
-        async log(text) { out({ t: 'notice', text }); },
+        async log(text) { if (process.env.FAKE_BROKEN_LOG) throw Error('No timeline'); out({ t: 'notice', text }); },
         ui: {
             async select(message, options) {
                 return dialog('select', message, options);
@@ -72,7 +72,7 @@ export async function joinSession(config = {}) {
         },
         rpc: {
             plugins: {
-                async reload() { out({ t: "reload" }); },
+                async reload() { if (process.env.FAKE_RELOAD_FAILS) throw Error('Cannot reload'); out({ t: "reload" }); },
                 async list() {
                     if (defs.length && JSON.parse(process.env.FAKE_INVENTORY_FAILURES || '[]').includes(++inventoryReads)) {
                         await new Promise(resolve => setTimeout(resolve, 150));

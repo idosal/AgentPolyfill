@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 // @ts-expect-error JavaScript fixture also runs directly with Node.
 import { adapter, plugin, read, write } from './bundle-fixture.mjs';
-import { Extension, newSession, temp, waitFor, world } from './harness.ts';
+import { ROOT, Extension, newSession, sleep, temp, untilActive, waitFor, world } from './harness.ts';
+import { ownerKey } from '../src/choice.ts';
 import type { InstalledPlugin } from '../src/plugin-servers.ts';
 
 const folder = 'nested/arbitrary copy';
@@ -23,6 +25,7 @@ test('the manifest installs a relocatable copy, license and owner entry', () => 
     for (const f of m.files) assert.ok(readFileSync(file(a, f.to)).equals(readFileSync(join(adapter, f.from))));
     assert.ok(existsSync(file(a, 'LICENSE')) && existsSync(file(a, 'THIRD_PARTY_LICENSES.txt')));
     assert.ok(existsSync(entry(a)));
+    assert.match(readFileSync(file(a, 'README.md'), 'utf8'), /Events from AgentPolyfill/);
     const odd = 'vendor/quoted "names"/$& #1';
     const named = plugin(temp(), 'maps', { folder: odd });
     assert.equal(read(join(named.rootPath, 'extensions/maps-events/events.json')).folder, odd);
@@ -59,18 +62,20 @@ function rig() {
     const rows = [alpha, beta, bare];
     const configured = rows.map(p => ({ name: p.name + '-server', source: 'plugin', sourcePlugin: p.name, sourcePluginVersion: p.version, enabled: true }));
     const children: Extension[] = [];
-    const launch = (p: InstalledPlugin, session: string, options: { rows?: InstalledPlugin[]; interactive?: boolean; answer?: string; off?: boolean; failures?: number[]; noUid?: boolean } = {}) => {
+    const openTerminal = (session: string) => {
+        const lock = join(w.copilotHome, 'session-state', session, 'inuse.' + process.pid + '.lock');
+        mkdirSync(join(lock, '..'), { recursive: true });
+        writeFileSync(lock, String(process.pid));
+        write(join(w.copilotHome, 'open-sessions-state.json'), { [session]: { schemaVersion: 1, openedAt: new Date(Math.ceil(statSync(lock).birthtimeMs) + 1).toISOString() } });
+    };
+    const launch = (p: InstalledPlugin, session: string, options: { rows?: InstalledPlugin[]; interactive?: boolean; manualMessage?: boolean; answer?: string; off?: boolean; failures?: number[]; noUid?: boolean; brokenLog?: boolean; noDialog?: boolean; reloadFails?: boolean } = {}) => {
         const listing = join(w.dir, newSession());
         write(listing, options.rows ?? rows);
-        if (options.interactive) {
-            const lock = join(w.copilotHome, 'session-state', session, 'inuse.' + process.pid + '.lock');
-            mkdirSync(join(lock, '..'), { recursive: true });
-            writeFileSync(lock, String(process.pid));
-            write(join(w.copilotHome, 'open-sessions-state.json'), { [session]: { schemaVersion: 1, openedAt: new Date(Math.ceil(statSync(lock).birthtimeMs) + 1).toISOString() } });
-        }
+        if (options.interactive) openTerminal(session);
         const env = w.env(session, {
-            FAKE_INVENTORY_FAILURES: JSON.stringify(options.failures ?? []), FAKE_NO_POSIX_UID: options.noUid ? '1' : undefined,
-            COPILOT_PLUGIN_ROOT: p.rootPath, FAKE_COPILOT_PLUGINS: listing, FAKE_UI: options.answer, FAKE_PROMPT_MODE: options.interactive ? '' : '1',
+            FAKE_BROKEN_LOG: options.brokenLog ? '1' : undefined, FAKE_NO_DIALOG: options.noDialog ? '1' : undefined,
+            FAKE_RELOAD_FAILS: options.reloadFails ? '1' : undefined, FAKE_INVENTORY_FAILURES: JSON.stringify(options.failures ?? []), FAKE_NO_POSIX_UID: options.noUid ? '1' : undefined,
+            COPILOT_PLUGIN_ROOT: p.rootPath, FAKE_COPILOT_PLUGINS: listing, FAKE_UI: options.answer, FAKE_PROMPT_MODE: options.interactive || options.manualMessage ? '' : '1',
             MCP_EVENTS_WAKE_GAP_S: '0', MCP_EVENTS_CONFIG: join(w.copilotHome, 'mcp-config.json'), MCP_EVENTS_OFF: options.off ? '1' : undefined,
             FAKE_COPILOT_CONFIGURED: JSON.stringify([...configured, { name: 'tickets', enabled: true, source: 'user' }])
         });
@@ -80,7 +85,10 @@ function rig() {
         return Object.assign(child, { inspector, owner: p.name });
     };
     const stop = async () => { for (const child of children.splice(0)) await child.stop(); };
-    return { w, alpha, beta, bare, rows, launch, stop };
+    const registry = join(w.dir, 'installed.json');
+    write(registry, rows);
+    const cliEnv = w.env(newSession(), { TEST_ROWS: registry, NODE_OPTIONS: '--require=' + JSON.stringify(join(ROOT, 'test/fake-sdk/installed.cjs')) });
+    return { w, alpha, beta, bare, rows, launch, stop, cliEnv, openTerminal };
 }
 
 const toolsOn = async (child: Extension & { owner: string }, owners: string[]) => {
@@ -112,10 +120,12 @@ test('a manifest-only copy serves only its declaring plugins, preserves watch co
     assert.equal((await leader.call('alpha_events_watch_event', args)).isError, true);
     leader.uiMode('yes');
     assert.equal((await leader.call('alpha_events_watch_event', args)).isError, false);
-    assert.match(leader.asked.at(-1)!.message, /beta/);
+    assert.match(leader.asked.at(-1)!.message, /Allow beta's server "beta-server" to notify Copilot about "ticket.created"\?/);
+    assert.doesNotMatch(leader.asked.at(-1)!.message, /MCP server|mcp-events|a watch/);
     const upstream = join(r.beta.rootPath!, 'upstream.jsonl');
     const emit = (id: number) => writeFileSync(upstream, JSON.stringify({ eventId: 'item-' + id, name: 'ticket.created',
         timestamp: new Date().toISOString(), data: { ticketId: 'T-' + id } }) + '\n', { flag: 'a' });
+    await untilActive(leader, undefined, 'alpha_events_list_watches');
     emit(1);
     await waitFor(() => leader.sent.some(s => /beta/.test(s.options.prompt)));
     assert.equal((await leader.call('alpha_events_get_event', { id: 'e1' })).isError, true);
@@ -126,6 +136,7 @@ test('a manifest-only copy serves only its declaring plugins, preserves watch co
     await toolsOn(next, ['beta']);
     assert.match((await next.call('beta_events_list_watches')).text, /beta-server/);
     assert.match((await next.call('beta_events_get_event', { id: 'e1' })).text, /T-1/);
+    await untilActive(next, undefined, 'beta_events_list_watches');
     emit(2);
     await waitFor(() => next.sent.some(s => /beta/.test(s.options.prompt)));
     assert.match((await next.call('beta_events_get_event', { id: 'e2' })).text, /T-2/);
@@ -140,22 +151,46 @@ test('full plugin and off switch leave no tools, question or service', async t =
     }
 });
 
+test('a saved off before any question stops a default copy alone and in a combined group', async t => {
+    const r = rig(); t.after(r.stop);
+    const gamma = copy(r.w.dir, 'gamma');
+    const answer = (value: string) => execFileSync(process.execPath, [file(r.beta, 'choice.mjs'), value], { env: r.cliEnv });
+    answer('off');
+    const alone = r.launch(r.beta, newSession(), { rows: [r.beta], interactive: true });
+    await quiet(alone); await quiet(alone.inspector);
+    assert.deepEqual(alone.inspector.asked, []);
+    const rows = [r.alpha, r.beta, gamma];
+    const id = newSession(), leader = r.launch(r.alpha, id, { rows }), disabled = r.launch(r.beta, id, { rows });
+    await toolsOn(leader, ['alpha', 'gamma']); await quiet(disabled);
+    assert.equal((await leader.call('alpha_events_list_event_types', { plugin: 'beta' })).isError, true);
+    await r.stop();
+    answer('on');
+    const enabled = r.launch(r.alpha, newSession(), { rows });
+    await toolsOn(enabled, ['alpha', 'beta', 'gamma']);
+    assert.match((await enabled.call('alpha_events_list_event_types', { plugin: 'beta' })).text, /beta-server/);
+});
+
 for (const answer of ['yes', 'no', 'cancel']) test('a native ' + answer + ' is remembered per owner, can be reset, and an unattended session records nothing', async t => {
     const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
     write(file(r.alpha, 'bundle.json'), { ask: true });
     const launch = (interactive: boolean, mode = answer) => r.launch(r.alpha, newSession(), { rows: [r.alpha], interactive, answer: mode });
     const unattended = launch(false); await quiet(unattended); await quiet(unattended.inspector); assert.equal(unattended.inspector.asked.length, 0);
+    assert.match(unattended.inspector.notices.join(' '), /Events for alpha is off.*choice.mjs' alpha marketplace:local on/);
+    assert.equal(existsSync(join(r.w.copilotHome, 'events-choices')), false);
     const first = launch(true);
     await quiet(first.inspector);
     assert.equal(first.inspector.reload, answer === 'yes');
     assert.deepEqual(first.inspector.asked.map(a => a.options), [['Not now', 'Turn on']]);
-    assert.match(first.inspector.asked[0]!.message, /alpha/);
+    assert.equal(first.inspector.asked[0]!.message, "Turn on Events for alpha? alpha's servers can then notify Copilot (for example when a job finishes), and Copilot starts a turn in this session when they do.");
+    const state = answer === 'yes' ? 'on' : 'off';
+    const reverse = state === 'on' ? 'off' : 'on';
+    assert.deepEqual(first.inspector.notices, [`Events for alpha is ${state}. To turn it ${reverse}, run node '${realpathSync(file(r.alpha, 'choice.mjs'))}' alpha marketplace:local ${reverse}`]);
     await r.stop();
     const again = launch(false);
     if (answer === 'yes') await toolsOn(again, ['alpha']); else await quiet(again);
     assert.equal(again.asked.length, 0);
     await r.stop();
-    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'reset'], { env: r.w.env(newSession()) });
+    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'reset'], { env: r.cliEnv });
     const reset = launch(true, 'yes'); await quiet(reset.inspector); assert.equal(reset.inspector.asked.length, 1); assert.equal(reset.inspector.reload, true);
 });
 
@@ -255,15 +290,115 @@ test('a throwing terminal dialog leaves Events off and shows the manual switch o
     const launch = () => r.launch(r.alpha, newSession(), { rows: [r.alpha], interactive: true, answer: 'none' });
     const first = launch();
     await quiet(first.inspector);
-    assert.match(first.inspector.notices.join(' '), /choice.mjs alpha/);
+    assert.deepEqual(first.inspector.notices, [`Turn on Events for alpha? alpha's servers can then notify Copilot (for example when a job finishes), and Copilot starts a turn in this session when they do. Events for alpha is off because Copilot could not show the question. To turn it on, run node '${realpathSync(file(r.alpha, 'choice.mjs'))}' alpha marketplace:local on`]);
     const second = launch();
     await quiet(second.inspector);
     assert.equal(second.inspector.asked.length + second.inspector.notices.length, 0);
-    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'on'], { env: r.w.env(newSession()) });
+    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'on'], { env: r.cliEnv });
     const enabled = launch(); await toolsOn(enabled, ['alpha']);
     await r.stop();
-    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'off'], { env: r.w.env(newSession()) });
+    execFileSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'alpha', 'marketplace:local', 'off'], { env: r.cliEnv });
     const disabled = launch(); await quiet(disabled); await quiet(disabled.inspector); assert.deepEqual(disabled.inspector.asked, []);
+});
+
+test('a terminal without dialogs or a working timeline still saves off and reports the reversal on stderr', async t => {
+    const r = rig(); t.after(r.stop);
+    write(file(r.alpha, 'bundle.json'), { ask: true });
+    const first = r.launch(r.alpha, newSession(), { interactive: true, noDialog: true, brokenLog: true });
+    await quiet(first.inspector);
+    assert.deepEqual(first.inspector.asked, []);
+    assert.match(first.inspector.stderr, /Events for alpha is off.*choice.mjs' alpha marketplace:local on/);
+    const again = r.launch(r.alpha, newSession(), { interactive: true, answer: 'yes' });
+    await quiet(again.inspector);
+    assert.deepEqual(again.inspector.asked, []);
+    assert.equal(again.inspector.reload, false);
+});
+
+test('a slow terminal shows the question without an unattended notice', async t => {
+    const r = rig(); t.after(r.stop);
+    write(file(r.alpha, 'bundle.json'), { ask: true });
+    const id = newSession(), child = r.launch(r.alpha, id, { manualMessage: true });
+    await quiet(child);
+    await sleep(1000);
+    assert.equal(child.inspector.notices.length, 0);
+    r.openTerminal(id);
+    await waitFor(() => child.inspector.asked.length === 1);
+    await quiet(child.inspector);
+    assert.equal(child.inspector.notices.length, 1);
+    assert.ok(child.inspector.notices[0]!.startsWith('Events for alpha is on.'));
+});
+
+test('concurrent unattended sessions show one off notice per answer key and leave the question pending', async t => {
+    const r = rig(); t.after(r.stop);
+    write(file(r.alpha, 'bundle.json'), { ask: true });
+    const start = (p: InstalledPlugin) => r.launch(p, newSession(), { rows: [p] }).inspector;
+    const first = start(r.alpha), second = start(r.alpha);
+    await Promise.all([quiet(first), quiet(second)]);
+    assert.equal(first.notices.length + second.notices.length, 1);
+    const later = start(r.alpha); await quiet(later);
+    assert.deepEqual(later.notices, []);
+    const otherCopy = { ...r.alpha, marketplace: 'elsewhere' };
+    const other = start(otherCopy); await quiet(other);
+    assert.equal(other.notices.length, 1);
+    const unavailable = r.launch(otherCopy, newSession(), { rows: [otherCopy], interactive: true, noDialog: true });
+    await quiet(unavailable.inspector);
+    assert.deepEqual(unavailable.inspector.notices, []);
+    const interactive = r.launch(r.alpha, newSession(), { interactive: true });
+    await quiet(interactive.inspector);
+    assert.equal(interactive.inspector.asked.length, 1);
+});
+
+test('a mount registry failure reports one line and still serves the directory plugin', async t => {
+    const r = rig(); t.after(r.stop);
+    const mount = { ...r.alpha, marketplace: '' };
+    const registry = join(r.w.copilotHome, 'events-mounts');
+    if (process.platform === 'win32') writeFileSync(registry, 'unusable');
+    else { mkdirSync(registry); chmodSync(registry, 0o755); }
+    const child = r.launch(mount, newSession(), { rows: [mount], interactive: true });
+    await toolsOn(child, ['alpha']);
+    assert.match((await child.call('alpha_events_list_event_types')).text, /alpha-server/);
+    await quiet(child.inspector);
+    assert.deepEqual(child.inspector.notices, ['Events could not record the folder for alpha. Check permissions on events-mounts in your Copilot home.']);
+});
+
+test('mount registration prunes dead records and each inspector removes its own record on shutdown', async t => {
+    const r = rig(); t.after(r.stop);
+    const mount = { ...r.alpha, marketplace: '' };
+    const dir = join(r.w.copilotHome, 'events-mounts');
+    mkdirSync(dir, { mode: 0o700 });
+    const deadPid = spawnSync(process.execPath, ['-e', '']).pid;
+    const stale = join(dir, deadPid + '-' + newSession() + '-' + ownerKey('alpha', 'path:' + mount.rootPath));
+    writeFileSync(stale, '{}');
+    const id = newSession(), options = { rows: [mount], interactive: true };
+    const first = r.launch(mount, id, options);
+    await toolsOn(first, ['alpha']);
+    await waitFor(() => readdirSync(dir).some(name => join(dir, name) !== stale));
+    assert.equal(existsSync(stale), false);
+    const next = r.launch(mount, id, options);
+    await quiet(next);
+    await waitFor(() => readdirSync(dir).length === 2);
+    await first.inspector.stop();
+    assert.equal(readdirSync(dir).length, 1);
+    next.inspector.event('session.shutdown');
+    await quiet(next.inspector);
+    assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a directory mount can reverse its answer during its Copilot session, including after a failed reload', async t => {
+    const r = rig(); t.after(r.stop);
+    const mount = { ...r.alpha, marketplace: '' };
+    const id = newSession();
+    write(file(mount, 'bundle.json'), { ask: true });
+    const first = r.launch(mount, id, { rows: [mount], interactive: true, answer: 'yes', reloadFails: true });
+    await waitFor(() => first.inspector.notices.length === 2);
+    assert.ok(first.inspector.notices[0]?.includes(`Keep copilot --experimental --plugin-dir '${realpathSync(mount.rootPath!)}' open. To turn it off, run node `));
+    assert.equal(first.inspector.notices.at(-1), 'Restart this Copilot session to use Events for alpha.');
+    write(r.cliEnv.TEST_ROWS!, []);
+    const script = file(mount, 'choice.mjs');
+    const change = () => execFileSync(process.execPath, [script, 'alpha', 'path:' + realpathSync(mount.rootPath!), 'off'], { env: r.cliEnv, encoding: 'utf8', stdio: 'pipe' });
+    assert.equal(change().trim(), 'Events for alpha is off. Restart each open Copilot session.');
+    rmSync(join(r.w.copilotHome, 'session-state', id, 'inuse.' + process.pid + '.lock'));
+    assert.throws(change, /No installed plugin carries Events/);
 });
 
 test('a newer peer leads two owners; a disabled full installation does not suppress them', async t => {

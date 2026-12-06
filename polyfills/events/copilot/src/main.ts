@@ -251,7 +251,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                 base,
                 connections,
                 unavailable: () => unavailable,
-                ...(scope && { wakeHeader: '[mcp-events] Events from ' + scope.plugin.name + '. Read event IDs with ' + toolPrefix(scope.serving) + 'get_event and plugin ' + JSON.stringify(scope.plugin.name) + '.' }),
+                ...(scope && { wakeHeader: '[Events] Notification from ' + scope.plugin.name + '. Read event IDs with ' + toolPrefix(scope.serving) + 'get_event and plugin ' + JSON.stringify(scope.plugin.name) + '.' }),
                 wake: async (_thread, text) => scope ? scope.wake(text) : (session ? sendWake(session, text, Number(env.MCP_EVENTS_SEND_TIMEOUT_MS ?? 60000)) : { ok: false, why: 'not joined to the session yet' }),
                 log,
                 env,
@@ -274,7 +274,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
               const asked = { server: String(p.server ?? ''), event: String(p.event ?? ''), arguments: p.arguments, note: p.note };
               const why = unshowable(asked);
               if (why) return `The watch is not started: ${why}.`;
-              const q = (scope ? scope.plugin.name + ': ' : '') + watchQuestion(asked, ts.budget);
+              const q = watchQuestion(asked, ts.budget, scope?.plugin.name);
               // The question shows what is used, or there is no watch: one whose filters or note hold a
               // value the MCP configuration keeps secret can't be shown as it is.
               if (secrets.scrub(q) !== q) return 'The watch is not started: its filters or note hold a value your MCP configuration keeps secret, which the question to the user would have to hide.';
