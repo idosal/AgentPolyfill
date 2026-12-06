@@ -18,6 +18,9 @@ import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { agentDir, mayUseOAuth, piRunsMcp, readPiServers } from './pi-config.ts';
+import { familyOff } from '../../core/src/bundle/family.ts';
+import { announceFull, fullChannel, inventoryChannel } from './bundle-kit/family.ts';
+import { eventsFamily } from './events-family.ts';
 import type { WakeBudget } from '../../core/src/wake.ts';
 import { PiSession } from './session.ts';
 import { WAKE_HEADER, CUSTOM_TYPE, inPisWords, PI, TOOLS, unshowable, VERSION, watchQuestion } from './words.ts';
@@ -37,15 +40,13 @@ type Running = {
     tick: NodeJS.Timeout;
 };
 
-export const BUNDLE_CHANNEL = 'agentpolyfill.events.pi.inventory.v1';
-export const FULL_CHANNEL = 'agentpolyfill.events.pi.full.v1';
-export type FullArrival = { session?: { context: ExtensionContext; shutdown: AbortSignal; stopped: Promise<void> } };
+export const BUNDLE_CHANNEL = inventoryChannel(eventsFamily);
+export const FULL_CHANNEL = fullChannel(eventsFamily);
+export type { FullArrival } from './bundle-kit/family.ts';
 
 export default async function mcpEvents(pi: ExtensionAPI): Promise<void> {
-    if (process.env.MCP_EVENTS_OFF === '1') return;
-    pi.events.on(BUNDLE_CHANNEL, scan => { (scan as { full: boolean }).full = true; });
-    const arrival: FullArrival = {};
-    pi.events.emit(FULL_CHANNEL, arrival);
+    if (familyOff(eventsFamily, process.env)) return;
+    const arrival = announceFull<ExtensionContext>(pi, eventsFamily);
     if (!arrival.session) {
         serveEvents(pi);
         return;
