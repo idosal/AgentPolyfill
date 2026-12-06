@@ -42,6 +42,8 @@ import { VERSION } from './version.ts';
 import { WakeBudget, wakeLimits } from './wake.ts';
 import { WatchManager } from './watcher.ts';
 
+import { events as eventsFamily } from '../mod/hooks/family.js';
+
 const env = process.env;
 const [, , mode, name, root, serving, instance] = process.argv;
 const owner = mode === '--owner' ? { name: name ?? '', root: root ?? '' } : undefined;
@@ -57,7 +59,7 @@ if (owner) {
         if (!releaseDirect) process.exit(0);
     }
 }
-const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, 'mcp-events', owner.name) : stateDir();
+const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, eventsFamily.names.data!, owner.name) : stateDir();
 if (owner) {
     for (const key of ['MCP_EVENTS_PUBLIC_URL', 'MCP_EVENTS_RECEIVER_PORT']) {
         const value = env[`${key}__${owner.name}`];

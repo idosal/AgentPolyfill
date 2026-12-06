@@ -67,7 +67,7 @@ Claude Code 2.1.332 supports both layouts below. The owner needs its own
 plugin name and a declared MCP server. Reserve the six Events tool names and
 `/<owner>-events` in that plugin.
 
-Copy these ten files into one folder in the owner plugin. Keep the paths inside
+Copy these files into one folder in the owner plugin. Keep the paths inside
 that folder. [bundle-manifest.json](bundle-manifest.json) gives the source and
 destination of every file, including the Apache license and third-party notices.
 The copied `dist/package.json` identifies `mcp-events-claude-code` and its version.
@@ -78,6 +78,15 @@ vendor/events/
   hooks/runtime.ts
   hooks/tools.ts
   hooks/settings.ts
+  hooks/bundle-host.ts
+  hooks/family.js
+  hooks/family.d.ts
+  hooks/kit/bundle.ts
+  hooks/kit/host.ts
+  hooks/kit/discovery.ts
+  hooks/kit/layout.ts
+  hooks/kit/policy.js
+  hooks/kit/policy.d.ts
   dist/claims.js
   dist/helper.js
   dist/package.json
@@ -108,6 +117,10 @@ Events leaves the owner's unfiltered handlers available. Another bundled hook
 can use an empty matcher (`{}`) to share session, prompt or tool events.
 Events observes engine creation through `engine.*`, so the owner can register
 its own `engine.create` handler.
+When another family also needs the engine observer, the entry calls each family's
+`registerHooks(on)` and forwards the plugin names from its single `engine.*`
+handler to each family's `sessionPlugins(names)`. The [Claude Code bundle kit](mod/hooks/kit/README.md)
+describes the entry and service callbacks.
 
 Run `claude plugin validate .` in your plugin folder to check the Events gating hooks. A hook that fails logs the failure and lets the command, prompt or tool list continue. A failed call to an Events tool is refused with “Events could not answer.”
 In `.claude-plugin/plugin.json`, list your MCP servers' network hosts under `network.hosts`, plus `127.0.0.1` for the local helper and `github.com` and `release-assets.githubusercontent.com` for the Bun download a person can approve with `/<plugin>-events setup`.

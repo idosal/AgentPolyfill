@@ -1,3 +1,7 @@
+import { bundleInventory as inventory } from './kit/policy.js'
+
+import { events } from './family.js'
+
 // The six tools the mod registers with Claude Code ($.tool.register), as plain
 // data: this file is loaded by the hooks module, which has no Node. The helper
 // process serves them (src/tools.ts); test/helper-test.ts checks the two agree.
@@ -10,25 +14,9 @@ export type ToolSpec = {
   isDeferred?: boolean
 }
 
-export const PLUGIN = 'mcp-events'
-
-export type InventoryRow = { id: string; enabled: boolean; root?: string }
-
-/** Only installation identities and roots cross into the claims process. */
-export function bundleInventory(stdout?: string): { full: boolean; rows: InventoryRow[] } {
-  if (stdout) try {
-    const rows = JSON.parse(stdout)
-    if (Array.isArray(rows)) {
-      if (rows.some(r => typeof r?.id === 'string' && r.id.split('@')[0] === PLUGIN && r.enabled !== false)) {
-        return { full: true, rows: [] }
-      }
-      if (rows.length <= 128 && rows.every(r => typeof r?.id === 'string' && typeof r.enabled === 'boolean')) {
-        return { full: false, rows: rows.map(r => ({ id: r.id, enabled: r.enabled, root: r.readFromFolder ?? r.installPath })) }
-      }
-    }
-  } catch { /* An incomplete listing can only identify this copy. */ }
-  return { full: false, rows: [] }
-}
+export const PLUGIN = events.full
+export type { InventoryRow } from './kit/policy.js'
+export const bundleInventory = (stdout?: string) => inventory(PLUGIN, stdout)
 
 export const TOOLS: readonly ToolSpec[] = [
   {
