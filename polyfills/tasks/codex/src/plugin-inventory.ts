@@ -91,6 +91,8 @@ function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | und
     const forwarded = d.env_vars ?? [];
     const vars = d.env ?? {};
     if (!strings(args) || !strings(forwarded) || !table(vars) || !Object.values(vars).every(v => typeof v === 'string')) return;
+    if (d.command === 'node' && d.cwd === '.' && args.length === 2 &&
+        args[0]?.endsWith('/helper.js') && args[1] === '--bundled') return;
     if (JSON.stringify([d.command, args, d.cwd, vars]).includes('${')) return;
     if (!forwarded.every(k => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof env[k] === 'string' && !Object.hasOwn(vars, k))) return;
     try {

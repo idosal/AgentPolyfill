@@ -90,6 +90,22 @@ test('installed plugin servers use their effective name, transport and configura
     assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
 });
 
+test('plugin discovery skips a bundled copy and serves the ordinary local server beside it', () => {
+    const x = installation();
+    const helper = './lib/events-2/helper.js';
+    const root = x.add('catalog', {
+        'catalog-events': { ...x.stdio, args: [helper] },
+        'catalog-sync': { ...x.stdio, args: [helper, '--bundled'], env_vars: ['SHARED'], startup_timeout_sec: 30 }
+    });
+    mkdirSync(dirname(join(root, helper)), { recursive: true });
+    writeFileSync(join(root, helper), '');
+    x.save();
+
+    const { servers } = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.ok(Object.hasOwn(servers, 'catalog-events'));
+    assert.equal(Object.hasOwn(servers, 'catalog-sync'), false);
+});
+
 test('plugin manifests, declarations and working directories must stay inside the installed copy', t => {
     if (process.platform === 'win32') return t.skip('file symlinks require a Windows privilege');
     const x = installation();

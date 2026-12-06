@@ -147,6 +147,7 @@ For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd`
 the session directory, which the helper cannot recover. The helper skips
 remote environments, host sign-ins, ambiguous names, manifest and launch paths
 outside the installed copy, and declarations containing `${...}`.
+It also skips a server that is another polyfill's bundled copy.
 Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
 to the helper and distinct from names in the server's `env` table. Entries
 that Codex cannot verify within the five-second discovery window are skipped.
