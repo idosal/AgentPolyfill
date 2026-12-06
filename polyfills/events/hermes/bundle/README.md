@@ -27,26 +27,29 @@ The default profile is `~/.hermes`. Other profiles use their own
 `$HERMES_HOME`. For a plugin named `deploy-watch`, Events stores subscriptions,
 session keys, received events, delivery progress and logs under
 `~/.hermes/bundled-events/deploy-watch/`. Hermes saves your answer in
-`~/.hermes/plugin-data/agent-plugin-deploy-watch-runtime-fc2480bc/state.json`.
+`state.json`, in the folder under `~/.hermes/plugin-data/` whose name contains
+the plugin's name, such as `agent-plugin-deploy-watch-runtime-fc2480bc`.
 The same folder holds a state lock, an `events-picker-offered` marker for
 the one-time question, and an `events-grant-notice` marker for the permission
-reminder. Each plugin has its own folder name.
+reminder.
 
 ## Turn it off
 
 Type `/deploy-watch-events` and choose
-**Not now** to turn Events off or **Turn on** to turn it on again. Replace
-`deploy-watch` with your plugin's name. This works even if the plugin has
+**Not now** to turn Events off or **Turn on** to turn it on again. Put the
+plugin's name in place of `deploy-watch`. This works even if the plugin has
 never asked.
 
 Use `hermes --tui`, Hermes Desktop, or another local gateway session where
 you can answer approval prompts. In the classic CLI, chat apps, unattended runs
 and sessions that skip approvals, the command directs you to `hermes --tui`.
-Desktop, other local clients and this message are unconfirmed in a live session.
+That message, and how Desktop and other local clients show the choice, have
+not been checked in a live session.
 
-If permission is missing, run the terminal command Hermes shows for your profile.
-For example, `hermes config set plugins.entries.deploy-watch/runtime.allow_gateway_injection true`.
-If you pasted that dotted key into `config.yaml` as a single key, remove that line first.
+Events tools appear only after you give the plugin one permission in Hermes.
+While it is missing, the command above shows the terminal command that grants it, such as
+`hermes config set plugins.entries.deploy-watch/runtime.allow_gateway_injection true`.
+If you typed that dotted name into `config.yaml` as one line yourself, remove that line first.
 
 To turn off Events for every plugin, run `export MCP_EVENTS_OFF=1`
 in the shell that starts Hermes and restart Hermes from that shell.

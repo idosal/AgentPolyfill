@@ -7,7 +7,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "6c469237b5c6536aef04c214fc238dd35d440e3f08bf9417db125e8d0433f710"
+      "sha256": "e5fa05246734c88be9e9cf2ca0af889e46e84de4733a0e3b163611fe4a99ef13"
     },
     {
       "from": "plugin/__init__.py",
