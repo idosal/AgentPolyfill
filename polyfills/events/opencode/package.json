@@ -1,7 +1,7 @@
 {
   "name": "mcp-events-opencode",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "description": "An OpenCode plugin that adds MCP Events (SEP-3415) for the event types OpenCode doesn't watch itself (poll and webhook): an event wakes the idle session that asked for it.",
   "engines": {
@@ -11,6 +11,7 @@
     "build": "node build.mjs",
     "check": "node build.mjs --check",
     "typecheck": "tsc --noEmit -p .",
+    "test:bundled-host": "node test/real-bundles.ts",
     "test": "node --test --test-concurrency=1 --no-warnings \"test/*.test.ts\""
   },
   "devDependencies": {
@@ -19,10 +20,6 @@
     "typescript": "^5.9.3"
   },
   "license": "Apache-2.0",
-  "author": {
-    "name": "Ido Salomon",
-    "url": "https://github.com/idosal"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/idosal/AgentPolyfill.git",

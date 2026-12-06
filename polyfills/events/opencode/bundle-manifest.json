@@ -1,0 +1,20 @@
+{
+  "extension": "events",
+  "host": "opencode",
+  "version": "0.2.0",
+  "folder": "vendor/events",
+  "files": [
+    { "from": "plugin/bundled.mjs", "to": "bundled.mjs" },
+    { "from": "plugin/terminal.mjs", "to": "terminal.mjs" },
+    { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      { "export": ".", "fallback": "main", "file": "{folder}/owner-server.mjs", "module": "{folder}/bundled.mjs", "factory": "withEvents" },
+      { "export": "./tui", "file": "{folder}/owner-terminal.mjs", "module": "{folder}/terminal.mjs", "factory": "withEventsTerminal" }
+    ]
+  }
+}

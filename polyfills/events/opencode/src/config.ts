@@ -7,7 +7,7 @@
 // says how OpenCode's own connection to each one stands.
 
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
-import type { Context, McpServerConfig, McpServerInfo } from './opencode.ts';
+import type { Context, MCPEditor, McpServerConfig, McpServerInfo } from './opencode.ts';
 
 /** A value OpenCode would fill in from a variable or a file when it loads its configuration, left unfilled. */
 const UNRESOLVED = /\{(env|file):[^}]*\}/;
@@ -38,9 +38,11 @@ export class OpenCodeServers {
     #configs: (readonly [string, McpServerConfig])[] = [];
     #ctx: Context;
     #registered?: Promise<unknown>;
+    #declared?: (editor: MCPEditor) => (readonly [string, McpServerConfig])[];
 
-    constructor(ctx: Context) {
+    constructor(ctx: Context, declared?: (editor: MCPEditor) => (readonly [string, McpServerConfig])[]) {
         this.#ctx = ctx;
+        this.#declared = declared;
     }
 
     /**
@@ -65,6 +67,15 @@ export class OpenCodeServers {
     }
 
     async table(): Promise<ServerTable> {
+        if (this.#declared) {
+            // Append the reader after the current transforms. Only the owner's keys are read.
+            let configs: (readonly [string, McpServerConfig])[] = [];
+            const registration = await this.#ctx.mcp.transform(editor => { configs = this.#declared!(editor); });
+            try {
+                const {data} = await this.#ctx.mcp.list().catch(() => ({data: []}));
+                return this.#table(configs, data);
+            } finally { await registration.dispose(); }
+        }
         // A transform that only looks: OpenCode replays it whenever it rebuilds its MCP configuration.
         this.#registered ??= this.#ctx.mcp.transform((editor) => {
             this.#configs = editor.list().map(([name, cfg]) => [name, structuredClone(cfg) as McpServerConfig] as const);
@@ -77,8 +88,12 @@ export class OpenCodeServers {
         } catch {
             // the statuses only refine the table
         }
-        const table: ServerTable = { servers: {}, skipped: {} };
-        for (const [name, cfg] of this.#configs) {
+        return this.#table(this.#configs, statuses);
+    }
+
+    #table(configs: (readonly [string, McpServerConfig])[], statuses: McpServerInfo[]) {
+        const table: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
+        for (const [name, cfg] of configs) {
             const status = statusOf(statuses.find((s) => s.name === name)?.status ?? '');
             const u = upstreamOf(cfg, status);
             if ('skip' in u) table.skipped[name] = u.skip;

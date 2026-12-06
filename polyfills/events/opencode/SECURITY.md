@@ -89,10 +89,36 @@ a prompt, as a tool result from the same server could. How often is bounded
   URL credentials from your configuration are taken out of every answer and
   every log line.
 
+## Bundled copies
+
+A bundle records the MCP entries introduced by its owner's server module.
+It checks each transport against OpenCode's effective configuration before
+opening its own connection. A name already present in the editor cannot
+grant access to a personal server or another plugin's transport. Use unique
+server names. The full installation reads the merged configuration.
+
+Combining trusts the elected copy with each participating owner's server
+configuration, watch secrets, stored events and session wake capability.
+The receiver still verifies incoming deliveries. Watch and unwatch still
+use the full installation's permission actions and exact server and event
+resources. An Events opt-in grants neither permission. A wake names its
+declaring owner and carries event IDs. Payloads remain tool results under
+the default wake settings.
+
+Set `"combine":false` in the copy's `bundle.json` to keep its servers and
+state with its own code. OpenCode loads server plugins with the operating
+system permissions of the same process. Separate mode controls cooperative
+dispatch. It provides no sandbox against a malicious installed plugin.
+
+The state directory holds an owner-specific choice and an owner-specific
+tree of session watches, cursors, events and wake budgets. Owner IDs must
+be unique and stable across updates. Reusing an owner's ID gives the
+replacement access to the same state. Another serving copy can take over
+without copying or renaming those files.
+
 ## What is stored
 
-Everything is in `~/.local/share/opencode/mcp-events/`
-(`$XDG_DATA_HOME/opencode/mcp-events`, or `MCP_EVENTS_STATE`), readable only by
+State is in `$XDG_DATA_HOME/opencode/mcp-events` (or `MCP_EVENTS_STATE`), readable only by
 you:
 
 - each session's watches, with their cursors, webhook secrets and the project

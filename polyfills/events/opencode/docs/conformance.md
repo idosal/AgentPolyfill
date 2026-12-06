@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in OpenCode
 
-How this client (the OpenCode form of mcp-events, 0.1.2) stands against the
+How this client (the OpenCode form of mcp-events, 0.2.0) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the Claude Code and Codex forms.
@@ -67,6 +67,22 @@ only says so. `MCP_EVENTS_OFF=1` turns the plugin off.
 OpenCode Console, for a signed-in workspace, has `console_watch` tools that can
 also wake a session on events of the workspace's MCP servers on Console. They
 aren't checked here; the plugin doesn't look for them.
+
+## Bundled owners
+
+OpenCode 2.4.1 supports owner-scoped Events in a V2 plugin. The elected
+copy uses the same Events client and delivery code as the full plugin.
+Each declaring owner has separate state and a separate wake budget for
+each session. A change of serving copy preserves its watches, cursors and
+events. The wake identifies the declaring owner and the tool to read the
+event. OpenCode admits it as synthetic input with queued delivery and
+`resume: true`.
+
+The terminal owns the optional activation question and its reversal. The
+server owns the watch permission request. This separation also applies
+in standalone terminal mode, where the local server and terminal run in
+different processes. An unattended session can use an already approved
+owner. An unanswered owner contributes no tools or watches.
 
 ## The upstream conformance suite
 

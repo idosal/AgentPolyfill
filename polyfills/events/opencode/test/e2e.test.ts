@@ -42,7 +42,8 @@ function eventsWorld(o: { delivery?: string; permissions?: Rule[]; fixtureEnv?: 
         },
         permissions: o.permissions === undefined && 'permissions' in o ? [] : (o.permissions ?? ASK),
         // Worlds with no rules test something else: they leave the decision to OpenCode's rules alone.
-        env: { MCP_EVENTS_WAKE_GAP_S: '0', MCP_EVENTS_BATCH_MS: '200', ...(o.permissions?.length === 0 ? { MCP_EVENTS_ASK_BY_DEFAULT: '0' } : {}), ...o.env }
+        env: { OPENCODE_DB: ':memory:', BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', OPENCODE_DISABLE_FILEWATCHER: '1', OPENCODE_DISABLE_FFF: '1',
+            MCP_EVENTS_WAKE_GAP_S: '0', MCP_EVENTS_BATCH_MS: '200', ...(o.permissions?.length === 0 ? { MCP_EVENTS_ASK_BY_DEFAULT: '0' } : {}), ...o.env }
     });
     const emit = (name: string, data: Record<string, unknown>) => {
         const eventId = `evt_${randomUUID().slice(0, 8)}`;
@@ -139,7 +140,7 @@ describe('mcp-events in OpenCode', () => {
 });
 
 describe('mcp-events across an OpenCode restart', () => {
-    const { world, emit } = eventsWorld({ permissions: [] });
+    const { world, emit } = eventsWorld({ permissions: [], env: { OPENCODE_DB: 'restart.db' } });
     let session = '';
     before(async () => {
         await world.start();

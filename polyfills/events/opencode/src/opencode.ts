@@ -63,12 +63,16 @@ export type Context = {
     app: { version: string };
     location: { directory: string; workspaceID?: string; project: { id: string; directory: string; canonical: string } };
     options: Json;
+    plugin?: {
+        list(): Promise<{data: {id: string; state: {status: string}}[]}>;
+    };
     mcp: {
         list(): Promise<{ data: McpServerInfo[] }>;
         transform(callback: (editor: MCPEditor) => void): Promise<Registration>;
         reload(): Promise<void>;
     };
     tool: {
+        reload?(): Promise<void>;
         list(): Promise<readonly { id: string }[]>;
         transform(callback: (editor: ToolEditor) => void): Promise<Registration>;
     };
