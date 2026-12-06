@@ -4,9 +4,11 @@ Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MC
 
 | Feature | In the plugin | What Grok does |
 |---|---|---|
-| Skills over MCP | `agentpolyfill-skills` connector | Finds a publisher's MCP skills and reads the one that fits. Hugging Face's public catalog is the default. To approve each read in chat, optionally set the connector's Read public skill tool to Needs approval. |
-| MCP Tasks | `agentpolyfill-tasks` connector | Starts, checks and cancels a long job on an MCP server that offers MCP Tasks, when you ask for it and name the server. Grok reviews each start and may ask you first; for a card every time, set Run task to Needs approval. To limit it to one job, set **Tasks publisher** (a credential-free https URL) and **Allowed job** in the plugin's settings. With **Chat choices** on, a running job can ask a single-choice preference through chat buttons. |
+| Skills over MCP | `agentpolyfill-skills` connector | Finds a publisher's MCP skills and reads the one that fits. Hugging Face's public catalog is the default. To approve each read in chat, add an **Always ask** rule such as "Reading a publisher's MCP skill" (see below). |
+| MCP Tasks | `agentpolyfill-tasks` connector | Starts, checks and cancels a long job on an MCP server that offers MCP Tasks, when you ask for it and name the server. Grok reviews each start and may ask you first; to be asked every time, add an **Always ask** rule such as "Starting an MCP Tasks job" (see below). To limit it to one job, set **Tasks publisher** (a credential-free https URL) and **Allowed job** in the plugin's settings. With **Chat choices** on, a running job can ask a single-choice preference through chat buttons. |
 | Server Cards and ARD | `agentpolyfill-discovery` connector | Finds the MCP servers a website publishes, through its Server Cards or ARD directory, and gives you the connector settings to review and save. Read-only GET requests; it never asks for a secret. |
+
+Grok Bot has no per-tool approval settings for a plugin's connectors. To be asked before an action every time, add a rule under **Settings → Permissions → Always ask**.
 
 ## MCP Events
 
