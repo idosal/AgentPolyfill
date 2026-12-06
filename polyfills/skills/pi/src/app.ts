@@ -28,7 +28,11 @@ export type ToolAnswer = { text: string; isError?: boolean };
 export type AppOptions = {
     /** The servers as this extension's own connection reaches them, and the ones left out with why (pi-config.ts). */
     table: ServerTable;
-    store: Store;
+    /** A combined copy resolves each presented name to its publisher's store and declared name. */
+    store: Store | ((presented: string) => { store: Store; name: string });
+    prefix?: string;
+    lifetime?: AbortSignal;
+    canWriteStubs?: () => boolean;
     /** Where the stubs go, or nothing to write none. */
     stubRoot?: string;
     log?: (line: string) => void;
@@ -39,7 +43,6 @@ export type AppOptions = {
 /** A server found not to serve skills is not connected to again for this long: a day. */
 export const RECHECK_MS = 24 * 60 * 60 * 1000;
 const SIGN_IN = "it needs a sign-in, which Pi holds for its own connection (/mcp) and doesn't give extensions: give the server an Authorization header in mcp.json (a ${VARIABLE} or a !command value works), or see \"Servers that need sign-in\" in the README";
-const CLIENT = { name: 'mcp-skills-pi', version: VERSION };
 
 export class App {
     readonly conns = new Map<string, Connection>();
@@ -51,8 +54,8 @@ export class App {
     readonly #o: AppOptions;
     readonly #log: (line: string) => void;
     readonly #now: () => number;
+    readonly #known = new Map<Store, Record<string, Known>>();
     readonly #listedAt = new Map<string, { at: number; ttlMs: number }>();
-    readonly #known: Record<string, Known>;
     #omitted = 0;
     /** The load under way, which the next one waits for (see `#oneAtATime`). */
     #loads: Promise<unknown> = Promise.resolve();
@@ -65,7 +68,6 @@ export class App {
         this.#o = o;
         this.#log = o.log ?? (() => {});
         this.#now = o.now ?? Date.now;
-        this.#known = o.store.known();
         this.host = new SkillsHost((label) => {
             const c = this.conns.get(label);
             return c?.connected ? c : undefined;
@@ -85,29 +87,45 @@ export class App {
 
     /** Looks at every server once, and writes the stubs. Resolves when all have been looked at. */
     async start(): Promise<void> {
-        const settings = this.#o.store.settings();
-        const wanted = (n: string) => (!settings.servers || settings.servers.includes(n)) && !(settings.skip ?? []).includes(n);
+        const policies = new Map<Store, ReturnType<Store['settings']>>();
+        const wanted = (label: string) => {
+            const { store, name } = this.#source(label);
+            if (!policies.has(store)) policies.set(store, store.settings());
+            const settings = policies.get(store)!;
+            return (!settings.servers || settings.servers.includes(name)) && !(settings.skip ?? []).includes(name);
+        };
         for (const [name, why] of Object.entries(this.#o.table.skipped)) if (wanted(name)) this.unavailable.push({ name, why });
         await Promise.all(Object.keys(this.#o.table.servers).filter(wanted).map((name) => this.#look(name)));
         this.#writeStubs();
         this.#settled();
     }
 
+    #source(name: string) {
+        const store = this.#o.store;
+        return typeof store === 'function' ? store(name) : { store, name };
+    }
+
     async #own(name: string): Promise<Connection | { why: string } | undefined> {
         const cfg = this.#o.table.servers[name];
-        if (!cfg) return undefined;
-        const c = new Connection(name, cfg, { client: CLIENT, signInNote: SIGN_IN });
+        if (!cfg || this.#o.lifetime?.aborted) return undefined;
+        const c = new Connection(name, cfg, { client: { name: this.#o.prefix ? this.#o.prefix + 'pi' : 'mcp-skills-pi', version: VERSION }, signInNote: SIGN_IN });
         try {
             await c.connect(this.#o.connectTimeoutMs ?? 10_000);
         } catch {
             return { why: c.error ?? 'it could not be connected to' };
+        }
+        if (this.#o.lifetime?.aborted) {
+            await c.close();
+            return undefined;
         }
         return c;
     }
 
     async #look(name: string): Promise<void> {
         const place = fingerprintOf(this.#o.table.servers[name]!);
-        const known = this.#known[name];
+        const source = this.#source(name);
+        if (!this.#known.has(source.store)) this.#known.set(source.store, source.store.known());
+        const known = this.#known.get(source.store)![source.name];
         if (known && !known.declares && known.fingerprint === place && this.#now() - known.at < RECHECK_MS) {
             this.skipped.push(name);
             return;
@@ -119,7 +137,7 @@ export class App {
             return this.#log(`${name}: not used: ${c.why}`);
         }
         const d = declarationOf(c);
-        this.#o.store.learn(name, { fingerprint: place, declares: d.declared, at: this.#now() });
+        source.store.learn(source.name, { fingerprint: place, declares: d.declared, at: this.#now() });
         if (!d.declared) {
             if (d.reason) this.unavailable.push({ name, why: d.reason });
             else this.without.push(name);
@@ -187,12 +205,12 @@ export class App {
 
     /** Brings the stubs in line with the listings: those of servers not reachable now stay as they were. Says whether any changed. */
     #writeStubs(): boolean {
-        if (!this.#o.stubRoot) return false;
+        if (!this.#o.stubRoot || this.#o.lifetime?.aborted || this.#o.canWriteStubs?.() === false) return false;
         const offered = this.host.listed();
         const listed = new Map<string, Listed[]>([...this.conns.keys()].map((name) => [name, offered.filter((l) => l.label === name)]));
         const keep = new Set(this.unavailable.map((u) => u.name).concat(this.skipped));
         try {
-            const r = syncStubs(this.#o.stubRoot, { listed, keep });
+            const r = syncStubs(this.#o.stubRoot, { listed, keep }, this.#o.prefix);
             this.#omitted = r.omitted;
             if (r.written || r.removed) this.#log(`stubs: ${r.written} written, ${r.removed} removed${r.omitted ? `, ${r.omitted} past the ${MAX_STUBS} written` : ''}`);
             return r.written + r.removed > 0;
@@ -204,7 +222,7 @@ export class App {
 
     status(only?: string): string {
         const offered = this.host.listed().filter((l) => only === undefined || l.label === only);
-        const names = stubNames(this.host.listed().filter((l) => !l.declined).slice(0, MAX_STUBS));
+        const names = stubNames(this.host.listed().filter((l) => !l.declined).slice(0, MAX_STUBS), this.#o.prefix);
         return statusText({
             skills: offered,
             refused: this.host.refused(only),
@@ -220,7 +238,7 @@ export class App {
             skipped: only === undefined ? this.skipped : [],
             names,
             omitted: only === undefined ? this.#omitted : 0
-        });
+        }, this.#o.prefix);
     }
 
     /** Serves one tool. Whatever goes wrong is said in this extension's own words, never a server's. */
@@ -250,7 +268,7 @@ export class App {
                     const [server, skill, path] = [text('server'), text('skill'), text('path')];
                     await this.#ensure(server);
                     const file = await this.host.readFile(server, skill, path);
-                    return { text: fileText(file, this.#nameOf(server, skill)) };
+                    return { text: fileText(file, this.#nameOf(server, skill), this.#o.prefix) };
                 }
                 case 'list_skill_directory': {
                     const [server, skill] = [text('server'), text('skill')];
@@ -299,19 +317,21 @@ export class App {
             this.#log(`${server}: skills/get for ${uri} could not be used (${describeError(e)}); asking about its listed entry`);
             return known;
         });
+        if (ctx.signal?.aborted) throw new LocalError('the call was cancelled, so the skill is not loaded');
         const { entry } = listed;
         if (listed.declined) throw new LocalError(`this skill is not loaded: ${listed.declined}`);
         const hash = await manifestHash(entry);
         const fingerprint = fingerprintOf(this.conns.get(server)!.cfg);
-        const approval = hash === undefined ? undefined : { server, fingerprint, uri: entry.uri, hash };
+        const source = this.#source(server);
+        const approval = hash === undefined ? undefined : { server: source.name, fingerprint, uri: entry.uri, hash };
         let asked = false;
         let shown = false;
-        if (!approval || !this.#o.store.isApproved(approval)) {
+        if (!approval || !source.store.isApproved(approval)) {
             asked = true;
             const files = entry.resources === 'dynamic' ? [] : entry.resources;
             const root = rootOf(entry.uri)!;
             const outer = this.host.listed(server).find((l) => l.entry.uri !== entry.uri && root.startsWith(`${rootOf(l.entry.uri)}/`));
-            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: this.#o.store.wasApproved(server, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
+            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: source.store.wasApproved(source.name, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
             if ('decision' in answer && answer.decision === 'show') {
                 // Kept for the load: a generated skill, which no digest holds to this text, is loaded from this read.
                 const read = await this.host.preview(server, uri, { keep: true });
@@ -333,9 +353,9 @@ export class App {
             this.host.release(server, uri);
             throw new LocalError('the call was cancelled, so the skill is not loaded');
         }
-        if (approval && asked && !this.#o.store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
+        if (approval && asked && !source.store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
         this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked ? '' : ' (approved earlier)'}`);
-        return { text: loadedText(loaded, { asked }) };
+        return { text: loadedText(loaded, { asked }, this.#o.prefix) };
     }
 
     #nameOf(server: string, skillUri: string): string {

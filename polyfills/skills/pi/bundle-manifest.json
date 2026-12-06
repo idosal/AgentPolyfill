@@ -1,0 +1,45 @@
+{
+  "extension": "skills",
+  "host": "pi",
+  "version": "0.1.0",
+  "folder": "vendor/skills",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "cf7f185ea386c476bfbff93622a8d6bcf61db33153c20b5dd2293aa9f88574a4"
+    },
+    {
+      "from": "bundle/bundled.js",
+      "to": "bundled.js",
+      "sha256": "f549e382d22f6b354cfd4553c6801d5579d232978138cd56dd9419c5fcdfba73"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "c6a6911703205018819f60529f3e41943fa37149720436bfde48302aeadfd10a"
+    },
+    {
+      "from": "bundle/LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "4318939189de6e0ae6a0755a612bb15b503ed549f992f80a439e4463acbf5963"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": "package.json",
+        "path": [
+          "pi",
+          "extensions"
+        ],
+        "append": "./{folder}/bundled.js"
+      }
+    ]
+  }
+}

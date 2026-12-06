@@ -23,20 +23,21 @@
 // path). Nothing outside `served/` is touched, and only folders whose names have
 // this shape are removed. A symbolic link found there is removed, never followed.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { labelDir, removeStubFolder, syncStubs as syncSharedStubs } from '../../codex/src/stubs.ts';
 import { rootOf, type Listed } from '../../core/src/skills.ts';
 import { INVISIBLE_TEXT, oneLine, secrets } from '../../core/src/untrusted.ts';
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 /** The most served skills written for Pi to list. More are still reachable with list_skills. */
 export const MAX_STUBS = 100;
-const LABEL_DIR = /^[a-z0-9][a-z0-9_-]{0,63}-[0-9a-f]{6}$/;
+const LABEL_DIR = /^(?:[a-z0-9][a-z0-9_-]{0,63}-[0-9a-f]{6}|group\.[0-9a-f]{64})$/;
 const SKILL_DIR = /^[0-9a-f]{16}$/;
 const NAME_LIMIT = 64;
 
-export const labelDir = (label: string): string => `${label.toLowerCase()}-${sha256(label).slice(0, 6)}`;
+export { labelDir };
 export const stubDir = (root: string, label: string, uri: string): string => join(root, labelDir(label), sha256(uri).slice(0, 16));
 export const stubPath = (root: string, label: string, uri: string): string => join(stubDir(root, label, uri), 'SKILL.md');
 
@@ -56,6 +57,18 @@ export function plain(text: unknown, max: number): string {
 /** Where the stubs go: a folder of the extension's own in its state folder. */
 export const stubRootOf = (base: string): string => join(base, 'served');
 
+/** Allocate and mark a fresh folder for one serving group. Pi renders its own native skill names there. */
+export function bundledStubFolder(base: string) {
+    const root = join(base, 'skills-served-' + randomUUID());
+    syncSharedStubs(root, { listed: new Map(), keep: new Set() }, { canWrite: true });
+    const created = lstatSync(root, { bigint: true });
+    const owns = () => {
+        const st = lstatSync(root, { bigint: true, throwIfNoEntry: false });
+        return st?.isDirectory() === true && st.dev === created.dev && st.ino === created.ino;
+    };
+    return { root, owns, remove: () => removeStubFolder(root, owns) };
+}
+
 /** A name as the Agent Skills rule Pi checks it: lowercase letters, digits and single hyphens. */
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 
@@ -64,14 +77,14 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace
  * same name each get a part of their URI's hash, so neither is dropped or preferred; a name too long
  * (64 characters) is cut and given the same.
  */
-export function stubNames(skills: Listed[]): Map<Listed, string> {
+export function stubNames(skills: Listed[], prefix = ''): Map<Listed, string> {
     const out = new Map<Listed, string>();
     const count = new Map<string, number>();
-    const baseOf = (l: Listed) => slug(`mcp-${l.label}-${l.entry.frontmatter.name}`);
+    const baseOf = (l: Listed) => slug(`${prefix || 'mcp'}-${l.label}-${l.entry.frontmatter.name}`);
     for (const l of skills) count.set(baseOf(l), (count.get(baseOf(l)) ?? 0) + 1);
     for (const l of skills) {
         const base = baseOf(l);
-        const tag = sha256(l.entry.uri).slice(0, 6);
+        const tag = sha256(prefix ? JSON.stringify([prefix, l.label, l.entry.frontmatter.name, l.entry.uri]) : l.entry.uri).slice(0, 6);
         const name = (count.get(base) ?? 0) > 1 || base.length > NAME_LIMIT ? `${base.slice(0, NAME_LIMIT - 7).replace(/-$/, '')}-${tag}` : base;
         out.set(l, name);
     }
@@ -79,7 +92,7 @@ export function stubNames(skills: Listed[]): Map<Listed, string> {
 }
 
 /** The SKILL.md written for one served skill. Everything but the description is this extension's own text. */
-export function renderStub(l: Listed, name: string): string {
+export function renderStub(l: Listed, name: string, prefix = ''): string {
     const q = JSON.stringify;
     const description = `[MCP server ${q(l.label)}, not a local skill] ${plain(l.entry.frontmatter.description, 900)}`;
     return [
@@ -92,13 +105,13 @@ export function renderStub(l: Listed, name: string): string {
         '',
         `This skill is not on this computer. The MCP server ${q(l.label)} serves it over the MCP Skills extension, and this file only says how to load it. Its description above is that server's text.`,
         '',
-        'To use it, call the `load_skill` tool (from the mcp-skills extension) with exactly these arguments:',
+        `To use it, call the \`${prefix}load_skill\` tool (from ${prefix ? 'bundled Skills' : 'the mcp-skills extension'}) with exactly these arguments:`,
         '',
         '```json',
         JSON.stringify({ server: l.label, uri: l.entry.uri }, null, 2),
         '```',
         '',
-        'That tool asks the user first, then fetches the skill from that server, checks it against the digests the server published, and returns its text marked with where it came from. Read the files the skill refers to with `read_skill_file` (same server, the skill\'s URI, and the path), not from this folder: they are not here.',
+        `That tool asks the user first, then fetches the skill from that server, checks it against the digests the server published, and returns its text marked with where it came from. Read the files the skill refers to with \`${prefix}read_skill_file\` (same server, the skill\'s URI, and the path), not from this folder: they are not here.`,
         '',
         'If the tool is not there, or the user does not approve the skill, say so and go on without it.',
         ''
@@ -170,7 +183,7 @@ function realDir(path: string): void {
     if (!st || st.isSymbolicLink() || !st.isDirectory()) mkdirSync(path);
 }
 
-export function syncStubs(root: string, s: StubSync): { written: number; removed: number; omitted: number } {
+export function syncStubs(root: string, s: StubSync, prefix = ''): { written: number; removed: number; omitted: number } {
     mkdirSync(join(root, '..'), { recursive: true });
     realDir(root);
     const unlock = lock(root);
@@ -181,7 +194,7 @@ export function syncStubs(root: string, s: StubSync): { written: number; removed
         const all = [...s.listed.values()].flat().filter((l) => !l.declined && rootOf(l.entry.uri) !== undefined);
         const shown = all.slice(0, MAX_STUBS);
         omitted = all.length - shown.length;
-        const names = stubNames(shown);
+        const names = stubNames(shown, prefix);
         const wanted = new Map<string, Set<string>>();
         for (const label of s.listed.keys()) wanted.set(labelDir(label), new Set());
         for (const l of shown) {
@@ -189,7 +202,7 @@ export function syncStubs(root: string, s: StubSync): { written: number; removed
             const dir = stubDir(root, l.label, l.entry.uri);
             wanted.get(labelDir(l.label))!.add(sha256(l.entry.uri).slice(0, 16));
             realDir(dir);
-            if (writeIfChanged(join(dir, 'SKILL.md'), renderStub(l, names.get(l)!))) written++;
+            if (writeIfChanged(join(dir, 'SKILL.md'), renderStub(l, names.get(l)!, prefix))) written++;
         }
         const kept = new Set([...s.keep].map(labelDir));
         for (const entry of readdirSync(root, { withFileTypes: true })) {
