@@ -8,6 +8,7 @@
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Identity } from './identity.ts';
 import type { InputRequest, TaskStatus } from './protocol.ts';
 
 /** What became of a task, as this client sees it. */
@@ -86,18 +87,30 @@ const private0700 = (dir: string) => {
     }
 };
 
+function pathComponent(name: string): string {
+    if (!name || name === '.' || name === '..' || /[/\\:\0]/.test(name)) throw new Error('Expected a file or folder base name');
+    return name;
+}
+
+export function sessionsRoot(base: string, identity?: Identity): string {
+    return join(identity?.storeBase ?? base, pathComponent(identity?.sessionsFolder ?? 'threads'));
+}
+
+const storeFile = (dir: string, identity?: Identity) => join(dir, pathComponent(identity?.storeFile ?? 'tasks.json'));
+
 export class TaskStore {
     readonly dir: string;
     readonly #file: string;
     #data: File;
 
-    constructor(base: string, thread: string) {
-        this.dir = join(base, 'threads', thread);
+    constructor(base: string, thread: string, identity?: Identity) {
+        const root = sessionsRoot(base, identity);
+        this.dir = join(root, thread);
+        this.#file = storeFile(this.dir, identity);
         // Each folder on the way private, an existing one too.
-        private0700(base);
-        private0700(join(base, 'threads'));
+        private0700(identity?.storeBase ?? base);
+        private0700(root);
         private0700(this.dir);
-        this.#file = join(this.dir, 'tasks.json');
         this.#data = this.#read();
     }
 
@@ -167,8 +180,8 @@ export class TaskStore {
         renameSync(tmp, this.#file);
     }
 
-    static exists(base: string, thread: string): boolean {
-        return existsSync(join(base, 'threads', thread, 'tasks.json'));
+    static exists(base: string, thread: string, identity?: Identity): boolean {
+        return existsSync(storeFile(join(sessionsRoot(base, identity), thread), identity));
     }
 
     /** Whether nothing is left here and the session hasn't been heard from in two weeks. */

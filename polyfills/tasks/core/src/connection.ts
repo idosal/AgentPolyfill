@@ -23,9 +23,9 @@ import { classify, FIRST_REVISION, readGetResult, TASK_METHODS, TASKS_EXTENSION,
 import { mergeHeaders, runHeadersHelper } from './headers-helper.ts';
 import { isHttp, type UpstreamConfig } from './upstream.ts';
 import { describeError, LocalError, secrets } from './untrusted.ts';
+import { PLUGIN, type Identity } from './identity.ts';
 
 type Json = Record<string, unknown>;
-const ID_PREFIX = 'mcp-tasks-';
 const REQUEST_TIMEOUT_MS = 30000;
 /** The most one answer from a server may weigh. */
 export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -111,15 +111,17 @@ export class TasksConnection {
     log: (s: string) => void = () => {};
     #transport?: Transport;
     #clientInfo: Json;
+    readonly #idPrefix: string;
     #next = 1;
     #waiting = new Map<string, (m: Json) => void>();
     #closed = false;
 
-    constructor(name: string, cfg: UpstreamConfig, clientInfo: { name: string; version: string }) {
+    constructor(name: string, cfg: UpstreamConfig, clientInfo: { name: string; version: string }, identity?: Identity) {
         this.name = name;
         this.cfg = cfg;
         this.fingerprint = fingerprintOf(cfg);
         this.#clientInfo = clientInfo;
+        this.#idPrefix = `${identity?.displayName ?? PLUGIN}-`;
     }
 
     get revision(): string | undefined {
@@ -207,7 +209,7 @@ export class TasksConnection {
         transport.onmessage = (msg, extra) => {
             const m = msg as { id?: unknown; method?: unknown; result?: { capabilities?: unknown } };
             if (isObject(m.result?.capabilities)) this.rawCaps = m.result.capabilities;
-            if (m.method === undefined && typeof m.id === 'string' && m.id.startsWith(ID_PREFIX)) {
+            if (m.method === undefined && typeof m.id === 'string' && m.id.startsWith(this.#idPrefix)) {
                 const done = this.#waiting.get(m.id);
                 this.#waiting.delete(m.id);
                 done?.(msg as unknown as Json);
@@ -221,7 +223,7 @@ export class TasksConnection {
     async request(method: string, params: Json, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Json> {
         const transport = this.#transport;
         if (!transport || !this.connected) throw new LocalError('not connected to the server');
-        const id = `${ID_PREFIX}${this.#next++}`;
+        const id = `${this.#idPrefix}${this.#next++}`;
         const meta = {
             ...(isObject(params._meta) ? params._meta : {}),
             'io.modelcontextprotocol/protocolVersion': this.revision ?? FIRST_REVISION,

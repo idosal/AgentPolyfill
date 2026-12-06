@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PLUGIN, type Identity } from './identity.ts';
 
 const TOKEN = /^([1-9]\d*)-[0-9a-f-]{36}$/;
-const LEGACY_BARRIER = 'mcp-tasks owner.v2\n';
+
+const FULL_MARKER = `${PLUGIN} owner.v2\n`;
+const COPY_MARKER = 'tasks owner.v2\n';
+const isMarker = (value: string) => value === FULL_MARKER || value === COPY_MARKER;
 
 function errorCode(error: unknown): string | undefined {
     return (error as NodeJS.ErrnoException).code;
@@ -41,31 +45,33 @@ function publishBarrier(path: string, prepared: string): void {
 function migrateLegacy(session: string, prepared: string): boolean {
     const owner = join(session, 'owner.pid');
     try {
-        if (readFileSync(owner, 'utf8') === LEGACY_BARRIER) return true;
+        if (isMarker(readFileSync(owner, 'utf8'))) return true;
     } catch (error) {
         if (errorCode(error) !== 'ENOENT') return false;
     }
     const reclaim = `${owner}.reclaim`;
     publishBarrier(reclaim, prepared);
-    if (!lstatSync(reclaim).isFile() || readFileSync(reclaim, 'utf8') !== LEGACY_BARRIER) return false;
+    if (!lstatSync(reclaim).isFile() || !isMarker(readFileSync(reclaim, 'utf8'))) return false;
     let old: string | undefined;
     try {
         old = readFileSync(owner, 'utf8');
     } catch (error) {
         if (errorCode(error) !== 'ENOENT') return false;
     }
-    if (old !== undefined && old !== LEGACY_BARRIER) {
+    if (old !== undefined && !isMarker(old)) {
         if (!/^[1-9]\d*$/.test(old) || !dead(Number(old))) return false;
         unlinkSync(owner);
     }
     publishBarrier(owner, prepared);
-    return readFileSync(owner, 'utf8') === LEGACY_BARRIER;
+    return isMarker(readFileSync(owner, 'utf8'));
 }
 
 export type ReleaseOwner = () => void;
 
 /** Claim the local session until released or this process exits. */
-export function claimSessionOwner(session: string): ReleaseOwner | undefined {
+export function claimSessionOwner(session: string, identity?: Identity): ReleaseOwner | undefined {
+    // All leaders sharing this store must recognize the same marker after a takeover.
+    const marker = identity?.storeBase === undefined ? FULL_MARKER : COPY_MARKER;
     const lock = join(session, 'owner.v2');
     let contents: string[];
     try {
@@ -96,7 +102,7 @@ export function claimSessionOwner(session: string): ReleaseOwner | undefined {
         const barrier = join(staging, 'legacy');
         mkdirSync(candidate, { mode: 0o700 });
         writeFileSync(join(candidate, token), '', { mode: 0o600 });
-        writeFileSync(barrier, LEGACY_BARRIER, { mode: 0o600 });
+        writeFileSync(barrier, marker, { mode: 0o600 });
         renameSync(candidate, lock);
         published = true;
         held = migrateLegacy(session, barrier);
