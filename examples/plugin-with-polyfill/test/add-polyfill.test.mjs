@@ -655,7 +655,7 @@ test('Antigravity keeps its fixed module when all eight hosts share a folder', (
   const hosts = Object.keys(assets).join(',')
   ok(p.run('--host', hosts, 'events'))
   for (const id of ['claude-code', 'copilot', 'pi', 'muse', 'antigravity', 'hermes']) copied(p, id)
-  copied(p, 'codex', p.json('.mcp.json').mcpServers.clock.args[0])
+  copied(p, 'codex', codexServers(p).clock.args[0])
   copied(p, 'opencode', p.json('package.json').exports['./tui'])
   again(p, '--host', hosts, 'events')
 })
@@ -769,7 +769,7 @@ test('adding Codex to an OpenCode plugin preserves its installed TUI', () => {
   ok(p.run('--host', 'opencode', 'events'))
   ok(p.run('--host', 'codex', 'events'))
   copied(p, 'opencode', p.json('package.json').exports['./tui'])
-  copied(p, 'codex', p.json('.mcp.json').mcpServers.clock.args[0])
+  copied(p, 'codex', codexServers(p).clock.args[0])
   again(p, '--host', 'opencode,codex', 'events')
 })
 
@@ -823,6 +823,9 @@ function bundleSource() {
   return { root, source, adapter, description }
 }
 function both() { return plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }, listing) }
+function codexServers(p) { return p.json(p.json(codex).mcpServers ?? '.mcp.json').mcpServers }
+function claudeModules(p) { return p.json(p.json(claude).hooks ?? 'hooks/hooks.json').modules }
+
 function checkBundles(p, output) {
   for (const [host, folder] of Object.entries(bundleFolders)) {
     assert.equal(p.read(join(folder, 'LICENSE')), host + ' license\n')
@@ -830,11 +833,11 @@ function checkBundles(p, output) {
     assert.match(line || '', /0\.9\.0/)
     assert.match(line, /not asked|without asking|no prompt/i)
   }
-  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+  assert.deepEqual(claudeModules(p), ['../vendor/events/hooks/bundled.ts'])
   assert.equal(p.read('vendor/events/hooks/bundled.ts'), bundledHook)
   assert.equal(p.read('lib/events/helper.js'), 'process.exitCode = 0\n')
-  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio, [ownerKey]: guideEntry }))
-  assert.deepEqual(p.json(claude), manifest)
+  assert.deepEqual(codexServers(p), { clock: stdio, [ownerKey]: guideEntry })
+  assert.deepEqual(p.json(claude), { ...manifest, hooks: './hooks/claude-polyfills.json' })
   assert.deepEqual(json(join(p.root, market)), listing)
   assert.equal(existsSync(join(p.dir, 'polyfills.json')), false)
 }
@@ -913,15 +916,15 @@ test('switching from offers to bundles and back replaces the active registration
   assert.deepEqual(p.json('polyfills.json'), ['mcp-events'])
   const out = ok(p.run(...args))
   assert.match(out, /removed.*offer/i)
-  assert.deepEqual(p.json('.mcp.json').mcpServers.clock, stdio)
+  assert.deepEqual(codexServers(p).clock, stdio)
   assert.equal(existsSync(join(p.dir, assets.codex)), false)
   assert.equal(existsSync(join(p.dir, assets['claude-code'])), false)
   assert.ok(!p.json(claude).optionalDependencies?.includes('mcp-events@agent-polyfill'))
-  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
-  assert.ok(p.json('.mcp.json').mcpServers[ownerKey])
+  assert.deepEqual(claudeModules(p), ['../vendor/events/hooks/bundled.ts'])
+  assert.ok(codexServers(p)[ownerKey])
   ok(p.run(...args, '--offer'))
-  assert.equal(p.json('.mcp.json').mcpServers[ownerKey], undefined)
-  assert.deepEqual(p.json('hooks/hooks.json').modules, ['./offer-polyfill.ts'])
+  assert.equal(codexServers(p)[ownerKey], undefined)
+  assert.deepEqual(claudeModules(p), ['./offer-polyfill.ts'])
   again(p, ...args, '--offer')
 })
 
@@ -934,8 +937,8 @@ test('one run bundles Events, offers unrelated names and preserves their registr
   assert.match(out, /server-cards.*offered.*asked once/i)
   assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-server-cards@agent-polyfill'])
   assert.deepEqual(p.json('polyfills.codex.json'), ['mcp-server-cards'])
-  assert.equal(p.json('.mcp.json').mcpServers.clock.args[1], '--')
-  assert.deepEqual(p.json('.mcp.json').mcpServers[ownerKey], guideEntry)
+  assert.equal(codexServers(p).clock.args[1], '--')
+  assert.deepEqual(codexServers(p)[ownerKey], guideEntry)
   again(p, ...args)
 })
 
@@ -1089,8 +1092,8 @@ test('an offer from a plugin without a setup record loses its generated registra
   ok(p.run('--from', f.source, 'events'))
   assert.equal(existsSync(join(p.dir, assets['claude-code'])), false)
   assert.equal(existsSync(join(p.dir, assets.codex)), false)
-  assert.deepEqual(p.json('.mcp.json').mcpServers.clock.args, stdio.args)
-  assert.deepEqual(p.json('hooks/hooks.json').modules, ['../vendor/events/hooks/bundled.ts'])
+  assert.deepEqual(codexServers(p).clock.args, stdio.args)
+  assert.deepEqual(claudeModules(p), ['../vendor/events/hooks/bundled.ts'])
 })
 
 test('a publisher hook that shares the offer filename is still a publisher hook', () => {
@@ -1514,4 +1517,292 @@ test('Hermes removes the last block list offer and can offer it again', () => {
   assert.match(p.read('runtime/plugin.yaml'), /requires_plugins: \[\]/)
   ok(p.run(...args, '--offer'))
   assert.match(p.read('runtime/plugin.yaml'), /requires_plugins: \[mcp-events\]/)
+})
+
+function smallBundle(host, entry) {
+  const f = bundleSource()
+  const published = json(join(REPO, 'polyfills/events', host, 'bundle-manifest.json'))
+  write(f.description(host), { ...published, files: [{ from: 'payload', to: 'payload' }], entry: entry ?? published.entry })
+  write(join(f.adapter(host), 'payload'), 'payload\n')
+  return f
+}
+
+test('Pi keeps conventional resources after the author adds a theme', () => {
+  const p = plugin({ 'package.json': { ...manifest, pi: {} } })
+  for (const key of ['extensions', 'skills', 'prompts']) mkdirSync(join(p.dir, key))
+  const args = ['--from', smallBundle('pi').source, 'events']
+  ok(p.run(...args))
+  const pkg = p.json('package.json')
+  pkg.pi.themes = ['./night.json']
+  write(join(p.dir, 'package.json'), pkg)
+  ok(p.run(...args))
+  assert.deepEqual(p.json('package.json'), pkg)
+  again(p, ...args)
+})
+
+test('Hermes keeps its runtime requirements beside an install offer', () => {
+  const p = plugin(ownerFiles.hermes)
+  const args = ['--from', smallBundle('hermes').source, 'events', 'tasks']
+  ok(p.run(...args))
+  assert.match(p.read('runtime/plugin.yaml'), /^requires_hermes: ">=0\.23\.6"$/m)
+  assert.match(p.read('runtime/plugin.yaml'), /^requires_plugins: \[mcp-tasks\]$/m)
+  again(p, ...args)
+})
+
+test('an unknown operation in a JSON file aborts setup', () => {
+  const p = plugin(ownerFiles.copilot)
+  const f = smallBundle('copilot', { 'plugin.json': { jsonRemove: [{ path: ['name'] }] } })
+  fails(p, ['--from', f.source, '--host', 'copilot', 'events'], /unknown.*jsonRemove/i)
+})
+
+test('a missing source manifest keeps an installed bundle with remote servers', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ net: remote }) })
+  const f = bundleSource()
+  ok(p.run('--from', f.source, 'events'))
+  const before = snapshot(p.dir)
+  assert.match(ok(p.run('events')), /keep|kept|retain/i)
+  assert.deepEqual(snapshot(p.dir), before)
+})
+
+for (const [host, file] of [['copilot', 'extensions/' + ownerKey + '/extension.mjs'], ['opencode', 'vendor/events/owner-server.mjs']]) {
+  test(host + ' accepts a generated module with CRLF endings', () => {
+    const p = plugin(ownerFiles[host])
+    const args = ['--host', host, '--from', smallBundle(host).source, 'events']
+    ok(p.run(...args))
+    write(join(p.dir, file), p.read(file).replaceAll('\n', '\r\n'))
+    again(p, ...args)
+  })
+}
+
+test('a retired text payload with CRLF endings is removed', () => {
+  const p = plugin(ownerFiles.codex)
+  const f = bundleSource()
+  const args = ['--from', f.source, 'events']
+  ok(p.run(...args))
+  write(join(p.dir, 'lib/events/LICENSE'), 'codex license\r\n')
+  const next = json(f.description('codex'))
+  next.files.pop()
+  write(f.description('codex'), next)
+  ok(p.run(...args))
+  assert.equal(existsSync(join(p.dir, 'lib/events/LICENSE')), false)
+})
+
+for (const name of ['@acme/deploys', 'acme"deploys\\ops']) {
+  test('Hermes accepts the YAML owner ' + JSON.stringify(name), () => {
+    const p = plugin({ 'mcp/plugin.json': { name } })
+    const args = ['--from', smallBundle('hermes').source, 'events', 'tasks']
+    ok(p.run(...args))
+    assert.equal(JSON.parse(p.read('runtime/plugin.yaml').split('\n')[0].slice(6)), name)
+    again(p, ...args)
+  })
+}
+
+test('a payload renamed only in case keeps its contents and ownership', () => {
+  const p = plugin(ownerFiles.codex)
+  const f = bundleSource()
+  const spec = json(f.description('codex'))
+  spec.files[1].to = 'License'
+  write(f.description('codex'), spec)
+  const args = ['--from', f.source, 'events']
+  ok(p.run(...args))
+  spec.files[1].to = 'LICENSE'
+  write(f.description('codex'), spec)
+  ok(p.run(...args))
+  assert.equal(p.read('lib/events/LICENSE'), 'codex license\n')
+  assert.ok(readdirSync(join(p.dir, 'lib/events')).includes('LICENSE'))
+  assert.ok(p.json('lib/events/.add-polyfill-files.json').files.LICENSE)
+  again(p, ...args)
+})
+
+test('a refresh reports the locally changed payload it replaces', () => {
+  const p = plugin(ownerFiles.codex)
+  const args = ['--from', bundleSource().source, 'events']
+  ok(p.run(...args))
+  write(join(p.dir, 'lib/events/helper.js'), 'local change\n')
+  assert.match(ok(p.run(...args)), /helper\.js: .*local/i)
+  assert.equal(p.read('lib/events/helper.js'), 'process.exitCode = 0\n')
+})
+
+test('a bundle keeps its list position when an author appends an item', () => {
+  const p = plugin(ownerFiles.pi)
+  const args = ['--from', smallBundle('pi').source, 'events']
+  ok(p.run(...args))
+  const pkg = p.json('package.json')
+  pkg.pi.extensions.push('./another.js')
+  write(join(p.dir, 'package.json'), pkg)
+  again(p, ...args)
+})
+
+test('plain HTTP outside loopback is refused before downloading', () => {
+  const p = plugin()
+  const preload = join(scratch, 'fetch.cjs')
+  write(preload, "global.fetch = () => { throw Error('unexpected network request') }")
+  for (const address of ['example.test', '127.0.0.1.example.test']) {
+    const ran = spawnSync(process.execPath, ['--require', preload, SCRIPT, '--from', 'http://' + address, 'events'], { cwd: p.dir, encoding: 'utf8' })
+    assert.equal(ran.status, 1)
+    assert.match(ran.stderr, /HTTPS|loopback/)
+    assert.doesNotMatch(ran.stderr, /unexpected network request/)
+  }
+})
+
+test('every source request has a finite deadline', () => {
+  const f = bundleSource()
+  const p = plugin(ownerFiles.codex)
+  const preload = join(scratch, 'fetch.cjs')
+  write(preload, `const fs = require('node:fs')
+const original = AbortSignal.timeout.bind(AbortSignal)
+const deadlines = new Set()
+AbortSignal.timeout = ms => {
+  require('node:assert/strict').ok(ms > 0 && ms <= 60000)
+  const signal = original(ms)
+  deadlines.add(signal)
+  return signal
+}
+global.fetch = (url, opts) => {
+  require('node:assert/strict').ok(deadlines.delete(opts.signal), 'missing request deadline')
+  const file = require('node:path').join(${JSON.stringify(f.root)}, new URL(url).pathname)
+  return fs.existsSync(file) ? new Response(fs.readFileSync(file)) : new Response(null, {status: 404})
+}`)
+  ok(spawnSync(process.execPath, ['--require', preload, SCRIPT, '--from', 'https://example.test/examples/plugin-with-polyfill', 'events', 'tasks'], { cwd: p.dir, encoding: 'utf8' }))
+})
+
+for (const transport of ['local', 'HTTP']) {
+  test(transport + ' payloads must match their manifest sha256', async () => {
+    const p = both()
+    const f = bundleSource()
+    const spec = json(f.description('codex'))
+    const { createHash } = await import('node:crypto')
+    spec.files[1].sha256 = createHash('sha256').update('codex license\n').digest('hex')
+    write(f.description('codex'), spec)
+    async function check(run) {
+      ok(await run(p, 'events'))
+      const before = snapshot(p.root)
+      write(join(f.adapter('codex'), 'COPYING'), 'different bytes\n')
+      const ran = await run(p, 'events')
+      assert.equal(ran.status, 1, ran.stdout)
+      assert.match(ran.stderr, /sha256/i)
+      assert.deepEqual(snapshot(p.root), before)
+    }
+    if (transport === 'local') await check((p, ...args) => p.run('--from', f.source, ...args))
+    else await withHttpSource(f, check)
+  })
+}
+
+test('JSON input accepts and preserves its byte-order mark', () => {
+  const p = plugin({ [claude]: '\uFEFF' + JSON.stringify(manifest, null, 4).replaceAll('\n', '\r\n') + '\r\n' })
+  const f = bundleSource()
+  write(f.description('claude-code'), '\uFEFF' + read(f.description('claude-code')))
+  const args = ['--from', f.source, 'events', 'apps']
+  ok(p.run(...args))
+  assert.equal(p.read(claude), '\uFEFF' + JSON.stringify({ ...manifest, optionalDependencies: ['mcp-apps-cli@agent-polyfill'] }, null, 4).replaceAll('\n', '\r\n') + '\r\n')
+  again(p, ...args)
+})
+
+test('a missing payload receipt gives recovery steps for an occupied file', () => {
+  const p = plugin(ownerFiles.codex)
+  const f = bundleSource()
+  const args = ['--from', f.source, 'events']
+  ok(p.run(...args))
+  rmSync(join(p.dir, 'lib/events/.add-polyfill-files.json'))
+  write(join(f.adapter('codex'), 'published/helper.js'), 'updated')
+  fails(p, args, /(?:remove|move|restore).*?(?:helper\.js|\.add-polyfill-files\.json)/is)
+})
+
+test('a missing OpenCode setup record names the export to restore', () => {
+  const p = plugin(ownerFiles.opencode)
+  const args = ['--host', 'opencode', '--from', smallBundle('opencode').source, 'events']
+  ok(p.run(...args))
+  rmSync(join(p.dir, '.add-polyfill-opencode.json'))
+  fails(p, args, /restore.*(?:exports|\.add-polyfill-opencode\.json)/is)
+})
+
+for (const flag of ['--ask', '--no-combine', '--no-ask']) {
+  test(flag + ' reports that no selected host bundles', () => {
+    fails(plugin(), [flag, 'events'], /bundle/i)
+  })
+}
+
+test('a repeated --plugin stops setup', () => {
+  const p = plugin()
+  fails(p, ['--plugin', p.dir, '--plugin', p.dir, 'events'], /--plugin.*once|repeat.*--plugin/i)
+})
+
+test('a dual-host plugin keeps the Codex helper outside the shared server file', () => {
+  const p = both()
+  const args = ['--from', bundleSource().source, 'events']
+  ok(p.run(...args))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  assert.deepEqual(p.json(p.json(codex).mcpServers), mcp({ clock: stdio, [ownerKey]: guideEntry }))
+  again(p, ...args)
+})
+
+test('a Claude hook module leaves shared Codex command hooks readable', () => {
+  const original = { hooks: { SessionStart: [{ hooks: [{ type: 'mcp_tool', server: 'clock', tool: 'start' }] }] } }
+  const p = plugin({ [claude]: manifest, [codex]: manifest, 'hooks/hooks.json': original })
+  const args = ['--host', 'claude-code', '--from', bundleSource().source, 'events']
+  ok(p.run(...args))
+  assert.deepEqual(p.json('hooks/hooks.json'), original)
+  assert.deepEqual(p.json(p.json(claude).hooks).modules, ['../vendor/events/hooks/bundled.ts'])
+  again(p, ...args)
+})
+
+test('Hermes restores the bundle requirement in an older generated offer manifest', () => {
+  const p = plugin(ownerFiles.hermes)
+  const args = ['--from', smallBundle('hermes').source, 'events', 'tasks']
+  ok(p.run(...args))
+  const file = join(p.dir, 'runtime/plugin.yaml')
+  write(file, read(file).replace(/^requires_hermes:.*\n/m, ''))
+  ok(p.run(...args))
+  assert.match(read(file), /^requires_hermes: ">=0\.23\.6"$/m)
+  again(p, ...args)
+})
+
+test('OpenCode retains the position of the bundle in published files', () => {
+  const p = plugin({ ...ownerFiles.opencode, 'package.json': { ...manifest, main: './own.mjs', files: ['own.mjs'] } })
+  const args = ['--host', 'opencode', '--from', smallBundle('opencode').source, 'events']
+  ok(p.run(...args))
+  const pkg = p.json('package.json')
+  pkg.files.push('other.mjs')
+  write(join(p.dir, 'package.json'), pkg)
+  again(p, ...args)
+})
+
+test('an installed bundle can recover a lost receipt from matching payloads', () => {
+  const p = plugin(ownerFiles.codex)
+  const f = bundleSource()
+  const args = ['--from', f.source, 'events']
+  ok(p.run(...args))
+  const record = join(p.dir, 'lib/events/.add-polyfill-files.json')
+  const previous = json(record)
+  rmSync(record)
+  ok(p.run(...args))
+  assert.deepEqual(json(record), previous)
+})
+
+test('a converted checkout keeps generated payload and offer line endings', () => {
+  const p = plugin(ownerFiles.copilot)
+  const f = smallBundle('copilot')
+  const args = ['--host', 'copilot', '--from', f.source, 'events', 'tasks']
+  ok(p.run(...args))
+  for (const file of ['lib/events/payload', assets.copilot]) {
+    write(join(p.dir, file), p.read(file).replaceAll('\n', '\r\n'))
+  }
+  again(p, ...args)
+})
+
+test('an impossible explicit Codex offer keeps the working bundle', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: remote }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  const before = snapshot(p.root)
+  assert.match(ok(p.run('--offer', 'events')), /kept.*bundle.*local stdio/i)
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('a generated JSON registration retains its byte-order mark on refresh', () => {
+  const p = plugin(ownerFiles.copilot)
+  const args = ['--host', 'copilot', '--from', smallBundle('copilot').source, 'events']
+  ok(p.run(...args))
+  const file = join(p.dir, 'extensions', ownerKey, 'events.json')
+  write(file, '\uFEFF' + read(file))
+  again(p, ...args)
 })
