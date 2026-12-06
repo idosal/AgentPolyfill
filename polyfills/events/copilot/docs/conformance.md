@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Copilot
 
-How this client (the Copilot form of mcp-events, 0.1.0) stands against the
+How this client (the Copilot form of mcp-events, 0.2.0) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the other forms.
@@ -71,10 +71,18 @@ Tests are in `test/extension-test.ts` and `test/units-test.ts`.
 - **Stand-down.** `MCP_EVENTS_OFF=1` joins the session with no tools and no
   hooks.
 
-`npm test` runs **49 tests**: `spec-test.ts` (SEP rules end to end),
-`extension-test.ts` (joining, waking, two processes, which servers),
-`units-test.ts` and `plugin-test.ts` (the installed folder and its one
-import).
+## Bundled service
+
+Copilot CLI 1.0.121 accepts extension tools at the initial join. A separate
+tool-free entry obtains the session's plugin inventory before the serving
+entry joins. A combined group registers six tools. Catalog rows name the
+declaring plugin, and calls that use an owner-local ID select that plugin.
+An enabled full plugin takes precedence. Per-session claims
+control service across independent extension processes. A partial view can
+require an owner to serve itself. The winning copy uses the full adapter's
+connection checks, watch confirmation, store, delivery and automation turn
+for each declaring plugin. Server provenance and saved state follow the
+declaring owner. A disabled or unverifiable owner grants no server access.
 
 ## The upstream conformance suite
 

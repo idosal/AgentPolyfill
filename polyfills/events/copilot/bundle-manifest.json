@@ -1,0 +1,62 @@
+{
+  "extension": "events",
+  "host": "copilot",
+  "version": "0.2.0",
+  "folder": "lib/events",
+  "files": [
+    {
+      "from": "dist/bundle.mjs",
+      "to": "bundle.mjs"
+    },
+    {
+      "from": "dist/choice.mjs",
+      "to": "choice.mjs"
+    },
+    {
+      "from": "dist/release.json",
+      "to": "release.json"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "plugin/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    }
+  ],
+  "entry": {
+    "json": {
+      "plugin.json": {
+        "extensions": "extensions/"
+      },
+      "extensions/{owner}-events/events.json": {
+        "folder": "{folder}"
+      }
+    },
+    "lines": {
+      "extensions/{owner}-events/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_EVENTS_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('./events.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { run } = await import(module.href);",
+        "if (!await run()) process.exit(0);"
+      ],
+      "extensions/{owner}-events-inventory/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_EVENTS_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('../{owner}-events/events.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { inspect } = await import(module.href);",
+        "const pending = await inspect();",
+        "if (!pending) process.exit(0);",
+        "pending.finished.then(() => process.exit(0), () => process.exit(1));"
+      ]
+    }
+  }
+}

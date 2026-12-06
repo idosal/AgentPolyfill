@@ -239,6 +239,94 @@ or digit, use only letters, digits or `_.:@-`, and fit in 64 characters.
 A session without plugin inventory can still use personal and trusted workspace
 servers. [Copilot CLI plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference)
 
+## Bundle Events in another plugin
+
+A Copilot CLI plugin can ship Events for its own MCP servers. Installing the
+owner plugin supplies the runtime. By default there is no Events setup
+question. Copilot must load experimental extensions. Bundled service requires
+a private local POSIX filesystem. Checked in Copilot CLI 1.0.121.
+
+Start with [bundle-manifest.json](bundle-manifest.json). Use the owner's
+`plugin.json` name for `{owner}`. Use an ASCII letter or digit first, followed by letters, digits, hyphens,
+underscores or dots. Reserve
+`mcp-events` for the full plugin. Choose a relative directory within the
+owner for `{folder}`. The default is `lib/events`. Copy every `files[].from`
+from this adapter to `{folder}/<to>`, including both licence files. Keep the
+two JavaScript modules and release metadata together.
+
+Apply `entry` relative to the owner plugin root. Substitute `{owner}` and
+`{folder}` in paths and string values. Each key in `entry.json` names a JSON
+file. Merge its top-level keys into that file, creating it if absent. Each
+key in `entry.lines` names a UTF-8 file. Write its lines in order, with a
+newline after each line. Create parent directories as needed. The entry uses
+the owner's `extensions/` directory. If the owner points Copilot at another
+extension directory, move its existing entries into `extensions/` before
+changing that setting. Reserve the two entry names for Events. The inventory
+entry reads the folder pointer beside the service entry. Neither scans the
+plugin tree. Copilot includes tools on the extension's initial session join.
+
+An optional `bundle.json` beside `bundle.mjs` controls the copy:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `ask` | `false` | Require the person's permission for this owner's Events. |
+| `combine` | `true` | Let an elected copy serve this owner's servers. |
+
+An absent file or field uses its default. Use JSON booleans. A malformed,
+unreadable, linked or oversized file, a value other than a JSON object, or a
+nonboolean flag requires consent and separate service. The limit is 16,384
+bytes.
+
+With `ask` on, a Copilot terminal asks whether this owner's servers may wake
+the session when a watch receives an event. **Not now** comes first.
+**Turn on** saves permission and requests a plugin reload. Closing the dialog
+saves a refusal. An unattended prompt cannot open the dialog or change the
+answer. A terminal that cannot show the dialog gives the manual command
+once. The answer belongs to the owner and its installation source.
+
+To change an answer, run the bundled command with Node and reload plugins
+in each open Copilot session. For a plugin named `weather` from the
+`local` marketplace:
+
+```sh
+node lib/events/choice.mjs weather marketplace:local reset
+```
+
+Use `on` or `off` instead of `reset` to choose directly. Reset restores the
+question on the next interactive load. For a direct install, the origin is
+`direct:` followed by Copilot's `directSourceId`. For a directory mount
+without a marketplace or direct ID it is `path:` followed by the canonical
+plugin directory. Quote the origin as one argument.
+
+The serving copy registers six tools in total, such as `weather_events_watch_event`
+and `weather_events_get_event`. Long names and names with uppercase letters,
+dots or underscores use a digest in the tool prefix to fit Copilot's name
+limit. Tool descriptions and the catalog name the declaring plugins.
+`list_event_types`, `list_watches` and `recent_events` can span owners.
+`watch_event` uses the server's declaring plugin. When several owners share
+a copy, pass `plugin` with an event or watch ID. For example,
+`{"plugin":"weather","id":"e1"}` reads the event from weather's store.
+All tools go through Copilot's ordinary tool
+permission rules. A watch also goes through the full plugin's watch dialog
+and delivery checks. Wakes start a turn in the same session. The wake and
+tool result name the declaring owner. An enabled full `mcp-events` plugin or
+`MCP_EVENTS_OFF=1` leaves the bundled entries inactive.
+
+Among participating owners the highest Events version serves, with ascending
+owner name breaking ties. A copy excluded from combining serves only itself.
+An incomplete peer inventory or late startup can split service. Each owner
+still has an exclusive claim for that session. A reload repeats the election.
+Watches, cursors and event IDs stay with the declaring owner when the serving
+copy changes. Personal, workspace and nonbundling plugin servers are outside
+the bundle's scope. The server restrictions above also apply to bundles.
+The full plugin uses its own state when it takes over.
+
+Direct webhook receivers need a distinct forwarded port for each declaring
+owner that uses one. For `weather-kit`, set `WEATHER_KIT_EVENTS_PUBLIC_URL`
+and `WEATHER_KIT_EVENTS_RECEIVER_PORT`. These take precedence over the
+ordinary receiver settings for that owner. Relay delivery uses a separate
+mailbox per server and requires no local forwarded port.
+
 ### Servers that need credentials
 
 The extension expands variables in a server's URL, headers, command,
@@ -531,7 +619,8 @@ From this folder (`polyfills/events/copilot` in the repository):
 npm ci
 npm test                  # Node 22.18 or newer runs the TypeScript tests
 npm run typecheck
-npm run build             # plugin/extensions/mcp-events/extension.mjs; a test fails when it is stale
+node test/real-bundles.mjs --terminal  # installed 1.0.121 runtime, Node and Python 3
+npm run build             # rebuild the standalone and portable entries
 node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/extension.ts --bundle extensions/mcp-events/extension.mjs
 ```
 

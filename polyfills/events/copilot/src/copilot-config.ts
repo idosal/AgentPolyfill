@@ -168,6 +168,7 @@ export type ReadOptions = {
     configured?: Configured[];
     plugins?: InstalledPlugin[];
     ownPlugin?: string;
+    declaringPlugin?: InstalledPlugin;
 };
 
 export type CopilotServers = Omit<ServerTable, 'servers'> & {
@@ -181,8 +182,9 @@ export type DiscoveryRpc = {
     plugins?: { list?: () => Promise<{ plugins: InstalledPlugin[] }> };
 };
 
-export async function sessionServers(rpc: DiscoveryRpc | undefined, env: NodeJS.ProcessEnv, ownPlugin: string, log?: (s: string) => void) {
-    const options: ReadOptions = { ownPlugin };
+export async function sessionServers(rpc: DiscoveryRpc | undefined, env: NodeJS.ProcessEnv, ownPlugin: string, log?: (s: string) => void, declaringPlugin?: InstalledPlugin) {
+    const options: ReadOptions = { ownPlugin, declaringPlugin };
+    if (declaringPlugin) env = { ...env, MCP_EVENTS_CONFIG: undefined };
     if (!env.MCP_EVENTS_CONFIG) {
         try {
             options.configured = (await rpc?.mcp?.listConfigured?.())?.servers;
@@ -225,7 +227,7 @@ export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s
         for (const [name, value] of Object.entries(table)) if (SERVER_NAME.test(name) && isTable(value)) into.set(name, [value, dirname(path)]);
     };
     if (env.MCP_EVENTS_CONFIG) take(resolve(env.MCP_EVENTS_CONFIG), user);
-    else {
+    else if (!o.declaringPlugin) {
         take(join(home, 'mcp-config.json'), user);
         // Project files count only when Copilot says it uses a server from one: it reads them only
         // once the folder is trusted.
@@ -245,6 +247,7 @@ export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s
             seen.add(c.name);
         }
         for (const c of o.configured) {
+            if (o.declaringPlugin && (c.source !== 'plugin' || c.sourcePlugin !== o.declaringPlugin.name)) continue;
             if (ambiguous.has(c.name)) continue;
             if (!SERVER_NAME.test(c.name)) continue;
             if (!c.enabled) continue;
@@ -252,6 +255,9 @@ export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s
             if (c.source === 'plugin') {
                 const matches = o.plugins?.filter(p => p.name === c.sourcePlugin && p.enabled === true);
                 const owner = matches?.length === 1 ? matches[0] : undefined;
+                if (o.declaringPlugin && (!owner || owner.rootPath !== o.declaringPlugin.rootPath ||
+                    owner.marketplace !== o.declaringPlugin.marketplace || owner.directSourceId !== o.declaringPlugin.directSourceId ||
+                    owner.version !== o.declaringPlugin.version)) continue;
                 let reason = `the plugin ${c.sourcePlugin ?? '(unnamed)'} has no matching enabled installation or supported declaration`;
                 if (owner && o.ownPlugin && owner.name !== o.ownPlugin && owner.installed !== false &&
                     (!owner.source || owner.source === 'live' || owner.source === 'installed') &&

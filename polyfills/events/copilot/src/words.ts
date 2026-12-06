@@ -1,6 +1,7 @@
 // What this extension says in Copilot: the shared client's host words, the six tools as
 // Copilot is told of them, and the instructions the session gets when it starts.
 
+import { createHash } from 'node:crypto';
 import type { HostWords } from '../../core/src/host.ts';
 import { VERSION } from './version.ts';
 
@@ -136,3 +137,9 @@ export function watchQuestion(p: { server: string; event: string; arguments?: un
 
 /** MCP_EVENTS_ASK_BY_DEFAULT=0 (or false, off, no): no question of the extension's own; Copilot's permission rules alone decide. */
 export const askByDefaultOff = (v: string | undefined) => /^(0|false|off|no)$/i.test(v ?? '');
+
+/** Keep the owner's tools within the host's 64-character tool name limit. */
+export function toolPrefix(owner: string) {
+    const label = /^[a-z0-9][a-z0-9-]{0,39}$/.test(owner) ? owner : 'p_' + createHash('sha256').update(owner).digest('hex').slice(0, 36);
+    return label + '_events_';
+}

@@ -157,6 +157,42 @@ so Copilot's stripping of sensitive variables from extensions holds.
   `MCP_EVENTS_PUBLIC_URL` (a local receiver on 127.0.0.1 for your own
   forwarder). It downloads nothing.
 
+## Bundled Events
+
+A bundle uses Copilot's enabled plugin inventory and MCP server provenance.
+It verifies each declaring installation and the matching server declaration.
+It ignores `MCP_EVENTS_CONFIG`, personal servers and workspace sources. A
+server name collision or an unverifiable source grants no connection. The
+serving extension checks the session inventory again before using the owner
+runtime and before delivering a wake. Stopping a watch, reading a payload,
+and acting on a wake remain subject to Copilot's tool permissions. Bundled
+tools request no elevated registration permissions.
+
+Combining trusts the serving owner's code to connect to a participating
+plugin's servers, use their configured credentials, and read that plugin's
+watch secrets, cursors and stored events. A release marker identifies a
+copy. It does not authenticate the code or its publisher. Election reads
+peer metadata. The serving extension runs its own code. Set
+`{"combine":false}` in the declaring copy to keep its service in its own
+extension process. Plugins running as the same OS user are outside this
+isolation boundary.
+
+The inventory entry registers no tools. A fresh private request directory
+binds its reply to a starting service process under the same host PID,
+session ID and copy path. Copilot starts these entries even when a copy must
+stand down. They exit after the inventory check. When `MCP_EVENTS_OFF=1`
+they exit before joining. Claims in `$COPILOT_HOME/events-claims` identify
+the session, declaring owner and live service PID. Batch acquisition prevents
+two cooperating copies from serving the same owner. Shutdown stops the
+runtime before releasing claims. A dead holder can be replaced on reload.
+The shared claim store requires private POSIX directories and atomic rename.
+
+Owner choices stay under `$COPILOT_HOME/events-choices`. Owner service data
+stays in `bundled-events/<owner key>/` under `MCP_EVENTS_STATE` or the
+Copilot home. The key includes the name and installation source, independently
+of the serving copy and version. Each session has its own watches and spool.
+Combined and separate copies also share the session's hourly wake allowance.
+
 ## What is stored
 
 Everything is in `$COPILOT_HOME/mcp-events/` (`~/.copilot/mcp-events/`, or

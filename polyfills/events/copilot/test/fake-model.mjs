@@ -32,7 +32,9 @@ createServer(async (req, res) => {
     if (m) reply = { tool_calls: [{ index: 0, id: 'call_' + (++n), type: 'function', function: { name: m[1], arguments: m[2] || '{}' } }] };
     else if (lastUser && /\[mcp-events\]/.test(text(lastUser))) {
       const id = /\b(e\d+)\b/.exec(text(lastUser));
-      reply = id ? { tool_calls: [{ index: 0, id: 'call_' + (++n), type: 'function', function: { name: 'get_event', arguments: JSON.stringify({ id: id[1] }) } }] } : { content: 'WOKEN: ' + text(lastUser).slice(0, 300) };
+      const owner = /Read event IDs with ([a-z0-9_-]+_events_get_event) and plugin "([a-zA-Z0-9_.-]+)"\./.exec(text(lastUser));
+      const reader = owner?.[1] || 'get_event';
+      reply = id ? { tool_calls: [{ index: 0, id: 'call_' + (++n), type: 'function', function: { name: reader, arguments: JSON.stringify({ id: id[1], ...(owner && { plugin: owner[2] }) }) } }] } : { content: 'WOKEN: ' + text(lastUser).slice(0, 300) };
     }
   }
   log({ reply });

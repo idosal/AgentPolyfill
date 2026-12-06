@@ -58,7 +58,7 @@ export async function joinSession(config = {}) {
                 waitingSends.set(id, { resolve, reject });
             });
         },
-        async log() {},
+        async log(text) { out({ t: 'notice', text }); },
         ui: {
             async select(message, options) {
                 return dialog('select', message, options);
@@ -69,6 +69,7 @@ export async function joinSession(config = {}) {
         },
         rpc: {
             plugins: {
+                async reload() { out({ t: "reload" }); },
                 async list() {
                     const file = process.env.FAKE_COPILOT_PLUGINS;
                     return { plugins: file ? JSON.parse((await import('node:fs')).readFileSync(file, 'utf8')) : [] };
@@ -115,5 +116,8 @@ export async function joinSession(config = {}) {
         }
     });
     out({ t: 'joined', tools: defs.map((d) => ({ name: d.name, skipPermission: d.skipPermission === true, description: d.description, parameters: d.parameters })), hooks: Object.keys(hooks), toolsForm: Array.isArray(config.tools) ? 'array' : config.tools ? 'definitions' : 'none' });
+    if (process.env.FAKE_PROMPT_MODE) setTimeout(() => {
+        for (const l of listeners) if (l.type === 'user.message') l.fn({ type: l.type, data: { source: 'user' } });
+    }, 450).unref();
     return session;
 }
