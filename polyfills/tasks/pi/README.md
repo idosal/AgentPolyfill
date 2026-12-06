@@ -46,6 +46,23 @@ The extension handles discovery, task-aware tool calls, polling, results and can
 - Set `MCP_TASKS_OFF=1` before starting Pi to disable registration and connections. Pi 1.6.0's public extension API does not expose native Tasks negotiation. Pi's `--no-mcp` also prevents this extension from connecting.
 - The extension stores task state in `mcp-tasks/` in Pi's agent directory. Set `MCP_TASKS_STATE` to use another directory. Uninstalling leaves that state behind.
 
+## Bundle Tasks in another plugin
+
+From an AgentPolyfill checkout, add Tasks to a Pi package with the setup command.
+
+```bash
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/package --host pi tasks
+```
+
+The command installs the files in [the manifest](bundle-manifest.json) under `vendor/tasks` and appends
+`./vendor/tasks/bundled.js` to `pi.extensions`. Declare your MCP servers in your package’s own extension.
+Pi adds the serving package’s prefix to all seven tools, for example `tasks_acme_start_task`.
+The copy starts automatically. Pi still asks before each task start.
+
+Set `"ask": true` in the copy’s `bundle.json` to ask before enabling Tasks for your package.
+Set `"combine": false` to use a separate tool set and store. The [copy’s README](bundle/README.md)
+describes the session files and preference controls. To remove the copy, repeat the command with `--remove tasks`.
+
 ## Development
 
 ```bash
@@ -55,6 +72,7 @@ npm ci
 npm run typecheck
 npm run build
 npm test
+node --test --no-warnings test/real-bundles.ts
 ```
 
 To run HTTP interop, install the hash-pinned dependencies in
