@@ -55,6 +55,9 @@ jobs:
         run: claude plugin validate examples/plugin-with-polyfill/claude-code
       - name: The hooks module's tests (claude plugin test)
         run: claude plugin test examples/plugin-with-polyfill/claude-code
+      # One test compiles a generated hooks module with the Events adapter's TypeScript.
+      - name: The packages the setup script's tests read
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix polyfills/events/claude-code
       # Its Claude Code result is checked with claude plugin validate; the
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
