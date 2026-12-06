@@ -51,6 +51,14 @@ def _session_key(kwargs: dict) -> str:
     return key or str(kwargs.get("session_id") or "")
 
 
+def _launch_config(server: dict) -> dict:
+    if "command" not in server:
+        return server
+    from hermes_constants import get_hermes_home
+    env = {"HERMES_HOME": str(get_hermes_home()), **server.get("env", {})}
+    return {**server, "env": env}
+
+
 class Runtime:
     """The helper, started the first time a session needs it, and what it asks of Hermes."""
 
@@ -154,7 +162,8 @@ class Runtime:
                                     on_request=lambda method, params: self._on_request(method, params, servers),
                                     log_path=state / "helper-stderr.log")
             try:
-                helper.request("initialize", {"state": str(state), "servers": servers, "skipped": skipped}, timeout=30)
+                launch = {name: _launch_config(server) for name, server in servers.items()}
+                helper.request("initialize", {"state": str(state), "servers": launch, "skipped": skipped}, timeout=30)
             except Exception as exc:  # noqa: BLE001
                 helper.close()
                 self.unavailable = f"the helper did not start ({exc})"

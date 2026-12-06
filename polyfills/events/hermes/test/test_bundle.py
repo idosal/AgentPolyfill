@@ -330,6 +330,29 @@ class Bundles(unittest.TestCase):
             a.member.group.refresh()
             self.assertFalse(any(c.tools or c.commands for c in self.contexts.values()))
 
+    def test_copy_loaded_under_full_plugin_serves_next_session_after_unload(self):
+        from plugin._bundled import full_loaded
+        full = Context(self.manager, "mcp-events")
+        full_loaded(full)
+        self.manager.full = True
+        alpha = self.owner("alpha")
+        beta = self.owner("beta", settings={"ask": True})
+
+        def open_session(key):
+            for ctx in (alpha, beta):
+                for hook in ctx.hooks.get("on_session_open", []):
+                    hook(session_id=key)
+
+        open_session("first")
+        self.assertFalse(alpha.tools or beta.tools or beta.commands)
+        self.assertFalse(self.manager._agentpolyfill_events_v1.services)
+        full.unload()
+        self.manager.full = False
+        open_session("second")
+        self.assertIn("ev_alpha_list_watches", alpha.tools)
+        self.assertEqual(set(beta.tools), {"ev_beta_choose"})
+        self.assertEqual(set(beta.commands), {"beta-events"})
+
     def test_declaring_context_and_wake_grant(self):
         b = self.owner("beta")
         a = self.owner("alpha")

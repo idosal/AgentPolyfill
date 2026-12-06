@@ -82,7 +82,8 @@ tool result from the same server could. How often is bounded, not prevented.
   gets an allowlist of the gateway's environment: the system's basics, what
   Node needs to reach a server (CA certificates, a proxy) and the plugin's
   own settings, and no key, token or credential under any other name. A local
-  server gets only the MCP SDK's default environment and its own `env`. The
+  server gets the MCP SDK's default environment, the active profile's
+  `HERMES_HOME` and its own `env`, which can override `HERMES_HOME`. The
   helper's log takes known secrets out; `helper-stderr.log`, what Node itself
   prints, doesn't.
 - **The line between the halves** is JSON per line, so no server text can

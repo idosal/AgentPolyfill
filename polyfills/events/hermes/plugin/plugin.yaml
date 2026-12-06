@@ -1,5 +1,5 @@
 name: mcp-events
-version: "0.4.0"
+version: "0.4.1"
 description: >-
   MCP Events (SEP-3415) by webhook, push and poll: watch events on your MCP servers, and an event
   wakes the idle session that asked for it. Servers with events: true use native Hermes delivery.

@@ -147,8 +147,10 @@ The highest Events version serves the combined owners. Equal versions use
 the first owner name in ASCII order. An owner waiting for consent or with a
 saved refusal stays out. An owner with `combine: false` serves itself.
 Only the elected copy registers the combined owners' Events tools. It runs
-a separate helper for each declaring owner that needs one. An enabled full
-`mcp-events` plugin takes precedence. `MCP_EVENTS_OFF=1` disables both modes.
+a separate helper for each declaring owner that needs one. While the full
+`mcp-events` plugin is active, copies stay dormant, including copies loaded
+during that time. If the full plugin unloads, the next session elects from
+the enabled copies with the same consent rules. `MCP_EVENTS_OFF=1` disables both modes.
 
 Watches, cursors, received payloads and wake counts stay under
 `$HERMES_HOME/bundled-events/<owner>/`, separated by session key. A change of
@@ -271,7 +273,7 @@ headers on an upgrade to HTTPS. Use the final HTTPS address.
 
 | Server configuration | Works |
 |---|---|
-| A local command (`command`, `args`, `env`, `cwd`) | Yes. The helper starts its own copy. |
+| A local command (`command`, `args`, `env`, `cwd`) | Yes. The helper starts its own copy. Its `HERMES_HOME` defaults to the active profile. An explicit server `env.HERMES_HOME` takes precedence. |
 | A URL, with or without `headers` | Yes |
 | A `url`, `headers`, `command` or `env` that takes `${VAR}` from Hermes's `.env` | No: `.env` is where Hermes keeps secrets, and the plugin doesn't read them. Hermes's own connection still works |
 | `events: true` | Left to Hermes, which delivers its events by webhook. The plugin doesn't connect to it. |

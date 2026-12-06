@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "hermes",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "folder": "mcp/lib/events",
   "files": [
     {

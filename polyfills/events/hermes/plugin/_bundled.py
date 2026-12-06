@@ -378,7 +378,7 @@ def join(ctx):
     member = Member(ctx, group, home)
     with group.lock:
         try:
-            if group.blocked(member) or not member.bound():
+            if os.environ.get("MCP_EVENTS_OFF") == "1" or not member.bound():
                 return
         except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, RecursionError):
             return
