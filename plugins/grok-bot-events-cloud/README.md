@@ -1,4 +1,4 @@
-# AgentPolyfill Events Cloud for Grok Bot (optional add-on, prototype)
+# AgentPolyfill Events Cloud for Grok Bot (optional add-on)
 
 Install this add-on, next to the AgentPolyfill plugin, to have Grok tell you about MCP events without asking. It adds one remote connector, `agentpolyfill-events-cloud`, with no sign-in: Grok keeps a private watch key in a "Watch an app" routine, which reports each new event. Grok checks every 10 minutes unless you ask for another interval.
 

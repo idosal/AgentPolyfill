@@ -1,4 +1,4 @@
-# AgentPolyfill for Grok Bot (prototype)
+# AgentPolyfill for Grok Bot
 
 Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MCP Events when you ask for them. The plugin carries everything it runs, and all of it runs on the Bot's own computer, so installing it downloads nothing else and sends nothing to any AgentPolyfill service. The exceptions are for MCP Events: a small helper, which Grok adds to your Mac only if you sign in to a server there, and the Events Cloud, which Grok uploads to your own Cloudflare account only if you ask it to.
 
