@@ -11,6 +11,17 @@ import { createClaimStore } from '../src/bundle/index.ts';
 const posix = { skip: !process.getuid };
 const entry = new URL('../src/bundle/index.ts', import.meta.url).href;
 
+test('claim errors use the family label and default to Events', () => {
+    for (const label of [undefined, 'Skills']) {
+        const prefix = label ?? 'Events';
+        const options = { label, directory: '.', holder: 'copy', hostPid: process.pid };
+        assert.throws(() => createClaimStore({ ...options, session: '' }),
+            { message: prefix + ' needs a nonempty identifier.' });
+        assert.throws(() => createClaimStore({ ...options, session: 'session' }),
+            { message: prefix + ' needs an absolute, private POSIX claims directory.' });
+    }
+});
+
 function fixture(t: TestContext) {
     const root = mkdtempSync(join(tmpdir(), 'bundle-claims-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -177,6 +188,10 @@ test('the store rejects shared directories, links and a later loss of privacy', 
     chmodSync(directory, 0o755);
     await assert.rejects(a.take('sea'), /private/i);
     await assert.rejects(a.read('sea'), /private/i);
+    for (const label of [undefined, 'Skills']) {
+        assert.throws(() => createClaimStore({ directory, session: 's', hostPid: process.pid, holder: 'c', label }),
+            { message: (label ?? 'Events') + ' needs a private claims directory.' });
+    }
 });
 
 test('a macOS ACL cannot grant access through an owner-only mode', { skip: process.platform !== 'darwin' }, t => {
@@ -184,4 +199,8 @@ test('a macOS ACL cannot grant access through an owner-only mode', { skip: proce
     mkdirSync(directory, { mode: 0o700 });
     execFileSync('/bin/chmod', ['+a', 'everyone allow list', directory]);
     assert.throws(() => store('copy'), /private/i);
+    for (const label of [undefined, 'Skills']) {
+        assert.throws(() => createClaimStore({ directory, session: 's', hostPid: process.pid, holder: 'c', label }),
+            { message: (label ?? 'Events') + ' needs a private claims directory without an ACL.' });
+    }
 });

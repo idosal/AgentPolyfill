@@ -29127,30 +29127,37 @@ import { fileURLToPath } from "node:url";
 
 // polyfills/events/core/src/bundle/settings.ts
 import { closeSync as closeSync4, constants as constants3, fstatSync as fstatSync4, lstatSync as lstatSync2, openSync as openSync4, readSync as readSync3 } from "node:fs";
-function parseSettings(value) {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype === null || Object.getPrototypeOf(prototype) === null) {
-      const obj = value;
-      const ask = Object.hasOwn(obj, "ask") ? obj.ask : false;
-      const combine = Object.hasOwn(obj, "combine") ? obj.combine : true;
-      if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
-    }
+
+// polyfills/events/core/src/bundle/object.ts
+function plainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) return true;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
+}
+
+// polyfills/events/core/src/bundle/settings.ts
+function parseSettings(value, defaults) {
+  if (plainObject(value)) {
+    const ask = Object.hasOwn(value, "ask") ? value.ask : defaults?.ask ?? false;
+    const combine = Object.hasOwn(value, "combine") ? value.combine : defaults?.combine ?? true;
+    if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
   }
   return { ask: true, combine: false };
 }
-function readSettings(file2) {
+function readBundle(file2) {
   const limit = 16384;
   try {
-    if (!lstatSync2(file2).isFile()) return parseSettings(null);
+    if (!lstatSync2(file2).isFile()) return null;
   } catch (error2) {
-    return parseSettings(error2.code === "ENOENT" ? {} : null);
+    return error2.code === "ENOENT" ? {} : null;
   }
   try {
     const fd = openSync4(file2, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0) | (constants3.O_NONBLOCK ?? 0));
     try {
       const stat = fstatSync4(fd);
-      if (!stat.isFile() || stat.size > limit) return parseSettings(null);
+      if (!stat.isFile() || stat.size > limit) return null;
       const bytes = Buffer.alloc(limit + 1);
       let length = 0;
       while (length < bytes.length) {
@@ -29158,15 +29165,18 @@ function readSettings(file2) {
         if (count === 0) break;
         length += count;
       }
-      if (length > limit) return parseSettings(null);
+      if (length > limit) return null;
       const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-      return parseSettings(JSON.parse(text));
+      return JSON.parse(text);
     } finally {
       closeSync4(fd);
     }
   } catch {
-    return parseSettings(null);
+    return null;
   }
+}
+function readSettings(file2, defaults) {
+  return parseSettings(readBundle(file2), defaults);
 }
 
 // polyfills/events/core/src/bundle/election.ts
@@ -29314,10 +29324,10 @@ async function withWriter(dir, change2) {
 }
 
 // polyfills/events/core/src/bundle/claims.ts
-function requirePrivate(dir) {
+function requirePrivate(dir, label) {
   const info = lstatSync3(dir);
   if (!info.isDirectory() || !process.getuid || info.uid !== process.getuid() || info.mode & 63) {
-    throw Error("Events needs a private claims directory.");
+    throw Error(label + " needs a private claims directory.");
   }
   if (process.platform === "darwin") {
     const listing = execFileSync2("/bin/ls", ["-lden", "--", dir], {
@@ -29325,7 +29335,7 @@ function requirePrivate(dir) {
       env: { LC_ALL: "C" },
       timeout: 500
     });
-    if (/\n\s*\d+: /.test(listing)) throw Error("Events needs a private claims directory without an ACL.");
+    if (/\n\s*\d+: /.test(listing)) throw Error(label + " needs a private claims directory without an ACL.");
   }
 }
 function readClaims(file2) {
@@ -29339,25 +29349,25 @@ function readClaims(file2) {
   const records = JSON.parse(text);
   return new Map(records.map((claim2) => [claim2.owner, claim2]));
 }
-function requireName(name) {
-  if (typeof name !== "string" || !name) throw Error("Events needs a nonempty identifier.");
-}
-function createClaimStore({ directory, session, hostPid, holder }) {
+function createClaimStore({ directory, session, hostPid, holder, label = "Events" }) {
+  function requireName(name) {
+    if (typeof name !== "string" || !name) throw Error(label + " needs a nonempty identifier.");
+  }
   requireName(session);
   requireName(holder);
-  if (!isAbsolute3(directory) || !process.getuid) throw Error("Events needs an absolute, private POSIX claims directory.");
+  if (!isAbsolute3(directory) || !process.getuid) throw Error(label + " needs an absolute, private POSIX claims directory.");
   if (!Number.isInteger(hostPid) || hostPid < 1 || hostPid > 2147483647) throw Error("Invalid host PID.");
   mkdirSync7(directory, { mode: 448, recursive: true });
-  requirePrivate(directory);
+  requirePrivate(directory, label);
   const dir = join13(directory, "session-" + createHash5("sha256").update(session, "utf16le").digest("hex"));
   mkdirSync7(dir, { mode: 448, recursive: true });
-  requirePrivate(dir);
+  requirePrivate(dir, label);
   const file2 = join13(dir, "claims.json");
   const instance = randomUUID4();
   const hostStart = processStart(hostPid);
   function checkDirectory() {
-    requirePrivate(directory);
-    requirePrivate(dir);
+    requirePrivate(directory, label);
+    requirePrivate(dir, label);
   }
   async function edit(change2) {
     checkDirectory();

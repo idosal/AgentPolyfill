@@ -4,10 +4,82 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { elect, parseSettings, readSettings } from '../src/bundle/index.ts';
+import { elect, parseSettings, readList, readSettings } from '../src/bundle/index.ts';
 
 const defaults = { ask: false, combine: true };
 const restricted = { ask: true, combine: false };
+
+test('family defaults apply independently to absent flags and absent files', t => {
+    const root = mkdtempSync(join(tmpdir(), 'bundle-defaults-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, 'bundle.json');
+    assert.deepEqual(readSettings(file, { ask: true }), { ask: true, combine: true });
+    assert.deepEqual(readSettings(file, { combine: false }), { ask: false, combine: false });
+    writeFileSync(file, '{"combine":true}');
+    assert.deepEqual(readSettings(file, restricted), { ask: true, combine: true });
+    assert.deepEqual(parseSettings({ ask: false }, restricted), { ask: false, combine: false });
+    assert.deepEqual(parseSettings(Object.create(null), { ask: true }), { ask: true, combine: true });
+    assert.deepEqual(parseSettings(runInNewContext('({})'), restricted), restricted);
+});
+
+test('invalid settings ignore family defaults', () => {
+    const family = { combine: true, ask: true };
+    for (const value of [[], 1, null, new Date(), Object.create({}), Object.create(Object.create(null)),
+        { ask: null }, { ask: 1 }, { combine: undefined }]) {
+        assert.deepEqual(parseSettings(value, family), restricted);
+    }
+});
+
+test('author lists preserve order and reject the whole list on any bad entry', t => {
+    const root = mkdtempSync(join(tmpdir(), 'bundle-list-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, 'bundle.json');
+    const read = () => readList(file, 'publishers', 2);
+    assert.deepEqual(read(), []);
+    const entries = ['🌊'.repeat(2048), 'é'];
+    writeFileSync(file, JSON.stringify({ ignored: 3, publishers: entries }));
+    assert.deepEqual(read(), entries);
+    assert.deepEqual(readList(file, 'other', 2), []);
+    for (const publishers of [null, 'one', {}, ['one', 1], ['one', ''], ['one', 'one'], ['a', 'b', 'c'],
+        ['one', '🌊'.repeat(2049)], ['one', 'line\nbreak'], ['one', '\x00'], ['one', '\x7f'], ['one', '\u0085']]) {
+        writeFileSync(file, JSON.stringify({ publishers }));
+        assert.deepEqual(read(), []);
+    }
+});
+
+test('settings and lists reject the same invalid files', t => {
+    const root = mkdtempSync(join(tmpdir(), 'bundle-files-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, 'bundle.json');
+    const family = { ask: true, combine: true };
+    function rejected(path: string) {
+        assert.deepEqual(readSettings(path, family), restricted);
+        assert.deepEqual(readList(path, 'items', 1), []);
+    }
+    const json = '{"items":["ok"]}';
+    writeFileSync(file, json.padEnd(16_384));
+    assert.deepEqual(readList(file, 'items', 1), ['ok']);
+    for (const value of [json.padEnd(16_385), '["ok"]', 'null', '{',
+        Buffer.concat([Buffer.from('{"items":["'), Buffer.from([0xff]), Buffer.from('"]}')])]) {
+        writeFileSync(file, value);
+        rejected(file);
+    }
+    writeFileSync(file, json);
+    if (process.getuid && process.getuid() !== 0) {
+        chmodSync(file, 0);
+        try { rejected(file); }
+        finally { chmodSync(file, 0o600); }
+    }
+    if (process.getuid) {
+        const link = join(root, 'link');
+        symlinkSync(file, link);
+        rejected(link);
+        const dangling = join(root, 'dangling');
+        symlinkSync(join(root, 'missing'), dangling);
+        rejected(dangling);
+    }
+    rejected(root);
+});
 
 test('missing flags default independently and boolean flags keep their values', () => {
     for (const ask of [undefined, false, true]) {

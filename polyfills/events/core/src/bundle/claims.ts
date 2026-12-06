@@ -6,21 +6,21 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { live, processStart, type Identity } from './process.ts';
 import { sweepStages, withWriter } from './session-lock.ts';
 
-type Options = { directory: string; session: string; hostPid: number; holder: string };
+type Options = { directory: string; session: string; hostPid: number; holder: string; label?: string };
 type Claim = Identity & { holder: string; owner: string; instance: string };
 type Holder = { holder: string; pid: number };
 
-function requirePrivate(dir: string) {
+function requirePrivate(dir: string, label: string) {
     const info = lstatSync(dir);
     if (!info.isDirectory() || !process.getuid || info.uid !== process.getuid() || (info.mode & 0o077)) {
-        throw Error('Events needs a private claims directory.');
+        throw Error(label + ' needs a private claims directory.');
     }
     // macOS ACLs can grant access beyond the POSIX mode bits.
     if (process.platform === 'darwin') {
         const listing = execFileSync('/bin/ls', ['-lden', '--', dir], {
             encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 500
         });
-        if (/\n\s*\d+: /.test(listing)) throw Error('Events needs a private claims directory without an ACL.');
+        if (/\n\s*\d+: /.test(listing)) throw Error(label + ' needs a private claims directory without an ACL.');
     }
 }
 
@@ -35,27 +35,26 @@ function readClaims(file: string): Map<string, Claim> {
     return new Map(records.map(claim => [claim.owner, claim]));
 }
 
-function requireName(name: string) {
-    if (typeof name !== 'string' || !name) throw Error('Events needs a nonempty identifier.');
-}
-
-export function createClaimStore({ directory, session, hostPid, holder }: Options) {
+export function createClaimStore({ directory, session, hostPid, holder, label = 'Events' }: Options) {
+    function requireName(name: string) {
+        if (typeof name !== 'string' || !name) throw Error(label + ' needs a nonempty identifier.');
+    }
     requireName(session);
     requireName(holder);
-    if (!isAbsolute(directory) || !process.getuid) throw Error('Events needs an absolute, private POSIX claims directory.');
+    if (!isAbsolute(directory) || !process.getuid) throw Error(label + ' needs an absolute, private POSIX claims directory.');
     if (!Number.isInteger(hostPid) || hostPid < 1 || hostPid > 0x7fffffff) throw Error('Invalid host PID.');
     mkdirSync(directory, { mode: 0o700, recursive: true });
-    requirePrivate(directory);
+    requirePrivate(directory, label);
     const dir = join(directory, 'session-' + createHash('sha256').update(session, 'utf16le').digest('hex'));
     mkdirSync(dir, { mode: 0o700, recursive: true });
-    requirePrivate(dir);
+    requirePrivate(dir, label);
     const file = join(dir, 'claims.json');
     const instance = randomUUID();
     const hostStart = processStart(hostPid);
 
     function checkDirectory() {
-        requirePrivate(directory);
-        requirePrivate(dir);
+        requirePrivate(directory, label);
+        requirePrivate(dir, label);
     }
 
     async function edit<T>(change: (claims: Map<string, Claim>) => Promise<T> | T) {
