@@ -1,0 +1,59 @@
+{
+  "extension": "files",
+  "host": "codex",
+  "version": "0.1.3",
+  "folder": "lib/files",
+  "files": [
+    {
+      "from": "bundle/helper.js",
+      "to": "helper.js",
+      "sha256": "bc4665d768b16d2838b745b381cb4ff2cc603dc29c79f32684105b0509f84fdd"
+    },
+    {
+      "from": "bundle/package.json",
+      "to": "package.json",
+      "sha256": "15edcd6edbc7261ba54af5fbc1c2c7a05294b8939ad9d93e26e10cb5251b6804"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "65af54daa26b4a8c57a1b01ca87e3b8f8911e6dd4a6724e3681829ca1e7ba383"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "cc77cb2830edca0892d77f8cb1525ec8cb5373402bd84910a4c5dcd7ebcaf39f"
+    }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-files": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_FILES_OFF",
+          "MCP_FILES_MAX_MB",
+          "MCP_FILES_ORIGINS",
+          "MCP_FILES_SERVERS",
+          "MCP_FILES_SKIP",
+          "MCP_FILES_CONNECT_TIMEOUT_MS"
+        ],
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-files"
+    ]
+  }
+}

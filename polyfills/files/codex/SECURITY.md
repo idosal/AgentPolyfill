@@ -153,3 +153,17 @@ source, a form with a required field is declined there, or shown to you when Cod
 
 Report it privately, through this repository's **Security → Report a vulnerability**
 form on GitHub, not in a public issue. Name `mcp-files` for Codex.
+
+## Bundled copy
+
+The copy verifies its installed owner with Codex before offering tools and
+claims each participating plugin for the calling thread. Personal configuration
+reserves server names and endpoints. The helper connects only to effective
+transports declared by a claimed plugin and reads the tool permissions with
+`codex mcp get`. Copy launchers are excluded from server discovery.
+
+An optional startup question controls participation. Each call that could save
+files still uses the Files transfer form and the file checks above. Each
+plugin's log and downloads live under its own `bundled-files/<plugin>@<marketplace>/`
+folder in the Codex home. A shared helper uses only credentials available to the
+declaring launcher. An enabled full Files plugin takes precedence in new sessions.

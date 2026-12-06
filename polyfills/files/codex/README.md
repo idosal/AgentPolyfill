@@ -274,3 +274,26 @@ Tasks plugin's reader. The formal model of a call is in [`../model`](../model).
 
 Apache-2.0. The bundle includes third-party code under its own licences:
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt).
+
+## Bundle Files in another plugin
+
+From your plugin checkout, run the setup command with the path to an AgentPolyfill checkout.
+
+```sh
+node /path/to/AgentPolyfill/examples/plugin-with-polyfill/add-polyfill.cjs --from /path/to/AgentPolyfill --plugin . --host codex files
+```
+
+The command copies the five files in the manifest to `lib/files/` and registers
+`<plugin>-files` in the plugin's MCP declaration. Reserve the plugin names
+`mcp` and `mcp-files`. Give each local server a working directory inside the
+plugin, usually `"cwd": "."`. Forward any server credential variables to the
+Files launcher as well. Personal server names and HTTP URLs take precedence.
+
+The newest participating copy serves the three Files tools. Equal versions use
+plugin name order. Put `{"combine":false}` in `lib/files/bundle.json` for a
+separate copy, or `{"ask":true}` to ask once before first use. Each transfer
+still requires its own approval. The installed helper accepts `--choice on`,
+`off` and `reset`. How the interactive Codex interfaces display these settings
+commands has not been confirmed in a live session.
+
+[Bundle manifest](bundle-manifest.json) · [Installed copy guide](bundle/README.md)
