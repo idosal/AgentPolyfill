@@ -1,0 +1,37 @@
+## What this is
+
+This plugin carries its own copy of Tasks from AgentPolyfill. In Muse Code you can
+list jobs on its approved MCP servers, start a job, check its handle and cancel it.
+Muse applies its tool approval settings when you call `run_task`.
+
+## What it does on this machine
+
+Muse starts a Node process for the copy and a short Node command when you submit a
+prompt. These commands use Muse to check installed plugins, approvals and sessions.
+They need Node 22.13 or later with SQLite. Listing jobs connects to the selected
+publisher. It can start its declared local process or contact its declared HTTP server.
+Starting a job sends that server the tool name and arguments.
+
+Approved copies can share one set of tools. A shared copy keeps handles, publisher
+identities, task status and results in `~/.local/share/muse/bundled-tasks/tasks.sqlite`,
+keyed by session. A separate copy uses `plugins/data/<plugin>/mcp-task-monitor/handles/`
+under the same Muse data folder. Handles expire within an hour, sooner if the publisher
+sets a shorter lifetime. Finished results are available for up to ten minutes.
+A successor can use a handle while its original publisher still knows the task.
+
+Copies coordinate under `~/.local/share/muse/tasks-claims/` and keep session locks
+and your saved answer under `plugins/data/<plugin>/mcp-task-monitor/`.
+If you set `XDG_DATA_HOME`, it replaces `~/.local/share`.
+
+## Turn it off
+
+Type `turn off tasks for <plugin>` in the Muse terminal and open a new session.
+Type `tasks help` for the plugin IDs and exact phrases, or
+`turn on tasks for <plugin>` to enable a copy again. A plugin that asks before
+starting shows its choice in the terminal. An unattended session leaves that copy off.
+
+For all plugins, set `"MCP_TASKS_OFF": "1"` in
+`~/.local/share/muse/plugins/data/mcp-task-monitor/settings.json`.
+Remove the key and open a new session to enable the copies again.
+
+[Bundled copies guide](https://agentpolyfill.com/guide/bundled-copies)

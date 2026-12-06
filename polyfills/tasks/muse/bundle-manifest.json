@@ -1,0 +1,81 @@
+{
+  "extension": "tasks",
+  "host": "muse",
+  "version": "0.1.4",
+  "folder": "lib/tasks",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "8f34d8b05d96649d583bec259f21c5200d9603a824eaa21bcd1facf5c38dbef6"
+    },
+    {
+      "from": "bundle/tasks-bundle.mjs",
+      "to": "tasks-bundle.mjs",
+      "sha256": "b0fb84a447f276088f9fbe7a54e75a811c6b331fbf75dfb8cca5e87e717f927e"
+    },
+    {
+      "from": "bundle/tasks-prompt.mjs",
+      "to": "tasks-prompt.mjs",
+      "sha256": "0689b0d8abedd10b9e122457266ca846f8349476d84e8a65db64060f1f18ac86"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "0dc178892da5598e2b1410713eb0d486fe2481176216c676444e70500c699d2d"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "97fd64c904114a4478b14313ef674f934395fa628e5d4e6cd66725785c16a1a8"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "tasks-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/tasks-bundle.mjs",
+              "--tasks=0.1.4"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "tasks-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/tasks-prompt.mjs",
+              "--tasks=0.1.4",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

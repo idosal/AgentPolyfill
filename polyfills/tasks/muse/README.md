@@ -20,3 +20,27 @@ Plugin servers whose names produce the same Muse tool prefix are skipped, even w
 If Muse uses a custom configuration directory, the adapter needs its absolute XDG configuration home as a JSON string in `native-config-home.json` in the adapter's plugin data directory.
 
 [Task lifecycle and settings](../../../docs/muse-grok.md#run-a-task) · [Muse plugin servers](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/mcp-servers/)
+
+## Bundle Tasks in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your native Muse plugin's path.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from "$PWD" --plugin /path/to/plugin --host muse tasks
+```
+
+The manifest installs six files in `lib/tasks` and adds the `tasks-copy` stdio server and
+`tasks-copy-prompt` prompt hook. Keep both licences and the release marker with the launcher.
+Use Node 22.13 or later with SQLite on Muse's PATH. Approve the plugin in Muse after
+installation or an update that changes its capability definitions.
+
+The copy starts automatically and serves the publisher tools listed by its owner's approved servers.
+The copy needs no entries in `sources.json`. Muse applies its usual tool approval to
+`run_task`. Call it once for a job, then use the session handle to check or cancel it.
+
+Set `"ask": true` in `lib/tasks/bundle.json` to ask before serving, or
+`"combine": false` for a separate tool set and handle store. Combining copies elect the
+newest version, then the first plugin ID for a tie. A unique server uses its declared name.
+A repeated name appears as `<plugin>/<server>`. An enabled `mcp-task-monitor` takes precedence.
+
+[Bundle manifest](bundle-manifest.json) · [State and off switches](bundle/README.md)
