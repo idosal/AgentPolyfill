@@ -71,6 +71,19 @@ approve that exact change.
   editor, or `hermes mcp add`) would be replaced by this one. The window is
   one save.
 
+## Bundled copy
+
+The discovery tool takes a domain or page URL. Its allowed origins come from
+the elected publishers' `bundle.json` files. Each lookup checks those files
+again. Page, catalog and card requests stay on the selected origin and refuse
+redirects. The helper uses the same connection-time DNS check as the full
+plugin and receives only system and TLS certificate settings.
+
+The helper returns the checked card and a shell-quoted Hermes add command as
+text. It has no configuration writer, OAuth probe, credential store or
+persistent cache. The per-plugin choice is stored by Hermes. Withdrawing a
+participating copy stops outstanding lookups for the old group.
+
 ## Reporting
 
 See the repository's [SECURITY.md](../../../SECURITY.md).
