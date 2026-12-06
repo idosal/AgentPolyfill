@@ -201,6 +201,19 @@ Run `claude mcp remove <name> -s local` (or `-s project`, `-s user`). Every
 addition's result gives the exact line. The `project` scope writes
 `.mcp.json`, which everyone who uses the repository shares.
 
+## Bundled copy
+
+A lookup uses only origins declared in the `bundle.json` of plugins that the
+Claude Code kit has assigned to this copy. Each member has its own 64-origin
+limit. A short-lived Node process checks the exact origin before fetching a
+page, catalog or card. It omits credentials, refuses redirects and keeps card
+data in memory for that request. The displayed add command is text for the
+person to run. The reader has no server-configuration or installation operation.
+
+The host keeps choices under `mcp-server-cards/bundle/<plugin>` in the plugin
+store and session claims in `plugins/cards-claims/`. An off choice removes that
+plugin's origins from service. [Bundled copy controls](bundle/README.md)
+
 ## Reporting
 
 Report a security issue privately, through this repository's

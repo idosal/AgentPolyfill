@@ -413,6 +413,35 @@ in this session. A URL is never taken from the conversation.
 - **The ext-server-card README** still says "Experimental … not an accepted or
   official MCP extension", while the extensions overview lists it as Beta.
 
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your plugin folder
+and an origin that publishes cards. Repeat `--origin` for each site.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host claude-code server-cards --origin https://docs.example.com
+```
+
+Setup copies the files to `vendor/server-cards/` and registers
+`hooks/cards-bundled.ts`. It can register Cards and Events in the same plugin.
+Reserve `cards_discover_mcp_servers` and `/<plugin>-cards` in the owner.
+The version and complete file list are in the [bundle manifest](bundle-manifest.json).
+
+In `vendor/server-cards/bundle.json`, list up to 64 HTTPS origins.
+Local development can use HTTP on loopback. An empty or invalid list
+contributes no origins. This setting makes one site's cards available.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+The tool describes cards from listed origins and shows Claude Code's add command
+as text. An enabled full Server Cards plugin takes over. Otherwise the newest
+eligible copy serves the combined list, with plugin name order breaking a tie.
+Set `combine` to `false` to serve this plugin separately. Set `ask` to `true`
+to ask at first attended use. People can change their choice with
+`/<plugin>-cards on` or `off`. [Bundled copy guide](https://agentpolyfill.com/guide/bundled-copies)
+
 ## Development
 
 ```bash
@@ -421,6 +450,14 @@ claude plugin validate mod
 
 ```bash
 claude plugin test mod
+```
+
+These commands check the bundled copy and run it alongside Events in a temporary Claude Code home.
+
+```sh
+node build.mjs --check
+bun test test/*.test.ts
+python3 test/bundled-host.py
 ```
 
 The code is in [`mod/hooks`](mod/hooks):
