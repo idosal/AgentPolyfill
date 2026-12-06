@@ -2,7 +2,7 @@
 EXTENDS Naturals, FiniteSets
 CONSTANTS Scenario, Fault
 
-N == IF Scenario \in {"three", "mixed"} THEN 3 ELSE 2
+N == IF Scenario \in {"three", "mixed", "saved-off"} THEN 3 ELSE 2
 Owners == 1..N
 Sessions == IF Scenario \in {"sessions", "remember"} THEN 1..2 ELSE {1}
 Ranked == Scenario \in {"two", "three"}
@@ -12,10 +12,12 @@ Servers == Owners \cup {Personal, Unbundled}
 
 \* Owner numbers follow ordinal name order. Members of newer share the higher version.
 \* partial sees only itself (or one other owner in the three-owner case).
-VARIABLES newer, partial, missing, full, separate, disabled, answer, soloSessions,
-          work, claims, serving, stoppedOnce, usedFallback, tookOver, blockedAcross
-Settings == <<newer, partial, missing, full, separate, disabled>>
-History == <<stoppedOnce, usedFallback, tookOver, blockedAcross>>
+VARIABLES newer, partial, missing, full, separate, disabled, globalOff, ask,
+          saved, atStart, soloSessions,
+          work, claims, serving, stoppedOnce, usedFallback, tookOver, blockedAcross, turnedOffLeader
+Settings == <<newer, partial, missing, full, separate, disabled, globalOff, ask>>
+Preferences == <<saved, atStart, soloSessions>>
+History == <<stoppedOnce, usedFallback, tookOver, blockedAcross, turnedOffLeader>>
 Task(phase, left) == [phase |-> phase, left |-> left]
 Empty == [session |-> 0, copy |-> 0, stale |-> FALSE]
 Record(s, c) == [session |-> s, copy |-> c, stale |-> FALSE]
@@ -26,23 +28,28 @@ Init ==
     /\ full \in IF Scenario \in {"policy", "two"} THEN BOOLEAN ELSE {Scenario = "hidden-full"}
     /\ separate \in IF Scenario = "policy" THEN BOOLEAN ELSE {Scenario = "mixed"}
     /\ disabled \in IF Scenario = "policy" THEN BOOLEAN ELSE {FALSE}
-    /\ answer \in IF Scenario \in {"policy", "mixed"} THEN {"automatic", "pending", "yes", "no"}
-                  ELSE IF Scenario = "remember" THEN {"pending"} ELSE {"automatic"}
+    /\ globalOff \in IF Scenario = "policy" THEN BOOLEAN ELSE {FALSE}
+    /\ ask \in IF Scenario \in {"policy", "mixed", "remember"} THEN BOOLEAN ELSE {FALSE}
+    /\ saved \in IF Scenario \in {"policy", "mixed", "remember", "saved-off"} THEN [Owners -> {"none", "on", "off"}]
+                 ELSE {[p \in Owners |-> "none"]}
+    /\ atStart = [s \in (IF Scenario = "remember" THEN {1} ELSE Sessions) |-> saved]
     /\ soloSessions = {}
     /\ work = [s \in Sessions |-> [c \in Owners |-> Task("new", {})]]
     /\ claims = [s \in Sessions |-> [p \in Owners |-> Empty]]
     /\ serving = {}
     /\ stoppedOnce = FALSE /\ usedFallback = FALSE
-    /\ tookOver = FALSE /\ blockedAcross = FALSE
+    /\ tookOver = FALSE /\ blockedAcross = FALSE /\ turnedOffLeader = FALSE
 
-Enabled(p) == p # 2 \/ ~disabled
-Permitted(p) == p # 2 \/ answer \in {"automatic", "yes"}
-CanStart(p) == Enabled(p) /\ (Permitted(p) \/ Fault = "skip-consent")
+Enabled(p) == ~globalOff /\ (p # 2 \/ ~disabled)
+Asks(p) == p = 2 /\ ask
+HasConsent(s, p) == ~Asks(p) \/ atStart[s][p] = "on" \/ s \in soloSessions
+Permitted(s, p) == atStart[s][p] # "off" /\ HasConsent(s, p)
+CanStart(s, p) == Enabled(p) /\ (Permitted(s, p) \/ Fault = "skip-consent")
 Private(p) == separate /\ p = N
 Combines(s, p) == (~Private(p) \/ Fault = "ignore-separate") /\ (p # 2 \/ s \notin soloSessions)
 Visible(c) == IF partial = c THEN Owners \ missing ELSE Owners
 Group(s, c) == IF ~Combines(s, c) THEN {c}
-               ELSE {p \in Visible(c) : CanStart(p) /\ Combines(s, p)}
+               ELSE {p \in Visible(c) : CanStart(s, p) /\ Combines(s, p)}
 Better(p, c) ==
     IF (p \in newer) # (c \in newer) /\ Fault # "ignore-version"
     THEN p \in newer
@@ -53,29 +60,46 @@ Slot(s) == IF Fault = "shared-key" THEN 1 ELSE s
 Current(s, p) == claims[Slot(s)][p]
 
 Start(s, c) ==
-    /\ work[s][c].phase = "new"
-    /\ (Scenario # "remember" \/ s = 1 \/ (Finished(1) /\ work[1][2].phase # "question"))
+    /\ s \in DOMAIN atStart /\ work[s][c].phase = "new"
     /\ LET group == Group(s, c)
+           offPeers == {p \in Visible(c) : p # c /\ ~Asks(p) /\ atStart[s][p] = "off" /\
+                                           Enabled(p) /\ Combines(s, p)}
            task == IF ~Enabled(c) \/ (SeesFull(c) /\ Fault # "skip-full") THEN Task("done", {})
-                   ELSE IF ~CanStart(c) THEN Task(IF answer = "pending" THEN "question" ELSE "refused", {})
+                   ELSE IF ~CanStart(s, c) THEN
+                       Task(IF Asks(c) /\ atStart[s][c] = "none" THEN "question" ELSE "refused", {})
                    ELSE IF \E p \in group : Better(p, c) THEN Task("wait", {c})
+                   ELSE IF Fault = "claim-off-peer" /\ Combines(s, c) THEN Task("claim", group \cup offPeers)
                    ELSE Task("claim", group)
        IN work' = [work EXCEPT ![s][c] = task]
-    /\ UNCHANGED <<Settings, answer, soloSessions, claims, serving, History>>
+    /\ UNCHANGED <<Settings, Preferences, claims, serving, History>>
+
+\* A settings command writes only the addressed owner's saved preference.
+SetChoice(p, a) ==
+    /\ Scenario = "remember" /\ saved[p] # a
+    /\ saved' = [saved EXCEPT ![p] = a]
+    /\ turnedOffLeader' = (turnedOffLeader \/ (p = 1 /\ a = "off" /\ 2 \notin DOMAIN atStart /\
+                                              <<1, 1, 2>> \in serving))
+    /\ UNCHANGED <<Settings, atStart, soloSessions, work, claims, serving, stoppedOnce, usedFallback, tookOver, blockedAcross>>
+
+OpenSecond ==
+    /\ Scenario = "remember" /\ 2 \notin DOMAIN atStart /\ Finished(1)
+    /\ work[1][2].phase # "question" \/ saved[2] # "none"
+    /\ atStart' = [s \in Sessions |-> IF s = 1 THEN atStart[1] ELSE saved]
+    /\ UNCHANGED <<Settings, saved, soloSessions, work, claims, serving, History>>
 
 \* A new yes starts this owner alone. Later sessions read the saved answer.
 Answer(s, a) ==
-    /\ work[s][2].phase = "question" /\ answer = "pending"
-    /\ answer' = IF a = "no" /\ Fault = "forget-refusal" THEN "pending" ELSE a
-    /\ soloSessions' = IF a = "yes" THEN soloSessions \cup {s} ELSE soloSessions
-    /\ work' = [work EXCEPT ![s][2] = IF a = "yes" THEN Task("claim", {2}) ELSE Task("refused", {})]
-    /\ UNCHANGED <<Settings, claims, serving, History>>
+    /\ work[s][2].phase = "question" /\ saved[2] = "none"
+    /\ saved' = IF a = "off" /\ Fault = "forget-refusal" THEN saved ELSE [saved EXCEPT ![2] = a]
+    /\ soloSessions' = IF a = "on" THEN soloSessions \cup {s} ELSE soloSessions
+    /\ work' = [work EXCEPT ![s][2] = IF a = "on" THEN Task("claim", {2}) ELSE Task("refused", {})]
+    /\ UNCHANGED <<Settings, atStart, claims, serving, History>>
 
 \* Codex may reserve its own claim before the form grants access to a server.
 ReserveQuestion(s) ==
     /\ work[s][2].phase = "question" /\ Current(s, 2) = Empty
     /\ claims' = [claims EXCEPT ![Slot(s)][2] = Record(s, 2)]
-    /\ UNCHANGED <<Settings, answer, soloSessions, work, serving, History>>
+    /\ UNCHANGED <<Settings, Preferences, work, serving, History>>
 
 \* A wait ends on observing the claim or on timeout. The final attempt uses the
 \* current slot. Other copies can act between election and any owner's claim.
@@ -97,7 +121,7 @@ Attempt(s, c, p) ==
        /\ usedFallback' = (usedFallback \/ (waiting /\ wins))
        /\ tookOver' = (tookOver \/ (wins /\ old.stale /\ old.copy # c))
        /\ blockedAcross' = (blockedAcross \/ (tries /\ ~available /\ ~old.stale /\ old.session # s))
-       /\ UNCHANGED <<Settings, answer, soloSessions, stoppedOnce>>
+       /\ UNCHANGED <<Settings, Preferences, stoppedOnce, turnedOffLeader>>
 
 \* One holder and its workers exit. Its records survive. A subsequent start
 \* in the same session competes with any copies that are still starting.
@@ -109,15 +133,17 @@ Stop(s, c) ==
            IF claims[s][p] = Record(s, c) THEN [claims[s][p] EXCEPT !.stale = TRUE] ELSE claims[s][p]]]
     /\ work' = [work EXCEPT ![s][c] = Task("stopped", {})]
     /\ stoppedOnce' = TRUE
-    /\ UNCHANGED <<Settings, answer, soloSessions, usedFallback, tookOver, blockedAcross>>
+    /\ UNCHANGED <<Settings, Preferences, usedFallback, tookOver, blockedAcross, turnedOffLeader>>
 Restart(s, c) ==
     /\ work[s][c].phase = "stopped"
     /\ work' = [work EXCEPT ![s][c] = Task("new", {})]
-    /\ UNCHANGED <<Settings, answer, soloSessions, claims, serving, History>>
+    /\ UNCHANGED <<Settings, Preferences, claims, serving, History>>
 
 Next ==
     \/ \E s \in Sessions, c \in Owners : Start(s, c)
-    \/ \E s \in Sessions, a \in {"yes", "no"} : Answer(s, a)
+    \/ \E s \in Sessions, a \in {"on", "off"} : Answer(s, a)
+    \/ \E p \in Owners, a \in {"on", "off"} : SetChoice(p, a)
+    \/ OpenSecond
     \/ \E s \in Sessions : ReserveQuestion(s)
     \/ \E s \in Sessions, c \in Owners, p \in Owners : Attempt(s, c, p)
     \/ \E s \in Sessions, c \in Owners : Stop(s, c)
@@ -126,15 +152,16 @@ Next ==
 ExclusiveService == \A s \in Sessions, u \in Servers :
     Cardinality({c \in Owners : <<s, c, u>> \in serving}) <= 1
 ClaimRequired == \A r \in serving : r[3] \in Owners /\ claims[r[1]][r[3]] = Record(r[1], r[2])
-ConsentRequired == \A r \in serving : Permitted(r[2]) /\ Permitted(r[3])
+ConsentRequired == \A r \in serving : HasConsent(r[1], r[2]) /\ HasConsent(r[1], r[3])
+SavedOffExcluded == \A r \in serving : atStart[r[1]][r[3]] # "off"
 RefusalRemembered == Scenario = "remember" /\ work[1][2].phase = "refused" =>
-    work[2][2].phase \in {"new", "refused"}
-FullStandsDown == ~full \/ serving = {}
+    work[2][2].phase \in {"new", "refused"} \/ (2 \in DOMAIN atStart /\ atStart[2][2] = "on")
+FullStandsDown == ~(full \/ globalOff) \/ serving = {}
 SeparateServesItself == \A r \in serving : (Private(r[2]) \/ Private(r[3])) => r[2] = r[3]
 DeclaredServersOnly == \A r \in serving : r[3] \in Owners /\ Enabled(r[3])
 SessionIsolation == ~blockedAcross
 StartupCoverage == \A s \in Sessions : Finished(s) /\ ~full =>
-    \A p \in Owners : (Enabled(p) /\ Permitted(p)) => \E c \in Owners : <<s, c, p>> \in serving
+    \A p \in Owners : (Enabled(p) /\ Permitted(s, p)) => \E c \in Owners : <<s, c, p>> \in serving
 
 \* Only a locally preferred copy serves peers. A follower can own itself.
 PreferredCopy == \A r \in serving : r[2] # r[3] =>
@@ -149,5 +176,12 @@ NeverUsedFallback == ~(usedFallback /\ partial # 0 /\ Finished(1) /\
 NeverTookOver == ~(tookOver /\ Finished(1))
 NeverServedBothSessions == ~(\E p \in Owners :
     2 \in Sessions /\ \A s \in Sessions : Finished(s) /\ \E c \in Owners : <<s, c, p>> \in serving)
-NeverRememberedRefusal == ~(answer = "no" /\ 2 \in Sessions /\ work[2][2].phase = "refused" /\ Finished(2))
+NeverRememberedRefusal == ~(Asks(2) /\ atStart[1][2] = "none" /\ work[1][2].phase = "refused" /\ 2 \in DOMAIN atStart /\
+    atStart[2][2] = "off" /\ work[2][2].phase = "refused" /\ Finished(2))
+NeverExcludedPeer == ~(Finished(1) /\ atStart[1][3] = "off" /\ work[1][3].phase = "refused" /\
+    serving = {<<1, 1, 1>>, <<1, 1, 2>>})
+NeverKeptServingPeers == ~(turnedOffLeader /\ 2 \in DOMAIN atStart /\ Finished(2) /\ atStart[2][1] = "off" /\
+    serving = {<<1, 1, 1>>, <<1, 1, 2>>, <<2, 2, 2>>})
+NeverRestoredOwner == ~(~Asks(2) /\ atStart[1][2] = "off" /\ 2 \in DOMAIN atStart /\
+    atStart[2][2] = "on" /\ Finished(2) /\ serving = {<<1, 1, 1>>, <<2, 1, 1>>, <<2, 1, 2>>})
 ====

@@ -10,7 +10,7 @@ const outdir = process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'mod',
 // A fixed working directory and a pinned esbuild keep paths and output stable.
 await build({
     absWorkingDir: root,
-    entryPoints: ['src/helper.ts', 'src/claims.ts'],
+    entryPoints: { helper: 'src/helper.ts', claims: 'src/claims-cli.ts' },
     entryNames: '[name]',
     outdir,
     platform: 'node',
@@ -27,5 +27,5 @@ await build({
 // The installed folder has no package.json above dist/, and Node before 20.19 (or 22.7) takes a .js file
 // for CommonJS without one.
 const { version } = JSON.parse(await readFile(join(root, 'mod', '.claude-plugin', 'plugin.json'), 'utf8'));
-const metadata = { name: 'mcp-events-claude-code', version, type: 'module' };
+const metadata = { name: 'mcp-events-claude-code', version, type: 'module', repository: 'https://github.com/idosal/AgentPolyfill' };
 await writeFile(join(outdir, 'package.json'), JSON.stringify(metadata, null, 2) + '\n');

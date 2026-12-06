@@ -1,18 +1,18 @@
 {
   "extension": "events",
   "host": "claude-code",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "folder": "vendor/events",
   "files": [
     {
       "from": "mod/hooks/bundled.ts",
       "to": "hooks/bundled.ts",
-      "sha256": "3c8ee67232c8ee9ec49c1eede18801e3a37050bfa5f8bf485b0e09af1f5d2eea"
+      "sha256": "4bdb466a45b2691e21933db94b63eeee145cacb7f5cc3c5a1bc5414483f2c126"
     },
     {
       "from": "mod/hooks/runtime.ts",
       "to": "hooks/runtime.ts",
-      "sha256": "492f3d40e8e223d92e685d22609d9492b48e78bcc5bd30cb5a1817d7b367ef26"
+      "sha256": "faeae92189ba9cb4dcf5aa28f6ca5400a621256cda8521d98e09d94d43303c5b"
     },
     {
       "from": "mod/hooks/tools.ts",
@@ -22,17 +22,17 @@
     {
       "from": "mod/dist/helper.js",
       "to": "dist/helper.js",
-      "sha256": "455e7e2bf14934935d0313b0f7efe67fd0423dcc20aa0e40a35e289efaa2f21c"
+      "sha256": "4b81c986be9c5b1874fb440a9d586ee3c79ebb527dff426ab0af1e9a62ddfae9"
     },
     {
       "from": "mod/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "f48b7e7cb2bab57c6df4aed1f62dc62e7367de676327fe45ad82d9118ceb1f0b"
+      "sha256": "b27dc95e9b8115c2d52deece143e775671d1407cbf09dfb4387add354d8b9be9"
     },
     {
       "from": "mod/THIRD_PARTY_LICENSES.txt",
       "to": "THIRD_PARTY_LICENSES.txt",
-      "sha256": "aa8e59c4ad2a5fe958ae409aa254b56c96738c30e057cc0819456c5ff68a6cec"
+      "sha256": "1085cd71e136dd9189b8c3aea7e1018666f4e7ea1f792c452a47fc3bf922d273"
     },
     {
       "from": "LICENSE",
@@ -47,7 +47,12 @@
     {
       "from": "mod/dist/claims.js",
       "to": "dist/claims.js",
-      "sha256": "c09b10187709740337e615f02e280513abe1c6a37b501ada93e94da0e29dc4f9"
+      "sha256": "0436a9d47d44867058dba60c18111448d78f28d71989bc0d07f28bd34e32f943"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "3bea92b2df12bd6f126c1c8d6580946be49093e77d5c4f6aa1bbacaeda18ae0c"
     }
   ],
   "entry": {

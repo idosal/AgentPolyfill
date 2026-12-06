@@ -86,6 +86,9 @@ prevented.
     that declaration. The serving copy uses its own helper and the declaring
     plugin's data directory. Each declaring plugin identifies the copy it
     loaded in this session. Ambiguous copies require approval and stay separate.
+    A saved **off** excludes the publisher from its own startup and every combined
+    copy. At the Claude Code prompt, `/<plugin>-events off` stops that publisher
+    and `/<plugin>-events on` enables it, whether or not it asks first.
     Put `{"combine":false}` in `bundle.json` to
     keep that plugin's servers with its own copy. Claims coordinate cooperating
     copies running as the same user. Plugins with that user's filesystem access

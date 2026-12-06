@@ -11,9 +11,11 @@ const req = JSON.parse(readFileSync(0, 'utf8')) as {
     rows: { id: string; enabled: boolean; root?: string }[];
 };
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+if (!['start', 'resume', 'solo', 'reserve', 'release', 'end'].includes(req.action) ||
+    !Array.isArray(req.rows) || typeof req.bundle !== 'string' || !isAbsolute(req.bundle)) throw Error('Invalid request.');
 const { name, root } = req;
 const data = process.env.CLAUDE_PLUGIN_DATA;
-if (!data || !isAbsolute(data) || !isAbsolute(root) || !namePattern.test(name)) throw Error('Missing plugin identity.');
+if (!data || !isAbsolute(data) || typeof root !== 'string' || !isAbsolute(root) || typeof name !== 'string' || !namePattern.test(name)) throw Error('Missing plugin identity.');
 const instance = req.instance ?? name;
 function settings(folder: string) {
     try { return parseSettings(json(join(folder, 'bundle.json'), 65536)); }
@@ -76,8 +78,9 @@ function candidates(): Member[] {
             if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) continue;
             const version = metadata(folder);
             const flags = settings(folder);
-            if (!version || !flags.combine) continue;
-            if (flags.ask && (!req.interactive || pref[key] !== true || pref[key + '/solo-session'] === process.env.CLAUDE_CODE_SESSION_ID)) continue;
+            if (!version || !flags.combine || pref[key] === false) continue;
+            if (flags.ask && (!req.interactive || pref[key] !== true)) continue;
+            if (pref[key + '/solo-session'] === process.env.CLAUDE_CODE_SESSION_ID) continue;
             members.push({ name: peer, root: base, data: join(config, 'plugins/data', row.id.replace('@', '-')), version });
         } catch { /* An unverifiable peer runs its own election. */ }
     }

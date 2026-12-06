@@ -65,9 +65,12 @@ if (owner) {
     }
     configureHost({
         pluginName: owner.name,
+        kind: 'plugin',
         client: { name: owner.name, version: VERSION },
-        instructionsHead: CLAUDE_CODE.instructionsHead.replaceAll('mcp-events', owner.name)
-            .replace('messages from the ' + owner.name + ' plugin', 'messages from the ' + (serving ?? owner.name) + ' plugin')
+        instructionsHead: CLAUDE_CODE.instructionsHead
+            .replace('from the mcp-events plugin', `from the ${serving ?? owner.name} plugin`)
+            .replace('[mcp-events]', `[${owner.name}]`)
+            .replace(/^[^.]+\. /, `${owner.name} includes Events from AgentPolyfill (https://github.com/idosal/AgentPolyfill). Its servers can notify Claude Code and start a turn in this session. Type /${owner.name}-events off to turn Events off for this plugin. `)
             + (serving ? ' For event and watch IDs from [' + owner.name + '], pass plugin: "' + owner.name + '".' : ''),
         relaySetup: 'Set MCP_EVENTS_RELAY_URL and MCP_EVENTS_RELAY_ACCESS_KEY to use your own relay',
         relayAlternative: 'configure your own relay with MCP_EVENTS_RELAY_URL',
@@ -120,7 +123,18 @@ process.stdout.on('error', () => void stop());
 
 const project = new ProjectState(base, resolve(env.CLAUDE_PROJECT_DIR ?? process.cwd()));
 const spool = new Spool(base, session);
-const delivery = new Delivery(spool, { values: env.MCP_EVENTS_WAKE_VALUES === '1' });
+const prefix = owner && `plugin:${owner.name}:`;
+const delivery = new Delivery(spool, {
+    values: env.MCP_EVENTS_WAKE_VALUES === '1',
+    // Delivery reads fresh rows for display. The wake already names the owner in brackets.
+    // Drop its duplicate prefix before the shared 40-character limit, preserving the stored record.
+    visible(row) {
+        if (prefix && typeof row.server === 'string' && row.server.length > 40 && row.server.startsWith(prefix)) {
+            row.server = row.server.slice(prefix.length);
+        }
+        return true;
+    }
+});
 // How often events may wake this session (see wake.ts). Kept with the session's events, so a
 // helper that restarts carries on counting.
 const budget = new WakeBudget(wakeLimits(env), join(spool.dir, 'wakes.json'));

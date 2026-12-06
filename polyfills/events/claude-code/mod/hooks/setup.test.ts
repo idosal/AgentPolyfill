@@ -197,10 +197,10 @@ test('with no Node 20 and no Bun anywhere, the person is told in a line, and /mc
   await $.session.start(START)
   await settle(() => w.toasts.length > 0)
   expect(w.spawned.length).toBe(0)
-  expect(w.toasts).toEqual(['MCP Events needs Node 20 or newer, or Bun, and found only Node v18.19.0. Type /mcp-events for what to do.'])
+  expect(w.toasts).toEqual(['Events needs Node 20 or newer, or Bun, and found only Node v18.19.0. Type /mcp-events for what to do.'])
   const { text } = await $.command.run(status())
   expect(text).toContain('needs Node 20 or newer, or Bun, to run its helper, and found only Node v18.19.0 on this machine.')
-  expect(text).toContain(`Type /mcp-events setup to have this mod download Bun ${BUN.version} for its own use`)
+  expect(text).toContain(`Type /mcp-events setup to have this plugin download Bun ${BUN.version} for its own use`)
   expect(text).toContain('Or install Node from https://nodejs.org or Bun from https://bun.sh, then start a new session.')
   const answer = (await $.tool.run({ tool: 'mcp__mcp-events__list_watches', tool_use_id: 'x' } as never)) as { deny?: string }
   expect(String(answer.deny)).toContain('needs Node 20 or newer, or Bun')
@@ -221,7 +221,7 @@ test("the helper runs on the mod's own copy of Bun where the machine has no othe
   await $.session.start(START)
   await settle(() => w.spawned.length > 0)
   expect(w.spawned[0]).toEqual([`${OWN}/bun`, expect.stringContaining('dist/helper.js') as never])
-  expect((await $.command.run(status())).text).toContain(`The MCP Events helper runs on its own copy of Bun ${BUN.version}. /mcp-events setup remove deletes it.`)
+  expect((await $.command.run(status())).text).toContain(`The Events helper runs on its own copy of Bun ${BUN.version}. /mcp-events setup remove deletes it.`)
   expect(w.toasts).toEqual([])
 })
 
@@ -278,7 +278,7 @@ test("MCP_EVENTS_RUNTIME=private means only the mod's own copy: with none yet, t
   await $.session.start(START)
   await settle(() => w.toasts.length > 0)
   expect(w.spawned.length).toBe(0)
-  expect((await $.command.run(status())).text).toContain("MCP_EVENTS_RUNTIME=private says to run the helper only on this mod's own copy of Bun, and there is none yet. Type /mcp-events setup")
+  expect((await $.command.run(status())).text).toContain("MCP_EVENTS_RUNTIME=private says to run the helper only on this plugin's own copy of Bun, and there is none yet. Type /mcp-events setup")
 })
 
 test('MCP_EVENTS_RUNTIME=private with a copy fetched: the helper runs on it though the machine has Node', async ($, on) => {
@@ -304,13 +304,13 @@ test('/mcp-events setup: a download that does not match the pinned checksum is d
   const w = world(on, { runtimes: {}, answer: 'Download', machine: { zip: new Uint8Array([1, 2, 3, 4, 5]) } })
   await $.session.start(START)
   const { text } = await $.command.run(typed('setup'))
-  expect(text).toContain(`MCP Events can download Bun ${BUN.version} for its own use, from github.com/oven-sh/bun`)
+  expect(text).toContain(`Events can download Bun ${BUN.version} for its own use, from github.com/oven-sh/bun`)
   expect(text).toContain('nothing is downloaded unless you answer Download')
   await w.clock.settle()
   await w.clock.advance(100)
   await settle(() => w.toasts.some((toast) => toast.includes('does not match')))
-  expect(w.asked).toEqual([expect.stringContaining(`Download Bun ${BUN.version} for MCP Events? It is the official release from github.com/oven-sh/bun`) as never])
-  expect(w.toasts.at(-1)).toContain(`does not match the checksum pinned in this mod for Bun ${BUN.version} (bun-darwin-aarch64.zip), so nothing of it was run. If this repeats, please report it. The download was deleted.`)
+  expect(w.asked).toEqual([expect.stringContaining(`Download Bun ${BUN.version} for Events? It is the official release from github.com/oven-sh/bun`) as never])
+  expect(w.toasts.at(-1)).toContain(`does not match the checksum pinned in this plugin for Bun ${BUN.version} (bun-darwin-aarch64.zip), so nothing of it was run. If this repeats, please report it. The download was deleted.`)
   const curl = w.ran.find(([program]) => program === 'curl')!
   expect(curl.at(-1)).toBe(`https://github.com/oven-sh/bun/releases/download/bun-v${BUN.version}/bun-darwin-aarch64.zip`)
   expect(curl.join(' ')).toContain('--proto =https --proto-redir =https')
@@ -329,7 +329,7 @@ for (const [answer, what] of [[undefined, 'dismisses it'], ['Not now', 'answers 
     await settle(() => w.toasts.length > 1)
     // The safe answer is the first one offered: a dialog left to itself does not come out as a yes.
     expect(w.asked).toEqual([expect.stringMatching(/^Download Bun .* \[Not now \| Download\]$/) as never])
-    expect(w.toasts.at(-1)).toBe('MCP Events: nothing was downloaded. /mcp-events setup asks again.')
+    expect(w.toasts.at(-1)).toBe('Events: nothing was downloaded. /mcp-events setup asks again.')
     expect(w.ran.some(([program]) => program === 'curl' || program === 'mkdir')).toBe(false)
   })
 }
@@ -350,9 +350,9 @@ test('/mcp-events setup remove says which copies could not be deleted, instead o
 test("/mcp-events setup remove deletes the mod's own copy", async ($, on) => {
   const w = world(on, { machine: { disk: OWN_DISK } })
   await $.session.start(START)
-  expect((await $.command.run(typed('setup remove'))).text).toContain("Deleted this mod's own copy of Bun.")
+  expect((await $.command.run(typed('setup remove'))).text).toContain("Deleted this plugin's own copy of Bun.")
   expect(Object.keys(w.disk)).toEqual([])
-  expect((await $.command.run(typed('setup remove'))).text).toBe('This mod has no copy of Bun of its own.')
+  expect((await $.command.run(typed('setup remove'))).text).toBe('This plugin has no copy of Bun of its own.')
 })
 
 // ---- The fetch itself, with a release pinned to bytes the test holds (the real one is pinned to the real archive).

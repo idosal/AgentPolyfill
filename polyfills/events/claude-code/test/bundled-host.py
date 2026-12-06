@@ -99,7 +99,7 @@ def put(path, value):
     path.write_text(json.dumps(value))
 
 
-def session(root, env, label, calls, emit=None, choice=None, reopen=False, was_on=False, **settings):
+def session(root, env, label, calls, emit=None, choice=None, reopen=False, was_on=False, switch=None, **settings):
     log = root / (label + ".log")
     argv = ["claude", "--plugin-dir", str(root / "observer"), "--debug-file", str(log)]
     gate = root / (label + ".answered")
@@ -107,7 +107,7 @@ def session(root, env, label, calls, emit=None, choice=None, reopen=False, was_o
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 44, 140, 0, 0))
         os.chdir(root / "project")
-        os.execvpe("claude", argv, dict(env, CHECK_DISABLED="1" if was_on else "0", CHECK_ENABLE="1" if choice == "Turn on" else "0", CHECK_GATE=str(gate) if choice else "", CHECK_CALLS=json.dumps(calls), CHECK_EMITTER=emit or "", **settings))
+        os.execvpe("claude", argv, dict(env, CHECK_DISABLED="1" if was_on else "0", CHECK_ENABLE="1" if choice == "Turn on" else "0", CHECK_GATE=str(gate) if choice or switch else "", CHECK_CALLS=json.dumps(calls), CHECK_EMITTER=emit or "", **settings))
     sent = False
     command_sent = False
     chosen = False
@@ -127,6 +127,14 @@ def session(root, env, label, calls, emit=None, choice=None, reopen=False, was_o
             text = log.read_text() if log.exists() else ""
             visible = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", screen)
             compact = re.sub(rb"\s+", b"", visible)
+            if switch and "): SESSION-READY" in text:
+                if not command_sent:
+                    os.write(fd, ("/ships-events " + switch).encode())
+                    time.sleep(.15)
+                    os.write(fd, b"\r")
+                    command_sent = True
+                if ("Eventsare" + switch + "forships.").encode() in compact:
+                    gate.touch(exist_ok=True)
             if choice and "): SESSION-READY" in text:
                 if reopen and not command_sent:
                     assert ("$.tool.register (weather)" in text) == was_on
@@ -164,7 +172,7 @@ def session(root, env, label, calls, emit=None, choice=None, reopen=False, was_o
             if not emit or '): DELIVERY ["' + emit + '","[' + emit + ']' in text:
                 break
         else:
-            raise AssertionError(label + " timed out: " + visible.decode(errors="replace")[-1300:] + "\n" + "\n".join(line[-300:] for line in text.splitlines() if "CHECK " in line or "hook skipped" in line or "did not load" in line)[-2400:])
+            raise AssertionError(label + " timed out: " + visible.decode(errors="replace")[-1300:] + "\n" + "\n".join(line[-300:] for line in text.splitlines() if "CHECK " in line or "hook skipped" in line or "did not load" in line or "Events preference:" in line)[-2400:])
         results = [json.loads(line.split("): CHECK ", 1)[1]) for line in text.splitlines() if "): CHECK " in line]
         assert len(results) == len(calls)
         if not choice:
@@ -359,6 +367,10 @@ else:
         assert "\n" in answer, (p, answer)
         assert [r["server"] for r in json.loads(answer.split("\n", 1)[1])["servers"]] == ["plugin:" + p + ":feed"]
     session(root, env, "clear", [("ships", "list_watches", {})], CHECK_CLEAR="1")
+    listing = [("ships", "list_event_types", {})]
+    _, served = session(root, env, "serving-copy-off", listing, switch="off")
+    assert [row["plugin"] for row in json.loads(served[0].split("\n", 1)[1])["servers"]] == ["weather"]
+    session(root, env, "serving-copy-on", listing, switch="on")
     settings_file = market / "weather/vendor/monitor/bundle.json"
     put(settings_file, {"ask": True, "combine": False})
     _, separate = session(root, env, "private", [(p, "list_event_types", {}) for p in OWNERS])
@@ -375,6 +387,16 @@ else:
         assert {s["server"] for s in json.loads(answers[0].split("\n", 1)[1])["servers"]} == {"plugin:" + p + ":feed" for p in (*OWNERS, "harbor")}
         for owner in [p for p in (*OWNERS, "harbor") if p != winner]:
             assert "$.tool.register (" + owner + ")" not in text and "$.process.spawn (" + owner + ")" not in text
+    # A default-mode follower keeps its command even when harbor owns its helper.
+    pkg = json.loads(metadata.read_text())
+    pkg["version"] = json.loads((ADAPTER / "bundle-manifest.json").read_text())["version"]
+    put(metadata, pkg)
+    listing = [("harbor", "list_event_types", {})]
+    for label, switch in [("follower-off", "off"), ("saved-follower-off", None)]:
+        _, answers = session(root, env, label, listing, switch=switch)
+        assert {s["plugin"] for s in json.loads(answers[0].split("\n", 1)[1])["servers"]} == {"harbor", "weather"}
+    _, restored = session(root, env, "follower-on", [("ships", "list_event_types", {})], switch="on")
+    assert [s["plugin"] for s in json.loads(restored[0].split("\n", 1)[1])["servers"]] == ["ships"]
     cli("plugin", "disable", "harbor@local-events")
     cli("plugin", "disable", "ships@local-events")
     _, answers = session(root, env, "leader-removed", [("weather", "list_watches", {})], emit="weather")
@@ -392,7 +414,7 @@ else:
     cli("plugin", "enable", "mcp-events@local-events")
     _, answers = session(root, env, "standalone", [("mcp-events", "list_event_types", {})])
     assert [s["server"] for s in json.loads(answers[0].split("\n", 1)[1])["servers"]] == ["personal"]
-    print("Passed unattended startup, native consent, remembered refusal, ambiguous copies, preference reversal, same-session activation, two and three publishers, mixed versions, private copies, partial inventory, session rotation and exit cleanup, exclusive tools, publisher delivery, leader removal, full takeover, off and standalone discovery.")
+    print("Passed unattended startup, native consent, remembered refusal, ambiguous copies, preference reversal, same-session activation, two and three publishers, mixed versions, private copies, partial inventory, session rotation and exit cleanup, exclusive tools, publisher delivery, leader removal, default-mode follower off/on, full takeover, off and standalone discovery.")
 
 
 if __name__ == "__main__":

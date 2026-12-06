@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -78,6 +78,15 @@ test('private and unanswered owners stay outside the claimed group', async t => 
     writeFileSync(join(rows[2]!.bundle, 'bundle.json'), '{"ask":true}');
     assert.deepEqual(await run('a'), ['a']);
     assert.deepEqual(await run('b'), ['b']);
+});
+
+test('a saved off excludes a default peer even with a current loaded entry', async t => {
+    const { dir, report, run } = fixture(t, { a: '1.0.0', b: '1.0.0' });
+    report();
+    const file = join(dir, 'plugins/store', readdirSync(join(dir, 'plugins/store')).find(f => f.startsWith('b_'))!);
+    const settings = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify({ ...settings, 'mcp-events/bundle/b': false }));
+    assert.deepEqual(await run('a'), ['a']);
 });
 
 test('an example copy cannot admit a peer whose loaded copy asks for consent', async t => {
@@ -206,4 +215,25 @@ test('the direct owner helper also needs the session claim', async t => {
     child.stdout.on('data', chunk => { out += chunk; child.kill(); });
     await once(child, 'close');
     assert.equal(out, '');
+});
+
+test('the internal claims command gives one actionable line outside Claude Code or with invalid input', t => {
+    const { dir } = fixture(t, {});
+    const script = join(MOD, 'dist/claims.js');
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_PID: String(process.pid), CLAUDE_PLUGIN_DATA: dir, CLAUDE_CODE_SESSION_ID: 'test' };
+    const hint = 'This helper needs a request from Claude Code. At the Claude Code prompt, type /<plugin>-events using your plugin’s name.';
+    function parseError(input: string) {
+        try { JSON.parse(input); } catch (error) { return (error as Error).message.replace(/[\r\n]+/g, ' '); }
+        assert.fail('expected invalid JSON');
+    }
+    for (const [args, input, session, expected] of [
+        [[], '', '', hint], [['off'], '', 'test', hint], [[], '', 'test', parseError('')],
+        [[], '{', 'test', parseError('{')], [[], 'bad\ninput', 'test', parseError('bad\ninput')],
+        [[], JSON.stringify({ action: 'invalid', name: 'ships', root: dir, bundle: dir, rows: [] }), 'test', 'Invalid request.']
+    ] as const) {
+        const result = spawnSync(process.execPath, [script, ...args], { cwd: dir, env: { ...env, CLAUDE_CODE_SESSION_ID: session }, input, encoding: 'utf8' });
+        assert.equal(result.status, 1);
+        assert.equal(result.stdout, '');
+        assert.equal(result.stderr, expected + '\n');
+    }
 });

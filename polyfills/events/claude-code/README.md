@@ -58,14 +58,16 @@ You need:
 To remove it, run `/plugin uninstall mcp-events`. If `/mcp-events setup`
 fetched Bun for you, see [The mod's own runtime](#the-mods-own-runtime) first.
 
-## Bundled mode
+<a id="bundled-mode"></a>
+
+## Bundle Events in another plugin
 
 A plugin that ships an Events server can include the client in the same install.
 Claude Code 2.1.332 supports both layouts below. The owner needs its own
 plugin name and a declared MCP server. Reserve the six Events tool names and
 `/<owner>-events` in that plugin.
 
-Copy these files into one folder in the owner plugin. Keep the paths inside
+Copy these ten files into one folder in the owner plugin. Keep the paths inside
 that folder. [bundle-manifest.json](bundle-manifest.json) gives the source and
 destination of every file, including the Apache license and third-party notices.
 The copied `dist/package.json` identifies `mcp-events-claude-code` and its version.
@@ -81,7 +83,13 @@ vendor/events/
   dist/package.json
   THIRD_PARTY_LICENSES.txt
   LICENSE
+  README.md
 ```
+
+For a marketplace installation using the default bundle folder, the installed copy is at
+`$HOME/.claude/plugins/cache/<marketplace>/<plugin>/<version>/vendor/events/`.
+If `CLAUDE_CONFIG_DIR` is set, it replaces `$HOME/.claude`. The plugin author can
+choose a different folder. The copied README explains the controls and local files.
 
 For an owner without a hooks module, put this in its `hooks/hooks.json`.
 
@@ -90,11 +98,20 @@ For an owner without a hooks module, put this in its `hooks/hooks.json`.
 ```
 
 For an owner with a hooks module at `hooks/register.ts`, add this import and
-call `events(on)` inside its existing `register` function.
+call `events(on, options)` inside its existing `register(on, options)` function.
 
 ```ts
 import { register as events } from '../vendor/events/hooks/bundled'
 ```
+
+Events leaves the owner's unfiltered handlers available. Another bundled hook
+can use an empty matcher (`{}`) to share session, prompt or tool events.
+Events observes engine creation through `engine.*`, so the owner can register
+its own `engine.create` handler.
+
+Run `claude plugin validate .` in your plugin folder to check the Events gating hooks. A hook that fails logs the failure and lets the command, prompt or tool list continue. A failed call to an Events tool is refused with “Events could not answer.”
+In `.claude-plugin/plugin.json`, list your MCP servers' network hosts under `network.hosts`, plus `127.0.0.1` for the local helper and `github.com` and `release-assets.githubusercontent.com` for the Bun download a person can approve with `/<plugin>-events setup`.
+For optional webhook delivery, list `mcp-events-public-relay.idosalomon.workers.dev` for the public relay a person can select and the hostname of any private relay you provide.
 
 Only the entry path changes if the folder moves. The hook locates its helper
 relative to its own file. The copy reads the owner's root `.mcp.json` and
@@ -143,8 +160,8 @@ six nested folders requires approval and keeps that plugin separate.
 The copy identifies its loaded folder to peers for the current process and session.
 Combining requires that identity, an enabled installation in an inventory of up
 to 128 rows, a matching plugin manifest and a valid bundle version. A plugin
-that cannot identify its peers can serve its own servers. Use version 0.10.1
-or later in every plugin for these consent and recovery rules.
+that cannot identify its peers can serve its own servers. Use version 0.10.2
+or later in every plugin for these per-plugin controls and recovery rules.
 
 Each declaring plugin keeps its watches and events at
 `plugins/data/<owner>-<marketplace>/mcp-events/<owner>/` under the Claude
@@ -154,7 +171,10 @@ that publisher's root and data directory. Each copy manages its own runtime.
 
 ### Ask before turning on Events
 
-By default the copy starts automatically. To ask the person first, place
+By default the copy starts without asking, unless the person has turned it off.
+For a plugin named `weather`, `/weather-events` shows the setting,
+`/weather-events off` stops Events for that plugin, and `/weather-events on` restores it.
+These commands work whether the plugin asks first or starts automatically. To ask the person first, place
 `bundle.json` beside `LICENSE` in the copy, for example at
 `vendor/events/bundle.json`.
 
@@ -162,7 +182,7 @@ By default the copy starts automatically. To ask the person first, place
 { "ask": true }
 ```
 
-With no file, Events starts without asking and combining is on. In a JSON
+With no file, the initial setting is on and combining is enabled. In a JSON
 object, `ask` defaults to false and `combine` defaults to true. An unreadable
 file, a file larger than 64 KiB, a non-object or invalid JSON, or a nonboolean
 value for either setting requires approval and turns combining off.
@@ -170,7 +190,7 @@ value for either setting requires approval and turns combining off.
 In the first eligible interactive session Claude Code opens its **Events**
 dialog. A plugin named `weather` displays this question.
 
-> Turn on Events for weather so Claude can watch events on that plugin's own MCP servers and wake when one arrives?
+> Turn on Events for weather? weather's servers can then notify Claude Code (for example when a job finishes), and Claude Code starts a turn in this session when they do. Change later with /weather-events off or /weather-events on.
 
 The plugin offers **Not now** first and **Turn on** second. Claude Code also
 shows its standard text entry and chat controls. The session continues
@@ -182,10 +202,10 @@ when two sessions open together. The automatic offer needs a writable plugin
 data directory. Turning Events on requires a successful preference write.
 Serving needs Node 20 or newer, or Bun. Approval can be saved before a runtime is installed.
 
-Type `/weather-events preference` at the prompt or through Remote Control to
+With `ask` enabled, type `/weather-events preference` at the prompt or through Remote Control to
 open the dialog again. Changing the answer takes effect in that session and in
 future sessions. Turning Events off stops service for that publisher, including service
-from another plugin. Other publishers keep their tools.
+from another plugin. If the copy also serves other plugins, it keeps serving them until the session ends.
 Other sessions already open keep their current preference. If Claude Code
 cannot save a change, future sessions use the last saved answer.
 
