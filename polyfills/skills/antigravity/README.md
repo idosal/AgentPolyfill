@@ -283,3 +283,15 @@ pagination, manifest verification, lazy reads and held entries. Rules X13b and X
 listed in [plugin/THIRD_PARTY_LICENSES.txt](plugin/THIRD_PARTY_LICENSES.txt).
 AgentPolyfill is an independent community project with no affiliation to the
 maintainers of supported protocols or the vendors of supported hosts.
+
+## Bundle Skills in another plugin
+
+Run the setup command from the AgentPolyfill checkout, with the path to your Antigravity plugin:
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host antigravity skills
+```
+
+The [manifest](bundle-manifest.json) installs five files in `lib/skills`, registers the eager MCP server `sk` and adds the hook group `<plugin>-skills`. The complete tool names must fit Antigravity's 64-character limit. Validate the plugin with `agy plugin validate --strict /path/to/plugin`.
+
+The copy serves the owner's declared servers and can share one set of tools with other plugins carrying Skills. It starts without a setup question by default. Each new or changed skill still needs Antigravity's approval. See the [installed copy's guide](bundle/README.md) for startup choices, storage and off switches.

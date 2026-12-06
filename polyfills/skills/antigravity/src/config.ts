@@ -7,6 +7,7 @@ import type { Store } from '../../codex/src/store.ts';
 import { pluginServers } from '../../../events/antigravity/src/plugin-servers.ts';
 
 export const NAME = 'mcp-skills';
+export const SERVER = 'mcp-skills_skills';
 export const VERSION = '0.1.2';
 export const homeOf = (env: NodeJS.ProcessEnv) => env.HOME || homedir();
 export const configPath = (env: NodeJS.ProcessEnv) => join(homeOf(env), '.gemini', 'config', 'mcp_config.json');
@@ -44,13 +45,22 @@ export function readConfig(env: NodeJS.ProcessEnv, store: Store, pluginNames?: S
     const settings = store.settings();
     const personal = raw.mcpServers ?? {};
     const plugins = includePlugins(store, settings) ? pluginServers(file, personal, NAME, env) : {};
+    const result = serverTable(personal, plugins, settings);
+    for (const name of Object.keys(plugins)) if (result.servers[name]) pluginNames?.add(name);
+    return result;
+}
+
+/** Convert only the declarations supplied by the caller into Skills transports. */
+export function serverTable(personal: Record<string, unknown>, plugins: Record<string, unknown>,
+    settings: ReturnType<Store['settings']> = {}, self = SERVER): ServerTable {
+    const table: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
     for (const [name, v] of Object.entries({ ...plugins, ...personal })) {
         const skip = (why: string) => { table.skipped[name] = why; };
         if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) { skip('its name is not a plain server label (1 to 64 letters, digits, underscores or hyphens)'); continue; }
         if (!object(v)) { skip('its configuration is not an object'); continue; }
         if (v.disabled === true) { skip('disabled in Antigravity'); continue; }
         if ((settings.servers?.length && !settings.servers.includes(name)) || settings.skip?.includes(name)) { skip('left out by settings.json (servers / skip)'); continue; }
-        if (name === 'mcp-skills_skills') { skip('this is the plugin itself'); continue; }
+        if (name === self) { skip('this is the plugin itself'); continue; }
         if ('authProviderType' in v || 'oauth' in v) { skip(SIGN_IN); continue; }
         const url = v.serverUrl ?? v.url;
         if (url !== undefined) {
@@ -74,6 +84,5 @@ export function readConfig(env: NodeJS.ProcessEnv, store: Store, pluginNames?: S
         // A URL's query can carry a key too, as the Codex and Pi forms register.
         if ('url' in cfg) try { const u = new URL(cfg.url); secrets.add(u.username, u.password, ...u.searchParams.values()); } catch {}
     }
-    for (const name of Object.keys(plugins)) if (table.servers[name]) pluginNames?.add(name);
     return table;
 }

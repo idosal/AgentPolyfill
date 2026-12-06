@@ -160,3 +160,11 @@ acts on (ESC, a C1 control) is reported as a binary file, not shown.
 Report privately through this repository's **Security → Report a
 vulnerability** form on GitHub. Name `mcp-skills`, the Antigravity form, the
 Antigravity surface and version, and the server. Don't include credentials.
+
+## Bundled Skills
+
+The Antigravity bundle kit elects the serving copy and limits discovery to participating plugins' portable declarations. Personal declarations reserve their names and transports. The full enabled Skills plugin takes over globally or for the workspace identified by a hook.
+
+The copy's gate binds a load to the publisher, transport, skill entry and arguments. The server checks the approved version again before returning content. Read tickets apply only to the conversation that loaded the skill. A setup approval grants permission to participate in discovery. New or changed skills still raise their own approval card. The host limitations for the IDE and cross-server resource reads described above also apply to the copy.
+
+Choices, claims, tickets and publisher state live under the Skills bundles folder. The serving process holds a writer claim for its placeholder skills. Placeholders use the serving plugin's tool names and a separate group of folders in Antigravity's skills directory.

@@ -8,10 +8,10 @@ import { serve, type Tool } from '../../../server-cards/codex/src/mcp.ts';
 import { LET_BE, runHook, runStop, stateDir, TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 import { App } from './app.ts';
 import { crossServerRead, handlers } from './approval.ts';
-import { homeOf, isOff, NAME, VERSION } from './config.ts';
+import { homeOf, isOff, NAME, SERVER, VERSION } from './config.ts';
 
 /** The plugin's MCP server as Antigravity names it: `<plugin>_<key in mcp_config.json>`. */
-export const SERVER = 'mcp-skills_skills';
+export { SERVER };
 import { stubRootOf } from './stubs.ts';
 
 export const INSTRUCTIONS = 'MCP-served skills for Antigravity. list_skills shows origins and metadata; load_skill requires the plugin approval hook and returns verified server content. Stubs in the personal skills folder only say how to load a skill. Read supporting files with read_skill_file and list_skill_directory, never as local files. The approval card offers yes/no, with no private content preview.';

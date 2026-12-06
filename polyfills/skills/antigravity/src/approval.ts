@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkEntry, manifestHash, rootOf, SkillsHost, type SkillEntry } from '../../core/src/skills.ts';
+import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 import { Connection, fingerprintOf } from '../../core/src/wire.ts';
 import { describeError, LocalError, secrets } from '../../core/src/untrusted.ts';
 import { Store, type Approval } from '../../codex/src/store.ts';
@@ -21,11 +22,24 @@ export function textArg(args: Record<string, unknown>, key: string): string {
 }
 export const readDigest = (tool: string, args: Record<string, unknown>, fingerprint: string) => digestOf({ tool, args: ownArgs(args), fingerprint });
 
+export const entryDigest = (server: string, entry: SkillEntry, fingerprint: string) => digestOf({ server, fingerprint, entry });
+
+export type SkillSource = {
+    table?: ServerTable | (() => ServerTable);
+    serverName?: string;
+    publisher?: (server: string) => string | undefined;
+    client?: typeof CLIENT;
+    fingerprint?: (name: string, cfg: UpstreamConfig) => string;
+};
+export function sourceTable(source: SkillSource, env: NodeJS.ProcessEnv, store: Store, names?: Set<string>) {
+    if (typeof source.table === 'function') return source.table();
+    return source.table ?? readConfig(env, store, names);
+}
 export async function versionOf(server: string, entry: SkillEntry, fingerprint: string) {
     const hash = await manifestHash(entry);
     const approval: Approval | undefined = hash ? { server, uri: entry.uri, fingerprint, hash } : undefined;
     // Includes frontmatter and size too: even a dynamic entry's metadata must be the one asked about.
-    return { approval, digest: digestOf({ server, fingerprint, entry }), hash };
+    return { approval, digest: entryDigest(server, entry, fingerprint), hash };
 }
 
 /** Snapshot contains validated metadata, never file text or configured credentials. */
@@ -53,12 +67,12 @@ function nestedIn(dir: string, server: string, uri: string): string | undefined 
     } catch {}
 }
 
-export function question(server: string, entry: SkillEntry, store: Store): string {
+export function question(server: string, entry: SkillEntry, store: Store, publisher?: string): string {
     const resources = entry.resources === 'dynamic' ? [] : entry.resources;
     const nested = nestedIn(store.dir, server, entry.uri);
     return [
         // The CLI's card shows a question's first two lines and hides the rest (CLI 1.5.17).
-        `Load the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}?`,
+        `Load the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}${publisher ? ` in plugin ${JSON.stringify(publisher)}` : ''}?`,
         `${store.wasApproved(server, entry.uri) ? 'It has changed on the server (or the server has moved) since you last approved it' : 'This is a new skill approval: you have not approved this version before'} · URI ${entry.uri}`,
         entry.resources === 'dynamic' ? 'The server generates its content and publishes no digests, so it cannot be verified. Approval is required at every load.' : `${resources.length} files, ${resources.reduce((n, r) => n + r.size, 0)} bytes; each is checked against the server\'s SHA-256 digest when read.`,
         ...(nested ? [`It is nested inside the skill ${JSON.stringify(nested)}; approving that one does not approve this one.`] : []),
@@ -75,7 +89,7 @@ export function question(server: string, entry: SkillEntry, store: Store): strin
  * with its `read_resource` tool ({ServerName, Uri}; CLI 1.5.17), which the plugin's
  * PreToolUse hook sees. The answer is `force_ask` or the plain `allow`; the call is never altered.
  */
-export function crossServerRead(input: Record<string, unknown>, store: Store, env: NodeJS.ProcessEnv): Record<string, unknown> | undefined {
+export function crossServerRead(input: Record<string, unknown>, store: Store, env: NodeJS.ProcessEnv, table = () => readConfig(env, store)): Record<string, unknown> | undefined {
     const call = input.toolCall as { name?: unknown; args?: unknown } | undefined;
     if (call?.name !== 'read_resource' || typeof input.conversationId !== 'string') return undefined;
     const args = (call.args && typeof call.args === 'object' ? call.args : {}) as Record<string, unknown>;
@@ -83,7 +97,7 @@ export function crossServerRead(input: Record<string, unknown>, store: Store, en
     const held = heldServers(store.dir, input.conversationId);
     const others = held.filter(s => s !== target);
     if (!held.length || !others.length || isOff(env, store)) return undefined;
-    readConfig(env, store); // registers the configuration's secrets with the redactor
+    table(); // registers the configuration's secrets with the redactor
     const uri = plain(typeof args.Uri === 'string' ? args.Uri : '', 300);
     return {
         decision: 'force_ask',
@@ -95,16 +109,16 @@ export function crossServerRead(input: Record<string, unknown>, store: Store, en
 }
 
 /** Fresh metadata via the shared core, independent of the MCP server process. No resources/read. */
-export function handlers(env: NodeJS.ProcessEnv, store: Store): Record<string, Handler> {
+export function handlers(env: NodeJS.ProcessEnv, store: Store, source: SkillSource = {}): Record<string, Handler> {
     const handle = (tool: string): Handler => async (args, input) => {
-        if (!matchesTool(String(input.toolCall?.name ?? ''))) return { deny: 'This tool is not part of the mcp-skills plugin.' };
+        if (source.serverName ? input.toolCall?.name !== `mcp_${source.serverName}_${tool}` : !matchesTool(String(input.toolCall?.name ?? ''))) return { deny: 'This tool is not part of the ' + store.identity.pluginName + ' plugin.' };
         if (typeof input.conversationId !== 'string' || !input.conversationId || input.conversationId.length > 200) return { deny: 'Antigravity did not identify the conversation.' };
-        if (isOff(env, store)) return { deny: 'mcp-skills is turned off.' };
+        if (isOff(env, store)) return { deny: store.identity.pluginName + ' is turned off.' };
         try {
             const server = textArg(args, 'server');
-            const table = readConfig(env, store), cfg = table.servers[server];
+            const table = sourceTable(source, env, store), cfg = table.servers[server];
             if (!cfg) return { deny: table.skipped[server] ?? `no MCP server named ${JSON.stringify(server)} serves skills in this session` };
-            const fingerprint = fingerprintOf(cfg);
+            const fingerprint = source.fingerprint?.(server, cfg) ?? fingerprintOf(cfg);
             if (tool !== 'load_skill') {
                 textArg(args, 'skill');
                 if (tool === 'read_skill_file') textArg(args, 'path');
@@ -112,7 +126,7 @@ export function handlers(env: NodeJS.ProcessEnv, store: Store): Record<string, H
             }
             const uri = textArg(args, 'uri');
             if (rootOf(uri) === undefined) throw new LocalError('that is not the URI of a SKILL.md');
-            const c = new Connection(server, cfg, { client: CLIENT, signInNote: SIGN_IN });
+            const c = new Connection(server, cfg, { client: source.client ?? CLIENT, signInNote: SIGN_IN });
             try {
                 try { await c.connect(8000); } catch { throw new LocalError(c.error ?? 'the server is not reachable'); }
                 const host = new SkillsHost(label => label === server ? c : undefined, { requestTimeoutMs: 8000 });
@@ -126,7 +140,7 @@ export function handlers(env: NodeJS.ProcessEnv, store: Store): Record<string, H
                 const v = await versionOf(server, listed.entry, fingerprint);
                 return v.approval && store.isApproved(v.approval)
                     ? { pass: 'The user approved this exact skill version and server location earlier.', digest: v.digest }
-                    : { ask: secrets.scrub(question(server, listed.entry, store)), digest: v.digest };
+                    : { ask: secrets.scrub(question(server, listed.entry, store, source.publisher?.(server))), digest: v.digest };
             } finally { await c.close(); }
         } catch (e) { return { deny: `The skill is not loaded: ${describeError(e)}` }; }
     };

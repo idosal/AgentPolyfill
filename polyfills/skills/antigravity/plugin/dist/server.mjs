@@ -7869,8 +7869,8 @@ var require_cross_spawn = __commonJS({
 });
 
 // polyfills/skills/antigravity/src/main.ts
-import { appendFileSync, chmodSync as chmodSync3, existsSync as existsSync2, realpathSync as realpathSync2, renameSync as renameSync4, statSync as statSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join9 } from "node:path";
+import { appendFileSync, chmodSync as chmodSync3, existsSync as existsSync2, realpathSync as realpathSync2, renameSync as renameSync5, statSync as statSync5, writeFileSync as writeFileSync5 } from "node:fs";
+import { join as join10 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // polyfills/skills/codex/src/store.ts
@@ -8923,7 +8923,7 @@ async function runStop(dir) {
 }
 
 // polyfills/skills/antigravity/src/app.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 
 // polyfills/skills/core/src/wire.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -9606,18 +9606,18 @@ function finalizeIssue(iss, ctx, config2) {
   }
   const schemaError = iss.schema !== iss.inst ? iss.schema?._zod.def?.error : void 0;
   const message = iss.message ? iss.message : unwrapMessage(iss.inst?._zod.def?.error?.(iss)) ?? unwrapMessage(schemaError?.(iss)) ?? unwrapMessage(ctx?.error?.(iss)) ?? unwrapMessage(config2.customError?.(iss)) ?? unwrapMessage(config2.localeError?.(iss)) ?? "Invalid input";
-  const full = {};
+  const full2 = {};
   for (const k of Object.keys(iss)) {
     if (k === "inst" || k === "schema" || k === "continue" || k === "input" || k === "__proto__")
       continue;
-    full[k] = iss[k];
+    full2[k] = iss[k];
   }
-  full.path ?? (full.path = []);
-  full.message = message;
+  full2.path ?? (full2.path = []);
+  full2.message = message;
   if (ctx?.reportInput) {
-    full.input = iss.input;
+    full2.input = iss.input;
   }
-  return full;
+  return full2;
 }
 function getSizableOrigin(input) {
   if (input instanceof Set)
@@ -33498,11 +33498,75 @@ var Connection = class {
 import { randomBytes as randomBytes2 } from "node:crypto";
 
 // polyfills/skills/codex/src/stubs.ts
+import { createHash as createHash3, randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, renameSync as renameSync3, rmdirSync, rmSync as rmSync2, statSync as statSync2, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname, join as join3 } from "node:path";
 var MAX_STUBS = 100;
+var MARKER = ".agentpolyfill-skills";
+var markerText = (st) => `AgentPolyfill Skills stub folder v1
+${st.dev}:${st.ino}
+`;
 var INVISIBLE_ALL = new RegExp(INVISIBLE_TEXT.source, "gu");
 function plain(text, max) {
   const cleaned = String(text ?? "").toWellFormed().replace(INVISIBLE_ALL, "");
   return oneLine(cleaned, max);
+}
+function holds(writer) {
+  return typeof writer === "function" ? writer() : writer;
+}
+function marked(root) {
+  const st = lstatSync(root, { bigint: true, throwIfNoEntry: false });
+  if (!st?.isDirectory()) return false;
+  const marker2 = join3(root, MARKER);
+  if (!lstatSync(marker2, { throwIfNoEntry: false })?.isFile()) return false;
+  try {
+    return readFileSync3(marker2, "utf8") === markerText(st);
+  } catch (error2) {
+    if (error2.code === "ENOENT") return false;
+    throw error2;
+  }
+}
+function lock(root) {
+  const dir = join3(root, ".lock");
+  for (let i = 0; i < 40; i++) {
+    try {
+      mkdirSync3(dir);
+      return () => {
+        try {
+          rmdirSync(dir);
+        } catch {
+        }
+      };
+    } catch (error2) {
+      const code = error2.code;
+      if (code === "ENOENT") return void 0;
+      if (code !== "EEXIST") throw error2;
+      try {
+        if (Date.now() - statSync2(dir).mtimeMs > 3e4) rmdirSync(dir);
+      } catch {
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  throw new Error("The Skills stub folder is busy");
+}
+function removeStubFolder(root, canWrite = true) {
+  if (!holds(canWrite) || !marked(root)) return false;
+  const unlock = lock(root);
+  if (!unlock) return false;
+  const retired = join3(dirname(root), `.skills-${randomUUID()}`);
+  try {
+    if (!holds(canWrite) || !marked(root)) {
+      unlock();
+      return false;
+    }
+    renameSync3(root, retired);
+  } catch (error2) {
+    unlock();
+    throw error2;
+  }
+  rmSync2(retired, { recursive: true, force: true });
+  return true;
 }
 
 // polyfills/skills/codex/src/format.ts
@@ -33563,121 +33627,14 @@ function directoryText(label, skillName, dir, skillUri) {
 }
 
 // polyfills/skills/antigravity/src/stubs.ts
-import { createHash as createHash3, randomBytes as randomBytes3 } from "node:crypto";
-import { lstatSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, renameSync as renameSync3, rmdirSync, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join3 } from "node:path";
-var plain2 = (s, max) => plain(secrets.scrub(plain(s, 1e6)), max);
-var SHAPE = /^mcp-skills-served--[a-z0-9][a-z0-9_-]{0,19}-[0-9a-f]{6}--[0-9a-f]{16}$/;
-var hash = (s, n) => createHash3("sha256").update(s).digest("hex").slice(0, n);
-var prefix = (label) => `mcp-skills-served--${label.toLowerCase().slice(0, 20)}-${hash(label, 6)}--`;
-var stubName = (label, uri) => `${prefix(label)}${hash(uri, 16)}`;
-var stubRootOf = (home) => join3(home, ".gemini", "config", "skills");
-function withStubLock(state, write) {
-  const dir = join3(state, "stubs.lock");
-  for (let i = 0; i < 40; i++) {
-    try {
-      mkdirSync3(dir, { mode: 448 });
-    } catch {
-      try {
-        if (Date.now() - statSync2(dir).mtimeMs > 3e4) rmdirSync(dir);
-      } catch {
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-      continue;
-    }
-    try {
-      return write();
-    } finally {
-      rmdirSync(dir);
-    }
-  }
-  throw new Error("another process is updating skill stubs; try again");
-}
-function renderStub(l) {
-  return [
-    "---",
-    `name: ${JSON.stringify(stubName(l.label, l.entry.uri))}`,
-    `description: ${JSON.stringify(`[MCP server ${JSON.stringify(l.label)}, not a local skill] ${plain2(l.entry.frontmatter.description, 900)}`)}`,
-    "---",
-    "",
-    `# ${l.entry.frontmatter.name}, served by MCP server ${JSON.stringify(l.label)}`,
-    "",
-    `This skill is not on this computer. The MCP server ${JSON.stringify(l.label)} serves it. The description above is that server's text; this file only says how to load it.`,
-    "",
-    "In Antigravity, call the `load_skill` tool of the `mcp-skills` plugin (MCP server `mcp-skills_skills`) with these arguments:",
-    "",
-    "```json",
-    JSON.stringify({ server: l.label, uri: l.entry.uri }, null, 2),
-    "```",
-    "",
-    "The tool asks the user before loading a new or changed skill, verifies its files, and returns server content with no authority of its own. Read its supporting files using `read_skill_file`, and folders with `list_skill_directory`, using the same server and skill URI. Nothing is stored here.",
-    "",
-    "If this plugin is unavailable or approval is declined, continue without the skill. Other programs reading this folder cannot load it through this stub.",
-    ""
-  ].join("\n").split("\n").map((line) => secrets.scrub(line)).join("\n");
-}
-function syncStubs(root, listed, keep = /* @__PURE__ */ new Set()) {
-  const st = lstatSync(root, { throwIfNoEntry: false });
-  if (st && (!st.isDirectory() || st.isSymbolicLink())) throw new Error("the skills root is not a real directory");
-  mkdirSync3(root, { recursive: true });
-  const existing = readdirSync2(root).filter((n) => SHAPE.test(n));
-  const kept = existing.filter((n) => lstatSync(join3(root, n)).isDirectory() && [...keep].some((label) => n.startsWith(prefix(label)))).sort().slice(0, MAX_STUBS);
-  const all = listed.filter((l) => !l.declined && rootOf(l.entry.uri));
-  const shown2 = all.slice(0, Math.max(0, MAX_STUBS - kept.length));
-  const wanted = /* @__PURE__ */ new Set([...kept, ...shown2.map((l) => stubName(l.label, l.entry.uri))]);
-  let written = 0, removed = 0;
-  for (const l of shown2) {
-    const name = stubName(l.label, l.entry.uri);
-    if (!SHAPE.test(name)) continue;
-    const dir = join3(root, name);
-    const d = lstatSync(dir, { throwIfNoEntry: false });
-    if (d && (!d.isDirectory() || d.isSymbolicLink())) rmSync2(dir, { force: true });
-    mkdirSync3(dir, { recursive: true, mode: 448 });
-    const file = join3(dir, "SKILL.md"), text = renderStub(l);
-    try {
-      if (!lstatSync(file).isSymbolicLink() && readFileSync3(file, "utf8") === text) continue;
-    } catch {
-    }
-    const tmp = join3(dir, `.SKILL.${process.pid}.${randomBytes3(4).toString("hex")}.tmp`);
-    writeFileSync3(tmp, text, { mode: 384 });
-    renameSync3(tmp, file);
-    written++;
-  }
-  for (const name of existing) if (!wanted.has(name)) {
-    rmSync2(join3(root, name), { recursive: true, force: true });
-    removed++;
-  }
-  return { written, removed, omitted: all.length - shown2.length };
-}
-
-// polyfills/skills/antigravity/src/held.ts
-import { createHash as createHash4 } from "node:crypto";
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync4 } from "node:fs";
-import { join as join4 } from "node:path";
-var fileOf = (dir, conversationId) => join4(dir, "held", `${createHash4("sha256").update(conversationId).digest("hex")}.json`);
-function heldServers(dir, conversationId) {
-  try {
-    const v = JSON.parse(readFileSync4(fileOf(dir, conversationId), "utf8")).servers;
-    return Array.isArray(v) ? v.filter((s) => typeof s === "string") : [];
-  } catch {
-    return [];
-  }
-}
-function recordHeld(dir, conversationId, server) {
-  if (!conversationId) return;
-  const servers = [.../* @__PURE__ */ new Set([...heldServers(dir, conversationId), server])];
-  mkdirSync4(join4(dir, "held"), { recursive: true, mode: 448 });
-  writePrivate(fileOf(dir, conversationId), JSON.stringify({ servers }));
-}
-
-// polyfills/skills/antigravity/src/approval.ts
-import { readFileSync as readFileSync7 } from "node:fs";
-import { join as join7 } from "node:path";
+import { createHash as createHash4, randomBytes as randomBytes3 } from "node:crypto";
+import { lstatSync as lstatSync3, mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync4, rmdirSync as rmdirSync2, rmSync as rmSync3, statSync as statSync4, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join6 } from "node:path";
 
 // polyfills/skills/antigravity/src/config.ts
-import { readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join6 } from "node:path";
+import { join as join5 } from "node:path";
 
 // polyfills/events/core/src/bundle/object.ts
 function plainObject(value) {
@@ -33700,13 +33657,13 @@ function defineFamily(value) {
   const id = field("id", value.id, token);
   const key = field("key", value.key, token);
   const label = field("label", value.label, /^[ -~]{1,32}$/);
-  const full = field("full", value.full, plugin);
+  const full2 = field("full", value.full, plugin);
   const variable = /^[A-Z][A-Z0-9_]{0,63}$/;
   const off = field("off", value.off, variable);
   const aliases = value.offAliases ?? [];
   if (!Array.isArray(aliases) || aliases.length > 4) throw Error("Invalid family offAliases.");
   const offAliases = Object.freeze(aliases.map((alias) => field("offAliases", alias, variable)));
-  const marker = field("marker", value.marker, plugin);
+  const marker2 = field("marker", value.marker, plugin);
   const { askDefault, names: names2 } = value;
   if (typeof askDefault !== "boolean") throw Error("Invalid family askDefault.");
   if (!plainObject(names2)) throw Error("Invalid family names.");
@@ -33714,7 +33671,7 @@ function defineFamily(value) {
     if (typeof folder !== "string" || !folder || new RegExp("\\\\|\\.\\.|\\p{Cc}|^\\/|\\/$|\\/\\/", "u").test(folder)) throw Error("Invalid family names.");
     return [key2, folder];
   });
-  return Object.freeze({ id, key, label, full, off, offAliases, marker, askDefault, names: Object.freeze(Object.fromEntries(folders)) });
+  return Object.freeze({ id, key, label, full: full2, off, offAliases, marker: marker2, askDefault, names: Object.freeze(Object.fromEntries(folders)) });
 }
 
 // polyfills/events/antigravity/src/events-family.ts
@@ -33731,8 +33688,8 @@ var eventsFamily = defineFamily({
 
 // polyfills/events/antigravity/src/bundle-kit/inventory.ts
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync, statSync as statSync3 } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join as join5, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync as lstatSync2, readFileSync as readFileSync4, realpathSync, statSync as statSync3 } from "node:fs";
+import { basename, delimiter, dirname as dirname2, isAbsolute, join as join4, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 var object2 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var inside = (root, path) => {
@@ -33748,7 +33705,7 @@ function confined(root, path) {
 function readObject(root, file, limit = 4 * 1024 * 1024) {
   const path = confined(root, file), stat = statSync3(path);
   if (!stat.isFile() || stat.size > limit) throw Error();
-  const value = JSON.parse(readFileSync5(path, "utf8"));
+  const value = JSON.parse(readFileSync4(path, "utf8"));
   if (!object2(value)) throw Error();
   return value;
 }
@@ -33761,7 +33718,7 @@ function argument(value, root, cwd) {
   }
   if (/[${}~\\]/.test(raw) || raw.split("/").includes("..")) throw Error();
   if (/^https?:\/\/\S+$/.test(raw)) return value;
-  if (raw.includes("/") || raw && lstatSync2(join5(cwd, raw), { throwIfNoEntry: false })) {
+  if (raw.includes("/") || raw && lstatSync2(join4(cwd, raw), { throwIfNoEntry: false })) {
     confined(root, resolve(cwd, raw));
   }
   return value;
@@ -33790,8 +33747,8 @@ function portable(v, root, name, self, env) {
   const childEnv = Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, expand(value)]));
   childEnv.PLUGIN_ROOT = root;
   if (env.PLUGIN_DATA) {
-    if (!isAbsolute(env.PLUGIN_DATA) || basename(env.PLUGIN_DATA) !== self || basename(dirname(env.PLUGIN_DATA)) !== "plugin_data") return;
-    childEnv.PLUGIN_DATA = join5(dirname(env.PLUGIN_DATA), name);
+    if (!isAbsolute(env.PLUGIN_DATA) || basename(env.PLUGIN_DATA) !== self || basename(dirname2(env.PLUGIN_DATA)) !== "plugin_data") return;
+    childEnv.PLUGIN_DATA = join4(dirname2(env.PLUGIN_DATA), name);
   }
   return { ...v, command, cwd: dir, args: args.map(expand), env: childEnv };
 }
@@ -33805,8 +33762,8 @@ function transport(v, base) {
   return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
 function manifestAt(root, workspace = false) {
-  const file = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync2(join5(root, f), { throwIfNoEntry: false }));
-  if (!file || workspace && realpathSync(join5(root, file)) !== join5(root, file)) return;
+  const file = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync2(join4(root, f), { throwIfNoEntry: false }));
+  if (!file || workspace && realpathSync(join4(root, file)) !== join4(root, file)) return;
   return readObject(root, file, workspace ? 65536 : void 0);
 }
 function enabled(manifest, choice) {
@@ -33822,18 +33779,18 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
   }
 }
 function installedPlugins(file, personal, self, env, fullName) {
-  const directory = join5(dirname(file), "plugins");
+  const directory = join4(dirname2(file), "plugins");
   if (!existsSync(directory)) return;
   try {
-    const config2 = realpathSync(dirname(file));
+    const config2 = realpathSync(dirname2(file));
     const installs = confined(config2, "plugins");
-    if (installs !== join5(config2, "plugins")) return;
-    const policy = existsSync(join5(config2, "config.json")) ? readObject(config2, "config.json") : {};
+    if (installs !== join4(config2, "plugins")) return;
+    const policy = existsSync(join4(config2, "config.json")) ? readObject(config2, "config.json") : {};
     const switches = policy.plugins === void 0 ? {} : policy.plugins;
     if (!object2(switches)) return;
     const exe = process.platform === "win32" ? "agy.exe" : "agy";
-    const dirs = [...(env.PATH ?? "").split(delimiter), join5(dirname(dirname(config2)), ".local", "bin")];
-    const cli = dirs.filter((dir) => isAbsolute(dir) && !inside(installs, dir)).map((dir) => join5(dir, exe)).find((path) => existsSync(path) && !inside(installs, realpathSync(path)));
+    const dirs = [...(env.PATH ?? "").split(delimiter), join4(dirname2(dirname2(config2)), ".local", "bin")];
+    const cli = dirs.filter((dir) => isAbsolute(dir) && !inside(installs, dir)).map((dir) => join4(dir, exe)).find((path) => existsSync(path) && !inside(installs, realpathSync(path)));
     if (!cli) return;
     const rows = JSON.parse(execFileSync(cli, ["plugin", "list", "--json"], {
       cwd: config2,
@@ -33849,17 +33806,17 @@ function installedPlugins(file, personal, self, env, fullName) {
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal).filter(object2).map((v) => transport(v, config2));
     const plugins = [];
-    let full = !counts.has(fullName) && enabledFullInstallation(join5(installs, fullName), switches, fullName);
+    let full2 = !counts.has(fullName) && enabledFullInstallation(join4(installs, fullName), switches, fullName);
     for (const row of rows) {
       const { name, path, mcpServers } = row;
       if (row.enabled !== true || typeof name !== "string" || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
       if (typeof path !== "string" || !isAbsolute(path) || !Array.isArray(mcpServers)) continue;
       try {
         const root = realpathSync(path);
-        if (root !== join5(installs, name)) continue;
+        if (root !== join4(installs, name)) continue;
         const manifest = manifestAt(root);
         if (!manifest || !enabled(manifest, switches[name])) continue;
-        if (manifest.name === fullName) full = true;
+        if (manifest.name === fullName) full2 = true;
         if (manifest.name !== name) continue;
         const servers = readObject(root, "mcp_config.json").mcpServers;
         if (!object2(servers)) continue;
@@ -33878,7 +33835,7 @@ function installedPlugins(file, personal, self, env, fullName) {
       } catch {
       }
     }
-    return { full, switches, plugins };
+    return { full: full2, switches, plugins };
   } catch {
   }
   return;
@@ -33896,9 +33853,10 @@ function pluginServers(file, personal, self, env) {
 
 // polyfills/skills/antigravity/src/config.ts
 var NAME = "mcp-skills";
+var SERVER = "mcp-skills_skills";
 var VERSION2 = "0.1.2";
 var homeOf = (env) => env.HOME || homedir2();
-var configPath = (env) => join6(homeOf(env), ".gemini", "config", "mcp_config.json");
+var configPath = (env) => join5(homeOf(env), ".gemini", "config", "mcp_config.json");
 var isOff = (env, store) => /^(1|true|yes|on)$/i.test(env.MCP_SKILLS_DISABLED ?? "") || store.settings().off === true;
 var object3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var strings = (v) => object3(v) && Object.values(v).every((x) => typeof x === "string");
@@ -33906,7 +33864,7 @@ var SIGN_IN = "it needs Antigravity's own sign-in, which this plugin cannot use;
 function includePlugins(store, settings) {
   if ("plugins" in settings) return settings.plugins !== false;
   try {
-    const value = JSON.parse(readFileSync6(join6(store.dir, "settings.json"), "utf8"));
+    const value = JSON.parse(readFileSync5(join5(store.dir, "settings.json"), "utf8"));
     return object3(value) && value.plugins !== false;
   } catch (e) {
     return e.code === "ENOENT";
@@ -33917,7 +33875,7 @@ function readConfig(env, store, pluginNames) {
   const file = configPath(env);
   let raw = {};
   try {
-    raw = JSON.parse(readFileSync6(file, "utf8").replace(/^\uFEFF/, ""));
+    raw = JSON.parse(readFileSync5(file, "utf8").replace(/^\uFEFF/, ""));
   } catch (e) {
     if (e.code !== "ENOENT") {
       table.skipped["(all servers)"] = "the personal mcp_config.json could not be read as JSON";
@@ -33931,6 +33889,12 @@ function readConfig(env, store, pluginNames) {
   const settings = store.settings();
   const personal = raw.mcpServers ?? {};
   const plugins = includePlugins(store, settings) ? pluginServers(file, personal, NAME, env) : {};
+  const result = serverTable(personal, plugins, settings);
+  for (const name of Object.keys(plugins)) if (result.servers[name]) pluginNames?.add(name);
+  return result;
+}
+function serverTable(personal, plugins, settings = {}, self = SERVER) {
+  const table = { servers: /* @__PURE__ */ Object.create(null), skipped: /* @__PURE__ */ Object.create(null) };
   for (const [name, v] of Object.entries({ ...plugins, ...personal })) {
     const skip = (why) => {
       table.skipped[name] = why;
@@ -33951,7 +33915,7 @@ function readConfig(env, store, pluginNames) {
       skip("left out by settings.json (servers / skip)");
       continue;
     }
-    if (name === "mcp-skills_skills") {
+    if (name === self) {
       skip("this is the plugin itself");
       continue;
     }
@@ -33989,11 +33953,136 @@ function readConfig(env, store, pluginNames) {
     } catch {
     }
   }
-  for (const name of Object.keys(plugins)) if (table.servers[name]) pluginNames?.add(name);
   return table;
 }
 
+// polyfills/skills/antigravity/src/stubs.ts
+var plain2 = (s, max) => plain(secrets.scrub(plain(s, 1e6)), max);
+var SHAPE = /^mcp-skills-served--[a-z0-9][a-z0-9_-]{0,19}-[0-9a-f]{6}--[0-9a-f]{16}$/;
+var hash = (s, n) => createHash4("sha256").update(s).digest("hex").slice(0, n);
+var full = { prefix: "mcp-skills-served", plugin: NAME, server: SERVER };
+var prefix = (label, id) => `${id.prefix}--${label.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, id === full ? 20 : 12)}-${hash(label, 6)}--`;
+var stubName = (label, uri, id = full) => `${prefix(label, id)}${hash(uri, 16)}`;
+var stubRootOf = (home) => join6(home, ".gemini", "config", "skills");
+function withStubLock(state, write) {
+  const dir = join6(state, "stubs.lock");
+  for (let i = 0; i < 40; i++) {
+    try {
+      mkdirSync4(dir, { mode: 448 });
+    } catch {
+      try {
+        if (Date.now() - statSync4(dir).mtimeMs > 3e4) rmdirSync2(dir);
+      } catch {
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      continue;
+    }
+    try {
+      return write();
+    } finally {
+      rmdirSync2(dir);
+    }
+  }
+  throw new Error("another process is updating skill stubs; try again");
+}
+function renderStub(l, id = full) {
+  return [
+    "---",
+    `name: ${JSON.stringify(stubName(l.label, l.entry.uri, id))}`,
+    `description: ${JSON.stringify(`[MCP server ${JSON.stringify(l.label)}, not a local skill] ${plain2(l.entry.frontmatter.description, 900)}`)}`,
+    "---",
+    "",
+    `# ${l.entry.frontmatter.name}, served by MCP server ${JSON.stringify(l.label)}`,
+    "",
+    `This skill is not on this computer. The MCP server ${JSON.stringify(l.label)} serves it. The description above is that server's text; this file only says how to load it.`,
+    "",
+    "In Antigravity, call the `load_skill` tool of the `" + id.plugin + "` plugin (MCP server `" + id.server + "`) with these arguments:",
+    "",
+    "```json",
+    JSON.stringify({ server: l.label, uri: l.entry.uri }, null, 2),
+    "```",
+    "",
+    "The tool asks the user before loading a new or changed skill, verifies its files, and returns server content with no authority of its own. Read its supporting files using `read_skill_file`, and folders with `list_skill_directory`, using the same server and skill URI. Nothing is stored here.",
+    "",
+    "If this plugin is unavailable or approval is declined, continue without the skill. Other programs reading this folder cannot load it through this stub.",
+    ""
+  ].join("\n").split("\n").map((line) => secrets.scrub(line)).join("\n");
+}
+var marker = ".agentpolyfill-skills";
+var markerText2 = (st) => `AgentPolyfill Skills stub folder v1
+${st.dev}:${st.ino}
+`;
+function marked2(dir) {
+  const stat = lstatSync3(dir, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isDirectory() || !lstatSync3(join6(dir, marker), { throwIfNoEntry: false })?.isFile()) return false;
+  return readFileSync6(join6(dir, marker), "utf8") === markerText2(stat);
+}
+function syncStubs(root, listed, keep = /* @__PURE__ */ new Set(), id = full) {
+  if (id.canWrite && !id.canWrite()) return { written: 0, removed: 0, omitted: 0 };
+  const shape = id === full ? SHAPE : new RegExp("^" + id.prefix + "--[a-z0-9][a-z0-9_-]{0,11}-[0-9a-f]{6}--[0-9a-f]{16}$");
+  const st = lstatSync3(root, { throwIfNoEntry: false });
+  if (st && (!st.isDirectory() || st.isSymbolicLink())) throw new Error("the skills root is not a real directory");
+  mkdirSync4(root, { recursive: true });
+  const existing = readdirSync3(root).filter((n) => shape.test(n) && (id === full || marked2(join6(root, n))));
+  const kept = existing.filter((n) => lstatSync3(join6(root, n)).isDirectory() && [...keep].some((label) => n.startsWith(prefix(label, id)))).sort().slice(0, MAX_STUBS);
+  const all = listed.filter((l) => !l.declined && rootOf(l.entry.uri));
+  const shown2 = all.slice(0, Math.max(0, MAX_STUBS - kept.length));
+  const wanted = /* @__PURE__ */ new Set([...kept, ...shown2.map((l) => stubName(l.label, l.entry.uri, id))]);
+  let written = 0, removed = 0;
+  for (const l of shown2) {
+    const name = stubName(l.label, l.entry.uri, id);
+    if (!shape.test(name)) continue;
+    const dir = join6(root, name);
+    const d = lstatSync3(dir, { throwIfNoEntry: false });
+    if (id !== full && d && !marked2(dir)) continue;
+    if (d && (!d.isDirectory() || d.isSymbolicLink())) rmSync3(dir, { force: true });
+    mkdirSync4(dir, { recursive: true, mode: 448 });
+    if (id !== full && !d) {
+      const stat = lstatSync3(dir, { bigint: true });
+      writeFileSync4(join6(dir, marker), markerText2(stat), { flag: "wx", mode: 384 });
+    }
+    const file = join6(dir, "SKILL.md"), text = renderStub(l, id);
+    try {
+      if (!lstatSync3(file).isSymbolicLink() && readFileSync6(file, "utf8") === text) continue;
+    } catch {
+    }
+    const tmp = join6(dir, `.SKILL.${process.pid}.${randomBytes3(4).toString("hex")}.tmp`);
+    writeFileSync4(tmp, text, { mode: 384 });
+    renameSync4(tmp, file);
+    written++;
+  }
+  for (const name of existing) if (!wanted.has(name)) {
+    if (id === full) {
+      rmSync3(join6(root, name), { recursive: true, force: true });
+      removed++;
+    } else if (removeStubFolder(join6(root, name), id.canWrite)) removed++;
+  }
+  return { written, removed, omitted: all.length - shown2.length };
+}
+
+// polyfills/skills/antigravity/src/held.ts
+import { createHash as createHash5 } from "node:crypto";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync7 } from "node:fs";
+import { join as join7 } from "node:path";
+var fileOf = (dir, conversationId) => join7(dir, "held", `${createHash5("sha256").update(conversationId).digest("hex")}.json`);
+function heldServers(dir, conversationId) {
+  try {
+    const v = JSON.parse(readFileSync7(fileOf(dir, conversationId), "utf8")).servers;
+    return Array.isArray(v) ? v.filter((s) => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}
+function recordHeld(dir, conversationId, server) {
+  if (!conversationId) return;
+  const servers = [.../* @__PURE__ */ new Set([...heldServers(dir, conversationId), server])];
+  mkdirSync5(join7(dir, "held"), { recursive: true, mode: 448 });
+  writePrivate(fileOf(dir, conversationId), JSON.stringify({ servers }));
+}
+
 // polyfills/skills/antigravity/src/approval.ts
+import { readFileSync as readFileSync8 } from "node:fs";
+import { join as join8 } from "node:path";
 var MATCHER = "mcp_+mcp[-_]skills_skills[_/.](load_skill|read_skill_file|list_skill_directory)";
 var matchesTool = (name) => new RegExp(`^(?:${MATCHER})$`).test(name);
 var CLIENT = { name: "mcp-skills-antigravity", version: VERSION2 };
@@ -34004,18 +34093,23 @@ function textArg(args, key) {
   return v;
 }
 var readDigest = (tool, args, fingerprint) => digestOf({ tool, args: ownArgs(args), fingerprint });
+var entryDigest = (server, entry, fingerprint) => digestOf({ server, fingerprint, entry });
+function sourceTable(source, env, store, names2) {
+  if (typeof source.table === "function") return source.table();
+  return source.table ?? readConfig(env, store, names2);
+}
 async function versionOf(server, entry, fingerprint) {
   const hash2 = await manifestHash(entry);
   const approval = hash2 ? { server, uri: entry.uri, fingerprint, hash: hash2 } : void 0;
-  return { approval, digest: digestOf({ server, fingerprint, entry }), hash: hash2 };
+  return { approval, digest: entryDigest(server, entry, fingerprint), hash: hash2 };
 }
 function shareEntry(dir, server, entry, fingerprint) {
-  writePrivate(join7(dir, `entry-${digestOf({ server, uri: entry.uri })}.json`), JSON.stringify({ server, fingerprint, entry }));
+  writePrivate(join8(dir, `entry-${digestOf({ server, uri: entry.uri })}.json`), JSON.stringify({ server, fingerprint, entry }));
 }
 function preparedEntry(dir, server, uri, fingerprint) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync7(join7(dir, `entry-${digestOf({ server, uri })}.json`), "utf8"));
+    raw = JSON.parse(readFileSync8(join8(dir, `entry-${digestOf({ server, uri })}.json`), "utf8"));
   } catch {
     throw new LocalError("the hook did not share the skill version for this call");
   }
@@ -34025,7 +34119,7 @@ function preparedEntry(dir, server, uri, fingerprint) {
 }
 function nestedIn(dir, server, uri) {
   try {
-    const entries = JSON.parse(readFileSync7(join7(dir, "catalog.json"), "utf8"));
+    const entries = JSON.parse(readFileSync8(join8(dir, "catalog.json"), "utf8"));
     if (!Array.isArray(entries)) return;
     for (const l of entries) {
       const checked = checkEntry(l?.entry);
@@ -34034,12 +34128,12 @@ function nestedIn(dir, server, uri) {
   } catch {
   }
 }
-function question(server, entry, store) {
+function question(server, entry, store, publisher) {
   const resources = entry.resources === "dynamic" ? [] : entry.resources;
   const nested = nestedIn(store.dir, server, entry.uri);
   return [
     // The CLI's card shows a question's first two lines and hides the rest (CLI 1.5.17).
-    `Load the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}?`,
+    `Load the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}${publisher ? ` in plugin ${JSON.stringify(publisher)}` : ""}?`,
     `${store.wasApproved(server, entry.uri) ? "It has changed on the server (or the server has moved) since you last approved it" : "This is a new skill approval: you have not approved this version before"} \xB7 URI ${entry.uri}`,
     entry.resources === "dynamic" ? "The server generates its content and publishes no digests, so it cannot be verified. Approval is required at every load." : `${resources.length} files, ${resources.reduce((n, r) => n + r.size, 0)} bytes; each is checked against the server's SHA-256 digest when read.`,
     ...nested ? [`It is nested inside the skill ${JSON.stringify(nested)}; approving that one does not approve this one.`] : [],
@@ -34048,7 +34142,7 @@ function question(server, entry, store) {
     "Approve or decline. This approval card cannot privately preview SKILL.md. You can decline, inspect the publisher's source outside the model, and try again; list_skills can show its origin, URI and description."
   ].join("\n");
 }
-function crossServerRead(input, store, env) {
+function crossServerRead(input, store, env, table = () => readConfig(env, store)) {
   const call = input.toolCall;
   if (call?.name !== "read_resource" || typeof input.conversationId !== "string") return void 0;
   const args = call.args && typeof call.args === "object" ? call.args : {};
@@ -34056,7 +34150,7 @@ function crossServerRead(input, store, env) {
   const held = heldServers(store.dir, input.conversationId);
   const others = held.filter((s) => s !== target);
   if (!held.length || !others.length || isOff(env, store)) return void 0;
-  readConfig(env, store);
+  table();
   const uri = plain2(typeof args.Uri === "string" ? args.Uri : "", 300);
   return {
     decision: "force_ask",
@@ -34066,16 +34160,16 @@ function crossServerRead(input, store, env) {
     ].join("\n"))
   };
 }
-function handlers(env, store) {
+function handlers(env, store, source = {}) {
   const handle = (tool) => async (args, input) => {
-    if (!matchesTool(String(input.toolCall?.name ?? ""))) return { deny: "This tool is not part of the mcp-skills plugin." };
+    if (source.serverName ? input.toolCall?.name !== `mcp_${source.serverName}_${tool}` : !matchesTool(String(input.toolCall?.name ?? ""))) return { deny: "This tool is not part of the " + store.identity.pluginName + " plugin." };
     if (typeof input.conversationId !== "string" || !input.conversationId || input.conversationId.length > 200) return { deny: "Antigravity did not identify the conversation." };
-    if (isOff(env, store)) return { deny: "mcp-skills is turned off." };
+    if (isOff(env, store)) return { deny: store.identity.pluginName + " is turned off." };
     try {
       const server = textArg(args, "server");
-      const table = readConfig(env, store), cfg = table.servers[server];
+      const table = sourceTable(source, env, store), cfg = table.servers[server];
       if (!cfg) return { deny: table.skipped[server] ?? `no MCP server named ${JSON.stringify(server)} serves skills in this session` };
-      const fingerprint = fingerprintOf(cfg);
+      const fingerprint = source.fingerprint?.(server, cfg) ?? fingerprintOf(cfg);
       if (tool !== "load_skill") {
         textArg(args, "skill");
         if (tool === "read_skill_file") textArg(args, "path");
@@ -34083,7 +34177,7 @@ function handlers(env, store) {
       }
       const uri = textArg(args, "uri");
       if (rootOf(uri) === void 0) throw new LocalError("that is not the URI of a SKILL.md");
-      const c = new Connection(server, cfg, { client: CLIENT, signInNote: SIGN_IN });
+      const c = new Connection(server, cfg, { client: source.client ?? CLIENT, signInNote: SIGN_IN });
       try {
         try {
           await c.connect(8e3);
@@ -34096,7 +34190,7 @@ function handlers(env, store) {
         if (listed.declined) return { deny: `this skill is not loaded: ${listed.declined}` };
         shareEntry(store.dir, server, listed.entry, fingerprint);
         const v = await versionOf(server, listed.entry, fingerprint);
-        return v.approval && store.isApproved(v.approval) ? { pass: "The user approved this exact skill version and server location earlier.", digest: v.digest } : { ask: secrets.scrub(question(server, listed.entry, store)), digest: v.digest };
+        return v.approval && store.isApproved(v.approval) ? { pass: "The user approved this exact skill version and server location earlier.", digest: v.digest } : { ask: secrets.scrub(question(server, listed.entry, store, source.publisher?.(server))), digest: v.digest };
       } finally {
         await c.close();
       }
@@ -34131,6 +34225,17 @@ var App = class {
   #host() {
     return new SkillsHost((label) => this.conns.get(label), { now: this.#o.now ?? Date.now });
   }
+  #read(names2) {
+    return sourceTable(this.#o, this.#o.env, this.store, names2);
+  }
+  #fingerprint(name, cfg) {
+    return this.#o.fingerprint?.(name, cfg) ?? fingerprintOf(cfg);
+  }
+  #redeem(tool, nonce, digest, grant) {
+    if (!grant) return redeemTicket(this.store.dir, nonce, tool, digest, Date.now(), this.#o.serverName ?? SERVER);
+    if (grant.digest !== digest) return { ok: false, why: "The skill or its server changed after approval." };
+    return { ok: true, conversationId: grant.conversationId };
+  }
   #now() {
     return this.#o.now?.() ?? Date.now();
   }
@@ -34153,16 +34258,16 @@ var App = class {
       await this.standDown();
       return;
     }
-    this.#table = readConfig(this.#o.env, this.store, this.#pluginNames);
+    this.#table = this.#read(this.#pluginNames);
     this.unavailable.push(...Object.entries(this.#table.skipped).map(([name, why]) => ({ name, why })));
     const known = this.store.known();
     await Promise.all(Object.entries(this.#table.servers).map(async ([name, cfg]) => {
-      const fingerprint = fingerprintOf(cfg), k = known[name];
+      const fingerprint = this.#fingerprint(name, cfg), k = known[name];
       if (k && !k.declares && k.fingerprint === fingerprint && this.#now() - k.at < 864e5) {
         this.skipped.push(name);
         return;
       }
-      const c = new Connection(name, cfg, { client: CLIENT, signInNote: SIGN_IN });
+      const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
       try {
         await c.connect(8e3);
         const d = declarationOf(c);
@@ -34188,9 +34293,9 @@ var App = class {
   }
   #sync() {
     try {
-      writePrivate(join8(this.store.dir, "catalog.json"), JSON.stringify(this.catalog.listed().map(({ label, entry }) => ({ label, entry }))));
+      writePrivate(join9(this.store.dir, "catalog.json"), JSON.stringify(this.catalog.listed().map(({ label, entry }) => ({ label, entry }))));
       const keep = new Set(this.unavailable.filter((u) => this.#table.servers[u.name]).map((u) => u.name));
-      this.#omitted = withStubLock(this.store.dir, () => syncStubs(this.#o.stubRoot, this.#off ? [] : this.offered, this.#off ? /* @__PURE__ */ new Set() : keep)).omitted;
+      this.#omitted = withStubLock(this.store.dir, () => syncStubs(this.#o.stubRoot, this.#off ? [] : this.offered, this.#off ? /* @__PURE__ */ new Set() : keep, this.#o.stubs)).omitted;
     } catch (e) {
       this.#o.log?.(`stubs: ${describeError(e)}`);
     }
@@ -34202,7 +34307,7 @@ var App = class {
     await this.stop();
   }
   async #ensure(server) {
-    const table = readConfig(this.#o.env, this.store, this.#pluginNames), cfg = table.servers[server];
+    const table = this.#read(this.#pluginNames), cfg = table.servers[server];
     let c = this.conns.get(server);
     if (!cfg) throw new LocalError(table.skipped[server] ?? `no MCP server named ${JSON.stringify(server)} serves skills in this session`);
     if (c && JSON.stringify(cfg) !== JSON.stringify(c.cfg)) {
@@ -34213,7 +34318,7 @@ var App = class {
       c = void 0;
     }
     if (!c?.connected) {
-      c = new Connection(server, cfg, { client: CLIENT, signInNote: SIGN_IN });
+      c = new Connection(server, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
       await c.connect(8e3);
       if (!declarationOf(c).declared) {
         await c.close();
@@ -34223,16 +34328,16 @@ var App = class {
     }
     return c;
   }
-  async call(tool, args) {
+  async call(tool, args, grant) {
     try {
       await this.start();
       if (this.#off || isOff(this.#o.env, this.store)) {
         await this.standDown();
-        throw new LocalError("mcp-skills is turned off");
+        throw new LocalError(this.store.identity.pluginName + " is turned off");
       }
       if (tool === "list_skills") {
         if (this.#pluginNames.size) {
-          this.#table = readConfig(this.#o.env, this.store);
+          this.#table = this.#read();
           for (const name2 of this.#pluginNames) {
             const c2 = this.conns.get(name2);
             if (c2 && !this.#table.servers[name2]) {
@@ -34256,12 +34361,12 @@ var App = class {
       }
       if (!["load_skill", "read_skill_file", "list_skill_directory"].includes(tool)) throw new LocalError("unknown tool");
       const server = textArg(args, "server"), uri = textArg(args, tool === "load_skill" ? "uri" : "skill");
-      const c = await this.#ensure(server), fingerprint = fingerprintOf(c.cfg);
+      const c = await this.#ensure(server), fingerprint = this.#fingerprint(server, c.cfg);
       if (tool === "load_skill") {
-        if (typeof args[TICKET_ARG] !== "string" || !/^[0-9a-f]{32}$/.test(args[TICKET_ARG])) throw new LocalError("the skill is not loaded: Antigravity's approval ticket did not reach the plugin. The plugin's hook runs only when the tool is called by its own name, mcp_mcp-skills_skills_load_skill, not through call_mcp_tool");
+        if (!grant && (typeof args[TICKET_ARG] !== "string" || !/^[0-9a-f]{32}$/.test(args[TICKET_ARG]))) throw new LocalError("the skill is not loaded: Antigravity's approval ticket did not reach the plugin. The plugin's hook runs only when the tool is called by its own name, mcp_" + (this.#o.serverName ?? SERVER) + "_load_skill, not through call_mcp_tool");
         const entry = preparedEntry(this.store.dir, server, uri, fingerprint);
         const v = await versionOf(server, entry, fingerprint);
-        const ticket2 = redeemTicket(this.store.dir, args[TICKET_ARG], tool, v.digest, Date.now(), "mcp-skills_skills");
+        const ticket2 = this.#redeem(tool, args[TICKET_ARG], v.digest, grant);
         if (!ticket2.ok) throw new LocalError(`the skill is not loaded: ${ticket2.why}`);
         if (!ticket2.conversationId) throw new LocalError("the ticket has no conversation");
         const host2 = this.#thread(ticket2.conversationId);
@@ -34274,28 +34379,28 @@ var App = class {
           host2.forget(server);
           throw new LocalError("the skill changed during loading");
         }
-        const still = readConfig(this.#o.env, this.store).servers[server];
-        if (!still || fingerprintOf(still) !== fingerprint) {
+        const still = this.#read().servers[server];
+        if (!still || this.#fingerprint(server, still) !== fingerprint) {
           host2.forget(server);
           throw new LocalError("the server configuration changed during loading");
         }
         if (isOff(this.#o.env, this.store)) {
           await this.standDown();
-          throw new LocalError("mcp-skills is turned off");
+          throw new LocalError(this.store.identity.pluginName + " is turned off");
         }
         if (v.approval && !this.store.approve(v.approval)) this.#o.log?.("the approval could not be saved; next load asks again");
         try {
-          recordHeld(this.store.dir, ticket2.conversationId, server);
+          recordHeld(this.store.dir, ticket2.conversationId, this.#o.heldName?.(server) ?? server);
         } catch {
           this.#o.log?.("could not record the loaded skill for rule X8");
         }
-        return { text: secrets.scrub(loadedText(loaded, { asked })) };
+        return { text: secrets.scrub(loadedText(loaded, { asked }, this.store.identity)) };
       }
-      const ticket = redeemTicket(this.store.dir, args[TICKET_ARG], tool, readDigest(tool, args, fingerprint), Date.now(), "mcp-skills_skills");
+      const ticket = this.#redeem(tool, args[TICKET_ARG], readDigest(tool, args, fingerprint), grant);
       if (!ticket.ok) throw new LocalError(ticket.why);
       const host = this.#thread(ticket.conversationId);
       const name = host.held().find((h) => h.label === server && h.entry.uri === uri)?.entry.frontmatter.name ?? "skill";
-      if (tool === "read_skill_file") return { text: secrets.scrub(fileText(await host.readFile(server, uri, textArg(args, "path")), name)) };
+      if (tool === "read_skill_file") return { text: secrets.scrub(fileText(await host.readFile(server, uri, textArg(args, "path")), name, this.store.identity)) };
       return { text: secrets.scrub(directoryText(server, name, await host.listDirectory(server, uri, typeof args.path === "string" ? args.path : ""), uri)) };
     } catch (e) {
       const text = describeError(e);
@@ -34310,7 +34415,7 @@ var App = class {
       const list = this.catalog.listed(name);
       const d = declarationOf(this.conns.get(name));
       out.push(`MCP server ${JSON.stringify(name)}: ${list.length} skills${d.declared && d.directoryRead ? ", lists directories" : ""}.`);
-      for (const l of list) out.push(`- ${l.entry.frontmatter.name} (server ${JSON.stringify(name)}, uri ${l.entry.uri}): ${plain2(l.entry.frontmatter.description, 400)} [not a local skill; stub ${stubName(name, l.entry.uri)}${l.declined ? `; not loadable: ${l.declined}` : ""}${list.filter((x) => x.entry.frontmatter.name === l.entry.frontmatter.name).length > 1 ? "; another skill of this server has the same name: use its URI" : ""}]`);
+      for (const l of list) out.push(`- ${l.entry.frontmatter.name} (server ${JSON.stringify(name)}, uri ${l.entry.uri}): ${plain2(l.entry.frontmatter.description, 400)} [not a local skill; stub ${stubName(name, l.entry.uri, this.#o.stubs)}${l.declined ? `; not loadable: ${l.declined}` : ""}${list.filter((x) => x.entry.frontmatter.name === l.entry.frontmatter.name).length > 1 ? "; another skill of this server has the same name: use its URI" : ""}]`);
       for (const r of this.catalog.refused(name)) out.push(`- left out: ${r.reason}`);
     }
     for (const u of this.unavailable) if (!only || only === u.name) out.push(`Not used: ${JSON.stringify(u.name)}: ${u.why}.`);
@@ -34325,7 +34430,6 @@ var App = class {
 };
 
 // polyfills/skills/antigravity/src/main.ts
-var SERVER = "mcp-skills_skills";
 var INSTRUCTIONS = "MCP-served skills for Antigravity. list_skills shows origins and metadata; load_skill requires the plugin approval hook and returns verified server content. Stubs in the personal skills folder only say how to load a skill. Read supporting files with read_skill_file and list_skill_directory, never as local files. The approval card offers yes/no, with no private content preview.";
 function tools(app) {
   return TOOLS.map((def) => {
@@ -34354,10 +34458,10 @@ async function start(env = process.env, argv = process.argv.slice(2)) {
     });
   }
   const dir = stateDir(NAME, env), store = new Store(dir);
-  const logFile = join9(dir, "mcp-skills.log");
+  const logFile = join10(dir, "mcp-skills.log");
   try {
-    if (existsSync2(logFile) && statSync4(logFile).size > 2 * 1024 * 1024) renameSync4(logFile, `${logFile}.1`);
-    if (!existsSync2(logFile)) writeFileSync4(logFile, "", { mode: 384 });
+    if (existsSync2(logFile) && statSync5(logFile).size > 2 * 1024 * 1024) renameSync5(logFile, `${logFile}.1`);
+    if (!existsSync2(logFile)) writeFileSync5(logFile, "", { mode: 384 });
     chmodSync3(logFile, 384);
   } catch {
   }
