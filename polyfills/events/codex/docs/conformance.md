@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Codex
 
-The Codex Events adapter 0.4.1 implements the Final text of SEP-3415 with
+The Codex Events adapter 0.4.2 implements the Final text of SEP-3415 with
 the [shared client](../../core). The [clause table](../../claude-code/docs/conformance.md)
 covers 86 client clauses. With `MCP_EVENTS_PRE_STANDARD=off`, 80 apply and
 6 are inapplicable. The default has two documented exceptions, CAP-2 and

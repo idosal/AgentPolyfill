@@ -212,6 +212,9 @@ before the bundled runtime starts. A user dismissal or Not now saves a refusal.
 An unattended call, a hidden form and a timeout grant no access. The choice
 lives under `$CODEX_HOME/bundled-events/<owner>@<marketplace>/choice`, even
 when watch storage uses a different directory.
+The helper requires real directories for both `bundled-events` and the
+owner folder to read, save or clear an answer. It accepts a saved approval
+only from a regular file with a single link.
 
 Each owner has its own private files:
 

@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "codex",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "folder": "lib/events",
   "files": [
     { "from": "plugin/dist/helper.js", "to": "helper.js" },

@@ -110,6 +110,8 @@ clears either answer and lets you choose again in Codex.
 An unattended turn, including `codex exec`, cannot answer. If Codex lacks
 form support, hides the form, or the 30-second wait expires, Events stays
 off and saves no answer. A later interactive session can ask again.
+If the helper exits with a form open, its question marker expires after
+60 seconds even if another process has taken its PID.
 
 The owner manifest can name the MCP JSON file with a relative `mcpServers`
 path. The default is `.mcp.json`. The bundle checks its installed path,
@@ -143,6 +145,8 @@ other copy gives the preferred copy up to 250 ms to claim its owner. If the
 owner is still free, that copy claims it and serves its own servers. A live
 claim stays with its holder. A late preferred copy serves the remaining
 owners. A copy without the claim makes no Events requests for that owner.
+If one owner's worker exits, its unfinished calls fail. A later call can
+restart that worker. The helper starts at most one worker per owner per second.
 
 The claims live in the private `events-claims/` directory in `CODEX_HOME`.
 Each key contains the Codex thread UUID and a SHA-256 digest of the declaring

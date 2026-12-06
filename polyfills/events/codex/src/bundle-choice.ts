@@ -1,5 +1,5 @@
 // The choice belongs to the installed owner across versions and state overrides.
-import { closeSync, constants, fstatSync, openSync, readSync, mkdirSync, mkdtempSync, lstatSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Ask } from './mcp-server.ts';
 
@@ -40,32 +40,70 @@ export function choiceFile(home: string, id: string): string {
     return join(home, 'bundled-events', id, 'choice');
 }
 
+// Check both components below CODEX_HOME before accessing the owner's files.
+function choiceDirectory(file: string, create = false): string {
+    const owner = dirname(file);
+    for (const dir of [dirname(owner), owner]) {
+        if (create) {
+            try { mkdirSync(dir, { mode: 0o700 }); }
+            catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+        }
+        if (!lstatSync(dir).isDirectory()) throw Error('Events needs a real directory for the saved choice.');
+    }
+    return owner;
+}
+
 export function choice(file: string): Choice {
     try {
-        const stat = lstatSync(file);
-        return stat.isFile() && stat.size === 3 && readFileSync(file, 'utf8') === 'on\n' ? 'on' : 'off';
+        choiceDirectory(file);
+        if (!lstatSync(file).isFile()) return 'off';
+        const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+        try {
+            const stat = fstatSync(fd);
+            if (!stat.isFile() || stat.nlink !== 1 || stat.size !== 3) return 'off';
+            const bytes = Buffer.alloc(3);
+            return readSync(fd, bytes, 0, 3, null) === 3 && bytes.toString() === 'on\n' ? 'on' : 'off';
+        } finally { closeSync(fd); }
     }
     catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'pending' : 'off'; }
 }
 
 export function resetChoice(file: string): void {
-    rmSync(file, { force: true });
+    try {
+        choiceDirectory(file);
+        unlinkSync(file);
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+}
+
+// A form times out after 30 seconds. Allow another 30 seconds for cleanup.
+function freshQuestion(path: string): boolean {
+    const marker = lstatSync(path, { throwIfNoEntry: false });
+    return !!marker && marker.isDirectory() && Date.now() - marker.mtimeMs < 60_000;
+}
+
+function removeQuestion(path: string): void {
+    try { rmdirSync(path); }
+    catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 }
 
 // Each contender publishes a unique claim before inspecting the others. At most
 // one sees no live competitor. Removing a dead claim cannot remove a newer one.
 export async function requestChoice(file: string, owner: string, ask: Ask): Promise<Choice | 'busy'> {
-    const dir = dirname(file);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const dir = choiceDirectory(file, true);
     const claim = mkdtempSync(join(dir, 'asking-' + process.pid + '-'));
     try {
         for (const entry of readdirSync(dir)) {
             const match = /^asking-(\d+)-[\w-]+$/.exec(entry);
             if (!match || entry === basename(claim)) continue;
+            const other = join(dir, entry);
+            if (!freshQuestion(other)) {
+                removeQuestion(other);
+                continue;
+            }
             try { process.kill(Number(match[1]), 0); }
             catch (e) {
                 if ((e as NodeJS.ErrnoException).code === 'ESRCH') {
-                    try { rmdirSync(join(dir, entry)); } catch { /* Already removed. */ }
+                    removeQuestion(other);
                     continue;
                 }
             }
@@ -78,8 +116,13 @@ export async function requestChoice(file: string, owner: string, ask: Ask): Prom
         const reason = (answer?._meta as { codex_approval_cancellation_reason?: unknown } | undefined)?.codex_approval_cancellation_reason;
         const dismissed = answer?.action === 'cancel' && (reason === undefined || reason === 'user');
         if (decision !== 'on' && decision !== 'no' && !dismissed) return 'pending';
+        choiceDirectory(file);
+        if (!freshQuestion(claim)) return 'pending';
         const result = decision === 'on' ? 'on' : 'off';
         writeFileSync(file, result + '\n', { mode: 0o600, flag: 'wx' });
         return result;
-    } finally { rmdirSync(claim); }
+    } finally {
+        choiceDirectory(file);
+        removeQuestion(claim);
+    }
 }

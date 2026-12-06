@@ -58,26 +58,30 @@ function environmentFor(leader: Plugin, owner: Plugin): NodeJS.ProcessEnv {
 function client(job: Job, env: NodeJS.ProcessEnv) {
     let worker: Worker | undefined;
     let counter = 0;
-    let stopped = false;
+    let closed = false;
+    let nextStart = 0;
     const waiting = new Map<number, (r: CallResult) => void>();
     const unavailable = { text: 'Events is unavailable for ' + job.owner.name + '.', isError: true };
     return {
         ...job,
         async call(name: string, args: Json, meta: Json): Promise<CallResult> {
-            if (stopped) return unavailable;
+            if (closed) return unavailable;
             if (!worker) {
+                const now = performance.now();
+                if (now < nextStart) return unavailable;
+                nextStart = now + 1000;
                 worker = new Worker(new URL(import.meta.url), { workerData: job, env });
                 worker.on('message', ({ id, result }: { id: number; result: CallResult }) => {
                     waiting.get(id)?.(result);
                     waiting.delete(id);
                 });
-                const ended = () => {
-                    stopped = true;
+                // Node emits exit after an uncaught worker error. Only then can a later call start a worker.
+                worker.once('error', () => {});
+                worker.once('exit', () => {
+                    worker = undefined;
                     for (const done of waiting.values()) done(unavailable);
                     waiting.clear();
-                };
-                worker.on('error', ended);
-                worker.on('exit', ended);
+                });
             }
             const id = ++counter;
             return new Promise(resolve => {
@@ -86,7 +90,7 @@ function client(job: Job, env: NodeJS.ProcessEnv) {
             });
         },
         close() {
-            stopped = true;
+            closed = true;
             worker?.postMessage('close');
         }
     };

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { bundleSettings } from '../src/bundle-choice.ts';
+import { bundleSettings, choice, choiceFile, requestChoice, resetChoice } from '../src/bundle-choice.ts';
 import { readCodexServers } from '../src/codex-config.ts';
 import { Helper, FIXTURE, PLUGIN, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
 
@@ -384,6 +384,104 @@ test('the installed command clears either choice and the next form can reverse i
 });
 
 const allOwners = ['beta-kit', 'alpha-kit', 'gamma-kit'];
+test('a combined helper serves an owner again after its worker exits', async () => {
+    const x = installation(undefined, true);
+    const thread = newThread();
+    const leader = x.start(0);
+    const beta = join(x.w.codexHome, 'bundled-events', 'beta-kit@local');
+    const list = (plugin: string) => leader.call('list_event_types', { plugin }, thread);
+    try {
+        assert.equal((await list('alpha-kit')).isError, false);
+        writeFileSync(beta, 'state directory unavailable');
+        const failed = await Promise.all([list('beta-kit'), list('beta-kit')]);
+        assert.ok(failed.every(r => r.isError && r.text.includes('unavailable for beta-kit')));
+        rmSync(beta);
+        assert.equal((await list('alpha-kit')).isError, false);
+        const recovered = await waitFor(async () => {
+            const result = await list('beta-kit');
+            return !result.isError && result;
+        }, 4000, 'the next call to reach the recovered beta-kit worker');
+        assert.match(recovered.text, /"server": "beta-kit"/);
+        assert.deepEqual(await catalog(leader, thread), ['alpha-kit', 'beta-kit']);
+    } finally { await leader.stop(); }
+});
+
+test('a live PID holds a fresh question marker only until the form and its margin expire', async () => {
+    const w = world();
+    const dir = join(w.codexHome, 'bundled-events', 'alpha-kit@local');
+    const file = choiceFile(w.codexHome, 'alpha-kit@local');
+    const marker = join(dir, 'asking-' + process.pid + '-old');
+    mkdirSync(marker, { recursive: true });
+    let questions = 0;
+    const ask = async () => { questions++; return { action: 'accept', content: { decision: 'no' } }; };
+    assert.equal(await requestChoice(file, 'alpha-kit', ask), 'busy');
+    assert.equal(questions, 0);
+    const old = new Date(Date.now() - 90_000);
+    utimesSync(marker, old, old);
+    assert.equal(await requestChoice(file, 'alpha-kit', ask), 'off');
+    assert.equal(questions, 1);
+    assert.deepEqual(readdirSync(dir), ['choice']);
+});
+
+test('an expired question cannot save a late answer over a new question', async () => {
+    const w = world();
+    const owner = 'alpha-kit@local';
+    const dir = join(w.codexHome, 'bundled-events', owner);
+    const file = choiceFile(w.codexHome, owner);
+    const late = await requestChoice(file, owner, async () => {
+        const [marker] = readdirSync(dir);
+        const old = new Date(Date.now() - 90_000);
+        utimesSync(join(dir, marker!), old, old);
+        assert.equal(await requestChoice(file, owner, async () => ({ action: 'cancel' })), 'off');
+        return { action: 'accept', content: { decision: 'on' } };
+    });
+    assert.notEqual(late, 'on');
+    assert.equal(readFileSync(file, 'utf8'), 'off\n');
+    assert.deepEqual(readdirSync(dir), ['choice']);
+});
+
+test('a question rechecks the owner directory when its answer arrives', async () => {
+    const w = world();
+    const owner = 'alpha-kit@local';
+    const dir = join(w.codexHome, 'bundled-events', owner);
+    const moved = join(w.dir, 'moved');
+    const file = choiceFile(w.codexHome, owner);
+    const result = await requestChoice(file, owner, async () => {
+        renameSync(dir, moved);
+        symlinkSync(moved, dir, 'junction');
+        return { action: 'accept', content: { decision: 'on' } };
+    }).catch(() => 'off');
+    assert.notEqual(result, 'on');
+    assert.equal(existsSync(join(moved, 'choice')), false);
+});
+
+for (const linked of ['bundled-events', 'owner']) {
+    test('consent storage rejects a linked ' + linked + ' directory', async () => {
+        const w = world();
+        const root = join(w.codexHome, 'bundled-events');
+        const owner = 'alpha-kit@local';
+        const target = join(w.dir, 'storage');
+        const targetOwner = linked === 'owner' ? target : join(target, owner);
+        mkdirSync(targetOwner, { recursive: true });
+        if (linked === 'owner') mkdirSync(root);
+        symlinkSync(target, linked === 'owner' ? join(root, owner) : root, 'junction');
+        const file = choiceFile(w.codexHome, owner);
+        const saved = join(targetOwner, 'choice');
+        writeFileSync(saved, 'on\n');
+        assert.equal(choice(file), 'off');
+        assert.throws(() => resetChoice(file));
+        assert.equal(readFileSync(saved, 'utf8'), 'on\n');
+        rmSync(saved);
+        let asked = false;
+        await requestChoice(file, owner, async () => {
+            asked = true;
+            return { action: 'accept', content: { decision: 'no' } };
+        }).catch(() => {});
+        assert.equal(asked, false);
+        assert.deepEqual(readdirSync(targetOwner), []);
+    });
+}
+
 function version(root: string, value: string) {
     const file = join(root, 'lib/events/package.json');
     const pkg = JSON.parse(readFileSync(file, 'utf8'));
