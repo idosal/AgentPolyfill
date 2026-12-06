@@ -27,7 +27,7 @@ AgentPolyfill plugins at once.
 ### Codex
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-files@agent-polyfill
 ```
 
