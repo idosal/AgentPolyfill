@@ -227,11 +227,19 @@ export function createBundle(family: Family, options: BundleOptions) {
   }
 
   async function registerTools($: BundleHost) {
-    await Promise.all(options.tools($).map(async spec => {
-      toolNames.set('mcp__' + $.plugin.name + '__' + spec.name, spec.name)
-      const { tool } = await $.tool.register(spec)
-      toolNames.set(tool, spec.name)
-    }))
+    // Claude lists the session's tools while a registration settles and keeps that list until the
+    // tools change again. The copy is active from here, so its own filter leaves the new tools in.
+    active = !ended
+    try {
+      await Promise.all(options.tools($).map(async spec => {
+        toolNames.set('mcp__' + $.plugin.name + '__' + spec.name, spec.name)
+        const { tool } = await $.tool.register(spec)
+        toolNames.set(tool, spec.name)
+      }))
+    } catch (error) {
+      active = false
+      throw error
+    }
     active = !ended
   }
 

@@ -97,7 +97,7 @@
     {
       "from": "bundle/hooks/kit/bundle.ts",
       "to": "hooks/kit/bundle.ts",
-      "sha256": "cc1502541c06e8d33622645d02b1cb4382eff7429b3f95ff951fa2b6f3dc62b7"
+      "sha256": "6f2cb9d159ff6e8b32497ecd1c0228d22030df59c386358ea42109d09e1a356d"
     },
     {
       "from": "bundle/hooks/kit/discovery.ts",

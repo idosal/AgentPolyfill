@@ -102,7 +102,7 @@ async function session(home: string, owner: string, {
         const answer = await dispatch('tool.run', { tool: 'mcp__' + owner + '__describe_card' }) as { result: string };
         return JSON.parse(answer.result);
     };
-    return { ...fake, hooks, command, start, end, settled, cardCall, store, data };
+    return { ...fake, hooks, dispatch, command, start, end, settled, cardCall, store, data };
 }
 
 test('the consumer command checks missing, modified and extra files without changing the copy', t => {
@@ -164,6 +164,28 @@ test('both copies serve their own tools and commands under the shared observer',
     await both.command('cards', 'on');
     await waitFor(() => both.store.get('mcp-server-cards/bundle/weather') === true && both.registered.filter(s => s === 'describe_card').length === 2);
     await both.end();
+});
+
+test('a copy keeps its tool in the list Claude takes while the registration settles', async t => {
+    const home = scratch(t);
+    await installFixture(join(home, 'weather'), 'weather');
+    const copy = await session(home, 'weather', { single: true });
+    const tool = 'mcp__weather__describe_card', session_tools = { value: [{ name: tool }, { name: 'Read' }] };
+    const list = () => copy.dispatch('tool.list', {}, async () => session_tools);
+    let during: unknown;
+    // Claude raises tool.list before $.tool.register resolves and keeps the answer until the tools change.
+    copy.host.tool.register = async ({ name }: { name: string }) => {
+        copy.registered.push(name);
+        during = await list();
+        return { tool: 'mcp__weather__' + name };
+    };
+    await copy.start();
+    await copy.settled();
+    assert.deepEqual(copy.registered, ['describe_card']);
+    assert.deepEqual(during, session_tools);
+    assert.deepEqual(await list(), session_tools);
+    await copy.end();
+    assert.deepEqual(await list(), { value: [{ name: 'Read' }] });
 });
 
 test('a standalone cards observer recognizes its own full plugin, switch, aliases and saved off', async t => {
