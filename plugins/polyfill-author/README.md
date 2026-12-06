@@ -1,7 +1,11 @@
 # polyfill-author
 
-Two skills for agents:
+Three skills for agents:
 
+- `add-polyfill` adds a polyfill to a plugin whose MCP server uses an
+  extension, with the [setup command](../../examples/plugin-with-polyfill/),
+  so the people who install the plugin get the extension in hosts that have
+  not shipped it.
 - `create-polyfill` builds client support for a published MCP extension inside
   a host that has not shipped it, to the
   [polyfill contract](../../docs/polyfill-contract.md).

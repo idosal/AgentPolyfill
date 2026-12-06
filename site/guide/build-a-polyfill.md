@@ -8,9 +8,11 @@ Start with a published specification and a host that lacks client support for it
 If an adapter already exists for another host, reuse its protocol implementation
 and tests. The [contribution guide](./contributing) covers packaging and CI.
 
-The optional `polyfill-author` plugin includes two skills. Use `create-polyfill`
+The optional `polyfill-author` plugin includes three skills. Use `create-polyfill`
 to implement an existing specification and `design-extension` to propose new
-protocol behavior. To install the skills in Claude Code, run
+protocol behavior. `add-polyfill` is for a plugin's own repository: it adds a
+polyfill that exists to the plugin, as the [guide for plugin authors](./plugin-authors)
+describes. To install the skills in Claude Code, run
 
 ```text
 /plugin install polyfill-author --marketplace idosal/AgentPolyfill
