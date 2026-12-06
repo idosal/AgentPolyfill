@@ -283,12 +283,36 @@ forms. They are listed once, with the Claude Code form's
 [findings](../claude-code/README.md#interoperability-notes): Hugging Face
 Discover's results, and the well-known path.
 
+## Bundle ARD in another plugin
+
+From an AgentPolyfill checkout, run this command with your Codex plugin's directory
+and the origins or registries you publish for it.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host codex ard \
+  --origin https://docs.example.com --registry https://registry.example.com
+```
+
+The command copies the files in [the manifest](bundle-manifest.json) to `lib/ard`
+and registers `<plugin-name>-ard`. In that folder, `bundle.json` lists up to
+64 origins for `ard_copy_discover` and three registry URLs for `ard_copy_search`.
+Each tool appears when its list has a valid entry. The person turns ARD on for
+your plugin and approves the query and destinations of each search separately.
+The copy shows results in Codex. Referrals appear as text.
+The appearance of the two consent forms in the Codex TUI and composer is unverified.
+
+Enabled copies share their lists by default. The newest version serves them, with
+ties decided by plugin name. A search uses the first three distinct endpoints in
+that order. Set `"combine": false` in `bundle.json` to serve your plugin alone.
+The enabled full `ard-discovery` plugin takes over. For per-plugin controls, see
+[the README shipped with the copy](bundle/README.md).
+
 ## Development
 
 ```bash
 npm ci
-npm run build       # plugin/dist/server.mjs, from src/, ../claude-code/mod/hooks and ../../server-cards
-npm run check       # fails if plugin/dist/server.mjs is not what the sources build
+npm run build       # the full server and the copy in bundle/
+npm run check       # compare both shipped outputs with a fresh build
 npm run typecheck
 npm test            # against the committed plugin/dist/server.mjs: run npm run build first
 ```

@@ -1,0 +1,55 @@
+{
+  "extension": "ard",
+  "host": "codex",
+  "version": "0.1.5",
+  "folder": "lib/ard",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "4c52cf388c4f43c6f7a8ac129e49802e6da1258633ca46aae4ba51de55cbe251" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "93c0974b7350542a2191a647d295c7b273b691ca1ea7d0ca9617f73503a9228f" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "7fb54c06056c957b28cac8b7a3c84ab86836d8836f4efb7728bc254aa12f607b" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-ard": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "ARD_DISCOVERY_DISABLED",
+          "CODEX_CLI_PATH"
+        ],
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "ard-discovery"
+    ]
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

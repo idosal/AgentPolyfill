@@ -143,6 +143,21 @@ catalogs and cards in memory for one session, and nothing on disk.
   with a field is never accepted by itself. Codex putting the approval mode in
   a tool call's metadata is the proper fix.
 
+## Bundled copy
+
+An owning plugin declares its permitted origins and registry URLs in
+`lib/ard/bundle.json`. Codex asks before enabling the copy for that plugin.
+The startup choice does not authorize a search. Each search needs a separate
+form naming the exact query and endpoints. The model and `ARD_DISCOVERY_REGISTRY`
+cannot supply a destination. Discovery stays on the selected origin. The helper
+rejects redirects and shows search results and referrals without fetching them.
+
+Copies share only the lists of participating plugins that the person enabled.
+The helper uses Codex's plugin and launcher inventory to verify membership. It
+does not open the person's MCP configuration or execute the add commands it shows.
+Its persistent files under `CODEX_HOME` are the per-plugin choices in `bundled-ard/`
+and the per-thread service claims in `ard-claims/`.
+
 ## Reporting
 
 Report a security issue privately, through this repository's
