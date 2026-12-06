@@ -32,6 +32,8 @@ Grok checks for new events every 10 minutes unless you ask for another interval.
 1. In Grok Build, open **Customize → Plugins → Add → From GitHub Repository** and import `https://github.com/idosal/AgentPolyfill`.
 2. In Grok Bot, open **Connect apps**, search for `agentpolyfill-grok-bot`, and choose **Connect**. The Tasks settings are optional: left empty, Grok can use any public publisher you name.
 
+For a team on a Teams or Enterprise plan, an admin can instead import the same repository as a team marketplace in the Grok Build dashboard under **Plugins & MCPs**, and choose **Refresh** there to pick up a new release. Its `.cursor-plugin/marketplace.json` lists this plugin and the optional Events Cloud add-on.
+
 The three connectors start on the Bot's computer from the installed plugin, and Skills, Tasks, Server Cards and ARD work at once. Adding a server you found, and choosing how to get MCP Events, are the only other steps. The hosted Events Cloud add-on, `agentpolyfill-grok-bot-events-cloud`, is listed next to it if you want that option.
 
 ## Build
