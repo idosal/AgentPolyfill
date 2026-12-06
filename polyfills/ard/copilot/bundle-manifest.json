@@ -1,0 +1,73 @@
+{
+  "extension": "ard",
+  "host": "copilot",
+  "version": "0.1.2",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs",
+      "sha256": "7e9205118d0ef93647f03ad19780120da0eaa9c76e92940a6f4bcafe6c3e90ee"
+    },
+    {
+      "from": "bundle/choice.mjs",
+      "to": "choice.mjs",
+      "sha256": "0c0a83ca6696a8674bda4adf53e9953b8139350b601a7b62041a026c2e0a7db4"
+    },
+    {
+      "from": "bundle/release.json",
+      "to": "release.json",
+      "sha256": "076cf30b883eade3dc265c55e9f028152bc80b0a44b91df2fdb33c70348ad3c9"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "2cc676043aff060a0d26cadfc009b9608cf684befee303d7da000a4f63bb98c6"
+    }
+  ],
+  "entry": {
+    "copilotServers": {
+      "{owner}-ard": {
+        "type": "local",
+        "command": "node",
+        "args": [
+          "${PLUGIN_ROOT}/{folder}/server.mjs",
+          "--bundled"
+        ],
+        "tools": [
+          "*"
+        ]
+      }
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}
