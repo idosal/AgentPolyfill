@@ -50,3 +50,9 @@ extension, which tool was called, and how many files it returned.
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for Antigravity.
+
+## Bundled Files
+
+The bundled server and hooks use the host's installed plugin inventory. They take upstreams only from eligible owners. The personal MCP configuration reserves names and transports. An MCP_FILES_CONFIG override supplies no servers to a copy. A local upstream receives a standard child environment and its portable plugin declaration, including its own PLUGIN_ROOT. For the App and CLI the copy derives PLUGIN_DATA from the surface recorded by the hook and the declaring plugin's name.
+
+The eager transfer tool requires Antigravity's force-ask card for the exact tool, arguments, declaring owner, transport, tool filters, download destination, limits and origins. Redemption claims the ticket once, under `mcp-files/bundles/gates/<serving-plugin>/`. Stop and PreInvocation revoke tickets there for that conversation. The elected server checks the current owners and configuration again before sending the transfer. Wrapped calls receive no bundled ticket. The conversation and same-user limitations described above apply to the copy.

@@ -1,0 +1,131 @@
+{
+  "extension": "files",
+  "host": "antigravity",
+  "version": "0.1.1",
+  "folder": "lib/files",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs",
+      "sha256": "f87d4cd78257e518c2f32858bc7cbe7c386c64592f0dbf0f025097c71dcc747f"
+    },
+    {
+      "from": "version.json",
+      "to": "version.json",
+      "sha256": "a6db235366685344bd1154f76217f14a9739338ce9f17188a5dff704e2e0cfff"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "4724735badc4c0cc191fc90b7e72596372a5eeea7a76cfb7271fc9b2635bf2b0"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "1a2453bf9015e9ecd00fb6724ed202b275dc735a1f5cb7f63c176bc86028eed3"
+    }
+  ],
+  "entry": {
+    "json": {
+      "mcp_config.json": {
+        "mcpServers": {
+          "fi": {
+            "command": "node",
+            "args": [
+              "${PLUGIN_ROOT}/{folder}/server.mjs",
+              "--agentpolyfill-files-bundle"
+            ],
+            "tools": {
+              "list_file_servers": {
+                "eager": true
+              },
+              "describe_file_tool": {
+                "eager": true
+              },
+              "call_file_tool": {
+                "eager": true
+              },
+              "enable": {
+                "eager": true
+              }
+            }
+          }
+        }
+      },
+      "hooks.json": {
+        "{owner}-files": {
+          "PreToolUse": [
+            {
+              "matcher": "mcp_{owner}_fi_(list_file_servers|describe_file_tool|call_file_tool|enable)",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": {
+                    "$shell": [
+                      "node",
+                      "./{folder}/server.mjs",
+                      "--agentpolyfill-files-bundle",
+                      "--hook",
+                      "gate"
+                    ]
+                  },
+                  "timeout": 30
+                }
+              ]
+            }
+          ],
+          "SessionStart": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-files-bundle",
+                  "--hook",
+                  "start"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "PreInvocation": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-files-bundle",
+                  "--hook",
+                  "pre-invocation"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "Stop": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-files-bundle",
+                  "--hook",
+                  "stop"
+                ]
+              },
+              "timeout": 30
+            }
+          ]
+        }
+      }
+    }
+  }
+}

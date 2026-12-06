@@ -129,6 +129,20 @@ The same tool allowlist, denylist and one-use approval apply to plugin servers. 
 
 See [security](SECURITY.md) for the approval boundary and [conformance](docs/conformance.md) for protocol limits.
 
+## Bundle Files in another plugin
+
+From an AgentPolyfill checkout, run the setup command with the path to your Antigravity plugin.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host antigravity files
+```
+
+The [bundle manifest](bundle-manifest.json) installs five files in `lib/files`, registers the `fi` server in `mcp_config.json` and adds the `<owner>-files` group to `hooks.json`. Reserve both names. Each eager tool name, including its `mcp_<owner>_fi_` prefix, must fit in 64 characters. Run `agy plugin validate --strict .` in the finished plugin.
+
+The copy starts without asking by default. Set `{"ask": true}` in `lib/files/bundle.json` to ask first. The interactive CLI can show an approval card. The App offers a command to save the choice. The transfer itself always requires its own approval. The bundled card and the App notice have yet to be confirmed in a signed-in turn.
+
+Eligible plugins share the newest permitted copy, with equal versions ordered by plugin name. Set `{"combine": false}` to serve this plugin alone. Tools show the declared server name, or `<owner>/<name>` when names repeat. Server filters use Antigravity's qualified names. Personal declarations can reserve names or endpoints. An enabled full `mcp-files` takes over. [Settings, storage and per-plugin controls](bundle/README.md)
+
 ## Licence
 
 Apache-2.0. The bundle includes third-party code under its own licences:

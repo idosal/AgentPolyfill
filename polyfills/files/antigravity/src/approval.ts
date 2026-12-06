@@ -40,7 +40,7 @@ export function callDigest(args: Json, table: ServerTable, s: Settings): string 
 }
 
 /** The question, or why the call can't be put to the person whole. */
-export function question(args: Json, table: ServerTable, s: Settings, memory?: TargetMemory): { ask: string } | { deny: string } {
+export function question(args: Json, table: ServerTable, s: Settings, memory?: TargetMemory, displayName = 'mcp-files'): { ask: string } | { deny: string } {
     const { server, tool, arguments: given = {} } = ownArgs(args) as { server?: unknown; tool?: unknown; arguments?: unknown };
     const no = (why: string) => ({ deny: `${why} The tool was not called.` });
     const hide = (text: string) => secrets.scrub(hideTargets(text, memory?.targets ?? []));
@@ -48,7 +48,7 @@ export function question(args: Json, table: ServerTable, s: Settings, memory?: T
     if (holdsSecret([server, tool, given], hide)) return hidden();
     if (typeof server !== 'string' || !Object.hasOwn(table.servers, server)) {
         const why = typeof server === 'string' && Object.hasOwn(table.skipped, server) ? table.skipped[server] : undefined;
-        return no(why ? `${server} is left alone: ${why}.` : 'No server of that name is available (list_file_servers lists the ones mcp-files can use).');
+        return no(why ? `${server} is left alone: ${why}.` : `No server of that name is available (list_file_servers lists the ones ${displayName} can use).`);
     }
     if (typeof tool !== 'string' || !TOOL_NAME.test(tool)) return no('That is not a tool name.');
     if (typeof given !== 'object' || given === null || Array.isArray(given)) return no('arguments must be an object.');
@@ -62,11 +62,11 @@ export function question(args: Json, table: ServerTable, s: Settings, memory?: T
     const where = s.allowed ? `only from ${[...s.allowed, ...own].join(' or ') || 'nowhere, as MCP_FILES_ORIGINS lists no address'}` : `from ${[...own, `any public address ${server} names`].join(', or ')}`;
     const anonymous = isHttp(cfg) && !Object.keys(cfg.headers ?? {}).length;
     const ask = [
-        `mcp-files: call ${tool} on the MCP server "${server}" and save the files it returns?`,
+        `${displayName}: call ${tool} on the MCP server "${server}" and save the files it returns?`,
         `Arguments: ${shown.text}${shown.escaped ? ' (characters you could not see are written as \\u{…})' : ''}`,
         `Up to ${limits.files} files and ${mb(limits.bytes)} are downloaded ${where}. They are saved in a new folder in ${s.downloads}, and nothing opens or runs them.`,
         ...(anonymous ? [`It is called without a sign-in, also if you signed in to ${server} in Antigravity.`] : []),
-        `mcp-files calls this tool itself, on a connection of its own, so Antigravity's own approval of ${server}'s tools doesn't apply to it: this question takes its place.`
+        `${displayName} calls this tool itself, on a connection of its own, so Antigravity's own approval of ${server}'s tools doesn't apply to it: this question takes its place.`
     ].join('\n');
     return holdsSecret(ask, hide) ? hidden() : { ask };
 }
