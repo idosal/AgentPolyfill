@@ -111,7 +111,7 @@ is unconfirmed in a live session.
 
 **Files and entry.** [bundle-manifest.json](bundle-manifest.json) is the copy
 list. Copy each `files[].from` from this adapter to `files[].to` under the
-selected folder. Its 11 files include a reader's README, the Python package,
+selected folder. Its 13 files include a reader's README, the Python package,
 the built Node helper, the tool definitions, the Apache licence and third-party notices. Keep the paths
 inside the folder. Put it anywhere inside the installed owner distribution.
 

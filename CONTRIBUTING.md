@@ -385,6 +385,78 @@ one `core/` with these forms:
    Add it to the polyfills table in the [README](README.md), in that host's
    column.
 
+## Giving an adapter a copy other plugins can carry
+
+A plugin author's setup command
+([`add-polyfill.cjs`](examples/plugin-with-polyfill/add-polyfill.cjs)) copies
+a polyfill into their plugin where its adapter has a bundled copy, and sets
+up an offer to install the full polyfill where it has none. A copy is the
+adapter's own code, built to serve the servers of the plugin that carries it.
+It keeps these rules on every host:
+
+- It serves the MCP servers its own plugin declares. It never reads the
+  person's server configuration to serve from it.
+- It does nothing while the full polyfill is installed and enabled.
+- When several plugins carry a copy of the same polyfill, the newest version
+  serves all of them, and the plugin name breaks a tie. A plugin whose
+  `bundle.json` says `"combine": false` is served by its own copy alone.
+- The polyfill's off switch turns every copy off, and the person can turn the
+  copy off for one plugin.
+- Whether it asks before it starts comes from the plugin's `bundle.json`, with
+  the default in the manifest's `settings.ask`. An unattended run is not asked
+  and the copy stays off for it.
+- Every approval the full polyfill raises on that host is raised by the copy.
+- Tool names, server keys, commands and state folders are named for the
+  polyfill and, where they are per plugin, for the owning plugin.
+- State lives in the host's folders, never inside the installed plugin.
+
+Build the copy on the host's kit. It reads the installed plugins, elects the
+copy that serves, keeps each plugin's answer and holds the claims.
+
+| Host | Kit |
+| --- | --- |
+| Claude Code | [`polyfills/events/claude-code/mod/hooks/kit`](polyfills/events/claude-code/mod/hooks/kit) |
+| Codex | [`polyfills/events/codex/src/bundle-kit`](polyfills/events/codex/src/bundle-kit) |
+| Copilot CLI | [`polyfills/events/copilot/src/bundle-kit`](polyfills/events/copilot/src/bundle-kit) |
+| Pi | [`polyfills/events/pi/src/bundle-kit`](polyfills/events/pi/src/bundle-kit) |
+| OpenCode | [`polyfills/events/opencode/src/bundle-kit`](polyfills/events/opencode/src/bundle-kit) |
+| Antigravity | [`polyfills/events/antigravity/src/bundle-kit`](polyfills/events/antigravity/src/bundle-kit) |
+| Hermes Agent | [`tools/hermes/shared/BUNDLE_KIT.md`](tools/hermes/shared/BUNDLE_KIT.md) |
+| Muse Code | [`polyfills/events/muse/src/bundle-kit`](polyfills/events/muse/src/bundle-kit) |
+
+The settings, election and claim store the kits share are in
+[`polyfills/events/core/src/bundle`](polyfills/events/core/src/bundle).
+
+1. **Build the files** into `polyfills/<extension>/<host>/bundle/`, with the
+   licence, the notices of any packages the build bundles, and a `README.md`
+   for the person who finds the copy in a plugin: what it does on their
+   machine, how to turn it off for one plugin and for all, and where its state
+   is. Make the adapter's build check cover the copy, so the committed files
+   are what the sources build.
+2. **Write `bundle-manifest.json`** beside the adapter's `package.json`: the
+   extension, host and version, the folder the copy takes in a plugin, each
+   file, and the entry the setup command writes into the plugin's manifest.
+   Start from another polyfill's manifest for the same host.
+   `node tools/bundle-manifest.mjs` writes each file's SHA-256, and `--check`
+   fails on a stale one. The setup command refuses a file whose bytes do not
+   match.
+3. **Test it** beside the adapter's other tests: its own plugin's servers
+   only, a second plugin's copy, `"combine": false`, both off switches, the
+   question, and the full polyfill taking over. Add `test/real-bundles.*`,
+   which sets a plugin up with the setup command and loads it in the real
+   host. The setup command's own
+   [tests](examples/plugin-with-polyfill/test/add-polyfill.test.mjs) install
+   every manifest in the repository into a plugin, alone and together.
+4. **Document it**: a "Bundle <Extension> in another plugin" section in the
+   adapter's README, a "Bundled copy" section in its `SECURITY.md`, and the
+   host's row in the [guide for plugin authors](site/guide/plugin-authors.md)
+   and the [page for people who find a copy](site/guide/bundled-copies.md).
+5. **Register it** in the
+   [verification inventory](tools/formal-verification/coverage.json) with the
+   `bundled` suite, its source and its tests, and add the kit's and the shared
+   core's paths to the adapter's workflow, so a change to either reruns the
+   copy's tests.
+
 ## Listing a polyfill in the community directory
 
 A polyfill you build and maintain in your own repository can be listed in
