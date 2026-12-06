@@ -1,0 +1,15 @@
+{
+  "name": "example-with-polyfill",
+  "version": "0.1.0",
+  "description": "Example of a plugin that brings an AgentPolyfill polyfill with it: mcp-events is an optional dependency, and where it is missing Claude Code asks once whether to install it.",
+  "author": {
+    "name": "Ido Salomon",
+    "url": "https://github.com/idosal"
+  },
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill/claude-code",
+  "repository": "https://github.com/idosal/AgentPolyfill",
+  "optionalDependencies": [
+    "mcp-events@agent-polyfill"
+  ]
+}

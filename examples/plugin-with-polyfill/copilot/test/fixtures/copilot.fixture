@@ -1,0 +1,26 @@
+// A stand-in copilot executable. Each invocation receives a fresh argument vector.
+const fs = require('node:fs')
+const args = process.argv.slice(2)
+const env = process.env
+fs.appendFileSync(env.TRACE, JSON.stringify({ args }) + '\n')
+
+if (args.join(' ') === 'plugin list --json') {
+  if (env.FAKE_LIST === 'unavailable') process.exit(1)
+  const calls = fs.readFileSync(env.TRACE, 'utf8').trim().split('\n').map(JSON.parse)
+  const count = calls.filter(e => e.args?.join(' ') === 'plugin list --json').length
+  console.log(count === 1 ? env.FAKE_LIST : env.FAKE_LATER_LIST)
+} else if (args.join(' ') === 'plugin marketplace list --json') {
+  console.log(env.FAKE_MARKETS)
+} else if (args.join(' ') === 'plugin marketplace add idosal/AgentPolyfill') {
+  console.log('Marketplace "agent-polyfill" added successfully.')
+} else if (args[0] === 'plugin' && args[1] === 'install' && args.length === 3 && args[2].endsWith('@agent-polyfill')) {
+  const name = args[2].split('@')[0]
+  if (name === env.FAKE_INSTALL_FAIL) {
+    const available = ['mcp-events', 'mcp-tasks', 'mcp-server-cards', 'ard-discovery'].filter(plugin => plugin !== name)
+    console.error('Failed to install plugin: Plugin "' + name + '" not found in marketplace "agent-polyfill". Available plugins: ' + available.join(', '))
+    process.exit(1)
+  }
+  console.log('Plugin "' + name + '" installed successfully.')
+} else {
+  throw new Error('Unexpected copilot arguments ' + JSON.stringify(args))
+}

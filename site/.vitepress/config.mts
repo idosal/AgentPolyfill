@@ -100,10 +100,11 @@ export default defineConfig({
       },
       {
         text: 'Build',
-        activeMatch: '^/guide/(build-a-polyfill|spec-authors|contributing|community)',
+        activeMatch: '^/guide/(build-a-polyfill|spec-authors|plugin-authors|contributing|community)',
         items: [
           { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
           { text: 'For spec authors', link: '/guide/spec-authors' },
+          { text: 'For plugin authors', link: '/guide/plugin-authors' },
           { text: 'Contributing', link: '/guide/contributing' },
           { text: 'Community', link: '/guide/community' },
         ],
@@ -137,6 +138,7 @@ export default defineConfig({
           items: [
             { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
             { text: 'For spec authors', link: '/guide/spec-authors' },
+            { text: 'For plugin authors', link: '/guide/plugin-authors' },
             { text: 'Contributing', link: '/guide/contributing' },
             { text: 'Community', link: '/guide/community' },
           ],

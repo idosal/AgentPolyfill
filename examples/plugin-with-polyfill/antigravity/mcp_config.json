@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "deps": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/offer-polyfill.mjs", "server"],
+      "timeoutSeconds": 600,
+      "tools": { "offer": { "eager": true } }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+// The part of Copilot's extension SDK that shows dialogs and notices.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const env = process.env
+const emit = (entry) => appendFileSync(env.TRACE, JSON.stringify(entry) + '\n')
+
+export async function joinSession(config) {
+  emit({ joined: config })
+  return {
+    sessionId: env.SESSION_ID,
+    capabilities: { ui: { elicitation: env.FAKE_CAPABLE === 'true' } },
+    on(type, listener) {
+      let listening = true
+      if (type === 'user.message') setImmediate(() => {
+        for (const event of JSON.parse(env.FAKE_MESSAGES)) {
+          if (!listening) break
+          if (env.FAKE_TERMINAL === 'late' && event.data.source === 'user') {
+            renameSync(join(env.COPILOT_HOME, 'session-state', env.SESSION_ID, 'pending.json'), join(env.COPILOT_HOME, 'open-sessions-state.json'))
+          }
+          listener({ type, ...event })
+        }
+      })
+      return () => { listening = false }
+    },
+    ui: {
+      async select(question, options) {
+        if (env.FAKE_UI === 'none') throw new Error('Elicitation is not supported by the host')
+        emit({ question, options })
+        if (env.FAKE_WAIT) await delay(200)
+        if (env.FAKE_UI === 'unwritable') {
+          mkdirSync(env.RECORD)
+          return 'Install'
+        }
+        if (env.FAKE_UI === 'cancel') return null
+        return env.FAKE_UI === 'yes' ? options.at(-1) : options[0]
+      },
+    },
+    async log(message, options) { emit({ message, options }) },
+    rpc: {
+      plugins: {
+        async list() { return { plugins: JSON.parse(env.FAKE_SESSION_PLUGINS) } },
+        async reload() {
+          emit({ reload: true, recorded: existsSync(env.RECORD) && JSON.parse(readFileSync(env.RECORD, 'utf8')) })
+          if (env.FAKE_RELOAD === 'fail') throw new Error('reload unavailable')
+        },
+      },
+    },
+  }
+}

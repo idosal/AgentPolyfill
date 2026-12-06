@@ -1,0 +1,6 @@
+{
+  "name": "example-with-polyfill",
+  "version": "1.0.0",
+  "description": "An example plugin that offers the polyfills its MCP server uses.",
+  "extensions": "extensions/"
+}
