@@ -3,8 +3,9 @@
 // `bundle` and `bundleTests` (../codex/build.mjs) and its pinned esbuild. The Codex bundle,
 // ../codex/plugin/dist/server.mjs, is built by ../codex/build.mjs alone, from unchanged sources.
 //
-//   node build.mjs             build ../codex/plugin/muse/dist/server.mjs
-//   node build.mjs --check     fail if it is not what the sources build
+//   node build.mjs             build the full server and the owner-scoped copy
+//   node build.mjs --copy      build only bundle/cards-bundle.mjs
+//   node build.mjs --check     check both shipped outputs
 //   node build.mjs --out DIR   build server.mjs into DIR instead (test/bundle.test.ts)
 //   node build.mjs --tests     build the tests into test/.build, run by `npm test`
 //
@@ -96,11 +97,28 @@ export async function museMain({ root, codexRoot, entry, name, version }) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await museMain({
+  const args = process.argv.slice(2)
+  if (!args.includes('--copy')) await museMain({
     root: here,
     codexRoot: resolve(here, '../codex'),
     entry: 'src/main.ts',
     name: 'mcp-server-cards',
     version: JSON.parse(readFileSync(join(here, 'package.json'), 'utf8')).version,
   })
+  if (!args.includes('--tests') && !args.includes('--out')) {
+    // tools/muse-grok/build.mjs resolves the Muse bundler from Skills for Codex.
+    const { build } = createRequire(resolve(here, '../../skills/codex/package.json'))('esbuild')
+    const out = join(here, 'bundle/cards-bundle.mjs')
+    const result = await build({
+      absWorkingDir: here, entryPoints: ['src/bundled.ts'], bundle: true, write: false,
+      platform: 'node', format: 'esm', target: 'node22', minify: true, tsconfig: 'tsconfig.json',
+    })
+    const bytes = result.outputFiles[0].contents
+    if (args.includes('--check')) {
+      if (!readFileSync(out).equals(bytes)) throw Error('Run node build.mjs --copy to rebuild ' + out)
+      console.log('bundle/cards-bundle.mjs is up to date')
+    } else {
+      writeFileSync(out, bytes)
+    }
+  }
 }
