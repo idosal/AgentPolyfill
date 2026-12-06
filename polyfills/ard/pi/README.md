@@ -67,6 +67,27 @@ is `ard_add_mcp_server`: Pi's tool names are shared by every extension (Pi
 keeps the first tool registered under a name), and the Server Cards form's is
 `add_mcp_server`.
 
+## Bundle ARD in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your Pi package
+directory and the destinations your plugin uses.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host pi ard --origin https://example.com --registry https://registry.example.com
+```
+
+The command copies the files into `vendor/ard` and appends
+`./vendor/ard/bundled.js` to `pi.extensions`. The package needs a name.
+In `vendor/ard/bundle.json`, list up to 64 `origins` and up to three
+`registries`. Each list enables its own tool. An empty list offers no tool.
+
+Pi asks once per plugin before enabling ARD, including when the file says
+`"ask": false`. Each search asks again with its query and destinations.
+The elected copy serves the approved plugins’ combined origins and the
+first three distinct search endpoints. Set `"combine": false` to serve a
+plugin separately. The installed copy describes its controls and file paths.
+[Copy contents](bundle-manifest.json) · [Bundled copies guide](https://agentpolyfill.com/guide/bundled-copies)
+
 ## Try it
 
 Ask Pi “What does buildkite.com list in its ard.json?”, then ask it to add

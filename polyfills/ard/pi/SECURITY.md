@@ -110,6 +110,25 @@ reloaded session must discover or search again before adding.
 - Differences between a card and the live server. There is no live
   `server/discover` comparison through Pi's connection in this adapter.
 
+## Bundled copy
+
+The copy reads its participating plugins’ origin and registry lists from
+their own `bundle.json`. It requires a saved **Turn on** answer in a
+session with a UI. A saved **Not now** excludes that plugin, including
+from combined service. `ard preference <package>` changes the answer.
+`ARD_DISCOVERY_DISABLED=1` disables ARD for all plugins.
+
+A discovery stays on the selected listed origin and refuses redirects.
+A search can send its words to at most three listed endpoints. Pi shows
+the exact query and endpoints before each POST is authorized. Neither a
+tool argument nor `ARD_DISCOVERY_REGISTRY` can select another registry.
+Referrals and result URLs appear as text and receive no requests.
+
+The copy can display the Pi command for a checked remote. It has no add
+tool, starts no server process, and never reads or writes personal or
+project MCP configuration. Pi stores the consent answer in its agent
+directory and may retain tool results in its ordinary session history.
+
 ## Undoing an addition
 
 Run `pi mcp remove <name>`. Refresh the running Pi with `/reload` or start
