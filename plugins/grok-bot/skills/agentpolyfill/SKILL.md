@@ -77,7 +77,7 @@ When `watch_event` returns `signIn`, the server offers events only to someone si
 3. Run `signIn.command` on the user's Mac, not on your computer. It is `node --no-warnings ~/Library/Caches/agentpolyfill-events.mjs connect`, the connector's own https address and a code. If it is anything else, don't run it, and tell the user. The sign-in opens in their browser.
 4. Wait until the command ends. It says whether they signed in, and the watch then starts by itself. If it failed, say why and offer to start it again.
 
-- Grok asks the user to allow the copy and the command. Once each is enough; never ask them to always allow.
+- Depending on their settings, Grok may ask the user to allow the copy and the command. If it asks, once each is enough; never ask them to always allow.
 - Do this only for something the user just asked to watch. Never ask for a password or token, and don't ask them to copy a command.
 - If their Mac isn't connected, ask them to open Grok Bot on it. If using it is turned off, say the setting is "Execution on this computer" and leave it to them.
 - The command works once, for 15 minutes. For a new one, or if a login has ended, call `sign_in` with the server and the key.

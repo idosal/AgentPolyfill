@@ -21,7 +21,7 @@ For an MCP server, Grok's routines can be woken only by watching a remote connec
 Either Events Cloud works with any MCP server that offers events when asked:
 
 - **No login needed:** nothing more to do.
-- **Login needed, such as Hugging Face Jobs:** Grok asks to add a small helper from this plugin to your Mac and run it. You choose **Allow** for each and sign in once on the server's own page. The login stays in your Mac's Keychain and never goes to Grok or the Events Cloud. These events arrive while your Mac is on ([how it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac)).
+- **Login needed, such as Hugging Face Jobs:** Grok adds a small helper from this plugin to your Mac and runs it. Depending on your Grok settings, it may ask you to allow each first. The helper's page opens in your browser and asks you to continue, and you sign in once on the server's own page. The login stays in your Mac's Keychain and never goes to Grok or the Events Cloud. These events arrive while your Mac is on ([how it works](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot/mac)).
 
 Grok checks for new events every 10 minutes unless you ask for another interval.
 

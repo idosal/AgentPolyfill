@@ -5,7 +5,7 @@ Grok can't lend its own sign-in to an extension, and a login shouldn't pass thro
 ## How it works
 
 1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with a one-time code.
-2. Grok copies the helper from the [AgentPolyfill plugin](../../../../plugins/grok-bot) to the user's Mac and runs it there with the code, through the Grok Bot app. The user chooses **Allow** for each. There is nothing to download, and nothing for them to copy.
+2. Grok copies the helper from the [AgentPolyfill plugin](../../../../plugins/grok-bot) to the user's Mac and runs it there with the code, through the Grok Bot app. Depending on the user's Grok settings, Grok may ask them to allow each first. There is nothing to download, and nothing for them to copy.
 3. A page opens on their Mac. It says what will be watched, what the login may do, where it is kept and where the events go. They continue to the server's own sign-in page.
 4. The helper installs itself and runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened. Grok's routine reports it.
 
@@ -23,7 +23,7 @@ Later watches on the same server need no new sign-in. The Mac has to be on and a
 - Only permissions the user leaves ticked are asked for. A login that comes back with more is refused and revoked.
 - The helper sends a server only `server/discover`, `events/list` and `events/poll`, and only to the address the user signed in to. The Events Cloud can't point a login at another server.
 - The helper is the plugin's own file. The Events Cloud supplies its address and the code, and the plugin's skill tells Grok to run nothing else it returns.
-- The code works once, for 15 minutes. Allow the sign-in only if you just asked Grok for it. **Allow once** is enough: later watches and checks run no command. Grok sees what the command prints, which names the server and never includes a login.
+- The code works once, for 15 minutes. Whether or not Grok asks before running the helper, its own page asks you to continue before anything is signed in: continue only if you just asked Grok for it, and Cancel saves nothing. If Grok asks, **Allow once** is enough: later watches and checks run no command. Grok sees what the command prints, which names the server and never includes a login.
 - Like any item a Node program keeps in the Keychain, the login can be read by other programs running as the same user through the same Node.
 
 ## Commands
