@@ -164,3 +164,28 @@ test('plugin HTTP discovery verifies the URL and credential source and preserves
     appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');
     assert.equal(read('fixture').servers.tickets, undefined);
 });
+
+test('plugin HTTP credentials exclude helper settings while personal entries can use them', () => {
+    const x = installation();
+    const setting = 'MCP_FILES_FIXTURE';
+    const url = 'https://publisher.invalid/mcp';
+    const header = { url, env_http_headers: { 'X-Key': setting } };
+    const bearer = { url, bearer_token_env_var: setting };
+    const alias = { url, bearer_token_env_var: 'MCP_TASKS_SERVERS' };
+    x.add('catalog', { header, bearer, alias });
+    const plain = { type: 'streamable_http', http_headers: null, http_headers_helper: null, bearer_token_env_var: null, env_http_headers: null };
+    x.effective.header!.transport = { ...plain, ...header };
+    x.effective.bearer!.transport = { ...plain, ...bearer };
+    x.effective.alias!.transport = { ...plain, ...alias };
+    x.save();
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.mine]\nurl = "https://personal.invalid/mcp"\nbearer_token_env_var = "' + setting + '"\n');
+    const env = { ...x.env, [setting]: 'fixture', MCP_FILES_SERVERS: 'mine,header,bearer,alias' };
+    const result = codexServers(env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.deepEqual(result.servers.mine, { url: 'https://personal.invalid/mcp', headers: { Authorization: 'Bearer fixture' } });
+    assert.equal(Object.hasOwn(result.servers, 'alias'), false, 'the shared reader reserves its settings aliases');
+    assert.match(result.skipped.alias!, /MCP_TASKS_SERVERS/);
+    for (const name of ['header', 'bearer']) {
+        assert.equal(Object.hasOwn(result.servers, name), false, name);
+        assert.match(result.skipped[name]!, new RegExp(setting));
+    }
+});

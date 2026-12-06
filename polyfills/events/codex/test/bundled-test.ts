@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { bundleSettings, choice, choiceFile, requestChoice, resetChoice } from '../src/bundle-choice.ts';
+import { bundlePlan, requiresBundle } from '../src/plugin-inventory.ts';
 import { readCodexServers } from '../src/codex-config.ts';
 import { Helper, FIXTURE, PLUGIN, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
 
@@ -659,7 +660,7 @@ test('parallel interactive calls share one modern form before any discovery', as
     preferences(x.roots[0]!, '{"ask":true}');
     const h = x.start(0);
     try {
-        await h.request('initialize', { protocolVersion: '2025-11-25', capabilities: { elicitation: { form: {} } } });
+        await h.request('initialize', { protocolVersion: '2025-11-25', clientInfo: { name: 'codex-mcp-client', version: '0.172.0' }, capabilities: { elicitation: { form: {} } } });
         const thread = newThread();
         h.answerForm = form => {
             const schema = form.requestedSchema as { properties: { decision: { oneOf: { title: string }[] } } };
@@ -876,4 +877,99 @@ test('an inactive bundle also sweeps claims left by an earlier crash', async () 
         await inactive.exited;
         assert.deepEqual(readdirSync(dir), []);
     } finally { await inactive.stop(); }
+});
+
+test('a native plugin with a helper.js launcher leaves the Events election intact', () => {
+    const x = installation(['alpha-kit', 'beta-kit', 'native'], true);
+    const root = x.roots[2]!;
+    const file = join(root, '.mcp.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const args = ['./helper.js'];
+    writeFileSync(join(root, 'helper.js'), '');
+    config.mcpServers['native-events'].args = args;
+    writeFileSync(file, JSON.stringify(config));
+    Object.assign(x.rows.find(row => row.name === 'native-events')!.transport as object, { args });
+    x.listed();
+    const plan = bundlePlan(join(x.roots[0]!, 'lib/events/helper.js'), x.w.codexHome, x.env);
+    assert.deepEqual(plan?.members.map(plugin => plugin.name), ['alpha-kit', 'beta-kit']);
+});
+
+test('the full helper requires its own plugin root or a standalone location', () => {
+    const w = world();
+    const path = (name: string) => join(w.codexHome, 'plugins/cache/local', name, '1');
+    for (const [name, expected] of [['mcp-events', false], ['publisher', true]] as const) {
+        const root = path(name);
+        const entry = join(root, 'dist/helper.js');
+        assert.equal(requiresBundle(entry), true);
+        mkdirSync(join(root, '.codex-plugin'), { recursive: true });
+        writeFileSync(join(root, '.codex-plugin/plugin.json'), JSON.stringify({ name }));
+        assert.equal(requiresBundle(entry), expected);
+    }
+    assert.equal(requiresBundle(join(w.dir, 'standalone/helper.js')), false);
+});
+
+test('a copied helper selects the installed owner when the launcher omits the mode', async () => {
+    const x = installation(['alpha-kit']);
+    const root = x.roots[0]!;
+    const file = join(root, '.mcp.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const launcher = config.mcpServers['alpha-kit-events'];
+    launcher.args = ['./lib/events/helper.js'];
+    writeFileSync(file, JSON.stringify(config));
+    Object.assign(x.rows.find(row => row.name === 'alpha-kit-events')!.transport as object, { args: launcher.args });
+    x.listed();
+    const h = new Helper(x.env, join(root, 'lib/events/helper.js'));
+    try {
+        const info = (await h.initialize()).result as { serverInfo: { name: string } };
+        assert.equal(info.serverInfo.name, 'alpha-kit-events');
+        assert.deepEqual(await catalog(h), ['alpha-kit']);
+    } finally { await h.stop(); }
+});
+
+test('a foreign MCP client stays connected without Events tools, claims, workers or forms', async () => {
+    const x = installation(undefined, true);
+    for (const mode of ['solo', 'combined', 'full']) {
+        writeFileSync(join(x.roots[0]!, 'lib/events/bundle.json'), JSON.stringify({ ask: mode === 'solo' }));
+        const client = mode === 'full' ? new Helper(x.env) : x.start(0);
+        try {
+            const init = await client.request('initialize', { protocolVersion: '2025-06-18',
+                capabilities: { elicitation: {} }, clientInfo: { name: 'claude-code', version: '1' } });
+            assert.ok(init.result);
+            assert.deepEqual((await client.request('tools/list')).result, { tools: [] });
+            for (const name of ['events_session_start', 'list_event_types']) {
+                assert.equal((await client.call(name, {}, newThread())).isError, true);
+            }
+            assert.deepEqual((await client.request('ping')).result, {});
+            assert.equal(client.forms.length, 0);
+            assert.equal(existsSync(join(x.w.codexHome, 'events-claims')), false);
+            assert.equal(existsSync(join(x.w.codexHome, 'mcp-events')), false);
+            assert.deepEqual(x.w.fixtureMethods(), []);
+        } finally { await client.stop(); }
+    }
+});
+
+test('plugin HTTP credentials exclude helper settings while personal entries can use them', () => {
+    const x = installation(['alpha-kit']);
+    const root = x.roots[0]!;
+    const file = join(root, '.mcp.json');
+    const config = JSON.parse(readFileSync(file, 'utf8'));
+    const settings = ['MCP_EVENTS_RELAY_ACCESS_KEY', 'MCP_EVENTS_FIXTURE', 'ALPHA_KIT_EVENTS_PUBLIC_URL', 'ALPHA_KIT_EVENTS_RECEIVER_PORT'];
+    const env = { ...x.env, ...Object.fromEntries(settings.map(key => [key, 'fixture'])) };
+    for (const [i, setting] of settings.entries()) {
+        const name = 'remote' + i;
+        const credentials = i % 2 ? { bearer_token_env_var: setting } : { env_http_headers: { 'X-Key': setting } };
+        const declared = { url: 'https://publisher.invalid/' + i, ...credentials };
+        config.mcpServers[name] = declared;
+        x.rows.push({ name, enabled: true, auth_status: 'unknown', transport: { type: 'streamable_http',
+            http_headers: null, http_headers_helper: null, env_http_headers: null, bearer_token_env_var: null, ...declared } });
+    }
+    writeFileSync(file, JSON.stringify(config));
+    writeFileSync(join(x.w.codexHome, 'config.toml'), '[mcp_servers.mine]\nurl = "https://personal.invalid/mcp"\nbearer_token_env_var = "MCP_EVENTS_FIXTURE"\n');
+    x.listed();
+    const result = readCodexServers(env, undefined, { pluginScope: 'all', managedFiles: [] });
+    assert.deepEqual(result.servers.mine, { url: 'https://personal.invalid/mcp', headers: { Authorization: 'Bearer fixture' } });
+    for (const [i, setting] of settings.entries()) {
+        assert.equal(Object.hasOwn(result.servers, 'remote' + i), false, setting);
+        assert.match(result.skipped['remote' + i]!, new RegExp(setting));
+    }
 });

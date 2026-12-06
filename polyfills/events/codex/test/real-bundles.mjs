@@ -65,6 +65,7 @@ if (args.join(' ') === 'plugin list --json' && process.cwd().split(sep).includes
         writeFileSync(join(dir, name + '.feed'), '');
         const prefix = name.toUpperCase().replaceAll('-', '_') + '_EVENTS_';
         const entry = JSON.parse(template.replaceAll('alpha-kit', name).replaceAll('ALPHA_KIT_EVENTS_', prefix).replace('./lib/events/', './' + folder + '/'));
+        if (name === owners[0]) entry[name + '-events'].args = ['./' + folder + '/helper.js'];
         json(join(plugin, '.mcp.json'), { mcpServers: {
             [name]: name === owners[1] ? { url: httpURL, http_headers: { 'X-Team': 'tickets' } }
                 : { command: 'node', args: ['./tickets.mts'], cwd: '.', env: { FIXTURE_UPSTREAM: join(dir, name + '.feed') } },

@@ -94,7 +94,7 @@ export function managedPolicy(files: string[]): string | undefined {
 const isSelf = (arg: string): boolean => /(?:mcp-skills|skills[\\/]codex)(?:[\\/][^\\/]+)*[\\/](?:src[\\/]helper\.ts|dist[\\/]helper\.js)$/.test(arg);
 
 /** Reads `[mcp_servers.*]` into the servers to connect to, and the ones left alone with the reason. */
-export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessEnv): ServerTable {
+export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessEnv, plugins: Json = {}): ServerTable {
     const out: ServerTable = { servers: {}, skipped: {} };
     if (!isObject(raw)) return out;
     for (const [name, v] of Object.entries(raw)) {
@@ -113,7 +113,8 @@ export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessE
         const missing = new Set<string>();
         const fromEnv = (variable: unknown): string | undefined => {
             if (typeof variable !== 'string' || !variable) return undefined;
-            const value = env[variable];
+            const reserved = typeof v.url === 'string' && Object.hasOwn(plugins, name) && /^(?:MCP_SKILLS_|CODEX_HOME$)/i.test(variable);
+            const value = reserved ? undefined : env[variable];
             if (value === undefined || value === '') missing.add(variable);
             return value;
         };
@@ -174,7 +175,7 @@ export function readCodexConfig(codexHome: string, env: NodeJS.ProcessEnv = proc
     }
     const personal = isObject(doc.mcp_servers) ? doc.mcp_servers : {};
     const plugins = o.plugins === false ? {} : pluginServers(codexHome, env, personal);
-    const table = parseServers({ ...plugins, ...personal }, dirname(file), env);
+    const table = parseServers({ ...plugins, ...personal }, dirname(file), env, plugins);
     for (const name of Object.keys(table.servers)) {
         if ((o.only?.length && !o.only.includes(name)) || o.skip?.includes(name)) {
             delete table.servers[name];

@@ -1,6 +1,6 @@
 {
   "name": "mcp-files",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Experimental. File downloads from your MCP servers for Codex: a tool returns a file, and it is saved on your computer without passing through the conversation. You approve each call in Codex's own form.",
   "author": { "name": "Ido Salomon", "url": "https://github.com/idosal" },
   "homepage": "https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/codex",

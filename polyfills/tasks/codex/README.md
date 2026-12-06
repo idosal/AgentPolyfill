@@ -138,7 +138,9 @@ reserves its URL even under a different name or when disabled.
 A plugin declares Streamable HTTP with `url` in its MCP file. It can set
 `http_headers`, `env_http_headers` and `bearer_token_env_var`. The URL,
 headers and variable names must match the effective transport. The helper
-uses credential variables only when Codex passes them to it. It skips HTTP
+uses credential variables only when Codex passes them to it. A plugin server
+that names `CODEX_HOME` or an `MCP_TASKS_` setting as an HTTP credential is skipped.
+Personal server entries can use those variables. The helper skips HTTP
 header commands and servers that require a sign-in held by Codex.
 
 For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means

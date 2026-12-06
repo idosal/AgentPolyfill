@@ -138,3 +138,24 @@ test('plugin HTTP discovery verifies the URL and credential source and preserves
     appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');
     assert.equal(read('fixture').servers.tickets, undefined);
 });
+
+test('plugin HTTP credentials exclude helper settings while personal entries can use them', () => {
+    const x = installation();
+    const setting = 'MCP_SKILLS_FIXTURE';
+    const url = 'https://publisher.invalid/mcp';
+    const header = { url, env_http_headers: { 'X-Key': setting } };
+    const bearer = { url, bearer_token_env_var: setting };
+    x.add('catalog', { header, bearer });
+    const plain = { type: 'streamable_http', http_headers: null, http_headers_helper: null, bearer_token_env_var: null, env_http_headers: null };
+    x.effective.header!.transport = { ...plain, ...header };
+    x.effective.bearer!.transport = { ...plain, ...bearer };
+    x.save();
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.mine]\nurl = "https://personal.invalid/mcp"\nbearer_token_env_var = "' + setting + '"\n');
+    const env = { ...x.env, [setting]: 'fixture' };
+    const result = readCodexConfig(x.home, env, { managedFiles: [] }).table;
+    assert.deepEqual(result.servers.mine, { url: 'https://personal.invalid/mcp', headers: { Authorization: 'Bearer fixture' } });
+    for (const name of ['header', 'bearer']) {
+        assert.equal(Object.hasOwn(result.servers, name), false, name);
+        assert.match(result.skipped[name]!, new RegExp(setting));
+    }
+});

@@ -16,6 +16,7 @@ export type ServerOptions = {
     title: string;
     version: string;
     instructions: string;
+    initialize?: (clientName: unknown) => Promise<ServerOptions> | ServerOptions;
     endAfterList?: boolean;
     sessionStart?: (meta: Json) => Promise<boolean>;
     tools: () => readonly ToolSpec[];
@@ -33,6 +34,7 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 export function serve(o: ServerOptions, input: Readable = process.stdin, output: Writable = process.stdout): { close: () => void } {
     let closed = false;
+    let opening: Promise<void> | undefined;
     let canAsk = false;
     let visible = true;
     let modernForm = false;
@@ -90,6 +92,19 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                 for (const form of forms.values()) if (form.call === params.requestId) form.cancel();
             }
             return;
+        }
+        if (method === 'initialize' && o.initialize && !opening) {
+            const select = o.initialize;
+            const client = isObject(params.clientInfo) ? params.clientInfo.name : undefined;
+            opening = Promise.resolve().then(() => select(client)).then(selected => {
+                o = selected;
+                if (closed) o.onClose();
+            });
+        }
+        if (opening) {
+            try { await opening; }
+            catch { return error(m.id, -32603, 'Events could not initialize.'); }
+            if (closed) return;
         }
         switch (method) {
             case 'initialize': {

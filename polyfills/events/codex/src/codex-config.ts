@@ -70,7 +70,7 @@ export function defaultManagedFiles(platform: NodeJS.Platform = process.platform
  * One server's table, as the Events client takes it, or why it is left out. `env` is this
  * helper's environment, which is all Codex passes to a plugin's server.
  */
-export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string): UpstreamConfig | { skip: string } | undefined {
+export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string, plugin = false): UpstreamConfig | { skip: string } | undefined {
     if (v.enabled === false) return { skip: 'it is switched off in Codex (enabled = false)' };
     if (typeof v.environment_id === 'string' && v.environment_id !== 'local' && v.environment_id !== '') return { skip: 'Codex runs it in another environment, which this helper cannot reach' };
     if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || isTable(v.oauth)) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
@@ -93,14 +93,16 @@ export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home:
     if (typeof v.url === 'string') {
         const headers: Record<string, string> = { ...(strings(v.http_headers) ?? {}) };
         const need: string[] = [];
+        const credential = (key: string) =>
+            plugin && /^(?:MCP_EVENTS_|CODEX_HOME$)|_EVENTS_(?:PUBLIC_URL|RECEIVER_PORT)$/i.test(key) ? undefined : env[key];
         for (const [header, variable] of Object.entries(strings(v.env_http_headers) ?? {})) {
             if (!ENV_NAME.test(variable)) continue;
-            const value = env[variable];
+            const value = credential(variable);
             if (value) headers[header] = value;
             else need.push(variable);
         }
         if (typeof v.bearer_token_env_var === 'string' && ENV_NAME.test(v.bearer_token_env_var)) {
-            const token = env[v.bearer_token_env_var];
+            const token = credential(v.bearer_token_env_var);
             if (token) headers.Authorization = `Bearer ${token}`;
             else need.push(v.bearer_token_env_var);
         }
@@ -159,7 +161,7 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
     const base = override ? dirname(path) : home;
     for (const [name, value] of Object.entries(table)) {
         if (!SERVER_NAME.test(name) || !isTable(value) || (o.pluginScope && launcherFile(value))) continue;
-        const r = parseServer(name, value, typeof value.url === 'string' ? o.httpEnv ?? env : env, base);
+        const r = parseServer(name, value, typeof value.url === 'string' ? o.httpEnv ?? env : env, base, Object.hasOwn(plugins, name));
         if (!r) continue;
         if ('skip' in r) out.skipped[name] = r.skip;
         else out.servers[name] = r;

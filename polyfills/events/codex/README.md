@@ -83,6 +83,14 @@ folder, update the first argument. Codex resolves it from the plugin root.
 }
 ```
 
+The helper uses its installed location to select bundled mode even when the
+launcher omits `--bundled`. A copy with an unverified owner stays inactive.
+The full helper runs from the `mcp-events` plugin or a standalone installation.
+
+Codex identifies itself as `codex-mcp-client` in MCP initialization and supplies
+the thread ID on tool calls. Other clients can connect and ping the helper.
+They receive an empty tool list and the helper starts no Events runtime.
+
 Put optional settings in `bundle.json` beside `helper.js`. With no file or
 with `{}`, Events starts without asking and can combine with other copies.
 In a JSON object, `ask` defaults to false and `combine` defaults to true.
@@ -124,7 +132,9 @@ A name in the person's own configuration is reserved, even when disabled.
 
 For Streamable HTTP, declare `url` in the plugin's MCP file. Optional
 `http_headers`, `env_http_headers` and `bearer_token_env_var` must match
-Codex's effective transport. A combined copy can use a peer launcher's
+Codex's effective transport. A plugin server is skipped if it names `CODEX_HOME`,
+an `MCP_EVENTS_` setting or an owner’s `_EVENTS_PUBLIC_URL` or
+`_EVENTS_RECEIVER_PORT` setting as an HTTP credential. A combined copy can use a peer launcher's
 literal variables and variables forwarded to both launchers. A personal
 entry for the same URL takes precedence, even under another name.
 Missing variables, ambiguous HTTP names, header commands, remote

@@ -73,6 +73,9 @@ instructions to the model, are what tell it apart from what you typed.
     turn metadata (a Codex before 0.172).
   - So a woken turn can't lift the cap. On a Codex that sends no turn
     metadata, the pause ends only after its hour.
+- The helper selects its runtime after the client identifies itself as
+  `codex-mcp-client` in MCP initialization. Other clients receive an empty tool
+  list. The client supplies this name. It is not proof of identity.
 - **A watch belongs to one session.** The session is the one Codex names in
   each call (`_meta.threadId`), which the model can't set. Only an id in
   Codex's own form (a UUID) is accepted. It names the state folder, and it's
@@ -101,7 +104,8 @@ instructions to the model, are what tell it apart from what you typed.
     `codex mcp list --json` against declarations in enabled plugins in the
     installed cache. It checks the command, arguments, environment and
     working directory for stdio. For HTTP it verifies one declaring plugin, the
-    exact URL, static headers and credential variable names. A personal
+    exact URL, static headers and credential variable names. Plugin HTTP
+    credentials cannot use helper settings or owner-specific receiver settings. A personal
     entry reserves its name and URL, including when disabled. HTTP header
     commands, remote environments, missing variables and servers requiring
     Codex's stored sign-in are skipped.
@@ -132,6 +136,8 @@ instructions to the model, are what tell it apart from what you typed.
   - The optional SessionStart hook uses the thread ID in Codex request
     metadata. It only settles claims. Tool arguments cannot select a thread,
     grant Events consent or start a watch through the hook.
+  - Inside another installed plugin, the helper applies bundled ownership
+    checks even if the launcher omits `--bundled`.
   - The serving copy excludes personal servers and declarations outside its
     set of owners. It ignores `MCP_EVENTS_CONFIG`. An enabled full plugin
     or an unverifiable plugin inventory leaves a bundle inactive.

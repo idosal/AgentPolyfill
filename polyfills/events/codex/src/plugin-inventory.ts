@@ -30,26 +30,41 @@ function inside(root: string, path: string): boolean {
     return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
 }
 
+function readPluginFile(root: string, file: string): Table {
+    const path = realpathSync(resolve(root, file));
+    if (!inside(root, path)) throw new Error('File outside plugin');
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size > 1024 * 1024) throw Error('Unreadable plugin metadata');
+    const contents: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!table(contents)) throw new Error('Expected an object');
+    return contents;
+}
+
+// The entry path identifies an installed copy even when its launcher changes CODEX_HOME.
+export function requiresBundle(path: string): boolean {
+    for (let dir = dirname(path); dir !== dirname(dir); dir = dirname(dir)) {
+        const cache = dirname(dirname(dirname(dir)));
+        const cached = basename(cache) === 'cache' && basename(dirname(cache)) === 'plugins';
+        if (!cached && !existsSync(join(dir, '.codex-plugin'))) continue;
+        if (path !== join(dir, 'dist', 'helper.js') || (cached && basename(dirname(dir)) !== 'mcp-events')) return true;
+        try {
+            if (readPluginFile(realpathSync(dir), '.codex-plugin/plugin.json').name !== 'mcp-events') return true;
+        } catch { return true; }
+    }
+    return false;
+}
+
 function installedCopy(row: Table, home: string, entry?: string): Plugin | undefined {
     if (!component(row.name) || !component(row.version) || !component(row.marketplaceName)) return;
     let root = join(home, 'plugins', 'cache', row.marketplaceName, row.name, row.version);
-    const read = (file: string): Table => {
-        const path = realpathSync(resolve(root, file));
-        if (!inside(root, path)) throw new Error('File outside plugin');
-        const stat = statSync(path);
-        if (!stat.isFile() || stat.size > 1024 * 1024) throw Error('Unreadable plugin metadata');
-        const contents: unknown = JSON.parse(readFileSync(path, 'utf8'));
-        if (!table(contents)) throw new Error('Expected an object');
-        return contents;
-    };
     try {
         root = realpathSync(root);
         if (entry && !inside(root, entry)) return;
-        const manifest = read('.codex-plugin/plugin.json');
+        const manifest = readPluginFile(root, '.codex-plugin/plugin.json');
         if (manifest.name !== row.name) return;
         const file = manifest.mcpServers ?? './.mcp.json';
         if (typeof file !== 'string' || isAbsolute(file)) return;
-        const servers = read(file).mcpServers;
+        const servers = readPluginFile(root, file).mcpServers;
         if (table(servers)) return { root, name: row.name, id: row.name + '@' + row.marketplaceName, servers };
     } catch {
         // A plugin can have no MCP servers or use a layout this reader cannot verify.
@@ -67,11 +82,14 @@ type BundlePlan = { owner: Plugin; members: Plugin[]; pending?: boolean; followe
 
 function bundleEntry(plugin: Plugin): string | undefined {
     if (plugin.name === 'mcp' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plugin.name)) return;
-    const file = launcherFile(plugin.servers[plugin.name + '-events']);
+    const launcher = plugin.servers[plugin.name + '-events'];
+    const file = launcherFile(launcher, true);
     if (!file || isAbsolute(file)) return;
     const path = resolve(plugin.root, file);
     try {
-        if (inside(plugin.root, path) && realpathSync(path) === path && statSync(path).isFile()) return path;
+        if (!inside(plugin.root, path) || realpathSync(path) !== path || !statSync(path).isFile()) return;
+        if (!launcherFile(launcher)) versionAt(path);
+        return path;
     } catch { /* This launcher cannot participate. */ }
 }
 
@@ -143,8 +161,8 @@ export function bundlePlan(entry: string, home: string, env: NodeJS.ProcessEnv):
             const plugin = row.name === owner.name && row.name + '@' + row.marketplaceName === owner.id ? owner : installedCopy(row, home);
             if (!plugin) return fallback;
             const declared = plugin.servers[key];
-            if (!launcherFile(declared)) continue;
             const file = bundleEntry(plugin);
+            if (!file && !launcherFile(declared)) continue;
             if (!file || !table(declared) || !table(effective.transport) ||
                 !matches(declared, effective.transport, plugin.root, env, true)) return fallback;
             if (table(declared.env) && declared.env.MCP_EVENTS_OFF === '1') continue;
@@ -159,10 +177,10 @@ export function bundlePlan(entry: string, home: string, env: NodeJS.ProcessEnv):
     } catch { return fallback; }
 }
 
-export function launcherFile(server: unknown): string | undefined {
+export function launcherFile(server: unknown, allowFlagless = false): string | undefined {
     if (!table(server) || server.command !== 'node' || server.cwd !== '.') return;
     const args = server.args;
-    if (Array.isArray(args) && args.length === 2 && args[1] === '--bundled' && typeof args[0] === 'string' && basename(args[0]) === 'helper.js') return args[0];
+    if (Array.isArray(args) && ((args.length === 2 && args[1] === '--bundled') || (allowFlagless && args.length === 1)) && typeof args[0] === 'string' && basename(args[0]) === 'helper.js') return args[0];
 }
 
 function matches(declared: Table, transport: Table, root: string, env: NodeJS.ProcessEnv, launcher = false): boolean {
@@ -225,7 +243,8 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
         } else if (row.auth_status === 'unsupported') {
             for (const plugin of plugins) {
                 const declared = plugin.servers[name];
-                if (plugin.name === 'mcp-events' || !table(declared) || launcherFile(declared) || !matches(declared, row.transport, plugin.root, env)) continue;
+                if (plugin.name === 'mcp-events' || !table(declared) || launcherFile(declared) ||
+                    (name === plugin.name + '-events' && bundleEntry(plugin)) || !matches(declared, row.transport, plugin.root, env)) continue;
                 found.set(name, row.transport);
             }
         }

@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in Codex
 
-The Codex Events adapter 0.4.2 implements the Final text of SEP-3415 with
+The Codex Events adapter 0.4.3 implements the Final text of SEP-3415 with
 the [shared client](../../core). The [clause table](../../claude-code/docs/conformance.md)
 covers 86 client clauses. With `MCP_EVENTS_PRE_STANDARD=off`, 80 apply and
 6 are inapplicable. The default has two documented exceptions, CAP-2 and
@@ -37,7 +37,8 @@ CAP-4, for servers that use the earlier capability declaration.
 
 On Codex 0.172.0 an active bundle uses the same SEP-3415 client and six
 tools. Full and bundled copies can use a verified plugin Streamable HTTP
-transport with static headers or credentials supplied to the helper.
+transport with static headers or credentials supplied to the helper. Plugin
+HTTP credentials exclude helper settings and owner-specific receiver settings.
 Servers that require a Codex-held sign-in are skipped. Its client name is `<owner>-events` (CAP-1). Its watches and events
 belong to an owner and a thread under `bundled-events/<owner>@<marketplace>/` (SEC-5).
 Its wake identifies the tool namespace for those event IDs. An inactive

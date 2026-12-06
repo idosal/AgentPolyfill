@@ -131,6 +131,7 @@ export class Helper {
     forms: Json[] = [];
     answerForm?: (form: Json) => unknown;
     #id = 0;
+    #initialized = false;
     #waiting = new Map<number, (m: Json) => void>();
 
     constructor(env: Record<string, string>, entry = HELPER, entryArgs: string[] = []) {
@@ -154,6 +155,10 @@ export class Helper {
     }
 
     request(method: string, params: Json = {}, timeoutMs = 30000): Promise<Json> {
+        if (method === 'initialize') this.#initialized = true;
+        if (!this.#initialized && (method === 'tools/list' || method === 'tools/call')) {
+            return this.initialize().then(() => this.request(method, params, timeoutMs));
+        }
         const id = ++this.#id;
         return new Promise((done, fail) => {
             const t = setTimeout(() => fail(new Error(`${method}: no answer`)), timeoutMs);

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread } from 'node:worker_threads';
@@ -8,7 +8,7 @@ import { choice, choiceFile, requestChoice, resetChoice } from './bundle-choice.
 import { codexHome, readCodexServers } from './codex-config.ts';
 import { serve, type ServerOptions } from './mcp-server.ts';
 import { threadOf } from './meta.ts';
-import { bundlePlan } from './plugin-inventory.ts';
+import { bundlePlan, requiresBundle } from './plugin-inventory.ts';
 import { ServiceClaims, sweepClaims } from './service-claims.ts';
 import { VERSION } from './version.ts';
 import { wordsFor } from './words.ts';
@@ -17,44 +17,56 @@ if (!isMainThread) {
     const { runOwner } = await import('./combined.ts');
     await runOwner();
 } else {
-    await main();
+    main();
 }
 
-function serveBundle(options: ServerOptions) {
-    const connection = serve(options);
+function main() {
+    const entry = realpathSync(fileURLToPath(import.meta.url));
+    const home = codexHome();
+    const mode = process.argv[2];
+    if (mode === '--reset-choice') {
+        const owner = bundlePlan(entry, home, process.env)?.owner;
+        if (!owner) throw Error('Run the installed helper of an enabled owner with the full Events plugin disabled.');
+        resetChoice(choiceFile(home, owner.id));
+        console.log('Choice cleared. Start a new Codex session to choose again.');
+        return;
+    }
+    const idle: ServerOptions = {
+        name: 'mcp-events', title: 'Events', version: VERSION, instructions: '',
+        tools: () => [], call: async () => ({ text: 'Events is inactive.', isError: true }), onClose() {}
+    };
+    const connection = serve({ ...idle, initialize: client => client === 'codex-mcp-client' ? forCodex() : idle });
     for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => {
         connection.close();
         process.stdin.destroy();
     });
+
+    async function forCodex(): Promise<ServerOptions> {
+        await sweepClaims(home).catch(() => {});
+        const launcher = process.argv[1]!;
+        const bundled = mode === '--bundled' || requiresBundle(entry) || (launcher !== entry && requiresBundle(launcher));
+        if (!bundled) {
+            if (mode) throw Error('Unknown Events helper option.');
+            const { runtime } = await import('./runtime.ts');
+            return runtime();
+        }
+        return bundleOptions(entry, home);
+    }
 }
 
-async function main() {
-    const mode = process.argv[2];
-    const home = codexHome();
-    const cleanup = mode === '--reset-choice' ? Promise.resolve() : sweepClaims(home).catch(() => {});
-    if (!mode) {
-        const { runtime } = await import('./runtime.ts');
-        return serve(runtime());
-    }
-    const plan = bundlePlan(fileURLToPath(import.meta.url), home, process.env);
+async function bundleOptions(entry: string, home: string): Promise<ServerOptions> {
+    const plan = bundlePlan(entry, home, process.env);
     const owner = plan?.owner;
     const file = owner && choiceFile(home, owner.id);
-    if (mode === '--reset-choice') {
-        if (!file) throw Error('Run the installed helper of an enabled owner with the full Events plugin disabled.');
-        resetChoice(file);
-        console.log('Choice cleared. Start a new Codex session to choose again.');
-        return;
-    }
-    if (mode !== '--bundled') throw Error('Unknown Events helper option.');
-    const inactive = (instructions = '') => {
+    const inactive = (instructions = ''): ServerOptions => {
         // A declared SessionStart hook still calls its server when Events is off.
         const hooked = existsSync(join(process.cwd(), 'hooks', 'hooks.json'));
-        return serve({
+        return {
             name: owner?.name ? owner.name + '-events' : 'bundled-events', title: 'Events', version: VERSION, instructions,
             tools: () => [], call: async () => ({ text: 'Events is inactive.', isError: true }),
             ...(hooked && { sessionStart: async () => false }),
-            endAfterList: !hooked, onClose: () => { void cleanup.then(() => process.exit(0)); }
-        });
+            endAfterList: !hooked, onClose: () => process.exit(0)
+        };
     };
     if (!plan?.members.length || !owner || !file) return inactive();
 
@@ -71,14 +83,14 @@ async function main() {
     };
     if (!follower && plan.members.length > 1) {
         const { combined } = await import('./combined.ts');
-        return serveBundle({ ...combined(owner, plan.members, plan.rows!, claims), sessionStart });
+        return { ...combined(owner, plan.members, plan.rows!, claims), sessionStart };
     }
 
     const { name, instructions, tools } = wordsFor(owner.name);
     let permission: Promise<string> | undefined;
     let active: ServerOptions | undefined;
     let closed = false;
-    serveBundle({
+    return {
         name, title: name, sessionStart, instructions: follower ? 'Fallback for ' + owner.name + '. Use ' +
             plan.members[0]!.name + '-events first. ' + instructions : instructions, version: VERSION, tools: () => tools,
         onClose() {
@@ -117,5 +129,5 @@ async function main() {
             }
             return bundleResults(tool, [{ plugin: owner.name, ...await active.call(tool, args, meta) }]);
         }
-    });
+    };
 }
