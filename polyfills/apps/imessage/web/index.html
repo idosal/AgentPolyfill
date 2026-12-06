@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MCP Apps</title><style>
+:root{color-scheme:light dark;font:16px -apple-system,system-ui} *{box-sizing:border-box}
+html,body,main,iframe{width:100%;height:100%;margin:0;border:0}iframe{display:block}
+body{display:flex;flex-direction:column}main{min-height:0;display:flex;flex-direction:column}main iframe{flex:1 1 auto;min-height:0}
+#connection{margin:0;padding:10px 12px;font:caption}details{flex:none;max-height:30%;overflow:auto;overflow-wrap:anywhere;padding:0 12px;border-bottom:1px solid GrayText;font:caption}
+details[open]{padding-bottom:10px}summary{min-height:44px;margin:0 -12px;padding:12px}
+#start{padding:18px}h1,h2{font-size:1.15rem}p,pre{overflow-wrap:anywhere;white-space:pre-wrap}
+button{font:inherit;padding:9px 15px;margin:4px}dialog{padding:1em;max-width:90%;max-height:85%;border:1px solid GrayText;border-radius:12px}
+</style></head><body><p id="connection" role="status" hidden>Connection lost. Reconnecting…</p><main id="surface"><section id="start"><p>Opening session…</p></section></main>
+<dialog><h2></h2><pre></pre><form method="dialog"><button value="decline" autofocus>Decline</button><button value="allow">Allow</button></form></dialog>
+<script src="host.js"></script></body></html>
