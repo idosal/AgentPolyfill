@@ -260,3 +260,19 @@ If you find a way to make the plugin load content it should refuse, read from
 a server it shouldn't, skip a question it should raise, or leak a credential,
 please report it privately. Use "Report a vulnerability" under this
 repository's Security tab, rather than a public issue.
+
+## Bundled Skills
+
+A bundled helper checks the installed owner, its effective declarations and the
+other enabled Skills copies before connecting. Personal server names and
+transports reserve their entries. A peer can use its own configured credentials
+and variables forwarded to its launcher. Managed MCP policy stops discovery.
+
+A copy serves calls for a claimed Codex thread. Its approval store is scoped to
+the participating publishers and the origins of their server names. The same
+per-skill checks, preview and digest verification apply. Turning on the copy
+permits discovery. Loading a skill has its own approval.
+
+Only the writer holding the listing claim syncs or removes the marked stub
+folder. The installed plugin contains code and documentation. The Codex home
+holds choices, claims, approvals and server history.

@@ -430,6 +430,25 @@ server (`dist/helper.js`, with the shared core inside it), and the plugin's own
 - [`src/stubs.ts`](src/stubs.ts) is how Codex comes to list served skills.
 - [`src/mcp.ts`](src/mcp.ts) is the server Codex talks to.
 
+## Bundle Skills in another plugin
+
+From an AgentPolyfill checkout, run the following command with your Codex
+plugin's root directory. It copies the files into `lib/skills` and adds the
+`<plugin>-skills` MCP server alongside your existing servers.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host codex skills
+```
+
+The copy lists skills from your plugin's eligible servers. Compatible plugins
+can share one set of four tools. To serve separately, set `{"combine":false}`
+in `lib/skills/bundle.json`. To ask before discovery, set `"ask":true` there.
+If a publisher needs a credential from the environment, include its name in
+`env_vars` on the Skills launcher and set it where Codex starts.
+
+The [manifest](bundle-manifest.json) lists the shipped files and launcher.
+The [installed README](bundle/README.md) describes storage and per-plugin controls.
+
 ## Licence
 
 [Apache-2.0](../../../LICENSE). The bundled server (`mod/dist/helper.js`)

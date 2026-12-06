@@ -60,7 +60,7 @@ export function codexHomeOf(env: NodeJS.ProcessEnv, pluginRoot?: string): string
     return join(env.HOME ?? homedir(), '.codex');
 }
 
-function defaultManagedFiles(env: NodeJS.ProcessEnv): string[] {
+export function defaultManagedFiles(env: NodeJS.ProcessEnv): string[] {
     if (process.platform === 'win32') return [join(env.ProgramData ?? 'C:\\ProgramData', 'OpenAI', 'Codex', 'requirements.toml')];
     const files = ['/etc/codex/requirements.toml', '/etc/codex/managed_config.toml'];
     if (process.platform === 'darwin') files.push('/Library/Managed Preferences/com.openai.codex.plist', `/Library/Managed Preferences/${userInfo().username}/com.openai.codex.plist`);
