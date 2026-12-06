@@ -84,7 +84,7 @@ export default defineConfig({
     siteTitle: 'AgentPolyfill',
 
     nav: [
-      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security|bundled-events)' },
+      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security|bundled-events|bundled-copies)' },
       {
         text: 'Polyfills',
         activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
@@ -149,6 +149,7 @@ export default defineConfig({
             { text: 'How it works', link: '/guide/how-it-works' },
             { text: 'Security', link: '/guide/security' },
             { text: 'Events that came with a plugin', link: '/guide/bundled-events' },
+            { text: 'Polyfills that came with a plugin', link: '/guide/bundled-copies' },
           ],
         },
       ],

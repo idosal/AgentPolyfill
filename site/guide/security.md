@@ -35,31 +35,32 @@ documents and adds a server to Claude Code's own config, only when you press
 
 ## A polyfill that came with a plugin
 
-A plugin can carry its own copy of Events
-([for plugin authors](./plugin-authors), and
-[for the person who installed one](./bundled-events)). The copy runs with
-your permissions, as the plugin does, and the rules above apply to it.
+A plugin can carry its own copy of a polyfill. The copy runs with your
+permissions, as the plugin does. See the guides for [plugin authors](./plugin-authors),
+[Events that came with a plugin](./bundled-events) and [the other bundled copies](./bundled-copies).
 
-- It serves only the servers that plugin declares. Servers you set up
-  yourself are not served. It reads the host's list of installed plugins and
-  servers to find them.
+- A copy serves the MCP servers the plugin declares, or looks up the sites
+  its author lists for Server Cards or ARD. Your personal servers stay out.
+  Server Cards and ARD can show an add command. Neither runs it.
 - It adds no plugin and no marketplace. The plugin's author chose the version,
   and the setup command checks each copied file against the hash this project
   publishes for it. Nothing checks an installed copy again. What runs is
   whatever the plugin's publisher shipped, and trusting the copy is trusting
   that publisher.
-- When several plugins carry a copy, one serves them all: the one that
-  declares the newest version, by its own account. That copy is code from one
-  of those plugins. It opens the connections to each of those plugins'
-  servers with the headers and environment they declare, and it reads their
-  saved subscriptions, webhook signing secrets and received events. So each
-  plugin that carries a copy is trusted with the servers of the others. A
-  plugin whose author chose `--no-combine` is served only by its own copy,
-  and turning Events off for a plugin takes its servers out.
-- It starts without a question unless the author chose one. You can turn it
-  off for one plugin or for all of them, and an installed Events polyfill
-  takes its place.
-- Each adapter's `SECURITY.md` has a section on its bundled copy.
+- When several plugins carry the same polyfill, the copy that declares the
+  newest version can serve them together. It runs code from one of those
+  plugins and uses their declared servers, credentials or lists. For Events,
+  it can also read their saved subscriptions, webhook signing secrets and
+  received events. So each plugin that carries a copy is trusted with the
+  servers of the others. A plugin whose author chose `--no-combine` is served
+  only by its own copy. Turning the family off for a plugin takes it out of
+  the group.
+- Most copies start with the plugin unless its author chose a question.
+  ARD copies that can search require you to turn them on and approve the
+  search. Each host keeps its own approvals for what a copy does. You can turn
+  it off for one plugin or for all of them. An enabled full polyfill takes over.
+- The README inside a copy says what it runs and writes. Where an adapter has
+  a `SECURITY.md`, it has a section on its bundled copy.
 
 ## Each polyfill
 

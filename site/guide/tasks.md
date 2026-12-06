@@ -35,7 +35,9 @@ Requires Codex 0.172+ and Node 20+. For a local checkout, pass its path to
 
 ### Pi
 
-Install the AgentPolyfill Pi package, or install Tasks on its own from a clone.
+A Pi package can carry [Tasks for its own servers](./bundled-copies#tasks).
+For your other servers, install the AgentPolyfill Pi package or install Tasks
+on its own from a clone.
 
 ```sh
 pi install git:github.com/idosal/AgentPolyfill

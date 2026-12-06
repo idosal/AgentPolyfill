@@ -1,5 +1,5 @@
 ---
-description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install, search approval and limits are listed per host. It's installed separately.
+description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install and search approval for the full plugin, and discovery on sites named by a plugin that carries ARD.
 ---
 
 # ARD discovery
@@ -34,32 +34,30 @@ plugin ships with no registry: you name one in the request, or set one with the 
 and the query also goes to up to three registries it refers to. With neither, a
 search is refused and nothing is sent. Claude Code asks you before every search, showing
 the query and where it goes; with nobody to ask (`claude -p`), nothing is sent.
-For that reason the plugin is not part of the `agent-polyfill` bundle: you
-install it by name.
+Install the full ARD plugin by name. The `agent-polyfill` package leaves it out.
+A plugin can carry [its own copy of ARD](./bundled-copies#ard) with the
+origins or registries its author lists.
 
 In Pi, name the registry or set `ARD_DISCOVERY_REGISTRY`. Every search asks
 in a Pi dialog, showing the exact query and endpoint; without a UI it is
 refused. For the same reason, ARD is left out of
 `pi install git:github.com/idosal/AgentPolyfill`, which installs Apps,
-Events, Skills, Server Cards and Tasks together. Install ARD separately from a clone.
+Events, Skills, Server Cards and Tasks together. Install the full Pi extension from a clone.
 
 In OpenCode, name the registry or set `ARD_DISCOVERY_REGISTRY`; with neither,
 nothing is sent. Every search is put to OpenCode's permission rules and asked
 about by default, and so is a registry a referral names, before the query
-goes there. With nobody to answer, OpenCode refuses. OpenCode has no bundle;
-this plugin is installed separately too.
+goes there. With nobody to answer, OpenCode refuses.
 
 In Antigravity, name the registry or set `ARD_DISCOVERY_REGISTRY` in the
 environment Antigravity starts in; there is no default. Every search is put
 to you in Antigravity's approval card, yes or no; the App greys out its
-"always allow" choices, and the CLI's card still lists them. The plugin is
-installed separately too.
+"always allow" choices, and the CLI's card still lists them.
 
 In Copilot CLI, name the registry or set `ARD_DISCOVERY_REGISTRY`. Copilot's
 tool prompt comes first, then the plugin's form names the registry and the
 exact query. Where nobody can be asked (`copilot -p`, even with `--yolo`),
-Copilot declines the form and nothing is sent. Copilot has no bundle; this
-plugin is installed separately too.
+Copilot declines the form and nothing is sent.
 
 In Hermes, name the registry or set `ARD_DISCOVERY_REGISTRY` in the
 gateway's environment. Every search goes through Hermes's approval, naming
@@ -125,7 +123,7 @@ node polyfills/server-cards/grok-bot/skills/server-card-connector/scripts/card-t
 
 :::
 
-Install ARD separately. In Claude Code it also installs Server Cards. Registry searches require approval before the query leaves the host.
+Installing the full ARD plugin in Claude Code also installs Server Cards. Registry searches require approval before the query leaves the host.
 
 See [Getting started](./getting-started) for host prerequisites and configuration.
 

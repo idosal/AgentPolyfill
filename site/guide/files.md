@@ -21,8 +21,9 @@ It doesn’t send files. The server also needs to offer the extension.
 
 ## Install
 
-Each host installs it by name, on its own: it is in none of the bundles that install several
-AgentPolyfill plugins at once.
+To use Files across your own servers, install it by name. The packages that
+install several AgentPolyfill plugins together leave it out. A plugin can also
+carry [Files for its own servers](./bundled-copies#files).
 
 ### Codex
 

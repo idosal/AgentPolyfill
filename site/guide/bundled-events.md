@@ -14,7 +14,7 @@ MCP Events yet.
 
 AgentPolyfill is an independent open-source project. The copy is part of the
 plugin, in the version its author shipped, and it is removed when you remove
-the plugin.
+the plugin. For other families, see [Polyfills that came with a plugin](./bundled-copies).
 
 ## What the copy does
 

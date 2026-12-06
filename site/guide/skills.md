@@ -14,8 +14,8 @@ the MCP **Skills** extension, `io.modelcontextprotocol/skills`
 Final). The Codex, Pi, OpenCode, Antigravity and Hermes forms below supply MCP Skills support those
 hosts haven't shipped natively yet (for Codex, openai/codex#48000). Claude Code
 has its own, in beta: see [Claude Code](#claude-code). Copilot CLI has Skills
-over MCP built in: see [Copilot CLI](#copilot-cli). Muse Code has a separate
-plugin that adds publisher skills to its own skill list
+over MCP built in: see [Copilot CLI](#copilot-cli). Muse Code can list [skills that come with a plugin](./bundled-copies#skills)
+or use the full Skills plugin to add publisher skills to its own skill list
 ([In Muse Code](#in-muse-code)), and Grok Bot support is experimental
 ([In Grok Bot](#in-grok-bot)).
 
