@@ -487,6 +487,10 @@ The settings, election and claim store the kits share are in
    host. The setup command's own
    [tests](examples/plugin-with-polyfill/test/add-polyfill.test.mjs) install
    every manifest in the repository into a plugin, alone and together.
+   `node examples/plugin-with-polyfill/test/real-hosts/run.mjs` loads one
+   plugin with every copy a host can carry in each host installed on your
+   machine, so run it after adding a copy to see that it lists beside the
+   others.
 4. **Document it**: a "Bundle <Extension> in another plugin" section in the
    adapter's README, a "Bundled copy" section in its `SECURITY.md`, and the
    host's row in the [guide for plugin authors](site/guide/plugin-authors.md)
