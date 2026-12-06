@@ -154,7 +154,9 @@ While it is enabled, bundled watches are dormant and the full plugin uses
 its existing session state. Each copy waits until OpenCode lists its plugins
 and reports no active full Events plugin before it offers tools or resumes
 watches.
-`MCP_EVENTS_OFF=1` disables all copies. Each serving namespace is
+`MCP_EVENTS_OFF=1` disables all Events copies. For one plugin, set
+`options.events.off` to `true` in its OpenCode plugin entry. The plugin-wide
+`options.off` disables every bundled family in that entry. Each serving namespace is
 `events_` followed by the first 20 hexadecimal digits of the SHA-256 digest
 of its owner ID. Catalogs, tool answers and wakes identify the declaring
 owner. Pass `plugin` with a watch or event ID when serving several owners,

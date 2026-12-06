@@ -31,7 +31,9 @@ Closing the entry without choosing changes nothing.
 You can also turn Events off in `opencode.json`. In the `plugins` list, replace
 the plain string `"<package>"` with
 `{"package": "<package>", "options": {"off": true}}`, keeping any other
-options. Removing `"off": true` restores the saved preference.
+options. This turns off every bundled family in that plugin. To turn off
+only Events, use `"options": {"events": {"off": true}}`. Removing the
+option restores the saved preference.
 
 To turn off all copies, start the OpenCode server or standalone terminal with
 `MCP_EVENTS_OFF=1` in its environment. Unset it and restart to restore your choices.
