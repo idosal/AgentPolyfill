@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { build } from 'esbuild';
 import { elect } from '../../core/src/bundle/election.ts';
 import { createBundleKit, defineFamily } from '../src/bundle-kit/index.ts';
+import { cachedServerNames, refusal } from '../src/bundle-kit/inventory.ts';
 import { eventsBundle, eventsFamily } from '../src/events-family.ts';
 import { cleanup, FAKE_CODEX, newThread, ROOT, temp, world } from './harness.ts';
 
@@ -16,10 +17,12 @@ const filesFamily = defineFamily({
     offAliases: ['MCP_FILES_DISABLED'], marker: 'mcp-files-codex', askDefault: true,
     names: { choices: 'files/bundled', claims: 'files/claims' }
 });
-const files = createBundleKit(filesFamily, {
+// Each kit says a given reason on stderr once, so a test of that line takes a kit of its own.
+const filesKit = () => createBundleKit(filesFamily, {
     findCodex: () => ({ command: process.execPath, args: [FAKE_CODEX] }),
     launcherEnv: ['MCP_FILES_CODEX_BIN'], directChoiceVersion: '2.0.0'
 });
+const files = filesKit();
 type Declaration = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
 
 function installation(names = ['alpha']) {
@@ -66,8 +69,25 @@ function installation(names = ['alpha']) {
     function marker(name: string, version: string, pkg = filesFamily.marker) {
         writeFileSync(join(dirname(entry('files', name)), 'package.json'), JSON.stringify({ name: pkg, version }));
     }
+    // A plugin in the cache that the inventory does not list, with the MCP servers it declares.
+    function cached(marketplace: string, plugin: string, servers: object = {}) {
+        const root = join(home, 'plugins/cache', marketplace, plugin, '1.0');
+        mkdirSync(join(root, '.codex-plugin'), { recursive: true });
+        writeFileSync(join(root, '.codex-plugin/plugin.json'), JSON.stringify({ name: plugin }));
+        writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: servers }));
+    }
+    // Codex cannot load these marketplaces. Each has an installed plugin in the cache, as a deleted local marketplace leaves one.
+    function broken(marketplaces: string[], plugin = 'other') {
+        for (const name of marketplaces) if (name !== '*') cached(name, plugin);
+        writeFileSync(inventory + '.broken', JSON.stringify(marketplaces));
+    }
+    function calls(): string[] {
+        const lines = existsSync(inventory + '.calls') ? readFileSync(inventory + '.calls', 'utf8').split('\n').filter(Boolean) : [];
+        writeFileSync(inventory + '.calls', '');
+        return lines;
+    }
     list();
-    return { home, env, entry, settings, marker, list, declarations };
+    return { home, env, entry, settings, marker, list, declarations, cached, broken, calls };
 }
 
 test('each family finds only its installed helper and stands down for its own full plugin', () => {
@@ -200,6 +220,191 @@ test('peer off switches, separate settings and launcher overrides keep a peer ou
     x.settings('beta', { combine: false, ask: false });
     assert.deepEqual(members(), ['alpha']);
     assert.deepEqual(files.bundlePlan(x.entry('files', 'beta'), x.home, x.env)?.members.map(p => p.name), ['beta']);
+});
+
+// Runs fn and returns what it wrote to stderr.
+function stderrOf(fn: () => void): string[] {
+    const write = process.stderr.write;
+    const lines: string[] = [];
+    process.stderr.write = ((chunk: string | Uint8Array) => { lines.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try { fn(); } finally { process.stderr.write = write; }
+    return lines;
+}
+
+test('a marketplace Codex cannot load leaves the copies from the other marketplaces in service', () => {
+    const x = installation(['alpha', 'beta']);
+    for (const name of ['alpha', 'beta']) x.settings(name, { ask: false });
+    const entry = x.entry('files');
+    const members = () => files.bundlePlan(entry, x.home, x.env)?.members.map(m => m.id);
+    const served = (owner?: Parameters<typeof files.pluginServers>[3]) => Object.keys(files.pluginServers(x.home, x.env, {}, owner)).sort();
+    x.calls();
+    assert.deepEqual(members(), ['alpha@local', 'beta@local']);
+    assert.deepEqual(served(), ['alpha', 'beta']);
+    assert.deepEqual([...new Set(x.calls().filter(c => c.startsWith('plugin')))], ['plugin list --json']);
+
+    x.broken(['gone']);
+    assert.deepEqual(stderrOf(() => assert.deepEqual(members(), ['alpha@local', 'beta@local'])), []);
+    assert.deepEqual([...new Set(x.calls().filter(c => c.startsWith('plugin')))],
+        ['plugin list --json', 'plugin list --json --marketplace gone', 'plugin list --json --marketplace local']);
+    const plan = files.bundlePlan(entry, x.home, x.env)!;
+    assert.equal(plan.owner.id, 'alpha@local');
+    assert.deepEqual(served(plan.owner), ['alpha']);
+    assert.deepEqual(served(), ['alpha', 'beta']);
+    assert.equal(eventsBundle.bundlePlan(x.entry('events', 'beta'), x.home, x.env)?.owner.id, 'beta@local');
+    assert.match(files.handleChoiceCommand(entry, x.home, x.env, ['--choice', 'off'])!, /^Files is off for alpha in new Codex sessions\./);
+    assert.deepEqual(members(), []);
+});
+
+test('a copy stays off and says why when Codex gives no plugins for its marketplace or one that may hold the full plugin', () => {
+    const x = installation();
+    x.settings('alpha', { ask: false });
+    const entry = x.entry('files');
+    const off = (why: string) => [`Files: Codex ${why}, so this copy stays off. Run codex plugin list to see why.\n`];
+    const refused = (why: string) => ({ message: `Codex could not verify this copy, because it ${why}. Run codex plugin list to see why.` });
+    const none = (names: string) => 'cannot list its plugins and lists none for ' + names;
+    const turnOn = () => files.handleChoiceCommand(entry, x.home, x.env, ['--choice', 'on']);
+    const plan = () => files.bundlePlan(entry, x.home, x.env);
+    assert.equal(plan()?.owner.id, 'alpha@local');
+
+    x.broken(['local']);
+    assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), off(none('local')));
+    assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), []);
+    assert.deepEqual(stderrOf(() => assert.throws(turnOn, refused(none('local')))), []);
+
+    // A folder the full plugin left behind, with no installed copy in it, decides nothing.
+    x.broken(['gone']);
+    mkdirSync(join(x.home, 'plugins/cache/gone/mcp-files/1.0'), { recursive: true });
+    mkdirSync(join(x.home, 'plugins/cache/Stale/mcp-files'), { recursive: true });
+    assert.equal(plan()?.owner.id, 'alpha@local');
+
+    // The full Files plugin came from a marketplace Codex cannot list now, so it may still be on.
+    x.broken(['gone'], 'mcp-files');
+    assert.equal(plan(), undefined);
+    assert.throws(turnOn, refused(none('gone')));
+    assert.equal(eventsBundle.bundlePlan(x.entry('events'), x.home, x.env)?.owner.id, 'alpha@local');
+
+    // So may one in a cache folder that Codex lists nothing for, as when the folder is spelled in another letter case.
+    x.broken(['missing'], 'other');
+    x.cached('Stale', 'mcp-files');
+    assert.equal(plan(), undefined);
+    assert.throws(turnOn, refused(none('Stale, gone')));
+
+    // A Codex with no --marketplace lists nothing by name.
+    x.broken(['*']);
+    assert.equal(plan(), undefined);
+    assert.throws(turnOn, refused(none('Stale, gone, local')));
+
+    // A listing that is not a refusal is not retried by name.
+    x.broken([]);
+    writeFileSync(join(x.home, 'inventory.plugin'), 'not json');
+    x.calls();
+    assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), []);
+    assert.deepEqual([...new Set(x.calls())], ['plugin list --json']);
+    assert.throws(turnOn, { message: /^Codex could not verify this copy\. Check CODEX_HOME/ });
+
+    // After a refusal, one listing by name with no answer leaves nothing to stand in.
+    x.broken(['gone']);
+    assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), off('cannot list its plugins'));
+    assert.deepEqual([...new Set(x.calls())], ['plugin list --json', 'plugin list --json --marketplace Stale']);
+    assert.throws(turnOn, refused('cannot list its plugins'));
+});
+
+test('only an exit with a failure status is a refusal, and too many marketplaces are not asked one by one', () => {
+    assert.equal(refusal({ status: 1, signal: null }), true);
+    for (const error of [{ status: 0, signal: null, code: 'ETIMEDOUT' }, { status: 0, signal: null, code: 'ENOBUFS' },
+        { status: 1, signal: null, code: 'ENOBUFS' }, { status: null, signal: 'SIGKILL' }, { status: 0 }, new SyntaxError('x')]) {
+        assert.equal(refusal(error), false);
+    }
+    const x = installation();
+    x.settings('alpha', { ask: false });
+    for (let i = 0; i < 64; i++) mkdirSync(join(x.home, 'plugins/cache', 'm' + i));
+    x.broken(['gone']);
+    x.calls();
+    const unlisted = ['Files: Codex cannot list its plugins, so this copy stays off. Run codex plugin list to see why.\n'];
+    const unverified = { message: 'Codex could not verify this copy, because it cannot list its plugins. Run codex plugin list to see why.' };
+    assert.deepEqual(stderrOf(() => assert.equal(filesKit().bundlePlan(x.entry('files'), x.home, x.env), undefined)), unlisted);
+    assert.deepEqual(x.calls(), ['plugin list --json']);
+    assert.throws(() => files.handleChoiceCommand(x.entry('files'), x.home, x.env, ['--choice', 'on']), unverified);
+
+    // So is a copy whose plugin the listings by name leave out, and one whose files are gone.
+    const y = installation(['alpha', 'beta']);
+    y.broken(['gone']);
+    writeFileSync(join(y.home, 'inventory.plugin'), JSON.stringify({ installed: [
+        { name: 'beta', marketplaceName: 'local', version: '1.0', installed: true, enabled: true }] }));
+    assert.deepEqual(stderrOf(() => assert.equal(filesKit().bundlePlan(y.entry('files'), y.home, y.env), undefined)), unlisted);
+    assert.throws(() => files.handleChoiceCommand(y.entry('files'), y.home, y.env, ['--choice', 'on']), unverified);
+    assert.equal(files.bundlePlan(y.entry('files', 'beta'), y.home, y.env)?.owner.id, 'beta@local');
+    assert.equal(files.bundlePlan(join(y.home, 'plugins/cache/local/removed/1.0/lib/files/helper.js'), y.home, y.env), undefined);
+});
+
+test('after a refusal a copy serves no HTTP server that an unlisted plugin also declares, and combines with no peer in such a folder', () => {
+    const x = installation(['alpha', 'beta']);
+    for (const name of ['alpha', 'beta']) x.settings(name, { ask: false });
+    const entry = x.entry('files');
+    const url = 'https://tickets.example/mcp';
+    (x.declarations.get('alpha') as Record<string, object>).remote = { url };
+    x.list();
+    const inventory = join(x.home, 'inventory.mcp');
+    const stdio = JSON.parse(readFileSync(inventory, 'utf8')).filter((row: { name: string }) => row.name !== 'remote');
+    writeFileSync(inventory, JSON.stringify([...stdio, { name: 'remote', enabled: true, auth_status: 'unsupported', transport: {
+        type: 'streamable_http', url, bearer_token_env_var: null, http_headers: null, env_http_headers: null, http_headers_helper: null } }]));
+    const served = () => {
+        const plan = files.bundlePlan(entry, x.home, x.env)!;
+        return Object.keys(files.pluginServers(x.home, x.env, {}, plan.owner, plan.rows)).sort();
+    };
+    assert.deepEqual(served(), ['alpha', 'remote']);
+
+    x.broken(['gone']);
+    x.calls();
+    assert.deepEqual(served(), ['alpha', 'remote']);
+    // The scan made for the plan also answers for its MCP rows.
+    assert.equal(x.calls().filter(call => call === 'plugin list --json').length, 1);
+    x.cached('gone', 'other', { remote: { url } });
+    assert.deepEqual(served(), ['alpha']);
+    x.cached('gone', 'other', { another: { url } });
+    assert.deepEqual(served(), ['alpha', 'remote']);
+    // A copy that cannot be read may declare it.
+    writeFileSync(join(x.home, 'plugins/cache/gone/other/1.0/.mcp.json'), 'not json');
+    assert.deepEqual(served(), ['alpha']);
+    x.cached('gone', 'other');
+    // Codex also loads a plugin by a Claude manifest, and the default file beside a manifest that names another.
+    const claude = join(x.home, 'plugins/cache/gone/claude-kit/1.0');
+    mkdirSync(join(claude, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(claude, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'claude-kit', mcpServers: { remote: { url } } }));
+    assert.deepEqual(served(), ['alpha']);
+    writeFileSync(join(claude, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'claude-kit', mcpServers: '/elsewhere/servers.json' }));
+    assert.deepEqual(served(), ['alpha', 'remote']);
+    writeFileSync(join(claude, '.mcp.json'), JSON.stringify({ mcpServers: { remote: { url } } }));
+    assert.deepEqual(served(), ['alpha']);
+    // The key that wraps the servers is not a server name.
+    writeFileSync(join(claude, '.mcp.json'), JSON.stringify({ mcpServers: { inner: {} } }));
+    assert.deepEqual([...cachedServerNames(x.home, ['gone'])!], ['inner']);
+    writeFileSync(join(claude, '.mcp.json'), JSON.stringify({ flat: {} }));
+    assert.deepEqual([...cachedServerNames(x.home, ['gone'])!], ['flat']);
+    assert.deepEqual(served(), ['alpha', 'remote']);
+
+    // beta's installed folder is a link into the marketplace Codex cannot list.
+    const members = (name: string) => files.bundlePlan(x.entry('files', name), x.home, x.env)?.members.map(m => m.id);
+    assert.deepEqual(members('alpha'), ['alpha@local', 'beta@local']);
+    const linked = join(x.home, 'plugins/cache/local/beta/1.0'), real = join(x.home, 'plugins/cache/gone/beta/1.0');
+    mkdirSync(dirname(real), { recursive: true });
+    renameSync(linked, real);
+    try { symlinkSync(real, linked, 'dir'); } catch {
+        // A Windows account without the right to create links.
+        return;
+    }
+    assert.deepEqual(members('alpha'), ['alpha@local']);
+    assert.equal(members('beta'), undefined);
+    x.broken([]);
+    assert.deepEqual(members('alpha'), ['alpha@local', 'beta@local']);
+
+    // A copy started through a path in that marketplace's folder stays off, wherever its files are.
+    x.broken(['gone']);
+    const argv = process.argv[1];
+    process.argv[1] = join(x.home, 'plugins/cache/gone/alias/1.0/lib/files/helper.js');
+    try {
+        assert.equal(files.bundlePlan(entry, x.home, x.env), undefined);
+    } finally { process.argv[1] = argv; }
 });
 
 test('the same thread and owner acquire independent claims under each family directory', async () => {

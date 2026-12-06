@@ -256,6 +256,19 @@ plugin list, or `MCP_EVENTS_OFF=1`, also keeps a bundle inactive. Full plugin
 version 0.2.0 or newer can discover plugin servers with its own configuration
 and filters. Start a new session after changing the enabled plugins.
 
+Codex refuses `codex plugin list` when it cannot load one configured
+marketplace, for example a local one whose folder was deleted. The helper
+then asks Codex for the plugins of each folder in its plugin cache by name,
+so bundles from the marketplaces Codex still lists keep working. A bundle
+stays inactive when Codex gives no plugins for the folder that holds it, or
+for a folder that holds files of `mcp-events`. The helper names those
+folders on stderr and in the answer to `--choice`. A bundle also stays
+inactive, with a line on stderr, when the listings by name leave out its
+plugin, when one of them gives no answer, or when the cache has more than 64
+folders. While the listing is refused, a bundle leaves out an HTTP server
+that a plugin cached under a refused marketplace also declares. Run
+`codex plugin list` to see why Codex cannot load a marketplace.
+
 ## Try it
 
 A demo server with events is hosted for anyone to try, with no sign-in. Add it

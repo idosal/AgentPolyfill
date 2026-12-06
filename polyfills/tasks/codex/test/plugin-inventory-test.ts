@@ -50,9 +50,16 @@ function installation() {
     const env = { HOME: home, CODEX_HOME: home, PATH: home, SHARED: 'yes', UNLISTED: 'private' };
     const script = `const fs = require('node:fs'), path = require('node:path');
 const read = name => JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME, name)));
-const [group, op, key] = process.argv.slice(2);
+const [group, op, key, market] = process.argv.slice(2);
 const effective = read('effective.json');
-const value = group === 'plugin' && op === 'list' ? read('installed.json') :
+// broken.json names marketplaces Codex cannot load. One fails the whole plugin listing and its own by name.
+const broken = fs.existsSync(path.join(process.env.CODEX_HOME, 'broken.json')) ? read('broken.json') : [];
+const named = key === '--marketplace' ? market : undefined;
+if (group === 'plugin' && op === 'list' && broken.length && (!named || broken.includes(named))) process.exit(1);
+// With a file named garbled, a listing by name answers with text that is not JSON.
+if (group === 'plugin' && op === 'list' && named && fs.existsSync(path.join(process.env.CODEX_HOME, 'garbled'))) { process.stdout.write('not json'); process.exit(0); }
+const listed = () => named ? { installed: read('installed.json').installed.filter(p => p.marketplaceName === named) } : read('installed.json');
+const value = group === 'plugin' && op === 'list' ? listed() :
     group === 'mcp' && op === 'list' ? Object.values(effective).map(r => ({ name: r.name, enabled: r.enabled, disabled_reason: r.disabled_reason,
         transport: r.transport, auth_status: r.status ?? 'unknown' })) :
     group === 'mcp' && op === 'get' && effective[key] ? Object.fromEntries(Object.entries(effective[key]).filter(([key]) => key !== 'status')) : null;
@@ -202,4 +209,35 @@ test('plugin HTTP credentials exclude helper settings while personal entries can
         assert.equal(Object.hasOwn(result.servers, name), false, name);
         assert.match(result.skipped[name]!, new RegExp(setting));
     }
+});
+
+test('a marketplace Codex cannot load leaves the plugin servers of the other marketplaces', () => {
+    const x = installation();
+    const names = () => Object.keys(pluginServers(x.home, x.env, {})).sort();
+    const before = names();
+    assert.ok(before.length);
+    mkdirSync(join(x.home, 'plugins', 'cache', 'gone', 'other', '1'), { recursive: true });
+    writeFileSync(join(x.home, 'broken.json'), '["gone"]');
+    assert.deepEqual(names(), before);
+    writeFileSync(join(x.home, 'broken.json'), '["local"]');
+    assert.deepEqual(names(), []);
+});
+
+test('after a refusal an HTTP server that an unlisted plugin also declares is left out, and so is everything when a listing by name gives no answer', () => {
+    const x = installation();
+    const url = 'http://127.0.0.1:8181/mcp';
+    x.add('catalog', { public: { url } });
+    x.effective.public!.transport = { type: 'streamable_http', url, http_headers: null, bearer_token_env_var: null, env_http_headers: null, http_headers_helper: null };
+    x.save();
+    const names = () => Object.keys(pluginServers(x.home, x.env, {}));
+    assert.ok(names().includes('public'));
+    const other = join(x.home, 'plugins', 'cache', 'gone', 'other', '1');
+    x.put(join(other, '.codex-plugin', 'plugin.json'), { name: 'other', version: '1' });
+    writeFileSync(join(x.home, 'broken.json'), '["gone"]');
+    assert.ok(names().includes('public'));
+    x.put(join(other, '.mcp.json'), { mcpServers: { public: { url } } });
+    assert.ok(!names().includes('public'));
+    assert.ok(names().includes('ticket-tools'));
+    writeFileSync(join(x.home, 'garbled'), '');
+    assert.deepEqual(names(), []);
 });

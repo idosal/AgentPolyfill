@@ -9,10 +9,25 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
 const mode = process.env.FAKE_CODEX_MODE && existsSync(process.env.FAKE_CODEX_MODE) ? readFileSync(process.env.FAKE_CODEX_MODE, 'utf8').trim() : 'ok';
 const args = process.argv.slice(2);
-if (['plugin', 'mcp'].includes(args[0]) && args.slice(1).join(' ') === 'list --json') {
+// FAKE_CODEX_INVENTORY.broken lists marketplaces Codex cannot load, as JSON. As in Codex 0.172, one of them
+// fails the whole plugin listing and its own listing by name, and the others still list by name.
+// "*" there stands for a Codex with no --marketplace. FAKE_CODEX_INVENTORY.calls, if it exists, gets each listing.
+const one = args[0] === 'plugin' && args.length === 5 && args[3] === '--marketplace' ? args[4] : undefined;
+if (['plugin', 'mcp'].includes(args[0]) && args.slice(1, 3).join(' ') === 'list --json' && (args.length === 3 || one !== undefined)) {
     const file = process.env.FAKE_CODEX_INVENTORY;
-    if (file) process.stdout.write(readFileSync(file + '.' + args[0], 'utf8'));
-    else process.stdout.write(args[0] === 'plugin' ? '{"installed":[]}' : '[]');
+    if (file && existsSync(file + '.calls')) appendFileSync(file + '.calls', args.join(' ') + '\n');
+    const broken = file && existsSync(file + '.broken') ? JSON.parse(readFileSync(file + '.broken', 'utf8')) : [];
+    if (args[0] === 'plugin' && broken.length && (one === undefined || broken.includes(one) || broken.includes('*'))) {
+        process.stderr.write('Error: failed to load configured marketplace snapshot(s):\n- `' + (one ?? broken[0]) + '`: marketplace root does not contain a supported manifest\n');
+        process.exit(1);
+    }
+    let text = file ? readFileSync(file + '.' + args[0], 'utf8') : args[0] === 'plugin' ? '{"installed":[]}' : '[]';
+    if (one !== undefined) {
+        let list;
+        try { list = JSON.parse(text); } catch { /* Text that is not JSON is passed on as it is. */ }
+        if (list) text = JSON.stringify({ ...list, installed: list.installed.filter(p => p.marketplaceName === one) });
+    }
+    process.stdout.write(text);
     process.exit(0);
 }
 if (process.env.FAKE_CODEX_LOG) {

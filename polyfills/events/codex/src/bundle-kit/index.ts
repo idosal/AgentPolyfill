@@ -33,7 +33,10 @@ export function createBundleKit(family: Family, options: CodexOptions) {
             const variable = [family.off, ...(family.offAliases ?? [])].find(key => env[key] === '1');
             throw Error(`${family.label} is disabled by ${variable}=1. Unset it, then run ${command}.`);
         }
-        const owner = inventory.bundlePlan(entry, home, env)?.owner;
+        const { plan, blockedBy, refused } = inventory.verify(entry, home, env);
+        const owner = plan?.owner;
+        const why = inventory.unlisted(blockedBy, refused);
+        if (!owner && why) throw Error(`Codex could not verify this copy, because it ${why}. Run codex plugin list to see why.`);
         if (!owner) throw Error(`Codex could not verify this copy. Check CODEX_HOME, then run codex plugin list --json to find the enabled plugin and check that the full ${family.label} plugin is off.`);
         const file = choices.choiceFile(home, owner.id);
         try {

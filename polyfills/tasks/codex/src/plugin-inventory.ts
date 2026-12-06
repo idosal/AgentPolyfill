@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { cachedServerNames, pluginRows, refusal, type Listing } from '../../../events/codex/src/bundle-kit/inventory.ts';
 
 type Table = Record<string, unknown>;
 const table = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -125,21 +126,34 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
     if (!bin) return {};
     const root = realpathSync(home);
     const [command, ...prefix] = bin;
-    const deadline = Date.now() + 5000;
-    function inventory(args: string[]): unknown {
-        const timeout = deadline - Date.now();
-        if (timeout <= 0) return;
+    let deadline = Date.now() + 5000;
+    function run(args: string[], until = deadline): Listing {
+        const timeout = until - Date.now();
+        if (timeout <= 0) return {};
         try {
-            return JSON.parse(execFileSync(command!, [...prefix, ...args, '--json'], {
+            return { value: JSON.parse(execFileSync(command!, [...prefix, ...args, '--json'], {
                 cwd: root, env: { ...env, CODEX_HOME: root }, timeout, killSignal: 'SIGKILL',
                 encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true
-            }));
-        } catch {
-            return;
+            })) };
+        } catch (e) {
+            return { refused: refusal(e) };
         }
     }
-    const list = inventory(['plugin', 'list']);
-    if (!table(list) || !Array.isArray(list.installed)) return {};
+    const inventory = (args: string[]): unknown => run(args).value;
+    // Plugins from a marketplace Codex cannot list are left out. The others are served. The listings by
+    // name have five seconds of their own, which leaves the window for the servers as long as it was.
+    let named: number | undefined;
+    const list = pluginRows(extra => extra.length
+        ? run(['plugin', 'list', ...extra], (named ??= Date.now()) + 5000) : run(['plugin', 'list']), root);
+    if (!list?.installed) return {};
+    if (named !== undefined) deadline += Date.now() - named;
+    // A copy in a marketplace Codex refused to list may declare the same HTTP server.
+    let elsewhere: { names?: Set<string> } | undefined;
+    const shadowed = (name: string) => {
+        if (!list.broken.length) return false;
+        elsewhere ??= { names: cachedServerNames(root, list.broken) };
+        return !elsewhere.names || elsewhere.names.has(name);
+    };
     const candidates = new Map<string, Candidate | null>();
     for (const row of list.installed) {
         if (!table(row) || typeof row.enabled !== 'boolean' || typeof row.installed !== 'boolean') return {};
@@ -158,6 +172,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
         if (!candidate) continue;
         const expected = transportFor(candidate, env);
         if (!expected || personalCopy(personal, expected, root)) continue;
+        if (expected.type === 'streamable_http' && shadowed(name)) continue;
         const row = inventory(['mcp', 'get', name]);
         if (!table(row) || row.name !== name || row.enabled !== true || row.disabled_reason !== null || !table(row.transport)) continue;
         const t = row.transport;

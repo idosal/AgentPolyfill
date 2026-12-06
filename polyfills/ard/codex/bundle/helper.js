@@ -481,7 +481,7 @@ var ServiceClaims = class {
 
 // polyfills/events/codex/src/bundle-kit/inventory.ts
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync as lstatSync4, readFileSync as readFileSync2, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync as lstatSync4, readdirSync as readdirSync3, readFileSync as readFileSync2, realpathSync, statSync } from "node:fs";
 import { basename as basename3, dirname as dirname3, isAbsolute, join as join3, relative, resolve, sep as sep2 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -524,6 +524,81 @@ function installedCopy(row, home, entry) {
     if (table(servers)) return { root, name: row.name, id: row.name + "@" + row.marketplaceName, servers };
   } catch {
   }
+}
+function refusal(error) {
+  const e = error;
+  return typeof e.status === "number" && e.status !== 0 && e.signal == null && e.code === void 0;
+}
+function pluginRows(list, home) {
+  const rows = (v) => table(v) && Array.isArray(v.installed) ? v.installed : void 0;
+  const all = list([]);
+  if (!all.refused) {
+    const installed2 = rows(all.value);
+    return installed2 && { installed: installed2, refused: false, broken: [], empty: [] };
+  }
+  const none = { refused: true, broken: [], empty: [] };
+  let names;
+  try {
+    names = readdirSync3(join3(home, "plugins", "cache"), { withFileTypes: true }).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => d.name).sort();
+  } catch {
+    return none;
+  }
+  if (names.length > 64) return none;
+  const installed = [], broken = [], empty = [];
+  for (const name of names) {
+    const answer = list(["--marketplace", name]);
+    const part = rows(answer.value)?.filter((p) => table(p) && p.marketplaceName === name);
+    if (!part && !answer.refused) return none;
+    if (!part) broken.push(name);
+    else if (part.length) installed.push(...part);
+    else empty.push(name);
+  }
+  return { installed, refused: true, broken, empty };
+}
+function cachedServerNames(home, marketplaces) {
+  const names = /* @__PURE__ */ new Set();
+  const folders = (dir) => readdirSync3(dir, { withFileTypes: true }).filter((d) => d.isDirectory() || d.isSymbolicLink()).map((d) => join3(dir, d.name));
+  const add = (servers) => {
+    for (const key of Object.keys(servers)) names.add(key);
+  };
+  const read = (root, file) => {
+    if (!existsSync(resolve(root, file))) return;
+    const { mcpServers, ...rest } = readPluginFile(root, file);
+    add(table(mcpServers) ? { ...mcpServers, ...rest } : mcpServers === void 0 ? rest : { mcpServers, ...rest });
+  };
+  try {
+    let seen = 0;
+    for (const marketplace of marketplaces) {
+      for (const plugin of folders(join3(home, "plugins", "cache", marketplace))) {
+        for (const version2 of folders(plugin)) {
+          if (++seen > 256) return;
+          const root = realpathSync(version2);
+          read(root, ".mcp.json");
+          for (const manifest of [".codex-plugin/plugin.json", ".claude-plugin/plugin.json"]) {
+            if (!existsSync(join3(root, manifest))) continue;
+            const file = readPluginFile(root, manifest).mcpServers;
+            if (table(file)) add(file);
+            else if (typeof file === "string" && !isAbsolute(file)) read(root, file);
+            else if (file !== void 0 && typeof file !== "string") return;
+          }
+        }
+      }
+    }
+    return names;
+  } catch {
+    return;
+  }
+}
+function within(home, marketplace, paths) {
+  const actual = (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  };
+  const folder = join3(home, "plugins", "cache", marketplace), real = actual(folder);
+  return paths.some((path) => inside(folder, path) || inside(real, actual(path)));
 }
 var versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
 function versionParts(version2) {
@@ -588,23 +663,24 @@ function createInventory(family2, options2, choices) {
   const suffix = "-" + family2.key;
   const controlKeys = ["CODEX_HOME", "HOME", "PATH", ...options2.launcherEnv];
   const directChoiceVersion = versionParts(options2.directChoiceVersion);
-  function inventory2(kind, env) {
+  function listing(args, env, timeout = 5e3) {
     const bin = findCodex2(env);
-    if (!bin) return;
+    if (!bin || timeout <= 0) return {};
     try {
-      return JSON.parse(execFileSync(bin.command, [...bin.args, kind, "list", "--json"], {
+      return { value: JSON.parse(execFileSync(bin.command, [...bin.args, ...args], {
         encoding: "utf8",
         env,
-        timeout: 5e3,
+        timeout,
         killSignal: "SIGKILL",
         maxBuffer: 4 * 1024 * 1024,
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true
-      }));
-    } catch {
-      return void 0;
+      })) };
+    } catch (e) {
+      return { refused: refusal(e) };
     }
   }
+  const inventory2 = (kind, env) => listing([kind, "list", "--json"], env).value;
   function requiresBundle(path) {
     for (let dir = dirname3(path); dir !== dirname3(dir); dir = dirname3(dir)) {
       const cache = dirname3(dirname3(dirname3(dir)));
@@ -619,11 +695,19 @@ function createInventory(family2, options2, choices) {
     }
     return false;
   }
-  function installed(env) {
-    const list = inventory2("plugin", env);
-    if (!table(list) || !Array.isArray(list.installed)) return;
-    if (!list.installed.every((p) => table(p) && typeof p.name === "string" && typeof p.installed === "boolean" && typeof p.enabled === "boolean")) return;
-    return list.installed.filter((p) => p.installed && p.enabled);
+  const scans = /* @__PURE__ */ new WeakMap();
+  function installed(home, env) {
+    let deadline;
+    const list = pluginRows((extra) => {
+      const timeout = extra.length ? (deadline ??= Date.now() + 5e3) - Date.now() : 5e3;
+      return listing(["plugin", "list", "--json", ...extra], env, timeout);
+    }, home);
+    if (!list) return;
+    const { installed: all, ...scan } = list;
+    if (!all) return scan;
+    const valid = (p) => table(p) && typeof p.name === "string" && typeof p.installed === "boolean" && typeof p.enabled === "boolean";
+    if (!all.every(valid)) return;
+    return { ...scan, rows: all.filter((p) => p.installed && p.enabled) };
   }
   function permission(home, plugin, ask) {
     const answer = choice(choiceFile(home, plugin.id));
@@ -652,11 +736,57 @@ function createInventory(family2, options2, choices) {
     if (pkg.name !== marker) throw Error("Unknown bundle version");
     return versionParts(pkg.version);
   }
+  function holdsFull(home, marketplace) {
+    const absent = (e) => ["ENOENT", "ENOTDIR"].includes(String(e.code));
+    const dir = join3(home, "plugins", "cache", marketplace, family2.full);
+    try {
+      return readdirSync3(dir).some((version2) => {
+        try {
+          return readdirSync3(join3(dir, version2)).length > 0;
+        } catch (e) {
+          return !absent(e);
+        }
+      });
+    } catch (e) {
+      return !absent(e);
+    }
+  }
+  function verify(entry, home, env) {
+    if (familyOff(family2, env)) return { blockedBy: [] };
+    const scan = installed(home, env);
+    if (!scan) return { blockedBy: [] };
+    if (!scan.rows) return { blockedBy: [], refused: true };
+    if (scan.rows.some((p) => p.name === family2.full)) return { blockedBy: [] };
+    let path;
+    try {
+      path = realpathSync(entry);
+    } catch {
+      return { blockedBy: [] };
+    }
+    const spellings = [path, resolve(process.argv[1] ?? path)];
+    const blockedBy = [...scan.broken, ...scan.empty].sort().filter((name) => within(home, name, spellings) || holdsFull(home, name));
+    if (blockedBy.length) return { blockedBy };
+    const plan = planFor(path, home, env, scan);
+    return { plan, blockedBy, refused: scan.refused && !plan };
+  }
+  function unlisted(blockedBy, refused2) {
+    if (blockedBy.length) return `cannot list its plugins and lists none for ${blockedBy.join(", ")}`;
+    if (refused2) return "cannot list its plugins";
+  }
+  const said = /* @__PURE__ */ new Set();
   function bundlePlan(entry, home, env) {
-    if (familyOff(family2, env)) return;
-    const enabled = installed(env);
-    if (!enabled || enabled.some((p) => p.name === family2.full)) return;
-    const path = realpathSync(entry);
+    const { plan, blockedBy, refused: refused2 } = verify(entry, home, env);
+    const why = unlisted(blockedBy, refused2);
+    if (why && !said.has(why)) {
+      said.add(why);
+      process.stderr.write(`${family2.label}: Codex ${why}, so this copy stays off. Run codex plugin list to see why.
+`);
+    }
+    return plan;
+  }
+  function planFor(path, home, env, scan) {
+    const enabled = scan.rows ?? [];
+    const hidden = [...scan.broken, ...scan.empty];
     let owner;
     for (const row of enabled) {
       const plugin = installedCopy(row, home, path);
@@ -677,6 +807,9 @@ function createInventory(family2, options2, choices) {
     if (enabled.length > 128) return backup;
     const rows = inventory2("mcp", env);
     if (!Array.isArray(rows)) return { ...backup, rows: [] };
+    if (scan.refused) {
+      for (const row of rows) if (table(row)) scans.set(row, scan);
+    }
     const fallback = { ...backup, rows };
     try {
       const controls = (plugin) => {
@@ -692,6 +825,8 @@ function createInventory(family2, options2, choices) {
         if (!effective) continue;
         const plugin = row.name === owner.name && row.name + "@" + row.marketplaceName === owner.id ? owner : installedCopy(row, home);
         if (!plugin) return fallback;
+        const { root } = plugin;
+        if (plugin !== owner && hidden.some((name) => within(home, name, [root]))) continue;
         const declared = plugin.servers[key];
         const file = bundleEntry(plugin);
         if (!file && !launcherFile(declared)) continue;
@@ -720,7 +855,19 @@ function createInventory(family2, options2, choices) {
   }
   function pluginServers(home, env, personal, owner, inventoryRows) {
     if (!existsSync(join3(home, "plugins", "cache"))) return {};
-    const copies = () => (installed(env) ?? []).flatMap((p) => installedCopy(p, home) ?? []);
+    let scan = inventoryRows?.flatMap((row) => table(row) ? scans.get(row) ?? [] : [])[0], scanned = !!scan;
+    const current = () => {
+      if (!scanned) scan = installed(home, env);
+      scanned = true;
+      return scan;
+    };
+    const copies = () => (current()?.rows ?? []).flatMap((p) => installedCopy(p, home) ?? []);
+    const shadowed = (name) => {
+      const scan2 = current();
+      if (!scan2?.broken.length) return false;
+      scan2.elsewhere ??= { names: cachedServerNames(home, scan2.broken) };
+      return !scan2.elsewhere.names || scan2.elsewhere.names.has(name);
+    };
     const plugins = owner ? [owner] : copies();
     if (!plugins.length) return {};
     const rows = inventoryRows ?? inventory2("mcp", env);
@@ -735,6 +882,7 @@ function createInventory(family2, options2, choices) {
         if (!["unknown", "unsupported", "bearer_token"].includes(String(row.auth_status))) continue;
         const owners = (all ??= copies()).filter((p) => Object.hasOwn(p.servers, name));
         if (owners.length !== 1 || owners[0].name === family2.full || owner && owners[0].id !== owner.id) continue;
+        if (shadowed(name)) continue;
         const declared = owners[0].servers[name];
         if (!table(declared) || !isDeepStrictEqual(httpTransport(declared), row.transport)) continue;
         if (Object.values(personal).some((s) => table(s) && s.url === declared.url)) continue;
@@ -754,7 +902,7 @@ function createInventory(family2, options2, choices) {
     }
     return Object.fromEntries(found);
   }
-  return { requiresBundle, bundlePlan, pluginServers };
+  return { requiresBundle, bundlePlan, verify, unlisted, pluginServers };
 }
 
 // polyfills/events/codex/src/bundle-kit/index.ts
@@ -778,7 +926,10 @@ function createBundleKit(family2, options2) {
       const variable = [family2.off, ...family2.offAliases ?? []].find((key) => env[key] === "1");
       throw Error(`${family2.label} is disabled by ${variable}=1. Unset it, then run ${command}.`);
     }
-    const owner = inventory2.bundlePlan(entry, home, env)?.owner;
+    const { plan, blockedBy, refused: refused2 } = inventory2.verify(entry, home, env);
+    const owner = plan?.owner;
+    const why = inventory2.unlisted(blockedBy, refused2);
+    if (!owner && why) throw Error(`Codex could not verify this copy, because it ${why}. Run codex plugin list to see why.`);
     if (!owner) throw Error(`Codex could not verify this copy. Check CODEX_HOME, then run codex plugin list --json to find the enabled plugin and check that the full ${family2.label} plugin is off.`);
     const file = choices.choiceFile(home, owner.id);
     try {

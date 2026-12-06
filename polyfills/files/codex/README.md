@@ -143,6 +143,12 @@ It also skips a server that is another polyfill's bundled copy.
 Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
 to the helper and distinct from names in the server's `env` table. Entries
 that Codex cannot verify within the five-second discovery window are skipped.
+Codex refuses the plugin listing when it cannot load one configured
+marketplace. The helper then lists the plugins of each plugin-cache folder by
+name, within five more seconds, and leaves out the plugins of those Codex
+cannot list. It also leaves out an HTTP server that a plugin cached under a
+refused marketplace declares too. It finds no plugin servers when a listing
+by name gives no answer or the cache has more than 64 folders.
 The helper applies the effective `enabled_tools` and `disabled_tools` lists.
 File tool approval and server filters apply to both sources. `MCP_FILES_CONFIG`
 replaces both sources. Project-only and command-line settings are outside
