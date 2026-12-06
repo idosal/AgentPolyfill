@@ -1,0 +1,110 @@
+{
+  "extension": "apps",
+  "host": "pi",
+  "version": "0.1.0",
+  "folder": "vendor/apps",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "2d6a52cc52bed0890ea139820058653384170e0b1da190f891a741a190af4f1d"
+    },
+    {
+      "from": "bundle/bundled.js",
+      "to": "bundled.js",
+      "sha256": "067aefe39aa132b4d6c816d363b6f76527506b29765331eb33e572500ca7569f"
+    },
+    {
+      "from": "bundle/renderer/helper.mjs",
+      "to": "renderer/helper.mjs",
+      "sha256": "3a3b6e60ffdf639ba94e6e4dc5d891c7c0ea7fb886136979c3f90964ab09d0f8"
+    },
+    {
+      "from": "bundle/renderer/cell-frame.mjs",
+      "to": "renderer/cell-frame.mjs",
+      "sha256": "e95f9593a4d945b508447d7d311e11d0d873a07f118d4a0f2644398358c8c096"
+    },
+    {
+      "from": "bundle/renderer/strips-worker.mjs",
+      "to": "renderer/strips-worker.mjs",
+      "sha256": "c2e9ca0fbbb5a7d65379e3f51be4468068f9ade9694ecb0f0535a87d1d635d49"
+    },
+    {
+      "from": "bundle/renderer/playwright/index.js",
+      "to": "renderer/playwright/index.js",
+      "sha256": "a58fb2cec4293e7dcf73c58a179898a4f3986666451a19da4e731fa3af63265b"
+    },
+    {
+      "from": "bundle/renderer/playwright/index.mjs",
+      "to": "renderer/playwright/index.mjs",
+      "sha256": "3d36e2132d3c8b62397d23f0bb4177336aaee503203ae2a2c90fbeb5bf3317dd"
+    },
+    {
+      "from": "bundle/renderer/playwright/package.json",
+      "to": "renderer/playwright/package.json",
+      "sha256": "8243ae9fe675146825391eba8e2b06db88ea5ec94b8291a7394525965f3e7a32"
+    },
+    {
+      "from": "bundle/renderer/playwright/browsers.json",
+      "to": "renderer/playwright/browsers.json",
+      "sha256": "38368519e09a8a988fdfdcc5b352d269bee040d4536c1cbd0ede48ffa8dde4a4"
+    },
+    {
+      "from": "bundle/renderer/playwright/lib/bootstrap.js",
+      "to": "renderer/playwright/lib/bootstrap.js",
+      "sha256": "39dd64cc9472275d1b25c170fefa2a98353bcca598b741788faac2e6e15fc737"
+    },
+    {
+      "from": "bundle/renderer/playwright/lib/coreBundle.js",
+      "to": "renderer/playwright/lib/coreBundle.js",
+      "sha256": "874451b4e7acf90cda4330be42db2259c9e5036c22150f18016f04768434234c"
+    },
+    {
+      "from": "bundle/renderer/playwright/lib/utilsBundle.js",
+      "to": "renderer/playwright/lib/utilsBundle.js",
+      "sha256": "897440163be29ea4c73c6203ce2fc244aebb2916839d37b8591a94b72d929a0a"
+    },
+    {
+      "from": "bundle/renderer/playwright/lib/utilsBundle.js.LICENSE",
+      "to": "renderer/playwright/lib/utilsBundle.js.LICENSE",
+      "sha256": "0b85cf59012e8a11c869ed21b61724e934f10222dfb29e95412bf0b8a8d341b1"
+    },
+    {
+      "from": "bundle/renderer/playwright/ThirdPartyNotices.txt",
+      "to": "renderer/playwright/ThirdPartyNotices.txt",
+      "sha256": "a549d329bad8806fe279f0ecae0fc0270dec7e7c2dc8ec10f90e394f7c32b144"
+    },
+    {
+      "from": "bundle/renderer/host/host.js",
+      "to": "renderer/host/host.js",
+      "sha256": "770df8c958128a7332afc957cf56a88b48a1172f46a1434c21ea23e6bff82c0f"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "fd49d34de0c8dea0c3c032bd40a51ec6373b4d4463b7817c463d76863aa360ca"
+    },
+    {
+      "from": "bundle/LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "6ed993ad959d917bd2f234b751bbcc4b22128ead795f2e7536acef90feb527ce"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": "package.json",
+        "path": [
+          "pi",
+          "extensions"
+        ],
+        "append": "./{folder}/bundled.js"
+      }
+    ]
+  }
+}

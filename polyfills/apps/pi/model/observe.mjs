@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRouter } from "../routing.mjs";
 import { nativeBridge } from "../native.mjs";
 
 export async function observe() {
@@ -31,5 +32,21 @@ export async function observe() {
   trace.push({ action: "Connect", params: [true] });
   assert.equal((await read()).tools.length, 1);
   trace.push({ action: "Use" });
-  return [trace];
+  nativeBridge.interactive = false;
+  owner.entry.scope = "extension";
+  const router = createRouter();
+  const group = router.add(() => true);
+  group.bridge.interactive = true;
+  router.catalog(owner, client, [definition(1)]);
+  const scoped = await router.call(owner, client, "open", {}, {});
+  const bound = group.bridge.take(scoped.content);
+  assert.equal((await bound.resource("tools/list", {})).tools.length, 1);
+  group.stop();
+  await assert.rejects(bound.resource("tools/list", {}));
+  return [trace, [
+    { state: { permitted: true } },
+    { action: "Open", state: { origin: 1 } },
+    { action: "Use", state: { read: true } },
+    { action: "Withdraw", state: { permitted: false } },
+  ]];
 }

@@ -6,11 +6,11 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
-const helper = fileURLToPath(new URL('../claude-code/mod/helper/helper.mjs', import.meta.url));
+const defaultHelper = fileURLToPath(new URL('../claude-code/mod/helper/helper.mjs', import.meta.url));
 
 // The root Pi package installs without npm dependencies. Check the renderer
 // from its own module location before the session negotiates Apps support.
-export function rendererSetupMessage() {
+export function rendererSetupMessage(helper = defaultHelper) {
     const resolve = createRequire(helper).resolve;
     try {
         resolve('@modelcontextprotocol/sdk/client/index.js');
@@ -31,7 +31,7 @@ export function originalMcpResult(result) {
 }
 
 /** @param {any} options */
-export async function openRenderer({ server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal, native, kittyGraphics = false, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true }) {
+export async function openRenderer({ helper = defaultHelper, onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal, native, kittyGraphics = false, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true }) {
     const runtimeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
         /^(PATH|HOME|USERPROFILE|TMP|TEMP|TMPDIR|LANG|LC_.*|TZ|TERM|COLORTERM|COLORFGBG|DISPLAY|WAYLAND_DISPLAY|XDG_(RUNTIME|CONFIG|CACHE)_HOME|XDG_RUNTIME_DIR|SYSTEMROOT|WINDIR|LOCALAPPDATA|APPDATA|PROGRAMFILES.*|PROGRAMDATA|MCP_APPS_CLI_.*)$/i.test(key)));
     const child = spawn(process.execPath, [helper, '--pi', '--cwd', cwd], {
@@ -47,6 +47,7 @@ export async function openRenderer({ server, config, tool, input, result, cwd, c
     child.stdin.end(JSON.stringify({server, config}));
     const ready = Promise.withResolvers();
     const closed = Promise.withResolvers();
+    onChild?.(closed.promise);
     const lines = createInterface({ input: child.stdout });
     child.once('error', ready.reject);
     child.once('close', () => {
