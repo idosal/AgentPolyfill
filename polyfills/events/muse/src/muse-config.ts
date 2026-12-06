@@ -1,7 +1,7 @@
 // Reuse user-selected stdio and HTTP connections from Muse settings. Managed credentials
 // and environment substitutions require host support and stay unavailable here.
 import { readConfig, securePublisher } from '../../../../tools/muse-grok/config.ts';
-import { pluginServers } from './plugin-servers.ts';
+import { pluginServers } from './muse-plugins.ts';
 import { spawnSync } from 'node:child_process';
 import { lstatSync, accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';

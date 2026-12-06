@@ -2,11 +2,12 @@ import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '../../codex/src/mcp-server.ts';
 import { inbox } from './inbox.ts';
+import { eventsFamily } from './bundle-family.ts';
 import { museStateDir } from './muse.ts';
 
 const owner = process.env.MUSE_PLUGIN_ID;
-if ((owner && owner !== 'mcp-event-monitor') || process.argv[2]?.startsWith('--events=') ||
-    basename(fileURLToPath(import.meta.url)) === 'events-bundle.mjs') {
+if ((owner && owner !== eventsFamily.full) || process.argv[2]?.startsWith('--' + eventsFamily.key + '=') ||
+    basename(fileURLToPath(import.meta.url)) === eventsFamily.marker) {
     const { runBundle } = await import('./bundled.ts');
     await runBundle();
 } else {

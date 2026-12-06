@@ -5,6 +5,7 @@
   "version": "0.3.2",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/recurring.test.ts",
+    "typecheck": "node ../codex/node_modules/typescript/bin/tsc -p tsconfig.json",
     "test:host": "node test/real-bundles.ts && python3 -B test/terminal-choice.py"
   },
   "dependencies": {

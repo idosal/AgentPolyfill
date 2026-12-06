@@ -1,0 +1,4 @@
+{
+  "extends": "../../../tools/muse-grok/tsconfig.json",
+  "include": ["src/**/*.ts"]
+}

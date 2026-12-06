@@ -38,7 +38,7 @@
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:95c7d559eab598aaa382acbd6e8adebcf2fa20f03f8e8282e15854347f800fa0"
+        "digest": "sha256:c4656cc18b0f333db366e1dc848a9ac6baa490606a824bf6c2561fc9c4e2afb8"
       },
       "availability": {
         "status": "available"
@@ -52,7 +52,7 @@
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:be24d5bc2390e8f937694d2634b832f2b20355e9ec4cb89c4c08cc630ca62691"
+        "digest": "sha256:57b3fb69147e8f6dda1c519834c7dd4e07791bd4513a4f90d4c4f4fffb0f3c80"
       },
       "availability": {
         "status": "available"
@@ -66,7 +66,7 @@
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:22440bd179520e3abe1265dabb99c801a888226483851a5079b16c916dc1c8a6"
+        "digest": "sha256:7e90eeabe3445d689286db9a2a7e0ae90baf749b9dfac1d6f8165ea7b1da3a38"
       },
       "availability": {
         "status": "available"
@@ -80,7 +80,7 @@
         "source": "polyfills/files/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:b69bf1ff62e8482a113991c488e3df69be78380a4951434ee0603560cfb161c7"
+        "digest": "sha256:5e4f7c2af51d7b723bb8faaea0187c90590ae2e082802e74b61c54d574a6108a"
       },
       "availability": {
         "status": "available"

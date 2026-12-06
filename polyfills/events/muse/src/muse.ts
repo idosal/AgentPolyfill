@@ -9,19 +9,12 @@ import { unshowable, visible } from '../../pi/src/words.ts';
 import { findMuse, museManaged, readSessionServers, serverChoice, serverEnabled } from './muse-config.ts';
 import { withSessionLock } from './session-lock.ts';
 import { VERSION } from './version.ts';
+import { museSession } from './bundle-kit/session.ts';
+
+export { SESSION_ID, museSession } from './bundle-kit/session.ts';
 
 type Json = Record<string, unknown>;
 const isTable = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-
-/** A Muse session id, as MUSE_SESSION_ID and a hook's `session_id` give it: a UUID. */
-export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The session this process serves, or undefined when Muse did not say. */
-export function museSession(env: NodeJS.ProcessEnv = process.env): string | undefined {
-    const id = env.MUSE_SESSION_ID?.trim();
-    return id && SESSION_ID.test(id) ? id.toLowerCase() : undefined;
-}
 
 /** Where the plugin keeps its state in Muse: the data folder Muse gives the plugin (removed with `muse plugins remove --delete-data`). */
 export function museStateDir(env: NodeJS.ProcessEnv = process.env): string {
