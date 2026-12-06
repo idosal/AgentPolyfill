@@ -32,7 +32,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "f6a919108113b4ff4b8ee8d502ff48cb547cddb9b8f905eb4d02141981567d17"
+      "sha256": "083b007822ba085a55d47c8a8b7e5b28b24208a44a4161de5bc1764aae202420"
     }
   ],
   "entry": {

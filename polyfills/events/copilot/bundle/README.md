@@ -9,7 +9,9 @@ in the session when they do. Installing the plugin supplies its own copy.
 
 With experimental mode on, Copilot can ask permission to launch two extensions.
 One checks which plugins are installed. The other serves Events while the session
-is open. One copy can do that work for several plugins that carry Events.
+is open. The first exits when its check is done, and Copilot CLI 1.0.121 then
+lists it as `failed`. Events is working while the second is running.
+One copy can do that work for several plugins that carry Events.
 If the plugin asks to turn Events on, you can choose Not now or Turn on.
 Without experimental mode neither extension loads or shows a notice.
 The plugin's own server still works.

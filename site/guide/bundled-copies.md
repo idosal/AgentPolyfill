@@ -17,7 +17,9 @@ declare, or the sites they list for discovery. Your personal servers stay
 outside the copy. A plugin whose author chose to keep it separate uses its
 own copy. In Copilot CLI, an extension that exits because another copy is
 serving can show as **failed**. Its servers are available through the copy
-that stayed on. If you install and enable the full polyfill, it takes over from
+that stayed on. The extension named `<plugin>-<family>-inventory` shows as
+**failed** too once it has checked which plugins the session uses, and the
+copy is working while `<plugin>-<family>` is running. If you install and enable the full polyfill, it takes over from
 every copy of that family. The README beside the copy names the commands it
 runs and the files it writes for your host.
 

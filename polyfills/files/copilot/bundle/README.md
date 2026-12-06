@@ -9,6 +9,8 @@ your computer.
 
 In experimental mode Copilot can ask to launch two extensions for this plugin.
 One checks the plugins in the session. The other provides three Files tools.
+The first exits when its check is done, and Copilot CLI 1.0.121 then lists it
+as `failed`. Files is working while the second is running.
 Copies start by default. A plugin can ask first, with “Not now” and “Turn on”
 as the choices. One copy can serve several plugins that carry Files. An
 enabled installation of the full mcp-files plugin takes over.

@@ -212,7 +212,7 @@ says which host it is for.
 | --- | --- |
 | Claude Code | Node 20 or later, or Bun |
 | Codex | Node 20 or later on the PATH Codex runs with |
-| Copilot CLI | Experimental mode, which is what lets Copilot load a plugin's extensions. Changing an answer needs Node 22.13 or later |
+| Copilot CLI | Experimental mode, which is what lets Copilot load a plugin's extensions. Changing an answer needs Node 22.13 or later. Copilot lists `<plugin>-events-inventory` as **failed** once it has checked which plugins the session uses, and Events is working while `<plugin>-events` is running |
 | Pi | Pi's built-in MCP extension, enabled |
 | OpenCode | OpenCode 2.4 or later. The question and the palette entry need a local terminal. In OpenCode Desktop, in a remote workspace or with `--server`, a copy that asks first stays off |
 | Hermes | `allow_gateway_injection` granted to the plugin in Hermes's settings. Without it the copy offers no Events tools. `/<plugin>-events` gives the `hermes config set` command that grants it |

@@ -18,6 +18,7 @@ and can wake this session when a task finishes or needs your input.
 By default the newest participating copy serves the plugins that carry Tasks.
 Copilot CLI 1.0.121 lists the other plugins’ Tasks extensions as `failed` when they
 exit after the election. Their servers are available through the elected copy.
+It lists the extension that checks the plugins the same way once that check is done.
 A plugin can ask to turn its copy on first or keep its servers separate.
 Installing and enabling the full `mcp-tasks` plugin takes over for all copies.
 
