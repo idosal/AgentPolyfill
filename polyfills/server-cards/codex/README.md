@@ -373,6 +373,33 @@ result differs.
 | `plugin/` | What Codex installs: `.codex-plugin/plugin.json`, `.mcp.json`, a skill and `dist/server.mjs`. |
 | `test/` | The adapter tests, their harness and the `claude-code/testing` stand-in. |
 
+### Describe cards for a plugin's origins
+
+`scopedTools({ origins, hostName, addCommand })` in `src/scoped/tools.ts` returns
+one read-only tool, `cards_discover_mcp_servers`. Its `domain` argument accepts
+a domain or page URL. It checks the cards and displays each usable remote's
+add command as text. The host supplies a pure `addCommand(plan, remote)`
+formatter that quotes the checked name, URL and headers for its shell and returns
+`undefined` for a remote it cannot add. Looking up a card reads public
+documents and never reads or writes the person's server configuration.
+
+Pass the plugin's `bundle.json` origins array. `normalizeOrigins(list)`
+accepts up to 64 absolute HTTPS origins, with an optional trailing slash.
+HTTP is allowed on localhost, IPv4 loopback and `[::1]`. User information,
+paths, queries and fragments invalidate the entire list. An invalid or empty
+list offers no tool. For several plugins, pass `mergeOrigins([listA, listB])`
+as `origins`. Its `values` hold the unique origins in declaration order.
+Each member has its own limit and an invalid member contributes nothing.
+
+The shared hook function `createScopedDescribe(options, fetchImpl?)` in
+`../claude-code/mod/hooks/scoped/describe.ts` returns a handler or `undefined`.
+Calling the handler with a target returns `{ discovery, text }` or `{ error }`.
+It checks the exact normalized origin before the first request and reads
+linked catalogs and cards only on that same origin. All redirects are refused.
+Both factories take an optional standard Fetch implementation that supports
+manual redirects. Claude Code's `$.http.fetch` follows redirects internally
+and cannot serve as that transport.
+
 ## Licence
 
 Apache-2.0, like the rest of this repository ([LICENSE](../../../LICENSE)).
