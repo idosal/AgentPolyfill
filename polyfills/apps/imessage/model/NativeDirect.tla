@@ -1,5 +1,7 @@
 ---- MODULE NativeDirect ----
 EXTENDS Naturals
+\* RequireEnrollment is TRUE in the shipped design; FALSE is the altered control.
+CONSTANT RequireEnrollment
 VARIABLES eligible, enrolled, stage, opens, confirmations, submissions
 vars == <<eligible, enrolled, stage, opens, confirmations, submissions>>
 Init == /\ eligible \in BOOLEAN /\ enrolled \in BOOLEAN
@@ -7,7 +9,7 @@ Init == /\ eligible \in BOOLEAN /\ enrolled \in BOOLEAN
 Invoke == /\ stage = "new" /\ opens' = 1
           /\ stage' = IF eligible THEN "ready" ELSE "text"
           /\ UNCHANGED <<eligible, enrolled, confirmations, submissions>>
-Claim == /\ stage = "ready" /\ stage' = IF enrolled THEN "sealed" ELSE "offer"
+Claim == /\ stage = "ready" /\ stage' = IF enrolled \/ ~RequireEnrollment THEN "sealed" ELSE "offer"
          /\ submissions' = submissions + 1
          /\ UNCHANGED <<eligible, enrolled, opens, confirmations>>
 Accepted == /\ stage = "offer" /\ stage' = "waiting"
@@ -31,4 +33,6 @@ BoundDelivery == (stage \in {"sealed","view"}) => (enrolled /\ eligible /\ opens
 OneConfirmation == confirmations <= 1
 NoDuplicate == submissions <= 1 + confirmations
 TextFallback == stage = "text" => submissions = 0
+\* Witness, expected to be violated: a sealed reply opens in the recipient's view.
+NeverOpened == stage # "view"
 ====
