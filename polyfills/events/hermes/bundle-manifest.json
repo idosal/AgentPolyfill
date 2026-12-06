@@ -32,12 +32,22 @@
     {
       "from": "plugin/_bundled.py",
       "to": "_bundled.py",
-      "sha256": "3b6af49a90b188e8a4cc86110e1a93830dfb46bcd082ac6c3bcb0fef16ad6560"
+      "sha256": "6d135dd1cdcdc832b49267fb0d051622b80b2341c3ff1c73940e07bea43233e2"
     },
     {
       "from": "plugin/_choice.py",
       "to": "_choice.py",
-      "sha256": "8bd124b89e1ef02bb90c8340e583dff5850d12fabbf59439b40c0aeebf2d1b35"
+      "sha256": "6539eaba2b9d2a73620ce1d814d7b759416931a5791378ebf6fa4932fe5ea428"
+    },
+    {
+      "from": "plugin/_bundle_kit.py",
+      "to": "_bundle_kit.py",
+      "sha256": "d44e46ecdcd78228c58a73f16029a81bf2f7345d1955e263bafa4f80ed9d1be3"
+    },
+    {
+      "from": "plugin/_bundle_choice.py",
+      "to": "_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
     },
     {
       "from": "plugin/dist/helper.mjs",
