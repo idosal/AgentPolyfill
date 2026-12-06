@@ -1,0 +1,112 @@
+{
+  "extension": "ard",
+  "host": "claude-code",
+  "version": "0.1.8",
+  "folder": "vendor/ard",
+  "files": [
+    {
+      "from": "src/hooks/ard-bundled.ts",
+      "to": "hooks/ard-bundled.ts",
+      "sha256": "fdb48496df1018edcf77e129949c0a281a5de06b679276601c70bef48ff8762f"
+    },
+    {
+      "from": "src/hooks/family.ts",
+      "to": "hooks/family.ts",
+      "sha256": "e41556759273ff636340726415afa43d624035edd75dd21483c21e68e66ffd53"
+    },
+    {
+      "from": "src/hooks/bundle-host.ts",
+      "to": "hooks/bundle-host.ts",
+      "sha256": "b8886cfb7eba96e3592b04fab9615b4d3e2e122364beb2691e106b03d3863e37"
+    },
+    {
+      "from": "src/hooks/kit/bundle.ts",
+      "to": "hooks/kit/bundle.ts",
+      "sha256": "cc1502541c06e8d33622645d02b1cb4382eff7429b3f95ff951fa2b6f3dc62b7"
+    },
+    {
+      "from": "src/hooks/kit/host.ts",
+      "to": "hooks/kit/host.ts",
+      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+    },
+    {
+      "from": "src/hooks/kit/discovery.ts",
+      "to": "hooks/kit/discovery.ts",
+      "sha256": "1cb8daea4401ece0d4540485a79c63eaa80736d0c92ceafe14b7929905bad188"
+    },
+    {
+      "from": "src/hooks/kit/layout.ts",
+      "to": "hooks/kit/layout.ts",
+      "sha256": "c0fa95dac04b25d677971f1ca9f0040c7853f5c2b40045fc982c5eebc865a177"
+    },
+    {
+      "from": "bundle/hooks/kit/policy.js",
+      "to": "hooks/kit/policy.js",
+      "sha256": "10d282b47c375299eb4137d8ff1f50dd551e5bb5ee35a89f79c17f564cd04156"
+    },
+    {
+      "from": "src/hooks/kit/policy.d.ts",
+      "to": "hooks/kit/policy.d.ts",
+      "sha256": "53c92a0b5c8b656a3c156de85cf039b4d7b968a2c9c13b22a220a21e1428f5f4"
+    },
+    {
+      "from": "bundle/dist/claims.js",
+      "to": "dist/claims.js",
+      "sha256": "a317b7cd863f4059125d1a3d6ebc3e9853c54d6a9ae14e7c78638560931a7985"
+    },
+    {
+      "from": "bundle/dist/scoped.js",
+      "to": "dist/scoped.js",
+      "sha256": "ad8639c66c392bfe684b65169316c94e6b5df840e7fa4627f10c93b8f3dfaa57"
+    },
+    {
+      "from": "bundle/dist/package.json",
+      "to": "dist/package.json",
+      "sha256": "bf1fc64e12728b4abe6fc1d77d6cb8625ad78ec3ce5a46687e9b5863a5ccb435"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "c1ebda764943683cc686003085fff8b76a6367fe4670489fb740ae388256e4e4"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "f4b58e8aa31eda49fadd0551ff9ef498aa1165c418348f6046ef379202aa41f8"
+    }
+  ],
+  "entry": {
+    "claudeHook": {
+      "file": "{folder}/hooks/ard-bundled.ts",
+      "export": "register",
+      "hooks": "registerHooks",
+      "plugins": "sessionPlugins",
+      "as": "ard"
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}
