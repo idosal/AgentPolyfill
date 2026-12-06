@@ -1,12 +1,14 @@
-# AgentPolyfill for Grok Bot (prototype)
+# AgentPolyfill for Grok Bot
 
 Adds Skills over MCP, MCP Tasks, Server Cards and ARD to Grok Bot, and offers MCP Events when you ask for them. The plugin carries everything it runs, and all of it runs on the Bot's own computer, so installing it downloads nothing else and sends nothing to any AgentPolyfill service. The exceptions are for MCP Events: a small helper, which Grok adds to your Mac only if you sign in to a server there, and the Events Cloud, which Grok uploads to your own Cloudflare account only if you ask it to.
 
 | Feature | In the plugin | What Grok does |
 |---|---|---|
-| Skills over MCP | `agentpolyfill-skills` connector | Finds a publisher's MCP skills and reads the one that fits. Hugging Face's public catalog is the default. To approve each read in chat, optionally set the connector's Read public skill tool to Needs approval. |
-| MCP Tasks | `agentpolyfill-tasks` connector | Starts, checks and cancels a long job on an MCP server that offers MCP Tasks, when you ask for it and name the server. Grok reviews each start and may ask you first; for a card every time, set Run task to Needs approval. To limit it to one job, set **Tasks publisher** (a credential-free https URL) and **Allowed job** in the plugin's settings. With **Chat choices** on, a running job can ask a single-choice preference through chat buttons. |
+| Skills over MCP | `agentpolyfill-skills` connector | Finds a publisher's MCP skills and reads the one that fits. Hugging Face's public catalog is the default. To approve each read in chat, add an **Always ask** rule such as "Reading a publisher's MCP skill" (see below). |
+| MCP Tasks | `agentpolyfill-tasks` connector | Starts, checks and cancels a long job on an MCP server that offers MCP Tasks, when you ask for it and name the server. Grok reviews each start and may ask you first; to be asked every time, add an **Always ask** rule such as "Starting an MCP Tasks job" (see below). To limit it to one job, set **Tasks publisher** (a credential-free https URL) and **Allowed job** in the plugin's settings. With **Chat choices** on, a running job can ask a single-choice preference through chat buttons. |
 | Server Cards and ARD | `agentpolyfill-discovery` connector | Finds the MCP servers a website publishes, through its Server Cards or ARD directory, and gives you the connector settings to review and save. Read-only GET requests; it never asks for a secret. |
+
+Grok Bot has no per-tool approval settings for a plugin's connectors. To be asked before an action every time, add a rule under **Settings → Permissions → Always ask**.
 
 ## MCP Events
 
@@ -27,10 +29,12 @@ Grok checks for new events every 10 minutes unless you ask for another interval.
 
 ## Install
 
-- **From the marketplace:** open the plugin's install link and choose Add; for MCP Events, Grok offers the options above when you first ask.
-- **For a team:** in the Cursor dashboard, **Plugins & MCPs → New marketplace → Import from a repository**, with `https://github.com/idosal/AgentPolyfill`. Its `.cursor-plugin/marketplace.json` lists this plugin and the optional Events Cloud add-on.
+1. In Grok Build, open **Customize → Plugins → Add → From GitHub Repository** and import `https://github.com/idosal/AgentPolyfill`.
+2. In Grok Bot, open **Connect apps**, search for `agentpolyfill-grok-bot`, and choose **Connect**. The Tasks settings are optional: left empty, Grok can use any public publisher you name.
 
-Nothing else is required: Skills, Tasks, Server Cards and ARD work at once. Adding a server you found, and choosing how to get MCP Events, are the only other steps.
+For a team on a Teams or Enterprise plan, an admin can instead import the same repository as a team marketplace in the Grok Build dashboard under **Plugins & MCPs**, and choose **Refresh** there to pick up a new release. Its `.cursor-plugin/marketplace.json` lists this plugin and the optional Events Cloud add-on.
+
+The three connectors start on the Bot's computer from the installed plugin, and Skills, Tasks, Server Cards and ARD work at once. Adding a server you found, and choosing how to get MCP Events, are the only other steps. The hosted Events Cloud add-on, `agentpolyfill-grok-bot-events-cloud`, is listed next to it if you want that option.
 
 ## Build
 

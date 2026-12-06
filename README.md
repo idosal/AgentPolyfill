@@ -97,6 +97,8 @@ from Hugging Face and uses its reference files to answer.
 
 [Muse Code and Grok Bot](docs/muse-grok.md) have adapters for Skills, Tasks, Events, Server Cards and ARD. The guide describes what each host can do and includes recordings. Muse Personal Agent and Grok Build were not tested.
 
+On Grok Bot, the [AgentPolyfill plugin](plugins/grok-bot) adds Skills, Tasks, Server Cards and ARD in one install and offers MCP Events when you ask for them.
+
 ## Polyfills
 
 Select a host adapter for its install commands, examples and limits.

@@ -220,6 +220,8 @@ The Files plugin saves a file an MCP tool returns, outside the conversation. It 
 
 ## Set up Grok Bot
 
+The [AgentPolyfill plugin](../plugins/grok-bot) installs Skills, Tasks, Server Cards and ARD in one step and offers MCP Events when asked. The setups below configure each piece by hand, for a self-hosted service or a team distribution.
+
 **Server Cards and ARD.** From the repository root run the standalone helper. It sends read-only discovery requests and prints the destination, header fields and OAuth information. Use `--server` to choose between multiple entries. Add `--ard` for an ARD lookup. The private team skill tells Grok to offer matching servers and listed public values as chat choices. Skipping ends discovery. Selecting an option prepares connection details. The owner can then review and send a credential-free install draft, or save the connector in **Connect apps**. ARD supports domain lookup only.
 
 ```sh
