@@ -43,7 +43,7 @@ extension, which these hosts don't support natively yet:
 ```
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-server-cards@agent-polyfill
 ```
 

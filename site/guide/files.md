@@ -28,7 +28,7 @@ carry [Files for its own servers](./bundled-copies#files).
 ### Codex
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-files@agent-polyfill
 ```
 

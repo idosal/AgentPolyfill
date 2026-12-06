@@ -26,12 +26,12 @@ profiles. [Anthropic’s requirements and UI limits](https://code.claude.com/doc
 ### Codex
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-tasks@agent-polyfill
 ```
 
-Requires Codex 0.172+ and Node 20+. For a local checkout, pass its path to
-`codex plugin marketplace add`. [Codex setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex).
+Requires Codex 0.172+ and Node 20+. For a local checkout, pass its path alone to
+`codex plugin marketplace add`, without `--sparse`. [Codex setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex).
 
 ### Pi
 

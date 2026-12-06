@@ -23,7 +23,7 @@ doesn't send files. Codex doesn't support the extension itself yet. Details are 
 Add the [AgentPolyfill](../../../README.md) marketplace and install the plugin.
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-files@agent-polyfill
 ```
 

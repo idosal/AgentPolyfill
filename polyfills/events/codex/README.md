@@ -6,7 +6,7 @@ and act when one fires, even while the session sits idle with nobody typing.
 <a href="https://agentpolyfill.com/media/events.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/events.jpg">
-    <img src="../../../docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
   </picture>
 </a>
 
@@ -22,7 +22,7 @@ own servers yet. Details are in [Spec and conformance](#spec-and-conformance).
 ## Install
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-events@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-events@agent-polyfill
 ```
 
 The first command adds the [AgentPolyfill](../../../README.md) marketplace,

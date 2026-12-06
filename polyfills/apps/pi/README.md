@@ -36,26 +36,26 @@ Set `MCP_APPS_OFF=1` before launching Pi to disable the adapter.
 Follow a fullscreen Pi session in Kitty from the first tool call through both
 approvals. Once the satellite appears, dragging rotates it and scrolling zooms in.
 
-<a href="../../../docs/media/demos/apps-pi-3d.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-3d.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-3d.jpg">
-    <img src="../../../docs/media/demos/apps-pi-3d.gif" alt="Pi shows the inspection and access prompts, opens the satellite, then rotates and zooms it in response to mouse input.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-3d.gif" alt="Pi shows the inspection and access prompts, opens the satellite, then rotates and zooms it in response to mouse input.">
   </picture>
 </a>
 
-[Play the 22-second 3D walkthrough](../../../docs/media/demos/apps-pi-3d.mp4).
+[Play the 22-second 3D walkthrough](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-3d.mp4).
 
 The clock walkthrough shows both opening prompts and keyboard navigation.
 Refreshing the clock asks for a separate tool approval and displays a new server timestamp.
 
-<a href="../../../docs/media/demos/apps-pi.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi.jpg">
-    <img src="../../../docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
   </picture>
 </a>
 
-[Watch the 18-second clock walkthrough](../../../docs/media/demos/apps-pi.mp4).
+[Watch the 18-second clock walkthrough](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4).
 
 ### Play Arcade
 
@@ -76,8 +76,8 @@ character cells, launch `PI_IMAGE_PROTOCOL=none pi`.
 
 | Kitty graphics | Character cells |
 | --- | --- |
-| <a href="../../../docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="../../../docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="../../../docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="../../../docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
-| [Play the 18-second Kitty recording](../../../docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](../../../docs/media/demos/apps-pi-arcade-cells.mp4) |
+| <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
+| [Play the 18-second Kitty recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4) |
 
 ## Compatibility
 

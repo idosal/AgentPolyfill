@@ -8,7 +8,7 @@ skill once.
 <a href="https://agentpolyfill.com/media/skills.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/skills.jpg">
-    <img src="../../../docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
   </picture>
 </a>
 
@@ -29,7 +29,7 @@ met in Codex: see [Limits](#limits). Both forms share their client logic, in
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-skills@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-skills@agent-polyfill
 ```
 
 That adds the [AgentPolyfill](../../../README.md) marketplace and installs the

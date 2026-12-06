@@ -31,10 +31,12 @@ Claude Code 2.1.332 added native Skills support in beta. See the
 ### Codex
 
 Use Codex 0.170+ with Node.js 20+ on its `PATH`. Skills was tested on Codex
-0.172. Add the marketplace once, then run the install commands you need:
+0.172. Add the marketplace once, then run the install commands you need. The
+two `--sparse` paths fetch the plugins alone; without them Codex downloads the
+whole repository and its history:
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-events@agent-polyfill
 codex plugin add mcp-skills@agent-polyfill
 codex plugin add mcp-server-cards@agent-polyfill
@@ -206,9 +208,17 @@ covers the install kit, updates and private publishers.
 
 ### Grok Bot
 
-Install the Skills and Tasks connectors through Grok Bot’s **Connect apps**.
-Set up the Events watcher separately and link it to a Grok routine. The
-commands below use a repository clone and Node.js 22.18+.
+Install the [AgentPolyfill plugin](https://github.com/idosal/AgentPolyfill/tree/main/plugins/grok-bot).
+In Grok Build, open **Customize → Plugins → Add → From GitHub Repository** and
+import `https://github.com/idosal/AgentPolyfill`. Then, in Grok Bot, open
+**Connect apps**, search for `agentpolyfill-grok-bot` and choose **Connect**.
+Skills, Tasks, Server Cards and ARD work at once, and Grok offers the ways to
+get MCP Events when you first ask.
+
+To set up each connector yourself instead, install the Skills and Tasks
+connectors through Grok Bot’s **Connect apps**. Set up the Events watcher
+separately and link it to a Grok routine. The commands below use a repository
+clone and Node.js 22.18+.
 The Skills and basic Tasks trials used Grok Bot 1.3.0. The interactive Tasks recordings used 1.4.0 for macOS.
 
 - **Events.** A watcher on your own machine sends alerts to a webhook-only

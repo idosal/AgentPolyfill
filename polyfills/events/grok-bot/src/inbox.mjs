@@ -195,6 +195,20 @@ export class RoutineInbox {
         this.state = next;
         return payload;
     }
+    // A refused wake started no run. Recording that lets a restart send the same batch again.
+    refuse(until) {
+        const a = this.state.attempt;
+        this.save({ ...this.state, attempt: { ...a, refusedUntil: until, refusals: (a.refusals ?? 0) + 1 } });
+    }
+    // Clear the refusal before sending again, so a stop during that post leaves the batch held.
+    resend() {
+        const { refusedUntil, ...attempt } = this.state.attempt;
+        this.save({ ...this.state, attempt });
+    }
+    save(next) {
+        this.put('delivery', next);
+        this.state = next;
+    }
     accept(ref, now = Date.now()) {
         const a = this.state.attempt;
         if (!a || ref !== this.reference(this.state, a.first, a.last)) throw Error('Batch does not match the held delivery.');
@@ -230,6 +244,7 @@ export function inboxStatus(dir) {
         return {
             pending: count(a?.last ?? s.through, Number.MAX_SAFE_INTEGER),
             heldBatch, heldIdentifiers,
+            ...(a?.refusedUntil && { refused: { times: a.refusals, resendAfter: new Date(a.refusedUntil).toISOString() } }),
             heldEvents: a ? count(a.first - 1, a.last) : 0,
             lastAccepted: s.lastAccepted ?? null,
             acceptedThrough: s.through

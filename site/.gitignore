@@ -3,17 +3,9 @@ node_modules/
 .vitepress/dist/
 .wrangler/
 # Copied, encoded or downloaded by scripts/media.mjs at build time (see media.json).
+# No video is committed here: they are on the media branch.
 public/media/*.mp4
 public/media/tasks-codex.jpg
 public/media/grok-tasks-badge.jpg
 public/media/grok-tasks-report.jpg
 public/media/grok-skills-in-chat.jpg
-# The launch video and the polyfill cuts ("launch" and "cuts" in media.json) are
-# committed, so Cloudflare can build the site from git alone.
-!public/media/launch.mp4
-!public/media/launch-720.mp4
-!public/media/events.mp4
-!public/media/apps.mp4
-!public/media/skills.mp4
-!public/media/server-cards.mp4
-!public/media/ard.mp4

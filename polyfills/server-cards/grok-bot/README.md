@@ -1,5 +1,7 @@
 # Server Cards and ARD for Grok Bot
 
+The AgentPolyfill Grok Bot plugin ([`plugins/grok-bot`](../../../plugins/grok-bot)) includes this lookup as a connector, `agentpolyfill-discovery`, whose read-only `find_mcp_servers` tool takes the same options ([`src/server.ts`](src/server.ts)). Nothing else needs installing.
+
 From this folder run `node skills/server-card-connector/scripts/card-to-connector.mjs buildkite.com`. Add `--ard` to include the domain's ARD directory and links. Use `--server <identifier>` to choose between entries, `--set name=value` for a public parameter and `--json` for structured output.
 
 The team skill tells Grok to offer matching servers and listed public values as chat choices. Skipping ends the lookup. In the terminal, make the same selection with `--server` or `--set`.

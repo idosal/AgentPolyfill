@@ -111,7 +111,26 @@ function allowedURL(input, origin) {
     return url;
 }
 
+/**
+ * Some publishers refuse a request now and then although the next one works (HTTP 429). A refused
+ * request was not acted on, so ask again, for a few seconds at most.
+ */
+export function patient(transport = fetch, pause = 500) {
+    if (transport.patient) return transport;
+    const ask = async (input, init) => {
+        for (let tries = 0; ; tries++) {
+            const result = await transport(input instanceof Request ? input.clone() : input, init);
+            const asked = Number(result.headers.get('retry-after')) * 1000 || 0;
+            if (result.status !== 429 || tries === 3 || asked > 10000) return result;
+            await result.body?.cancel();
+            await delay(Math.max(asked, pause * 2 ** tries), undefined, { signal: init?.signal ?? undefined });
+        }
+    };
+    return Object.assign(ask, { patient: true });
+}
+
 export function guardedFetch(origin, method, exact, transport = fetch) {
+    transport = patient(transport);
     return async (input, init = {}) => {
         const url = allowedURL(input instanceof Request ? input.url : input, origin);
         if ((init.method ?? 'GET').toUpperCase() !== method || (exact && url.href !== exact))
@@ -179,6 +198,7 @@ async function discoveryResult(response) {
 }
 
 export async function protectedMetadata(resource, transport = fetch, forEvents = false) {
+    transport = patient(transport);
     const version = '2026-07-28';
     const metadata = {
         'io.modelcontextprotocol/protocolVersion':version,
@@ -200,6 +220,11 @@ export async function protectedMetadata(resource, transport = fetch, forEvents =
             challenge = extractWWWAuthenticateParams(probe);
             await probe.body?.cancel();
             break;
+        }
+        // Busy for now: too many requests, or a gateway or service that is down. Any other error is the server's answer.
+        if ([429, 502, 503, 504].includes(probe.status)) {
+            await probe.body?.cancel();
+            throw Error(new URL(resource).host + ' is busy (HTTP ' + probe.status + '). Try again in a minute.');
         }
         if (method === 'server/discover' && probe.ok) {
             // Only send Events methods to publishers that declare the extension.
@@ -224,7 +249,7 @@ export async function discover(profile, transport = fetch) {
     const {advertised} = await protectedMetadata(profile.resource,transport,profile.events === true);
     if (advertised.resource !== profile.resource || !advertised.authorization_servers?.includes(profile.issuer))
         throw Error('Publisher did not confirm the configured resource and issuer.');
-    if (advertised.scopes_supported && profile.scope.split(' ').some((s) => !advertised.scopes_supported.includes(s)))
+    if (advertised.scopes_supported && profile.scope.split(' ').filter(Boolean).some((s) => !advertised.scopes_supported.includes(s)))
         throw Error('Publisher did not advertise the selected scopes.');
     const meta = await discoverAuthorizationServerMetadata(profile.issuer, {
         fetchFn: guardedFetch(issuerOrigin, 'GET', undefined, transport)
@@ -243,7 +268,8 @@ export function acceptedTokens(profile, tokens) {
         tokens.token_type?.toLowerCase() !== 'bearer'
     )
         throw Error('This connector requires a bearer token.');
-    if (tokens.scope && tokens.scope.split(' ').some((s) => !profile.scope.split(' ').includes(s)))
+    // No scope asked for, because the publisher names none: what it grants is its default.
+    if (profile.scope && tokens.scope && tokens.scope.split(' ').some((s) => !profile.scope.split(' ').includes(s)))
         throw Error('Publisher granted scopes beyond the selected set.');
     const expires = tokens.expires_in;
     if (expires !== undefined && (!Number.isFinite(expires) || expires <= 0)) throw Error('Invalid token lifetime.');
@@ -336,7 +362,7 @@ export async function authorizedSession(profile, store, transport = fetch) {
                     clientInformation: record.client,
                     refreshToken: stale.refresh,
                     resource: new URL(profile.resource),
-                    scope: profile.scope,
+                    scope: profile.scope || undefined,
                     fetchFn: guardedFetch(origin, 'POST', endpoint, transport)
                 });
                 const renewed = acceptedTokens(profile, tokens);

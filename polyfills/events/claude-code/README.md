@@ -6,7 +6,7 @@ and act when one fires, even while the session sits idle with nobody typing.
 <a href="https://agentpolyfill.com/media/events.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/events.jpg">
-    <img src="../../../docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
   </picture>
 </a>
 
@@ -293,7 +293,7 @@ Start `claude` in the same folder (one you trust) and ask:
 
 > Give me a demo button and tell me what I type when I press it.
 
-[Watch it (28 s)](docs/media/button-demo.mp4).
+[Watch it (28 s)](https://github.com/idosal/AgentPolyfill/blob/media/polyfills/events/claude-code/docs/media/button-demo.mp4).
 
 Claude makes a private button page with the server's `new_demo_button` tool,
 gives you its link, and watches it. Open the link, type a message and press
@@ -308,7 +308,7 @@ To stop: "Stop watching the demo button."
 
 ### Or run a demo server yourself
 
-[Watch the local deployment demo (24 s)](docs/media/demo.mp4)
+[Watch the local deployment demo (24 s)](https://github.com/idosal/AgentPolyfill/blob/media/polyfills/events/claude-code/docs/media/demo.mp4)
 
 [`demo/`](demo/) holds a small Events server: a "deploys" service with a page
 of buttons. It needs Node 22.18 or newer.

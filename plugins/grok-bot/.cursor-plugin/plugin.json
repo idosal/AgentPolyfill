@@ -1,0 +1,37 @@
+{
+  "name": "agentpolyfill-grok-bot",
+  "version": "0.1.1",
+  "description": "Skills over MCP, MCP Tasks, Server Cards and ARD for Grok Bot, in one install, running on the Bot's own computer. When you ask to be told about MCP events, it offers two ways to add them: your own Events Cloud, or the optional hosted AgentPolyfill Events Cloud add-on.",
+  "author": {
+    "name": "Ido Salomon",
+    "url": "https://github.com/idosal"
+  },
+  "homepage": "https://agentpolyfill.com",
+  "repository": "https://github.com/idosal/AgentPolyfill",
+  "license": "Apache-2.0",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "TASKS_PUBLISHER": {
+        "type": "string",
+        "title": "Tasks publisher",
+        "description": "Optional. To limit Tasks to one job: the https URL of an MCP server that offers MCP Tasks and needs no sign-in. Leave empty to let Grok use any public publisher you name, with each start reviewed."
+      },
+      "TASKS_TOOL": {
+        "type": "string",
+        "title": "Allowed job",
+        "description": "Optional, with Tasks publisher: the one job tool Grok may start there. Choose one whose effects you have reviewed."
+      },
+      "TASKS_CHAT_CHOICES": {
+        "type": "string",
+        "title": "Chat choices for running jobs",
+        "description": "\"on\" lets a running job ask a single-choice preference, such as a format, through chat buttons. Use only with jobs whose questions are ordinary preferences.",
+        "enum": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      }
+    }
+  }
+}

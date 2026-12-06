@@ -31,9 +31,27 @@ export function destination(env, post = fetch) {
                 throw Error('Routine request failed.');
             });
             await response.body?.cancel();
+            if (response.status === 408 || response.status === 429) throw new Refused(response.status, response.headers.get('retry-after'));
             if (response.status !== 200) throw Error('Routine returned HTTP ' + response.status);
         }
     };
+}
+
+// Grok refused the wake (HTTP 408 or 429), so it started no run and the same batch can be sent again.
+// Any other answer, or none, may have started a run.
+export class Refused extends Error {
+    constructor(status, retryAfter) {
+        super('Routine returned HTTP ' + status);
+        this.retryAfter = retryAfter;
+    }
+}
+
+// When to send a refused batch again: when Grok's Retry-After says, otherwise after 1, 2, 4, 8, then
+// 15 minutes; never sooner than a second or later than an hour.
+export function resendDelay(retryAfter, refusals, now = Date.now()) {
+    const asked = /^\d+$/.test(retryAfter ?? '') ? Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '') - now;
+    const ms = Number.isFinite(asked) ? asked : Math.min(60000 * 2 ** Math.min(Math.max(refusals - 1, 0), 4), 900000);
+    return Math.min(Math.max(ms, 1000), 3600000);
 }
 
 const identifier = (value) => {

@@ -13,7 +13,7 @@ const hosts = [
   {
     id: 'codex', name: 'Codex',
     command: [
-      'codex plugin marketplace add idosal/AgentPolyfill',
+      'codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills',
       'codex plugin add mcp-events@agent-polyfill',
       'codex plugin add mcp-skills@agent-polyfill',
       'codex plugin add mcp-server-cards@agent-polyfill',
