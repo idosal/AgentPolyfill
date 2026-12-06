@@ -1,0 +1,29 @@
+"""Read Claude's tool inventory and answer the publisher's ARD startup dialog."""
+import json
+from pathlib import Path
+import re
+import sys
+from terminal import terminal, inspect_screen
+
+binary, directory, owner, phase, desired = sys.argv[1:]
+expected = json.loads(desired)
+root = Path(directory)
+log = root / (phase + '.log')
+
+def snapshot():
+    trace = log.read_text(errors='replace') if log.exists() else ''
+    snapshots = re.findall(r'\): BUNDLE_INVENTORY (\[.*\])', trace)
+    return json.loads(snapshots[-1]) if snapshots else []
+
+
+def ready(tools):
+    return set(expected).issubset(tools)
+
+
+with terminal([binary, '--plugin-dir', str(root / 'observer'), '--debug-file', str(log)], root / 'project') as fd:
+    tools, consent, screen = inspect_screen(fd, ('TurnonARDfor' + owner + '?').encode(), [b'1.Notnow', b'2.Turnon'], snapshot, ready)
+trace = log.read_text(errors='replace') if log.exists() else ''
+errors = [line for line in trace.splitlines() if (owner in line or 'register-polyfills' in line) and re.search(r'hook skipped|did not load|failed to load|\[ERROR\]|duplicate command', line, re.I)]
+commands = re.findall(r'\$\.command\.register \(' + re.escape(owner) + r'\): (\S+)', trace)
+registrations = re.findall(r'\$\.tool\.register \(' + re.escape(owner) + r'\): (mcp__\S+) visible after \d+ms', trace)
+(root / 'claude-inventory.json').write_text(json.dumps(dict(tools=tools, registrations=registrations, commands=commands, errors=errors, consent=consent, screen=screen[-600:])))
