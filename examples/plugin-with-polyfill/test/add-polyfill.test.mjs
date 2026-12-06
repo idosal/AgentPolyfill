@@ -1625,7 +1625,7 @@ test('an entry file cannot follow a link outside the plugin', () => {
 
 const checks = { opencode: 'opencode', 'claude-code': 'claude', codex: 'codex', copilot: 'copilot', muse: 'muse', antigravity: 'agy', hermes: 'hermes', pi: 'pi' }
 for (const [host, command] of Object.entries(checks)) {
-  test(host + ' reads the plugin built from the published manifest', { skip: !onPath(command) }, async t => {
+  test(host + ' reads the plugin built from the published manifest', { skip: !onPath(command) }, async () => {
     const p = plugin(ownerFiles[host])
     ok(p.run('--host', host, '--from', EXAMPLES, 'events'))
     switch (host) {
@@ -1638,18 +1638,12 @@ for (const [host, command] of Object.entries(checks)) {
       case 'muse':
         ok(hostRun(command, ['plugins', 'validate', p.dir], p.dir))
         break
-      case 'hermes': {
-        const ran = hostRun(hermesRuntime, ['plugins', 'validate', join(p.dir, 'runtime'), '--json'], p.dir)
-        const report = JSON.parse(ran.stdout)
-        if (!report.ok) {
-          const failures = report.checks.filter(check => !check.ok)
-          assert.ok(failures.length && failures.every(check =>
-            check.name === 'manifest fields' && /version, description/.test(check.detail) ||
-            check.name === 'capability probe' && check.detail === 'register() raised: manifest'), ran.stdout)
-          t.todo(failures.map(check => check.detail).join(', '))
-        } else assert.equal(ran.status, 0)
+      case 'hermes':
+        for (const folder of ['runtime', 'mcp']) {
+          const ran = hostRun(hermesRuntime, ['plugins', 'validate', join(p.dir, folder), '--json'], p.dir)
+          assert.equal(JSON.parse(ok(ran)).ok, true, ran.stdout)
+        }
         break
-      }
       case 'copilot': {
         const out = JSON.parse(ok(hostRun(process.execPath, [copilotRuntime, '--plugin-dir', p.dir, 'plugin', 'list', '--json'], p.dir)))
         assert.ok((out.plugins || out).some(x => x.name === manifest.name))
@@ -1735,6 +1729,97 @@ test('a Pi bundle ships with an npm files list and retains conventional resource
   again(p, ...args)
 })
 
+const runtimeYaml = 'runtime/plugin.yaml'
+const hermesEntryLines = 'name: "acme-deploys"\nrequires_hermes: ">=0.23.6"\n'
+const hermesDefaults = 'version: "1.0.0"\ndescription: "acme-deploys plugin"\n'
+const hermesSetup = ['--from', EXAMPLES, '--host', 'hermes']
+
+test('Hermes writes quoted portable metadata once and keeps it when the portable version changes', () => {
+  const portable = { ...manifest, version: '1.2.3', description: 'Orchard: "deploys"\nNext line' }
+  const p = plugin({ ...ownerFiles.hermes, 'mcp/plugin.json': portable })
+  const args = [...hermesSetup, 'events']
+  const out = ok(p.run(...args))
+  assert.doesNotMatch(out, /Left for you|once the step below is done/)
+  assert.equal(p.read(runtimeYaml), hermesEntryLines + 'version: "1.2.3"\ndescription: ' + JSON.stringify(portable.description) + '\n')
+  again(p, ...args)
+  write(join(p.dir, 'mcp/plugin.json'), { ...p.json('mcp/plugin.json'), version: '2.0.0' })
+  again(p, ...args)
+  const f = smallBundle('hermes')
+  const next = json(f.description('hermes'))
+  next.entry[runtimeYaml].createLines[1] = 'requires_hermes: ">=0.24.0"'
+  write(f.description('hermes'), next)
+  const original = p.read(runtimeYaml)
+  ok(p.run('--from', f.source, 'events'))
+  assert.equal(p.read(runtimeYaml), original.replace('>=0.23.6', '>=0.24.0'))
+  ok(p.run(...hermesSetup, '--remove', 'events'))
+  assert.equal(existsSync(join(p.dir, runtimeYaml)), false)
+  assert.deepEqual(p.json('mcp/plugin.json'), { ...portable, version: '2.0.0' })
+})
+
+test('Hermes upgrades an untouched shared runtime manifest and records its new contents for removal', () => {
+  const p = plugin(ownerFiles.hermes)
+  const before = contents(p.dir)
+  ok(p.run(...hermesSetup, 'events', 'skills'))
+  // The two copies share the recorded hash of the manifest that has only the entry's lines.
+  write(join(p.dir, runtimeYaml), hermesEntryLines)
+  const stateFile = '.add-polyfill-hermes.json'
+  const state = p.json(stateFile)
+  for (const { edits } of Object.values(state.bundles)) edits.find(edit => edit.file === runtimeYaml).hash = sha256(hermesEntryLines)
+  write(join(p.dir, stateFile), state)
+
+  const out = ok(p.run(...hermesSetup, 'events'))
+  assert.match(out, /runtime\/plugin\.yaml: wrote bundle entry/)
+  assert.doesNotMatch(out, /Left for you|once the step below is done/)
+  assert.equal(p.read(runtimeYaml), hermesEntryLines + hermesDefaults)
+  again(p, ...hermesSetup, 'events', 'skills')
+  ok(p.run(...hermesSetup, '--remove', 'events'))
+  assert.equal(p.read(runtimeYaml), hermesEntryLines + hermesDefaults)
+  ok(p.run(...hermesSetup, '--remove', 'skills'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('Hermes leaves edited runtime metadata in place and names only the missing fields', () => {
+  const p = plugin(ownerFiles.hermes)
+  const args = [...hermesSetup, 'events']
+  ok(p.run(...args))
+  for (const [text, step] of [
+    [hermesEntryLines, 'version and description in runtime/plugin.yaml, for example:\n\n' + hermesDefaults.trimEnd()],
+    [hermesEntryLines + 'description: Orchard\n', 'version in runtime/plugin.yaml, for example:\n\nversion: "1.0.0"'],
+    [hermesEntryLines + 'version: "2.0"\n', 'description in runtime/plugin.yaml, for example:\n\ndescription: "acme-deploys plugin"'],
+    [hermesEntryLines + '"version": "2.0"\ndescription : Orchard\n', undefined],
+  ]) {
+    write(join(p.dir, runtimeYaml), text)
+    const out = ok(p.run(...args))
+    assert.equal(p.read(runtimeYaml), text)
+    if (step) {
+      assert.ok(out.includes('Left for you: Supply your plugin ' + step + '\n\nCheck it with:'), out)
+      assert.match(out, /once the step below is done/)
+    } else assert.doesNotMatch(out, /Left for you|once the step below is done/)
+  }
+  const edited = p.read(runtimeYaml).replace('Orchard', 'Orchard uses mcp/lib/events')
+  write(join(p.dir, runtimeYaml), edited)
+  ok(p.run(...hermesSetup, 'skills'))
+  ok(p.run(...hermesSetup, '--remove', 'events'))
+  assert.match(ok(p.run(...hermesSetup, '--remove', 'all')), /runtime\/plugin\.yaml stays/)
+  assert.equal(p.read(runtimeYaml), edited)
+})
+
+test('all six Hermes copies share one runtime manifest when added together or separately', () => {
+  const families = ['events', 'skills', 'tasks', 'files', 'server-cards', 'ard']
+  for (const groups of [[families], families.map(family => [family])]) {
+    const p = plugin(ownerFiles.hermes)
+    const before = contents(p.dir)
+    for (const group of groups) {
+      const out = ok(p.run(...hermesSetup, ...group))
+      assert.doesNotMatch(out, /Supply your plugin (version|description)/)
+      assert.equal(p.read(runtimeYaml), hermesEntryLines + hermesDefaults)
+    }
+    again(p, ...hermesSetup, ...families)
+    ok(p.run(...hermesSetup, '--remove', 'all'))
+    assert.deepEqual(contents(p.dir), before)
+  }
+})
+
 test('a single native Hermes plugin gets the remaining collection steps', () => {
   const p = plugin({ 'plugin.yaml': yaml, '__init__.py': init })
   ok(p.run('--offer', 'events'))
@@ -1749,6 +1834,7 @@ test('a single native Hermes plugin gets the remaining collection steps', () => 
   assert.deepEqual(example, hermesMcp({ deploys: { command: 'node', args: ['server.mjs'] } }))
   // The version and description come along with the fields the author moves.
   assert.doesNotMatch(out, /Supply your plugin version/)
+  assert.doesNotMatch(p.read('runtime/plugin.yaml'), /^(version|description):/m)
   assert.match(out, /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n?$/)
   assert.doesNotMatch(p.read('plugin.yaml'), /mcp-events/)
   assert.equal(p.read('__init__.py'), init)
@@ -1872,12 +1958,17 @@ test('Pi keeps conventional resources after the author adds a theme', () => {
 })
 
 test('Hermes keeps its runtime requirements beside an install offer', () => {
-  const p = plugin(ownerFiles.hermes)
-  const args = ['--from', smallBundle('hermes').source, 'events', 'tasks']
-  ok(p.run(...args))
-  assert.match(p.read('runtime/plugin.yaml'), /^requires_hermes: ">=0\.23\.6"$/m)
-  assert.match(p.read('runtime/plugin.yaml'), /^requires_plugins: \[mcp-tasks\]$/m)
-  again(p, ...args)
+  const from = ['--from', smallBundle('hermes').source]
+  for (const removals of [['events', 'tasks'], ['tasks', 'events'], ['all']]) {
+    const p = plugin(ownerFiles.hermes)
+    const before = contents(p.dir)
+    ok(p.run(...from, 'events', 'tasks'))
+    assert.ok(p.read(runtimeYaml).startsWith(hermesEntryLines + hermesDefaults))
+    assert.match(p.read(runtimeYaml), /^requires_plugins: \[mcp-tasks\]$/m)
+    again(p, ...from, 'events', 'tasks')
+    for (const form of removals) ok(p.run(...from, '--remove', form))
+    assert.deepEqual(contents(p.dir), before)
+  }
 })
 
 test('an unknown operation in a JSON file aborts setup', () => {
@@ -2078,15 +2169,19 @@ test('a Claude hook module leaves shared Codex command hooks readable', () => {
   again(p, ...args)
 })
 
-test('Hermes restores the bundle requirement in an older generated offer manifest', () => {
+test('Hermes adds the bundle requirements to a generated offer manifest and keeps its other offer', () => {
   const p = plugin(ownerFiles.hermes)
-  const args = ['--from', smallBundle('hermes').source, 'events', 'tasks']
-  ok(p.run(...args))
-  const file = join(p.dir, 'runtime/plugin.yaml')
-  write(file, read(file).replace(/^requires_hermes:.*\n/m, ''))
-  ok(p.run(...args))
-  assert.match(read(file), /^requires_hermes: ">=0\.23\.6"$/m)
-  again(p, ...args)
+  ok(p.run(...hermesSetup, '--offer', 'events', 'tasks'))
+  const lists = hermesLists.replace('[mcp-events]', '[mcp-tasks]') + '\n'
+  const out = ok(p.run(...hermesSetup, 'events'))
+  assert.doesNotMatch(out, /Supply your plugin (version|description)/)
+  assert.equal(p.read(runtimeYaml), hermesEntryLines + hermesDefaults + lists)
+  again(p, ...hermesSetup, 'events')
+  const q = plugin(ownerFiles.hermes)
+  ok(q.run(...hermesSetup, 'events'))
+  ok(q.run(...hermesSetup, '--offer', 'events'))
+  assert.equal(q.read(runtimeYaml), 'name: "acme-deploys"\n' + hermesLists + '\n')
+  again(q, ...hermesSetup, '--offer', 'events')
 })
 
 test('OpenCode retains the position of the bundle in published files', () => {
@@ -2678,7 +2773,7 @@ for (const host of Object.keys(ownerFiles)) {
     const out = ok(together.run(...from, 'events', 'server-cards'))
     assert.match(out, /: events bundled/)
     assert.match(out, /: server-cards bundled/)
-    assert.equal(out.split('Left for you: Supply your plugin version').length <= 2, true)
+    assert.doesNotMatch(out, /Supply your plugin (version|description)/)
     const apart = plugin(ownerFiles[host])
     ok(apart.run(...from, 'events'))
     assert.doesNotMatch(ok(apart.run(...from, 'server-cards')), /include these lines/)

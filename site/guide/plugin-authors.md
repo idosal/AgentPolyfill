@@ -373,8 +373,11 @@ For Events, Tasks and Files the command adds two extensions under
 the plugins in a session and one serves their servers. Copilot loads these
 in experimental mode and can ask the person whether to launch each one.
 
-When several plugins carry the same family, the extension of a copy that
-isn't serving exits. Copilot shows that extension as **failed**. Its servers are available through the serving copy.
+The extension that lists the plugins exits when it is done, and Copilot shows
+it as **failed** from then on. The copy is working while the serving
+extension is running. When several plugins carry the same family, the
+extension of a copy that isn't serving exits and is shown the same way. Its
+servers are available through the serving copy.
 Experimental mode already runs server tasks itself. The Tasks copy offers
 no tools unless the person starts Copilot with `MCP_TASKS_FALLBACK=1`.
 
@@ -547,7 +550,8 @@ server and relays it unchanged.
   have a `register(ctx)` in `runtime/__init__.py`, add each copy's printed lines
   there before any return. The command creates
   `runtime/plugin.yaml` and `runtime/__init__.py` when they are missing and
-  prints the two fields to add to the manifest, the version and description.
+  fills in the runtime manifest's version and description from `mcp/plugin.json`,
+  using `1.0.0` and `<plugin name> plugin` for missing values.
 - A plugin with `plugin.yaml` and `__init__.py` at its root is left with three
   steps, which the command prints. Move your Python code into `runtime/`,
   where the command has written an `__init__.py` whose `register(ctx)` loads
@@ -559,8 +563,8 @@ server and relays it unchanged.
   files inside `mcp/`. Hermes reads that file only in the shape the command prints: a
   `$schema` line and `mcpServers` at the top, and a `type` on each server.
   Then run the command again, which checks the move and records the files as
-  you left them. The command repeats the server-list step while the list is
-  empty, even for Server Cards and ARD, whose lookups use your origins.
+  you left them. The command repeats the server-list step for Events, Skills,
+  Tasks and Files while the list is empty.
 - `hermes plugins validate` checks one folder at a time, so a plugin laid out
   this way is checked twice: `hermes plugins validate runtime` and
   `hermes plugins validate mcp`. The top folder holds no manifest, so

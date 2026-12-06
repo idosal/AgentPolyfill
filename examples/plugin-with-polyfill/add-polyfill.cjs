@@ -1377,7 +1377,7 @@ function registerText(bodies) {
 }
 
 // Reverse only owned values. Other keys, list members and author edits survive.
-function undoEntry(ctx, record, previousLists) {
+function undoEntry(ctx, record, previousLists, entry) {
   if (record.register) {
     const { file: name, body } = record.register
     const file = destination(ctx, name)
@@ -1404,8 +1404,11 @@ function undoEntry(ctx, record, previousLists) {
   for (const edit of [...array(record.edits, 'bundle entry record')].reverse()) {
     const file = destination(ctx, edit.file)
     if (edit.hash) {
+      const runtimeManifest = ctx.id === 'hermes' && edit.file === 'runtime/plugin.yaml'
+      // Refresh keeps the generated manifest's original version and description.
+      if (runtimeManifest && entry?.[edit.file]?.createLines) continue
       const current = ctx.files.entry(file).next
-      if (matchesHash(current, edit.hash) && !heldElsewhere(ctx, record.edits, edit)) removeFile(ctx, file, 'removed previous bundle entry')
+      if (matchesHash(current, edit.hash, !runtimeManifest) && !heldElsewhere(ctx, record.edits, edit)) removeFile(ctx, file, 'removed previous bundle entry')
       continue
     }
     const doc = registrationDoc(ctx, file)
@@ -1451,7 +1454,8 @@ function yamlOwner(text) {
 }
 
 function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], servesServers = true) {
-  undoEntry(ctx, record, previousLists)
+  const previousEdits = record.edits || []
+  undoEntry(ctx, record, previousLists, entry)
   if (record.hook) {
     ctx.oldHooks = [...(ctx.oldHooks || []), destination(ctx, record.hook.file)]
     delete record.hook
@@ -1502,30 +1506,59 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
       if (name.endsWith('.yaml') && /^name:\s*["']?\{owner\}["']?$/.test(line)) return 'name: ' + JSON.stringify(owner)
       return expand(line)
     }).join('\n') + '\n'
-    const current = ctx.files.entry(destination(ctx, name)).next
-    const content = current?.toString() ?? expected
-    if (!current || sameText(current, Buffer.from(expected))) {
-      writeEntry(ctx, edits, name, expected)
-      // Removal says what stays once the author has filled this manifest in.
-      if (name.endsWith('plugin.yaml')) record.wroteManifest = name
-    } else if (name.endsWith('.yaml') && yamlOwner(content) !== owner) throw Error(name + ' must name ' + owner)
-    if (portable && name.endsWith('plugin.yaml')) {
-      // Older generated offer manifests contain only the owner and the three lists.
-      const offers = /^requires_plugins: \[([\w-]+(?:, [\w-]+)*)?\]\r?$/m.exec(content)
-      if (ctx.state.offerHash && offers) {
-        const wanted = hermesOfferLists(offers[1]?.split(', ') ?? [])
-        const eol = content.includes('\r\n') ? '\r\n' : '\n'
-        if (content === yamlLists('name: ' + JSON.stringify(owner) + eol, wanted)) {
-          const doc = ctx.files.text(destination(ctx, name))
-          doc.value = yamlLists(expected.replaceAll('\n', eol), wanted)
-          ctx.save(doc, 'restored the bundle requirements')
-        }
+    const file = destination(ctx, name)
+    const current = ctx.files.entry(file).next
+    if (!portable || name !== 'runtime/plugin.yaml') {
+      if (!current || sameText(current, Buffer.from(expected))) writeEntry(ctx, edits, name, expected)
+      else if (name.endsWith('.yaml') && yamlOwner(current.toString()) !== owner) throw Error(name + ' must name ' + owner)
+      return
+    }
+
+    const fields = Object.entries({ version: portable.version || '1.0.0', description: portable.description || owner + ' plugin' })
+    const fieldLines = pairs => pairs.map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n')
+    const complete = ctx.collection ? expected + fieldLines(fields) + '\n' : expected
+    const offerBase = ctx.state.offerBaseManifestHash
+    delete ctx.state.offerBaseManifestHash
+    if (!current) {
+      writeEntry(ctx, edits, name, complete)
+      record.wroteManifest = name
+      return
+    }
+    const content = current.toString()
+    const hash = digest(current)
+    const owners = [previousEdits, ...Object.values(ctx.state.bundles).map(other => other.edits || [])]
+      .flat().filter(edit => edit.file === name && edit.hash)
+    if (offerBase) owners.push({ file: name, hash: offerBase })
+    const matching = owners.filter(edit => edit.hash === hash)
+    if (matching.length) {
+      // Refresh the entry's lines while keeping the metadata that setup first wrote.
+      const metadata = /\n(version: [^\n]*\ndescription: [^\n]*\n)$/.exec(content)
+      const value = metadata ? expected + metadata[1] : complete
+      if (value !== content) {
+        ctx.save({ file, plain: true, text: content, value }, 'wrote bundle entry')
+        const updated = digest(Buffer.from(value))
+        for (const edit of matching) edit.hash = updated
       }
-      const fields = { version: portable.version || '1.0.0', description: portable.description || owner + ' plugin' }
-      const missing = Object.entries(fields).filter(([key]) => !new RegExp('^' + key + ':', 'm').test(content))
-      // A plugin still at the root brings both along when its fields move.
-      if (missing.length && ctx.collection) ctx.todo.push('Supply your plugin version and description in ' + name + ', for example:\n\n' +
-        missing.map(([key, value]) => key + ': ' + JSON.stringify(value)).join('\n'))
+    }
+    if (owners.length) {
+      edits.push({ ...(matching[0] || owners[0]) })
+      record.wroteManifest = name
+    }
+    if (matching.length) return
+    if (yamlOwner(content) !== owner) throw Error(name + ' must name ' + owner)
+    // A generated offer manifest contains only the owner and the three lists.
+    const offers = /^requires_plugins: \[([\w-]+(?:, [\w-]+)*)?\]\r?$/m.exec(content)
+    if (!owners.length && ctx.state.offerHash && offers) {
+      const wanted = hermesOfferLists(offers[1]?.split(', ') ?? [])
+      const eol = content.includes('\r\n') ? '\r\n' : '\n'
+      if (content === yamlLists('name: ' + JSON.stringify(owner) + eol, wanted)) {
+        ctx.save({ file, plain: true, text: content, value: yamlLists(complete.replaceAll('\n', eol), wanted) }, 'restored the bundle requirements')
+        return
+      }
+    }
+    if (ctx.collection) {
+      const missing = fields.filter(([key]) => !new RegExp(`^(?:${key}|"${key}"|'${key}')[ \\t]*:`, 'm').test(content))
+      if (missing.length) ctx.todo.push('Supply your plugin ' + missing.map(([key]) => key).join(' and ') + ' in ' + name + ', for example:\n\n' + fieldLines(missing))
     }
   }
   function pythonRegister(name, items) {
@@ -1829,6 +1862,8 @@ function removeBundle(ctx, extension) {
   }
   const manual = record.manual && (record.manual.file || 'runtime/__init__.py')
   for (const name of new Set([...written.map(edit => edit.file), ...(manual ? [manual] : [])])) {
+    // The runtime manifest describes the plugin. Its Python entry point loads the copy.
+    if (ctx.id === 'hermes' && name === 'runtime/plugin.yaml') continue
     const file = destination(ctx, name)
     const edit = written.find(item => item.file === name)
     if (!text(file).includes(record.folder) || (edit && matchesHash(ctx.files.entry(file).next, edit.hash))) continue
@@ -1853,12 +1888,19 @@ function removeBundle(ctx, extension) {
   }
   // A manifest setup wrote and the author then filled in is the plugin's own now.
   const manifest = ctx.id === 'hermes' && record.wroteManifest
-  if (manifest && !written.some(edit => edit.file === manifest) && ctx.files.entry(destination(ctx, manifest)).next) {
-    const folder = path.posix.dirname(manifest)
-    ctx.notes.push(`  ${manifest} and ${folder}/__init__.py stay, because your plugin is in ${folder}/ now. To load it from the top folder again, move both files back up. Hermes then reads the top folder alone, so servers you list in mcp/mcp.json are no longer loaded.`,
-      `  Setup wrote the requires_hermes line in ${manifest} for the copy. Remove it if your plugin has no minimum Hermes version of its own.`)
-  }
   undoEntry(ctx, record)
+  if (manifest && Object.keys(ctx.state.bundles).length === 1 && ctx.files.entry(destination(ctx, manifest)).next) {
+    const folder = path.posix.dirname(manifest)
+    const edit = written.find(edit => edit.file === manifest)
+    if (edit && ctx.state.offerHash && yamlNames(text(destination(ctx, manifest)), 'requires_plugins').length) {
+      // Removing the last offer can return this file to the exact bundle manifest.
+      ctx.state.offerBaseManifestHash = edit.hash
+      ctx.notes.push(`  The install offer still uses ${manifest}.`)
+    } else if (ctx.files.entry(destination(ctx, folder + '/__init__.py')).next) {
+      ctx.notes.push(`  ${manifest} and ${folder}/__init__.py stay, because your plugin is in ${folder}/ now. To load it from the top folder again, move both files back up. Hermes then reads the top folder alone, so servers you list in mcp/mcp.json are no longer loaded.`)
+      ctx.notes.push(`  Setup wrote the requires_hermes line in ${manifest} for the copy. Remove it if your plugin has no minimum Hermes version of its own.`)
+    } else ctx.notes.push(`  ${manifest} stays because it was changed after setup.`)
+  }
   removeObsolete(ctx, receipt, new Set())
   removeFile(ctx, receipt.doc.file, 'removed bundle record')
   removeFile(ctx, withoutLinks(receipt.root, 'bundle.json'), 'removed bundle settings')
@@ -2404,6 +2446,10 @@ async function removeOffer(ctx, name, force = false) {
     if (last) {
       if (generated) removeFile(ctx, init, 'removed the install offer')
       dropModule()
+      if (where === 'runtime/plugin.yaml' && !Object.keys(state.bundles || {}).length && matchesHash(files.entry(manifest.file).next, state.offerBaseManifestHash, false)) {
+        removeFile(ctx, manifest.file, 'removed the runtime manifest')
+      }
+      delete state.offerBaseManifestHash
       if (updated !== undefined && !added.includes('provides_hooks')) {
         ctx.todo.push(`If your plugin registers no pre_llm_call or pre_tool_call hook of its own, remove both names from provides_hooks in ${where}.`)
       }
@@ -3286,11 +3332,6 @@ async function hermes({ dir, files, manifest, names, copy, save, todo, state }) 
   } else {
     manifest.value = updated
     save(manifest, 'names the requested plugins, tool and hooks')
-    // The offer now shares this file. Removing a bundle must preserve its lists.
-    const name = path.relative(dir, manifest.file).split(path.sep).join('/')
-    for (const record of Object.values(state.bundles || {})) {
-      record.edits = record.edits.filter(edit => edit.file !== name || !edit.hash || matchesHash(files.entry(manifest.file).next, edit.hash))
-    }
   }
   await copy(path.join(native, '_offer_polyfill.py'))
   if (python === undefined) {
