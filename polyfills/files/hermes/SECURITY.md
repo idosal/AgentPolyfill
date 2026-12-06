@@ -59,3 +59,17 @@ with its arguments, in its history.
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for Hermes.
+
+## Bundled copies
+
+A copy serves the owning plugin's registered MCP declarations. A combined
+command uses only the tables of participating owners and respects their server
+grants, exclusions and Hermes tool and cost policies. The server's owner
+supplies the download settings and state directory. The Node helper and its
+remembered download addresses are scoped to the command group and session.
+
+Each call uses the same paged Hermes chooser as the full plugin. The copy
+checks group membership, consent, server declarations and grants when the
+request starts, before opening the chooser and after the answer. Losing the
+group retires its helpers and outstanding approvals. The global Files switch,
+an enabled full plugin, or a saved refusal withdraws the affected service.

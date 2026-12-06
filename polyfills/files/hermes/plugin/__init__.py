@@ -56,7 +56,7 @@ def finite_number(token, convert=float):
     return convert(token) if convert is int else value
 
 
-def parse(raw):
+def parse(raw, usage=USAGE):
     """``(tool, arguments)`` for the helper, from the command's text."""
     action, _, rest = raw.strip().partition(" ")
     if action == "servers" and not rest.strip():
@@ -73,14 +73,14 @@ def parse(raw):
             if not isinstance(args, dict):
                 raise ValueError("The tool's arguments must be a JSON object.")
             return "call_file_tool", {"server": parts[0], "tool": parts[1], "arguments": args}
-    raise ValueError(USAGE)
+    raise ValueError(usage)
 
 
-def choose(ask, parts):
+def choose(ask, parts, display="mcp-files"):
     """The person's answer to a question in ``parts``: only the last part offers to call."""
     for index, part in enumerate(parts):
         last = index == len(parts) - 1
-        title = f"mcp-files (part {index + 1} of {len(parts)})\n" if len(parts) > 1 else ""
+        title = f"{display} (part {index + 1} of {len(parts)})\n" if len(parts) > 1 else ""
         try:
             choice = ask(_servers.shown(title + part, 2000), [NO, YES if last else MORE])
         except Exception:  # noqa: BLE001
@@ -98,19 +98,24 @@ def cost_policy(_name, cfg):
     return None
 
 
+def file_settings(ctx):
+    settings = {}
+    for key, name in SETTINGS.items():
+        value = ctx.get_config(key, None)
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+            settings[name] = str(value)
+    return settings
+
+
 def register(ctx):
     if os.environ.get("MCP_FILES_OFF") == "1":
         return
-    from gateway.session_context import get_session_env
     from hermes_constants import get_hermes_home
 
+    from ._family import FILES, kit
+
+    kit.full_loaded(ctx, FILES)
     home = Path(get_hermes_home())
-    lock = Lock()
-    stopping = Event()
-    # One current durable session per route. Idle sessions retain only their target memory.
-    sessions = {}
-    # Each command's question queue, and the servers it was started with.
-    requests = {}
 
     def configuration():
         _servers.check_profile(home)
@@ -124,11 +129,7 @@ def register(ctx):
             if any(k in raw[name] for k in FILTERS):
                 skipped[name] = "Hermes limits this server's tools, and mcp-files leaves a server with a tool filter alone"
                 del servers[name]
-        settings = {}
-        for key, name in SETTINGS.items():
-            value = ctx.get_config(key, None)
-            if isinstance(value, (str, int, float)) and not isinstance(value, bool):
-                settings[name] = str(value)
+        settings = file_settings(ctx)
         config = {"base": str(home / "mcp-files"), "table": {"servers": servers, "skipped": skipped},
                   "settings": settings}
         # Keep the raw definitions in Python. A field omitted by the Node projection
@@ -137,9 +138,28 @@ def register(ctx):
                     deepcopy({k: stored_settings.get(k) for k in SETTINGS}))
         return config, revision
 
+    command, close = command_runtime(ctx, configuration)
+    ctx.register_command("mcp-files", command,
+                         description="Call an MCP server's tool and save the files it returns (experimental)",
+                         args_hint=USAGE)
+    ctx.on_unload(close)
+
+
+def command_runtime(ctx, configuration, name="mcp-files"):
+    """One session pool for a command. Retiring the command also retires its pending approvals."""
+    from gateway.session_context import get_session_env
+
+    usage = USAGE.replace("/mcp-files", "/" + name)
+    lock = Lock()
+    stopping = Event()
+    # One current durable session per route. Idle sessions retain only their target memory.
+    sessions = {}
+    # Each command's question queue, and the servers it was started with.
+    requests = {}
+
     def host(method, params):
         if method != "ask":
-            raise ValueError("Unknown mcp-files request")
+            raise ValueError(f"Unknown {name} request")
         with lock:
             entry = requests.pop(params.get("id"), None)
         if entry is None:
@@ -153,20 +173,20 @@ def register(ctx):
             return configuration()[1] == revision
 
         if not current():
-            return {"unavailable": "the session, MCP servers or mcp-files settings changed"}
+            return {"unavailable": f"the session, MCP servers or {name} settings changed"}
         reply = Queue(maxsize=1)
         events.put(("ask", (params, reply)))
         try:
             decision = reply.get(timeout=QUESTION_WAIT)
         except Empty:
             return {"unavailable": "the question was open for nine minutes, and lapsed"}
-        return decision if current() else {"unavailable": "the session, MCP servers or mcp-files settings changed while the question was open"}
+        return decision if current() else {"unavailable": f"the session, MCP servers or {name} settings changed while the question was open"}
 
     def enter(key, sid):
         retired = None
         with lock:
             if stopping.is_set():
-                raise ValueError("mcp-files is stopping")
+                raise ValueError(f"{name} is stopping")
             session = sessions.get(key)
             if session is None or session.sid != sid or (
                 not session.running and time.monotonic() - session.used >= MEMORY_IDLE
@@ -238,7 +258,7 @@ def register(ctx):
         except ValueError as exc:
             return str(exc)
         try:
-            tool, args = parse(raw)
+            tool, args = parse(raw, usage)
             config, revision = configuration()
             child = acquire(key, session)
         except Exception as exc:  # noqa: BLE001
@@ -261,21 +281,21 @@ def register(ctx):
                                                     for b in result.get("content", [])]
                 output = "\n".join(p for p in parts if p)
             except Exception as exc:  # noqa: BLE001
-                output = f"mcp-files could not finish: {exc}"
+                output = f"{name} could not finish: {exc}"
             finally:
                 release(session)
             events.put(("done", output))
 
-        _helper.spawn(call, name="hermes-mcp-files-call")
+        _helper.spawn(call, name=f"hermes-{name}-call")
         try:
             while True:
                 event, value = events.get(timeout=QUESTION_WAIT + 7 * 60)
                 if event == "done":
                     return value
                 question, reply = value
-                reply.put(choose(ctx.ask_choice, question.get("pages") or [question.get("message", "")]))
+                reply.put(choose(ctx.ask_choice, question.get("pages") or [question.get("message", "")], name))
         except Empty:
-            return "Hermes did not finish the mcp-files request."
+            return f"Hermes did not finish the {name} request."
         finally:
             with lock:
                 requests.pop(rid, None)
@@ -291,8 +311,5 @@ def register(ctx):
         for child in children:
             child.close()
 
-    ctx.register_command("mcp-files", command,
-                         description="Call an MCP server's tool and save the files it returns (experimental)",
-                         args_hint=USAGE)
-    _helper.spawn(reap, name="hermes-mcp-files-idle")
-    ctx.on_unload(close)
+    _helper.spawn(reap, name=f"hermes-{name}-idle")
+    return command, close

@@ -156,6 +156,31 @@ They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and
 
 [Security limits](SECURITY.md) and [client conformance](docs/conformance.md).
 
+## Bundle Files in another plugin
+
+From an AgentPolyfill checkout, run the setup command with your plugin's path.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/weather --host hermes files
+```
+
+Hermes 0.23.6 or newer loads the collection's `runtime/` native plugin and
+`mcp/` portable package. Follow the setup output to enable the collection.
+Keep your server declarations in `mcp/mcp.json`. The copy lives in
+`mcp/lib/files/`. It starts without a question by default. Set `"ask": true`
+in the copy's `bundle.json` to ask once, or `"combine": false` to serve alone.
+
+For a plugin named `weather`, use `/weather-files servers`, `describe` or
+`call`. With no arguments, `/weather-files` changes your preference.
+The newest participating copy provides the group's command, with plugin name
+order breaking version ties. Another member's command tells you which command
+serves the group. Each transfer still uses the Hermes chooser. Downloads and logs
+live under `$HERMES_HOME/bundled-files/<server-owner>/`, including when another
+plugin leads the group. Hermes resolves conflicts between server declarations
+before a copy reads the registered servers.
+
+[Guide to bundled copies](https://agentpolyfill.com/guide/bundled-copies)
+
 ## Licence
 
 Apache-2.0. The bundle includes third-party code under its own licences:

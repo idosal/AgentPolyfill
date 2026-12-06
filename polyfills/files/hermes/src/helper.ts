@@ -6,8 +6,12 @@ import { Bridge } from '../../../../tools/hermes/shared/bridge.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, PLUGIN, type Answer, type TargetMemory } from '../../core/src/app.ts';
+import type { Identity } from '../../core/src/identity.ts';
 import { pages } from '../../core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
+
+// The full build omits the bundled command's names and owner inventory.
+declare const BUNDLED_FILES: boolean;
 
 const VERSION = '0.2.0';
 /**
@@ -53,18 +57,18 @@ function appFor(params: Record<string, unknown>): FilesApp {
     const env = (params.settings ?? {}) as NodeJS.ProcessEnv;
     const read = JSON.stringify({ base, table, env });
     if (current?.read === read) return current.app;
-    log ??= openLog(base);
-    const given = settings(env, base, log);
+    if (!BUNDLED_FILES) log ??= openLog(base);
+    const given = settings(env, BUNDLED_FILES ? params.identity as Identity & { stateBase: string } : base, log);
     keepSecret(table, given.downloads);
     const app = new FilesApp({
         ...given,
         table,
         host: 'Hermes',
         // A local server is started as Hermes starts one: with the MCP SDK's default environment and its own `env`.
-        clientInfo: { name: `${PLUGIN}-hermes`, version: VERSION },
+        clientInfo: { name: BUNDLED_FILES ? `${given.identity!.logBaseName}-hermes` : `${PLUGIN}-hermes`, version: VERSION },
         ownCheck: () => "Hermes's own approval of the server's tools doesn't apply to it: this question takes its place.",
         off: env.MCP_FILES_OFF === '1',
-        log,
+        log: BUNDLED_FILES ? given.log : log,
         scrub: (t) => secrets.scrub(t),
         memory
     });
@@ -80,7 +84,11 @@ const bridge: Bridge = new Bridge(async (method, params): Promise<unknown> => {
         memory.targets = params.targets as string[];
         return {};
     }
-    if (method !== 'call') throw Error('Unexpected mcp-files request');
+    if (method !== 'call') throw Error(BUNDLED_FILES ? 'Unexpected bundled Files request' : 'Unexpected mcp-files request');
+    if (BUNDLED_FILES) {
+        const { bundleRequest } = require('./bundle.ts') as typeof import('./bundle.ts');
+        params = bundleRequest(params);
+    }
     const app = appFor(params.config as Record<string, unknown>);
     const result = await app.call(String(params.tool), params.args as Record<string, unknown>, {
         meta: {},
