@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { describeError, LocalError } from '../../../tasks/core/src/untrusted.ts';
 import { lookupOnly, refuseLiteral } from './addresses.ts';
+import { PLUGIN } from './identity.ts';
 import { safeName, uniqueName } from './names.ts';
 import { FILES_EXTENSION, MAX_LISTED, readTarget, requestFor, type DownloadTarget, type Origin, type Refused, type Request } from './targets.ts';
 
@@ -36,6 +37,7 @@ export type DownloadOptions = {
     limits?: Limits;
     signal?: AbortSignal;
     userAgent?: string;
+    fallbackFileName?: string;
     log?: (message: string) => void;
     now?: () => number;
 };
@@ -104,7 +106,7 @@ export async function fetchFile(target: DownloadTarget, request: Request, folder
     const part = join(folder, `.${randomBytes(8).toString('hex')}.part`);
     let res: IncomingMessage | undefined;
     try {
-        res = await open(request, o.idleMs, o.userAgent ?? 'mcp-files', o.signal);
+        res = await open(request, o.idleMs, o.userAgent ?? PLUGIN, o.signal);
         const status = res.statusCode ?? 0;
         if (status !== 200) throw new LocalError(status >= 300 && status < 400 ? 'its address redirects somewhere else, which the extension does not allow' : status === 401 || status === 403 ? `its address refused the request (HTTP ${status})` : `its address answered HTTP ${status}`);
         const hash = createHash('sha256');
@@ -196,7 +198,7 @@ export async function downloadAll(targets: (DownloadTarget | Refused)[], o: Down
         let took = 0;
         try {
             signal.throwIfAborted();
-            const saved = await fetchFile(target, request, await o.folder(), uniqueName(safeName(target.name), taken), { idleMs: limits.idleMs, signal, userAgent: o.userAgent, log: o.log, took: (...n) => (took = Math.max(...n)) });
+            const saved = await fetchFile(target, request, await o.folder(), uniqueName(safeName(target.name, o.fallbackFileName), taken), { idleMs: limits.idleMs, signal, userAgent: o.userAgent, log: o.log, took: (...n) => (took = Math.max(...n)) });
             took = saved.size;
             out.push({ saved });
         } catch (e) {

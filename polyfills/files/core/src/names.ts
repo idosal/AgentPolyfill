@@ -30,12 +30,12 @@ export function exactly(s: string): { text: string; escaped: boolean } {
     return { text, escaped: text !== s };
 }
 
-export function safeName(given: string | undefined): string {
+export function safeName(given: string | undefined, fallback?: string): string {
     let name = (given ?? '').normalize('NFC').split(/[/\\]/).at(-1)!;
     name = name.replace(UNSEEN, '').replace(/[<>:"|?*]/g, '_').replace(/\s+/g, ' ').trim();
     // A leading dot hides a file, and Windows drops trailing dots and spaces.
     name = cut(name, MAX_BYTES).replace(/[. ]+$/, '');
-    if (!name) return 'file';
+    if (!name) return fallback === undefined ? 'file' : safeName(fallback);
     if (name.startsWith('.')) name = `_${name.replace(/^\.+/, '')}`;
     return WINDOWS_DEVICE.test(name) ? `_${name}` : name;
 }
