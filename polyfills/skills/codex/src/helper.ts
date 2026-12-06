@@ -29,9 +29,9 @@ const env = process.env;
 // The bundle is <plugin>/dist/helper.js: the plugin's folder is the one above it.
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const codexHome = codexHomeOf(env, pluginRoot);
-const store = new Store(env.MCP_SKILLS_STATE ? resolve(env.MCP_SKILLS_STATE) : join(codexHome, 'mcp-skills'));
+const store = env.MCP_SKILLS_STATE ? new Store(resolve(env.MCP_SKILLS_STATE)) : Store.inHome(codexHome);
 
-const logFile = join(store.dir, 'mcp-skills.log');
+const logFile = join(store.dir, store.identity.logFile);
 try {
     if (existsSync(logFile) && statSync(logFile).size > 2 * 1024 * 1024) renameSync(logFile, `${logFile}.1`);
     if (!existsSync(logFile)) writeFileSync(logFile, '', { mode: 0o600 });
@@ -53,7 +53,7 @@ const settings = store.settings();
 const config = readCodexConfig(codexHome, env, { only: settings.servers, skip: settings.skip, plugins: !settings.off && settings.plugins });
 // The home folder as Codex finds it for ~/.agents/skills: HOME, or on Windows the user's profile.
 const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir();
-const stubRoot = env.MCP_SKILLS_STUBS ? resolve(env.MCP_SKILLS_STUBS) : stubRootOf(home);
+const stubRoot = env.MCP_SKILLS_STUBS ? resolve(env.MCP_SKILLS_STUBS) : stubRootOf(home, store.identity);
 // Up to 0.1.4 the stubs were in the plugin's own folder, which Codex replaces on every marketplace update.
 try {
     const old = removeOldStubs(pluginRoot);
@@ -69,7 +69,7 @@ const app = new App({
     log,
     connectTimeoutMs: Number(env.MCP_SKILLS_CONNECT_TIMEOUT_MS ?? 10_000)
 });
-log(`mcp-skills ${VERSION}: ${Object.keys(config.table.servers).length} server(s) to look at in ${config.file}; stubs in ${stubRoot}`);
+log(`${store.identity.pluginName} ${VERSION}: ${Object.keys(config.table.servers).length} server(s) to look at in ${config.file}; stubs in ${stubRoot}`);
 
 const { done } = serve({
     app,
@@ -82,7 +82,7 @@ const { done } = serve({
     }
 });
 
-if (settings.off) app.standDown('settings.json says off');
+if (settings.off) app.standDown(`${store.identity.settingsFile} says off`);
 else void app.start();
 
 void done.then(async () => {

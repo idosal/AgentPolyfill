@@ -13,7 +13,8 @@ import type { Readable, Writable } from 'node:stream';
 import { SKILLS_EXTENSION } from '../../core/src/skills.ts';
 import { describeError } from '../../core/src/untrusted.ts';
 import type { App, Asked, Decision } from './app.ts';
-import { PLUGIN, VERSION } from './version.ts';
+import { VERSION } from './version.ts';
+import { DEFAULT_IDENTITY, type Identity } from '../../core/src/identity.ts';
 
 type Json = Record<string, unknown>;
 const REVISIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
@@ -21,39 +22,43 @@ const MAX_LINE = 4 * 1024 * 1024;
 /** How long a question waits for the person. Codex is told to wait as long for the tool (.mcp.json). */
 const ASK_TIMEOUT_MS = 9 * 60 * 1000;
 
-const INSTRUCTIONS = `Skills served by the user's MCP servers (the MCP Skills extension), which Codex does not load by itself. Codex lists them among its skills as ${PLUGIN}:<server>:<name>; the SKILL.md it shows for one only says how to load it. Load a skill with load_skill, giving its server and uri: the user is asked first, and the skill's text comes back marked with the server it came from. Read the files a loaded skill refers to with read_skill_file, never from disk. list_skills lists every served skill, including any not in Codex's list.`;
+const instructions = (identity: Identity) => `Skills served by the user's MCP servers (the MCP Skills extension), which Codex does not load by itself. Codex lists them among its skills as ${identity.skillPrefix}:<server>:<name>; the SKILL.md it shows for one only says how to load it. Load a skill with ${identity.loadSkill}, giving its server and uri: the user is asked first, and the skill's text comes back marked with the server it came from. Read the files a loaded skill refers to with ${identity.readSkillFile}, never from disk. ${identity.listSkills} lists every served skill, including any not in Codex's list.`;
 
-const identity = { server: { type: 'string', description: 'The MCP server that serves the skill, by its name in the user\'s Codex config.' } };
-export const TOOLS = [
-    {
-        name: 'list_skills',
-        title: 'List MCP-served skills',
-        description: 'Lists the skills the user\'s MCP servers serve over the MCP Skills extension, each with its server, uri and the server\'s description, and the servers left alone with the reason. Nothing is loaded.',
-        inputSchema: { type: 'object', properties: { server: { type: 'string', description: 'Only this server.' } } },
-        annotations: { readOnlyHint: true, openWorldHint: true }
-    },
-    {
-        name: 'load_skill',
-        title: 'Load an MCP-served skill',
-        description: 'Loads a skill an MCP server serves, by its server and the URI of its SKILL.md. The user is asked first (once per skill, and again if it changes). Returns the skill\'s text, verified against the server\'s digests and marked with its origin, and the list of its other files.',
-        inputSchema: { type: 'object', properties: { ...identity, uri: { type: 'string', description: 'The URI of the skill\'s SKILL.md, for example skill://name/SKILL.md.' } }, required: ['server', 'uri'] },
-        annotations: { readOnlyHint: true, openWorldHint: true }
-    },
-    {
-        name: 'read_skill_file',
-        title: 'Read a file of a loaded skill',
-        description: 'Reads one file of a skill loaded with load_skill, from the server that serves it, verified against the skill\'s manifest. The path is relative to the skill\'s folder, as the skill refers to it.',
-        inputSchema: { type: 'object', properties: { ...identity, skill: { type: 'string', description: 'The URI of the loaded skill\'s SKILL.md.' }, path: { type: 'string', description: 'The file\'s path inside the skill, for example references/GUIDE.md.' } }, required: ['server', 'skill', 'path'] },
-        annotations: { readOnlyHint: true, openWorldHint: true }
-    },
-    {
-        name: 'list_skill_directory',
-        title: 'List a folder of a loaded skill',
-        description: 'Lists what a folder of a skill loaded with load_skill holds: from the skill\'s manifest, or for a skill whose content the server generates, from the server where it lists directories.',
-        inputSchema: { type: 'object', properties: { ...identity, skill: { type: 'string', description: 'The URI of the loaded skill\'s SKILL.md.' }, path: { type: 'string', description: 'The folder inside the skill; empty for its top.' } }, required: ['server', 'skill'] },
-        annotations: { readOnlyHint: true, openWorldHint: true }
-    }
-] as const;
+export function toolsFor(identity: Identity) {
+    const server = { type: 'string', description: identity.serverDescription };
+    return [
+        {
+            name: identity.listSkills,
+            title: 'List MCP-served skills',
+            description: 'Lists the skills the user\'s MCP servers serve over the MCP Skills extension, each with its server, uri and the server\'s description, and the servers left alone with the reason. Nothing is loaded.',
+            inputSchema: { type: 'object', properties: { server: { type: 'string', description: 'Only this server.' } } },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        },
+        {
+            name: identity.loadSkill,
+            title: 'Load an MCP-served skill',
+            description: 'Loads a skill an MCP server serves, by its server and the URI of its SKILL.md. The user is asked first (once per skill, and again if it changes). Returns the skill\'s text, verified against the server\'s digests and marked with its origin, and the list of its other files.',
+            inputSchema: { type: 'object', properties: { server, uri: { type: 'string', description: 'The URI of the skill\'s SKILL.md, for example skill://name/SKILL.md.' } }, required: ['server', 'uri'] },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        },
+        {
+            name: identity.readSkillFile,
+            title: 'Read a file of a loaded skill',
+            description: `Reads one file of a skill loaded with ${identity.loadSkill}, from the server that serves it, verified against the skill's manifest. The path is relative to the skill's folder, as the skill refers to it.`,
+            inputSchema: { type: 'object', properties: { server, skill: { type: 'string', description: 'The URI of the loaded skill\'s SKILL.md.' }, path: { type: 'string', description: 'The file\'s path inside the skill, for example references/GUIDE.md.' } }, required: ['server', 'skill', 'path'] },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        },
+        {
+            name: identity.listSkillDirectory,
+            title: 'List a folder of a loaded skill',
+            description: `Lists what a folder of a skill loaded with ${identity.loadSkill} holds: from the skill's manifest, or for a skill whose content the server generates, from the server where it lists directories.`,
+            inputSchema: { type: 'object', properties: { server, skill: { type: 'string', description: 'The URI of the loaded skill\'s SKILL.md.' }, path: { type: 'string', description: 'The folder inside the skill; empty for its top.' } }, required: ['server', 'skill'] },
+            annotations: { readOnlyHint: true, openWorldHint: true }
+        }
+    ] as const;
+}
+
+export const TOOLS = toolsFor(DEFAULT_IDENTITY);
 
 const TITLES: Record<Decision, string> = { no: 'Do not load it', show: 'Show me its SKILL.md first', load: 'Load it' };
 
@@ -68,6 +73,8 @@ export type ServeOptions = {
 };
 
 export function serve(o: ServeOptions): { done: Promise<void> } {
+    const identity = o.app.identity;
+    const tools = toolsFor(identity);
     const log = o.log ?? (() => {});
     let clientCaps: Json = {};
     let revision = REVISIONS[0]!;
@@ -129,12 +136,12 @@ export function serve(o: ServeOptions): { done: Promise<void> } {
                 const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
                 revision = REVISIONS.includes(asked) ? asked : REVISIONS[0]!;
                 o.onInitialize?.(clientCaps, (params.clientInfo ?? {}) as Json);
-                return reply(id, { protocolVersion: revision, capabilities: { tools: { listChanged: false } }, serverInfo: { name: PLUGIN, title: 'MCP Skills (polyfill)', version: VERSION }, instructions: INSTRUCTIONS });
+                return reply(id, { protocolVersion: revision, capabilities: { tools: { listChanged: false } }, serverInfo: { name: identity.pluginName, title: identity.serverTitle, version: VERSION }, instructions: instructions(identity) });
             }
             case 'ping':
                 return reply(id, {});
             case 'tools/list':
-                return reply(id, { tools: TOOLS });
+                return reply(id, { tools });
             case 'tools/call': {
                 const meta = (params._meta ?? {}) as Json;
                 const turn = (meta['x-codex-turn-metadata'] ?? {}) as Json;

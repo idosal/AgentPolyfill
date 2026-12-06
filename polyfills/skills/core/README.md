@@ -36,3 +36,33 @@ from that adapter.
 npm ci
 npm run typecheck
 ```
+
+## Options a bundled copy passes
+
+Pass the owner's server table to the Codex shared `App` as `table`. The app connects only to
+entries in that table. With `stateHome`, pass any fields of `Identity` from
+[`src/identity.ts`](src/identity.ts) once as `identity`. The app and its MCP server use the
+same names. An adapter that opens its store first can use `Store.inHome(stateHome, identity)`
+and pass that store to the app. Omitted fields use `DEFAULT_IDENTITY`.
+
+| Fields | What they name |
+|---|---|
+| `pluginName`, `serverTitle`, `clientName` | The MCP server in tool instructions, its display title and the client that contacts publishers. |
+| `skillPrefix`, `stubFolder` | The prefix in a listed skill's ID and the folder under `stubHome/.agents/skills`. |
+| `stateFolder`, `approvalsFile`, `serversFile`, `settingsFile`, `logFile` | The folder under `stateHome` and its approval, server history, settings and log files. |
+| `listSkills`, `loadSkill`, `readSkillFile`, `listSkillDirectory` | The four tool names used in registration, dispatch and guidance. |
+| `serverDescription` | The description of the server argument for loading a skill and reading its files. |
+
+Give each group its own `stubFolder` and `stateFolder`. Pass `canWriteStubs` as a boolean or a
+function that checks the writer claim. For direct callers, `stubRootOf(home, identity)` returns
+the path and `syncStubs(root, listing, { identity, canWrite })` checks the claim. The default
+is true. `stubNames` and `renderStub` also accept the identity when an adapter renders a listing
+itself. `toolsFor(identity)` returns the matching MCP tool definitions. With an explicit claim, sync
+leaves pre-existing unmarked folders alone. On stand-down the app calls `removeStubFolder(root, canWrite)` while it still holds the claim. Removal returns
+true only when it removes a folder marked by this writer.
+
+`skillsOff(env)` checks both `MCP_SKILLS_DISABLED` and `MCP_SKILLS_OFF` for the value `1`.
+[`mergeServerTables(members)`](src/upstream.ts) takes an array of `{ owner, table }` pairs.
+Its `table` keeps unique names and qualifies repeated names as `owner/name`, including skipped
+declarations. `sourceOf(presented)` returns `{ owner, name }` or `undefined`. If two entries
+still have the same presented name, the merge fails.

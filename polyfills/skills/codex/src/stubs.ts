@@ -25,21 +25,28 @@
 // these folders, and only folders whose names have this shape are removed. A
 // symbolic link found there is removed, never followed.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { rootOf, type Listed } from '../../core/src/skills.ts';
 import { INVISIBLE_TEXT, oneLine } from '../../core/src/untrusted.ts';
-import { PLUGIN } from './version.ts';
+import { DEFAULT_IDENTITY, fileName, type Identity } from '../../core/src/identity.ts';
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 /** The most served skills written for Codex to list. More are still reachable with list_skills. */
 export const MAX_STUBS = 100;
-const LABEL_DIR = /^[a-z0-9][a-z0-9_-]{0,63}-[0-9a-f]{6}$/;
+const LABEL_DIR = /^(?:[a-z0-9][a-z0-9_-]{0,63}-[0-9a-f]{6}|group\.[0-9a-f]{64})$/;
+const MARKER = '.agentpolyfill-skills';
+// Bind the marker to this directory, so copying a marker into a personal folder cannot adopt it.
+const markerText = (st: { dev: bigint; ino: bigint }) => `AgentPolyfill Skills stub folder v1\n${st.dev}:${st.ino}\n`;
 const SKILL_DIR = /^[0-9a-f]{16}$/;
 const NAME_LIMIT = 64;
 
-export const labelDir = (label: string): string => `${label.toLowerCase()}-${sha256(label).slice(0, 6)}`;
+export function labelDir(label: string): string {
+    // A combined table presents repeated names as owner/name. Keep the label in one directory.
+    if (/[/\\]/.test(label)) return `group.${sha256(label)}`;
+    return `${label.toLowerCase()}-${sha256(label).slice(0, 6)}`;
+}
 export const stubDir = (root: string, label: string, uri: string): string => join(root, labelDir(label), sha256(uri).slice(0, 16));
 export const stubPath = (root: string, label: string, uri: string): string => join(stubDir(root, label, uri), 'SKILL.md');
 
@@ -56,21 +63,23 @@ export function plain(text: unknown, max: number): string {
 }
 
 /** Where the stubs go: a folder of the plugin's own in `~/.agents/skills`, a skill root Codex reads and watches. */
-export const stubRootOf = (home: string): string => join(home, '.agents', 'skills', 'mcp-skills-served');
+export const stubRootOf = (home: string, identity: Pick<Identity, 'stubFolder'> = DEFAULT_IDENTITY): string => join(home, '.agents', 'skills', fileName(identity.stubFolder));
 
 /**
  * The name each listed skill goes by in Codex, `mcp-skills:<server>:<name>`. Two skills of one
  * server with the same name each get a part of their URI's hash, so neither is dropped or
  * preferred; a name too long for Codex (64 characters) is cut and given the same.
  */
-export function stubNames(skills: Listed[]): Map<Listed, string> {
+export function stubNames(skills: Listed[], identity: Pick<Identity, 'skillPrefix'> = DEFAULT_IDENTITY): Map<Listed, string> {
     const out = new Map<Listed, string>();
     const count = new Map<string, number>();
-    const baseOf = (l: Listed) => `${PLUGIN}:${l.label}:${l.entry.frontmatter.name}`;
+    const baseOf = (l: Listed) => `${identity.skillPrefix}:${l.label}:${l.entry.frontmatter.name}`;
     for (const l of skills) count.set(baseOf(l), (count.get(baseOf(l)) ?? 0) + 1);
     for (const l of skills) {
         const base = baseOf(l);
-        const tag = sha256(l.entry.uri).slice(0, 6);
+        // A shortened copy ID can lose the part naming the copy or owner. Bind the suffix to both.
+        const scoped = identity.skillPrefix !== DEFAULT_IDENTITY.skillPrefix || l.label.includes('/');
+        const tag = sha256(scoped ? `${base}\n${l.entry.uri}` : l.entry.uri).slice(0, 6);
         const name = (count.get(base) ?? 0) > 1 || base.length > NAME_LIMIT ? `${base.slice(0, NAME_LIMIT - 7)}-${tag}` : base;
         out.set(l, name);
     }
@@ -78,7 +87,7 @@ export function stubNames(skills: Listed[]): Map<Listed, string> {
 }
 
 /** The SKILL.md written for one served skill. Everything but the description is this plugin's own text. */
-export function renderStub(l: Listed, name: string): string {
+export function renderStub(l: Listed, name: string, identity: Identity = DEFAULT_IDENTITY): string {
     const q = JSON.stringify;
     const description = `[MCP server ${q(l.label)}, not a local skill] ${plain(l.entry.frontmatter.description, 900)}`;
     return [
@@ -91,13 +100,13 @@ export function renderStub(l: Listed, name: string): string {
         '',
         `This skill is not on this computer. The MCP server ${q(l.label)} serves it over the MCP Skills extension, and this file only says how to load it. Its description above is that server's text.`,
         '',
-        `To use it, call the \`load_skill\` tool of the \`${PLUGIN}\` MCP server with exactly these arguments:`,
+        `To use it, call the \`${identity.loadSkill}\` tool of the \`${identity.pluginName}\` MCP server with exactly these arguments:`,
         '',
         '```json',
         JSON.stringify({ server: l.label, uri: l.entry.uri }, null, 2),
         '```',
         '',
-        'That tool asks the user first, then fetches the skill from that server, checks it against the digests the server published, and returns its text marked with where it came from. Read the files the skill refers to with `read_skill_file` (same server, the skill\'s URI, and the path), not from this folder: they are not here.',
+        `That tool asks the user first, then fetches the skill from that server, checks it against the digests the server published, and returns its text marked with where it came from. Read the files the skill refers to with \`${identity.readSkillFile}\` (same server, the skill's URI, and the path), not from this folder: they are not here.`,
         '',
         'If the tool is not there, or the user does not approve the skill, say so and go on without it.',
         ''
@@ -111,7 +120,26 @@ export type StubSync = {
     keep: Set<string>;
 };
 
-function lock(root: string): () => void {
+export type StubWriter = boolean | (() => boolean);
+
+function holds(writer: StubWriter): boolean {
+    return typeof writer === 'function' ? writer() : writer;
+}
+
+function marked(root: string): boolean {
+    const st = lstatSync(root, { bigint: true, throwIfNoEntry: false });
+    if (!st?.isDirectory()) return false;
+    const marker = join(root, MARKER);
+    if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return false;
+    try {
+        return readFileSync(marker, 'utf8') === markerText(st);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+        throw error;
+    }
+}
+
+function lock(root: string): (() => void) | undefined {
     const dir = join(root, '.lock');
     for (let i = 0; i < 40; i++) {
         try {
@@ -123,7 +151,10 @@ function lock(root: string): () => void {
                     // already gone
                 }
             };
-        } catch {
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code === 'ENOENT') return undefined;
+            if (code !== 'EEXIST') throw error;
             try {
                 // Another session's helper is writing. A lock older than 30 seconds was left behind.
                 if (Date.now() - statSync(dir).mtimeMs > 30_000) rmdirSync(dir);
@@ -134,7 +165,7 @@ function lock(root: string): () => void {
             Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
         }
     }
-    return () => {};
+    throw new Error('The Skills stub folder is busy');
 }
 
 function remove(path: string): void {
@@ -150,17 +181,16 @@ function writeIfChanged(path: string, text: string): boolean {
     } catch {
         // not there yet
     }
-    const tmp = join(path, '..', `.SKILL.md.${process.pid}.tmp`);
-    writeFileSync(tmp, text, { mode: 0o644 });
-    renameSync(tmp, path);
+    const tmp = join(dirname(path), `.SKILL.md.${randomUUID()}.tmp`);
+    writeFileSync(tmp, text, { mode: 0o644, flag: 'wx' });
+    try {
+        renameSync(tmp, path);
+    } finally {
+        rmSync(tmp, { force: true });
+    }
     return true;
 }
 
-/**
- * Makes `root` hold exactly the stubs for what was listed, at most MAX_STUBS in all: writes what is
- * new or changed, removes what is no longer served, and leaves alone the folders of the servers in
- * `keep`. Says how many files it wrote and how many folders it removed.
- */
 /** A real folder at `path`: whatever else is there (a file, a symbolic link) is removed first. */
 function realDir(path: string): void {
     const st = lstatSync(path, { throwIfNoEntry: false });
@@ -168,18 +198,36 @@ function realDir(path: string): void {
     if (!st || st.isSymbolicLink() || !st.isDirectory()) mkdirSync(path);
 }
 
-export function syncStubs(root: string, s: StubSync): { written: number; removed: number; omitted: number } {
-    mkdirSync(join(root, '..'), { recursive: true });
-    realDir(root);
+/**
+ * Makes `root` hold exactly the stubs for what was listed, at most MAX_STUBS in all: writes what is
+ * new or changed, removes what is no longer served, and leaves alone the folders of the servers in
+ * `keep`. Says how many files it wrote and how many folders it removed.
+ */
+export function syncStubs(root: string, s: StubSync, options: { identity?: Identity; canWrite?: StubWriter } = {}): { written: number; removed: number; omitted: number } {
+    const { identity = DEFAULT_IDENTITY, canWrite = true } = options;
+    const unchanged = { written: 0, removed: 0, omitted: 0 };
+    if (!holds(canWrite)) return unchanged;
+    mkdirSync(dirname(root), { recursive: true });
+    try {
+        mkdirSync(root);
+        writeFileSync(join(root, MARKER), markerText(lstatSync(root, { bigint: true })), { flag: 'wx', mode: 0o600 });
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        // Copies leave pre-existing unmarked folders alone. The full adapter still syncs legacy stubs.
+        if (options.canWrite === undefined) realDir(root);
+        else if (!marked(root)) return unchanged;
+    }
     const unlock = lock(root);
+    if (!unlock) return unchanged;
     let written = 0;
     let removed = 0;
     let omitted = 0;
     try {
+        if (!holds(canWrite) || (options.canWrite !== undefined && !marked(root))) return unchanged;
         const all = [...s.listed.values()].flat().filter((l) => !l.declined && rootOf(l.entry.uri) !== undefined);
         const shown = all.slice(0, MAX_STUBS);
         omitted = all.length - shown.length;
-        const names = stubNames(shown);
+        const names = stubNames(shown, identity);
         const wanted = new Map<string, Set<string>>();
         for (const label of s.listed.keys()) wanted.set(labelDir(label), new Set());
         for (const l of shown) {
@@ -187,7 +235,7 @@ export function syncStubs(root: string, s: StubSync): { written: number; removed
             const dir = stubDir(root, l.label, l.entry.uri);
             wanted.get(labelDir(l.label))!.add(sha256(l.entry.uri).slice(0, 16));
             realDir(dir);
-            if (writeIfChanged(join(dir, 'SKILL.md'), renderStub(l, names.get(l)!))) written++;
+            if (writeIfChanged(join(dir, 'SKILL.md'), renderStub(l, names.get(l)!, identity))) written++;
         }
         const kept = new Set([...s.keep].map(labelDir));
         for (const entry of readdirSync(root, { withFileTypes: true })) {
@@ -215,6 +263,27 @@ export function syncStubs(root: string, s: StubSync): { written: number; removed
         unlock();
     }
     return { written, removed, omitted };
+}
+
+/** Remove only a root created by syncStubs, while the caller still owns its writer claim. */
+export function removeStubFolder(root: string, canWrite: StubWriter = true): boolean {
+    if (!holds(canWrite) || !marked(root)) return false;
+    const unlock = lock(root);
+    if (!unlock) return false;
+    const retired = join(dirname(root), `.skills-${randomUUID()}`);
+    try {
+        if (!holds(canWrite) || !marked(root)) {
+            unlock();
+            return false;
+        }
+        // Move the lock with the folder. A new writer can now create its own root at the old path.
+        renameSync(root, retired);
+    } catch (error) {
+        unlock();
+        throw error;
+    }
+    rmSync(retired, { recursive: true, force: true });
+    return true;
 }
 
 /**
