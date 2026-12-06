@@ -150,3 +150,26 @@ Report privately through this repository's **Security → Report a
 vulnerability** form on GitHub. Name `mcp-server-cards`, the Antigravity
 form, the Antigravity surface and version, and the domain or card. Don't
 include credentials.
+
+## Bundled copy
+
+The `sc` server looks up origins declared by eligible copies in installed
+plugins. Each list is validated in full. Discovery checks the exact origin
+before each fetch, refuses redirects, omits credentials and uses no cache.
+The result can contain a shell-quoted command for a compatible remote.
+Running that command is the person’s separate action.
+
+The copy uses the host’s plugin inventory and the registered plugin launchers.
+It never opens the personal MCP server table or registers the full plugin’s
+addition tool. The `PreToolUse` gate passes a lookup without asking and issues a
+one-use ticket bound to its arguments, owner and conversation. The server
+requires that ticket before reading an origin. An enabled full installation
+takes over globally. When a hook sees the full installation in a conversation’s
+workspace, it withdraws that conversation’s tickets and stops issuing them there.
+
+With `"ask": true`, the gate on `enable` offers the interactive CLI’s approval
+card once and records off first. Approval forwards the ticket to `enable`, which
+saves on. Declining leaves off saved. The App’s one-time notice gives the command for opting in.
+An asking copy stays off unattended and in the IDE. `PreInvocation` and `Stop`
+revoke unused tickets for their conversation. Choices, tickets and claims live
+under `~/.gemini/agentpolyfill/mcp-server-cards/bundles/`.
