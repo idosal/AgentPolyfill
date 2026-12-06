@@ -46,11 +46,13 @@ not protect against, in each host:
 | Apps | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/claude-code/SECURITY.md) | not available | [COMPLIANCE.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/pi/COMPLIANCE.md) | not available | no form; the App shows MCP Apps itself | no polyfill: built into VS Code's Copilot harness; none in the terminal | not yet |
 | Tasks | no polyfill: built into Claude Code for eligible profiles | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/pi/SECURITY.md) | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/opencode/README.md) | not available | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/copilot/README.md) | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/hermes/README.md) |
 | ARD | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/claude-code/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/hermes/SECURITY.md) |
+| Files (experimental) | not available | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/hermes/SECURITY.md) |
 
 For Muse Code and Grok Bot, see [security and verification](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#security-and-verification)
 in their guide, and the SECURITY.md files for
 [Server Cards in Muse](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/muse/SECURITY.md),
-[ARD in Muse](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/muse/SECURITY.md) and
+[ARD in Muse](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/muse/SECURITY.md),
+[Files in Muse](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/muse/SECURITY.md) and
 [Events in Grok Bot](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/grok-bot/SECURITY.md).
 A Grok Bot connector is shared across the account, and a routine URL and key
 are credentials.
@@ -435,8 +437,9 @@ model does afterwards still uses Hermes's ordinary approvals.
   nobody is present, and a kept answer covers its exact search or addition.
 - **Apps:** no Hermes form yet.
 
-Events and Skills connect only to servers named in their own
-`plugins.entries.<plugin id>.settings.servers`. They read `config.yaml` as
+Events, Skills, Tasks and Files connect to the servers in `mcp_servers`, or
+only to those named in their own `plugins.entries.<plugin id>.settings.servers`,
+less `settings.skip`. Each still asks before a watch, a skill load or a call. They read `config.yaml` as
 written, stay in their own profile, and leave alone `auth: oauth` servers
 and entries that take `${VAR}` from Hermes's `.env`. Events also leaves
 `events: true` servers to Hermes. Neither reads stored credentials, and the

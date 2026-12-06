@@ -43,7 +43,7 @@ and what is different in Hermes.
 | SEC-3, SEC-4 | `watch_event` and `unwatch_event` go through Hermes's own approval (a `pre_tool_call` approve directive; once, session, always or deny), with a key that is a digest of the whole watch, so "always" covers that exact watch only. Where Hermes approves without asking (`--yolo`, `/yolo`, `hermes -z`, `approvals.mode: off`), no watch starts. What the model does after a wake goes through Hermes's approvals as any turn does |
 | SEC-5 (the client owns subscription state) | Per Hermes session, in `$HERMES_HOME/mcp-events/` (by a digest of the session key), private to the user |
 | STATE-1 across a restart | Saved watches resume when the first session opens or the first turn runs after the gateway starts (a plugin can't tell, in `register()`, that it's loading in the gateway) |
-| CAP-1 | The client declares the extension on its own connection to each server it may use (`settings.servers`). Hermes's connection is not used: Hermes has no way for a plugin to send `events/*` over it |
+| CAP-1 | The client declares the extension on its own connection to each server it may use (every server in `mcp_servers`, or those in `settings.servers`, less `settings.skip`). Hermes's connection is not used: Hermes has no way for a plugin to send `events/*` over it |
 | The servers it uses | Read again at each turn and tool call; when they change, the helper starts again with the new set, so a server you leave to Hermes (`events: true`) is never watched twice. `test/e2e_test.py` "a server left to Hermes later is not watched twice" |
 
 ## The upstream conformance suite

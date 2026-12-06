@@ -134,11 +134,6 @@ agy mcp add huggingface https://huggingface.co/mcp
 mcp_servers:
   huggingface:
     url: https://huggingface.co/mcp
-plugins:
-  entries:
-    mcp-skills:
-      settings:
-        servers: [huggingface]
 ```
 
 ```bash [Muse Code]
@@ -362,7 +357,7 @@ logs or shows those values. A header can be added with
 that need Antigravity's own sign-in are skipped. It never opens
 `~/.gemini/antigravity/mcp_oauth_tokens.json`.
 
-In Hermes, only servers named in the plugin's `settings.servers` are used.
+In Hermes, every server in `mcp_servers` is used, or only those named in the plugin's `settings.servers`, less `settings.skip`.
 Local commands and URLs with headers in `config.yaml` work. `auth: oauth`,
 entries that take `${VAR}` from `.env`, client certificates, per-user identity
 headers and legacy SSE don't. Disabled servers are left alone. `list_skills`
@@ -647,8 +642,8 @@ turns the plugin off; so does `agy plugin disable mcp-skills`. It cannot
 detect native Skills support: Antigravity tells plugins nothing about its
 MCP client's extensions. See the [Antigravity settings](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/antigravity/README.md#settings-and-stand-down).
 
-In Hermes, `plugins.entries.mcp-skills.settings.servers` lists the servers
-the plugin may use. `skills.disabled` turns off individual served skills.
+In Hermes, `plugins.entries.mcp-skills.settings.servers` limits the plugin
+to the servers it names, and `settings.skip` leaves some out. `skills.disabled` turns off individual served skills.
 `hermes plugins disable mcp-skills` turns off the form. Hermes v0.23.4 has
 no native MCP Skills support to detect; disable it when that ships.
 

@@ -44,6 +44,8 @@ codex plugin add mcp-tasks@agent-polyfill
 codex plugin add ard-discovery@agent-polyfill
 ```
 
+[Files](./files) implements a draft MCP extension that can change without notice.
+It is experimental, and [installed on its own](./files#install) in each host that has it.
 
 ### Cursor IDE
 
@@ -139,20 +141,19 @@ hermes plugins install idosal/AgentPolyfill/polyfills/server-cards/hermes/plugin
 hermes plugins install idosal/AgentPolyfill/polyfills/ard/hermes/plugin --enable
 ```
 
-For Events and Skills, list the permitted server names in your profile’s
-`config.yaml`. Each name must also exist under `mcp_servers`. Grant
-`allow_gateway_injection` if Events should wake the session.
+Events, Skills, Tasks and Files use eligible servers from your profile’s `mcp_servers`.
+For these plugins, `settings.servers` limits the servers to those named and
+`settings.skip` excludes named servers. Grant `allow_gateway_injection` if Events
+should wake the session.
 
 ```yaml
 plugins:
   entries:
     mcp-events:
-      settings:
-        servers: [feeds]
       allow_gateway_injection: true
     mcp-skills:
       settings:
-        servers: [huggingface]
+        servers: [huggingface]   # optional: only these
 ```
 
 For Tasks, [copy the local plugin into your profile](./tasks#hermes).
@@ -194,9 +195,12 @@ muse plugins approve mcp-skill-reference
 | Tasks | `mcp-task-monitor` |
 | Server Cards | `mcp-server-cards` |
 | ARD | `ard-discovery` |
+| Files (experimental) | `mcp-files` |
 
-To install and approve all five at once, run
+To install and approve all five others at once, run
 `node tools/muse-grok/install-muse.mjs all --approve` from the same folder.
+Files is experimental, so it is installed only by name:
+`node tools/muse-grok/install-muse.mjs files --approve`.
 Keep the clone in a stable folder, and start a new trusted session after
 approving. Tasks starts with an empty allowlist: [choose its jobs](./tasks#muse-code).
 The [Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#install-in-muse)
@@ -415,7 +419,7 @@ In Muse Code, use the install name from the table above:
 
 | | Off without uninstalling | Remove with its data |
 |---|---|---|
-| Any of the five | `muse plugins disable <name>` | `muse plugins remove <name> --delete-data` |
+| Any of the six | `muse plugins disable <name>` | `muse plugins remove <name> --delete-data` |
 
 `MCP_SERVER_CARDS_DISABLED` has no effect in Muse, which passes no
 environment variables to that plugin. Before removing Skills, run

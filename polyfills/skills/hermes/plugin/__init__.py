@@ -280,9 +280,10 @@ class Runtime:
     # ---- the helper ----
 
     def wanted(self) -> tuple[dict, dict]:
-        """The servers the plugin may use now: config.yaml as it is now, and the servers named in this
-        plugin's settings (``ctx.get_config("servers")``)."""
-        return _servers.read_servers(PLUGIN_ID, _servers.names(self.ctx.get_config("servers", [])))
+        """The servers the plugin may use now: config.yaml as it is now: every server, or only those named in
+        this plugin's settings (``ctx.get_config("servers")``), less those in ``skip``."""
+        return _servers.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
+                                     skip=_servers.names(self.ctx.get_config("skip", [])))
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use."""

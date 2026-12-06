@@ -145,13 +145,13 @@ The optional metadata-only ZIP export is also available for manual distribution.
 
 ### Watch an event
 
-**Recurring notices.** Choose a Muse user connection that publishes MCP Events. For example, if yours is called `tickets`, run:
+**Recurring notices.** Without a selection file the plugin checks every eligible Muse user connection for MCP Events. A named selection restricts discovery to those connections. An empty selection disables discovery.
 
 ```sh
 node tools/muse-grok/select-muse-sources.mjs events tickets
 ```
 
-Approve the Events plugin, including its prompt hook, then open a new trusted session. Ask “Keep watching tickets for new tickets and tell me when I next message you.” Muse shows the server, event type and filters, then gives you a short phrase such as `watch tickets ticket.created 4821`. Type the phrase shown in your session. One confirmation starts the subscription. Later messages in that session carry a notice with the number of arrivals and handles for reading details. Closing Muse stops the helper. Reopening that session resumes its saved watch. Catch-up depends on the publisher’s event history. Ask Muse to stop the watch and confirm the stop. A watch runs only for a selected compatible connection.
+`--auto` removes the selection file. `--clear` saves an empty selection. Approve the Events plugin, including its prompt hook, then open a new trusted session. Ask “Keep watching tickets for new tickets and tell me when I next message you.” Muse shows the server, event type and filters, then gives you a short phrase such as `watch tickets ticket.created 4821`. Type the phrase shown in your session. One confirmation starts the subscription. Later messages in that session carry a notice with the number of arrivals and handles for reading details. Closing Muse stops the helper. Reopening that session resumes its saved watch. Catch-up depends on the publisher’s event history. Ask Muse to stop the watch and confirm the stop.
 
 **Immediate alert or short wait.** Events defaults to the public AgentPolyfill feed. Ask “Watch the publicFeed source for the next hn.story and tell me when it arrives.” To use another source, put the same `sources` object in `plugins/data/mcp-event-monitor/sources.json`. Sources must advertise the Events extension and polling. This release supports event types that can be polled with empty arguments.
 
@@ -213,6 +213,10 @@ A fresh session exposes each enabled job with its publisher’s input schema whe
 Handles last for this process, subject to the publisher’s TTL, a one-hour local limit, and at most ten minutes of terminal-result retention. Polling honors the publisher’s suggested interval. A publisher can return an immediate result or require input. By default the adapter reports that input is needed and offers cancellation. For single-choice preferences in Grok, see the option below. Restarting the process ends access to its handles. [Tasks extension](https://tasks.extensions.modelcontextprotocol.io/seps/2663-tasks-extension)
 
 **Read a specific reference in Muse.** Ask a normal question in a fresh trusted session. Muse sees the selected publishers’ native skills. A local hint can point the model to a matching name. When Muse opens that entry, it sees the available filenames. One shared reader accepts the native selection and a file number. Zero requests the main guide alone. Choosing a supporting file requests it together with the guide in a single Mac dialog. Accepting reads and verifies the selected files. Declining reads neither. The same skill can prompt once per turn. On follow-ups the agent can use files already in the conversation. The model decides whether to open a skill and which file to request.
+
+### Save a file (experimental)
+
+The Files plugin saves a file an MCP tool returns, outside the conversation. It implements a draft MCP extension. Install it with `muse plugins install mcp-files@agent-polyfill` followed by `muse plugins approve mcp-files`. In the kit, `node tools/muse-grok/install-muse.mjs files --approve` installs Files alone. Use `all files --approve` for all six plugins. With no selection file it checks every eligible Muse user connection. `node tools/muse-grok/select-muse-sources.mjs files NAME` restricts it to the named connections. `--clear` selects none and `--auto` restores automatic discovery. Muse can’t put a plugin’s question to you, so you approve each call by typing the phrase it shows. [Setup, settings and limits](../polyfills/files/muse/README.md)
 
 ## Set up Grok Bot
 
@@ -282,7 +286,7 @@ Bounded TLA+ models checked with pinned Everystate cover native skill selection 
 
 ## Verify the checkout
 
-Bundled executables run without dependency installation. For development, install the pinned dependencies with `npm ci` in `polyfills/skills/codex`, `polyfills/{skills,tasks,events}/core` (each separately), and `polyfills/events/{codex,muse,grok-bot}` (each separately). Rebuild with `node tools/muse-grok/build.mjs` and check with `node tools/muse-grok/build.mjs --check`. Type-check the adapters with `polyfills/skills/codex/node_modules/.bin/tsc -p tools/muse-grok`. Run `node --test tools/muse-grok/integration.test.mjs` for source identity, content integrity, nested-read refusal, Tasks lifecycle, event wake and duplicate delivery. Run `node --test polyfills/events/muse/test/recurring.test.ts` for recurring delivery and watch confirmation. With Muse installed, `node tools/muse-grok/marketplace.mjs` regenerates the catalog after a package change. Add `--check` to verify all five hashes and names in a disposable profile. Run `node tools/muse-grok/codex-ignores-muse.mjs` with Codex installed to check the two shared plugin packages. Discovery has three additional package suites under `polyfills/server-cards/muse`, `polyfills/ard/muse` and `polyfills/server-cards/grok-bot`.
+Bundled executables run without dependency installation. For development, install the pinned dependencies with `npm ci` in `polyfills/skills/codex`, `polyfills/{skills,tasks,events}/core` (each separately), and `polyfills/events/{codex,muse,grok-bot}` (each separately). Rebuild with `node tools/muse-grok/build.mjs` and check with `node tools/muse-grok/build.mjs --check`. Type-check the adapters with `polyfills/skills/codex/node_modules/.bin/tsc -p tools/muse-grok`. Run `node --test tools/muse-grok/integration.test.mjs` for source identity, content integrity, nested-read refusal, Tasks lifecycle, event wake and duplicate delivery. Run `node --test polyfills/events/muse/test/recurring.test.ts` for recurring delivery and watch confirmation. With Muse installed, `node tools/muse-grok/marketplace.mjs` regenerates the catalog after a package change. Add `--check` to verify all six hashes and names in a disposable profile. Run `node tools/muse-grok/codex-ignores-muse.mjs` with Codex installed to check the two shared plugin packages. Discovery has three additional package suites under `polyfills/server-cards/muse`, `polyfills/ard/muse` and `polyfills/server-cards/grok-bot`.
 
 
 ### Build an install kit

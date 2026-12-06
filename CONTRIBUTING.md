@@ -42,7 +42,7 @@ polyfills/<extension>/
 ```
 
 - `<extension>` is the extension's short name: `apps`, `events`, `skills`,
-  `server-cards`, `ard`.
+  `server-cards`, `tasks`, `files`, `ard`.
 - `core/` holds what doesn't depend on the host: the protocol, the spec's
   client rules and the tests for each rule. A polyfill for a single host can
   start without it.
@@ -91,7 +91,7 @@ is a complete example of one adapter. Inside an adapter's folder:
 - **A marketplace plugin's name** is unique in this repository. The same
   name is used in the marketplace entries, in release tags and in the
   workflow files. Existing polyfill and plugin names: `mcp-events`,
-  `mcp-apps-cli`, `mcp-skills`, `mcp-server-cards`, `ard-discovery`,
+  `mcp-apps-cli`, `mcp-skills`, `mcp-server-cards`, `mcp-tasks`, `mcp-files`, `ard-discovery`,
   `agent-polyfill`, `polyfill-author`.
 - **No large files on `main`.** Nothing over about 1 MB, unless the plugin or
   its tests can't work without it. Adding the marketplace clones `main`, so

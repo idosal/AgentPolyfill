@@ -53,6 +53,17 @@
       "category": "Developer Tools"
     },
     {
+      "name": "mcp-files",
+      "source": {
+        "source": "local",
+        "path": "./polyfills/files/codex/plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "ard-discovery",
       "source": {
         "source": "local",

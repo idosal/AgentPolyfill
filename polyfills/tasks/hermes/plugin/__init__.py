@@ -49,9 +49,9 @@ def register(ctx):
         config = _servers.raw_config()
         raw = config.get("mcp_servers") or {}
         entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-tasks") or {}
-        stored = _servers.names((entry.get("settings") or {}).get("servers"))
-        granted = [name for name in _servers.names(ctx.get_config("servers", [])) if name in stored]
-        servers, skipped = _servers.read_servers("mcp-tasks", granted, servers=raw)
+        stored_settings = entry.get("settings") or {}
+        granted, skip = _servers.server_limits(stored_settings, ctx.get_config)
+        servers, skipped = _servers.read_servers("mcp-tasks", granted, skip=skip, servers=raw)
         # A configured tool filter belongs to the host and also applies to a second connection.
         for name in list(servers):
             if any(k in raw.get(name, {}) for k in ("tools", "enabled_tools", "disabled_tools", "include_tools", "exclude_tools")):

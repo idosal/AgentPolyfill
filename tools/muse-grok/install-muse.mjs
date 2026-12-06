@@ -11,7 +11,8 @@ const plugins = {
     ard: ['ard/codex', 'ard-discovery'],
     skills: ['skills/muse', 'mcp-skill-reference'],
     events: ['events/muse', 'mcp-event-monitor'],
-    tasks: ['tasks/muse', 'mcp-task-monitor']
+    tasks: ['tasks/muse', 'mcp-task-monitor'],
+    files: ['files/muse', 'mcp-files']
 };
 const args = process.argv.slice(2);
 const approve = args.includes('--approve');
@@ -21,10 +22,12 @@ if (option>=0 && (args.lastIndexOf('--publisher')!==option || !requested || requ
 const names = args.filter((arg,i) => arg !== '--approve' && (option<0 || i!==option && i!==option+1));
 if (requested && (!approve || !names.some(n=>n==='all'||n==='skills'))) throw Error('Use skills --approve --publisher NAME_OR_URL to install the publisher reader.');
 if (!names.length || names.some(name => name !== 'all' && !Object.hasOwn(plugins, name))) {
-    console.error('Usage: node install-muse.mjs all|cards|ard|skills|events|tasks ... [--approve] [--publisher CONNECTION_OR_HTTPS_URL]');
+    console.error('Usage: node install-muse.mjs all|cards|ard|skills|events|tasks|files ... [--approve] [--publisher CONNECTION_OR_HTTPS_URL]');
     process.exit(2);
 }
-const selected = names.includes('all') ? Object.keys(plugins) : [...new Set(names)];
+// Files is experimental: installed by name, never as part of `all`.
+const standard = Object.keys(plugins).filter(name => name !== 'files');
+const selected = [...new Set(names.flatMap(name => name === 'all' ? standard : [name]))];
 function muse(...command) {
     const run = spawnSync('muse', command, { stdio: 'inherit' });
     if (run.error) console.error(run.error.message);

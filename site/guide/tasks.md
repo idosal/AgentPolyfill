@@ -93,15 +93,17 @@ configuration, Desktop loads it for every project.
 
 Copy the contents of `polyfills/tasks/hermes/plugin/` into
 `$HERMES_HOME/plugins/mcp-tasks/`, add `mcp-tasks` to `plugins.enabled`, and
-name its allowed servers:
+let task notifications start a turn. It works with every server in
+`mcp_servers`; `settings.servers` limits it to the ones you name, and
+`settings.skip` leaves some out:
 
 ```yaml
 plugins:
   entries:
     mcp-tasks:
-      settings:
-        servers: [jobs]
       allow_gateway_injection: true
+      settings:              # optional
+        servers: [jobs]      # only these
 ```
 
 Restart the gateway with Node 22 on its `PATH`. In the gateway, use
