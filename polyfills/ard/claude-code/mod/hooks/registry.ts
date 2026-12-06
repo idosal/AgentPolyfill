@@ -15,11 +15,11 @@
 import { isAllowedUrl, mayFollow, isPrivateHost } from './urls'
 
 export const CARD_TYPE = 'application/mcp-server-card+json'
-const MAX_REGISTRIES = 3
+export const MAX_REGISTRIES = 3
 const MAX_REFERRALS = 3
 const MAX_RESULTS = 10
 /** Results read from one answer, whatever `pageSize` the registry honoured. */
-const MAX_READ = 50
+export const MAX_READ = 50
 /** The largest registry answer read. */
 export const MAX_BODY = 512 * 1024
 
