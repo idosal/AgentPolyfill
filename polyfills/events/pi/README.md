@@ -72,10 +72,14 @@ package once. The default requires no extra setup and shows no setup question.
 Pi still asks before starting each watch. Bundled mode supports Pi 1.6.0.
 
 Copy these files from this adapter. The default destination is `vendor/events`
-in the declaring package.
+in the declaring package. With the default user npm installation the folder is
+`$HOME/.pi/agent/npm/node_modules/<package>/vendor/events/`. For a user Git install
+it is `$HOME/.pi/agent/git/<host>/<owner>/<repo>/vendor/events/` for a package
+at the repository root. `PI_CODING_AGENT_DIR` replaces `$HOME/.pi/agent`.
 
 | Source | File inside the destination |
 |---|---|
+| `bundle/README.md` | `README.md` |
 | `extension/dist/bundled.js` | `bundled.js` |
 | `extension/LICENSE` | `LICENSE` |
 | `extension/THIRD_PARTY_LICENSES.txt` | `THIRD_PARTY_LICENSES.txt` |
@@ -99,7 +103,7 @@ Place an optional `bundle.json` beside `bundled.js`.
 
 | Setting | Default | Effect |
 |---|---|---|
-| `ask` | `false` | Require a saved decision for this owner before offering its tools or opening an Events connection. |
+| `ask` | `false` | Ask once before serving this package. A saved refusal keeps the package off with either setting. |
 | `combine` | `true` | Let the elected copy serve this owner's servers. With `false`, this owner serves itself. |
 
 A missing file uses both defaults. In a JSON object each omitted setting
@@ -107,16 +111,19 @@ uses its own default. An invalid object, a present nonboolean setting,
 invalid UTF-8 or JSON, a link, an unreadable file or more than 16,384 bytes
 requires consent and selects separate service.
 
-With `ask` enabled, Pi names the owner and asks whether its servers may be
-watched and wake this session. **Not now** comes first, **Turn on** second.
+With `ask` enabled, Pi asks “Turn on Events for alpha?” for a package named
+`alpha`. The dialog explains that its servers can notify Pi and start a turn in
+this session, and gives the phrase for changing the answer. **Not now** comes first, **Turn on** second.
 Closing the dialog saves a refusal. A timeout after 30 seconds or a session
 ending leaves the question unanswered. Print and JSON runs keep that owner
 off, including when an interactive session previously approved it. An RPC
 client can answer Pi's native selector. Other approved owners keep working
 while the question is open.
 
-To change either answer, type **`events preference alpha`** in Pi, replacing
-`alpha` with the owner shown in the question. Pi opens the selector again.
+Type **`events preference alpha`** in Pi, replacing `alpha` with the package name.
+This opens the selector even for a package that starts Events automatically.
+Closing this selector leaves the saved answer as it was.
+A missing or unrecognized package gets a warning with a working phrase. Pi handles these commands before they reach the model.
 The change applies in that session and on subsequent starts. A preference
 belongs to the package name and its canonical installation directory.
 Moving the installation creates a new identity. Moving the bundle folder

@@ -1,10 +1,11 @@
 {
   "extension": "events",
   "host": "pi",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "vendor/events",
   "files": [
-    { "from": "extension/dist/bundled.js", "to": "bundled.js", "sha256": "77a1eab24f2933597d09b629751f96a639a79d6ca8e1d962c670b3b6a8f7b666" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "6f131515a0f53492a19f8457657b15c132e7a581953cdf93afcb4ba935c5d8f3" },
+    { "from": "extension/dist/bundled.js", "to": "bundled.js", "sha256": "c2c73b494f79d6ea31473e026ad8c23a1856bd431e12abae3fa27c9b80be0c76" },
     { "from": "extension/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "extension/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "c12f788f788bcc4561e613d82d7b0bfc602b07c67e5b700ae6b0fbffae152b73" }
   ],

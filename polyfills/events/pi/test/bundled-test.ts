@@ -97,7 +97,10 @@ function runtime(root: string, hasUI = true, answer: string | undefined = 'Turn 
             getMcpServers: () => seen.get(label) ?? [], sendMessage() {},
         } as unknown as ExtensionAPI;
     }
-    const fire = async (name: string, event: object = { reason: 'startup' }) => { for (const fn of [...(hooks.get(name) ?? [])]) await fn(event, ctx); };
+    const fire = async (name: string, event: object = { reason: 'startup' }) => { for (const fn of [...(hooks.get(name) ?? [])]) {
+        const result = await fn(event, ctx);
+        if (result?.action === 'handled') return result;
+    } };
     return { api, registrations, commands, questions, ctx, seen, fire, async start() { await fire('session_start'); await new Promise(r => setTimeout(r, 15)); },
         async stop() { await fire('session_shutdown'); } };
 }
@@ -214,7 +217,8 @@ for (const answer of ['Not now', 'Turn on', undefined]) {
                 assert.equal(r.registrations.get('alpha')!.length, want);
                 assert.equal(r.questions.length, count);
                 if (count) {
-                    assert.match(r.questions[0]!.title, /alpha.*watch.*wake/i);
+                    assert.equal(r.questions[0]!.title, "Turn on Events for alpha? alpha's servers can then notify Pi (for example when a job finishes), and Pi starts a turn in this session when they do. " +
+                        'To change this later, type "events preference alpha".');
                     assert.deepEqual(r.questions[0]!.options, ['Not now', 'Turn on']);
                 }
                 if (run === 2) {
@@ -224,6 +228,84 @@ for (const answer of ['Not now', 'Turn on', undefined]) {
         }
     });
 }
+
+for (const ask of [false, true]) test('a mistyped preference gives a working command with ask ' + ask, async t => {
+    const root = setup(t), r = runtime(root, true, 'Not now');
+    const notice = t.mock.method(r.ctx.ui, 'notify');
+    joinBundle(r.api('alpha'), owner(root, 'alpha', { ask }), '1.0.0');
+    await r.start();
+    try {
+        for (const text of ['events preference', 'events preference unknown', 'events preference alpha extra']) {
+            assert.deepEqual(await r.fire('input', { source: 'rpc', text }), { action: 'handled' });
+            assert.deepEqual(notice.mock.calls.at(-1)?.arguments, ['Expected one plugin with an Events preference. Type "events preference alpha".', 'warning']);
+        }
+        assert.equal(await r.fire('input', { source: 'rpc', text: 'tell me about events preferences' }), undefined);
+        assert.equal(r.questions.length, ask ? 1 : 0);
+        assert.equal(r.registrations.get('alpha')!.length, ask ? 0 : 6);
+    } finally { await r.stop(); }
+});
+
+test('an automatic owner honors a saved off across starts and can change it in a combined session', async t => {
+    const root = setup(t);
+    const entries = ['alpha', 'beta'].map(name => [name, owner(root, name)] as const);
+    const key = createHash('sha256').update('beta\0' + realpathSync(join(root, 'beta'))).digest('hex');
+    const choice = join(root, 'mcp-events-choices', key, 'choice');
+    mkdirSync(dirname(choice), { recursive: true });
+    writeFileSync(choice, 'off\n');
+    for (const hasUI of [false, true]) {
+        const r = runtime(root, hasUI);
+        for (const [name, entry] of entries) joinBundle(r.api(name), entry, '1.0.0');
+        await r.start();
+        try {
+            const beta = () => r.registrations.get('alpha')!.find(t => t.name.endsWith('_list_watches'))!
+                .execute('id', { plugin: 'beta' }, undefined, undefined, r.ctx);
+            assert.equal((await beta()).isError, true);
+            assert.equal(r.questions.length, 0);
+            if (hasUI) {
+                const change = () => r.fire('input', { source: 'rpc', text: 'events preference beta' });
+                assert.deepEqual(await change(), { action: 'handled' });
+                assert.equal((await beta()).isError, false);
+                assert.equal(readFileSync(choice, 'utf8'), 'on\n');
+                // Closing the dialog changes nothing.
+                r.ctx.ui.select = async () => undefined;
+                assert.deepEqual(await change(), { action: 'handled' });
+                assert.equal((await beta()).isError, false);
+                assert.equal(readFileSync(choice, 'utf8'), 'on\n');
+                r.ctx.ui.select = async () => 'Not now';
+                assert.deepEqual(await change(), { action: 'handled' });
+                assert.equal((await beta()).isError, true);
+                assert.equal(readFileSync(choice, 'utf8'), 'off\n');
+            }
+        } finally { await r.stop(); }
+    }
+});
+
+test('an automatic owner keeps its default when the preference cannot be saved', async t => {
+    const root = setup(t), r = runtime(root);
+    const notify = t.mock.method(r.ctx.ui, 'notify');
+    r.ctx.ui.select = async () => { throw Error('dialog unavailable'); };
+    joinBundle(r.api('alpha'), owner(root, 'alpha'), '1.0.0');
+    await r.start();
+    try {
+        assert.deepEqual(await r.fire('input', { source: 'rpc', text: 'events preference alpha' }), { action: 'handled' });
+        assert.deepEqual(notify.mock.calls[0]?.arguments, ['Pi could not save the Events preference for alpha.', 'warning']);
+        const list = r.registrations.get('alpha')!.find(tool => tool.name.endsWith('list_watches'))!;
+        assert.equal((await list.execute('id', {}, undefined, undefined, r.ctx)).isError, false);
+    } finally { await r.stop(); }
+});
+
+test('a failed first refresh leaves no preference input handler', async t => {
+    const root = setup(t), r = runtime(root);
+    writeFileSync(join(root, 'mcp-events'), 'occupied');
+    const notify = t.mock.method(r.ctx.ui, 'notify');
+    joinBundle(r.api('alpha'), owner(root, 'alpha'), '1.0.0');
+    await r.start();
+    assert.deepEqual(notify.mock.calls[0]?.arguments, ['Pi could not start Events.', 'warning']);
+    assert.equal(await r.fire('input', { source: 'rpc', text: 'events preference alpha' }), undefined);
+    rmSync(join(root, 'mcp-events'));
+    await r.fire('mcp_servers_change', { servers: [] });
+    await r.stop();
+});
 
 for (const order of ['full-first', 'full-last', 'off']) {
     test(order + ' suppresses every bundled effect', async t => {

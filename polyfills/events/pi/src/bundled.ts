@@ -176,7 +176,7 @@ export function joinBundle(pi: ExtensionAPI, entry: string, version: string) {
         lifetime = new AbortController();
         // RPC reads dialog responses after startup returns.
         void start(pi, scan.members, ctx, lifetime.signal).catch(() => {
-            if (!lifetime?.signal.aborted && ctx.hasUI) ctx.ui.notify('Pi could not start bundled Events.', 'warning');
+            if (!lifetime?.signal.aborted && ctx.hasUI) ctx.ui.notify('Pi could not start Events.', 'warning');
         });
     });
 }
@@ -189,7 +189,11 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
     const members = copies.filter((m, i) => copies.findIndex(peer => peer.pkg.root === m.pkg.root) === i);
     const home = agentDir(), base = process.env.MCP_EVENTS_STATE || join(home, 'mcp-events');
     const choiceFile = (m: Member) => join(home, 'mcp-events-choices', m.stateKey, 'choice');
-    const permitted = new Set(members.filter(m => !m.settings.ask || (ctx.hasUI && saved(choiceFile(m)) === true)));
+    function allowed(owner: Member) {
+        const answer = saved(choiceFile(owner));
+        return owner.settings.ask ? ctx.hasUI && answer === true : answer !== false;
+    }
+    const permitted = new Set(members.filter(allowed));
     const active = new Map<Member, { server: Member; rows: Registrations; runtime: ReturnType<typeof serveEvents> }>();
     const groups = new Map<Member, { members: Member[]; hide: () => void }>();
     const failedStarts = new Set<Member>();
@@ -265,7 +269,7 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
             } catch {
                 if (!signal.aborted && !failedStarts.has(owner)) {
                     failedStarts.add(owner);
-                    if (ctx.hasUI) ctx.ui.notify('Pi could not start bundled Events for ' + name + '.', 'warning');
+                    if (ctx.hasUI) ctx.ui.notify('Pi could not start Events for ' + name + '.', 'warning');
                 }
                 continue;
             }
@@ -318,34 +322,42 @@ async function start(pi: ExtensionAPI, copies: Member[], ctx: ExtensionContext, 
     signal.addEventListener('abort', () => { offServers(); offCatalog(); offFull(); }, { once: true });
     pi.on('session_shutdown', () => pending);
     await refresh();
-    // An unanswered dialog cannot hold up owners whose preferences permit them.
-    const asked = members.filter(m => m.settings.ask && ctx.hasUI);
-    for (const owner of asked) {
-        if (signal.aborted) return;
-        const on = await choose(choiceFile(owner), memberLabel(owner), ctx, signal);
-        if (on !== permitted.has(owner)) {
-            if (on) permitted.add(owner);
-            else permitted.delete(owner);
-            await refresh();
-        }
+    if (!ctx.hasUI || signal.aborted) return;
+    async function updateChoice(owner: Member, context: ExtensionContext, change = false) {
+        await choose(choiceFile(owner), memberLabel(owner), context, signal, change);
+        const on = allowed(owner);
+        if (signal.aborted || (!change && on === permitted.has(owner))) return;
+        if (on) permitted.add(owner);
+        else permitted.delete(owner);
+        await refresh();
     }
-    if (signal.aborted || !asked.length) return;
-    let changes = Promise.resolve();
+    // An unanswered dialog cannot hold up owners whose preferences permit them.
+    let changes = (async () => {
+        for (const owner of members) {
+            if (signal.aborted) return;
+            if (owner.settings.ask) await updateChoice(owner, ctx);
+        }
+    })();
     pi.on('input', async (event, inputCtx) => {
         if (event.source === 'extension' || !inputCtx.hasUI || signal.aborted) return;
-        const owner = asked.find(m => event.text === 'events preference ' + memberLabel(m));
-        if (!owner) return;
-        const change = async () => {
-            const on = await choose(choiceFile(owner), memberLabel(owner), inputCtx, signal, true);
-            if (signal.aborted) return;
-            if (on) permitted.add(owner);
-            else permitted.delete(owner);
-            await refresh();
-        };
+        const text = event.text.trim();
+        if (!/^events preference(?:\s|$)/.test(text)) return;
+        const owner = members.find(m => text === 'events preference ' + memberLabel(m));
+        if (!owner) {
+            const names = members.map(memberLabel);
+            inputCtx.ui.notify('Expected one plugin with an Events preference. ' + (names.length > 1
+                ? `Type "events preference" and one of: ${names.join(', ')}.`
+                : `Type "events preference ${names[0]}".`), 'warning');
+            return { action: 'handled' };
+        }
+        const change = () => updateChoice(owner, inputCtx, true);
         changes = changes.then(change, change);
-        await changes;
+        // A failed change is reported here and leaves the person's prompt alone.
+        try { await changes; }
+        catch { inputCtx.ui.notify('Pi could not apply the Events preference for ' + memberLabel(owner) + '.', 'warning'); }
         return { action: 'handled' };
     });
+    await changes;
 }
 
 export default function bundled(pi: ExtensionAPI) {

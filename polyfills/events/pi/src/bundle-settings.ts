@@ -47,8 +47,8 @@ export function saved(file: string): boolean | undefined {
 
 // Publish a unique marker before checking for another live dialog. Contenders
 // back off and reread the decision. A dead process cannot remove a new marker.
-export async function choose(file: string, name: string, ctx: ExtensionContext, lifetime: AbortSignal, change = false): Promise<boolean> {
-    if (!ctx.hasUI || lifetime.aborted) return false;
+export async function choose(file: string, name: string, ctx: ExtensionContext, lifetime: AbortSignal, change = false): Promise<void> {
+    if (!ctx.hasUI || lifetime.aborted) return;
     const expires = Date.now() + 30_000;
     const deadline = AbortSignal.timeout(30_000);
     const signal = AbortSignal.any([lifetime, deadline]);
@@ -56,8 +56,7 @@ export async function choose(file: string, name: string, ctx: ExtensionContext, 
     let marker: string | undefined;
     try {
         while (!signal.aborted) {
-            const value = saved(file);
-            if (!change && value !== undefined) return value;
+            if (!change && saved(file) !== undefined) return;
             mkdirSync(dir, { recursive: true, mode: 0o700 });
             const ticket = 'asking-' + process.pid + '-' + expires + '-' + randomUUID();
             marker = join(dir, ticket);
@@ -73,13 +72,16 @@ export async function choose(file: string, name: string, ctx: ExtensionContext, 
                 return false;
             });
             if (!busy) {
-                const current = saved(file);
-                if (!change && current !== undefined) return current;
-                const answer = await ctx.ui.select(`Turn on Events for ${name} so Pi can watch its MCP servers and wake this session when an event arrives?`, ['Not now', 'Turn on'], { signal });
-                if (signal.aborted || Date.now() >= expires) return change && saved(file) === true;
+                if (!change && saved(file) !== undefined) return;
+                const question = `Turn on Events for ${name}? ${name}'s servers can then notify Pi (for example when a job finishes), and Pi starts a turn in this session when they do. ` +
+                    `To change this later, type "events preference ${name}".`;
+                const answer = await ctx.ui.select(question, ['Not now', 'Turn on'], { signal });
+                if (signal.aborted || Date.now() >= expires) return;
+                // Closing the dialog that changes an answer leaves the answer as it was.
+                if (change && answer !== 'Turn on' && answer !== 'Not now') return;
                 const on = answer === 'Turn on';
                 writeAtomic(file, on ? 'on\n' : 'off\n');
-                return on;
+                return;
             }
             rmdirSync(marker);
             marker = undefined;
@@ -90,5 +92,4 @@ export async function choose(file: string, name: string, ctx: ExtensionContext, 
     } finally {
         if (marker) { try { rmdirSync(marker); } catch { /* Expired while this process was suspended. */ } }
     }
-    return change && saved(file) === true;
 }

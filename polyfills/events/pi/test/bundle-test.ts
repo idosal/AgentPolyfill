@@ -65,6 +65,7 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         return dir;
     }
     const alpha = pack('alpha', manifest.folder), beta = pack('beta', 'some/other/place');
+    assert.match(readFileSync(join(alpha, manifest.folder, 'README.md'), 'utf8'), /Events from AgentPolyfill/);
     const settings = (packages: string[]) => writeFileSync(join(agent, 'settings.json'), JSON.stringify({ packages }));
     settings([beta, alpha]);
     const rules = [
@@ -101,9 +102,20 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         const catalog = first.toolResults('events_alpha_list_event_types').at(-1)!.text;
         assert.match(catalog, /beta[\s\S]*beta_tickets[\s\S]*ticket\.created/);
         assert.doesNotMatch(catalog, /alpha_tickets/);
+        assert.equal(first.ui.length, 0);
+        for (const answer of ['Not now', 'Turn on']) {
+            first.answer = () => answer;
+            first.send({ type: 'prompt', id: answer, message: 'events preference beta' });
+            await waitFor(() => first.records.some(r => r.type === 'response' && r.id === answer && r.success));
+            await first.prompt('catalog beta');
+            const result = first.toolResults('events_alpha_list_event_types').at(-1)!;
+            assert.equal(result.isError, answer === 'Not now');
+            if (answer === 'Turn on') assert.match(result.text, /beta_tickets/);
+        }
+        first.answer = q => q.method === 'confirm';
         await first.prompt('watch beta');
-        assert.equal(first.ui.length, 1);
-        assert.match(first.ui[0]!.message!, /beta_tickets/);
+        assert.equal(first.ui.length, 3);
+        assert.match(first.ui[2]!.message!, /beta_tickets/);
         assert.ok(first.toolResults('events_alpha_watch_event').some(x => !x.isError));
         emit('before-change');
         await waitFor(() => first.messages('custom').some(m => /beta[\s\S]*new event/.test(String(m.content))), 20000, 'owner wake');
