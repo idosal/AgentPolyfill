@@ -1,41 +1,39 @@
-// Bundles the plugin, with the shared Server Cards modules (../claude-code/mod/hooks), into
-// plugin/server.js: the one file OpenCode loads from the plugin folder, with no
-// node_modules and nothing outside it. plugin/server.js is committed;
-// `node build.mjs --check` (and the tests) fail when it is stale.
-//
-//   node build.mjs           build plugin/server.js
-//   node build.mjs --check   fail if plugin/server.js is not what the sources build
+// Build the installable plugin and the standalone module an owner ships.
 import { build } from 'esbuild';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-const out = resolve(root, 'plugin', 'server.js');
 const check = process.argv.includes('--check');
-const result = await build({
-    absWorkingDir: root,
-    entryPoints: ['src/plugin.ts'],
-    outfile: out,
-    write: !check,
-    platform: 'node',
-    format: 'esm',
-    // OpenCode runs plugins in its own runtime (Bun); the bundle keeps to what Node 20 has too.
-    target: 'node20',
-    bundle: true,
-    minify: true,
-    sourcemap: false,
-    legalComments: 'none',
-    // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
-    banner: { js: 'import { createRequire as __agentpolyfillRequire } from "node:module"; const require = __agentpolyfillRequire(import.meta.url);' },
-    logLevel: check ? 'silent' : 'info'
-});
-if (check) {
-    const fresh = result.outputFiles[0].text;
-    const committed = readFileSync(out, 'utf8');
-    if (fresh !== committed) {
-        console.error('plugin/server.js is stale: run npm run build');
-        process.exit(1);
+
+function verify(file, fresh) {
+    if (readFileSync(resolve(root, file), 'utf8') !== fresh) {
+        throw Error(file + ' is stale: run npm run build');
     }
-    console.log('plugin/server.js is up to date');
+    console.log(file + ' is up to date');
 }
+
+for (const [entry, file] of [['src/plugin.ts', 'plugin/server.js'], ['src/bundled.ts', 'bundle/bundled.mjs']]) {
+    const result = await build({
+        absWorkingDir: root,
+        entryPoints: [entry],
+        outfile: resolve(root, file),
+        write: !check,
+        platform: 'node',
+        format: 'esm',
+        target: 'node20',
+        bundle: true,
+        minify: true,
+        sourcemap: false,
+        legalComments: 'none',
+        banner: { js: 'import { createRequire as __agentpolyfillRequire } from "node:module"; const require = __agentpolyfillRequire(import.meta.url);' },
+        logLevel: check ? 'silent' : 'info'
+    });
+    if (check) verify(file, result.outputFiles[0].text);
+}
+
+const { version } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+const marker = JSON.stringify({ name: 'mcp-cards-opencode', version }) + '\n';
+if (check) verify('bundle/version.json', marker);
+else writeFileSync(resolve(root, 'bundle/version.json'), marker);

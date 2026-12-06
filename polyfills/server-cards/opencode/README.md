@@ -184,6 +184,42 @@ card that needs a secret refused with the entry to add by hand; a server
 behind a sign-in; removal; asking by default; and a server you already have
 never replaced.
 
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, give the setup command your OpenCode V2
+plugin's directory and one origin it publishes. Repeat `--origin` for other sites.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host opencode server-cards --origin https://docs.example.com
+```
+
+The command installs five files in `vendor/server-cards/` and wraps the
+plugin's server entry with `withCards(previous, owner)`. The owner is the
+original server plugin's exported ID. The files, hashes and wrapper are in
+the [bundle manifest](bundle-manifest.json).
+
+List up to 64 HTTPS origins in `vendor/server-cards/bundle.json`. HTTP is
+accepted on loopback. An empty or invalid list contributes no origins.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+OpenCode offers one read-only tool, `cards_<owner hash>_discover_mcp_servers`.
+It describes an origin on the list and shows add commands for compatible
+streamable HTTP remotes. The newest participating copy serves the combined
+list, with ties settled by plugin ID. Set `combine` to false to serve a plugin
+separately. The full `mcp-server-cards` plugin takes over when active.
+
+The default installation wraps only the server entry. To ask before enabling
+the copy, set `ask` to true and wrap your own `./tui` entry. Import
+`withCardsTerminal` from the same `bundled.mjs` and export
+`withCardsTerminal(previousTerminal, owner)` as the default. Pass `undefined`
+if you have no previous terminal plugin. An unanswered copy that requires
+consent stays off. The local terminal
+control and the per-plugin and global off switches are described in the
+[installed copy's README](bundle/README.md).
+
 ## Development
 
 ```bash
