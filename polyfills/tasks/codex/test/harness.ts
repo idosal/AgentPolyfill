@@ -103,8 +103,9 @@ export class FakeCodex {
     readonly asked: Json[] = [];
     respond: Responder = () => ({ action: 'decline' });
 
-    constructor(w: World, o: { env?: Record<string, string> } = {}) {
-        this.child = spawn(process.execPath, ['--no-warnings', HELPER], {
+    constructor(w: World, o: { env?: Record<string, string>; entry?: string; args?: string[]; cwd?: string } = {}) {
+        this.child = spawn(process.execPath, ['--no-warnings', o.entry ?? HELPER, ...(o.args ?? [])], {
+            cwd: o.cwd,
             env: { PATH: TEST_PATH, HOME: w.dir, CODEX_HOME: w.codexHome, MCP_TASKS_STATE: w.state, MCP_TASKS_CODEX_BIN: FAKE_CODEX, FAKE_CODEX_LOG: w.queueLog, MCP_TASKS_MIN_POLL_MS: '100', MCP_TASKS_WAKE_GAP_S: '0', ...(o.env ?? {}) },
             stdio: ['pipe', 'pipe', 'inherit']
         });

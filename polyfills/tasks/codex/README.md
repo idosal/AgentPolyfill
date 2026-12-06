@@ -337,3 +337,24 @@ alone on its PATH, and checks that.
 
 Apache-2.0. The bundle includes third-party code under its own licences:
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt).
+
+## Bundle Tasks in another plugin
+
+From an AgentPolyfill checkout, run the setup command with your Codex plugin directory.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host codex tasks
+```
+
+The command copies the five files in [the manifest](bundle-manifest.json) to
+`lib/tasks/` and registers `<plugin>-tasks` in the plugin's MCP configuration.
+The owner name comes from `.codex-plugin/plugin.json`. The names `mcp` and
+`mcp-tasks` are reserved. Add any credential variables your servers need to the
+Tasks launcher's `env_vars` and set their values where Codex starts.
+
+The seven Tasks tools serve the participating plugins' effective local stdio and
+Streamable HTTP servers. Codex asks before each task starts. The newest eligible
+copy serves the group, with plugin name breaking version ties. Set `"combine": false`
+in `lib/tasks/bundle.json` for separate tools and task storage. Set `"ask": true`
+to ask before this plugin participates. The installed [README](bundle/README.md)
+explains session storage and the per-plugin settings command.

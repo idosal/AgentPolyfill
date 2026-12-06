@@ -82,7 +82,7 @@ function httpTransport(d: Table): Table | undefined {
     if (!JSON.stringify(t).includes('${')) return t;
 }
 
-function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | undefined {
+export function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | undefined {
     const { root, declaration: d } = candidate;
     if (d.enabled === false || d.auth || d.oauth || (d.environment_id && d.environment_id !== 'local')) return;
     if (d.url !== undefined) return httpTransport(d);
@@ -105,7 +105,7 @@ function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | und
 }
 
 // A personal copy keeps its name and policy, including an explicit disable.
-function personalCopy(personal: Table, expected: Table, home: string): boolean {
+export function personalCopy(personal: Table, expected: Table, home: string): boolean {
     if (expected.type === 'streamable_http') return Object.values(personal).some(server => table(server) && server.url === expected.url);
     return Object.values(personal).some(server => {
         if (!table(server) || server.command !== expected.command || typeof server.cwd !== 'string' || !server.cwd) return false;

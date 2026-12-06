@@ -223,3 +223,17 @@ run.
 Report it privately, through this repository's **Security → Report a
 vulnerability** form on GitHub, not in a public issue. Name `mcp-tasks` for
 Codex.
+
+## Bundled copy
+
+The copy accepts Tasks calls from the Codex MCP client. It matches the owner's
+installed declarations to enabled transports, checks Codex's effective tool lists
+and respects personal overrides and managed configuration. Each task start still
+requires the person's answer in the Codex form. A peer's server uses credentials
+declared for that peer. Installing the full Tasks plugin or disabling a copy takes
+effect in a new session.
+
+The serving helper claims the participating plugins for the thread before opening
+its task store. Combining copies share their session's polling lock and task handles.
+A separate plugin uses storage under its own marketplace identity. Wakes identify
+the serving copy and the tool to call in that copy's namespace.
