@@ -193,10 +193,10 @@ plugin's directory and one origin it publishes. Repeat `--origin` for other site
 node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host opencode server-cards --origin https://docs.example.com
 ```
 
-The command installs five files in `vendor/server-cards/` and wraps the
-plugin's server entry with `withCards(previous, owner)`. The owner is the
-original server plugin's exported ID. The files, hashes and wrapper are in
-the [bundle manifest](bundle-manifest.json).
+The command installs the copy in `vendor/server-cards/` and registers both
+the server and terminal wrappers. Both use your server plugin's exported ID.
+If your plugin already has a terminal entry, OpenCode runs it too. The
+[bundle manifest](bundle-manifest.json) lists the files and their hashes.
 
 List up to 64 HTTPS origins in `vendor/server-cards/bundle.json`. HTTP is
 accepted on loopback. An empty or invalid list contributes no origins.
@@ -211,14 +211,10 @@ streamable HTTP remotes. The newest participating copy serves the combined
 list, with ties settled by plugin ID. Set `combine` to false to serve a plugin
 separately. The full `mcp-server-cards` plugin takes over when active.
 
-The default installation wraps only the server entry. To ask before enabling
-the copy, set `ask` to true and wrap your own `./tui` entry. Import
-`withCardsTerminal` from the same `bundled.mjs` and export
-`withCardsTerminal(previousTerminal, owner)` as the default. Pass `undefined`
-if you have no previous terminal plugin. An unanswered copy that requires
-consent stays off. The local terminal
-control and the per-plugin and global off switches are described in the
-[installed copy's README](bundle/README.md).
+By default the copy starts without a question. Add `--ask` to the setup
+command to ask once in a local OpenCode terminal. The copy stays off until
+the person chooses **Turn on**. They can change their answer in the command
+palette. The [installed copy's README](bundle/README.md) describes the controls.
 
 ## Development
 

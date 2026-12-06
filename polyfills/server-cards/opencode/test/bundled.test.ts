@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { host } from '../../../events/opencode/test/bundle-host.ts'
-import { digest, install, repo, toolId } from './bundle-fixture.ts'
+import { digest, install, repo, setup, toolId } from './bundle-fixture.ts'
 
 const call = { sessionID: 'ses_one', agent: 'build', messageID: 'msg', id: 'call', signal: new AbortController().signal }
 const site = 'https://docs.example'
@@ -67,7 +67,7 @@ function publisher(t: TestContext, remotes: object[] = []) {
   return requests
 }
 
-test('the manifest ships the server wrapper, the Cards release and five checked files', () => {
+test('the manifest registers the server and terminal wrappers and ships six checked files', () => {
   const adapter = join(repo, 'polyfills/server-cards/opencode')
   const json = (file: string) => JSON.parse(readFileSync(join(adapter, file), 'utf8'))
   const manifest = json('bundle-manifest.json')
@@ -75,12 +75,34 @@ test('the manifest ships the server wrapper, the Cards release and five checked 
     ['server-cards', 'opencode', 'vendor/server-cards', json('package.json').version])
   assert.deepEqual(manifest.entry, { package: 'package.json', argument: '{owner}', modules: [
     { export: '.', fallback: 'main', file: '{folder}/owner-server.mjs', module: '{folder}/bundled.mjs', factory: 'withCards' },
+    { export: './tui', file: '{folder}/owner-terminal.mjs', module: '{folder}/terminal.mjs', factory: 'withCardsTerminal' },
   ] })
   assert.deepEqual(manifest.settings, { ask: false, lists: { origins: { max: 64, kind: 'origin' } }, required: ['origins'] })
   assert.deepEqual(json('bundle/version.json'), { name: 'mcp-cards-opencode', version: manifest.version })
-  assert.deepEqual(manifest.files.map(f => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'bundled.mjs', 'version.json'])
+  assert.deepEqual(manifest.files.map(f => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'bundled.mjs', 'terminal.mjs', 'version.json'])
   for (const file of manifest.files) assert.equal(digest(readFileSync(join(adapter, file.from))), file.sha256)
   assert.deepEqual(readFileSync(join(adapter, 'LICENSE')), readFileSync(join(repo, 'LICENSE')))
+})
+
+test('setup wraps both existing entries, repeats without changes and restores the original plugin', async t => {
+  const { w } = fixture(t)
+  const dir = install(w.dir, 'owner', undefined, [])
+  const pkg = join(dir, 'package.json')
+  writeFileSync(pkg, JSON.stringify({ name: 'owner', version: '1.0.0', exports: { '.': './own.mjs', './tui': './ui.mjs' } }, null, 2) + '\n')
+  writeFileSync(join(dir, 'ui.mjs'), "export default { id: 'original-ui', setup() {} }\n")
+  const snapshot = () => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true })
+    .map(entry => [join(entry.parentPath, entry.name), entry.isDirectory() ? null : readFileSync(join(entry.parentPath, entry.name))]))
+  const original = snapshot()
+  const args = ['server-cards', '--origin', 'http://127.0.0.1:1']
+  setup(dir, ...args)
+  const installed = snapshot()
+  const entries = JSON.parse(readFileSync(pkg, 'utf8')).exports
+  assert.deepEqual(entries, { '.': './vendor/server-cards/owner-server.mjs', './tui': './vendor/server-cards/owner-terminal.mjs' })
+  assert.equal((await import(pathToFileURL(join(dir, entries['./tui'])).href)).default.id, 'original-ui')
+  assert.match(setup(dir, ...args), /Nothing changed\./)
+  assert.deepEqual(snapshot(), installed)
+  setup(dir, '--remove', 'server-cards')
+  assert.deepEqual(snapshot(), original)
 })
 
 test('only listed origins can be described, with quoted add commands and no server configuration access', async t => {
@@ -261,17 +283,45 @@ test('native Fetch keeps linked cards on the selected origin and refuses even a 
   assert.deepEqual(paths.sort(), ['/', '/.well-known/ai-catalog.json', '/docs', '/redirect'])
 })
 
-test('an author enabling the kit terminal can decline once and later turn on the asking copy', async t => {
-  const { w, load, choice, ids } = fixture(t)
-  const owner = 'kit'
-  const folder = await load(owner, { origins: [site], ask: true })
-  const { withCardsTerminal } = await import(pathToFileURL(join(folder, 'bundled.mjs')).href)
-  assert.deepEqual(ids(), [])
+function localTerminal(t: TestContext) {
   for (const stream of [process.stdin, process.stdout]) {
     const old = Object.getOwnPropertyDescriptor(stream, 'isTTY')
     Object.defineProperty(stream, 'isTTY', { value: true, configurable: true })
     t.after(() => old ? Object.defineProperty(stream, 'isTTY', old) : Reflect.deleteProperty(stream, 'isTTY'))
   }
+}
+
+test('a terminal with no usable origin or a disabled family runs only the previous plugin', async t => {
+  const { w, choice } = fixture(t)
+  localTerminal(t)
+  const owner = 'stand-aside'
+  const folder = join(install(w.dir, owner), 'vendor/server-cards')
+  const { withCardsTerminal } = await import(pathToFileURL(join(folder, 'terminal.mjs')).href)
+  const ctx = new Proxy({}, { get: () => assert.fail('unexpected terminal context access') })
+  const cleanup = () => {}
+  const setup = t.mock.fn(received => { assert.equal(received, ctx); return cleanup })
+  const terminal = withCardsTerminal({ id: 'original', setup }, owner)
+  assert.equal(terminal.id, 'original')
+  const cases = [
+    { origins: [] }, { origins: [site, site + '/page'] }, { origins: ['http://public.example'] },
+    ...['1', 'TRUE', 'on', 'yes'].map(off => ({ origins: [site], off })),
+  ]
+  for (const [i, { origins, off }] of cases.entries()) {
+    writeFileSync(join(folder, 'bundle.json'), JSON.stringify({ origins, ask: true }))
+    if (off) process.env.MCP_SERVER_CARDS_DISABLED = off
+    assert.equal(await terminal.setup(ctx), cleanup)
+    assert.equal(setup.mock.callCount(), i + 1)
+    assert.equal(existsSync(choice(owner)), false)
+  }
+})
+
+test('the installed terminal can decline once and later turn on the asking copy', async t => {
+  const { w, load, choice, ids } = fixture(t)
+  const owner = 'kit'
+  const folder = await load(owner, { origins: [site], ask: true })
+  const terminal = (await import(pathToFileURL(join(folder, 'owner-terminal.mjs')).href)).default
+  assert.deepEqual(ids(), [])
+  localTerminal(t)
   const location = { directory: w.dir }
   const questions: string[] = []
   let commands: { id: string; title: string; run(): void }[] = []
@@ -291,7 +341,6 @@ test('an author enabling the kit terminal can decline once and later turn on the
     keymap: { layer: get => { commands = get().commands } },
   }
   const asked = new Promise<void>(resolve => { decided = resolve })
-  const terminal = withCardsTerminal(undefined, owner)
   const stop = await terminal.setup(ctx)
   t.after(() => stop())
   await asked

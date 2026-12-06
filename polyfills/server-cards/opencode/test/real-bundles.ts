@@ -1,31 +1,46 @@
 // Read the installed tool inventory in OpenCode's own plugin context. No session prompt is submitted.
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { waitFor, World } from '../../../../tools/opencode/harness.ts'
-import { digest, install, repo, toolId } from './bundle-fixture.ts'
+import { openCodeBin, waitFor, World } from '../../../../tools/opencode/harness.ts'
+import { digest, install, repo, setup, toolId } from './bundle-fixture.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'cards-opencode-'))
 try {
   const owner = 'acme-deploys'
   const file = join(root, 'inventory.json')
+  const origin = 'http://127.0.0.1:1'
   const observer = `
-    import { writeFileSync } from 'node:fs'
+    import { renameSync, writeFileSync } from 'node:fs'
     export default { id: '${owner}', async setup(ctx) {
+      const file = ${JSON.stringify(file)}
+      let sample = 0
       const timer = setInterval(async () => {
         const tools = (await ctx.tool.list()).map(tool => tool.id)
-        writeFileSync(${JSON.stringify(file)}, JSON.stringify({ version: ctx.app.version, tools }))
+        writeFileSync(file + '.tmp', JSON.stringify({ version: ctx.app.version, tools, sample: ++sample }))
+        renameSync(file + '.tmp', file)
       }, 200)
       return () => clearInterval(timer)
     } }
   `
+  if (process.platform === 'darwin' && process.arch === 'arm64') {
+    for (const mode of ['ask', 'default']) {
+      const work = join(root, mode)
+      const plugin = install(work, owner, observer, [])
+      setup(plugin, 'server-cards', ...(mode === 'ask' ? ['--ask'] : []), '--origin', origin)
+      rmSync(file, { force: true })
+      execFileSync('python3', [join(repo, 'polyfills/server-cards/opencode/test/terminal.py'),
+        openCodeBin(), work, plugin, owner, mode, file, toolId(owner)], { stdio: 'inherit', timeout: 90000 })
+    }
+  } else console.log('The standalone terminal check requires macOS arm64.')
   const dir = install(root, owner, observer, ['events', 'server-cards'])
   const settings = join(dir, 'vendor/server-cards/bundle.json')
   const eventsPrefix = 'events_' + digest(owner).slice(0, 20) + '_'
   for (const mode of ['combined', 'empty', 'full']) {
     rmSync(file, { force: true })
-    writeFileSync(settings, JSON.stringify({ origins: mode === 'empty' ? [] : ['http://127.0.0.1:1'] }))
+    writeFileSync(settings, JSON.stringify({ origins: mode === 'empty' ? [] : [origin] }))
     const plugins = mode === 'full' ? [dir, join(repo, 'polyfills/server-cards/opencode/plugin')] : [dir]
     const world = new World({ plugins, env: {
       OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1', OPENCODE_DB: ':memory:',

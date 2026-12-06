@@ -4,10 +4,11 @@
   "version": "0.1.1",
   "folder": "vendor/server-cards",
   "files": [
-    { "from": "bundle/README.md", "to": "README.md", "sha256": "310d76c61fa8e0428f29ca68fa4eb17087f91a97d5a7f4e6bf67298c5ff69331" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "5ecc63d3553b5c3153ed4d1fd232e0486f5434f3d05d695e7414b01d555063ae" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "787a0bcd0b91e3b5c83305f1b6a791ac1d77463ae672bda6a9f2d923843c03a2" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "41580c3d8c11c78c1d02ed8a57377d62fe5de17cfb081746053d38760fda71cc" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "f4192b030549c0414454272ac1ca73657b9ff62c813d83b5446c99e50c93525f" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "fac5ad3a6f8433d7b69a070c26b42ae5d4f934dd6582bfacfd25783f85fb52e8" },
-    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "f3693c050a61d400acc1b9e0862b410bcacf433186db4229bdbb3f56a75891a4" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }
   ],
   "entry": {
@@ -20,6 +21,12 @@
         "file": "{folder}/owner-server.mjs",
         "module": "{folder}/bundled.mjs",
         "factory": "withCards"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withCardsTerminal"
       }
     ]
   },

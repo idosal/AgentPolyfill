@@ -14,8 +14,12 @@ on:
     paths:
       - "polyfills/server-cards/opencode/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
       - "tools/opencode/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/opencode/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/opencode-server-cards-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -23,8 +27,12 @@ on:
     paths:
       - "polyfills/server-cards/opencode/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
       - "tools/opencode/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/opencode/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/opencode-server-cards-test.yml"
 
 permissions:
@@ -62,4 +70,6 @@ jobs:
       - run: npm run typecheck
       - name: The committed bundle is what the sources build
         run: npm run check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --entry src/terminal.ts --bundle 'bundled.mjs and terminal.mjs' --check
       - run: npm test

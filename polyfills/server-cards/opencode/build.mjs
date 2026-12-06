@@ -1,4 +1,4 @@
-// Build the installable plugin and the standalone module an owner ships.
+// Build the installable plugin and the two modules an owner ships.
 import { build } from 'esbuild';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -14,7 +14,12 @@ function verify(file, fresh) {
     console.log(file + ' is up to date');
 }
 
-for (const [entry, file] of [['src/plugin.ts', 'plugin/server.js'], ['src/bundled.ts', 'bundle/bundled.mjs']]) {
+const entries = [
+    ['src/plugin.ts', 'plugin/server.js'],
+    ['src/bundled.ts', 'bundle/bundled.mjs'],
+    ['src/terminal.ts', 'bundle/terminal.mjs'],
+];
+for (const [entry, file] of entries) {
     const result = await build({
         absWorkingDir: root,
         entryPoints: [entry],

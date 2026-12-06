@@ -13,8 +13,10 @@ It stays on the exact origin you selected and refuses redirects. It sends
 no credentials, connects to no advertised MCP endpoint and keeps no card cache.
 It never reads or writes your MCP server configuration.
 
-The copy starts without a question by default. An empty or invalid list
-offers no tool. Participating plugins can share one tool for their listed
+The copy starts without a question by default. If this plugin requires your
+permission, OpenCode asks once in a local terminal. The copy stays off until
+you choose **Turn on**. An empty or invalid origin list offers no tool or
+terminal control. Participating plugins can share one tool for their listed
 origins. Installing and enabling the full Server Cards plugin takes over.
 
 ## Turn it off
@@ -25,9 +27,9 @@ package name and any other options. Remove `cards.off` and restart OpenCode
 to restore the saved preference. The option `off: true` at the top of
 `options` turns off every bundled family in that plugin.
 
-If the author connected the Server Cards terminal control, the local command
-palette also has **Change Server Cards for `<plugin>`**. Choose **Not now** or
-**Turn on**. OpenCode saves the answer under
+In a local terminal, choose **Change Server Cards for `<plugin>`** in the
+command palette. Each plugin that carries the copy has its own control.
+Choose **Not now** or **Turn on**. OpenCode saves the answer under
 `$XDG_DATA_HOME/opencode/mcp-cards/bundled/choices/<plugin hash>/answer`.
 The default data directory is `~/.local/share`.
 

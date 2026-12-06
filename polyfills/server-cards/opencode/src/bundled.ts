@@ -1,24 +1,16 @@
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readList } from '../../../events/core/src/bundle/settings.ts'
-import { createOpenCodeBundle, defineFamily, type BundleSurface, type Plugin } from '../../../events/opencode/src/bundle-kit/index.ts'
+import type { BundleSurface, Plugin } from '../../../events/opencode/src/bundle-kit/index.ts'
+import { serverKit } from '../../../events/opencode/src/bundle-kit/server.ts'
 import { hasMarkup } from '../../claude-code/mod/hooks/card'
 import { host } from '../../claude-code/mod/hooks/configure'
 import { createScopedDescribe } from '../../claude-code/mod/hooks/scoped/describe'
-import { mergeOrigins, normalizeOrigins, scopedTools, type ScopedOptions } from '../../codex/src/scoped/tools'
+import { mergeOrigins, scopedTools, type ScopedOptions } from '../../codex/src/scoped/tools'
+import { disabled, family, kitOptions, originsIn } from './bundle-family.ts'
 
-const family = defineFamily({
-  id: 'server-cards', key: 'cards', label: 'Server Cards', full: 'mcp-server-cards',
-  off: 'MCP_SERVER_CARDS_DISABLED', marker: 'mcp-cards-opencode', askDefault: false,
-  names: { copy: 'vendor/server-cards', state: 'mcp-cards/bundled', choices: 'choices', owners: 'owners' },
-})
 const folder = dirname(fileURLToPath(import.meta.url))
-const kit = createOpenCodeBundle(family, {
-  moduleUrl: import.meta.url,
-  explain: owner => `OpenCode can then describe the MCP Server Cards on the origins ${owner} lists.`,
-})
+const kit = serverKit(family, kitOptions(import.meta.url))
 
-const originsIn = (dir?: string) => dir ? normalizeOrigins(readList(join(dir, 'bundle.json'), 'origins', 64)) : []
 const quote = (value: string) => process.platform === 'win32'
   ? "'" + value.replace(/['\u2018-\u201b]/gu, c => "'" + c) + "'"
   : "'" + value.replaceAll("'", "'\\''") + "'"
@@ -71,7 +63,7 @@ export function withCards(previous: Plugin, owner: string): Plugin {
       host.name = 'OpenCode'
       const [tool] = scopedTools(options(originsIn(folder)))
       // An owner with no usable origin cannot displace one that has a tool to offer.
-      if (!tool || /^(true|on|yes)$/i.test(process.env[family.off] ?? '')) return previous.setup(ctx)
+      if (!tool || disabled()) return previous.setup(ctx)
       const wrap = kit.withServer({
         description: 'MCP Server Cards on the origins listed by participating plugins.',
         tools: [{ name: tool.name.slice(family.key.length + 1), description: tool.description, input: tool.inputSchema }],
@@ -82,6 +74,3 @@ export function withCards(previous: Plugin, owner: string): Plugin {
     },
   }
 }
-
-// Authors who opt into a question can wrap their own terminal entry with the same kit.
-export const withCardsTerminal = kit.withTerminal
