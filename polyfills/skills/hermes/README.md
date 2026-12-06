@@ -254,6 +254,31 @@ The changes for all hosts are in
   it still works. `ctx.mcp_request` (above) would close this too.
 - **Not checked on Windows.**
 
+## Bundle Skills in another plugin
+
+From an AgentPolyfill checkout, run the setup command with your Hermes plugin folder.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/weather --host hermes skills
+```
+
+Keep the publisher's MCP declarations in `mcp/mcp.json` and its native
+`register(ctx)` in `runtime/__init__.py`. The manifest installs the copy in
+`mcp/lib/skills`. Follow any printed instructions for an existing native entry.
+Events and Skills can load from the same `register(ctx)`.
+
+By default the copy starts without asking. The person can change that choice
+with `/weather-skills`. Put `{"ask": true}` in the copy's `bundle.json` to ask
+before starting, or `{"combine": false}` to serve this plugin separately.
+An enabled full Skills plugin takes over. Otherwise, the newest participating
+copy supplies four tools, such as `sk_weather_load_skill`. Skills in Hermes's
+catalog keep the declaring publisher's name across changes of leader. Each load
+goes through Hermes approval. The same slash command accepts
+`show <server> <skill URI>` for a private preview. Plugin-host isolation
+supports the per-plugin command only.
+
+See the [bundle manifest](bundle-manifest.json) and the [installed reader's guide](bundle/README.md).
+
 ## Spec and conformance
 
 The [client conformance notes](docs/conformance.md) describe the SEP-2640

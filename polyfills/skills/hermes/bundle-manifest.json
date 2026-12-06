@@ -1,0 +1,132 @@
+{
+  "extension": "skills",
+  "host": "hermes",
+  "version": "0.2.0",
+  "folder": "mcp/lib/skills",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "04b46ad1d9396e9d161eecd398073d11c58f157d8c39c82435905e6e76e2eec8"
+    },
+    {
+      "from": "bundle/__init__.py",
+      "to": "__init__.py",
+      "sha256": "ad9e08b7271dfcfcb43e2e3458500bc68e65a060ba4d5e3d971709cae5c8bf7f"
+    },
+    {
+      "from": "bundle/_bundle_kit.py",
+      "to": "_bundle_kit.py",
+      "sha256": "d44e46ecdcd78228c58a73f16029a81bf2f7345d1955e263bafa4f80ed9d1be3"
+    },
+    {
+      "from": "bundle/_bundle_choice.py",
+      "to": "_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
+    },
+    {
+      "from": "plugin/__init__.py",
+      "to": "_runtime.py",
+      "sha256": "7070ecd7d2ff639405e702922fdbf6417e67302b2555406fe358468de833effa"
+    },
+    {
+      "from": "plugin/_helper.py",
+      "to": "_helper.py",
+      "sha256": "822a5406ced01cc05c3392543851b82ce00b21f636b296de9a6e70b29ac6d07b"
+    },
+    {
+      "from": "plugin/_servers.py",
+      "to": "_servers.py",
+      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+    },
+    {
+      "from": "plugin/_portable.py",
+      "to": "_portable.py",
+      "sha256": "81da8929940a85538c9b9f845898b3a3cf22c3a7fd8da9b8b874134f60557254"
+    },
+    {
+      "from": "bundle/dist/helper.mjs",
+      "to": "dist/helper.mjs",
+      "sha256": "3ac3b6d37a5ecf4a83a305bc3aa321e1e139cb9f2876f9ee44048eb018521eed"
+    },
+    {
+      "from": "plugin/dist/words.json",
+      "to": "dist/words.json",
+      "sha256": "cf67b3fd2399dd1721b17bab9061c379f54bc73967c488a25ed3f5812c940a29"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "247a2c75799290e46f0f218fd61a03929837a30ded853533b596227cd19ebd4a"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "0d6cef0c521159ca3aa8a144251abd05cec370057e199e1e24483f89c49c67d4"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.skills",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_skills():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import logging",
+        "    import sys",
+        "    name = __name__ + \"._skills\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_skills_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"Skills for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_skills_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_skills_load_warned\", None)",
+        "_register_bundled_skills()"
+      ]
+    }
+  }
+}
