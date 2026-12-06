@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readFileSync, writeSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { serve, type CallResult, type ToolSpec } from '../../codex/src/mcp-server.ts';
@@ -7,7 +7,7 @@ import { bundleResults } from '../../codex/src/bundle-results.ts';
 import { inventory, type Member } from './bundle-inventory.ts';
 import { bundleClaims } from './bundle-claims.ts';
 import { hookOutput } from './bundle-hooks.ts';
-import { bundleChoice, optedIn } from './bundle-policy.ts';
+import { bundleChoice, choicePermits, helpNotice } from './bundle-policy.ts';
 import { inbox } from './inbox.ts';
 import { monitorTools } from './monitor-tools.ts';
 import { VERSION } from './version.ts';
@@ -98,16 +98,11 @@ function publisher(member: Member) {
         closing = true;
         return exit;
     }
-    const permitted = () => !member.ask || optedIn(member.base);
-    const check =
-        member.ask &&
-        setInterval(() => {
-            if (!permitted()) void close();
-        }, 500);
-    if (check) {
-        check.unref();
-        void exit.then(() => clearInterval(check));
-    }
+    const permitted = () => choicePermits(member.base, member.ask);
+    const check = setInterval(() => {
+        if (!permitted()) void close();
+    }, 500).unref();
+    void exit.then(() => clearInterval(check));
     return {
         member,
         ready,
@@ -129,14 +124,25 @@ export async function runBundle() {
     if (!isMainThread) return runPublisher(workerData);
     const argv = process.argv.slice(2);
     const event = actions.get(argv[1]);
-    if (argv[0] !== '--events=' + VERSION || argv.length !== (event ? 2 : 1)) return;
+    function usageError() {
+        writeSync(2, 'This Events command needs a Muse Code session and its startup arguments. In Muse Code, type events help.\n');
+        process.exit(1);
+    }
+    if (!process.env.MUSE_PLUGIN_ID || !argv[0]?.startsWith('--events=') || argv.length !== (event ? 2 : 1) ||
+        (basename(process.argv[1] ?? '') === 'events-prompt.mjs' && event !== 'UserPromptSubmit')) return usageError();
+    if (argv[0] !== '--events=' + VERSION) {
+        // Older hook commands may also omit the flag that silences Node's SQLite warning.
+        if (event && process.env.MUSE_SESSION_ID) process.exit(0);
+        return usageError();
+    }
     let input: Json = {};
     if (event) {
         try {
             input = JSON.parse(readFileSync(0, 'utf8'));
         } catch {
-            return;
+            return usageError();
         }
+        if (!input || typeof input !== 'object' || Array.isArray(input)) return usageError();
         if (input.hook_event_name !== event || !process.env.MUSE_SESSION_ID || input.session_id !== process.env.MUSE_SESSION_ID)
             return;
         const prefix = ('plugin:' + process.env.MUSE_PLUGIN_ID + ':events-copy').replace(/[^a-zA-Z0-9_]/g, '_');
@@ -164,22 +170,31 @@ export async function runBundle() {
         if (!event) quiet();
         return;
     }
-    const { self, session, members, interactive } = view;
-    if (event === 'UserPromptSubmit' && self.ask) {
+    const { self, session, members } = view;
+    if (event === 'UserPromptSubmit' && process.env.MUSE_THREAD_ID === session && view.interactive) {
+        if (String(input.prompt ?? '').trim().toLowerCase() === 'events help') {
+            // Muse clips status notices to one terminal line. A requested explanation wraps in the transcript.
+            if (members.some(m => m.owner < self.owner)) return;
+            const reason = members.map(m => helpNotice(m.owner, m.permitted)).join('\n\n');
+            process.stdout.write(JSON.stringify({ decision: 'block', reason }));
+            return;
+        }
         const notice = bundleChoice(
             self.base,
             self.owner,
             String(input.prompt ?? ''),
-            interactive && process.env.MUSE_THREAD_ID === session
+            view.interactive,
+            members.map(m => m.owner),
+            self.ask
         );
         if (notice) {
-            process.stdout.write(JSON.stringify({ systemMessage: notice }));
+            process.stdout.write(JSON.stringify(notice));
             return;
         }
     }
     // A leader whose own permission was withdrawn still hands over the other owners' notices
     // until Muse reloads its tool catalog. An unanswered copy has no such claims.
-    if (!self.permitted && (!event || !interactive || !members.some((m) => m.permitted))) {
+    if (!self.permitted && (!event || !view.interactive || !members.some((m) => m.permitted))) {
         if (!event) quiet();
         return;
     }

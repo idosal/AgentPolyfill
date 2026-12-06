@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,8 +18,40 @@ test('the manifest installs the version Muse loads and includes the licences', (
     assert.equal(m.version, json('plugin/.muse-plugin/plugin.json').version);
     assert.equal(m.version, json('package.json').version);
     for (const f of m.files) assert.ok(existsSync(new URL(f.from, adapter)), f.from);
+    assert.match(readFileSync(new URL(m.files.find(f => f.to === 'README.md')!.from, adapter), 'utf8'), /Events from AgentPolyfill/);
     assert.ok(m.files.some((f) => f.to === 'LICENSE'));
     assert.ok(m.files.some((f) => f.to === 'THIRD_PARTY_LICENSES.txt'));
+});
+
+test('running the preference hook by hand or with malformed arguments prints one actionable error', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha', '{"ask":true}');
+    const hook = p.rows.get('alpha').plugin.capabilities.hooks.find(h => h.event === 'UserPromptSubmit');
+    const version = '--events=' + json('package.json').version;
+    for (const [env, args] of [[{}, [version, '--prompt']], [p.env('alpha'), []], [p.env('alpha'), [version]],
+        [p.env('alpha'), [version, '--prompt']], [p.env('alpha'), [version, '--typo']]] as const) {
+        const r = spawnSync(process.execPath, [hook.source_path, ...args], { env, input: '', encoding: 'utf8', timeout: 5000 });
+        assert.equal(r.status, 1);
+        assert.equal(r.stdout, '');
+        assert.equal(r.stderr.trim(), 'This Events command needs a Muse Code session and its startup arguments. In Muse Code, type events help.');
+    }
+});
+
+test('outdated hook versions exit silently for every hook', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    for (const hook of p.rows.get('alpha').plugin.capabilities.hooks) {
+        for (const flags of [[], [hook.command[1]]]) {
+            const r = spawnSync(process.execPath, [...flags, hook.source_path, '--events=0.1.0', hook.command.at(-1)], {
+                env: p.env('alpha'), input: '{}', encoding: 'utf8', timeout: 5000
+            });
+            assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', '']);
+        }
+    }
 });
 
 test('bundle policy applies every settings rule to the declaring owner', async (t) => {
@@ -29,6 +62,14 @@ test('bundle policy applies every settings rule to the declaring owner', async (
         data = join(root, 'state');
     const policy = () => bundlePolicy(root, data, true);
     assert.deepEqual(policy(), { ask: false, permitted: true, combine: true });
+    // A saved off stops a copy that does not ask, and a saved on restores it.
+    const choice = join(data, 'bundle-choice');
+    mkdirSync(data, { recursive: true });
+    writeFileSync(choice, 'off');
+    assert.deepEqual(policy(), { ask: false, permitted: false, combine: true });
+    writeFileSync(choice, 'on');
+    assert.deepEqual(policy(), { ask: false, permitted: true, combine: true });
+    rmSync(choice);
     for (const ask of [undefined, false, true])
         for (const combine of [undefined, false, true]) {
             writeFileSync(file, JSON.stringify({ ask, combine, future: 1 }));
@@ -76,19 +117,66 @@ test('terminal choice names the plugin once and remembers yes, refusal and dismi
     assert.equal(choose('', false), undefined);
     assert.equal(choose('turn on events for alpha', false), undefined);
     assert.equal(existsSync(data), false);
-    assert.match(choose()!, /alpha.*[Ee]vents|[Ee]vents.*alpha/);
+    assert.deepEqual(choose(), { systemMessage: "Turn on Events for alpha? Type events help for details. alpha's servers can then notify Muse Code (for example when a job finishes), and Muse Code starts a turn in this session when they do." +
+        ' Type "not now for alpha" or "turn on events for alpha". To turn it off later, type "turn off events for alpha".' });
     assert.equal(choose(), undefined);
+    assert.equal(bundleChoice(data, 'alpha', 'turn on Events for alpha.', true, ['alpha', 'alpha.']), undefined);
     assert.equal(bundlePolicy(root, data, true).permitted, false);
-    choose('not now for alpha');
+    const on = 'Events for alpha is on. Open a new session. To turn it off, type "turn off events for alpha".';
+    const off = 'Events for alpha is off. Open a new session. To turn it on, type "turn on events for alpha".';
+    for (const input of ['turn on events for alpha..', 'please turn on events for alpha', 'turn on  events for alpha', 'turn on events for alpha .', 'turn on events for beta']) {
+        assert.equal(choose(input), undefined);
+        assert.equal(bundlePolicy(root, data, true).permitted, false);
+    }
+    assert.deepEqual(choose('  Not NOW for ALPHA.  '), { decision: 'block', reason: off });
     assert.equal(choose(), undefined);
-    choose('turn on events for alpha');
+    assert.deepEqual(choose('  Turn on Events for ALPHA.  '), { decision: 'block', reason: on });
     assert.equal(bundlePolicy(root, data, true).permitted, true);
     assert.equal(bundlePolicy(root, data, false).permitted, false);
     assert.equal(bundlePolicy(root, other, true).permitted, false);
-    choose('turn off events for alpha');
+    assert.deepEqual(choose('TURN OFF EVENTS FOR ALPHA'), { decision: 'block', reason: off });
     assert.equal(bundlePolicy(root, data, true).permitted, false);
     choose('turn on events for beta');
     assert.equal(bundlePolicy(root, data, true).permitted, false);
+});
+
+test('preference phrases distinguish case-colliding owners and give a dotted ID precedence', async t => {
+    const { bundleChoice } = await import('../src/bundle-policy.ts');
+    const root = mkdtempSync(join(tmpdir(), 'events-case-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const owners = ['Alpha', 'alpha', 'ALpha.'];
+    for (const [phrase, target] of [
+        ['TURN ON EVENTS FOR Alpha', 'Alpha'], ['turn off events for alpha', 'alpha'],
+        ['turn off events for ALPHA', undefined], ['turn on events for alpha.', 'ALpha.']
+    ]) {
+        const hits = owners.filter((id, i) => bundleChoice(join(root, String(i)), id, phrase!, true, owners, false));
+        assert.deepEqual(hits, target ? [target] : []);
+    }
+});
+
+test('an automatic owner honors saved off in a combined server and can change it in the terminal', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta');
+    const base = join(p.data('beta'), 'mcp-events');
+    mkdirSync(base);
+    writeFileSync(join(base, 'bundle-choice'), 'off');
+    p.terminal(false);
+    const leader = await p.connect('alpha');
+    const owners = async (h) => (await h.request('tools/list')).result.tools[0].inputSchema.properties.plugin.enum;
+    assert.deepEqual(await owners(leader), ['alpha']);
+    await leader.stop();
+    p.terminal(true);
+    assert.equal(p.say('alpha', 'hello'), '');
+    assert.equal(existsSync(join(p.data('alpha'), 'mcp-events', 'bundle-choice')), false);
+    assert.equal(JSON.parse(p.say('beta', 'turn on events for beta')).decision, 'block');
+    const next = await p.connect('alpha', { MUSE_SESSION_ID: randomUUID() });
+    assert.deepEqual(await owners(next), ['alpha', 'beta']);
+    assert.equal(JSON.parse(p.say('beta', 'turn off events for beta')).decision, 'block');
+    const result = await next.request('tools/call', { name: 'list_watches', arguments: { plugin: 'beta' } });
+    assert.equal(result.result.isError, true);
 });
 
 test('claims cover equal and different versions, separate and unpermitted owners, partial views and simultaneous sessions', async (t) => {
@@ -139,7 +227,7 @@ test('installed hook and server enforce owner consent, unattended runs, full pre
     assert.deepEqual(await p.start('alpha'), []);
     p.say('alpha', 'not now for alpha');
     assert.deepEqual(await p.start('alpha'), []);
-    p.say('alpha', 'turn on events for alpha');
+    assert.equal(JSON.parse(p.say('alpha', 'Turn on Events for alpha.')).decision, 'block');
     p.terminal(false);
     assert.deepEqual(await p.start('alpha'), []);
     p.terminal(true);
@@ -155,6 +243,26 @@ test('installed hook and server enforce owner consent, unattended runs, full pre
     p.approvals['plugin:beta:hook:events-copy-prompt'] = { enabled: false };
     p.save();
     assert.deepEqual(await p.start('beta'), []);
+});
+
+test('events help shows every participating setup notice without changing an answer', async (t) => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('beta', '{"ask":true}');
+    p.install('alpha');
+    p.terminal(true);
+    assert.equal(p.say('beta', 'events help'), '');
+    const { decision, reason } = JSON.parse(p.say('alpha', 'events help'));
+    assert.equal(decision, 'block');
+    // A copy that is on is described as on. One waiting for an answer shows its question.
+    assert.ok(reason.includes('Events is on for alpha.'));
+    assert.ok(!reason.includes('Turn on Events for alpha?'));
+    assert.ok(reason.includes('Turn on Events for beta?'));
+    for (const id of ['alpha', 'beta']) {
+        assert.ok(reason.includes('turn off events for ' + id));
+        assert.equal(existsSync(join(p.data(id), 'mcp-events', 'bundle-choice')), false);
+    }
 });
 
 test('a partial host inspection leaves the missing owner to its own process and another session elects independently', async (t) => {

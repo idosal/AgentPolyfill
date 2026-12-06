@@ -14,7 +14,7 @@ import termios
 import time
 
 adapter = Path(__file__).resolve().parents[1]
-with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
+def check(ask, scratch):
     home = Path(scratch)
     env = {
         "HOME": scratch, "TMPDIR": scratch, "PATH": os.environ["PATH"], "TERM": "xterm-256color",
@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
     manifest = json.loads((adapter / "bundle-manifest.json").read_text())
     for item in manifest["files"]:
         shutil.copyfile(adapter / item["from"], copy / item["to"])
-    (copy / "bundle.json").write_text('{"ask":true}')
+    if ask:
+        (copy / "bundle.json").write_text('{"ask":true}')
     plugin = {"schemaVersion": 1, "name": "garden", "description": "Local publisher", "version": "1.0.0",
               "compat": {"source": "native", "manifestDir": ".muse-plugin"}, "capabilities": {}}
     for op in manifest["entry"]["json"]:
@@ -45,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
     shutil.rmtree(root)
     decision = home / ".local/share/muse/plugins/data/garden/mcp-events/bundle-choice"
 
-    def terminal(prompt, expected, message):
+    def terminal(prompt, expected, *messages):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 80, 0, 0))
         child = subprocess.Popen(["muse", "--provider", "echo", "--trust-workspace", "--disable-shell", prompt],
@@ -67,7 +68,9 @@ with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
                     if b"\x1b[6n" in buf:
                         os.write(master, b"\x1b[1;1R")
                 visible = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", transcript)
-                if decision.is_file() and decision.read_text() == expected and message.encode() in visible:
+                wrapped = b' '.join(visible.split())
+                saved = decision.read_text() if decision.is_file() else None
+                if saved == expected and all(m.encode() in wrapped for m in messages):
                     return
             shown = re.sub(rb"[^\x20-\x7e]+", b" ", visible)
             raise RuntimeError(f"{prompt}: decision={decision.read_text() if decision.exists() else None}, "
@@ -82,7 +85,20 @@ with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
                     child.kill()
                     child.wait()
 
-    terminal("Hello", "off", 'Type "turn on events for garden"')
-    terminal("turn on events for garden", "on", "Events for garden enabled")
-    terminal("turn off events for garden", "off", "Events for garden disabled")
-    print("PASS: Muse terminal displayed the owner notice and accepted both changes.")
+    if not ask:
+        terminal("Hello", None, "echo: Hello")
+        terminal("turn off events for garden", "off", "Prompt blocked by hook", "turn on events for garden")
+        terminal("turn on events for garden", "on", "Prompt blocked by hook", "turn off events for garden")
+        print("PASS: Muse handled off and on for a plugin that started without a question.")
+        return
+    terminal("Hello", "off", "Type events help", "echo: Hello")
+    terminal("events help", "off", "Prompt blocked by hook", "notify Muse Code", "not now for garden",
+             "turn on events for garden", "turn off events for garden")
+    terminal("Not now for garden.", "off", "Prompt blocked by hook", "turn on events for garden")
+    terminal("Turn on Events for GARDEN.", "on", "Prompt blocked by hook", "turn off events for garden")
+    terminal("turn off events for garden", "off", "Prompt blocked by hook", "turn on events for garden")
+    print("PASS: Muse displayed the notice and full help, handled all three answers locally, and echoed the ordinary prompt.")
+
+for ask in (True, False):
+    with tempfile.TemporaryDirectory(prefix="muse-events-terminal-") as scratch:
+        check(ask, scratch)

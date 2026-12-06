@@ -18,9 +18,15 @@ If Muse uses a custom configuration directory, the adapter needs its absolute XD
 
 Muse Code 1.4.25 can load Events with a native publisher plugin. The person installs and approves the publisher in Muse as usual. With the default settings there is no separate Events installation or question.
 
-Use [bundle-manifest.json](bundle-manifest.json) to assemble the copy. For each `files` record, copy `from` relative to this adapter to `to` inside a directory in the owner package. The default is `lib/events`. Keep all six files together, including both licences. The three small hook modules load the server module beside them.
+Use [bundle-manifest.json](bundle-manifest.json) to assemble the copy. For each `files` record, copy `from` relative to this adapter to `to` inside a directory in the owner package. The default is `lib/events`. Keep all seven files together, including the installed README and both licences. The three small hook modules load the server module beside them.
 
 Each `entry.json` operation names an owner JSON `file`, an array `path` of object keys, and the values to `append` to the array at that path. Create missing objects and arrays. Preserve existing entries. Replace `{folder}` with the package-relative directory and `{owner}`, wherever present, with the native plugin ID. Reserve the server ID `events-copy` and hook IDs `events-copy-prompt`, `events-copy-question` and `events-copy-stop` in the owner manifest. Muse qualifies them with the plugin ID. Use plugin and server IDs with distinct Muse tool prefixes.
+
+The default installed folder is `$HOME/.local/share/muse/plugins/cache/local/<plugin-id>/<package-digest>/package/lib/events/`. With a custom data home, replace `$HOME/.local/share` with `$XDG_DATA_HOME`. Run `muse plugins inspect <plugin-id>` for the actual cache path.
+
+Use Node 22.13 or later on Muse's PATH, with the built-in `node:sqlite` module enabled. If Node is missing, too old to run these commands, or lacks SQLite, Muse can report a hook or server startup failure. The plugin’s Events tools and setup notice are unavailable.
+
+Refreshing to a new Events version changes the `--events=<version>` argument on the server and all three hooks. After the publisher updates the installed package, Muse marks changed capability definitions for review. Approve the plugin again with `muse plugins approve <plugin-id>` and open a new session. Its saved Events answer survives the update.
 
 ### Settings and consent
 
@@ -33,7 +39,11 @@ Place an optional UTF-8 `bundle.json` beside `events-bundle.mjs`.
 
 An absent file uses both defaults. A missing key in a JSON object uses its own default. A non-object, malformed JSON, a nonboolean flag, a link, an unreadable file or more than 16,384 bytes selects `ask: true` and `combine: false`.
 
-Muse has no plugin question dialog. With `ask` enabled, the first prompt in a terminal session shows one status notice naming the owner. Dismissing it leaves Events off. Type `turn on events for alpha` to enable the plugin named `alpha`. Type `not now for alpha` to decline or `turn off events for alpha` to reverse an approval. Substitute the exact plugin ID. Open a new session to load the resulting tool set. Each owner remembers its own answer across versions. Unattended sessions neither show the notice nor use an opt-in copy, even after a terminal approval.
+With `ask` enabled, the first ordinary prompt in a Muse Code terminal shows “Turn on Events for alpha?” for the plugin named `alpha`. The notice explains session notifications and lists the phrases for answering. Ignoring it or typing `not now for alpha` leaves Events off. Unattended sessions keep an opt-in copy off, even after a terminal approval.
+
+For any participating plugin, type `turn off events for alpha` or `turn on events for alpha`, using its plugin ID. Open a new session to load the resulting tools. Each plugin remembers its answer across versions. A copy that starts automatically honors a saved refusal. Type `events help` for one reply listing the available phrases for every participating plugin. Muse handles them before they reach the model.
+
+Phrases accept surrounding whitespace, changes in capitalization and one final period. A final period that matches a plugin ID belongs to that ID. If IDs differ only in capitalization, use the exact ID. This last case is unconfirmed in a live session because Muse Code 1.4.25 rejects uppercase plugin IDs.
 
 ### Service and delivery
 

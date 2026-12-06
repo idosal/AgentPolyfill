@@ -46,13 +46,13 @@
     },
     {
       "name": "mcp-event-monitor",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "install": {
         "transport": "local-path",
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:7edd22d40e309131b738be23b0b0f87d6127b38650bb8337431fe6e32dacfdf3"
+        "digest": "sha256:be24d5bc2390e8f937694d2634b832f2b20355e9ec4cb89c4c08cc630ca62691"
       },
       "availability": {
         "status": "available"

@@ -5,35 +5,64 @@ import { writeAtomic } from '../../core/src/store.ts';
 
 const choiceFile = (base: string) => join(base, 'bundle-choice');
 
-export function optedIn(base: string) {
+function savedChoice(base: string): boolean | undefined {
     const file = choiceFile(base);
     try {
         const entry = lstatSync(file);
         return entry.isFile() && entry.size === 2 && readFileSync(file, 'utf8') === 'on';
-    } catch {
-        return false;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : false;
     }
+}
+
+export function choicePermits(base: string, ask: boolean) {
+    return savedChoice(base) ?? !ask;
 }
 
 export function bundlePolicy(folder: string, data: string, interactive: boolean | (() => boolean)) {
     const settings = readSettings(join(folder, 'bundle.json'));
-    const permitted = !settings.ask || ((typeof interactive === 'function' ? interactive() : interactive) && optedIn(data));
+    const permitted = choicePermits(data, settings.ask) && (!settings.ask || (typeof interactive === 'function' ? interactive() : interactive));
     return { ...settings, permitted };
 }
 
-export function bundleChoice(data: string, owner: string, prompt: string, interactive: boolean) {
+export function choiceNotice(owner: string, preview = false) {
+    const more = preview ? ' Type events help for details.' : '';
+    return `Turn on Events for ${owner}?${more} ${owner}'s servers can then notify Muse Code (for example when a job finishes), and Muse Code starts a turn in this session when they do. ` +
+        `Type "not now for ${owner}" or "turn on events for ${owner}". To turn it off later, type "turn off events for ${owner}".`;
+}
+
+/** What `events help` says about one copy: its state when it is on, the question when it is not. */
+export function helpNotice(owner: string, on: boolean) {
+    if (!on) return choiceNotice(owner);
+    return `Events is on for ${owner}. ${owner}'s servers can notify Muse Code (for example when a job finishes), and Muse Code starts a turn in this session when they do. ` +
+        `To turn it off, type "turn off events for ${owner}".`;
+}
+
+export function bundleChoice(data: string, owner: string, prompt: string, interactive: boolean, owners = [owner], ask = true) {
     if (!interactive) return;
     const on = 'turn on events for ' + owner;
     const off = 'turn off events for ' + owner;
-    const decline = 'not now for ' + owner;
     const file = choiceFile(data);
-    const answer = prompt.trim();
-    if (answer === on || answer === off || answer === decline) {
+    const match = /^(turn on events for|turn off events for|not now for) (.+)$/i.exec(prompt.trim());
+    if (match) {
+        let id = match[2];
+        const candidates = (id: string) => owners.filter(name => name.toLowerCase() === id.toLowerCase());
+        let names = candidates(id);
+        if (!names.length && id.endsWith('.')) {
+            id = id.slice(0, -1);
+            names = candidates(id);
+        }
+        const target = names.length === 1 ? names[0] : names.find(name => name === id);
+        if (target !== owner) return;
+        const enabled = match[1].toLowerCase() === 'turn on events for';
         mkdirSync(data, { recursive: true, mode: 0o700 });
-        writeAtomic(file, answer === on ? 'on' : 'off');
-        return 'Events for ' + owner + (answer === on ? ' enabled' : ' disabled') + '. Open a new session.';
+        writeAtomic(file, enabled ? 'on' : 'off');
+        const reason = enabled
+            ? `Events for ${owner} is on. Open a new session. To turn it off, type "${off}".`
+            : `Events for ${owner} is off. Open a new session. To turn it on, type "${on}".`;
+        return { decision: 'block', reason };
     }
-    if (existsSync(file)) return;
+    if (!ask || existsSync(file)) return;
     mkdirSync(data, { recursive: true, mode: 0o700 });
     try {
         writeFileSync(file, 'off', { flag: 'wx', mode: 0o600 });
@@ -41,7 +70,7 @@ export function bundleChoice(data: string, owner: string, prompt: string, intera
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
         throw error;
     }
-    return `Type "${on}" to receive alerts from this plugin's MCP servers. Open a new session after enabling Events. Dismiss this notice to leave Events off.`;
+    return { systemMessage: choiceNotice(owner, true) };
 }
 
 type Member = { owner: string; version: string; combine: boolean; permitted: boolean };

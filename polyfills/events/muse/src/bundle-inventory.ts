@@ -198,5 +198,5 @@ export function inventory(env: NodeJS.ProcessEnv, executable: string) {
         }
     }
     const self = members.find((m) => m.owner === owner);
-    if (self) return { self, members, session, interactive: !!interactive, directory: join(dirname(plugins), 'events-claims') };
+    if (self) return { self, members, session, get interactive() { return terminal(); }, directory: join(dirname(plugins), 'events-claims') };
 }

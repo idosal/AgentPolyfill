@@ -2,7 +2,7 @@
   "name": "mcp-events-muse",
   "private": true,
   "type": "module",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "scripts": {
     "test": "node --test --test-concurrency=1 test/recurring.test.ts",
     "test:host": "node test/real-bundles.ts && python3 -B test/terminal-choice.py"
