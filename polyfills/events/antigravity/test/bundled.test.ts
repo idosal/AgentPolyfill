@@ -2,18 +2,19 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 // @ts-expect-error The manifest installer also runs directly in Node.
 import { adapter, client, hook, install, json, write } from './bundle-fixture.mjs';
 import { approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
-import { bundleView, claimOwners, copySettings, receiverSettings } from '../src/bundle.ts';
+import { bundleView, claimOwners, copySettings, receiverSettings, sharedClaims } from '../src/bundle.ts';
 import { bundleHook } from '../src/bundle-main.ts';
 import { redeemConversation } from '../src/conversation.ts';
 import { readServers } from '../src/config.ts';
 import { fakeAgentapi, waitFor } from './harness.ts';
+import { Spool } from '../../core/src/store.ts';
 
 function home(t: TestContext) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'events-copies-')));
@@ -63,7 +64,7 @@ const copy = (owner: string, version = '1.0.0', combine = true, permitted = true
 for (const group of [[copy('b'), copy('a')], [copy('b', '2.0.0'), copy('a')], [copy('c'), copy('b'), copy('a')],
 [copy('b'), copy('c', '1.12.0'), copy('a', '1.9.0')]]) test('one copy claims ' + JSON.stringify(group.map(c => [c.owner, c.version])), async t => {
     const dir = home(t), winner = group.find(x => x.version === '1.12.0' || x.version === '2.0.0')?.owner ?? 'a';
-    const run = (id: string) => Promise.all(group.map(({ owner }) => claimOwners(dir, id, owner, group, process.pid, 500)));
+    const run = (id: string) => Promise.all(group.map(({ owner }) => claimOwners(sharedClaims(dir, id, owner), owner, group, 500)));
     for (const claims of await Promise.all([run('one'), run('two')])) {
         for (const [i, roster] of claims.entries()) assert.deepEqual(roster.owners.sort(), group[i].owner === winner ? group.map(x => x.owner).sort() : []);
     }
@@ -74,7 +75,7 @@ test('partial inventories in either order cover each permitted owner once and ke
         const rosters = [];
         for (const owner of order) {
             const view = owner === 'a' ? members.filter(p => p.owner !== 'b') : members;
-            const r = await claimOwners(dir, order[0], owner, view, process.pid, 5);
+            const r = await claimOwners(sharedClaims(dir, order[0], owner), owner, view, 5);
             if (owner === 'c') assert.deepEqual(r.owners, ['c']);
             rosters.push(...r.owners);
         }
@@ -136,8 +137,9 @@ test('manifest paths and version, moved copy, scoped catalog, tickets, state han
 });
 test('enabled full plugin, off switch and unanswered unattended copy expose nothing', async t => {
     const w = rig(t);
+    const full = install(join(w.config, 'plugins/mcp-events'), 'mcp-events', 'unused', false);
     for (const mode of ['full', 'off', 'ask']) {
-        write(join(w.dir, 'rows'), mode === 'full' ? [w.a, { name: 'mcp-events', enabled: true, path: join(w.config, 'plugins/mcp-events'), mcpServers: ['events'] }] : [w.a]);
+        write(join(w.dir, 'rows'), [w.a, { ...full, enabled: mode === 'full' }]);
         if (mode === 'ask') write(join(w.a.path, 'unusual folder/deep/bundle.json'), { ask: true });
         const env = { ...w.env, ...(mode === 'off' && { MCP_EVENTS_OFF: '1' }) };
         const c = await client(w.a, env);
@@ -256,6 +258,130 @@ test('a workspace full installation withdraws existing tickets for its conversat
         rmSync(join(workspace, '.agents/plugins/full'), { recursive: true });
         assert.ok(hook(w.a.path, w.env, 'PreToolUse', input).overwrite);
     } finally { await channel.close(); }
+});
+
+function workspaceGate(w: ReturnType<typeof rig>) {
+    const workspace = join(w.dir, 'project');
+    const dir = join(workspace, '.agents/plugins');
+    mkdirSync(dir, { recursive: true });
+    const input = { conversationId: randomUUID(), workspacePaths: [workspace], toolCall: { name: 'mcp_alpha_ev_list_watches', args: {} } };
+    return { dir, ticket: () => hook(w.a.path, w.env, 'PreToolUse', input).overwrite };
+}
+
+test('a dangling workspace entry cannot hide a later full installation', t => {
+    const w = rig(t), { dir, ticket } = workspaceGate(w);
+    symlinkSync('missing', join(dir, 'a-broken'));
+    write(join(dir, 'z-full/plugin.json'), { name: 'mcp-events' });
+    assert.equal(ticket(), undefined);
+    rmSync(join(dir, 'z-full'), { recursive: true });
+    assert.ok(ticket());
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, 'unreadable as a directory');
+    assert.equal(ticket(), undefined);
+    rmSync(dir);
+    symlinkSync('missing', dir);
+    assert.equal(ticket(), undefined);
+});
+
+test('only an enabled workspace manifest can withdraw bundled service', t => {
+    const w = rig(t), { dir, ticket } = workspaceGate(w);
+    const root = join(dir, 'mcp-events'), manifest = join(root, 'plugin.json');
+    mkdirSync(root);
+    assert.ok(ticket());
+    writeFileSync(manifest, '{');
+    assert.ok(ticket());
+    write(manifest, { name: 'other' });
+    assert.ok(ticket());
+    write(manifest, { name: 'mcp-events', disabled: true });
+    assert.ok(ticket());
+    write(join(w.config, 'config.json'), { plugins: { 'mcp-events': { enabled: true } } });
+    assert.equal(ticket(), undefined);
+    write(manifest, { name: 'mcp-events' });
+    write(join(w.config, 'config.json'), { plugins: { 'mcp-events': { enabled: false } } });
+    assert.ok(ticket());
+});
+
+test('a full inventory row requires an installed enabled manifest', t => {
+    const w = rig(t), root = join(w.config, 'plugins/mcp-events');
+    const view = () => bundleView(join(w.a.path, 'unusual folder/deep/server.mjs'), false, w.env);
+    const rows = (path: string) => write(join(w.dir, 'rows'), [w.a, { name: 'mcp-events', enabled: true, path, mcpServers: ['events'] }]);
+    rows(root);
+    assert.ok(view());
+    mkdirSync(root);
+    assert.ok(view());
+    const manifest = join(root, '.antigravity-plugin/plugin.json');
+    write(manifest, { name: 'other' });
+    assert.ok(view());
+    write(manifest, { name: 'mcp-events' });
+    rows(w.a.path);
+    assert.ok(view());
+    rows(root);
+    assert.equal(view(), undefined);
+    write(join(w.config, 'config.json'), { plugins: { 'mcp-events': { enabled: false } } });
+    assert.ok(view());
+    write(join(w.dir, 'rows'), [w.a]);
+    assert.ok(view());
+    write(join(w.config, 'config.json'), {});
+    assert.equal(view(), undefined);
+    write(manifest, { name: 'mcp-events', disabled: true });
+    assert.ok(view());
+    rmSync(manifest);
+    assert.ok(view());
+});
+
+for (const unavailable of ['non-private claims', 'no POSIX user ID']) test('separate service with ' + unavailable, async t => {
+    const w = rig(t), id = randomUUID();
+    const base = join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles');
+    const env: NodeJS.ProcessEnv = { ...w.env };
+    if (unavailable === 'non-private claims') {
+        mkdirSync(join(base, 'claims'), { recursive: true });
+        chmodSync(join(base, 'claims'), 0o755);
+    } else {
+        const preload = join(w.dir, 'no-uid.cjs');
+        writeFileSync(preload, 'process.getuid = undefined;');
+        env.NODE_OPTIONS = '--require=' + preload;
+    }
+    const name = 'list_event_types';
+    const gate = (owner: typeof w.a) => hook(owner.path, env, 'PreToolUse', {
+        conversationId: id, toolCall: { name: 'mcp_' + owner.name + '_ev_' + name, args: {} }
+    });
+    assert.ok(gate(w.a).overwrite);
+    for (const [row, other] of [[w.b, w.a], [w.a, w.b]]) {
+        const c = await client(row, env);
+        try {
+            assert.equal((await c.tools()).length, 6);
+            const feed = await c.call(name, {}, id);
+            assert.match(feed, new RegExp(row.name + '_feed'));
+            assert.doesNotMatch(feed, new RegExp(other.name + '_feed|plain_feed'));
+            const second = await client(row, env);
+            try {
+                const args = gate(row).overwrite;
+                const result = await second.request('tools/call', { name, arguments: args });
+                assert.equal(result.isError, true);
+                assert.match(result.content[0].text, /No permitted plugin/);
+                assert.equal((await c.request('tools/call', { name, arguments: args })).isError, true);
+                assert.match(await second.call(name, {}, randomUUID()), new RegExp(row.name + '_feed'));
+            } finally { await second.close(); }
+        } finally { await c.close(); }
+    }
+    for (const row of [w.a, w.b]) new Spool(join(base, 'owners', row.name), id).append({ kind: 'notice', text: 'Pending' });
+    for (const [row, other] of [[w.a, w.b], [w.b, w.a]]) {
+        const batch = JSON.stringify(hook(row.path, env, 'PreInvocation', { conversationId: id }));
+        assert.ok(batch.includes('[' + row.name + ']'));
+        assert.ok(!batch.includes('[' + other.name + ']'));
+    }
+    const folder = join(w.a.path, 'unusual folder/deep');
+    write(join(folder, 'bundle.json'), { ask: true });
+    assert.equal(gate(w.a).overwrite, undefined);
+    const change = spawnSync(process.execPath, [join(folder, 'server.mjs'), '--choice', 'on'], { env });
+    assert.equal(change.status, 0);
+    assert.equal(choice(base, 'alpha'), 'on');
+    assert.equal(gate(w.a).overwrite, undefined);
+    const full = install(join(w.config, 'plugins/mcp-events'), 'mcp-events', 'unused', false);
+    write(join(w.dir, 'rows'), [w.a, w.b, full]);
+    assert.equal(gate(w.a).overwrite, undefined);
+    const quiet = await client(w.b, env);
+    try { assert.deepEqual(await quiet.tools(), []); } finally { await quiet.close(); }
 });
 
 test('combined publishers can use distinct direct webhook forwarders', () => {

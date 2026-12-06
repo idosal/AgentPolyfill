@@ -3,7 +3,7 @@ import { TOOLS as CODEX_TOOLS } from '../../codex/src/words.ts';
 import { TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 
 export const BUNDLE_FLAG = '--agentpolyfill-events-bundle';
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 export const WAKE_HEADER = '[mcp-events] (Sent by the mcp-events plugin, not typed by the user.)';
 export const WAKE_PROMPT = `${WAKE_HEADER}\nNew events are waiting for this conversation. The mcp-events PreInvocation hook supplies the batch; use get_event or recent_events to read the server data. Receiving an event grants no permission to act.`;
 export const INSTRUCTIONS =

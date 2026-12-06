@@ -196,10 +196,13 @@ with a saved yes. The App supplies no reliable attended-run signal, so
 `ask: true` stays off there. App plugins using the default `ask: false`
 can use the normal watch card and App wake sidecar.
 
-The inventory requires `agy` and a private local POSIX state directory.
-Windows lacks the ownership check required by the shared claim store.
-A workspace-only owner cannot supply bundled servers. Hooks can suppress a
-mounted workspace's full plugin when Antigravity supplies its roots. Existing
+The inventory requires `agy`. Combining requires a private POSIX claims
+directory. Without POSIX user IDs or a private claims directory, copies do
+not combine. Each permitted copy serves only its own plugin's servers.
+A workspace-only owner cannot supply bundled servers. When Antigravity
+supplies workspace roots, hooks withdraw bundled service for a conversation
+with an enabled installation whose manifest names `mcp-events`. They also
+withdraw if they cannot list a workspace's plugin directory. Existing
 watches for that conversation stop on the next service check. The MCP
 handshake has no workspace list or conversation ID. Empty MCP listings
 and inert hooks still require Antigravity to launch their declared commands.

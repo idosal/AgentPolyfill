@@ -33661,9 +33661,9 @@ function confined(root, path) {
   if (!inside(root, target)) throw Error();
   return target;
 }
-function readObject(root, file) {
+function readObject(root, file, limit = 4 * 1024 * 1024) {
   const path = confined(root, file), stat = statSync3(path);
-  if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw Error();
+  if (!stat.isFile() || stat.size > limit) throw Error();
   const value = JSON.parse(readFileSync5(path, "utf8"));
   if (!object2(value)) throw Error();
   return value;
@@ -33720,6 +33720,23 @@ function transport(v, base) {
   }
   return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
+function manifestAt(root, workspace = false) {
+  const file = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync2(join5(root, f), { throwIfNoEntry: false }));
+  if (!file || workspace && realpathSync(join5(root, file)) !== join5(root, file)) return;
+  return readObject(root, file, workspace ? 65536 : void 0);
+}
+function enabled(manifest, choice) {
+  return choice === void 0 ? manifest.disabled !== true : object2(choice) && choice.enabled === true;
+}
+function enabledFullInstallation(root, switches, workspace = false) {
+  try {
+    if (realpathSync(root) !== root) return false;
+    const manifest = manifestAt(root, workspace);
+    return manifest?.name === "mcp-events" && enabled(manifest, switches[basename(root)]);
+  } catch {
+    return false;
+  }
+}
 function installedPlugins(file, personal, self, env) {
   const directory = join5(dirname(file), "plugins");
   if (!existsSync(directory)) return;
@@ -33748,7 +33765,7 @@ function installedPlugins(file, personal, self, env) {
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal).filter(object2).map((v) => transport(v, config2));
     const plugins = [];
-    let full = rows.some((row) => row.name === "mcp-events" && row.enabled !== false);
+    let full = !counts.has("mcp-events") && enabledFullInstallation(join5(installs, "mcp-events"), switches);
     for (const row of rows) {
       const { name, path, mcpServers } = row;
       if (row.enabled !== true || typeof name !== "string" || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
@@ -33756,12 +33773,10 @@ function installedPlugins(file, personal, self, env) {
       try {
         const root = realpathSync(path);
         if (root !== join5(installs, name)) continue;
-        const manifestFile = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync2(join5(root, f), { throwIfNoEntry: false }));
-        if (!manifestFile) continue;
-        const manifest = readObject(root, manifestFile);
-        const choice = switches[name];
-        if (manifest.name === "mcp-events" && row.enabled === true && (!object2(choice) || choice.enabled !== false)) full = true;
-        if (manifest.name !== name || choice !== void 0 && (!object2(choice) || choice.enabled !== true) || manifest.disabled === true && choice === void 0) continue;
+        const manifest = manifestAt(root);
+        if (!manifest || !enabled(manifest, switches[name])) continue;
+        if (manifest.name === "mcp-events") full = true;
+        if (manifest.name !== name) continue;
         const servers = readObject(root, "mcp_config.json").mcpServers;
         if (!object2(servers)) continue;
         const entries = /* @__PURE__ */ Object.create(null);
@@ -33779,7 +33794,7 @@ function installedPlugins(file, personal, self, env) {
       } catch {
       }
     }
-    return { full, listedFull: rows.some((row) => row.name === "mcp-events"), plugins };
+    return { full, switches, plugins };
   } catch {
   }
   return;

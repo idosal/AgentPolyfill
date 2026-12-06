@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import { configPath, readConfig } from '../../../server-cards/antigravity/src/antigravity.ts';
 import { createClaimStore, elect, readSettings } from '../../core/src/bundle/index.ts';
 import { choice } from './bundle-choice.ts';
@@ -9,9 +9,13 @@ import { BUNDLE_FLAG, TOOLS } from './words.ts';
 
 export const copySettings = (dir: string) => readSettings(join(dir, 'bundle.json'));
 type Candidate = { owner: string; version: string; permitted: boolean; combine: boolean };
-export async function claimOwners(directory: string, session: string, owner: string, copies: Candidate[], hostPid: number, waitMs = 1000) {
-    const store = createClaimStore({ directory, session, holder: owner, hostPid });
+export function sharedClaims(directory: string, session: string, owner: string, hostPid = process.pid) {
+    try { return createClaimStore({ directory, session, holder: owner, hostPid }); }
+    catch { return undefined; }
+}
+export async function claimOwners(store: ReturnType<typeof sharedClaims>, owner: string, copies: Candidate[], waitMs = 1000) {
     const self = copies.find(c => c.owner === owner);
+    if (!store) return { owners: self?.permitted ? [owner] : [], store };
     let owners: string[] = [];
     if (self?.permitted) {
         const { combined, first } = elect(copies);
@@ -48,8 +52,8 @@ function metadata(p: Installation) {
         return { entry, version: v.version, ...copySettings(dir) };
     } catch { return; }
 }
-export function bundleView(entry: string, attended: boolean, env = process.env) {
-    if (!process.getuid || env.MCP_EVENTS_OFF === '1') return;
+export function bundleView(entry: string, attended: boolean, env = process.env, hostPid = process.ppid) {
+    if (env.MCP_EVENTS_OFF === '1') return;
     const file = configPath(env);
     const hostBase = join(dirname(dirname(file)), 'agentpolyfill', 'mcp-events');
     const fullBase = env.AGENTPOLYFILL_STATE_DIR ? join(env.AGENTPOLYFILL_STATE_DIR, 'mcp-events') : hostBase;
@@ -62,15 +66,10 @@ export function bundleView(entry: string, attended: boolean, env = process.env) 
     let installs: string;
     try { installs = join(realpathSync(dirname(file)), 'plugins'); } catch { return; }
     const relative = entry.slice(installs.length + 1);
-    const owner = relative.split('/')[0];
-    if (!entry.startsWith(installs + '/') || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === 'mcp-events') return;
+    const owner = relative.split(sep)[0];
+    if (!entry.startsWith(installs + sep) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === 'mcp-events') return;
     const inventory = installedPlugins(file, personal.config.mcpServers, owner, env);
     if (!inventory || inventory.full) return;
-    // An incomplete CLI listing cannot conceal a full installation in its standard directory.
-    if (!inventory.listedFull && existsSync(join(installs, 'mcp-events'))) {
-        try { if (JSON.parse(readFileSync(join(dirname(file), 'config.json'), 'utf8')).plugins?.['mcp-events']?.enabled !== false) return; }
-        catch { return; }
-    }
     const copies = inventory.plugins.flatMap(plugin => {
         const meta = metadata(plugin);
         if (!meta || TOOLS.some(t => ('mcp_' + plugin.name + '_ev_' + t.name).length > 64)) return [];
@@ -80,6 +79,8 @@ export function bundleView(entry: string, attended: boolean, env = process.env) 
         return [{ ...meta, plugin, owner: plugin.name, permitted: !meta.ask || (attended && choice(base, plugin.name) === 'on') }];
     });
     const self = copies.find(c => c.owner === owner && c.entry === entry);
-    if (self) return { base, fullBase, owner, self, copies, file, env: effective };
+    if (!self) return;
+    const listing = self.permitted ? sharedClaims(join(base, 'claims'), 'host-' + hostPid, owner) : undefined;
+    return { base, fullBase, owner, self, copies: listing ? copies : [self], file, env: effective, switches: inventory.switches, listing };
 }
 export type View = NonNullable<ReturnType<typeof bundleView>>;

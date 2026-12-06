@@ -16,9 +16,11 @@ and the full adapter's watch gate. The declaring plugin and conversation
 identify the stored watch, replay cursor and event spool. A change of serving
 copy preserves those identifiers.
 
-Tool discovery precedes conversation identification. A host-scoped claim
-selects the advertised tools. A ticket and a second claim for the
-conversation control each publisher's service. Consent uses the native
+Tool discovery precedes conversation identification. Combined copies use a
+host-scoped claim to select the advertised tools. When shared claims are
+unavailable, each permitted copy advertises its own tools. Each call needs
+a conversation ticket, and one process serves each publisher per conversation.
+Consent uses the native
 tool approval card in an identifiable interactive CLI. Antigravity exposes
 no distinct callback for refusal or dismissal. Both outcomes leave service
 off. App automation has no reliable attendance marker. App idle delivery

@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createClaimStore } from '../../core/src/bundle/index.ts';
+import { ProjectState } from '../../core/src/store.ts';
 import { writePrivate } from '../../../server-cards/antigravity/src/gate.ts';
 
 type Answer = 'on' | 'off' | 'unset';
@@ -24,16 +25,25 @@ export const choice = (base: string, owner: string) => saved(base, owner).answer
 
 async function change<T>(base: string, owner: string, fn: (path: string) => T) {
     const path = file(base, owner);
-    const lock = createClaimStore({ directory: join(base, 'choice-lock'), session: owner, hostPid: process.pid, holder: owner });
     const until = Date.now() + 3000;
+    mkdirSync(join(base, 'choices'), { mode: 0o700, recursive: true });
+    if (!process.getuid) {
+        const dir = join(base, 'choices', owner);
+        const lock = new ProjectState(dir, 'Events preference', { dir });
+        while (!lock.claim(owner).owner) {
+            if (Date.now() > until) throw Error('Preference is busy.');
+            await delay(20);
+        }
+        try { return fn(path); }
+        finally { lock.release(); }
+    }
+    const lock = createClaimStore({ directory: join(base, 'choice-lock'), session: owner, hostPid: process.pid, holder: owner });
     while (!await lock.take('write')) {
         if (Date.now() > until) throw Error('Preference is busy.');
         await delay(20);
     }
-    try {
-        mkdirSync(join(base, 'choices'), { mode: 0o700, recursive: true });
-        return fn(path);
-    } finally { await lock.release('write'); }
+    try { return fn(path); }
+    finally { await lock.release('write'); }
 }
 export async function preference(base: string, owner: string, answer: 'on' | 'off' | 'reset') {
     await change(base, owner, path => {

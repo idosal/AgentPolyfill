@@ -123,10 +123,12 @@ Denial and dismissal both leave the choice off. Resetting or replacing the
 choice invalidates the previous generation. Turning on the owner grants no
 watch. Each watch still needs a separate card bound to its complete inputs.
 
-Host-scoped claims settle tool discovery. A separate claim for each
-conversation and declaring owner controls service. Claims live under
-`bundles/claims` inside the host's default Events state directory and follow the live
-serving process. Process start times distinguish reused PIDs where
+Combined copies use host-scoped claims for tool discovery and conversation
+claims for service. These claims live under `bundles/claims` inside the host's
+default Events state directory. If the shared store is unavailable, each
+permitted copy serves only its own publisher. A lock in the publisher's state
+directory admits one serving process per conversation in both modes.
+The shared store uses process start times to distinguish reused PIDs where
 available. A live PID with an indistinguishable start time can delay
 takeover. Local choices and state use the installation's plugin name.
 Reusing that name can expose state from the previous installation.

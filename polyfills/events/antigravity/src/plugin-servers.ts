@@ -17,9 +17,9 @@ function confined(root: string, path: string): string {
     return target;
 }
 
-function readObject(root: string, file: string): Table {
+function readObject(root: string, file: string, limit = 4 * 1024 * 1024): Table {
     const path = confined(root, file), stat = statSync(path);
-    if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw Error();
+    if (!stat.isFile() || stat.size > limit) throw Error();
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     if (!object(value)) throw Error();
     return value;
@@ -84,7 +84,26 @@ function transport(v: Table, base: string) {
 }
 
 export type Installation = { name: string; root: string; entries: Table; declared: Table; keys: unknown[] };
-export type Inventory = { full: boolean; listedFull: boolean; plugins: Installation[] };
+export type Inventory = { full: boolean; switches: Table; plugins: Installation[] };
+
+function manifestAt(root: string, workspace = false) {
+    const file = ['.antigravity-plugin/plugin.json', '.gemini-plugin/plugin.json', 'plugin.json']
+        .find(f => lstatSync(join(root, f), { throwIfNoEntry: false }));
+    if (!file || (workspace && realpathSync(join(root, file)) !== join(root, file))) return;
+    return readObject(root, file, workspace ? 65536 : undefined);
+}
+
+function enabled(manifest: Table, choice: unknown) {
+    return choice === undefined ? manifest.disabled !== true : object(choice) && choice.enabled === true;
+}
+
+export function enabledFullInstallation(root: string, switches: Table, workspace = false) {
+    try {
+        if (realpathSync(root) !== root) return false;
+        const manifest = manifestAt(root, workspace);
+        return manifest?.name === 'mcp-events' && enabled(manifest, switches[basename(root)]);
+    } catch { return false; }
+}
 
 export function installedPlugins(file: string, personal: Table, self: string, env: NodeJS.ProcessEnv): Inventory | undefined {
     const directory = join(dirname(file), 'plugins');
@@ -108,7 +127,7 @@ export function installedPlugins(file: string, personal: Table, self: string, en
         for (const row of rows) if (typeof row.name === 'string') counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
         const held = Object.values(personal).filter(object).map(v => transport(v, config));
         const plugins: Installation[] = [];
-        let full = rows.some(row => row.name === 'mcp-events' && row.enabled !== false);
+        let full = !counts.has('mcp-events') && enabledFullInstallation(join(installs, 'mcp-events'), switches);
         for (const row of rows) {
             const { name, path, mcpServers } = row;
             if (row.enabled !== true || typeof name !== 'string' || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
@@ -116,14 +135,10 @@ export function installedPlugins(file: string, personal: Table, self: string, en
             try {
                 const root = realpathSync(path);
                 if (root !== join(installs, name)) continue;
-                const manifestFile = ['.antigravity-plugin/plugin.json', '.gemini-plugin/plugin.json', 'plugin.json']
-                    .find(f => lstatSync(join(root, f), { throwIfNoEntry: false }));
-                if (!manifestFile) continue;
-                const manifest = readObject(root, manifestFile);
-                const choice = switches[name];
-                if (manifest.name === 'mcp-events' && row.enabled === true && (!object(choice) || choice.enabled !== false)) full = true;
-                if (manifest.name !== name || (choice !== undefined && (!object(choice) || choice.enabled !== true))
-                    || (manifest.disabled === true && choice === undefined)) continue;
+                const manifest = manifestAt(root);
+                if (!manifest || !enabled(manifest, switches[name])) continue;
+                if (manifest.name === 'mcp-events') full = true;
+                if (manifest.name !== name) continue;
                 const servers = readObject(root, 'mcp_config.json').mcpServers;
                 if (!object(servers)) continue;
                 const entries: Table = Object.create(null);
@@ -139,7 +154,7 @@ export function installedPlugins(file: string, personal: Table, self: string, en
                 plugins.push({ name, root, entries, declared: servers, keys: mcpServers });
             } catch { /* The installation disappeared or its declaration cannot be read. */ }
         }
-        return { full, listedFull: rows.some(row => row.name === 'mcp-events'), plugins };
+        return { full, switches, plugins };
     } catch { /* An unavailable inventory grants access to no plugin servers. */ }
     return;
 }
