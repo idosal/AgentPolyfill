@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in OpenCode
 
-How this client (the OpenCode form of mcp-events, 0.2.1) stands against the
+How this client (the OpenCode form of mcp-events, 0.2.2) stands against the
 **Final** text of SEP-3415 (`seps/3415-events-extension.md` in
 `modelcontextprotocol/modelcontextprotocol`, as fetched on 24 November 2026),
 the same revision as the Claude Code and Codex forms.
@@ -78,11 +78,11 @@ events. The wake identifies the declaring owner and the tool to read the
 event. OpenCode admits it as synthetic input with queued delivery and
 `resume: true`.
 
-The terminal owns the optional activation question and its reversal. The
+The local terminal offers a preference for every participating plugin and asks at startup only when the plugin requests it. The
 server owns the watch permission request. This separation also applies
 in standalone terminal mode, where the local server and terminal run in
 different processes. An unattended session can use an already approved
-owner. An unanswered owner contributes no tools or watches.
+owner. With no answer, an automatic copy can serve and an opt-in copy stays off. A saved refusal excludes the owner from combined and separate service.
 
 ## The upstream conformance suite
 

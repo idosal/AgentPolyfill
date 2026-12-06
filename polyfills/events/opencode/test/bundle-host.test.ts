@@ -31,6 +31,7 @@ function host(t: TestContext) {
     const wakes: SyntheticInput[] = [];
     const asks: PermissionAssert[] = [];
     const inventory = new Set<string>();
+    const reloads: string[] = [];
     const stop: (() => Promise<void>)[] = [];
     const register = <T>(set: Set<T>, cb: T) => {
         set.add(cb);
@@ -84,7 +85,7 @@ function host(t: TestContext) {
             tool: {
                 list: async () => [...added().keys()].map((id) => ({ id })),
                 transform: (cb: (e: ToolEditor) => void) => register(tools, cb),
-                reload: async () => {}
+                reload: async () => { reloads.push(owner); }
             },
             mcp: {
                 list: async () => ({ data: [...apply().keys()].map((name) => ({ name, status: 'connected' })) }),
@@ -142,7 +143,7 @@ function host(t: TestContext) {
             rmSync(dir, { recursive: true, force: true });
         }
     });
-    return { load, added, context, call, asks, wakes, upstream, dir, inventory };
+    return { load, added, context, call, asks, wakes, upstream, dir, inventory, reloads };
 }
 for (const order of [
     ['alpha', 'beta'],
@@ -369,6 +370,20 @@ test('a refused owner stays absent and a revoked approval invalidates an already
     writeFileSync(choicePath(join(w.dir, 'state'), 'approved'), 'off\n');
     assert.equal(w.added().size, 0);
     assert.match((await tool.execute({}, call)).content, /inactive/);
+});
+
+test('a saved off excludes an automatic owner from combined tools until turned on', async t => {
+    const w = host(t);
+    const file = choicePath(join(w.dir, 'state'), 'beta');
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, 'off\n');
+    await w.load('alpha');
+    await w.load('beta');
+    assert.equal(await w.call('list_watches', { plugin: 'beta' }), 'Unknown declaring plugin.');
+    writeFileSync(file, 'on\n');
+    for (let i = 0; i < 40 && !w.reloads.includes('beta'); i++) await new Promise(r => setTimeout(r, 50));
+    assert.ok(w.reloads.includes('beta'), 'changing an automatic owner refreshes the open catalog');
+    assert.match(await w.call('list_event_types', { plugin: 'beta' }), /"server": "beta"/);
 });
 
 test('an already open location can activate an unanswered owner without rerunning its setup', async (t) => {

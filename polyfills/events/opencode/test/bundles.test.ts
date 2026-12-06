@@ -52,8 +52,8 @@ for (const answer of ['Turn on', 'Not now', undefined])
         let count = 0;
         const dialog = async (question: { title: string; options: { value: string }[]; current: string }) => {
             ++count;
-            assert.match(question.title, /kit/);
-            assert.match(question.title, /wake/i);
+            assert.equal(question.title, "Turn on Events for kit? kit's servers can then notify OpenCode (for example when a job finishes), and OpenCode starts a turn in this session when they do. " +
+                'To change this later, choose "Change Events for kit" in the command palette.');
             assert.equal(question.current, 'Not now');
             assert.deepEqual(
                 question.options.map((o) => o.value),
@@ -66,6 +66,9 @@ for (const answer of ['Turn on', 'Not now', undefined])
         assert.equal(count, 1);
         assert.equal(readChoice(file), answer === 'Turn on');
         await offer(file, 'kit', async () => (answer === 'Turn on' ? 'Not now' : 'Turn on'), true);
+        assert.equal(readChoice(file), answer !== 'Turn on');
+        // Closing the entry that changes the answer changes nothing.
+        assert.equal(await offer(file, 'kit', async () => undefined, true), false);
         assert.equal(readChoice(file), answer !== 'Turn on');
         assert.equal(readChoice(choicePath(base, 'other')), undefined);
     });
@@ -102,13 +105,22 @@ test('manifest files, version and arbitrary nested installation', async () => {
     const { manifest, server, terminal } = await installCopy(root, 'kit', 'lib/one/two');
     assert.equal(manifest.version, JSON.parse(readFileSync(new URL('../plugin/package.json', import.meta.url), 'utf8')).version);
     assert.equal(manifest.version, VERSION);
+    assert.match(readFileSync(join(root, 'lib/one/two/README.md'), 'utf8'), /Events from AgentPolyfill/);
     assert.equal(server.id, 'kit');
     assert.equal(typeof server.setup, 'function');
     assert.equal(typeof terminal.setup, 'function');
     for (const f of manifest.files) assert.ok(readFileSync(join(root, 'lib/one/two', f.to)).length);
 });
 
-test('the local command palette reverses a saved refusal and full and off suppress the question', async (t) => {
+test('a scoped package must use its exported server plugin ID as owner', async () => {
+    const source = "export default { id: 'priya-builds', setup() {} }";
+    await assert.rejects(installCopy(temporary(), '@priya/builds-opencode', 'vendor/events', source), {
+        message: 'Invalid Events owner "@priya/builds-opencode". Use the default export’s id ("priya-builds") from the server module in package.json exports["."] or main.'
+    });
+    assert.equal((await installCopy(temporary(), 'priya-builds', 'vendor/events', source)).server.id, 'priya-builds');
+});
+
+for (const ask of [false, true]) test('the local command palette changes Events with ask ' + ask, async (t) => {
     const root = temporary();
     const original = process.env.MCP_EVENTS_STATE;
     const priorOff = process.env.MCP_EVENTS_OFF;
@@ -131,7 +143,7 @@ test('the local command palette reverses a saved refusal and full and off suppre
         });
     }
     const { terminal } = await installCopy(root, 'kit', 'lib/events');
-    writeFileSync(join(root, 'lib/events/bundle.json'), '{"ask":true}');
+    if (ask) writeFileSync(join(root, 'lib/events/bundle.json'), '{"ask":true}');
     let commands: { title: string; run(): void }[] = [];
     let visible = 0,
         full = true;
@@ -164,10 +176,18 @@ test('the local command palette reverses a saved refusal and full and off suppre
     await terminal.setup(ctx);
     assert.deepEqual([visible, commands.length], [0, 0]);
     delete process.env.MCP_EVENTS_OFF;
+    await terminal.setup({ ...ctx, options: { off: true } });
+    assert.deepEqual([visible, commands.length], [0, 0]);
     const end = await terminal.setup(ctx);
+    assert.equal(commands[0]?.title, 'Change Events for kit');
+    if (!ask) {
+        await new Promise(r => setImmediate(r));
+        assert.equal(visible, 0);
+        assert.equal(readChoice(choicePath(root, 'kit')), undefined);
+        commands[0]!.run();
+    }
     for (let i = 0; i < 40 && readChoice(choicePath(root, 'kit')) !== false; i++) await new Promise((r) => setTimeout(r, 5));
     assert.equal(readChoice(choicePath(root, 'kit')), false);
-    assert.equal(commands[0]?.title, 'Change Events for kit');
     commands[0]!.run();
     for (let i = 0; i < 40 && readChoice(choicePath(root, 'kit')) !== true; i++) await new Promise((r) => setTimeout(r, 5));
     assert.equal(readChoice(choicePath(root, 'kit')), true);

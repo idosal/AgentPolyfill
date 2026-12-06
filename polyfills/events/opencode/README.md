@@ -67,15 +67,18 @@ notices, and a `package.json` that names it. Nothing else is downloaded.
 
 ## Bundle Events in another plugin
 
-An OpenCode V2 server plugin can include Events for the MCP servers it
-declares. The person installs only the owner plugin. With the defaults,
+Bundling requires OpenCode 2.4 or later and its V2 server plugin API.
+The plugin must declare its servers with `ctx.mcp.transform(...)`. The person installs only the owner plugin. With the defaults,
 installation adds six tools and shows no question. Starting or stopping a
 watch still goes through OpenCode's watch permissions.
 
-Copy all four files listed in [bundle-manifest.json](bundle-manifest.json)
+Copy all five files listed in [bundle-manifest.json](bundle-manifest.json)
 into one folder anywhere in the owner's package. The default is
-`vendor/events`. Include `bundled.mjs`, `terminal.mjs`, `LICENSE` and
-`THIRD_PARTY_LICENSES.txt` in the published package.
+`vendor/events`. Include `bundled.mjs`, `terminal.mjs`, `README.md`, `LICENSE` and
+`THIRD_PARTY_LICENSES.txt` in the published package. For a user npm install the default
+path is `$HOME/.cache/opencode/npm/<package>@<spec>/<generation>/node_modules/<package>/vendor/events/`
+on macOS and Linux (replace `$HOME/.cache` with `$XDG_CACHE_HOME` if set).
+A local plugin keeps the folder in its own directory.
 
 ### Load the copy
 
@@ -83,7 +86,12 @@ The manifest's `entry` describes two ESM wrappers. A setup script can
 apply it to a package with ordinary string export paths as follows.
 
 1. Read the owner manifest named by `entry.package`. Substitute the exact
-   OpenCode server plugin ID for `{owner}` in `entry.argument` and the
+   OpenCode server plugin ID for `{owner}` in `entry.argument`. It is the `id`
+   on the original server module's default export (often `Plugin.define({ id, ... })`).
+   Resolve that module from `package.json` → `exports["."]`, falling back to
+   `main` if absent. For `@priya/builds-opencode` exporting `id: "priya-builds"`,
+   use `priya-builds` in both wrappers. If the ID cannot be determined, ask the
+   author for it. Substitute the
    selected package-relative directory for `{folder}`. Use a distinct
    server plugin ID for each owner. Reserve `mcp-events` for the
    full plugin.
@@ -127,13 +135,17 @@ means `{"ask":false,"combine":true}`. Either boolean can be omitted. A
 non-object, malformed JSON, a nonboolean option, an unreadable or nonregular
 file, or more than 16 KiB means `{"ask":true,"combine":false}`.
 
-With `ask` on, the local terminal names the plugin and asks whether its
-servers can wake the session. **Not now** is first. **Turn on** enables
+With `ask` on, the local terminal asks “Turn on Events for tickets?” for a plugin named
+`tickets`. It explains that the plugin’s servers can notify OpenCode and start a turn
+in this session, and names the palette entry for changing the answer. **Not now** is first. **Turn on** enables
 Events. Escape records the same refusal as **Not now**. The choice belongs
 to the owner across sessions. Use **Change Events for tickets** in the
-command palette to choose again. Open projects sharing this state directory
-refresh their Events tools after either answer. Desktop, remote terminals, explicit `--server` connections and
-unattended runs do not present the question or record a decision.
+local command palette for any participating plugin, including one that starts automatically. Open projects sharing this state directory
+refresh their Events tools after either answer. On Desktop, in a remote workspace, with `--server` or without a local interactive
+terminal, there is no setup dialog or notice. A fresh `ask: true` copy stays off.
+A previously saved local answer still applies to servers sharing its state directory.
+With `ask: false` the copy serves its declared servers unless the saved answer is off. It skips the startup question.
+OpenCode’s individual subscription permissions still apply.
 
 The highest eligible Events version serves the combined owners. Equal
 versions use the first owner ID in ordinal order. `"combine":false` gives

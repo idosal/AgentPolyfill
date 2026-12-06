@@ -201,14 +201,16 @@ async function answer(group: Group, leader: Member, name: string, input: unknown
 
 export function withEvents(previous: Plugin, owner: string): Plugin {
     if (!owner || previous.id !== owner || owner === 'mcp-events')
-        throw new Error('Use the declaring OpenCode server plugin ID as the Events owner.');
+        throw new Error(`Invalid Events owner "${ownerLabel(String(owner))}". ` + (previous.id === 'mcp-events' || !previous.id
+            ? 'Set a distinct id on the default export of the server module in package.json exports["."] or main.'
+            : `Use the default export’s id ("${ownerLabel(previous.id)}") from the server module in package.json exports["."] or main.`));
     return {
         ...previous,
         async setup(ctx) {
             if (process.env.MCP_EVENTS_OFF === '1' || ctx.options?.off === true) return previous.setup(ctx);
             const settings = bundleSettings(fileURLToPath(new URL('.', import.meta.url)));
             const choice = choicePath(stateDir(), owner);
-            const permitted = () => !settings.ask || readChoice(choice) === true;
+            const permitted = () => readChoice(choice) ?? !settings.ask;
             const scope = captureDeclarations(ctx, permitted);
             const cleanup = await previous.setup(scope.ownerContext);
             const { group, forget } = location(ctx);
@@ -268,7 +270,7 @@ export function withEvents(previous: Plugin, owner: string): Plugin {
                     .then(() => ctx.tool.reload?.())
                     .catch(() => {});
             };
-            if (settings.ask) watchFile(choice, { interval: 250, persistent: false }, refresh);
+            watchFile(choice, { interval: 250, persistent: false }, refresh);
             const changes = new AbortController();
             void (async () => {
                 for await (const _ of ctx.event.subscribe({ types: ['plugin.updated'], signal: changes.signal })) {
@@ -283,7 +285,7 @@ export function withEvents(previous: Plugin, owner: string): Plugin {
                 if (closed) return;
                 closed = true;
                 changes.abort();
-                if (settings.ask) unwatchFile(choice, refresh);
+                unwatchFile(choice, refresh);
                 if (group.members.get(owner) === member) group.members.delete(owner);
                 await registration.dispose();
                 await reconcile(group);

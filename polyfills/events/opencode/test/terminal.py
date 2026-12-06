@@ -51,36 +51,46 @@ try:
     text = b''
     tools = Path(root,'tools')
     catalog = lambda name: 'events_'+hashlib.sha256(name.encode()).hexdigest()[:20]+'_list_event_types'
-    reversal = 0
+    def saved(owner):
+        file = home / '.local/share/opencode/mcp-events/choices' / hashlib.sha256(owner.encode()).hexdigest() / 'answer'
+        return file.read_text().strip() if file.is_file() else None
+
+    # Alpha asks at startup. Beta has never asked, and shares Alpha's tools.
+    changes = [('alpha', 'off', 'on'), ('beta', None, 'off'), ('beta', 'off', 'on')]
+    current = 0
+    key = 0
     next_key = 0
-    choice = home / '.local/share/opencode/mcp-events/choices' / hashlib.sha256(b'alpha').hexdigest() / 'answer'
     while time.monotonic() < end:
         if select.select([master], [], [], .2)[0]:
             screen = (screen + os.read(master, 16384))[-30000:]
             text = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', screen)
-            if not answered and b'Turn on' in text and b'Not now' in text and b'alpha' in text:
+            if not answered and b'Turn on' in text and b'Not now' in text and b'alpha' in text and b'notify OpenCode' in text and b'palette.' in text:
                 os.write(master,b'\r')
                 answered = True
                 screen = b''
             if b'\x1b[6n' in screen:
                 os.write(master,b'\x1b[1;1R')
                 screen=screen.replace(b'\x1b[6n',b'')
-        if choice.exists() and choice.read_text() == 'off\n' and reversal == 0:
-            reversal = 1
+        owner, before, after = changes[current]
+        if key == 0 and answered and saved(owner) == before:
+            key = 1
             next_key = time.monotonic() + 1
-        if reversal in (1, 2, 3) and time.monotonic() >= next_key:
-            os.write(master, (b'\x10', b'Change Events for alpha', b'\r')[reversal-1])
-            reversal += 1
+        if key in (1, 2, 3) and time.monotonic() >= next_key:
+            os.write(master, (b'\x10', ('Change Events for ' + owner).encode(), b'\r')[key-1])
+            key += 1
             next_key = time.monotonic() + .5
-            screen = b''
-        if reversal == 4 and b'Turn on' in text and b'Not now' in text:
-            os.write(master, b'\x1b[B')
-            time.sleep(.15)
+            screen = text = b''
+        if key == 4 and b'Turn on' in text and b'Not now' in text and owner.encode() in text:
+            if after == 'on':
+                os.write(master, b'\x1b[B')
+                time.sleep(.15)
             os.write(master, b'\r')
-            reversal = 5
-        if tools.exists() and catalog('alpha') in tools.read_text() and choice.exists() and choice.read_text() == 'on\n' and all(Path(root, name).exists() and len(Path(root, name).read_text().splitlines()) >= 2
-               for name in ('terminals', 'servers')):
-            break
+            key = 5
+        if key == 5 and saved(owner) == after:
+            current += 1
+            if current == len(changes):
+                break
+            key = 0
     for name in ('terminals', 'servers'):
         path = Path(root, name)
         if not path.exists():
@@ -90,10 +100,10 @@ try:
         if name == 'terminals':
             assert len({row[1] for row in rows}) == 1, rows
         print('Standalone terminal, '+name+' share PID '+str(rows[0][0]),flush=True)
-    assert choice.is_file() and choice.read_text() == 'on\n', 'Terminal did not reverse Not now: '+repr(text[-1800:])
+    assert current == len(changes), f'Palette change {current} failed: ' + repr(text[-1800:])
     observed = [json.loads(row) for row in tools.read_text().splitlines()]
     assert [catalog('beta')] in observed and observed[-1] == [catalog('alpha')], observed
-    print('The terminal remembered Not now, reversed it from the palette and transferred the live tools to alpha.',flush=True)
+    print('The palette reversed the startup refusal for alpha and turned automatic Events off and on for beta.', flush=True)
 finally:
     try:
         os.killpg(proc.pid, signal.SIGTERM)

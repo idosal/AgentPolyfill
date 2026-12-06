@@ -31,12 +31,16 @@ async function tryOffer(file: string, owner: string, select: Select, reverse: bo
         if (!reverse && readChoice(file) !== undefined) return false;
         if (!(await active())) return false;
         const options = ['Not now', 'Turn on'].map((value) => ({ title: value, value }));
+        const name = ownerLabel(owner);
         const result = await select({
-            title: `Allow ${ownerLabel(owner)} to watch its MCP servers and wake this session when an event arrives?`,
+            title: `Turn on Events for ${name}? ${name}'s servers can then notify OpenCode (for example when a job finishes), and OpenCode starts a turn in this session when they do. ` +
+                `To change this later, choose "Change Events for ${name}" in the command palette.`,
             current: 'Not now',
             options
         });
         if (!(await active())) return false;
+        // Closing the entry that changes an answer leaves the answer as it was.
+        if (reverse && result !== 'Turn on' && result !== 'Not now') return false;
         const staged = join(lock, 'answer');
         writeFileSync(staged, result === 'Turn on' ? 'on\n' : 'off\n', { mode: 0o600 });
         renameSync(staged, file);
@@ -78,8 +82,7 @@ export function withEventsTerminal(previous: Terminal | undefined, owner: string
                 ctx.options?.off === true ||
                 !process.stdin.isTTY ||
                 !process.stdout.isTTY ||
-                process.argv.some((a) => a === '--server' || a.startsWith('--server=')) ||
-                !bundleSettings(fileURLToPath(new URL('.', import.meta.url))).ask
+                process.argv.some((a) => a === '--server' || a.startsWith('--server='))
             )
                 return cleanup;
             const location = ctx.location ?? ctx.data.location.default();
@@ -129,7 +132,7 @@ export function withEventsTerminal(previous: Terminal | undefined, owner: string
                         return null;
                     }
                 });
-                enqueue();
+                if (bundleSettings(fileURLToPath(new URL('.', import.meta.url))).ask) enqueue();
             }
             return async () => {
                 closed = true;
