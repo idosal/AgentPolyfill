@@ -16,6 +16,6 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node build.mjs --tests && node --test test/.build/*.test.mjs"
+    "test": "node build.mjs --tests && node --test test/.build/*.test.mjs test/real-bundles.mjs"
   }
 }

@@ -78,6 +78,27 @@ It works beside the ARD Pi form, which reads AI Catalogs too and names its
 own add tool `ard_add_mcp_server` (Pi's tool names are shared by every
 extension).
 
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, give the setup command the path to your Pi
+package and an origin it publishes. Repeat `--origin` for additional sites.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host pi server-cards --origin https://docs.example.com
+```
+
+The command copies the files to `vendor/server-cards`, appends
+`./vendor/server-cards/bundled.js` to `pi.extensions` in your `package.json`,
+and records the origins in the copy's `bundle.json`. A list can hold up to 64
+origins. An empty or invalid list contributes no sites.
+
+The copy offers one read-only lookup with a `cards_<owner>_` prefix. It shows
+Pi's add command as text. By default the newest copy serves the union of
+participating plugins' origins. Set `"combine": false` to serve yours separately,
+or `"ask": true` to ask before enabling your copy. People can change their
+answer with `cards preference <package>`.
+[Bundle manifest](bundle-manifest.json) · [Installed copy guide](bundle/README.md)
+
 ## Try it
 
 Ask Pi “What MCP servers does neon.com publish?”, then “Add Neon Docs”. Read

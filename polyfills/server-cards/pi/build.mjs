@@ -4,7 +4,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-export async function main({ esbuild, root, ruleTests }) {
+export async function main({ esbuild, root, ruleTests, copy = false }) {
   const args = process.argv.slice(2)
   if (args.includes('--tests')) {
     const out = join(root, 'test/.build')
@@ -41,9 +41,19 @@ export async function main({ esbuild, root, ruleTests }) {
   mkdirSync(out, { recursive: true })
   writeFileSync(join(out, 'index.js'), result.outputFiles[0].text)
   console.log(`${relative(root, join(out, 'index.js'))} built`)
+  if (copy) {
+    const folder = outAt >= 0 ? out : join(root, 'bundle')
+    await esbuild.build({
+      absWorkingDir: resolve(here, '../../..'), entryPoints: [join(root, 'src/bundled.ts')],
+      outfile: join(folder, 'bundled.js'), bundle: true, format: 'esm', platform: 'node', target: 'node22',
+      external: ['@earendil-works/*'], legalComments: 'none', logLevel: 'error',
+    })
+    writeFileSync(join(folder, 'version.json'), JSON.stringify({ name: 'mcp-cards-pi', version }) + '\n')
+    console.log(`${relative(root, folder)}/bundled.js and version.json built`)
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main({ esbuild: await import('esbuild'), root: here,
+  await main({ esbuild: await import('esbuild'), root: here, copy: true,
     ruleTests: ['card', 'configure', 'discover', 'format', 'offer'].map(n => `../claude-code/mod/tests/${n}.test.ts`) })
 }
