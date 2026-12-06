@@ -9,19 +9,22 @@ explains each part.
 
 ## Set your own plugin up
 
-In your plugin's folder:
+In Claude Code the setup command bundles Events, so your plugin carries its
+own copy. With `--offer` it sets up the offer this example shows instead. In
+your plugin's folder:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - events
+curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/plugin-with-polyfill/add-polyfill.cjs | node - --offer events
 ```
 
 From a clone of this repository, the same script takes the plugin's folder:
 
 ```sh
-node examples/plugin-with-polyfill/add-polyfill.cjs --plugin ../my-plugin events
+node examples/plugin-with-polyfill/add-polyfill.cjs --plugin ../my-plugin --offer events
 ```
 
-It makes the four changes this example shows:
+A polyfill that Claude Code cannot bundle, such as `apps`, is offered without
+the option. Either way the command makes these four changes:
 
 | File | What it holds |
 | --- | --- |

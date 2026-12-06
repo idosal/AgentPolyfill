@@ -1,8 +1,8 @@
 // offer-polyfill.mjs: bring AgentPolyfill polyfills with your Antigravity plugin.
 //
-// Copy this file and polyfills.json beside plugin.json. Name the plugins you
-// want in polyfills.json. Register the start and gate commands in hooks.json
-// and the eager offer tool in mcp_config.json as in the example.
+// This file and polyfills.json sit beside plugin.json, and polyfills.json
+// names the plugins you want. hooks.json registers the start and gate
+// commands, and mcp_config.json the eager offer tool, as in the example.
 //
 // At session start a short hint lets the model offer the missing polyfills.
 // Calling the tool raises Antigravity's approval card. Only an approved call

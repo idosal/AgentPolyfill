@@ -50,7 +50,11 @@ const assets = {
 }
 const offerSource = join(scratch, 'offers/examples/plugin-with-polyfill')
 for (const [id, file] of Object.entries(assets)) write(join(offerSource, id, file), read(join(EXAMPLES, id, file)))
+/** The stand-in bundle sources of the running test. Each gets fresh hashes before a run. */
+const sources = new Set()
+const stampSources = () => { for (const stamp of sources) stamp() }
 afterEach(() => {
+  sources.clear()
   for (const name of readdirSync(scratch)) {
     if (name !== 'offers') rmSync(join(scratch, name), { recursive: true, force: true })
   }
@@ -73,7 +77,10 @@ function plugin(files = { [claude]: manifest }, marketplace) {
   mkdirSync(join(root, '.git'))
   if (marketplace) write(join(root, market), marketplace)
   for (const [file, value] of Object.entries(files)) write(join(dir, file), value)
-  const run = (...args) => spawnSync(process.execPath, [SCRIPT, '--from', offerSource, ...args], { cwd: dir, encoding: 'utf8' })
+  const run = (...args) => {
+    stampSources()
+    return spawnSync(process.execPath, [SCRIPT, '--from', offerSource, ...args], { cwd: dir, encoding: 'utf8' })
+  }
   return { root, dir, run, json: file => json(join(dir, file)), read: file => read(join(dir, file)) }
 }
 function ok(ran) {
@@ -252,16 +259,40 @@ test('piped to node, --from selects the per-host folders', () => {
 })
 
 for (const [what, args, message] of [
-  ['no polyfill', [], /mcp-events/], ['an invalid name', ['Mcp Events'], /mcp-events/], ['a path', ['../mcp-events'], /mcp-events/],
+  ['no polyfill', [], /Name a polyfill/], ['an invalid name', ['Mcp Events'], /"Mcp Events" is not a polyfill/], ['a path', ['../mcp-events'], /mcp-events/],
+  ['a misspelt name', ['evnts'], /Unknown polyfill "evnts"\. Did you mean events\?/], ['an unknown option', ['--bundle', 'events'], /Unknown option --bundle/],
+  ['a missing plugin folder', ['--plugin', 'nowhere', 'events'], /There is no folder nowhere/],
+  ['a pair for a host the plugin lacks', ['events@codex'], /There is no \.codex-plugin\/plugin\.json\. Codex reads a plugin from that file, so create it before you set up Codex here/], ['all outside a removal', ['all'], /only with --remove/],
   ['an unknown name', ['mcp-something-new'], /mcp-something-new/], ['a missing option value', ['events', '--from'], /--from/],
   ['an unknown host', ['--host', 'abc', 'events'], /abc/],
 ]) test(what + ' stops setup before any write', () => fails(plugin(), args, message))
 
 test('outside a plugin, setup stops and names the manifest to look for', () => fails(plugin({}), ['events'], /plugin\.json/))
 
+test('a run with nothing set up says so in a few lines, before setup and after removal, and a check of it passes', () => {
+  const p = plugin()
+  const before = contents(p.root)
+  const bare = () => {
+    const run = p.run()
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /^add-polyfill: Nothing is set up in this plugin, so there is nothing to refresh\. Name a polyfill to add it, for example:\n\n    node add-polyfill\.cjs events\n\n--help lists the polyfills, the hosts and the options\.\n$/)
+    const check = p.run('--check')
+    assert.equal(check.status, 0, check.stdout + check.stderr)
+    assert.equal(check.stdout, 'Nothing is set up here, so a run would change no file.\n')
+  }
+  bare()
+  ok(p.run('--from', EXAMPLES, 'events'))
+  ok(p.run('--from', EXAMPLES, '--remove', 'all'))
+  bare()
+  assert.deepEqual(contents(p.root), before)
+})
+
 const stdio = { command: 'node', args: ['server.mjs', 'a b'], cwd: '.' }
 const remote = { url: 'https://example.test/mcp' }
 const mcp = mcpServers => ({ mcpServers })
+// The list as Hermes reads it: a schema at the top and a type on each server.
+const HERMES_MCP = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
+const hermesMcp = servers => ({ $schema: HERMES_MCP, mcpServers: Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, { type: 'stdio', ...server }])) })
 
 test('Codex wraps one server, keeps its arguments and adds both environment names', () => {
   const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
@@ -600,7 +631,7 @@ test('Hermes Agent leaves the whole manifest alone for an unsupported list', () 
 })
 
 test('Hermes Agent requires both plugin files and checks both registration lines', () => {
-  for (const files of [{ 'plugin.yaml': yaml }, { '__init__.py': init }]) fails(plugin(files), ['events'], /No plugin host selected/)
+  for (const files of [{ 'plugin.yaml': yaml }, { '__init__.py': init }]) fails(plugin(files), ['events'], /No plugin was found in .*\. The command looks there for [^\n]*give the folder with --plugin, or name a host with --host\.\nNothing was changed\./)
   for (const python of ['from ._offer_polyfill import offer_polyfills\n' + init, 'def register(ctx):\n    offer_polyfills(ctx)\n',
     'from ._offer_polyfill import offer_polyfills\n' + init + '\ndef other(ctx):\n    offer_polyfills(ctx)\n',
     'def other():\n    from ._offer_polyfill import offer_polyfills\n\ndef register(ctx):\n    offer_polyfills(ctx)\n']) {
@@ -628,7 +659,7 @@ test('Hermes Agent validates the registered plugin', { skip: !onPath('hermes') &
 test('a plain package or root plugin.json needs an explicit host', () => {
   const p = plugin({ 'package.json': manifest, 'plugin.json': manifest })
   fails(p, ['events'], /--host copilot/)
-  assert.match(p.run('events').stdout, /--host opencode/)
+  assert.match(p.run('events').stderr, /--host opencode/)
   ok(p.run('--host', 'copilot,opencode', 'events'))
   copied(p, 'copilot')
   copied(p, 'opencode')
@@ -687,8 +718,16 @@ test('Pi and OpenCode merge changes to the same package.json', () => {
   again(p, '--host', 'pi,opencode', 'mcp-events')
 })
 
-test('an extension unavailable on every selected host aborts the whole request', () => {
-  fails(plugin(), ['events', 'skills'], /skills/)
+test('an extension no selected host has is skipped with its reason, and alone it stops setup', () => {
+  const p = plugin()
+  const out = ok(p.run('events', 'skills'))
+  assert.match(out, /Claude Code needs no polyfill for skills: [^\n]*Skipping it/)
+  assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-events@agent-polyfill'])
+  fails(plugin(), ['skills'], /needs no polyfill for skills[\s\S]*Nothing was changed/)
+  fails(plugin(), ['skills@claude-code', 'events'], /needs no polyfill for skills/)
+  const other = { [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }
+  fails(plugin(other), ['apps'], /Codex has no polyfill for apps\. It has events/)
+  fails(plugin(other), ['apps@codex', 'events'], /Codex has no polyfill for apps/)
 })
 
 for (const [host, files, message] of [
@@ -722,8 +761,13 @@ test('a manifest cannot write through a directory link outside the plugin', () =
 // The bundle, authoring tools and A2A connector are separate from the six extensions.
 test('the help table matches all eight catalogs', () => {
   const help = ok(spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' }))
+  const catalog = JSON.parse(ok(spawnSync(process.execPath, [SCRIPT, '--catalog'], { encoding: 'utf8' })))
   const actual = {}
-  for (const [, host, names] of help.matchAll(/^  ([a-z][a-z-]+)\s+([^\n]+)$/gm)) actual[host] = names.trim().split(/,\s*/).sort()
+  // The help names each host's extensions. The table behind it holds the plugin each one installs.
+  for (const [, host, forms] of help.matchAll(/^  ([a-z][a-z-]+)\s+([^\n]+)$/gm)) {
+    assert.deepEqual(forms.trim().split(/,\s*/), Object.keys(catalog[host]))
+    actual[host] = Object.values(catalog[host]).sort()
+  }
   const marketplace = (file, excluded = []) => json(join(REPO, file)).plugins.map(p => p.name).filter(name => !excluded.includes(name)).sort()
   const pi = read(join(EXAMPLES, 'pi', assets.pi)).match(/const FORMS = \[([^\]]+)\]/)[1]
   const opencode = read(join(EXAMPLES, 'opencode', assets.opencode)).match(/const folders = new Map\(\[([\s\S]*?)\]\)/)[1]
@@ -824,6 +868,35 @@ function bundleSource() {
     write(join(adapter(id), files[0].from), id === 'codex' ? 'process.exitCode = 0\n' : bundledHook)
     write(join(adapter(id), 'COPYING'), id + ' license\n')
   }
+  // Every published file list carries hashes. A test that rewrites a file or
+  // a list gets fresh ones before the next run. A hash a test wrote itself
+  // stays as written.
+  const stamped = new Map()
+  function stamp() {
+    const families = join(root, 'polyfills')
+    for (const family of readdirSync(families)) {
+      for (const id of readdirSync(join(families, family))) {
+        const file = join(families, family, id, 'bundle-manifest.json')
+        let data
+        try { data = JSON.parse(read(file).replace(/^\uFEFF/, '')) } catch { continue }
+        if (!Array.isArray(data?.files)) continue
+        let changed = false
+        for (const item of data.files) {
+          const key = file + '\n' + item?.from
+          if (!item || typeof item.from !== 'string' || (item.sha256 !== undefined && item.sha256 !== stamped.get(key))) continue
+          const target = join(dirname(file), item.from)
+          if (!existsSync(target) || !statSync(target).isFile()) continue
+          const hash = sha256(readFileSync(target))
+          if (item.sha256 !== hash) changed = true
+          item.sha256 = hash
+          stamped.set(key, hash)
+        }
+        if (changed) writeFileSync(file, read(file).startsWith('\uFEFF') ? '\uFEFF' + JSON.stringify(data, null, 2) + '\n' : JSON.stringify(data, null, 2) + '\n')
+      }
+    }
+  }
+  sources.add(stamp)
+  stamp()
   return { root, source, adapter, description }
 }
 function both() { return plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }, listing) }
@@ -864,7 +937,7 @@ test('a custom Claude hooks module gets two registration lines and keeps its byt
   const hooks = { modules: ['./sub/register.ts'], hooks: {} }
   const p = plugin({ [claude]: { ...manifest, hooks: './src/hooks.json' }, 'src/hooks.json': hooks, 'src/sub/register.ts': own })
   const out = ok(p.run('--from', bundleSource().source, 'events'))
-  assert.match(out, /Left for you:[^\n]*register\.ts[\s\S]*import \{ register as events \} from '\.\.\/\.\.\/vendor\/events\/hooks\/bundled'\s+events\(on\)/)
+  assert.match(out, /Left for you:[^\n]*register\.ts[\s\S]*import \{ register as events \} from '\.\.\/\.\.\/vendor\/events\/hooks\/bundled'\s+events\(on, options\)/)
   assert.equal(p.read('src/sub/register.ts'), own)
   assert.deepEqual(p.json('src/hooks.json'), hooks)
 })
@@ -942,6 +1015,10 @@ test('one run bundles Events, offers unrelated names and preserves their registr
   assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-server-cards@agent-polyfill'])
   assert.deepEqual(p.json('polyfills.codex.json'), ['mcp-server-cards'])
   assert.equal(codexServers(p).clock.args[1], '--')
+  // The module names the list it reads, in its comments too.
+  const module = p.read(codexServers(p).clock.args[0])
+  assert.match(module, /^\/\/ This file and polyfills\.codex\.json sit in your plugin root/m)
+  assert.doesNotMatch(module, /polyfills\.json/)
   assert.deepEqual(codexServers(p)[ownerKey], guideEntry)
   again(p, ...args)
 })
@@ -953,7 +1030,7 @@ test('a missing manifest offers the install unless --no-offer skips that host', 
   assert.match(ok(p.run('--no-offer', ...args)), /Muse Code[^\n]*skip/i)
   assert.deepEqual(p.json(muse), manifest)
   assert.equal(existsSync(join(p.dir, assets.muse)), false)
-  assert.match(ok(p.run(...args)), /offered.*asked once.*install/i)
+  assert.match(ok(p.run(...args)), /Muse Code: mcp-event-monitor offered\. People see a notice once with the lines that install it\./)
   copied(p, 'muse')
 })
 
@@ -993,6 +1070,7 @@ async function withHttpSource(f, fn) {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   async function run(p, ...args) {
+    stampSources()
     const url = 'http://127.0.0.1:' + server.address().port + '/examples/plugin-with-polyfill/'
     const child = spawn(process.execPath, [SCRIPT, '--from', url, ...args], { cwd: p.dir })
     let stdout = '', stderr = ''
@@ -1022,7 +1100,7 @@ test('a late HTTP file failure leaves the whole plugin untouched', async () => {
   const before = snapshot(p.root)
   const file = f.description('codex')
   const data = json(file)
-  data.files.push({ from: 'unavailable', to: 'extra' })
+  data.files.push({ from: 'unavailable', to: 'extra', sha256: sha256('never served') })
   write(file, data)
   await withHttpSource(f, async run => {
     const result = await run(p, 'events')
@@ -1165,7 +1243,8 @@ test('mixed Claude setup leaves a publisher module at the standard offer path al
   const out = ok(p.run(...args))
   assert.equal(p.read('hooks/offer-polyfill.ts'), own)
   assert.deepEqual(p.json('hooks/hooks.json'), hooks)
-  assert.match(out, /Left for you:[^\n]*offer-polyfill.ts[\s\S]*events\(on\)/)
+  assert.match(out, /Left for you:[^\n]*offer-polyfill.ts[\s\S]*events\(on, options\)/)
+  assert.equal(out.match(/Your plugin already has a hooks module/g).length, 1)
   again(p, ...args)
 })
 
@@ -1192,8 +1271,8 @@ const ownerFiles = {
   'claude-code': { [claude]: manifest },
   codex: { [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) },
   pi: { 'package.json': { ...manifest, pi: { extensions: ['./own.js'] } }, 'own.js': 'export default () => {}' },
-  opencode: { 'package.json': { ...manifest, main: './own.mjs' }, 'own.mjs': 'export default {}' },
-  hermes: { 'mcp/plugin.json': { name: manifest.name }, 'mcp/mcp.json': mcp({ clock: stdio }) },
+  opencode: { 'package.json': { ...manifest, main: './own.mjs' }, 'own.mjs': `export default { id: '${manifest.name}', server: async () => ({}) }\n` },
+  hermes: { 'mcp/plugin.json': { name: manifest.name }, 'mcp/mcp.json': hermesMcp({ clock: stdio }) },
   muse: { [muse]: { schemaVersion: 1, ...manifest, compat: { source: 'native', manifestDir: '.muse-plugin' } } },
   copilot: { 'plugin.json': manifest },
   antigravity: { 'plugin.json': { ...json(join(EXAMPLES, 'antigravity/plugin.json')), name: manifest.name } },
@@ -1258,7 +1337,8 @@ for (const host of Object.keys(ownerFiles)) {
     assert.ok(data.entry, 'the published manifest needs an entry')
     const p = plugin(ownerFiles[host])
     const args = ['--from', EXAMPLES, '--host', host, 'events']
-    assert.match(ok(p.run(...args, '--ask')), /events bundled.*asked once/)
+    assert.match(ok(p.run(...args, '--ask')), host === 'muse' ? /events bundled.*People see a notice once and type a line to turn it on\./ : /events bundled.*asked once/)
+    if (host === 'muse') assert.match(ok(p.run('--from', EXAMPLES, '--host', host, '--list')), /It shows a notice once and waits to be turned on\./)
     checkRegistration(p, host, data)
     for (const { from, to } of data.files) assert.ok(readFileSync(join(p.dir, data.folder, to)).equals(readFileSync(join(adapter, from))), to)
     again(p, ...args)
@@ -1431,6 +1511,20 @@ test('OpenCode combines a bundled terminal with an install offer for another for
   again(p, ...args)
 })
 
+test('removing an offer the bundled OpenCode terminal wraps takes its module out from under the wrapper', () => {
+  const p = plugin(ownerFiles.opencode)
+  const base = ['--from', EXAMPLES, '--host', 'opencode']
+  const start = contents(p.root)
+  ok(p.run(...base, 'events'))
+  const bundled = contents(p.root)
+  ok(p.run(...base, 'skills'))
+  assert.match(ok(p.run(...base, '--remove', 'skills')), /offer-polyfill\.mjs: removed the unused offer module/)
+  assert.deepEqual(contents(p.root), bundled)
+  again(p, ...base)
+  ok(p.run(...base, '--remove', 'all'))
+  assert.deepEqual(contents(p.root), start)
+})
+
 test('a Pi bundle ships with an npm files list and retains conventional resources', () => {
   const p = plugin({ 'package.json': { ...manifest, files: ['extensions'], pi: {} }, 'extensions/own.js': 'export default () => {}' })
   const args = ['--from', EXAMPLES, '--host', 'pi', 'events']
@@ -1444,9 +1538,40 @@ test('a single native Hermes plugin gets the remaining collection steps', () => 
   const p = plugin({ 'plugin.yaml': yaml, '__init__.py': init })
   ok(p.run('--offer', 'events'))
   const out = ok(p.run('--from', EXAMPLES, 'events'))
-  assert.match(out, /Left for you:[\s\S]*collection[\s\S]*runtime\//)
+  assert.match(out, /Left for you: Hermes loads a plugin that carries a copy from two folders: runtime\/ for your Hermes plugin, and mcp\/ for your MCP servers and the copy\. To finish the move:\n  1\. Move your Python code into runtime\/\. Setup wrote a runtime\/__init__\.py whose register\(ctx\) holds the lines that load the copy\. Put the rest of your own __init__\.py into that file: its imports and other top-level code above def register\(ctx\), and the body of your register\(ctx\) below those lines\. Move your other Python files beside it\./)
+  assert.match(out, /Hermes Agent: events bundled, version [\d.]+, mcp\/lib\/events\. People are not asked\. It starts working once the step below is done\.\n  Each person grants allow_gateway_injection to your plugin once, and the copy offers no Events tools before that\. \/<your-plugin>-events gives them the command\./)
+  assert.match(out, /Its requires_hermes line is the oldest Hermes that loads a copy, so keep it unless your plugin needs a newer one\./)
+  assert.match(out, /  2\. Copy the fields of your plugin\.yaml, except name, into runtime\/plugin\.yaml, below the lines that are there\./)
+  assert.match(out, /  3\. List your MCP servers in mcp\/mcp\.json and keep their files inside mcp\/, where Hermes starts them\. For example:\n\n    \{\n      "\$schema": "https:\/\/agent-plugins\.org\/schemas\/1\.0\.0\/mcp\.schema\.json",\n      "mcpServers": \{\n        "deploys": \{ "type": "stdio", "command": "node", "args": \["server\.mjs"\] \}\n      \}\n    \}\nThen run the same command again\. It checks the move and records the files as you left them\./)
+  // The printed example is a list Hermes reads.
+  const example = JSON.parse(out.slice(out.indexOf('    {\n      "$schema"'), out.indexOf('\nThen run the same command again')))
+  assert.deepEqual(example, hermesMcp({ deploys: { command: 'node', args: ['server.mjs'] } }))
+  // The version and description come along with the fields the author moves.
+  assert.doesNotMatch(out, /Supply your plugin version/)
+  assert.match(out, /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n?$/)
   assert.doesNotMatch(p.read('plugin.yaml'), /mcp-events/)
   assert.equal(p.read('__init__.py'), init)
+})
+
+test('Hermes removal keeps the manifest the author\'s server list relies on, and names the folder that is left to check', () => {
+  const native = { 'plugin.yaml': yaml, '__init__.py': init }
+  const from = ['--from', EXAMPLES, '--host', 'hermes']
+  // Nothing of the author's in mcp/: the plugin is as it was.
+  const p = plugin(native)
+  const before = contents(p.root)
+  ok(p.run(...from, 'events'))
+  const gone = ok(p.run(...from, '--remove', 'all'))
+  assert.match(gone, /Check it with: hermes plugins validate \.\n?$/)
+  assert.deepEqual(contents(p.root), before)
+  // A server list the author added since still needs the manifest beside it.
+  const q = plugin(native)
+  ok(q.run(...from, 'events'))
+  write(join(q.dir, 'mcp/mcp.json'), hermesMcp({ clock: stdio }))
+  const out = ok(q.run(...from, '--remove', 'all'))
+  assert.match(out, /events removed\. The copy in mcp\/lib\/events and its registration are gone\.\n  mcp\/plugin\.json keeps its name, because Hermes reads mcp\/mcp\.json through it\./)
+  assert.deepEqual(q.json('mcp/plugin.json'), { $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: manifest.name })
+  assert.equal(existsSync(join(q.dir, 'mcp/lib')), false)
+  assert.equal(existsSync(join(q.dir, '.add-polyfill-hermes.json')), false)
 })
 
 test('a changed Muse server registration replaces the managed id and preserves other ids', () => {
@@ -1681,10 +1806,12 @@ for (const transport of ['local', 'HTTP']) {
     async function check(run) {
       ok(await run(p, 'events'))
       const before = snapshot(p.root)
+      // The file changes and its published hash does not.
+      sources.clear()
       write(join(f.adapter('codex'), 'COPYING'), 'different bytes\n')
       const ran = await run(p, 'events')
       assert.equal(ran.status, 1, ran.stdout)
-      assert.match(ran.stderr, /sha256/i)
+      assert.match(ran.stderr, /SHA256 mismatch for polyfills\/events\/codex\/COPYING: its manifest lists [a-f0-9]{64}, and the file read has [a-f0-9]{64}\. Nothing was changed/)
       assert.deepEqual(snapshot(p.root), before)
     }
     if (transport === 'local') await check((p, ...args) => p.run('--from', f.source, ...args))
@@ -1809,4 +1936,630 @@ test('a generated JSON registration retains its byte-order mark on refresh', () 
   const file = join(p.dir, 'extensions', ownerKey, 'events.json')
   write(file, '\uFEFF' + read(file))
   again(p, ...args)
+})
+
+/** Every file's text and every folder under a plugin, without modification times. */
+function contents(dir, base = dir, out = {}) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const file = join(dir, entry.name)
+    if (entry.isDirectory()) contents(file, base, Object.assign(out, { [relative(base, file) + '/']: null }))
+    else out[relative(base, file)] = read(file)
+  }
+  return out
+}
+
+for (const host of Object.keys(ownerFiles)) {
+  const files = { ...ownerFiles[host] }
+  if (host === 'hermes') Object.assign(files, { 'runtime/plugin.yaml': yaml, 'runtime/__init__.py': init })
+
+  test(host + ' removes a bundled copy and leaves the plugin as it was', () => {
+    const p = plugin(ownerFiles[host])
+    const before = contents(p.root)
+    const args = ['--from', EXAMPLES, '--host', host]
+    ok(p.run(...args, 'events', '--ask'))
+    assert.notDeepEqual(contents(p.root), before)
+    const out = ok(p.run(...args, '--remove', 'events'))
+    assert.match(out, /events removed/)
+    assert.doesNotMatch(out, /Left for you/)
+    assert.deepEqual(contents(p.root), before)
+    assert.match(ok(p.run(...args, '--remove', 'events')), /events is not set up\. Nothing to remove/)
+    assert.deepEqual(contents(p.root), before)
+  })
+
+  test(host + ' removes an install offer and leaves the plugin as it was', () => {
+    const p = plugin(files)
+    const before = contents(p.root)
+    const args = ['--from', EXAMPLES, '--host', host]
+    assert.match(ok(p.run(...args, '--offer', 'events', 'server-cards')), /offered/)
+    assert.match(ok(p.run(...args, '--remove', 'server-cards')), /server-cards removed/)
+    assert.match(ok(p.run(...args, '--list')), /events +offers once to install/)
+    const out = ok(p.run(...args, '--remove', 'all'))
+    assert.match(out, /events removed\. The plugin no longer offers/)
+    assert.deepEqual(contents(p.root), before)
+  })
+}
+
+/** JSON as a person lays it out: four spaces, short lists and one-field objects on one line, no last newline. */
+function hand(value, depth = 0) {
+  const pad = '    '.repeat(depth + 1)
+  const plain = item => item === null || typeof item !== 'object'
+  if (plain(value)) return JSON.stringify(value)
+  if (Array.isArray(value)) {
+    return value.every(plain) ? '[' + value.map(item => JSON.stringify(item)).join(', ') + ']'
+      : '[\n' + value.map(item => pad + hand(item, depth + 1)).join(',\n') + '\n' + '    '.repeat(depth) + ']'
+  }
+  const entries = Object.entries(value)
+  if (!entries.length) return '{}'
+  if (entries.length === 1 && plain(entries[0][1])) return '{ ' + JSON.stringify(entries[0][0]) + ': ' + JSON.stringify(entries[0][1]) + ' }'
+  return '{\n' + entries.map(([key, item]) => pad + JSON.stringify(key) + ': ' + hand(item, depth + 1)).join(',\n') + '\n' + '    '.repeat(depth) + '}'
+}
+
+for (const host of Object.keys(ownerFiles)) {
+  test(host + ' keeps the layout of the lines it does not change and gives the files back byte for byte', () => {
+    const files = Object.fromEntries(Object.entries(ownerFiles[host]).map(([file, value]) => [file, typeof value === 'string' ? value
+      : hand(value.name ? { ...value, keywords: ['deploys', 'acme'], author: { name: 'Acme' } } : value)]))
+    const p = plugin(files)
+    const before = contents(p.root)
+    const args = ['--from', EXAMPLES, '--host', host]
+    ok(p.run(...args, 'events', '--ask'))
+    const changed = Object.keys(files).filter(file => file.endsWith('.json') && p.read(file) !== files[file])
+    if (['codex', 'pi', 'opencode', 'muse', 'copilot'].includes(host)) assert.notEqual(changed.length, 0)
+    for (const file of changed) {
+      const text = p.read(file)
+      JSON.parse(text)
+      if (!files[file].includes('"keywords"')) continue
+      assert.ok(text.includes('"keywords": ["deploys", "acme"]'), text)
+      assert.ok(text.includes('"author": { "name": "Acme" }'), text)
+      assert.ok(text.includes('\n    "name": "acme-deploys"'), text)
+    }
+    again(p, ...args)
+    ok(p.run(...args, '--remove', 'all'))
+    assert.deepEqual(contents(p.root), before)
+  })
+}
+
+test('a list kept on one line grows on that line, and a one-line file stays one line', () => {
+  const p = plugin({ 'package.json': '{\n  "name": "acme-deploys",\n  "version": "1.0.0",\n  "files": ["own.js","README.md"],\n  "pi": { "extensions": [ "./own.js" ] }\n}\n',
+    'own.js': 'export default () => {}' })
+  const args = ['--from', EXAMPLES, '--host', 'pi']
+  ok(p.run(...args, 'events'))
+  const text = p.read('package.json')
+  assert.match(text, /\n  "files": \["own\.js","README\.md","vendor\/events[^\n ]*\],\n/)
+  assert.match(text, /\n  "pi": \{ "extensions": \[ "\.\/own\.js", "\.\/vendor\/events\/bundled\.js" \] \}\n/)
+  const compact = plugin({ 'plugin.json': '{"name":"acme-deploys","version":"1.0.0"}', 'mcp_config.json': '{"mcpServers":{"clock":{"command":"node","args":["server.mjs"]}}}' })
+  ok(compact.run('--from', EXAMPLES, '--host', 'antigravity', 'events'))
+  assert.match(compact.read('mcp_config.json'), /^\{"mcpServers":\{"clock":\{"command":"node","args":\["server\.mjs"\]\},"ev":\{[^\n]*\}\}$/)
+})
+
+test('Codex\'s own server list is laid out like the list it was made from, and a new list follows the lists in the file', () => {
+  const servers = '{\n    "mcpServers": {\n        "acme": { "command": "node", "args": ["server.mjs"], "cwd": "." }\n    }\n}\n'
+  const text = hand({ ...manifest, keywords: ['deploys', 'acme'] }) + '\n'
+  const p = plugin({ [claude]: text, [codex]: text, '.mcp.json': servers }, listing)
+  ok(p.run('--from', EXAMPLES, 'events', 'server-cards@claude-code'))
+  const own = p.read('.codex-plugin/mcp-servers.json')
+  assert.ok(own.startsWith('{\n    "mcpServers": {\n        "acme": { "command": "node", "args": ["server.mjs"], "cwd": "." },\n        "acme-deploys-events": {\n            "command": "node",\n'), own)
+  assert.match(p.read(claude), /\n    "optionalDependencies": \["mcp-server-cards@agent-polyfill"\]/)
+  again(p, '--from', EXAMPLES)
+})
+
+test('Hermes keeps asking for the server list after the move, and removal says what stays', () => {
+  const p = plugin({ 'plugin.yaml': yaml, '__init__.py': init })
+  const from = ['--from', EXAMPLES]
+  ok(p.run(...from, 'events', '--ask'))
+  // The author follows steps 1 and 2 as printed.
+  write(join(p.dir, 'runtime/__init__.py'), p.read('runtime/__init__.py') + '    ctx.own = True\n')
+  write(join(p.dir, 'runtime/plugin.yaml'), p.read('runtime/plugin.yaml') + yaml.split('\n').filter(line => !line.startsWith('name:')).join('\n'))
+  rmSync(join(p.dir, 'plugin.yaml'))
+  rmSync(join(p.dir, '__init__.py'))
+  const step = /It starts working once the step below is done\.[\s\S]*Left for you: List your MCP servers in mcp\/mcp\.json and keep their files inside mcp\/, where Hermes starts them\. The copy serves the servers listed there, and there are none yet\. For example:/
+  const moved = ok(p.run(...from))
+  assert.match(moved, step)
+  assert.match(moved, /People are asked once before it starts, in hermes --tui and other local sessions that ask before approving actions\./)
+  assert.doesNotMatch(moved, /To finish the move/)
+  const check = p.run(...from, '--check')
+  assert.equal(check.status, 0, check.stdout + check.stderr)
+  assert.match(check.stdout, step)
+  // A list in a shape Hermes skips leaves the copy with nothing to serve, and the step says what Hermes needs.
+  const skipped = 'Left for you: Hermes does not read mcp/mcp.json as it is, so the copy has no server of yours to serve. '
+  write(join(p.dir, 'mcp/mcp.json'), mcp({ clock: stdio }))
+  assert.ok(ok(p.run(...from)).includes(skipped + 'Its top level must hold "$schema" and "mcpServers", and nothing else. For example:'))
+  write(join(p.dir, 'mcp/mcp.json'), { $schema: 'https://example.com/mcp.json', ...mcp({ clock: stdio }) })
+  assert.ok(ok(p.run(...from)).includes(skipped + `Its "$schema" must be "${HERMES_MCP}". For example:`))
+  write(join(p.dir, 'mcp/mcp.json'), { $schema: HERMES_MCP, ...mcp({ clock: stdio, feed: { type: 'streamable-http', url: 'https://feed.example/mcp' } }) })
+  assert.ok(ok(p.run(...from)).includes(skipped + 'Each server needs "type": "stdio" or "type": "streamable-http", and "clock" has neither. For example:'))
+  write(join(p.dir, 'mcp/mcp.json'), '{')
+  assert.ok(ok(p.run(...from)).includes(skipped + 'The file is not valid JSON. For example:'))
+  write(join(p.dir, 'mcp/mcp.json'), hermesMcp({}))
+  assert.match(ok(p.run(...from)), step)
+  write(join(p.dir, 'mcp/mcp.json'), hermesMcp({ clock: stdio }))
+  assert.doesNotMatch(ok(p.run(...from)), /Left for you/)
+  // An offer added to the split plugin names the files where they are now.
+  const offered = ok(p.run(...from, 'tasks'))
+  assert.match(offered, /Left for you: In runtime\/__init__\.py, add these two lines inside register\(ctx\):\n\n    from \._offer_polyfill import offer_polyfills\n    offer_polyfills\(ctx\)/)
+  ok(p.run(...from, '--remove', 'tasks'))
+  // The author's code still loads the copy, so the first removal asks for those lines.
+  assert.match(ok(p.run(...from, '--remove', 'all')), /In runtime\/__init__\.py, remove these lines from register\(ctx\)/)
+  write(join(p.dir, 'runtime/__init__.py'), 'def register(ctx):\n    ctx.own = True\n')
+  const gone = ok(p.run(...from, '--remove', 'all'))
+  assert.match(gone, /\n  runtime\/plugin\.yaml and runtime\/__init__\.py stay, because your plugin is in runtime\/ now\. To load it from the top folder again, move both files back up\. Hermes then reads the top folder alone, so servers you list in mcp\/mcp\.json are no longer loaded\.\n  Setup wrote the requires_hermes line in runtime\/plugin\.yaml for the copy\. Remove it if your plugin has no minimum Hermes version of its own\./)
+  assert.equal(existsSync(join(p.dir, 'mcp/lib')), false)
+  assert.match(p.read('runtime/plugin.yaml'), /^name: "acme-deploys"\n/)
+})
+
+test('OpenCode stops when the package names no server module, and wraps an index.js that Node would load', () => {
+  const bare = plugin({ 'package.json': { ...manifest, pi: { extensions: ['./own.js'] } }, 'own.js': 'export default () => {}' })
+  fails(bare, ['--from', EXAMPLES, 'events@opencode'], /OpenCode loads a plugin's server module from exports\["\."\] or main in package\.json, and this package\.json names neither, with no index\.js beside it\. The copy wraps that module, so name it there and run the same command again\. Nothing was changed\./)
+  const p = plugin({ 'package.json': manifest, 'index.js': `export default { id: '${manifest.name}', server: async () => ({}) }\n` })
+  const before = contents(p.root)
+  const args = ['--from', EXAMPLES, '--host', 'opencode']
+  const out = ok(p.run(...args, 'events', '--ask'))
+  assert.match(out, /People are asked once before it starts, in a local terminal\./)
+  assert.doesNotMatch(out, /Left for you/)
+  assert.match(p.read(p.json('package.json').exports['.']), /import original from "\.\.\/\.\.\/index\.js"/)
+  again(p, ...args)
+  ok(p.run(...args, '--remove', 'all'))
+  assert.deepEqual(contents(p.root), before)
+})
+
+test('a folder with no plugin names itself and --plugin, and Antigravity\'s own file settles which host a plugin.json is for', () => {
+  const empty = plugin({ 'README.md': 'nothing here\n' })
+  fails(empty, ['events'], new RegExp('No plugin was found in ' + realpathSync(empty.dir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\. '))
+  const agy = plugin({ 'plugin.json': manifest, 'mcp_config.json': mcp({ clock: stdio }) })
+  const ran = agy.run('events')
+  assert.equal(ran.status, 1)
+  assert.match(ran.stderr, /\nFound plugin\.json and mcp_config\.json\. Use --host antigravity to set up Antigravity\.\nNothing was changed\./)
+  assert.doesNotMatch(ran.stderr, /copilot/)
+  assert.match(plugin({ 'plugin.json': manifest }).run('events').stderr, /\nFound plugin\.json\. Use --host copilot to set up Copilot CLI\.\nNothing was changed\./)
+})
+
+test('--from takes a checkout as well as the folder inside it, and says so for any other folder', () => {
+  const f = bundleSource()
+  const p = both()
+  ok(p.run('--from', f.root, 'events'))
+  const q = both()
+  ok(q.run('--from', f.source, 'events'))
+  assert.deepEqual(contents(p.dir), contents(q.dir))
+  again(p, '--from', f.root)
+  const empty = mkdtempSync(join(scratch, 'elsewhere-'))
+  fails(both(), ['--from', empty, 'events'], /has none of the setup files\. Give it an AgentPolyfill checkout, or the examples\/plugin-with-polyfill folder inside one/)
+})
+
+test('Codex joining a Claude Code plugin moves the modules and leaves no empty hooks file', () => {
+  const p = plugin({ [claude]: manifest })
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  assert.equal(p.read('hooks/hooks.json'), '{ "modules": ["../vendor/events/hooks/bundled.ts"] }\n')
+  write(join(p.dir, codex), manifest)
+  write(join(p.dir, '.mcp.json'), mcp({ clock: stdio }))
+  const added = contents(p.dir)
+  ok(p.run(...from, 'events@codex'))
+  const out = ok(p.run(...from))
+  assert.match(out, /hooks\/hooks\.json: moved its modules to hooks\/claude-polyfills\.json/)
+  assert.equal(existsSync(join(p.dir, 'hooks/hooks.json')), false)
+  assert.equal(p.read('hooks/claude-polyfills.json'), '{ "modules": ["../vendor/events/hooks/bundled.ts"] }\n')
+  assert.equal(p.json(claude).hooks, './hooks/claude-polyfills.json')
+  again(p, ...from)
+  ok(p.run(...from, '--remove', 'all'))
+  const left = contents(p.dir)
+  for (const name of Object.keys(added)) if (/^(vendor|hooks)\/|\.add-polyfill/.test(name)) delete added[name]
+  assert.deepEqual(left, added)
+  // Hooks of the author's own stay in the shared file.
+  const q = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }),
+    'hooks/hooks.json': { hooks: { Stop: [] }, modules: ['../vendor/events/hooks/bundled.ts'] } })
+  ok(q.run(...from, 'events@claude-code'))
+  assert.deepEqual(q.json('hooks/hooks.json'), { hooks: { Stop: [] } })
+})
+
+test('an offer loaded from the author\'s own hooks module is removed in two steps', () => {
+  const own = 'export const register = on => {}\n'
+  const p = plugin({ [claude]: { ...manifest, hooks: './lib/hooks.json' }, 'lib/hooks.json': { modules: ['./register.ts'] }, 'lib/register.ts': own })
+  const before = contents(p.root)
+  assert.match(ok(p.run('events', '--offer')), /Add these two lines/)
+  const wired = "import { offerPolyfills } from '../hooks/offer-polyfill'\nexport const register = on => { offerPolyfills(on) }\n"
+  write(join(p.dir, 'lib/register.ts'), wired)
+  again(p, 'events', '--offer')
+  const out = ok(p.run('--remove', 'all'))
+  assert.match(out, /events removed\. The plugin no longer offers/)
+  assert.match(out, /Left for you: In lib\/register\.ts, remove the import of \.\.\/hooks\/offer-polyfill and the offerPolyfills\(on\) call\. Then run the same command again, which removes hooks\/offer-polyfill\.ts\./)
+  assert.equal(existsSync(join(p.dir, 'hooks/offer-polyfill.ts')), true)
+  // Until the lines are gone, each run says the same and changes nothing.
+  const waiting = snapshot(p.root)
+  assert.match(ok(p.run('--remove', 'all')), /Left for you: In lib\/register\.ts/)
+  assert.deepEqual(snapshot(p.root), waiting)
+  write(join(p.dir, 'lib/register.ts'), own)
+  assert.match(ok(p.run('--remove', 'all')), /hooks\/offer-polyfill\.ts: removed the unused hooks module/)
+  assert.deepEqual(contents(p.root), before)
+  assert.match(ok(p.run('--remove', 'all')), /Nothing is set up here/)
+})
+
+test('environment names the author adds to the Codex launcher stay through refreshes and go with the copy', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const before = contents(p.dir)
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  const servers = p.json('.mcp.json')
+  servers.mcpServers[ownerKey].env_vars.push('DEPLOY_TOKEN')
+  write(join(p.dir, '.mcp.json'), servers)
+  // The next run notes the author's names in its record and leaves the entry as it is.
+  const edited = p.read('.mcp.json')
+  assert.doesNotMatch(ok(p.run(...from)), /\.mcp\.json:/)
+  assert.equal(p.read('.mcp.json'), edited)
+  again(p, ...from)
+  ok(p.run(...from, 'events', '--ask'))
+  assert.deepEqual(p.json('.mcp.json').mcpServers[ownerKey], { ...guideEntry, env_vars: [...guideEntry.env_vars, 'DEPLOY_TOKEN'] })
+  again(p, ...from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+  // Any other change to the launcher is the author's entry, and setup stops.
+  ok(p.run(...from, 'events'))
+  const changed = p.json('.mcp.json')
+  changed.mcpServers[ownerKey].args = ['elsewhere.js']
+  write(join(p.dir, '.mcp.json'), changed)
+  fails(p, [...from], /is in use/)
+})
+
+test('Codex names a local server the copy cannot serve for want of a cwd', () => {
+  const bare = { command: 'node', args: ['bare.mjs'] }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio, bare, far: remote }) })
+  const from = ['--from', bundleSource().source]
+  const note = /\n  bare: no "cwd" in \.mcp\.json, so Codex starts it in the session's folder and the copy does not serve it\. If the server can start in the plugin's folder, add "cwd": "\." to its entry\./
+  assert.match(ok(p.run(...from, 'events')), note)
+  assert.match(ok(p.run(...from)), note)
+  const servers = p.json('.mcp.json')
+  servers.mcpServers.bare.cwd = '.'
+  write(join(p.dir, '.mcp.json'), servers)
+  assert.doesNotMatch(ok(p.run(...from)), /no "cwd"/)
+})
+
+test('a host named once is remembered by later runs, --list, --check and --remove', () => {
+  const from = ['--from', EXAMPLES]
+  for (const [host, title, files] of [['copilot', 'Copilot CLI', { 'plugin.json': manifest }],
+    ['opencode', 'OpenCode', ownerFiles.opencode], ['antigravity', 'Antigravity', ownerFiles.antigravity]]) {
+    const p = plugin(files)
+    const before = contents(p.root)
+    // A plugin.json with nothing of Antigravity's beside it is taken for Copilot CLI's.
+    fails(p, [...from, 'events'], host === 'antigravity' ? /name a host with --host/ : new RegExp('--host ' + host))
+    ok(p.run(...from, '--host', host, 'events'))
+    again(p, ...from)
+    const list = ok(p.run(...from, '--list'))
+    assert.match(list, new RegExp('^' + title + '\\n  events +bundled copy'))
+    assert.doesNotMatch(list, /--host/)
+    assert.equal(p.run(...from, '--check').status, 0)
+    // Another polyfill goes to the remembered host without naming it again.
+    assert.match(ok(p.run(...from, 'server-cards')), new RegExp(title + ': mcp-server-cards offered'))
+    assert.match(ok(p.run(...from, '--remove', 'all')), new RegExp(title + ': events removed'))
+    assert.deepEqual(contents(p.root), before)
+  }
+})
+
+test('a manifest another host could read is mentioned only when a polyfill is added without naming hosts', () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin({ [claude]: manifest, 'plugin.json': manifest })
+  const hint = /Found plugin\.json\. If this is also a plugin for Copilot CLI, add --host copilot\./
+  assert.match(ok(p.run(...from, 'events')), hint)
+  for (const args of [[], ['--list'], ['--check'], ['events@claude-code'], ['--host', 'claude-code', 'events'], ['--remove', 'events']]) {
+    assert.doesNotMatch(p.run(...from, ...args).stdout, /Found plugin\.json/, args.join(' '))
+  }
+  // Once the other host is set up, there is nothing left to mention.
+  const q = plugin({ [claude]: manifest, 'plugin.json': manifest })
+  ok(q.run(...from, '--host', 'claude-code,copilot', 'events'))
+  const out = ok(q.run(...from, 'server-cards'))
+  assert.match(out, /Copilot CLI: mcp-server-cards offered/)
+  assert.doesNotMatch(out, /Found plugin\.json\. If this is also a plugin for Copilot/)
+})
+
+test('each polyfill is chosen for each host on its own, and --list shows the result', () => {
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }, listing)
+  const from = ['--from', bundleSource().source]
+  const out = ok(p.run(...from, 'events@claude-code', 'tasks@codex', '--ask'))
+  assert.match(out, /Claude Code: events bundled[^\n]*asked once/)
+  assert.match(out, /Codex: mcp-tasks offered/)
+  assert.doesNotMatch(out, /Codex: events|Claude Code[^\n]*tasks/)
+  assert.equal(existsSync(join(p.dir, 'lib/events')), false)
+  // A second run adds to the first.
+  ok(p.run(...from, 'server-cards@claude-code,codex'))
+  let list = ok(p.run('--list'))
+  assert.match(list, /Claude Code\n  events +bundled copy, version 0\.9\.0, in vendor\/events\. It asks once before it starts\.\n  server-cards +offers once to install mcp-server-cards\.\n  Not set up: apps, ard\.\n  No polyfill needed for skills/)
+  assert.match(list, /Codex\n  server-cards +offers once[^\n]*\n  tasks +offers once to install mcp-tasks\.\n  Not set up: events, skills, ard\./)
+  const listed = snapshot(p.root)
+  ok(p.run('--list'))
+  assert.deepEqual(snapshot(p.root), listed)
+  // One pair goes. The rest stays.
+  assert.match(ok(p.run('--remove', 'server-cards@codex')), /Codex: server-cards removed/)
+  list = ok(p.run('--list', '--host', 'codex'))
+  assert.match(list, /^Codex\n  tasks +offers once/)
+  assert.doesNotMatch(list, /Claude Code/)
+  assert.deepEqual(p.json(claude).optionalDependencies, ['mcp-server-cards@agent-polyfill'])
+  assert.deepEqual(p.json('polyfills.codex.json'), ['mcp-tasks'])
+})
+
+test('a run with no polyfill named refreshes what each host already has', () => {
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) }, listing)
+  const f = bundleSource()
+  ok(p.run('--from', f.source, 'events@claude-code', 'skills@codex'))
+  again(p, '--from', f.source)
+  const next = json(f.description('claude-code'))
+  next.version = '0.9.1'
+  write(f.description('claude-code'), next)
+  write(join(f.adapter('claude-code'), 'published', hookEntry), bundledHook + '// later\n')
+  const out = ok(p.run('--from', f.source))
+  assert.match(out, /Claude Code: events bundled, version 0\.9\.1/)
+  assert.match(out, /Codex: mcp-skills offered/)
+  assert.doesNotMatch(out, /Codex: events/)
+  assert.equal(p.read('vendor/events/hooks/bundled.ts'), bundledHook + '// later\n')
+  assert.equal(existsSync(join(p.dir, 'lib/events')), false)
+})
+
+test('--check writes nothing and exits 1 only when a run would change a file', () => {
+  const p = both()
+  const f = bundleSource()
+  const before = snapshot(p.root)
+  const first = p.run('--from', f.source, '--check', 'events')
+  assert.equal(first.status, 1)
+  assert.match(first.stdout, /would change the files below\. Nothing was written[\s\S]*vendor\/events\/hooks\/bundled\.ts: copied/)
+  assert.deepEqual(snapshot(p.root), before)
+  ok(p.run('--from', f.source, 'events'))
+  assert.match(ok(p.run('--from', f.source, '--check')), /^Everything matches\. A run would change no file\.\n[\s\S]*Nothing changed/)
+  write(join(p.dir, 'vendor/events/hooks/bundled.ts'), 'edited by hand\n')
+  const edited = p.run('--from', f.source, '--check')
+  assert.equal(edited.status, 1)
+  assert.match(edited.stdout, /replaced locally changed file/)
+  assert.equal(p.read('vendor/events/hooks/bundled.ts'), 'edited by hand\n')
+})
+
+test('--ref reads one tag or commit, and the plugin keeps it until told otherwise', () => {
+  const p = plugin()
+  const preload = join(scratch, 'ref.cjs')
+  const log = join(scratch, 'ref.log')
+  write(preload, `const fs = require('node:fs')
+global.fetch = async url => {
+  fs.appendFileSync(${JSON.stringify(log)}, url + '\\n')
+  return String(url).endsWith('/hooks/offer-polyfill.ts') ? new Response('// offer-polyfill.ts: stand-in\\n') : new Response(null, { status: 404 })
+}`)
+  const piped = (...args) => {
+    writeFileSync(log, '')
+    const ran = spawnSync(process.execPath, ['--require', preload, '-', ...args], { input: read(SCRIPT), cwd: p.dir, encoding: 'utf8' })
+    return { out: ok(ran), urls: read(log).trim().split('\n') }
+  }
+  const base = ref => `https://raw.githubusercontent.com/idosal/AgentPolyfill/${ref}/`
+  let ran = piped('--ref', 'v1.2.3', 'events')
+  assert.ok(ran.urls.length && ran.urls.every(url => url.startsWith(base('v1.2.3'))), ran.urls.join('\n'))
+  assert.match(ran.out, /The files come from AgentPolyfill at v1\.2\.3/)
+  assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, 'v1.2.3')
+  ran = piped()
+  assert.ok(ran.urls.every(url => url.startsWith(base('v1.2.3'))), ran.urls.join('\n'))
+  ran = piped('--ref', 'main')
+  assert.ok(ran.urls.every(url => url.startsWith(base('main'))), ran.urls.join('\n'))
+  assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, undefined)
+  for (const bad of ['../main', 'a b', 'x?y']) {
+    const failed = spawnSync(process.execPath, [SCRIPT, '--ref', bad, 'events'], { cwd: p.dir, encoding: 'utf8' })
+    assert.equal(failed.status, 1)
+    assert.match(failed.stderr, /Give --ref a tag, branch or commit/)
+  }
+  fails(p, ['--ref', 'v1', 'events'], /Use --ref or --from, not both/)
+})
+
+test('a copy of the script with some host folders beside it never reads the rest online', () => {
+  const p = plugin({ [muse]: manifest })
+  const copy = join(scratch, 'vendored')
+  write(join(copy, 'add-polyfill.cjs'), read(SCRIPT))
+  write(join(copy, 'claude-code', assets['claude-code']), read(join(EXAMPLES, 'claude-code', assets['claude-code'])))
+  const preload = join(scratch, 'offline.cjs')
+  write(preload, "global.fetch = async url => { throw Error('network read: ' + url) }")
+  const before = snapshot(p.root)
+  const ran = spawnSync(process.execPath, ['--require', preload, join(copy, 'add-polyfill.cjs'), '--offer', 'events'], { cwd: p.dir, encoding: 'utf8' })
+  assert.equal(ran.status, 1, ran.stdout)
+  assert.match(ran.stderr, /There is no [^\n]*offer-polyfill\.mjs\. This run reads its files from [^\n]*vendored\. Use --ref or --from/)
+  assert.doesNotMatch(ran.stderr, /network read/)
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('a copy deleted by hand loses its record and registration on the next run', () => {
+  const p = plugin({ [claude]: manifest }, listing)
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events', 'server-cards'))
+  assert.deepEqual(claudeModules(p), ['./register-polyfills.ts'])
+  rmSync(join(p.dir, 'vendor'), { recursive: true })
+  const out = ok(p.run(...from, 'apps'))
+  assert.match(out, /the events copy recorded in vendor\/events is gone, so its registration was removed/)
+  assert.deepEqual(claudeModules(p), ['./offer-polyfill.ts'])
+  assert.equal(existsSync(join(p.dir, 'hooks/register-polyfills.ts')), false)
+  assert.equal(p.json('.claude-plugin/.add-polyfill.json').bundles, undefined)
+  assert.match(ok(p.run('--list')), /apps +offers once[\s\S]*Not set up: events, ard/)
+  again(p, ...from, 'apps')
+})
+
+test('the generated Claude Code hooks module is typed and gives each bundle the plugin options', () => {
+  const p = plugin({ [claude]: manifest }, listing)
+  ok(p.run('--from', bundleSource().source, 'events', 'server-cards'))
+  assert.equal(p.read('hooks/register-polyfills.ts'), `import type { Register } from 'claude-code'
+import { offerPolyfills } from './offer-polyfill'
+import { register as events } from '../vendor/events/hooks/bundled'
+
+export const register: Register = (on, options) => {
+  offerPolyfills(on)
+  events(on, options)
+}
+`)
+})
+
+test('a copy the plugin loads from its own hooks module stays until the author removes those lines', () => {
+  const own = "import { register as events } from '../../vendor/events/hooks/bundled'\nexport const register = (on, options) => { events(on, options) }\n"
+  const hooks = { modules: ['./sub/register.ts'], hooks: {} }
+  const p = plugin({ [claude]: { ...manifest, hooks: './src/hooks.json' }, 'src/hooks.json': hooks, 'src/sub/register.ts': own })
+  const before = contents(p.root)
+  const from = ['--from', bundleSource().source]
+  assert.doesNotMatch(ok(p.run(...from, 'events')), /Left for you/)
+  const installed = snapshot(p.root)
+  const out = ok(p.run(...from, '--remove', 'events'))
+  assert.match(out, /events is still loaded from vendor\/events, so the copy stays until the step below is done/)
+  assert.match(out, /Left for you: In src\/sub\/register\.ts, remove the import of \.\.\/\.\.\/vendor\/events\/hooks\/bundled and the events\(on, options\) call\.\nThen run the same command again/)
+  assert.deepEqual(snapshot(p.root), installed)
+  write(join(p.dir, 'src/sub/register.ts'), 'export const register = () => {}\n')
+  assert.match(ok(p.run(...from, '--remove', 'events')), /events removed/)
+  assert.deepEqual(contents(p.root), { ...before, 'src/sub/register.ts': 'export const register = () => {}\n' })
+})
+
+test('OpenCode gives the copy the id the server plugin exports', () => {
+  const pkg = { ...manifest, name: '@acme/deploys', main: './own.mjs' }
+  const from = ['--from', EXAMPLES, '--host', 'opencode']
+  const wrapper = p => p.read(p.json('package.json').exports['.'])
+  const read_ = plugin({ 'package.json': pkg, 'own.mjs': 'export default { id: "acme-deploys", server: async () => ({}) }\n' })
+  assert.doesNotMatch(ok(read_.run(...from, 'events')), /Left for you/)
+  assert.match(wrapper(read_), /withEvents\(original, "acme-deploys"\)/)
+  again(read_, ...from, 'events')
+  const unread = plugin({ 'package.json': pkg, 'own.mjs': 'export { default } from "./dist/server.js"\n' })
+  assert.match(ok(unread.run(...from, 'events')), /could not read one id from \.\/own\.mjs, so it used the package name, "@acme\/deploys"[^\n]*--owner <id>/)
+  assert.match(wrapper(unread), /withEvents\(original, "@acme\/deploys"\)/)
+  assert.doesNotMatch(ok(unread.run(...from, '--owner', 'deploys', 'events')), /Left for you/)
+  assert.match(wrapper(unread), /withEvents\(original, "deploys"\)/)
+  again(unread, ...from, 'events')
+})
+
+test('Codex wraps a server that has a cwd, and says so when none can show the offer yet', () => {
+  const bare = { command: 'node', args: ['bare.mjs'] }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ bare, clock: stdio }) })
+  assert.match(ok(p.run('events', '--offer')), /Codex: mcp-events offered/)
+  assert.deepEqual(p.json('.mcp.json').mcpServers.bare, bare)
+  assert.equal(p.json('.mcp.json').mcpServers.clock.args[0], './offer-polyfill.mjs')
+  const none = plugin({ [codex]: manifest, '.mcp.json': mcp({ bare }) })
+  const out = ok(none.run('events', '--offer'))
+  assert.match(out, /Codex: mcp-events is not offered yet\. Codex shows the offer once the step below is done/)
+  assert.match(out, /replace its entry in \.mcp\.json with/)
+  assert.doesNotMatch(out, /mcp-events offered/)
+})
+
+// A second polyfill, shaped like the published Events bundle, beside Events on each host.
+function twoFamilies(host) {
+  const root = mkdtempSync(join(scratch, 'two-'))
+  const secondFamily = join(root, 'examples/plugin-with-polyfill')
+  for (const [id, file] of Object.entries(assets)) write(join(secondFamily, id, file), read(join(offerSource, id, file)))
+  {
+    const from = join(REPO, 'polyfills/events', host)
+    const data = json(join(from, 'bundle-manifest.json'))
+    const second = structuredClone(data)
+    second.extension = 'server-cards'
+    second.folder = data.folder.replace('events', 'server-cards')
+    let entry = JSON.stringify(data.entry).replaceAll('events', 'cards').replaceAll('Events', 'Cards')
+    if (host === 'antigravity') entry = entry.replaceAll('"ev"', '"sc"').replaceAll('_ev_', '_sc_')
+    if (host === 'claude-code') entry = entry.replace('hooks/bundled.ts', 'hooks/cards-bundled.ts').replace('"as":"cards"', '"as":"serverCards"')
+    second.entry = JSON.parse(entry)
+    // A polyfill after Events declares its Antigravity files under entry.json.
+    if (host === 'antigravity') {
+      delete second.entry['sidecars/cards-wake/sidecar.json']
+      second.entry = { json: second.entry }
+    }
+    for (const [family, description] of [['events', data], ['server-cards', second]]) {
+      for (const item of description.files) {
+        const bytes = readFileSync(join(from, item.from))
+        const file = join(root, 'polyfills', family, host, item.from)
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file, bytes)
+        item.sha256 = sha256(bytes)
+        if (family !== 'events') item.to = item.to === 'hooks/bundled.ts' ? 'hooks/cards-bundled.ts' : item.to.replace('events-', 'cards-')
+      }
+      write(join(root, 'polyfills', family, host, 'bundle-manifest.json'), description)
+    }
+  }
+  return secondFamily
+}
+
+for (const host of Object.keys(ownerFiles)) {
+  test(host + ' carries a second bundled polyfill beside Events, added in one run or two, and gives either back', () => {
+    const from = ['--from', twoFamilies(host), '--host', host]
+    // The record of the run lists its edits in the order they were made.
+    const setup = p => Object.fromEntries(Object.entries(contents(p.dir)).filter(([name]) => !/(^|\/)\.add-polyfill(-[a-z]+)?\.json$/.test(name)))
+    const alone = plugin(ownerFiles[host])
+    ok(alone.run(...from, 'events'))
+    const together = plugin(ownerFiles[host])
+    const before = contents(together.dir)
+    const out = ok(together.run(...from, 'events', 'server-cards'))
+    assert.match(out, /: events bundled/)
+    assert.match(out, /: server-cards bundled/)
+    assert.equal(out.split('Left for you: Supply your plugin version').length <= 2, true)
+    const apart = plugin(ownerFiles[host])
+    ok(apart.run(...from, 'events'))
+    assert.doesNotMatch(ok(apart.run(...from, 'server-cards')), /include these lines/)
+    assert.deepEqual(setup(together), setup(apart))
+    again(together, ...from)
+    ok(together.run(...from, '--remove', 'server-cards'))
+    assert.deepEqual(setup(together), setup(alone))
+    ok(together.run(...from, 'server-cards'))
+    again(together, ...from)
+    // What both copies set stays for the one that is left.
+    const other = plugin(ownerFiles[host])
+    ok(other.run(...from, 'server-cards'))
+    ok(together.run(...from, '--remove', 'events'))
+    assert.deepEqual(setup(together), setup(other))
+    again(together, ...from)
+    assert.match(ok(together.run(...from, '--list')), /server-cards +bundled copy/)
+    ok(together.run(...from, '--remove', 'all'))
+    assert.deepEqual(contents(together.dir), before)
+  })
+}
+
+test('a plugin for Claude Code and Codex is as it was once everything is removed', () => {
+  const p = both()
+  const before = contents(p.dir)
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events', 'tasks@codex'))
+  assert.equal(p.json(codex).mcpServers, './.codex-plugin/mcp-servers.json')
+  ok(p.run(...from, '--remove', 'tasks@codex'))
+  assert.equal(p.json(codex).mcpServers, './.codex-plugin/mcp-servers.json')
+  assert.match(ok(p.run(...from, '--remove', 'all')), /reads its servers from \.mcp\.json again/)
+  assert.deepEqual(contents(p.dir), before)
+  // A server list the author changed since stays, because Codex still reads it.
+  ok(p.run(...from, 'events'))
+  const own = p.json('.codex-plugin/mcp-servers.json')
+  own.mcpServers.extra = { command: 'node', args: ['extra.mjs'], cwd: '.' }
+  write(join(p.dir, '.codex-plugin/mcp-servers.json'), own)
+  assert.match(ok(p.run(...from, '--remove', 'all')), /\n  \.codex-plugin\/mcp-servers\.json stays, because you changed it since setup made it from \.mcp\.json, and Codex still reads its servers from it\. To go back to one list, copy what you want to keep into \.mcp\.json, remove "mcpServers" from \.codex-plugin\/plugin\.json, and delete the file\./)
+  assert.deepEqual(Object.keys(p.json('.codex-plugin/mcp-servers.json').mcpServers).sort(), ['clock', 'extra'])
+  assert.equal(p.json(codex).mcpServers, './.codex-plugin/mcp-servers.json')
+})
+
+test('Codex names the servers that differ between its own file and the one Claude Code reads', () => {
+  const p = both()
+  const from = ['--from', bundleSource().source]
+  assert.doesNotMatch(ok(p.run(...from, 'events')), /no longer matches/)
+  assert.equal(p.json(codex).mcpServers, './.codex-plugin/mcp-servers.json')
+  const shared = p.json('.mcp.json')
+  shared.mcpServers.clock = { ...stdio, args: ['server.mjs', 'changed'] }
+  shared.mcpServers.added = { command: 'node', args: ['added.mjs'], cwd: '.' }
+  write(join(p.dir, '.mcp.json'), shared)
+  assert.match(ok(p.run(...from, 'events')), /Codex reads its servers from \.codex-plugin\/mcp-servers\.json, which no longer matches \.mcp\.json for clock, added\. Copy your change across/)
+})
+
+test('a cwd added to Codex\'s own list alone is the fix setup asks for, and is not reported as a difference', () => {
+  const bare = { command: 'node', args: ['bare.mjs'] }
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ bare }) }, listing)
+  const from = ['--from', bundleSource().source]
+  assert.match(ok(p.run(...from, 'events')), /\n  bare: no "cwd" in \.codex-plugin\/mcp-servers\.json/)
+  const own = p.json('.codex-plugin/mcp-servers.json')
+  own.mcpServers.bare.cwd = '.'
+  write(join(p.dir, '.codex-plugin/mcp-servers.json'), own)
+  const out = ok(p.run(...from))
+  assert.doesNotMatch(out, /no "cwd"|no longer matches/)
+  assert.deepEqual(p.json('.mcp.json'), mcp({ bare }))
+})
+
+test('--combine undoes --no-combine, and each run reports the setting', () => {
+  const p = plugin(ownerFiles.codex)
+  const from = ['--from', bundleSource().source]
+  assert.match(ok(p.run(...from, 'events', '--no-combine')), /It does not combine with other copies/)
+  assert.match(ok(p.run('--list')), /does not combine with other copies/)
+  const out = ok(p.run(...from, 'events', '--combine'))
+  assert.doesNotMatch(out, /does not combine/)
+  assert.equal(p.json('lib/events/bundle.json').combine, undefined)
+  fails(p, [...from, 'events', '--combine', '--no-combine'], /Conflicting options/)
+})
+
+test('a removal names only what exists, and --list and --remove take no setup options', () => {
+  const p = plugin()
+  ok(p.run('events', '--offer'))
+  fails(p, ['--remove'], /Name what to remove/)
+  fails(p, ['--remove', 'evnts'], /Unknown polyfill "evnts"\. Did you mean events\?/)
+  fails(p, ['--remove', 'events', '--ask'], /Use --remove with polyfills/)
+  fails(p, ['--list', 'events'], /Use --list alone/)
+  assert.match(ok(p.run('--remove', 'apps')), /apps is not set up\. Nothing to remove/)
 })

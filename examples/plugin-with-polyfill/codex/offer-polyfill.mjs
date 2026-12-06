@@ -1,8 +1,8 @@
 // offer-polyfill.mjs: bring AgentPolyfill polyfills with your Codex plugin.
 //
-// Copy this file and polyfills.json to your plugin root. List the wanted
-// plugin names in polyfills.json. In one stdio entry in .mcp.json, run
-// node ./offer-polyfill.mjs -- <command> <args> with CODEX_HOME and
+// This file and polyfills.json sit in your plugin root, and polyfills.json
+// lists the wanted plugin names. One stdio entry in your plugin's MCP config
+// runs node <this file> -- <command> <args> with CODEX_HOME and
 // CODEX_CLI_PATH in env_vars. Needs Node.js 20 or later.
 //
 // The server runs as usual. On its first tool call from a person, Codex's
