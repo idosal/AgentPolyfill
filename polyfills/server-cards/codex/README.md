@@ -400,6 +400,35 @@ Both factories take an optional standard Fetch implementation that supports
 manual redirects. Claude Code's `$.http.fetch` follows redirects internally
 and cannot serve as that transport.
 
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, run the setup command with the folder of your
+Codex plugin and an origin it publishes. Repeat `--origin` for each site.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host codex server-cards --origin https://docs.example.com
+```
+
+The setup command installs the files in `lib/server-cards/` and registers
+`<plugin>-cards`. The manifest gives the files, hashes and launcher for a manual
+installation. [Bundle manifest](bundle-manifest.json)
+
+Put up to 64 origins in `lib/server-cards/bundle.json`. An empty or invalid list
+contributes no origins. With the settings below, Codex offers one read-only tool,
+`cards_discover_mcp_servers`. It shows add commands for compatible streamable HTTP
+remotes. Codex's add command supports an optional bearer token environment variable.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+By default the newest participating copy handles the combined origins. Plugin name
+breaks a version tie. Codex can also list a fallback namespace until a call settles
+ownership for that thread. Set `combine` to false for this copy to serve its own
+origins alone. Set `ask` to true to ask on the first lookup in a turn the person starts.
+Display of the consent form in the TUI and composer has not been confirmed in a live session.
+The installed guide explains the per-plugin and global controls. [Installed guide](bundle/README.md)
+
 ## Licence
 
 Apache-2.0, like the rest of this repository ([LICENSE](../../../LICENSE)).

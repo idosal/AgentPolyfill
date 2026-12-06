@@ -1,0 +1,47 @@
+{
+  "extension": "server-cards",
+  "host": "codex",
+  "version": "0.1.4",
+  "folder": "lib/server-cards",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "1050f2191a7a4510d0f1fa1bd38ebe51669aeefcc9607622503056a3a593cfe0" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "b3e1f9438ac63bb52790a9c274b384e4a0c5955e0645d2e4e5a11d605a051025" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "bc97a0775d78ae74476aee878b7ea6471a74c1b5975656c731428ef0115ca85a" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-cards": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "CODEX_CLI_PATH",
+          "MCP_SERVER_CARDS_DISABLED"
+        ],
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-server-cards"
+    ]
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}
