@@ -165,3 +165,25 @@ npm test
 The search rules are the Codex form's (`../codex/src/ard.ts`); the gate,
 the Antigravity host and the add tool are `mcp-server-cards`'
 (`../../server-cards/antigravity/src`).
+
+## Bundle ARD in another plugin
+
+A plugin can carry ARD for up to 64 origins and three registry base URLs
+that its author lists. From an AgentPolyfill checkout, supply the plugin path
+and the origins or registries you want to serve.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host antigravity ard --origin https://docs.example --registry https://registry.example
+```
+
+The [bundle manifest](bundle-manifest.json) installs five files under
+`lib/ard`, registers MCP server `ar` and adds the `<plugin>-ard` hook group.
+Keep the complete eager tool names within Antigravity's 64-character limit.
+Use `agy plugin validate --strict /path/to/plugin` to validate the plugin.
+
+In `lib/ard/bundle.json`, `origins` enables `ard_copy_discover` and
+`registries` enables `ard_copy_search`. The copy always asks before starting
+and the host asks again for each search. Enabled plugins can share their
+lists. Set `"combine": false` to serve this plugin separately. The copy
+stays off in the IDE, which has no plugin hooks. The installed
+[README](bundle/README.md) describes the App and CLI controls.

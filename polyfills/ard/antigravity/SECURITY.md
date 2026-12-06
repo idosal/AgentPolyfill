@@ -108,3 +108,19 @@ Report privately through this repository's **Security → Report a
 vulnerability** form on GitHub. Name `ard-discovery`, the Antigravity form,
 the Antigravity surface and version, and the domain or registry. Don't
 include credentials.
+
+## Bundled ARD
+
+The copy in an owner's plugin offers only its declared origins and registry
+URLs. Combined copies use the lists of participating owners who turned ARD
+on. The copy reads public discovery documents on the selected origin and
+returns results and add commands as text. It never opens the personal MCP
+configuration or adds a server. Model arguments and `ARD_DISCOVERY_REGISTRY`
+cannot supply a search destination.
+
+Startup approval is required even when the author sets `"ask": false`.
+Each search also requires the Antigravity hook's one-use ticket bound to
+the exact query and endpoints. A declined search sends nothing. A changed
+destination needs a new approval. Result URLs and referrals are displayed
+without fetching them. The copy refuses service in the IDE and unattended CLI.
+Its choices, tickets and locks live in `~/.gemini/agentpolyfill/ard-discovery/bundles/`.
