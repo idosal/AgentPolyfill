@@ -23,8 +23,8 @@ From a clone of this repository, the same script takes the plugin's folder:
 node examples/plugin-with-polyfill/add-polyfill.cjs --plugin ../my-plugin --offer events
 ```
 
-A polyfill that Claude Code cannot bundle, such as `apps`, is offered without
-the option. Either way the command makes these four changes:
+The option sets up the same offer for `apps`, `server-cards` and `ard`. The
+command makes these four changes:
 
 | File | What it holds |
 | --- | --- |

@@ -1195,7 +1195,7 @@ test('unpublished release files have their own listing and refuse the whole run'
   asset.sha256 = null
   write(file, data)
   const args = ['--from', f.source]
-  fails(p, [...args, 'events', 'apps'], /The apps copy for Claude Code can be bundled once the release at https:\/\/example\.invalid\/release\/helper is published\. Nothing was changed\./)
+  fails(p, [...args, 'events', 'apps'], /The apps copy for Claude Code can be bundled once the release at https:\/\/example\.invalid\/release\/helper is published\. Until then, a run of its own with --offer apps@claude-code offers it instead\. Nothing was changed\./)
   const out = ok(p.run(...args, '--list'))
   assert.match(out, /^  Can bundle: events\.$/m)
   assert.match(out, /^  Can bundle after its release: apps\.$/m)

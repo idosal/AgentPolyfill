@@ -96,7 +96,7 @@ tasks@codex,pi. Each run adds to the last, so every polyfill and host can be
 chosen on its own. With no polyfill named, the command refreshes what is there.
 Use --help --host <host> to see which polyfills the source can bundle there.
 
-  Host        Polyfills
+  Host        Polyfills it can be offered (a source can bundle others)
 ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(host.names).join(', ')).join('\n')}
 
   --plugin <folder>   the plugin folder (default: the current folder)
@@ -254,11 +254,21 @@ function closest(name) {
   return best && best[1] <= Math.max(1, Math.floor(name.length / 3)) ? best[0] : undefined
 }
 
-function missing(id, form) {
+function missing(id, form, names = Object.keys(HOSTS[id].names)) {
   const host = HOSTS[id]
   if (host.native?.[form]) return `${host.title} needs no polyfill for ${form}: ${host.native[form]}.`
   if (BUNDLE_ONLY.includes(form)) return `${host.title} has no bundled copy of ${form} in this source. ${form[0].toUpperCase() + form.slice(1)} is experimental, so it is bundled where a copy exists and never offered.`
-  return `${host.title} has no polyfill for ${form}. It has ${Object.keys(host.names).join(', ')}.`
+  return `${host.title} has no polyfill for ${form}. It has ${names.join(', ')}.`
+}
+
+// What a host has here: the polyfills it can be offered, and the others this source can bundle for it.
+async function hostForms(id, source) {
+  const names = Object.keys(HOSTS[id].names)
+  for (const form of EXTENSIONS) {
+    if (names.includes(form) || BUNDLE_ONLY.includes(form)) continue
+    if (await bundleManifest(source, form, id).catch(() => undefined)) names.push(form)
+  }
+  return names
 }
 
 async function main() {
@@ -418,7 +428,8 @@ async function main() {
         }
         if (bundle) {
           if (bundle.unpublished) {
-            throw Error(`The ${form} copy for ${HOSTS[id].title} can be bundled once the release at ${bundle.unpublished} is published. Nothing was changed.`)
+            const meanwhile = Object.hasOwn(HOSTS[id].names, form) ? ` Until then, a run of its own with --offer ${form}@${id} offers it instead.` : ''
+            throw Error(`The ${form} copy for ${HOSTS[id].title} can be bundled once the release at ${bundle.unpublished} is published.${meanwhile} Nothing was changed.`)
           }
           if (bundle.settings?.fixed?.includes('ask') && choice(opts, form, 'ask') === false) {
             throw Error(`The ${form} copy always asks. Leave out --no-ask for ${form}. Nothing was changed.`)
@@ -426,7 +437,7 @@ async function main() {
           manifests.set(id + '/' + form, bundle)
         }
         if (bundle || Object.hasOwn(HOSTS[id].names, form) || (!opts.offer && before.get(id).bundles.includes(form))) usable.add(form)
-        else if (explicit.has(id + '/' + form) && FORMS.has(form)) throw Error(`${missing(id, form)} Nothing was changed.`)
+        else if (explicit.has(id + '/' + form) && FORMS.has(form)) throw Error(`${missing(id, form, await hostForms(id, sources.get(id)))} Nothing was changed.`)
       }
     }
     for (const forms of wanted.values()) {
@@ -443,7 +454,8 @@ async function main() {
       }
     }
     if (!usable.size) {
-      const lines = [...wanted].flatMap(([id, forms]) => [...forms].map(form => missing(id, form)))
+      const lines = []
+      for (const [id, forms] of wanted) for (const form of forms) lines.push(missing(id, form, await hostForms(id, sources.get(id))))
       throw Error(`${lines.join('\n')}\nNothing was changed.`)
     }
     for (const form of opts.scoped.keys()) {
@@ -564,7 +576,7 @@ async function main() {
         } else {
           wrappers.delete(form)
           delete record.wrapperEntry
-          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools)
+          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists)
         }
         lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
           (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
@@ -577,7 +589,7 @@ async function main() {
       } else if (!opts.offer && Object.hasOwn(bundles(), form)) {
         lines.push(`${host.title}: kept the installed ${form} bundle. The source has no manifest.`)
       } else if (!name) {
-        lines.push(FORMS.has(form) ? missing(id, form) + ' Skipping it.' : `${host.title} has no polyfill for ${form}. Skipping it.`)
+        lines.push(FORMS.has(form) ? missing(id, form, await hostForms(id, sources.get(id))) + ' Skipping it.' : `${host.title} has no polyfill for ${form}. Skipping it.`)
       } else if (opts['no-offer']) {
         lines.push(`${host.title}: ${form} skipped (no bundle).`)
       } else {
@@ -1225,7 +1237,10 @@ function jsonEdit(ctx, edits, file, keys, value, mode = 'merge', previousLists) 
     edits.push({ file, path: keys, value: structuredClone(value), before: structuredClone(node[key]) })
     const added = !Object.hasOwn(node, key)
     node[key] = value
-    if (added) restoreKey(ctx, file, keys.slice(0, -1), node, key)
+    if (added) {
+      restoreKey(ctx, file, keys.slice(0, -1), node, key)
+      settleKey(ctx, edits, file, keys, node)
+    }
   } else {
     const held = heldElsewhere(ctx, edits, { file, path: keys, value })
     if (held) edits.push(structuredClone(held))
@@ -1270,6 +1285,16 @@ function restoreKey(ctx, file, parent, node, key) {
   if (following === undefined) return
   const entries = Object.entries(node).filter(([name]) => name !== key)
   entries.splice(entries.findIndex(([name]) => name === following), 0, [key, node[key]])
+  for (const name of Object.keys(node)) delete node[name]
+  for (const [name, value] of entries) node[name] = value
+}
+
+/** Copilot's manifest gets two keys from setup. They keep one order whatever order the copies were added in. */
+function settleKey(ctx, edits, file, keys, node) {
+  if (ctx.id !== 'copilot' || file !== 'plugin.json' || keys.length !== 1 || keys[0] !== 'extensions') return
+  if (typeof node.mcpServers !== 'string' || !heldElsewhere(ctx, edits, { file, path: ['mcpServers'], value: node.mcpServers })) return
+  const entries = Object.entries(node).filter(([name]) => name !== 'extensions')
+  entries.splice(entries.findIndex(([name]) => name === 'mcpServers'), 0, ['extensions', node.extensions])
   for (const name of Object.keys(node)) delete node[name]
   for (const [name, value] of entries) node[name] = value
 }
@@ -1425,7 +1450,7 @@ function yamlOwner(text) {
   return scalar.startsWith("'") ? scalar.slice(1, -1).replaceAll("''", "'") : scalar
 }
 
-function applyBundleEntry(ctx, entry, record, previousLists, form, tools = []) {
+function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], servesServers = true) {
   undoEntry(ctx, record, previousLists)
   if (record.hook) {
     ctx.oldHooks = [...(ctx.oldHooks || []), destination(ctx, record.hook.file)]
@@ -1571,6 +1596,8 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = []) {
         '  1. Move your Python code into runtime/. Setup wrote a runtime/__init__.py whose register(ctx) holds the lines that load the copy. Put the rest of your own __init__.py into that file: its imports and other top-level code above def register(ctx), and the body of your register(ctx) below those lines. Move your other Python files beside it.\n' +
         '  2. Copy the fields of your plugin.yaml, except name, into runtime/plugin.yaml, below the lines that are there. Its requires_hermes line is the oldest Hermes that loads a copy, so keep it unless your plugin needs a newer one. Then delete the root plugin.yaml and __init__.py, so the top folder holds no plugin manifest.\n' +
         '  3. ' + list + example + '\nThen run the same command again. It checks the move and records the files as you left them.')
+    } else if (!servesServers) {
+      // A copy that looks up the author's lists serves none of the plugin's servers.
     } else if (problem === 'none') {
       // The move is done, and the copy still has no server of this plugin to serve.
       ctx.todo.push(list + 'The copy serves the servers listed there, and there are none yet. ' + example)
