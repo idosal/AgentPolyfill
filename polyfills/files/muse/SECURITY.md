@@ -88,3 +88,17 @@ in a separate destination remain there.
 
 Use this repository's private **Security → Report a vulnerability** form on GitHub
 and identify `mcp-files` for Muse Code.
+
+## Bundled copies
+
+The Muse bundle kit checks the approved server, prompt hook and question hook
+for each declaring plugin. Its inventory excludes personal connections,
+shadowed entries and other copy launchers. Files restricts each session to the
+owners it claimed and checks the current inventory again before spending a yes.
+
+Muse qualifies the call tool with the serving plugin and its `files-copy`
+capability. Only that tool’s completed call can display its pending question.
+The phrase includes the declaring plugin’s native server ID. Each owner has a
+separate `files-confirmation.sqlite`, permit directory and downloads folder in
+its own Muse data directory under `mcp-files/`. The approval binds the serving
+and declaring plugins, server table, Files settings, session and complete question.

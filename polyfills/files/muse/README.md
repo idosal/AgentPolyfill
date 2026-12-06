@@ -164,3 +164,22 @@ The shared client is [`../core`](../core). The connection reader is the Events p
 
 Apache-2.0. The bundle includes third-party code under its own licences:
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt).
+
+## Bundle Files in another plugin
+
+Use the [bundle manifest](bundle-manifest.json) to copy its seven files into
+`lib/files` in your native Muse plugin. Apply its two array appends to
+`.muse-plugin/plugin.json`, substituting the installed folder for `{folder}`.
+Reserve `files-copy`, `files-copy-prompt` and `files-copy-question`. Muse qualifies
+these capabilities with the plugin ID. Each capability adds a separate approval.
+Updating the version argument requires Muse to approve all three again.
+
+Files starts automatically. To ask once in the terminal, put `{"ask":true}` in
+`bundle.json` beside the launcher. An unattended session leaves an asking copy off.
+Use `{"combine":false}` for a copy that serves only its own plugin. Otherwise the
+newest permitted copy serves the group, with ties going to the first plugin ID in
+name order. The three Files tools keep their local names. They show a server by its
+declared name, or as `<plugin>/<server>` when two plugins declare the same name.
+Each transfer needs the typed phrase for its declaring plugin, including in a combined group.
+
+The [installed guide](bundle/README.md) gives the controls and data paths.

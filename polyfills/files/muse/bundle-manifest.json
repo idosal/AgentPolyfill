@@ -1,0 +1,98 @@
+{
+  "extension": "files",
+  "host": "muse",
+  "version": "0.1.1",
+  "folder": "lib/files",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "ff73cc1cce72c44e7916dacc6dd683c6f9fd288e59caedd423e980eab5930b2e"
+    },
+    {
+      "from": "bundle/files-bundle.mjs",
+      "to": "files-bundle.mjs",
+      "sha256": "f96b69db8c78225876e96294eee2e10ea492261736b10ff331366751acba848a"
+    },
+    {
+      "from": "bundle/files-prompt.mjs",
+      "to": "files-prompt.mjs",
+      "sha256": "fddeb7a8f3d5f994b8cb4c1c8a8669a0db3847fd0871528f6621faadf55a900a"
+    },
+    {
+      "from": "bundle/files-question.mjs",
+      "to": "files-question.mjs",
+      "sha256": "fddeb7a8f3d5f994b8cb4c1c8a8669a0db3847fd0871528f6621faadf55a900a"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "634d65a3c14ebb292e79e0db57a02da33fd5990e2e30f991a5dfd18ecceb115e"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "351593f453618009297d2304b2dee2977579b26cae446ef96a41186f619005b3"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "files-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/files-bundle.mjs",
+              "--files=0.1.1"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "files-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/files-prompt.mjs",
+              "--files=0.1.1",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          },
+          {
+            "id": "files-copy-question",
+            "event": "PostToolUse",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/files-question.mjs",
+              "--files=0.1.1",
+              "--question"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  }
+}
