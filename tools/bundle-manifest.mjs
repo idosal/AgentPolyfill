@@ -4,6 +4,8 @@
 //   node tools/bundle-manifest.mjs           writes the hashes
 //   node tools/bundle-manifest.mjs --check   fails if a hash is missing or stale
 //
+// Either way it stops on a manifest whose `settings` block is not in the shape the setup command reads.
+//
 // A plugin author's setup command (examples/plugin-with-polyfill/add-polyfill.cjs)
 // refuses a copied file whose bytes do not match its manifest entry. Run this
 // after rebuilding an adapter whose files a manifest lists.
@@ -32,6 +34,32 @@ function manifests() {
 }
 
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+/**
+ * The optional `settings` block: the default answer of a copy and the lists its author declares.
+ * The setup command reads the block by the same rules and refuses a manifest that breaks one.
+ */
+function checkSettings(settings, where) {
+  if (settings === undefined) return
+  const fail = (what) => { throw Error(`${where}: settings${what}`) }
+  const plain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  const distinct = (list) => Array.isArray(list) && new Set(list).size === list.length
+  if (!plain(settings)) fail(' must be an object')
+  for (const key of Object.keys(settings)) if (!['ask', 'fixed', 'lists', 'required'].includes(key)) fail(` has an unknown key "${key}"`)
+  if (settings.ask !== undefined && typeof settings.ask !== 'boolean') fail('.ask must be true or false')
+  if (settings.fixed !== undefined && !(distinct(settings.fixed) && settings.fixed.every((key) => key === 'ask'))) fail('.fixed can list only "ask"')
+  const lists = settings.lists ?? {}
+  if (!plain(lists)) fail('.lists must be an object')
+  for (const [name, list] of Object.entries(lists)) {
+    if (!['origins', 'registries'].includes(name)) fail(`.lists has an unknown list "${name}"`)
+    if (!plain(list) || Object.keys(list).some((key) => !['max', 'kind'].includes(key))) fail(`.lists.${name} takes max and kind`)
+    if (!Number.isInteger(list.max) || list.max < 1 || list.max > 64) fail(`.lists.${name}.max must be a whole number from 1 to 64`)
+    if (!['origin', 'url'].includes(list.kind)) fail(`.lists.${name}.kind must be "origin" or "url"`)
+  }
+  if (settings.required !== undefined && !(distinct(settings.required) && settings.required.every((key) => Object.hasOwn(lists, key)))) {
+    fail('.required can name only the lists in settings.lists')
+  }
+}
 const stale = []
 let files = 0
 
@@ -39,6 +67,7 @@ for (const file of manifests()) {
   const text = readFileSync(file, 'utf8')
   const manifest = JSON.parse(text)
   const adapter = dirname(file)
+  checkSettings(manifest.settings, relative(root, file))
   let changed = false
   for (const entry of manifest.files) {
     const source = resolve(adapter, entry.from)

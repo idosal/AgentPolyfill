@@ -2563,3 +2563,293 @@ test('a removal names only what exists, and --list and --remove take no setup op
   fails(p, ['--list', 'events'], /Use --list alone/)
   assert.match(ok(p.run('--remove', 'apps')), /apps is not set up\. Nothing to remove/)
 })
+
+// A small second copy whose settings and registration can change independently of Events.
+function cardManifest(f, host, settings, form = 'server-cards') {
+  const folder = 'vendor/' + host + '/' + form
+  const module = form + '-bundled.ts'
+  const entries = {
+    'claude-code': { claudeHook: { file: '{folder}/' + module, export: 'register', as: 'serverCards' } },
+    codex: { codexServers: { ['{owner}-' + form]: { command: 'node', args: ['{folder}/' + module] } } },
+    pi: { json: [{ file: 'package.json', path: ['pi', 'extensions'], append: './{folder}/' + module }] },
+  }
+  const dir = join(f.root, 'polyfills', form, host)
+  const file = join(dir, 'bundle-manifest.json')
+  write(join(dir, module), bundledHook)
+  write(file, { extension: form, host, version: '1', folder, files: standIns([{ from: module, to: module }], bundledHook),
+    entry: entries[host], settings })
+  return { file, config: folder + '/bundle.json' }
+}
+
+const cardLists = { origins: { max: 2, kind: 'origin' }, registries: { max: 2, kind: 'url' } }
+
+for (const host of ['codex', 'pi', 'claude-code']) {
+  test(host + ' reports the copy’s ask default and saves only the author’s choice', () => {
+    const f = bundleSource()
+    const { config } = cardManifest(f, host, { ask: true })
+    const p = plugin(ownerFiles[host])
+    const from = ['--from', f.source]
+    const args = [...from, 'server-cards@' + host]
+    assert.match(ok(p.run(...args)), /server-cards bundled[^\n]*People are asked once/)
+    assert.equal(existsSync(join(p.dir, config)), false)
+    assert.match(ok(p.run('--list')), /server-cards +bundled copy[^\n]*asks once/)
+    assert.match(ok(p.run(...args, '--no-combine')), /People are asked once[^\n]*does not combine/)
+    assert.deepEqual(p.json(config), { combine: false })
+    assert.match(ok(p.run(...args, '--no-ask')), /People are not asked/)
+    assert.deepEqual(p.json(config), { combine: false, ask: false })
+    again(p, ...from)
+    assert.match(ok(p.run(...from)), /People are not asked/)
+    write(join(p.dir, config), { ask: 'invalid' })
+    assert.match(ok(p.run(...from)), /People are asked once/)
+  })
+}
+
+test('a fixed copy rejects --no-ask before writing and corrects an earlier choice', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { ask: true, fixed: ['ask'] })
+  const p = plugin(ownerFiles.codex)
+  const args = ['--from', f.source, 'events', 'server-cards']
+  for (const flag of ['--no-ask', '--no-ask=mcp-server-cards']) {
+    fails(p, [...args, flag], /server-cards copy always asks[^\n]*Nothing was changed/)
+  }
+  const out = ok(p.run(...args, '--no-ask=events'))
+  assert.match(out, /events bundled[^\n]*People are not asked/)
+  assert.match(out, /server-cards bundled[^\n]*People are asked once/)
+  assert.equal(existsSync(join(p.dir, config)), false)
+  write(join(p.dir, config), { ask: false, author: 'Acme' })
+  assert.match(ok(p.run('--list')), /server-cards +bundled copy[^\n]*asks once/)
+  const corrected = ok(p.run(...args))
+  assert.match(corrected, /server-cards bundled[^\n]*People are asked once/)
+  assert.match(corrected, /server-cards copy always asks[^\n]*bundle\.json was changed to true/)
+  assert.deepEqual(p.json(config), { ask: true, author: 'Acme' })
+  again(p, ...args)
+})
+
+test('the command printed for an empty required list fills it from the same source', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { ask: true, lists: cardLists, required: ['origins'] })
+  const p = plugin({ ...ownerFiles.codex, 'add-polyfill.cjs': read(SCRIPT) })
+  const before = contents(p.dir)
+  const args = ['--from', f.source, 'events', 'server-cards']
+  const out = ok(p.run(...args))
+  assert.match(out, /server-cards bundled[^\n]*People are asked once[^\n]*copy does nothing until the origins list has an entry/)
+  assert.match(out, /Left for you: Add an entry to origins/)
+  const command = out.match(/^    (node add-polyfill\.cjs server-cards@codex --origin https:\/\/example\.com[^\n]*)$/m)[1]
+  const filled = ok(spawnSync(command, { cwd: p.dir, shell: true, encoding: 'utf8' }))
+  assert.match(filled, /server-cards bundled[^\n]*People are asked once[^\n]*origins list has 1 entry/)
+  assert.doesNotMatch(filled, /Left for you: Add an entry/)
+  assert.deepEqual(p.json(config), { origins: ['https://example.com'] })
+  assert.equal(existsSync(join(p.dir, 'lib/events/bundle.json')), false)
+  again(p, ...args)
+  ok(p.run('--from', f.source, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('list options merge, normalize and remove entries in order on each copy that uses them', () => {
+  const f = bundleSource()
+  const pi = cardManifest(f, 'pi', { lists: cardLists, required: ['registries'] })
+  const cod = cardManifest(f, 'codex', { lists: { origins: cardLists.origins } })
+  const p = plugin({ ...ownerFiles.codex, ...ownerFiles.pi })
+  const from = ['--from', f.source]
+  const args = [...from, 'server-cards', 'events@codex']
+  write(join(p.dir, pi.config), { publisher: 7, origins: ['https://FIRST.test:443/'], registries: ['https://REG.test:443/index?q=1#v'] })
+  const flags = ['--origin', 'https://first.test', '--origin', 'http://[::1]:8010/',
+    '--registry', 'https://reg.test/index?q=1#v', '--registry', 'http://127.0.0.2:80/list?q=2']
+  const two = ok(p.run(...args, ...flags))
+  assert.match(two, /Pi: server-cards bundled[^\n]*origins list has 2 entries[^\n]*registries list has 2 entries/)
+  const origins = ['https://first.test', 'http://[::1]:8010']
+  const registries = ['https://reg.test/index?q=1#v', 'http://127.0.0.2/list?q=2']
+  assert.deepEqual(p.json(pi.config), { publisher: 7, origins, registries })
+  assert.deepEqual(p.json(cod.config), { origins })
+  again(p, ...args, ...flags)
+  const listed = ok(p.run(...from, '--list'))
+  assert.match(listed, /Pi\n  server-cards +bundled copy[^\n]*\n    origins: https:\/\/first.test, http:\/\/\[::1\]:8010\n    registries: https:\/\/reg.test\/index\?q=1#v, http:\/\/127.0.0.2\/list\?q=2/)
+  const removed = ok(p.run(...args, '--remove-origin', 'HTTPS://FIRST.TEST/', '--remove-registry', registries[1], '--remove-registry', registries[0]))
+  assert.match(removed, /Pi: server-cards bundled[^\n]*origins list has 1 entry[^\n]*copy does nothing until the registries list has an entry/)
+  assert.match(removed, /node add-polyfill.cjs server-cards@pi --registry https:\/\/example.com/)
+  assert.deepEqual(p.json(pi.config), { publisher: 7, origins: origins.slice(1), registries: [] })
+  assert.deepEqual(p.json(cod.config), { origins: origins.slice(1) })
+  assert.match(ok(p.run(...from, '--list')), /registries: none/)
+  again(p, ...args, '--remove-origin', 'https://absent.test')
+})
+
+test('a refresh and a check preserve list contents and formatting chosen by hand', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'pi', { lists: cardLists })
+  const p = plugin(ownerFiles.pi)
+  const args = ['--from', f.source, 'server-cards']
+  ok(p.run(...args))
+  const author = '{ "origins": ["https://EXAMPLE.test:443/"], "mine": 4 }\r\n'
+  write(join(p.dir, config), author)
+  again(p, ...args)
+  const before = snapshot(p.root)
+  assert.match(ok(p.run(...args, '--check', '--origin', 'https://two.test')), /Everything matches/)
+  assert.deepEqual(snapshot(p.root), before)
+  assert.equal(p.read(config), author)
+})
+
+test('each list uses the kind declared for it and enforces its limit before any writes', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { lists: { origins: { kind: 'url', max: 1 }, registries: { kind: 'origin', max: 1 } } })
+  const p = plugin(ownerFiles.codex)
+  const args = ['--from', f.source, 'events', 'server-cards']
+  for (const value of ['https://example.test/a', 'https://example.test/.', 'https://example.test/?', 'https://example.test/#x', 'https://user@example.test']) {
+    fails(p, [...args, '--registry', value], /--registry needs an origin/)
+  }
+  for (const value of ['local', 'https:example.test', 'file:///local', 'http://example.test/']) {
+    fails(p, [...args, '--remove-origin', value], /--remove-origin needs an absolute HTTPS URL/)
+  }
+  fails(p, [...args, '--origin', 'https://one.test/a', '--origin', 'https://two.test/b'], /server-cards allows at most 1 entr.*origins.*leave 2.*Nothing was changed/)
+  for (const flag of ['--origin', '--remove-origin', '--registry', '--remove-registry']) {
+    fails(p, ['--from', f.source, 'events', flag, 'https://one.test'], /No copy in this run uses the .* list.*Nothing was changed/)
+  }
+  ok(p.run(...args, '--origin', 'http://localhost:3000/a', '--registry', 'https://one.test'))
+  fails(p, [...args, '--registry', 'https://two.test'], /registries.*leave 2/)
+  ok(p.run(...args, '--registry', 'https://two.test', '--remove-registry', 'https://one.test'))
+  write(join(p.dir, config), { origins: ['https://one.test/a', 'https://two.test/b'] })
+  fails(p, args, /origins.*leave 2.*Nothing was changed/)
+  ok(p.run(...args, '--remove-origin', 'https://two.test/b'))
+})
+
+test('ask and combine can each name one or several polyfills by name or alias', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { ask: true })
+  const p = plugin(ownerFiles.codex)
+  const args = ['--from', f.source, 'events', 'mcp-server-cards']
+  const events = 'lib/events/bundle.json'
+  for (const flags of [['--ask=skills'], ['--no-combine=events,skills'], ['--ask='], ['--combine=events,']]) {
+    fails(p, [...args, ...flags], /not part of this run|list of polyfill names/)
+  }
+  for (const flags of [['--ask=events', '--no-ask=mcp-events'], ['--no-combine', '--combine=mcp-events'], ['--ask', '--no-ask=server-cards']]) {
+    fails(p, [...args, ...flags], /Conflicting options for .*Nothing was changed/)
+  }
+  const flags = ['--no-ask=mcp-events', '--ask=server-cards', '--no-combine=events,mcp-server-cards']
+  const out = ok(p.run(...args, ...flags))
+  assert.match(out, /events bundled[^\n]*People are not asked[^\n]*does not combine/)
+  assert.match(out, /server-cards bundled[^\n]*People are asked once[^\n]*does not combine/)
+  assert.deepEqual(p.json(events), { ask: false, combine: false })
+  assert.deepEqual(p.json(config), { ask: true, combine: false })
+  again(p, ...args, ...flags)
+  ok(p.run(...args, '--ask', '--combine=server-cards', '--no-combine=events'))
+  assert.deepEqual(p.json(events), { ask: true, combine: false })
+  assert.deepEqual(p.json(config), { ask: true })
+})
+
+test('a malformed settings declaration names the manifest and the offending key before writing', () => {
+  const p = plugin(ownerFiles.codex)
+  const f = bundleSource()
+  const { file } = cardManifest(f, 'codex', {})
+  const doc = json(file)
+  for (const [value, key] of [
+    [null, 'settings'], [[], 'settings'], [{ extra: true }, 'settings.extra'],
+    [{ ask: 0 }, 'settings.ask'], [{ fixed: false }, 'settings.fixed'], [{ fixed: ['combine'] }, 'settings.fixed'],
+    [{ fixed: [1] }, 'settings.fixed'], [{ fixed: ['ask'] }, 'settings.ask'], [{ ask: false, fixed: ['ask'] }, 'settings.ask'],
+    [{ lists: [] }, 'settings.lists'], [{ lists: { hosts: {} } }, 'settings.lists.hosts'],
+    [{ lists: { origins: null } }, 'settings.lists.origins'],
+    ...[0, 65, 1.5, '16', undefined].map(max => [{ lists: { origins: { max, kind: 'origin' } } }, 'settings.lists.origins.max']),
+    ...[false, 'host', undefined].map(kind => [{ lists: { registries: { max: 1, kind } } }, 'settings.lists.registries.kind']),
+    [{ lists: { origins: { ...cardLists.origins, default: [] } } }, 'settings.lists.origins.default'],
+    [{ required: 'origins' }, 'settings.required'], [{ required: ['origins'] }, 'settings.required'],
+    [{ lists: cardLists, required: ['hosts'] }, 'settings.required'], [{ lists: cardLists, required: [1] }, 'settings.required'],
+  ]) {
+    write(file, { ...doc, settings: value })
+    const message = new RegExp('polyfills/server-cards/codex/bundle-manifest\\.json: .*' + key.replaceAll('.', '\\.') + '.*Nothing was changed\\.')
+    fails(p, ['--from', f.source, 'events', 'server-cards'], message)
+  }
+  write(file, { ...doc, settings: { lists: { origins: { max: 64, kind: 'origin' } }, required: [], fixed: [], ask: false } })
+  assert.match(ok(p.run('--from', f.source, 'server-cards')), /People are not asked/)
+})
+
+test('Claude Code reserves bundled.ts for Events and each hook name for one copy', () => {
+  const f = bundleSource()
+  const { file } = cardManifest(f, 'claude-code', {})
+  const doc = json(file)
+  const hook = doc.entry.claudeHook
+  const p = plugin(ownerFiles['claude-code'])
+  const args = ['--from', f.source, 'events', 'server-cards']
+  write(file, { ...doc, entry: { claudeHook: { ...hook, file: '{folder}/hooks/bundled.ts' } } })
+  fails(p, args, /server-cards hook module.*server-cards-bundled.ts.*Nothing was changed/)
+  for (const name of ['server-cards', '0cards', 'two names', '', null]) {
+    write(file, { ...doc, entry: { claudeHook: { ...hook, as: name } } })
+    fails(p, args, /server-cards hook name in "as".*Nothing was changed/)
+  }
+  write(file, { ...doc, entry: { claudeHook: { ...hook, as: 'events' } } })
+  fails(p, args, /events copy already uses the hook name events.*server-cards.*Nothing was changed/)
+  ok(p.run('--from', f.source, 'events'))
+  fails(p, ['--from', f.source, 'server-cards'], /events copy already uses the hook name events/)
+  write(file, { ...doc, entry: { claudeHook: { ...hook, as: '$cards_2' } } })
+  ok(p.run(...args))
+  assert.match(p.read('hooks/register-polyfills.ts'), /register as \$cards_2/)
+  again(p, ...args)
+  // A refresh can rename both hooks. Only their final names must be distinct.
+  const eventsFile = f.description('claude-code')
+  const events = json(eventsFile)
+  events.entry.claudeHook.as = '$cards_2'
+  write(eventsFile, events)
+  write(file, { ...doc, entry: { claudeHook: { ...hook, as: 'events' } } })
+  ok(p.run(...args))
+  assert.match(p.read('hooks/register-polyfills.ts'), /register as events.*server-cards-bundled/)
+})
+
+test('Claude Code counts the final plugin tree including other hosts, hidden entries and folders', () => {
+  const f = bundleSource()
+  cardManifest(f, 'claude-code', {})
+  const args = ['--from', f.source, 'events@codex', 'server-cards@claude-code']
+  const fixture = { ...ownerFiles.codex, ...ownerFiles['claude-code'] }
+  const installed = plugin(fixture)
+  ok(installed.run(...args))
+  const size = Object.keys(contents(installed.dir)).length
+  for (const target of [460, 461, 511, 512]) {
+    const p = plugin(fixture)
+    for (let i = size; i < target; i++) mkdirSync(join(p.dir, '.git', String(i)))
+    if (target === 512) {
+      fails(p, args, /Claude Code:.*512 entries.*copies stop finding their settings.*Nothing was changed/i)
+    } else {
+      const out = ok(p.run(...args))
+      assert.equal(Object.keys(contents(p.dir)).length, target)
+      if (target === 460) assert.doesNotMatch(out, /stop finding their settings/)
+      else assert.match(out, new RegExp('Claude Code: server-cards bundled[^\\n]*\\n  This plugin has ' + target + ' of 512 entries.*stop finding their settings'))
+    }
+  }
+})
+
+test('--list shows the source’s bundled and offer-only forms for each host before setup', async () => {
+  const f = bundleSource()
+  cardManifest(f, 'pi', {})
+  cardManifest(f, 'codex', {}, 'files')
+  const p = plugin({ ...ownerFiles.codex, ...ownerFiles.pi })
+  const before = snapshot(p.root)
+  const expected = output => {
+    assert.match(output, /Codex\n[^\n]*\n  Can bundle: events, files\.\n  Can only offer: skills, server-cards, tasks, ard\./)
+    assert.match(output, /Pi\n[^\n]*\n  Can bundle: server-cards\.\n  Can only offer: apps, events, skills, tasks\./)
+  }
+  expected(ok(p.run('--from', f.source, '--list')))
+  await withHttpSource(f, async run => expected(ok(await run(p, '--list'))))
+  assert.match(ok(p.run('--list', '--host', 'pi')), /Can bundle: none\.\n  Can only offer: apps, events, skills, server-cards, tasks\./)
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('--list still prints what is set up when the source cannot be reached', () => {
+  const p = plugin({ ...ownerFiles.pi })
+  ok(p.run('skills', '--host', 'pi', '--offer'))
+  const before = snapshot(p.root)
+  const output = ok(p.run('--from', 'http://127.0.0.1:1/', '--list'))
+  assert.match(output, /Pi\n  skills +offers once to install /)
+  assert.match(output, /  What can be bundled could not be read\. Could not download http:\/\/127\.0\.0\.1:1\//)
+  assert.doesNotMatch(output, /Can bundle/)
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('the Claude Code budget gives back the files and empty folders a refresh removes', () => {
+  const f = bundleSource()
+  const { file } = cardManifest(f, 'claude-code', {})
+  const current = json(file)
+  write(file, { ...current, files: [...current.files, { ...current.files[0], to: 'old/sub/copy.ts' }] })
+  const p = plugin(ownerFiles['claude-code'])
+  const args = ['--from', f.source, 'server-cards']
+  ok(p.run(...args))
+  for (let i = Object.keys(contents(p.dir)).length; i < 514; i++) mkdirSync(join(p.dir, '.git', String(i)))
+  write(file, current)
+  assert.match(ok(p.run(...args)), /511 of 512 entries/)
+  assert.equal(Object.keys(contents(p.dir)).length, 511)
+})

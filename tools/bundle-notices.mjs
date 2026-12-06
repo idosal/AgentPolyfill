@@ -75,11 +75,14 @@ const entries = [...packages.entries()]
     .sort((a, b) => (a.name + a.version).localeCompare(b.name + b.version));
 
 const seen = new Set();
+// A bundle of first-party code alone still ships the file, so a copy's file list is the same everywhere.
 const out = [
     `Third-party software bundled into ${plugin}/${bundled}`,
     '',
-    'The helper bundles the npm packages below. Each is listed with the licence',
-    'its package.json names and the licence and notice files it ships.',
+    ...(entries.length ? [
+        'The helper bundles the npm packages below. Each is listed with the licence',
+        'its package.json names and the licence and notice files it ships.'
+    ] : ['None. This bundle holds no npm package, and every file in it is part of AgentPolyfill.']),
     ''
 ];
 for (const e of entries) {

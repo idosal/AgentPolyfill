@@ -103,9 +103,15 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
   --remove            take the named polyfills out again, or "all" of them
   --check             change nothing, and exit 1 if this run would change a file
   --ask               ask the person once before a bundled copy starts
-  --no-ask            start a bundled copy without asking (the default)
+  --no-ask            start without asking, unless the copy always asks
   --no-combine        keep this plugin's servers with its own bundled copy
   --combine           let bundled copies share one process again (the default)
+                      These four options can name polyfills, as in --ask=ard,skills.
+  --origin <url>      add an origin to copies that use an origins list
+  --registry <url>    add a registry to copies that use a registries list
+  --remove-origin <url>    take an origin out of those lists
+  --remove-registry <url>  take a registry out of those lists
+                      Repeat a list option for each address.
   --offer             offer the full install instead of bundling
   --no-offer          set up bundled copies only, and skip the rest
   --ref <ref>         read the files from this tag or commit of AgentPolyfill.
@@ -120,8 +126,10 @@ Options apply to the polyfills and hosts named in the same run.
 Guide: https://agentpolyfill.com/guide/plugin-authors
 `
 
-const VALUES = ['--plugin', '--from', '--host', '--ref', '--owner']
-const SWITCHES = ['--ask', '--no-ask', '--combine', '--no-combine', '--offer', '--no-offer', '--remove', '--list', '--check']
+const LIST_FLAGS = { '--origin': 'origins', '--registry': 'registries', '--remove-origin': 'origins', '--remove-registry': 'registries' }
+const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
+const VALUES = ['--plugin', '--from', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
+const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check']
 
 function hostIds(value) {
   const ids = []
@@ -133,7 +141,7 @@ function hostIds(value) {
 }
 
 function options(args) {
-  const opts = { hosts: [], picks: [] }
+  const opts = { hosts: [], picks: [], scoped: new Map(), lists: [] }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (VALUES.includes(arg)) {
@@ -141,9 +149,20 @@ function options(args) {
       if (!value || value.startsWith('--')) throw Error(`Give ${arg} a value. See --help.`)
       if (arg === '--host') {
         for (const id of hostIds(value)) if (!opts.hosts.includes(id)) opts.hosts.push(id)
+      } else if (Object.hasOwn(LIST_FLAGS, arg)) {
+        opts.lists.push({ flag: arg, key: LIST_FLAGS[arg], value })
       } else {
         if (arg === '--plugin' && opts.plugin !== undefined) throw Error('Use --plugin only once.')
         opts[arg.slice(2)] = value
+      }
+    } else if (arg.includes('=') && CHOICES.includes(arg.split('=')[0])) {
+      const at = arg.indexOf('=')
+      const flag = arg.slice(0, at)
+      for (const name of arg.slice(at + 1).split(',')) {
+        if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) throw Error(`Give ${flag}= a comma-separated list of polyfill names. Nothing was changed.`)
+        const form = safeKey(FORMS.get(name) || name)
+        if (!opts.scoped.has(form)) opts.scoped.set(form, new Set())
+        opts.scoped.get(form).add(flag)
       }
     } else if (SWITCHES.includes(arg)) {
       opts[arg.slice(2)] = true
@@ -162,24 +181,32 @@ function options(args) {
     if (opts.from !== undefined) throw Error('Use --ref or --from, not both.')
     if (!/^[\w.-]+(?:\/[\w.-]+)*$/.test(opts.ref) || opts.ref.includes('..')) throw Error('Give --ref a tag, branch or commit of AgentPolyfill.')
   }
-  const settings = given(['ask', 'no-ask', 'combine', 'no-combine'])
+  const hasSettings = CHOICES.some(flag => opts[flag.slice(2)]) || opts.scoped.size || opts.lists.length
   const forms = given(['offer', 'no-offer'])
   if (opts.list) {
-    if (opts.picks.length || opts.remove || opts.check || settings.length || forms.length || opts.owner !== undefined) {
+    if (opts.picks.length || opts.remove || opts.check || hasSettings || forms.length || opts.owner !== undefined) {
       throw Error('Use --list alone, or with --plugin and --host.')
     }
     return opts
   }
   if (opts.remove) {
-    if (settings.length || forms.length || opts.owner !== undefined) throw Error('Use --remove with polyfills, --plugin, --host and --check only.')
+    if (hasSettings || forms.length || opts.owner !== undefined) throw Error('Use --remove with polyfills, --plugin, --host and --check only.')
     if (!opts.picks.length) throw Error('Name what to remove, for example --remove events, or --remove all.')
   } else if (opts.picks.some(pick => pick.name === 'all')) {
     throw Error('Name the polyfills to add. "all" works only with --remove.')
   }
-  if ((opts.ask && opts['no-ask']) || (opts.combine && opts['no-combine']) || (opts.offer && (opts['no-offer'] || settings.length))) {
+  if ((opts.ask && opts['no-ask']) || (opts.combine && opts['no-combine']) || (opts.offer && (opts['no-offer'] || hasSettings))) {
     throw Error('Conflicting options cannot be used together. See --help.')
   }
   return opts
+}
+
+function choice(opts, form, key) {
+  const flags = opts.scoped.get(form)
+  const yes = opts[key] || flags?.has('--' + key)
+  const no = opts['no-' + key] || flags?.has('--no-' + key)
+  if (yes && no) throw Error(`Conflicting options for ${form}: --${key} and --no-${key}. Nothing was changed.`)
+  return yes ? true : no ? false : undefined
 }
 
 /** What changed in each file. A second change to a file adds to its line. */
@@ -311,7 +338,11 @@ async function main() {
     return { state, bundles, offers }
   }
   const before = new Map(selected.map(id => [id, recorded(id)]))
-  if (opts.list) return void console.log(selected.map(id => listing(dir, files, id, before.get(id))).join('\n\n'))
+  const hostSource = id => sourceFor(opts, id, before.get(id).state.ref)
+  if (opts.list) {
+    const reports = await Promise.all(selected.map(id => listing(dir, files, id, before.get(id), hostSource(id))))
+    return void console.log(reports.join('\n\n'))
+  }
 
   // The pairs this run works on.
   const wanted = new Map(selected.map(id => [id, new Set()]))
@@ -319,7 +350,7 @@ async function main() {
   const everything = id => [...before.get(id).bundles, ...before.get(id).offers]
   if (!opts.picks.length) {
     for (const id of selected) for (const form of everything(id)) wanted.get(id).add(form)
-    if (![...wanted.values()].some(forms => forms.size)) {
+    if (!opts.scoped.size && !opts.lists.length && ![...wanted.values()].some(forms => forms.size)) {
       // A check of a plugin with nothing set up has nothing a run would change.
       if (opts.check) return void console.log('Nothing is set up here, so a run would change no file.')
       throw Error(`Nothing is set up in ${shown(dir) === '.' ? 'this plugin' : shown(dir)}, so there is nothing to refresh. Name a polyfill to add it, for example:\n\n    node add-polyfill.cjs events\n\n--help lists the polyfills, the hosts and the options.`)
@@ -345,14 +376,25 @@ async function main() {
       }
     }
   }
-  const sources = new Map(selected.map(id => [id, sourceFor(opts, id, before.get(id).state.ref)]))
+  const sources = new Map(selected.map(id => [id, hostSource(id)]))
   const manifests = new Map()
   if (!opts.remove) {
     const usable = new Set()
+    const selectedForms = new Set([...wanted.values()].flatMap(forms => [...forms]))
+    for (const [form, flags] of opts.scoped) {
+      if (!selectedForms.has(form)) throw Error(`${[...flags][0]} names ${form}, which is not part of this run. Nothing was changed.`)
+      choice(opts, form, 'ask')
+      choice(opts, form, 'combine')
+    }
     for (const [id, forms] of wanted) {
       for (const form of forms) {
         const bundle = !opts.offer && await bundleManifest(sources.get(id), form, id)
-        if (bundle) manifests.set(id + '/' + form, bundle)
+        if (bundle) {
+          if (bundle.settings?.fixed?.includes('ask') && choice(opts, form, 'ask') === false) {
+            throw Error(`The ${form} copy always asks. Leave out --no-ask for ${form}. Nothing was changed.`)
+          }
+          manifests.set(id + '/' + form, bundle)
+        }
         if (bundle || Object.hasOwn(HOSTS[id].names, form) || (!opts.offer && before.get(id).bundles.includes(form))) usable.add(form)
         else if (explicit.has(id + '/' + form) && FORMS.has(form)) throw Error(`${missing(id, form)} Nothing was changed.`)
       }
@@ -364,17 +406,27 @@ async function main() {
         throw Error(`Unknown polyfill "${form}".${near ? ` Did you mean ${near}?` : ''} The polyfills are ${EXTENSIONS.join(', ')}. Nothing was changed.`)
       }
     }
+    const copies = [...manifests.values()]
+    for (const { flag, key } of opts.lists) {
+      if (!copies.some(bundle => bundle.settings?.lists?.[key])) {
+        throw Error(`No copy in this run uses the ${key} list. Leave out ${flag}. Nothing was changed.`)
+      }
+    }
     if (!usable.size) {
       const lines = [...wanted].flatMap(([id, forms]) => [...forms].map(form => missing(id, form)))
       throw Error(`${lines.join('\n')}\nNothing was changed.`)
     }
-    if (!manifests.size && (opts.ask || opts['no-ask'] || opts.combine || opts['no-combine'])) {
+    for (const form of opts.scoped.keys()) {
+      if (!copies.some(bundle => bundle.extension === form)) throw Error(`There is no bundled copy of ${form} in this run to apply the option to. Nothing was changed.`)
+    }
+    if (!manifests.size && CHOICES.some(flag => opts[flag.slice(2)])) {
       throw Error('--ask, --no-ask, --combine and --no-combine require an available bundle. Nothing was changed.')
     }
   }
 
   // All hosts share a plan. Two edits to the same manifest build on each other.
   const reports = []
+  let claudeReport
   let changed = false
   for (const id of selected) {
     const host = HOSTS[id]
@@ -481,11 +533,13 @@ async function main() {
         } else {
           wrappers.delete(form)
           delete record.wrapperEntry
-          applyBundleEntry(ctx, bundle.entry, record, previousLists)
+          applyBundleEntry(ctx, bundle.entry, record, previousLists, form)
         }
         lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
-          (installed.combine ? '' : ' It does not combine with other copies.') + pending())
+          (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
+        todo.push(...installed.listSteps)
         bundledLines.push(lines.length - 1)
+        if (installed.corrected) lines.push(`  The ${form} copy always asks, so ask in ${installed.folder}/bundle.json was changed to true.`)
         // Hermes gives a plugin the right to start a turn only when the person grants it.
         if (id === 'hermes') lines.push(`  Each person grants allow_gateway_injection to your plugin once, and the copy offers no ${form === 'events' ? 'Events ' : ''}tools before that. /<your-plugin>-events gives them the command.`)
         if (installed.moved) lines.push(`  Version ${bundle.version} is unchanged, but its published files differ from the copy this plugin had.`)
@@ -518,7 +572,10 @@ async function main() {
           `${host.title}: ${name} offered. ${id === 'muse' ? 'People see a notice once with the lines that install it.' : 'People are asked once whether to install it.'}` +
           (todo.length > steps ? ' It starts working once the step below is done.' : ''))
     }
-    if (id === 'claude-code' && (names.length || ctx.bundleChanged || ctx.offerRemoved || waiting)) await configureClaudeHooks(ctx)
+    if (id === 'claude-code' && (names.length || ctx.bundleChanged || ctx.offerRemoved || waiting)) {
+      checkHookNames(bundles())
+      await configureClaudeHooks(ctx)
+    }
     // A hooks module of the author's own loads the copy only once they add its lines.
     for (const index of ctx.hookStep ? bundledLines : []) {
       if (!lines[index].endsWith('is done.')) lines[index] += ' It starts working once the step below is done.'
@@ -554,6 +611,7 @@ async function main() {
       if (!renameFrom && (before === next || (before && next && before.equals(next)))) done.delete(file)
     }
     if (ctx.state.ref && !opts.from && !opts.remove) lines.push(`  The files come from AgentPolyfill at ${ctx.state.ref}.`)
+    if (id === 'claude-code' && (bundledLines.length || names.length && Object.keys(bundles()).length)) claudeReport = { lines, index: lines.length }
     lines.push(...done.lines())
     if (done.size) changed = true
     else lines.push('Nothing changed.')
@@ -562,16 +620,22 @@ async function main() {
     // Hermes validates the two folders of a split plugin one at a time: the plugin, then the package that lists its servers.
     const checks = [split ? path.join(dir, 'runtime') : dir, ...(split && files.entry(withoutLinks(dir, 'mcp/plugin.json')).next ? [path.join(dir, 'mcp')] : [])]
     if (host.check && (done.size || todo.length)) lines.push(`\nCheck it with: ${checks.map(folder => `${host.check} ${shown(folder)}`).join(', and ')}`)
-    reports.push(lines.join('\n'))
+    reports.push(lines)
   }
-  if (!reports.length) reports.push('Nothing is set up here, so there is nothing to remove.')
+  if (claudeReport) {
+    const cap = 512
+    const count = claudeEntries(files, cap)
+    if (count >= cap) throw Error(`Claude Code: this plugin would have at least ${cap} entries. Copies stop finding their settings past ${cap}. Bring the count below ${cap} and run again. Nothing was changed.`)
+    if (count >= cap * 0.9) claudeReport.lines.splice(claudeReport.index, 0, `  This plugin has ${count} of ${cap} entries. Claude Code copies stop finding their settings past ${cap}.`)
+  }
+  if (!reports.length) reports.push(['Nothing is set up here, so there is nothing to remove.'])
   if (opts.check) {
     if (changed) {
-      reports.unshift('This run would change the files below. Nothing was written.')
+      reports.unshift(['This run would change the files below. Nothing was written.'])
       process.exitCode = 1
-    } else reports.unshift('Everything matches. A run would change no file.')
+    } else reports.unshift([opts.lists.length ? 'Everything matches. This check leaves your lists as they are.' : 'Everything matches. A run would change no file.'])
   } else files.commit()
-  console.log(reports.concat(opts.remove ? [] : hints).join('\n\n'))
+  console.log(reports.map(lines => lines.join('\n')).concat(opts.remove ? [] : hints).join('\n\n'))
 }
 
 /** How a copy that asks first puts the question on each host. */
@@ -652,11 +716,13 @@ function offerModule(bytes, host, state) {
   return Buffer.from(text.replace(from, to))
 }
 
+function secureUrl(url) {
+  return url.protocol === 'https:' || url.protocol === 'http:' && (url.hostname === 'localhost' ||
+    url.hostname === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(url.hostname))
+}
+
 function checkSourceUrl(url) {
-  if (url.protocol === 'https:') return
-  if (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '[::1]' ||
-      /^127\.\d+\.\d+\.\d+$/.test(url.hostname))) return
-  throw Error('Use HTTPS for remote sources. HTTP is only supported on loopback.')
+  if (!secureUrl(url)) throw Error('Use HTTPS for remote sources. HTTP is only supported on loopback.')
 }
 
 function sourceFor(opts, id, pinned) {
@@ -678,6 +744,13 @@ function sourceFor(opts, id, pinned) {
     }
   }
   return {
+    families() {
+      // A remote source serves files by name. A checkout can also contain a newly added family.
+      if (online) return [...EXTENSIONS, 'files']
+      const root = path.resolve(base, '../../polyfills')
+      if (!fs.existsSync(root)) return []
+      return fs.readdirSync(root, { withFileTypes: true }).filter(item => item.isDirectory() && /^[a-z0-9][a-z0-9-]*$/.test(item.name)).map(item => item.name)
+    },
     async read(entry, adapter = false, optional = false) {
       if (!online) {
         const root = adapter ? path.resolve(base, '../..') : base
@@ -737,6 +810,32 @@ function payloadPath(value) {
   return name
 }
 
+function manifestSettings(settings) {
+  function fields(value, where, allowed) {
+    for (const key of Object.keys(object(value, where))) {
+      if (!allowed.includes(key)) throw Error(`Unknown setting ${where}.${key}.`)
+    }
+  }
+  fields(settings, 'settings', ['ask', 'fixed', 'lists', 'required'])
+  if (settings.ask !== undefined && typeof settings.ask !== 'boolean') throw Error('settings.ask must be true or false.')
+  const fixed = array(settings.fixed, 'settings.fixed')
+  for (const key of fixed) if (key !== 'ask') throw Error(`settings.fixed can name only ask. It names ${JSON.stringify(key)}.`)
+  if (fixed.includes('ask') && settings.ask !== true) throw Error('settings.ask must be true when settings.fixed names ask.')
+  if (settings.lists !== undefined) {
+    fields(settings.lists, 'settings.lists', ['origins', 'registries'])
+    for (const [key, rule] of Object.entries(settings.lists)) {
+      const where = 'settings.lists.' + key
+      fields(rule, where, ['max', 'kind'])
+      if (!Number.isInteger(rule.max) || rule.max < 1 || rule.max > 64) throw Error(`${where}.max must be a whole number from 1 to 64.`)
+      if (!['origin', 'url'].includes(rule.kind)) throw Error(`${where}.kind must be "origin" or "url".`)
+    }
+  }
+  for (const key of array(settings.required, 'settings.required')) {
+    if (typeof key !== 'string' || !Object.hasOwn(settings.lists || {}, key)) throw Error(`settings.required names ${JSON.stringify(key)}, which is missing from settings.lists.`)
+  }
+  return settings
+}
+
 async function bundleManifest(source, extension, host) {
   const adapter = `polyfills/${extension}/${host}/`
   const where = adapter + 'bundle-manifest.json'
@@ -759,7 +858,11 @@ async function bundleManifest(source, extension, host) {
       return { from: adapter + from, to, sha256: item.sha256.toLowerCase() }
     })
     if (!files.length) throw Error('Expected at least one bundle file.')
-    return { host, extension, folder, version: data.version, files, entry: object(data.entry, 'bundle entry') }
+    let settings
+    if (data.settings !== undefined) {
+      try { settings = manifestSettings(data.settings) } catch (error) { throw Error(error.message + ' Nothing was changed.') }
+    }
+    return { host, extension, folder, version: data.version, files, entry: object(data.entry, 'bundle entry'), settings }
   } catch (error) { throw Error(`${where}: ${error.message}`) }
 }
 
@@ -791,6 +894,55 @@ function removeFile(ctx, file, detail) {
     entry.next = undefined
     ctx.done.set(file, detail)
   }
+}
+
+function listValue(value, kind, where) {
+  let url
+  if (typeof value === 'string' && /^https?:\/\/[^/\\?#\s]/i.test(value) && !/[\\\s\x00-\x1f\x7f]/.test(value)) {
+    try { url = new URL(value) } catch { /* report the option or file below */ }
+  }
+  if (!url || !secureUrl(url)) throw Error(`${where} needs an absolute HTTPS URL. HTTP is allowed only on loopback. Nothing was changed.`)
+  if (kind === 'url') return url.href
+  if (!/^https?:\/\/[^/@?#]+\/?$/i.test(value)) throw Error(`${where} needs an origin without a user name, path, query or fragment. Nothing was changed.`)
+  return url.origin
+}
+
+function listCommand(bundle, key, opts) {
+  const args = [bundle.extension + '@' + bundle.host, key === 'origins' ? '--origin' : '--registry', 'https://example.com']
+  // The example must still find a copy that exists only in the author's source.
+  for (const option of ['from', 'ref', 'plugin']) if (opts[option] !== undefined) args.push('--' + option, opts[option])
+  const quote = word => /^[a-zA-Z0-9_./:@-]+$/.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'"
+  return 'node add-polyfill.cjs ' + args.map(quote).join(' ')
+}
+
+function bundleLists(bundle, config, opts) {
+  const summary = []
+  const steps = []
+  for (const [key, rule] of Object.entries(bundle.settings?.lists || {})) {
+    const where = shown(config.file) + ' ' + key
+    const existing = strings(config.value[key], where)
+    const changes = opts.lists.filter(edit => edit.key === key)
+    let values = existing
+    if (changes.length) {
+      const entries = new Set(existing.map(value => listValue(value, rule.kind, where)))
+      for (const { flag, value } of changes) {
+        const normalized = listValue(value, rule.kind, flag)
+        if (flag.startsWith('--remove-')) entries.delete(normalized)
+        else entries.add(normalized)
+      }
+      values = [...entries]
+    }
+    if (values.length > rule.max) throw Error(`${bundle.extension} allows at most ${rule.max} ${rule.max === 1 ? 'entry' : 'entries'} in ${key}. This run would leave ${values.length}. Nothing was changed.`)
+    if (!opts.check && changes.length && (values.length || config.value[key] !== undefined)) config.value[key] = values
+    const count = opts.check ? existing.length : values.length
+    if (!count && bundle.settings.required?.includes(key)) {
+      summary.push(`The copy does nothing until the ${key} list has an entry.`)
+      steps.push(`Add an entry to ${key}, for example:\n\n    ${listCommand(bundle, key, opts)}`)
+    } else if (count) {
+      summary.push(`The ${key} list has ${count} ${count === 1 ? 'entry' : 'entries'}.`)
+    }
+  }
+  return { listSummary: summary.length ? ' ' + summary.join(' ') : '', listSteps: steps }
 }
 
 async function installBundle(ctx, bundle, source, opts, record) {
@@ -838,23 +990,35 @@ async function installBundle(ctx, bundle, source, opts, record) {
   }
   removeObsolete(ctx, receipt, keep)
   receipt.doc.value = { extension, host, version, files: owned }
+  if (bundle.settings) receipt.doc.value.settings = bundle.settings
   ctx.save(receipt.doc, 'records the bundle version and copied files')
   const config = ctx.files.json(withoutLinks(receipt.root, 'bundle.json'), {})
   const settings = object(config.value, config.file)
-  if (opts.ask || opts['no-ask']) settings.ask = Boolean(opts.ask)
-  if (opts.combine) delete settings.combine
-  if (opts['no-combine']) {
+  const ask = choice(opts, extension, 'ask')
+  const combine = choice(opts, extension, 'combine')
+  const corrected = bundle.settings?.fixed?.includes('ask') && settings.ask === false
+  if (corrected) settings.ask = true
+  if (ask !== undefined) settings.ask = ask
+  if (combine === true) delete settings.combine
+  if (combine === false) {
     // Some Claude bundles ask whenever a settings file omits the ask key.
-    if (host === 'claude-code' && settings.ask === undefined) settings.ask = false
+    if (!bundle.settings && host === 'claude-code' && settings.ask === undefined) settings.ask = false
     settings.combine = false
   }
   for (const key of ['ask', 'combine']) {
+    if (key === 'ask' && bundle.settings) continue
     if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw Error(`${config.file}: ${key} must be true or false.`)
   }
+  const lists = bundleLists(bundle, config, opts)
   ctx.save(config, 'updated bundle settings')
   record.folder = folder
   ctx.bundleChanged = true
-  return { folder, ask: settings.ask === true, combine: settings.combine !== false, moved }
+  return { folder, ask: effectiveAsk(settings, bundle.settings), combine: settings.combine !== false, moved, corrected, ...lists }
+}
+
+function effectiveAsk(config, defaults) {
+  if (defaults?.fixed?.includes('ask')) return true
+  return typeof config.ask === 'boolean' ? config.ask : defaults?.ask === true
 }
 
 function safeKey(key) {
@@ -1123,7 +1287,7 @@ function yamlOwner(text) {
   return scalar.startsWith("'") ? scalar.slice(1, -1).replaceAll("''", "'") : scalar
 }
 
-function applyBundleEntry(ctx, entry, record, previousLists) {
+function applyBundleEntry(ctx, entry, record, previousLists, form) {
   undoEntry(ctx, record, previousLists)
   if (record.hook) {
     ctx.oldHooks = [...(ctx.oldHooks || []), destination(ctx, record.hook.file)]
@@ -1278,8 +1442,11 @@ function applyBundleEntry(ctx, entry, record, previousLists) {
     const hook = render(entry.claudeHook)
     shape(hook, ['file', 'export', 'as'])
     identifier(hook.export)
-    identifier(hook.as)
-    if (!ctx.files.entry(destination(ctx, hook.file)).next) throw Error('Missing bundle hook: ' + hook.file)
+    const file = destination(ctx, hook.file)
+    if (form !== 'events' && path.basename(file) === 'bundled.ts') {
+      throw Error(`The ${form} hook module must be named for its polyfill. Rename bundled.ts to ${form}-bundled.ts. Nothing was changed.`)
+    }
+    if (!ctx.files.entry(file).next) throw Error('Missing bundle hook: ' + hook.file)
     record.hook = hook
   } else if (Object.hasOwn(entry, 'codexServers')) {
     shape(entry, ['codexServers'], ['reservedOwners'])
@@ -1581,22 +1748,35 @@ function offeredNames({ id, dir, files, state, manifest }) {
 }
 
 /** What --list prints for one host. */
-function listing(dir, files, id, { state, bundles, offers }) {
+async function listing(dir, files, id, { state, bundles, offers }, source) {
   const host = HOSTS[id]
   const lines = [host.title]
   for (const form of bundles) {
     const folder = state.bundles?.[form]?.folder ?? state.folder
     const read = name => files.json(withoutLinks(dir, bundlePath(folder, 'installed folder') + '/' + name), {}).value
     const settings = read('bundle.json')
-    const notes = [settings.ask !== true ? 'starts without asking' : id === 'muse' ? 'shows a notice once and waits to be turned on' : 'asks once before it starts']
+    const receipt = read(RECEIPT)
+    const notes = [!effectiveAsk(settings, receipt.settings) ? 'starts without asking' : id === 'muse' ? 'shows a notice once and waits to be turned on' : 'asks once before it starts']
     if (settings.combine === false) notes.push('does not combine with other copies')
-    lines.push(`  ${form.padEnd(14)}bundled copy, version ${read(RECEIPT).version ?? 'unknown'}, in ${folder}. It ${notes.join(' and ')}.`)
+    lines.push(`  ${form.padEnd(14)}bundled copy, version ${receipt.version ?? 'unknown'}, in ${folder}. It ${notes.join(' and ')}.`)
+    for (const key of Object.keys(receipt.settings?.lists || {})) {
+      lines.push(`    ${key}: ${strings(settings[key], folder + '/bundle.json ' + key).join(', ') || 'none'}`)
+    }
   }
   for (const form of offers) lines.push(`  ${form.padEnd(14)}offers once to install ${host.names[form]}.`)
   const rest = Object.keys(host.names).filter(form => !bundles.includes(form) && !offers.includes(form))
   if (rest.length) lines.push(`  Not set up: ${rest.join(', ')}.`)
   for (const [form, why] of Object.entries(host.native || {})) lines.push(`  No polyfill needed for ${form}: ${why}.`)
   if (state.ref) lines.push(`  The files come from AgentPolyfill at ${state.ref}.`)
+  const candidates = [...new Set([...Object.keys(host.names), ...source.families(), ...bundles.filter(form => /^[a-z0-9][a-z0-9-]*$/.test(form))])]
+  // What is set up is on disk. What the source offers may need the network, and a list still prints without it.
+  try {
+    const available = (await Promise.all(candidates.map(form => bundleManifest(source, form, id)))).filter(Boolean).map(bundle => bundle.extension)
+    lines.push(`  Can bundle: ${available.join(', ') || 'none'}.`,
+      `  Can only offer: ${Object.keys(host.names).filter(form => !available.includes(form)).join(', ') || 'none'}.`)
+  } catch (error) {
+    lines.push(`  What can be bundled could not be read. ${error.message}`)
+  }
   return lines.join('\n')
 }
 
@@ -2122,6 +2302,54 @@ function claudeHookFiles(ctx) {
 
 function activeHooks(state) {
   return Object.values(state.bundles || {}).map(record => record.hook).filter(Boolean)
+}
+
+function checkHookNames(bundles) {
+  const names = new Map()
+  for (const [form, { hook }] of Object.entries(bundles)) {
+    if (!hook) continue
+    if (typeof hook.as !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(hook.as)) {
+      throw Error(`The ${form} hook name in "as" must start with a letter, _ or $, followed by letters, digits, _ or $. Nothing was changed.`)
+    }
+    if (names.has(hook.as)) throw Error(`The ${names.get(hook.as)} copy already uses the hook name ${hook.as}. Give ${form} a different name in "as". Nothing was changed.`)
+    names.set(hook.as, form)
+  }
+}
+
+/** Count the files and directories the Claude settings search will see after the whole plan is written. */
+function claudeEntries(files, cap) {
+  const added = new Set()
+  const removed = new Set()
+  const prune = new Set()
+  const keep = new Set()
+  const prefix = files.root.endsWith(path.sep) ? files.root : files.root + path.sep
+  for (const { file, before, next } of files.entries.values()) {
+    if (!file.startsWith(prefix) || Boolean(before) === Boolean(next)) continue
+    if (next) added.add(file)
+    else removed.add(file)
+    for (let dir = path.dirname(file); dir !== files.root; dir = path.dirname(dir)) {
+      if (next) {
+        keep.add(dir)
+        if (!fs.existsSync(dir)) added.add(dir)
+      } else prune.add(dir)
+    }
+  }
+  // commit() prunes empty parents of deleted files, even when several files leave together.
+  for (const dir of [...prune].sort((a, b) => b.length - a.length)) {
+    if (!keep.has(dir) && fs.readdirSync(dir).every(name => removed.has(path.join(dir, name)))) removed.add(dir)
+  }
+  let count = added.size
+  const stack = [files.root]
+  while (stack.length && count < cap) {
+    const dir = stack.pop()
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, item.name)
+      if (removed.has(file)) continue
+      if (++count >= cap) return count
+      if (item.isDirectory()) stack.push(file)
+    }
+  }
+  return count
 }
 
 async function configureClaudeHooks(ctx) {
