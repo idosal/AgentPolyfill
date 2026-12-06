@@ -1,3 +1,5 @@
+import { familyOff } from '../../core/src/bundle/family.ts';
+import { eventsFamily } from './events-family.ts';
 import { spawn } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, rmSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
@@ -74,7 +76,7 @@ export class WakeSidecar {
     }
     async tick(): Promise<void> {
         const env = settings(this.base, this.env);
-        if (env.MCP_EVENTS_OFF === '1' || !this.claim.claim('wake').owner) return;
+        if (familyOff(eventsFamily, env) || !this.claim.claim('wake').owner) return;
         const bin = findAgentapi(env);
         this.heartbeat(bin);
         if (!bin) return;
@@ -165,7 +167,7 @@ export async function runSidecar(base: string, env: NodeJS.ProcessEnv, log: (s: 
     const stop = () => { stopping = true; };
     process.on('SIGTERM', stop); process.on('SIGINT', stop);
     const heartbeat = setInterval(() => {
-        try { if (sidecar.claim.owns('wake') && settings(base, env).MCP_EVENTS_OFF !== '1') sidecar.heartbeat(findAgentapi(env)); } catch {}
+        try { if (sidecar.claim.owns('wake') && !familyOff(eventsFamily, settings(base, env))) sidecar.heartbeat(findAgentapi(env)); } catch {}
     }, HEARTBEAT_MS);
     try {
         while (!stopping && enabled()) {

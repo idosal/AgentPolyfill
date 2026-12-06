@@ -7,7 +7,7 @@
     {
       "from": "plugin/dist/server.mjs",
       "to": "server.mjs",
-      "sha256": "71a0011b096d44ddf3a00e263a524a416f788649b65178f14a6e52ea00ddd896"
+      "sha256": "2567cf880198c080a518643606d582ea1c59cfb5b3d6116f27c49a62a2de5439"
     },
     {
       "from": "version.json",
@@ -17,7 +17,7 @@
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",
       "to": "THIRD_PARTY_LICENSES.txt",
-      "sha256": "24049ad1aef90a54d95711fb1ade2c9c5893ec583577225beeedb287b73f0573"
+      "sha256": "d2b24be3597145c22f99250742c2519a09ef1d1c446bdeadaa254e33262ff950"
     },
     {
       "from": "LICENSE",

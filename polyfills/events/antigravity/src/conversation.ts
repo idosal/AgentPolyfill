@@ -1,9 +1,8 @@
-import { digestOf, ownArgs, redeemTicket, surfaceOf, TICKET_ARG, type Handler, type Surface, type Verdict } from '../../../server-cards/antigravity/src/gate.ts';
+import { surfaceOf, type Handler, type Verdict } from '../../../server-cards/antigravity/src/gate.ts';
 import { SERVER, TOOLS } from './words.ts';
 
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const conversationId = (v: unknown): string | undefined => typeof v === 'string' && UUID.test(v) ? v.toLowerCase() : undefined;
-export const callDigest = (tool: string, args: Record<string, unknown>) => digestOf({ tool, args: ownArgs(args) });
+import { callDigest, conversationId, redeemConversation as redeem } from './bundle-host.ts';
+export { callDigest, conversationId, UUID } from './bundle-host.ts';
 
 /** The most of each value the question shows; a watch with more is refused, not cut short. */
 export const MAX_SHOWN = { server: 64, event: 120, note: 200, filters: 200 } as const;
@@ -65,11 +64,5 @@ export const handlers = (off: boolean, publisher?: string): Record<string, Handl
     return { pass: 'This ticket identifies the conversation; Antigravity\'s usual MCP approval still applies.', digest: callDigest(t.name, args), meta };
 }]));
 
-export function redeemConversation(base: string, name: string, args: Record<string, unknown>, server = SERVER) {
-    const r = redeemTicket(base, args[TICKET_ARG], name, callDigest(name, args), Date.now(), server);
-    if (!r.ok) return r;
-    const id = conversationId(r.conversationId);
-    const s = r.meta?.surface;
-    const surface: Surface = s === 'app' || s === 'cli' || s === 'ide' ? s : 'unknown';
-    return id ? { ok: true as const, conversationId: id, surface, generation:r.meta?.generation } : { ok: false as const, why: 'the ticket has no UUID conversationId; no conversation was guessed' };
-}
+export const redeemConversation = (base: string, name: string, args: Record<string, unknown>, server = SERVER) =>
+    redeem(base, name, args, server);

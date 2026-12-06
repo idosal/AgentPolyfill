@@ -8,10 +8,11 @@ import { settings } from './settings.ts';
 import { ANTIGRAVITY, BUNDLE_FLAG, SERVER, TOOLS } from './words.ts';
 
 import { bundled, setChoice } from './bundle-main.ts';
-import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { eventsBundle } from './events-bundle.ts';
 configureHost(ANTIGRAVITY);
 const argv = process.argv.slice(2);
-const manual = argv.includes('--choice') || (existsSync(new URL('./version.json', import.meta.url)) && !argv.includes(BUNDLE_FLAG));
+const manual = eventsBundle.isChoice(fileURLToPath(import.meta.url), argv);
 const hook = !manual && argv.includes('--hook');
 const mode = hook ? argv[argv.indexOf('--hook') + 1] : undefined;
 if (hook) process.stdout.on('error', () => { process.exitCode = 0; });

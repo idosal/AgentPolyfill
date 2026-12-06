@@ -1,7 +1,7 @@
 import { resolve, dirname } from 'node:path';
 import { configPath, readConfig } from '../../../server-cards/antigravity/src/antigravity.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
-import { BUNDLE_FLAG } from './words.ts';
+import { antigravityCopy } from '../../core/src/bundle/copyServer.ts';
 import { pluginServers } from './plugin-servers.ts';
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -40,7 +40,7 @@ export function serverTable(file: string, env: NodeJS.ProcessEnv, personal: Reco
                 omit('its args, env or cwd are not in the documented form'); continue;
             }
             const args = (v.args ?? []) as string[];
-            if (args[1] === BUNDLE_FLAG && args[0]?.endsWith('/server.mjs')) continue;
+            if (antigravityCopy(v)) continue;
             if (!Object.hasOwn(plugins, name) && [v.command, ...args].some(a => /(?:mcp-events|events[/\\]antigravity).*[/\\](?:server\.mjs|main\.ts)$/.test(a) || a === '${PLUGIN_ROOT}/dist/server.mjs' || a === process.argv[1])) {
                 omit('this is the Events plugin itself'); continue;
             }
