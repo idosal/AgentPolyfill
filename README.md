@@ -7,7 +7,7 @@ MCP server.
 <a href="https://agentpolyfill.com/media/launch.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="site/public/media/launch-poster.jpg">
-    <img src="docs/media/demos/launch.gif" alt="Five MCP workflows in Claude Code and Codex, including DOOM in the terminal and a Cloudflare error waking an idle agent.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/launch.gif" alt="Five MCP workflows in Claude Code and Codex, including DOOM in the terminal and a Cloudflare error waking an idle agent.">
   </picture>
 </a>
 
@@ -26,9 +26,10 @@ It includes Apps, Events and Server Cards.
 ```
 
 **Codex** · With Codex 0.170+ and Node.js 20+, add the marketplace once, then install Events and Skills for the examples below.
+The two `--sparse` paths fetch the plugins alone; without them Codex downloads the whole repository and its history.
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-events@agent-polyfill
 codex plugin add mcp-skills@agent-polyfill
 ```

@@ -36,7 +36,7 @@ After a restart, open the full installed list. The helper rechecks remembered pu
 
 Eligible addresses include public HTTPS hosts at `/mcp`, `/api/mcp`, and supported versioned paths such as `/api/v2/mcp` and `/mcp/v3`, with an optional trailing slash and the exact `?login` flag. The reader rejects redirects and nonpublic resolved addresses. The flag selects the publisher endpoint. Access still depends on the authorization available to the reader.
 
-[Watch a public skill read in Grok Bot 1.4.0](../../../docs/media/demos/muse-grok/grok-skills-in-chat.mp4). The live segment shows the declined read. The final segment opens the saved approval and answer from the same conversation. The test publisher recorded zero reads on decline, then one read of the camera guide on approval.
+[Watch a public skill read in Grok Bot 1.4.0](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/muse-grok/grok-skills-in-chat.mp4). The live segment shows the declined read. The final segment opens the saved approval and answer from the same conversation. The test publisher recorded zero reads on decline, then one read of the camera guide on approval.
 
 ### Run a dedicated public reader
 

@@ -7,7 +7,7 @@ Antigravity App, an optional sidecar can also wake the conversation.
 <a href="https://agentpolyfill.com/media/events.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/events.jpg">
-    <img src="../../../docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
   </picture>
 </a>
 

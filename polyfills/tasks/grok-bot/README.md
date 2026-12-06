@@ -10,22 +10,22 @@ Both recordings use the same connector in Grok Bot 1.4.0 for macOS.
 
 ## Badge proof
 
-<a href="../../../docs/media/demos/muse-grok/grok-tasks-badge.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/muse-grok/grok-tasks-badge.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/muse-grok/grok-tasks-badge.jpg">
-    <img src="../../../docs/media/demos/muse-grok/grok-tasks-badge.gif" alt="Grok offers blue or green ink, asks before forwarding Blue, and returns the print job’s receipt.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/muse-grok/grok-tasks-badge.gif" alt="Grok offers blue or green ink, asks before forwarding Blue, and returns the print job’s receipt.">
   </picture>
 </a>
 
-[Watch the badge proof (24 seconds)](../../../docs/media/demos/muse-grok/grok-tasks-badge.mp4).
+[Watch the badge proof (24 seconds)](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/muse-grok/grok-tasks-badge.mp4).
 
 ## Report export
 
-<a href="../../../docs/media/demos/muse-grok/grok-tasks-report.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/muse-grok/grok-tasks-report.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/muse-grok/grok-tasks-report.jpg">
-    <img src="../../../docs/media/demos/muse-grok/grok-tasks-report.gif" alt="Grok offers PDF or CSV, asks before forwarding CSV, and shows the FastMCP sample job’s completion message.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/muse-grok/grok-tasks-report.gif" alt="Grok offers PDF or CSV, asks before forwarding CSV, and shows the FastMCP sample job’s completion message.">
   </picture>
 </a>
 
-[Watch the report export (24 seconds)](../../../docs/media/demos/muse-grok/grok-tasks-report.mp4).
+[Watch the report export (24 seconds)](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/muse-grok/grok-tasks-report.mp4).

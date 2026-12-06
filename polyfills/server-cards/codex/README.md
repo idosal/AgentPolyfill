@@ -7,7 +7,7 @@ own MCP configuration.
 <a href="https://agentpolyfill.com/media/server-cards.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/server-cards.jpg">
-    <img src="../../../docs/media/demos/server-cards.gif" alt="Claude Code and Codex discover Neon’s MCP servers by domain and add Neon Docs after approval.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/server-cards.gif" alt="Claude Code and Codex discover Neon’s MCP servers by domain and add Neon Docs after approval.">
   </picture>
 </a>
 
@@ -45,7 +45,7 @@ Ask “What MCP servers does neon.com publish?” Choose a remote and ask to add
 
 The plugin offers links for Streamable HTTP remotes without headers or secrets. Discovery also shows other remotes. The plugin checks the user and current workspace MCP files for a name collision when preparing a link. Cursor may replace a same-name entry if your settings change before you open the link. Generate a fresh link after editing your configuration. Disable the plugin or set `MCP_SERVER_CARDS_DISABLED=1` for its process to turn off both tools.
 
-[Watch the Cursor install review](../../../docs/media/demos/cursor-server-cards.mp4) · [What the plugin reads and sends](SECURITY.md#cursor-install-link)
+[Watch the Cursor install review](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/cursor-server-cards.mp4) · [What the plugin reads and sends](SECURITY.md#cursor-install-link)
 
 [Cursor local plugins](https://cursor.com/docs/plugins#test-plugins-locally) · [Cursor install links](https://cursor.com/docs/mcp/install-links)
 
@@ -54,7 +54,7 @@ The plugin offers links for Streamable HTTP remotes without headers or secrets. 
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add mcp-server-cards@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add mcp-server-cards@agent-polyfill
 ```
 
 The first command adds the [AgentPolyfill](../../../README.md) marketplace

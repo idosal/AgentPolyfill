@@ -31,10 +31,12 @@ Claude Code 2.1.332 added native Skills support in beta. See the
 ### Codex
 
 Use Codex 0.170+ with Node.js 20+ on its `PATH`. Skills was tested on Codex
-0.172. Add the marketplace once, then run the install commands you need:
+0.172. Add the marketplace once, then run the install commands you need. The
+two `--sparse` paths fetch the plugins alone; without them Codex downloads the
+whole repository and its history:
 
 ```sh
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-events@agent-polyfill
 codex plugin add mcp-skills@agent-polyfill
 codex plugin add mcp-server-cards@agent-polyfill

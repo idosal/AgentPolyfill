@@ -1,5 +1,5 @@
 {
-  "release": "https://github.com/idosal/AgentPolyfill/releases/download/site-media/",
+  "store": "https://raw.githubusercontent.com/idosal/AgentPolyfill/04579359f2fe279ad55c19c534d2887a72e5f762/",
   "launch": {
     "file": "launch.mp4",
     "poster": "launch-poster.jpg",
@@ -116,15 +116,18 @@
   "copy": [
     {
       "file": "cursor-server-cards.mp4",
-      "from": "docs/media/demos/cursor-server-cards.mp4"
+      "from": "docs/media/demos/cursor-server-cards.mp4",
+      "sha256": "799050694043368a9d20c2edeb9c73272b07b023e9e8475b992b50276ef03681"
     },
     {
       "file": "events-deploys.mp4",
-      "from": "polyfills/events/claude-code/docs/media/demo.mp4"
+      "from": "polyfills/events/claude-code/docs/media/demo.mp4",
+      "sha256": "25e761e2e5c3cfeee8986052d19cb67c9d357eb4cc66311291f3fc8fba122f9f"
     },
     {
       "file": "tasks-codex.mp4",
-      "from": "docs/media/demos/tasks-codex.mp4"
+      "from": "docs/media/demos/tasks-codex.mp4",
+      "sha256": "26ab60b6431582c3967c47aa236ca5061f5860800ba1814dc8b6faf2b5ad4738"
     },
     {
       "file": "tasks-codex.jpg",
@@ -132,7 +135,8 @@
     },
     {
       "file": "grok-tasks-badge.mp4",
-      "from": "docs/media/demos/muse-grok/grok-tasks-badge.mp4"
+      "from": "docs/media/demos/muse-grok/grok-tasks-badge.mp4",
+      "sha256": "5f831867a5d61c271e2abcdc8e3d1e872275dbfad0984aa093df801c041d4002"
     },
     {
       "file": "grok-tasks-badge.jpg",
@@ -140,7 +144,8 @@
     },
     {
       "file": "grok-tasks-report.mp4",
-      "from": "docs/media/demos/muse-grok/grok-tasks-report.mp4"
+      "from": "docs/media/demos/muse-grok/grok-tasks-report.mp4",
+      "sha256": "924ae21459d98f174d5d2254d5ef39042731c3df659298e82ecea55f143bbcc5"
     },
     {
       "file": "grok-tasks-report.jpg",
@@ -148,7 +153,8 @@
     },
     {
       "file": "grok-skills-in-chat.mp4",
-      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.mp4"
+      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.mp4",
+      "sha256": "43c4e5c185d3bcc070db783a5bab393d8b25d02b5c36b618bd8474a4ae40a78d"
     },
     {
       "file": "grok-skills-in-chat.jpg",

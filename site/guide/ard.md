@@ -83,7 +83,7 @@ It implements ARD v0.91 at commit `f073b1ea9b`: §5.1 (domain discovery), §5.3
 ```
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add ard-discovery@agent-polyfill
 ```
 
