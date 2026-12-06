@@ -1,10 +1,11 @@
 // Helper process lifecycle, discovery, HTTP transport, and incoming messages.
 
 import type { EngineInterface, On } from 'claude-code'
+import { scope, serves, publisher, serverOwner } from './scope'
 import { pluginServer } from './plugin-servers'
 import type { HelperEndpoint, HelperMessage, UiTool, View } from './state'
 import { allowDownload, allowTool, appMessage, onNotify, openLink, plainText } from './consent'
-import { allowedForSession, discovered, earlyCalls, isLive, linksAllowed, messagesAllowed, modelContext, ranCalls, seenCalls, state, views } from './state'
+import { allowedForSession, discovered, earlyCalls, isLive, linksAllowed, messagesAllowed, modelContext, openings, partialArgs, ranCalls, seenCalls, state, views, withheldCalls } from './state'
 import { loadRowsSeen, paneId, restoreViews, saveViews, setDisplay, showPicture, sleepWhenAnswered, trimClosed } from './views'
 
 /**
@@ -23,7 +24,7 @@ export function registerHelperHooks(on: On) {
     // starts writing it (see the turn.step hook): a session that calls no
     // MCP tool never runs it. Learning whether the tool has an app then
     // happens while Claude is still writing the call.
-    if (state.isActive) {
+    if (state.isActive && !scope) {
       void loadRowsSeen($)
       // After a reload of this code (an update mid-session): the views it had.
       void restoreViews($)
@@ -45,6 +46,8 @@ export function registerHelperHooks(on: On) {
     ranCalls.clear()
     seenCalls.clear()
     earlyCalls.clear()
+    // The kit closes each bundled publisher before releasing its claim.
+    if (scope) return next(e)
     const open = [...views.values()].filter((v) => v.status === 'live' || v.status === 'opening')
     for (const view of open) view.status = 'closed'
     saveViews($)
@@ -72,9 +75,55 @@ const appCalls = new Map<string, Promise<Awaited<ReturnType<EngineInterface['mcp
 const revocations = new Map<string, number>()
 const admitted = new Set<string>()
 
+let renderer: ReturnType<EngineInterface['process']['spawn']> | undefined
+
+/** Release the publisher's connections, views and grants before another copy can claim it. */
+export async function releaseOwner($: EngineInterface, owner: string) {
+  const closing: Promise<unknown>[] = []
+  for (const [id, view] of views) {
+    if (serverOwner(view.server) !== owner) continue
+    view.approve(false)
+    views.delete(id)
+    openings.delete(id)
+    partialArgs.delete(id)
+    withheldCalls.delete(id)
+    earlyCalls.delete(id)
+    seenCalls.delete(id)
+    ranCalls.delete(id)
+    modelContext.delete(id)
+    if (view.display === 'pip') closing.push($.ui.close({ id: paneId(view) }))
+    if (state.helperSocket && (view.status === 'opening' || view.status === 'live')) {
+      closing.push(helper($, '/close', { viewId: id, gen: view.gen }).then(answer => {
+        if (!answer.ok) throw Error('Apps could not close the view.')
+      }))
+    }
+  }
+  for (const server of new Set([...admitted, ...discovered.keys()])) {
+    if (serverOwner(server) !== owner) continue
+    const revoked = revoke($, server, true)
+    if (revoked) closing.push(revoked)
+    discovered.delete(server)
+    state.serversWithApps.delete(server)
+    state.toolNames.delete(server)
+    state.readOnlyTools.delete(server)
+  }
+  for (const grants of [allowedForSession, linksAllowed, messagesAllowed]) {
+    for (const key of grants) if (serverOwner(key) === owner) grants.delete(key)
+  }
+  // If a live helper cannot confirm teardown, ending it also closes its connections.
+  const stopped = await Promise.allSettled(closing)
+  if ((!scope?.members.size || stopped.some(item => item.status === 'rejected')) && state.helperSocket) {
+    await state.helperSocket.catch(() => {})
+    await renderer?.return({ code: null, signal: null })
+  }
+  $.ui.invalidate('ui.render')
+}
+
 /** Claude Code's verdict on `server`, asked now; a no tells the helper (/revoke). */
 export async function verdict($: EngineInterface, server: string): Promise<{ used: boolean; epoch: number; pluginConfig?: Record<string, unknown> }> {
   const epoch = revocations.get(server) ?? 0
+  const member = publisher(server)
+  if (scope && !member) return { used: false, epoch }
   const plugin = server.startsWith('plugin:') ? await pluginServer($, server) : undefined
   if (server.startsWith('plugin_') || (server.startsWith('plugin:') && !plugin)) {
     revoke($, server)
@@ -99,7 +148,7 @@ export async function verdict($: EngineInterface, server: string): Promise<{ use
     return { used: false, epoch }
   }
   // A no heard while this was asked outranks it.
-  if ((revocations.get(server) ?? 0) !== epoch) return { used: false, epoch }
+  if (publisher(server) !== member || (revocations.get(server) ?? 0) !== epoch) return { used: false, epoch }
   admitted.add(server)
   return { used: true, epoch, pluginConfig: plugin?.config }
 }
@@ -122,11 +171,13 @@ export function usedByClaudeCode($: EngineInterface, server: string): Promise<bo
  * sends it nothing on a yes given before this. Not sent to a helper that
  * holds nothing of the server's, nor does it start one.
  */
-function revoke($: EngineInterface, server: string) {
+function revoke($: EngineInterface, server: string, withdrawing = false) {
   const epoch = (revocations.get(server) ?? 0) + 1
   revocations.set(server, epoch)
-  if (!admitted.delete(server) || !state.helperSocket) return
-  void request($, '/revoke', { server, epoch }).catch((error) =>
+  if ((!admitted.delete(server) && !withdrawing) || !state.helperSocket) return
+  const sent = request($, '/revoke', { server, epoch })
+  if (withdrawing) return sent.then(answer => { if (!answer.ok) throw Error('Apps could not release the server.') })
+  return sent.catch((error) =>
     $.ui.log(`mcp-apps-cli: /revoke failed: ${String(error)}`, { to: 'debug' }),
   )
 }
@@ -161,7 +212,9 @@ const SERVER_ROUTES = new Set(['/discover', '/prewarm', '/open'])
 export function discover($: EngineInterface, server: string) {
   let found = discovered.get(server)
   if (!found) {
+    const member = publisher(server)
     found = helper($, '/discover', { server }).then((answer) => {
+      if (scope && (!member || publisher(server) !== member)) throw Error('The publisher is off.')
       if (!answer.ok) throw new Error(String(answer.error))
       const tools = (answer.tools ?? {}) as Record<string, UiTool>
       state.serversWithApps.set(server, Object.keys(tools).length > 0)
@@ -173,7 +226,7 @@ export function discover($: EngineInterface, server: string) {
       state.toolNames.set(server, new Set(Object.keys(definitions)))
       return tools
     })
-    found.catch(() => discovered.delete(server))
+    found.catch(() => { if (discovered.get(server) === found) discovered.delete(server) })
     discovered.set(server, found)
   }
   return found
@@ -229,7 +282,8 @@ async function request($: EngineInterface, route: string, body: unknown) {
     if (!checked?.used) throw new Error(`Claude Code is not using an MCP server named ${JSON.stringify(plainText(server))} in this session`)
     if (checked.pluginConfig) body = { ...body as object, pluginConfig: checked.pluginConfig }
   }
-  const where = await startHelper($)
+  const where = await (state.helperSocket ?? startHelper($))
+  if (typeof server === 'string' && !serves(server)) throw Error('The publisher is off.')
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-mcp-apps-cli-token': where.token }
   const init =
     'socketPath' in where
@@ -272,14 +326,15 @@ class NoHelper extends Error {}
 async function helperArgv($: EngineInterface, env: Record<string, string>): Promise<string[]> {
   const key = await platformKey($, env)
   const windows = key.startsWith('win32')
-  const carried = `${$.plugin.root}/helper/bin/${key}/${BINARY}${windows ? '.exe' : ''}`
+  const carried = `${scope?.folder ?? $.plugin.root}/helper/bin/${key}/${BINARY}${windows ? '.exe' : ''}`
   if (!(await $.fs.exists(carried).catch(() => false))) {
     throw new NoHelper(`this plugin has no helper for this machine (${key})`)
   }
   if (windows || (await runnable($, carried))) return [carried]
   const data = env.CLAUDE_PLUGIN_DATA
   if (!data) throw new NoHelper("the plugin's helper isn't executable, and there's no plugin data folder to fix that in")
-  const folder = `${data}/helper-bin/${key}`
+  const cache = `${data}/helper-bin`
+  const folder = scope ? `${cache}/${scope.version}/${key}` : `${cache}/${key}`
   const copy = `${folder}/${BINARY}`
   const [from, to] = await Promise.all([$.fs.stat(carried).catch(() => undefined), $.fs.stat(copy).catch(() => undefined)])
   // Copied before: reused only if it is this plugin's binary byte for byte
@@ -296,7 +351,7 @@ async function helperArgv($: EngineInterface, env: Record<string, string>): Prom
   // the person can open. A step that fails leaves no temporary behind.
   const temporary = `${folder}/.copy-${crypto.randomUUID()}`
   await run(['mkdir', '-p', folder])
-  await run(['chmod', '700', data, `${data}/helper-bin`, folder])
+  await run(['chmod', '700', data, cache, ...(scope ? [`${cache}/${scope.version}`] : []), folder])
   try {
     await run(['cp', '-p', carried, temporary])
     await run(['chmod', '755', temporary])
@@ -309,23 +364,31 @@ async function helperArgv($: EngineInterface, env: Record<string, string>): Prom
 }
 
 /** A file this user may run (macOS and Linux). */
-const runnable = ($: EngineInterface, path: string) =>
-  $.process.run(['test', '-x', path]).then(
+function runnable($: EngineInterface, path: string) {
+  return $.process.run(['test', '-x', path]).then(
     (result) => result.exitCode === 0,
     () => false,
   )
+}
 
 function startHelper($: EngineInterface): Promise<HelperEndpoint> {
+  if (scope && !scope.members.size) return Promise.reject(Error('Apps is off.'))
   if (state.helperSocket) return state.helperSocket
   state.helperSocket = new Promise<HelperEndpoint>((resolve, reject) => {
     void (async () => {
       let ready = false
       try {
         // CLAUDE_PLUGIN_DATA among them: where the helper keeps view stores.
-        const env = await $.process.hookEnv().catch(() => ({}) as Record<string, string>)
+        const env = { ...await $.process.hookEnv().catch(() => ({} as Record<string, string>)) }
+        if (scope) {
+          env.CLAUDE_PLUGIN_DATA = scope.data
+          const storage = await $.env.get('MCP_APPS_CLI_STORAGE_DIR').catch(() => undefined)
+          env.MCP_APPS_CLI_STORAGE_DIR = storage === 'off' ? 'off' : scope.data + '/views'
+        }
         let failure: unknown
         try {
           const argv = await helperArgv($, env)
+          if (scope && !scope.members.size) throw Error('Apps is off.')
           failure = await runHelper($, argv, env, (endpoint) => {
             ready = true
             resolve(endpoint)
@@ -334,7 +397,7 @@ function startHelper($: EngineInterface): Promise<HelperEndpoint> {
           failure = error
         }
         // No helper for this machine, or it couldn't start: said once a session.
-        if (!ready && !state.helperProblemShown) {
+        if (!ready && (!scope || scope.members.size) && !state.helperProblemShown) {
           state.helperProblemShown = true
           const why = plainText(failure instanceof Error ? failure.message : String(failure))
           $.ui.log(`mcp-apps-cli: the helper didn't start: ${why}`, { to: 'debug' })
@@ -376,6 +439,7 @@ async function runHelper(
   let failure: unknown = new Error('the helper exited before it was ready')
   try {
     const child = $.process.spawn({ argv, env })
+    if (scope) renderer = child
     for await (const piece of child) {
       if (piece.stream === 'stderr') {
         // Lines may carry an app's console text: no control characters.
@@ -419,6 +483,7 @@ async function runHelper(
   } catch (error) {
     failure = error
   }
+  renderer = undefined
   return ready ? undefined : failure
 }
 

@@ -1,0 +1,210 @@
+{
+  "extension": "apps",
+  "host": "claude-code",
+  "version": "0.1.7",
+  "folder": "vendor/apps",
+  "files": [
+    {
+      "from": "bundle/hooks/apps-bundled.tsx",
+      "to": "hooks/apps-bundled.tsx",
+      "sha256": "39fb017cbafd3c722e4868073d1a5eb57155d56fef6eae05c7f954e2ccbc63ee"
+    },
+    {
+      "from": "bundle/hooks/browser.ts",
+      "to": "hooks/browser.ts",
+      "sha256": "271686bf362878a155e60ac70f1ac0d3a9e719cd09fd0b55639f467873c2258b"
+    },
+    {
+      "from": "bundle/hooks/bundle-host.ts",
+      "to": "hooks/bundle-host.ts",
+      "sha256": "01b4e72100537c31d78dbe470f555554f53960c2c20041aa8323af2d77c70a4c"
+    },
+    {
+      "from": "bundle/hooks/consent.ts",
+      "to": "hooks/consent.ts",
+      "sha256": "169e13bf627d9edd53a1512f13addd83d6d2a30fbfb9091f663fe82748693575"
+    },
+    {
+      "from": "bundle/hooks/family.ts",
+      "to": "hooks/family.ts",
+      "sha256": "3ec6782f19b23efed8bcce1f80a3dbbffb9cf50afb617d90dd10d8a847816aaf"
+    },
+    {
+      "from": "bundle/hooks/fullscreen.ts",
+      "to": "hooks/fullscreen.ts",
+      "sha256": "16c87cf55062f84996df1d7ac3df74e3b54db3d9d5231bf44a65f72c428da6b0"
+    },
+    {
+      "from": "bundle/hooks/helper.ts",
+      "to": "hooks/helper.ts",
+      "sha256": "bd7488bff7165635843f6db3227755a9d8a25ac9ef35b57bc0286fa2e690dd79"
+    },
+    {
+      "from": "bundle/hooks/paint.tsx",
+      "to": "hooks/paint.tsx",
+      "sha256": "74324766050fac6fcee5a18ddfbb29db6b015ffa9e2a27fe64ff63fa8052417a"
+    },
+    {
+      "from": "bundle/hooks/plugin-servers.ts",
+      "to": "hooks/plugin-servers.ts",
+      "sha256": "863dce0dca8ab5aa391c5cedf64057243941c2fa3e2fe8cb4c523a7d8404e0bf"
+    },
+    {
+      "from": "bundle/hooks/register.tsx",
+      "to": "hooks/register.tsx",
+      "sha256": "069667c9a725ea75c9c8061c0efd7d900ae2de0ef9230eb2a0ffa87ae8cb1d81"
+    },
+    {
+      "from": "bundle/hooks/release.ts",
+      "to": "hooks/release.ts",
+      "sha256": "1f679472913143960dfd0b2cb73b2275244043f1b093794f30e811c52e5df04b"
+    },
+    {
+      "from": "bundle/hooks/scope.ts",
+      "to": "hooks/scope.ts",
+      "sha256": "e5998d8404dac3c9fc758ef700a7f7714cceb9dfef953fc57e52de6ef5ef8749"
+    },
+    {
+      "from": "bundle/hooks/settings.ts",
+      "to": "hooks/settings.ts",
+      "sha256": "eee3d7f6cf45f4e92db701e5e903aa7db5ffde0fa333f36122ddf9ebda866777"
+    },
+    {
+      "from": "bundle/hooks/state.ts",
+      "to": "hooks/state.ts",
+      "sha256": "3b66cc1d571834b82845fbfe78c38989ccd27a62905b6fec700275789acf3c18"
+    },
+    {
+      "from": "bundle/hooks/stream.ts",
+      "to": "hooks/stream.ts",
+      "sha256": "b5f3f26d01f33bca4e3bcf29dbceea5dbe36bb9d9fa7d1cc986e615761d72e4d"
+    },
+    {
+      "from": "bundle/hooks/view-state.ts",
+      "to": "hooks/view-state.ts",
+      "sha256": "cc18880a2df9ff7ca1c1881fd917c780cd0a20e0d5ddd2d877f5d9088dca7763"
+    },
+    {
+      "from": "bundle/hooks/view.tsx",
+      "to": "hooks/view.tsx",
+      "sha256": "dab988a493064de06f5d16a8fc1c07c6b51a95775dd94335f694b71d3ae17c0f"
+    },
+    {
+      "from": "bundle/hooks/views.tsx",
+      "to": "hooks/views.tsx",
+      "sha256": "19fe15ab41ca32472fd5c4989f0637bea002d06b7db5fd511647f042f5018ee6"
+    },
+    {
+      "from": "bundle/hooks/kit/bundle.ts",
+      "to": "hooks/kit/bundle.ts",
+      "sha256": "cc1502541c06e8d33622645d02b1cb4382eff7429b3f95ff951fa2b6f3dc62b7"
+    },
+    {
+      "from": "bundle/hooks/kit/discovery.ts",
+      "to": "hooks/kit/discovery.ts",
+      "sha256": "1cb8daea4401ece0d4540485a79c63eaa80736d0c92ceafe14b7929905bad188"
+    },
+    {
+      "from": "bundle/hooks/kit/host.ts",
+      "to": "hooks/kit/host.ts",
+      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+    },
+    {
+      "from": "bundle/hooks/kit/layout.ts",
+      "to": "hooks/kit/layout.ts",
+      "sha256": "c0fa95dac04b25d677971f1ca9f0040c7853f5c2b40045fc982c5eebc865a177"
+    },
+    {
+      "from": "bundle/hooks/kit/policy.js",
+      "to": "hooks/kit/policy.js",
+      "sha256": "72ee8cffb311c30ace19dbb1932c9de03502a46803e5c4cb17b0e80a1c79261f"
+    },
+    {
+      "from": "bundle/hooks/kit/policy.d.ts",
+      "to": "hooks/kit/policy.d.ts",
+      "sha256": "53c92a0b5c8b656a3c156de85cf039b4d7b968a2c9c13b22a220a21e1428f5f4"
+    },
+    {
+      "from": "bundle/types/index.d.ts",
+      "to": "types/index.d.ts",
+      "sha256": "a75ae970accd59daf4b138992dd481a4ea40d20c7f252e6b9c4001376c879705"
+    },
+    {
+      "from": "bundle/dist/claims.js",
+      "to": "dist/claims.js",
+      "sha256": "75f0ac8a9f38759631a40d8f4c5fdaf83bbc870fc77680169937d28b46b0c125"
+    },
+    {
+      "from": "bundle/dist/package.json",
+      "to": "dist/package.json",
+      "sha256": "65acbabffd0aa6986eda58d217c885664424a552c124eb3a596b47de2cf74fb8"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "fb2ca50bd41fb3fed8647f37c2cb0021b848e6266eb5ab26f2a0b579be6dba6d"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "a32e47e26ba174c73750f43a3cfcc77b927496b8bf163a3b3041fcfae6a665af"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "THIRD_PARTY_LICENSES.txt",
+      "to": "helper/THIRD_PARTY_LICENSES.txt",
+      "sha256": "c5bf92ae138917041717c5184111d8edd1fb47b48ca010327fcba6d0f07102e7"
+    },
+    {
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-helper-darwin-arm64",
+      "to": "helper/bin/darwin-arm64/mcp-apps-cli-helper",
+      "sha256": null,
+      "size": 1,
+      "mode": "755"
+    },
+    {
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-helper-darwin-x64",
+      "to": "helper/bin/darwin-x64/mcp-apps-cli-helper",
+      "sha256": null,
+      "size": 1,
+      "mode": "755"
+    },
+    {
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-helper-linux-x64",
+      "to": "helper/bin/linux-x64/mcp-apps-cli-helper",
+      "sha256": null,
+      "size": 1,
+      "mode": "755"
+    },
+    {
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-helper-linux-arm64",
+      "to": "helper/bin/linux-arm64/mcp-apps-cli-helper",
+      "sha256": null,
+      "size": 1,
+      "mode": "755"
+    },
+    {
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-helper-win32-x64.exe",
+      "to": "helper/bin/win32-x64/mcp-apps-cli-helper.exe",
+      "sha256": null,
+      "size": 1,
+      "mode": "755"
+    }
+  ],
+  "entry": {
+    "claudeHook": {
+      "file": "{folder}/hooks/apps-bundled.tsx",
+      "export": "register",
+      "as": "apps",
+      "hooks": "registerHooks",
+      "plugins": "sessionPlugins"
+    }
+  },
+  "settings": {
+    "ask": false
+  }
+}

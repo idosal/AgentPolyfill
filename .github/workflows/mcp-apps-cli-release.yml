@@ -258,13 +258,16 @@ jobs:
         with:
           subject-path: |
             dist/mcp-apps-cli-*.zip
+            dist/mcp-apps-cli-helper-*
             artifacts/helper-*/mcp-apps-cli-helper*
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/mcp-apps-cli-$VERSION.zip dist/mcp-apps-cli-$VERSION.zip.sha256 \
-            --title "mcp-apps-cli $VERSION" --notes "The Apps polyfill (mcp-apps-cli) with its helper for macOS (Apple Silicon, Intel), Linux (x64, Arm) and Windows x64. Installed through this repository's marketplace once its pull request is merged: \`claude plugin install mcp-apps-cli --marketplace $GITHUB_REPOSITORY\`."
+          # The helpers are also published one file each: a plugin that bundles
+          # Apps gets them from here (bundle-manifest.json lists each by hash).
+          gh release create "$GITHUB_REF_NAME" dist/mcp-apps-cli-$VERSION.zip dist/mcp-apps-cli-$VERSION.zip.sha256 dist/mcp-apps-cli-helper-* \
+            --title "mcp-apps-cli $VERSION" --notes "The Apps polyfill (mcp-apps-cli) with its helper for macOS (Apple Silicon, Intel), Linux (x64, Arm) and Windows x64. Installed through this repository's marketplace once its pull request is merged: \`claude plugin install mcp-apps-cli --marketplace $GITHUB_REPOSITORY\`. The helper files beside the zip are the ones a plugin that bundles Apps carries."
       # Only this plugin's source changes; the rest of the marketplace file,
       # the entry's description included, stays as it is. A pull request
       # opened with the workflow's token starts no workflows: close and
@@ -282,7 +285,17 @@ jobs:
           jq --slurpfile entry dist/marketplace-entry.json '.plugins |= map(if .name == $entry[0].name then .source = $entry[0].source else . end)' "$file" > "$RUNNER_TEMP/marketplace.json"
           mv "$RUNNER_TEMP/marketplace.json" "$file"
           git add "$file"
+          # The bundled copy's manifest gets each helper's hash and size, so
+          # the setup command can place them. Only when main is at this version.
+          manifest=polyfills/apps/claude-code/bundle-manifest.json
+          if [ -f "$manifest" ] && [ "$(jq -r .version "$manifest")" = "$VERSION" ]; then
+            jq --indent 2 --slurpfile built dist/bundle-manifest.json '
+              ($built[0].files | map(select(.url and .sha256) | {key: .url, value: {sha256, size}}) | from_entries) as $stamped
+              | .files |= map(if .url and $stamped[.url] then . + $stamped[.url] else . end)' "$manifest" > "$RUNNER_TEMP/bundle-manifest.json"
+            mv "$RUNNER_TEMP/bundle-manifest.json" "$manifest"
+            git add "$manifest"
+          fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Marketplace: mcp-apps-cli $VERSION"
           git push origin "$branch"
           gh pr create --base main --head "$branch" --title "Marketplace: mcp-apps-cli $VERSION" \
-            --body "Points the mcp-apps-cli entry of $file at the $GITHUB_REF_NAME release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256))."
+            --body "Points the mcp-apps-cli entry of $file at the $GITHUB_REF_NAME release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256)), and records each helper's hash and size in the bundled copy's manifest."

@@ -2,6 +2,8 @@
 // name loses punctuation, so it cannot identify a plugin or server by itself.
 import type { EngineInterface } from 'claude-code'
 
+import { scope } from './scope'
+
 type Table = Record<string, unknown>
 const object = (value: unknown): value is Table => !!value && typeof value === 'object' && !Array.isArray(value)
 const spelling = (name: string) => name.replace(/[^A-Za-z0-9_-]/g, '_')
@@ -162,7 +164,8 @@ export async function pluginServer($: EngineInterface, name: string): Promise<Pl
     const { scoped, row, owner, key, config } = matches[0]!
     if (name.startsWith('plugin:') && scoped !== name) return
     const id = String(row.id)
-    if (owner === $.plugin.name || owner === 'mcp-apps-cli' || !object(config)) return
+    const member = scope?.members.get(owner)
+    if ((scope ? !member : owner === $.plugin.name) || owner === 'mcp-apps-cli' || !object(config)) return
     if (!/^[\w-]+@[\w.-]+$/.test(id) || !/^[\w.-]+$/.test(key) || spelling(scoped).includes('__')) return
     if (rows.filter(r => (r.id as string).split('@')[0] === owner).length !== 1) return
     const path = row.readFromFolder ?? row.installPath
@@ -170,9 +173,10 @@ export async function pluginServer($: EngineInterface, name: string): Promise<Pl
     const stat = await $.fs.stat(path, { resolve: true })
     if (!stat.realPath || stat.kind !== 'dir') return
     const root = normalPath(stat.realPath)
-    if (root === normalPath($.plugin.root) || !(await declared($, root, owner, key, config))) return
+    if (member ? root !== normalPath(member.root) : root === normalPath($.plugin.root)) return
+    if (!(await declared($, root, owner, key, config))) return
     const resolved = await transport($, config, root, path, id)
-    if (!resolved) return
+    if (!resolved || (scope && scope.members.get(owner) !== member)) return
     const entry = { name: scoped, id, version: row.version, root, config: resolved }
     const prior = bindings.get(scoped)
     if (prior && !equal(prior, entry)) return

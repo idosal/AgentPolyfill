@@ -175,3 +175,18 @@ Please report security issues privately, through this repository's
 **Security → Report a vulnerability** form on GitHub, rather than in a public
 issue. Include what an attacker controls (an MCP server, an app's page, a
 repository you open, another local program) and what they gain.
+
+## Bundled Apps
+
+A bundled renderer accepts only servers whose declaring installation matches a
+publisher claimed by the Claude Code kit. Every server still passes the plugin
+declaration, transport and native connection checks. Claude's permission rules
+and the person's approvals for each view apply. Session grants use the full
+scoped server name. Withdrawing a publisher closes its views and releases its
+connections before the claim is returned.
+
+The elected renderer runs the helper carried by its own copy. Its private data
+and store keys are scoped to the Apps family and the plugin. Browser storage
+identifies each view by its scoped server and call. Binary assets are pinned by
+size and SHA-256 at release. A copy with unpublished digests is unavailable to
+the setup command.

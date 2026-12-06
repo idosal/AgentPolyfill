@@ -9,20 +9,22 @@ import { offerFullscreenSoon } from './fullscreen'
 import { terminalTheme } from './settings'
 import { permissionTool, pluginServer } from './plugin-servers'
 
+import { candidate, scope, serves } from './scope'
+
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
 
 async function toolParts($: EngineInterface, name: string) {
   const match = MCP_TOOL.exec(name)
   if (!match) return
   let [, server, tool] = match
-  if (!server || !tool || server.startsWith('plugin:')) return
+  if (!server || !candidate(server) || !tool || server.startsWith('plugin:')) return
   if (server.startsWith('plugin_')) {
     if (tool.startsWith('_') || tool.includes('__')) return
     const binding = await pluginServer($, server)
     if (!binding) return
     server = binding.name
   }
-  return { server, tool }
+  return serves(server) ? { server, tool } : undefined
 }
 
 // The keys a tool call carries beside the tool's own arguments.
@@ -35,6 +37,7 @@ const PARTIAL_MS = 100
 type Writing = { id: string; json: string; sentAt: number; dirty: boolean }
 
 export function registerToolHooks(on: On) {
+  const mcp = scope ? /^mcp__plugin_/ : /^mcp__/
   // Where MCP tools are deferred, Claude loads one through ToolSearch a
   // moment before it calls it. A loaded tool with an app gets the helper,
   // its server's discovery and Chrome started now, so its view's first
@@ -58,7 +61,7 @@ export function registerToolHooks(on: On) {
   // tool runs). A call that fails to run is cancelled in the app. Only MCP
   // tools: a hook here would keep any tool it may match out of the
   // background.
-  on('tool.run', { tool: /^mcp__/ }, async ($, e, next) => {
+  on('tool.run', { tool: mcp }, async ($, e, next) => {
     // A plugin's call ($.mcp.call: an app's own, through this plugin, or
     // another plugin's) comes back through these hooks too. It has no row of
     // its own and opens nothing: a view for it ran a hidden copy of the app,
@@ -112,9 +115,11 @@ export function registerToolHooks(on: On) {
     return ran
   })
 
-  on('tool.call', { tool: /^mcp__/ }, async ($, e, next) => {
+  on('tool.call', { tool: mcp }, async ($, e, next) => {
     // A plugin's call (see tool.run): nothing to track or tell the model.
     if (next.origin.plugin !== ENGINE) return next(e)
+    const scoped = scope && state.isActive ? await toolParts($, e.tool) : undefined
+    if (scope && !scoped) return next(e)
     if (e.tool_use_id) seenCalls.add(e.tool_use_id)
     const ran = await next(e)
     if (!state.isActive) return ran
@@ -138,7 +143,7 @@ export function registerToolHooks(on: On) {
     }
     try {
       if (ran.deny !== undefined || ran.isError) return ran
-      const match = await toolParts($, e.tool)
+      const match = scoped ?? await toolParts($, e.tool)
       if (!match) return ran
       const { server, tool } = match
       const hasApp = await Promise.race([
@@ -149,7 +154,7 @@ export function registerToolHooks(on: On) {
           () => new Promise<boolean>(() => {}),
         ),
       ])
-      if (hasApp) {
+      if (hasApp && serves(server)) {
         return {
           ...ran,
           context: [
@@ -186,9 +191,14 @@ export function registerStreamHooks(on: On) {
           // A new block: the ones before it are whole.
           flushAll()
           if (MCP_TOOL.test(chunk.name) && chunk.id) {
+            const scoped = scope ? await toolParts($, chunk.name) : undefined
+            if (scope && !scoped) {
+              yield chunk
+              continue
+            }
             writing.set(chunk.index, { id: chunk.id, json: '', sentAt: 0, dirty: false })
             const id = chunk.id
-            void toolParts($, chunk.name).then(match => match && openEarly($, id, match.server, match.tool))
+            void (scoped ? Promise.resolve(scoped) : toolParts($, chunk.name)).then(match => match && openEarly($, id, match.server, match.tool))
           }
         } else if (chunk.kind === 'input') {
           const call = writing.get(chunk.index)
@@ -263,7 +273,7 @@ function prewarm($: EngineInterface, server: string, tool: string, likely: boole
   return usedByClaudeCode($, server)
     .then((used) => {
       if (!used) return
-      if (!likely) return helper($, '/prewarm', {})
+      if (!likely) return helper($, '/prewarm', scope ? { server } : {})
       return terminalTheme($).then((theme) => helper($, '/prewarm', { server, tool, theme }))
     })
     .catch(() => {})

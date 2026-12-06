@@ -7,7 +7,8 @@
 
 import type { EngineInterface } from 'claude-code'
 import { helper } from './helper'
-import { state, views } from './state'
+import { scope, storeKey } from './scope'
+import { state, views, type View } from './state'
 import { reopenView } from './views'
 
 const ASKED_KEY = 'browserOffer'
@@ -15,13 +16,14 @@ const FETCH = 'Download it'
 const LATER = 'Not now'
 
 /** A view failed to open: if no browser is why, the person may be asked (once a session at most). */
-export function noteOpenFailed($: EngineInterface) {
+export function noteOpenFailed($: EngineInterface, view: View) {
   if (state.browserOffer !== undefined || state.settings.offerBrowser === 'never') return
   state.browserOffer = 'checking'
-  void offer($).catch((error: unknown) => $.ui.log(`mcp-apps-cli: browser offer: ${String(error)}`, { to: 'debug' }))
+  void offer($, view).catch((error: unknown) => $.ui.log(`mcp-apps-cli: browser offer: ${String(error)}`, { to: 'debug' }))
 }
 
-async function offer($: EngineInterface) {
+async function offer($: EngineInterface, view: View) {
+  const current = () => !scope || views.get(view.id) === view
   // Only when the helper finds no browser, and Chrome for Testing builds the shell for this machine.
   const status = (await helper($, '/browser', {}).catch(() => undefined)) as { ok?: unknown; found?: unknown; fetchable?: unknown } | undefined
   if (status?.ok !== true || status.found !== false || status.fetchable !== true) {
@@ -30,21 +32,21 @@ async function offer($: EngineInterface) {
   }
   state.browserOffer = 'done'
   // Asked before, ever (or no store to remember it in): not again.
-  const asked = await $.store.get(ASKED_KEY).then(
+  const asked = await $.store.get(storeKey(ASKED_KEY)).then(
     (value) => value !== undefined,
     () => true,
   )
-  if (asked) return
-  if (!(await $.store.set(ASKED_KEY, 'asked').then(() => true, () => false))) return
+  if (asked || !current()) return
+  if (!(await $.store.set(storeKey(ASKED_KEY), 'asked').then(() => true, () => false))) return
   const question =
     'MCP App views need a browser, and none is installed. Download one for them? ' +
     "It's Chrome for Testing's headless shell, from Google, about 100 MB, kept in this plugin's folder and updated when a new version is out."
   // Not now first: a stray Enter fetches nothing.
-  const turn = state.asking.then(() => $.ui.ask(question, { options: [LATER, FETCH], header: 'MCP App' }))
+  const turn = state.asking.then(() => current() ? $.ui.ask(question, { options: [LATER, FETCH], header: 'MCP App' }) : LATER)
   state.asking = turn.catch(() => {})
   const answer = await turn.catch(() => LATER)
-  if (answer !== FETCH) return
-  await $.store.set(ASKED_KEY, 'fetched').catch(() => {})
+  if (answer !== FETCH || !current()) return
+  await $.store.set(storeKey(ASKED_KEY), 'fetched').catch(() => {})
   $.ui.toast('Downloading a browser for app views (about 100 MB)…')
   const got = (await helper($, '/fetch-browser', {}).catch((error: unknown) => ({ ok: false, error: String(error) }))) as {
     ok?: unknown

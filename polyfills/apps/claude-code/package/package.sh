@@ -117,6 +117,7 @@ EOF
 if command -v claude >/dev/null 2>&1; then
   claude plugin validate "$plugin" >/dev/null || { echo "claude plugin validate failed on the packed plugin" >&2; exit 1; }
 fi
+node "$root/package/bundle-assets.mjs" "$root/bundle-manifest.json" "$plugin" "$out" "$version"
 size=$(wc -c < "$out/$name.zip" | tr -d ' ')
 echo "$out/$name.zip ($size bytes; helpers:$found)"
 echo "sha256 $sha"

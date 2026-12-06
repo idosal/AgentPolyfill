@@ -352,3 +352,25 @@ Releases are built on GitHub Actions
 Apache-2.0 ([LICENSE](../../../LICENSE)). The helper includes third-party
 crates and npm packages under their own licenses:
 [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
+
+## Bundle Apps in another plugin
+
+From the AgentPolyfill checkout, run the following command once the matching
+Apps release has published its five helpers.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host claude-code apps
+```
+
+Setup installs the files under `vendor/apps` and registers
+`hooks/apps-bundled.tsx`. Reserve `/<plugin>-apps` in the owning plugin.
+Its declared MCP servers can show views. The [bundle manifest](bundle-manifest.json)
+lists the hook files and release assets.
+
+The copy uses the full plugin's default view and approval settings. The owner's
+`vendor/apps/bundle.json` accepts the common `ask` and `combine` settings.
+Structured results from text stays off. The copy starts without a question
+unless the owner sets `ask` to true. A native helper session for the bundled
+copy has yet to be confirmed.
+
+[Bundled copies guide](https://agentpolyfill.com/guide/bundled-copies)

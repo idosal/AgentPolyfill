@@ -1,6 +1,9 @@
 // View lifecycle, terminal rendering, input, sizing, and picture updates.
 
 import type { Elements, EngineInterface, On } from 'claude-code'
+import { elementKey, publisher, scope, serves, serverOwner, storeKey } from './scope'
+import { pluginServer } from './plugin-servers'
+import { readViews, writeViews } from './view-state'
 import type { SavedJson, SavedView } from '../types'
 import type { ClientPost, Display, Frame, ImageFrame, Run, UiTool, View, ViewCall } from './state'
 import { discover, helper, send } from './helper'
@@ -45,8 +48,8 @@ const DIM = 4
 
 export function registerViewHooks(on: On) {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    noteScreenRows($, e.viewport?.rows)
     const view = views.get(e.props.tool_use_id)
+    if (!scope || view) noteScreenRows($, e.viewport?.rows)
     if (!view || e.surface !== 'terminal') return next(e)
     const elements = $.ui.resolve(e)
     const fullscreen = e.viewport?.isFullscreen !== false
@@ -70,10 +73,10 @@ export function registerViewHooks(on: On) {
   // Keep that line and draw the run's app views under it; the ctrl+o
   // transcript draws each call as a ToolUse row instead, handled above.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
-    noteScreenRows($, e.viewport?.rows)
     const inGroup = e.props.calls
       .map((call) => (call.tool_use_id ? views.get(call.tool_use_id) : undefined))
       .filter((view): view is View => view !== undefined)
+    if (!scope || inGroup.length) noteScreenRows($, e.viewport?.rows)
     if (inGroup.length === 0 || e.props.isExpanded || e.surface !== 'terminal') return next(e)
     const elements = $.ui.resolve(e)
     const fullscreen = e.viewport?.isFullscreen !== false
@@ -133,10 +136,10 @@ export function registerViewHooks(on: On) {
   })
 
   on('ui.message', async ($, e, next) => {
-    if (!e.element.startsWith('app-')) return next(e)
+    if (!e.element.startsWith(elementKey('app-'))) return next(e)
     const data = e.data as ClientPost
     const view = views.get(data.id)
-    if (!view) return {}
+    if (!view) return scope ? next(e) : {}
     for (const event of data.events ?? []) {
       if (event.seq <= view.ack) continue
       view.ack = event.seq
@@ -144,7 +147,7 @@ export function registerViewHooks(on: On) {
       const { seq: _seq, ...rest } = event
       // Claude Code pins a Client scrolled partly off the top to the top row,
       // so its rows read that many too few: add back what is hidden.
-      const hidden = e.element.startsWith('app-pane-') ? 0 : view.hidden ?? 0
+      const hidden = e.element.startsWith(elementKey('app-pane-')) ? 0 : view.hidden ?? 0
       if (hidden && rest.kind === 'pointer') {
         const pointer = rest as unknown as { y: number; fine?: { x: number; y: number } }
         pointer.y += hidden
@@ -158,7 +161,7 @@ export function registerViewHooks(on: On) {
     // Taken once a picture is in: the input layer goes in before it (see
     // viewBlock), and the first picture still comes at the guessed width.
     const drawn = view.mode === 'image' ? view.image : view.frame
-    if (data.cols > 0 && !e.element.startsWith('app-pane-')) {
+    if (data.cols > 0 && !e.element.startsWith(elementKey('app-pane-'))) {
       // Kept until a picture is in: the input layer reports a width only
       // when it changes (see view.tsx), and the first picture applies it.
       view.clientCols = data.cols
@@ -247,7 +250,7 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
   const offers = (mode: Display) => view.status === 'live' && view.display !== mode && (!view.modes || view.modes.includes(mode))
   const control = (mode: Display, label: string) =>
     Button({
-      key: `${mode}-${view.id}`,
+      key: elementKey(`${mode}-${view.id}`),
       label,
       plain: true,
       dimColor: true,
@@ -256,7 +259,7 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
   const use =
     fullscreen && !active && view.status === 'live' && view.display !== 'pip'
       ? Button({
-          key: `use-${view.id}`,
+          key: elementKey(`use-${view.id}`),
           label: 'use it',
           plain: true,
           dimColor: true,
@@ -273,7 +276,7 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
     decided(view.call) &&
     (view.call.result !== undefined || view.call.cancelled !== undefined || view.closedWhy !== undefined)
       ? Button({
-          key: `reopen-${view.id}`,
+          key: elementKey(`reopen-${view.id}`),
           label: 'reopen',
           plain: true,
           dimColor: true,
@@ -285,7 +288,7 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
   const esc =
     fullscreen && active && view.status === 'live' && view.display !== 'pip'
       ? Button({
-          key: `esc-${view.id}`,
+          key: elementKey(`esc-${view.id}`),
           label: 'esc',
           plain: true,
           dimColor: true,
@@ -353,7 +356,7 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
                 left: 0,
                 width: '100%',
                 height: 1,
-                children: [Client({ key: `app-${view.id}`, module: './view.tsx', width: '100%', height: 1, props: snapshot(view) })],
+                children: [Client({ key: elementKey(`app-${view.id}`), module: './view.tsx', width: '100%', height: 1, props: snapshot(view) })],
               }),
             ],
           })
@@ -418,7 +421,7 @@ function pictureBlock({ Box, Text, Client, Image, Raster }: ViewElements, view: 
         children: [
           view.mode === 'cells' && view.status === 'live' && view.frame?.motion && !view.paused
             ? Box({ flexDirection: 'row', children: [
-                drawn, Client({ key: `paint-${site}-${view.id}`, module: './paint.tsx', width: 1, height: 1, props: {} }),
+                drawn, Client({ key: elementKey(`paint-${site}-${view.id}`), module: './paint.tsx', width: 1, height: 1, props: {} }),
               ] })
             : drawn,
           // As wide as the room, not the picture: the width it reports is
@@ -432,7 +435,7 @@ function pictureBlock({ Box, Text, Client, Image, Raster }: ViewElements, view: 
             height: rows,
             children: [
               Client({
-                key: site === 'pane' ? `app-pane-${view.id}` : `app-${view.id}`,
+                key: elementKey(site === 'pane' ? `app-pane-${view.id}` : `app-${view.id}`),
                 module: './view.tsx',
                 width: '100%',
                 height: rows,
@@ -472,7 +475,7 @@ function styledRows(Box: ViewElements['Box'], Text: ViewElements['Text'], styled
 
 /** The pane a view is moved into: one per view. */
 export function paneId(view: View) {
-  return PANE_PREFIX + view.id.replace(/[^A-Za-z0-9_-]/g, '').slice(-50)
+  return elementKey(PANE_PREFIX) + view.id.replace(/[^A-Za-z0-9_-]/g, '').slice(-50)
 }
 
 /** How tall the helper may draw a view, for where it is shown now. */
@@ -586,7 +589,7 @@ function noteScreenRows($: EngineInterface, rows: number | undefined) {
 }
 
 function pictureKey(view: View, site: 'inline' | 'pane' = view.display === 'pip' ? 'pane' : 'inline') {
-  return `${view.mode === 'image' ? 'img' : 'cells'}-${site}-${view.id}`
+  return elementKey(`${view.mode === 'image' ? 'img' : 'cells'}-${site}-${view.id}`)
 }
 
 /**
@@ -795,6 +798,7 @@ export function openView($: EngineInterface, call: ViewCall, early = false, prev
 
 async function openViewNow($: EngineInterface, call: ViewCall, early: boolean, previous?: View) {
   if (!call.id || views.has(call.id)) return
+  const member = publisher(call.server)
   const epoch = call.epoch ?? state.epoch
   let ui: UiTool | undefined
   try {
@@ -803,7 +807,7 @@ async function openViewNow($: EngineInterface, call: ViewCall, early: boolean, p
     $.ui.log(`mcp-apps-cli: no UI discovery for ${call.server}: ${String(error)}`, { to: 'debug' })
     return
   }
-  if (!ui) return
+  if (!ui || (scope && (!member || publisher(call.server) !== member))) return
   // The session ended while the tool was looked up (a slow first discovery,
   // then /clear): no view, in this session or the next.
   if (state.epoch !== epoch || views.has(call.id)) return
@@ -911,13 +915,13 @@ async function openViewNow($: EngineInterface, call: ViewCall, early: boolean, p
     else {
       view.status = 'error'
       view.error = plainText(opened.error ?? 'the helper refused')
-      noteOpenFailed($)
+      noteOpenFailed($, view)
     }
   } catch (error) {
     if (views.get(view.id) !== view || view.status !== 'opening') return
     view.status = 'error'
     view.error = plainText(error)
-    noteOpenFailed($)
+    noteOpenFailed($, view)
   }
   $.ui.invalidate('ui.render')
 }
@@ -965,7 +969,6 @@ export function dropView($: EngineInterface, view: View, discard = false) {
  * draws their headers, and those that were live open again from their call
  * (and store) as soon as they're in sight. No pictures: those come anew.
  */
-const SAVED = { plugin: 'mcp-apps-cli', key: 'views' } as const
 /** A tool result kept only up to this size (JSON); a bigger one isn't, and its view opens with the input alone. */
 const MAX_SAVED_RESULT = 256 * 1024
 /** At most this many views kept, and tool results for the newest few of them (the ones that wake). */
@@ -979,7 +982,7 @@ export function saveViews($: EngineInterface) {
   saveQueued = true
   void Promise.resolve().then(() => {
     saveQueued = false
-    void $.state.set(SAVED, { version: 1, views: savedViews() }).catch((error: unknown) => $.ui.log(`mcp-apps-cli: views not kept: ${String(error)}`, { to: 'debug' }))
+    void writeViews($, savedViews()).catch((error: unknown) => $.ui.log(`mcp-apps-cli: views not kept: ${String(error)}`, { to: 'debug' }))
   })
 }
 
@@ -1013,14 +1016,18 @@ export async function keepForRestart($: EngineInterface): Promise<boolean> {
         ? { ...saved, call: { ...saved.call, input: undefined } }
         : saved,
     )
-  return $.store.set(RESTART_KEY, { version: 1, sessionId, at: Date.now(), views: kept }).then(
+  const owners = scope ? [...scope.members.keys()] : [undefined]
+  return Promise.all(owners.map(owner => $.store.set(storeKey(RESTART_KEY, owner), {
+    version: 1, sessionId, at: Date.now(), views: owner ? kept.filter(v => serverOwner(v.server) === owner) : kept,
+  }))).then(
     () => true,
     () => false,
   )
 }
 
-export async function dropRestartCopy($: EngineInterface) {
-  await $.store.delete(RESTART_KEY).catch(() => {})
+export async function dropRestartCopy($: EngineInterface, owner?: string) {
+  const owners = scope && !owner ? [...scope.members.keys()] : [owner]
+  await Promise.all(owners.map(name => $.store.delete(storeKey(RESTART_KEY, name)).catch(() => {})))
 }
 
 function toSaved(view: View, withResult: boolean): SavedView {
@@ -1060,18 +1067,18 @@ function toSaved(view: View, withResult: boolean): SavedView {
  * After a reload of the plugin's code: the views as they were, closed, those
  * that were live asleep (they open again once in sight, see wakeIfSeen).
  */
-export async function restoreViews($: EngineInterface) {
-  if (views.size > 0) return
-  let { value } = await $.state.get(SAVED).catch(() => ({ value: undefined }))
+export async function restoreViews($: EngineInterface, owner?: string) {
+  if (!scope && views.size > 0) return
+  let { value } = await readViews($, owner).catch(() => ({ value: undefined }))
   // Or after a restart that resumed this session (the switch to fullscreen).
-  const kept = (await $.store.get(RESTART_KEY).catch(() => undefined)) as
+  const kept = (await $.store.get(storeKey(RESTART_KEY, owner)).catch(() => undefined)) as
     | { version?: number; sessionId?: string; at?: number; views?: SavedView[] }
     | undefined
   if (kept) {
     const id = await $.session.id().catch(() => '')
     const fresh = typeof kept.at === 'number' && Date.now() - kept.at < RESTART_MS
     // Ours, or stale (whosever): dropped. Another session's fresh copy waits for its own restart.
-    if (kept.sessionId === id || !fresh) await dropRestartCopy($)
+    if (kept.sessionId === id || !fresh) await dropRestartCopy($, owner)
     if (!value && kept.sessionId === id && fresh && kept.version === 1 && Array.isArray(kept.views)) {
       value = { version: 1, views: kept.views }
     }
@@ -1084,8 +1091,14 @@ export async function restoreViews($: EngineInterface) {
       .slice(-LIVE_VIEWS)
       .map((v) => v.id),
   )
+  const verified = new Map<string, boolean>()
   for (const saved of value.views) {
-    if (views.has(saved.id)) continue
+    if (views.has(saved.id) || !serves(saved.server)) continue
+    if (owner) {
+      if (serverOwner(saved.server) !== owner || (saved.call && saved.call.server !== saved.server)) continue
+      if (!verified.has(saved.server)) verified.set(saved.server, !!await pluginServer($, saved.server))
+      if (!verified.get(saved.server) || !serves(saved.server) || views.has(saved.id)) continue
+    }
     const call: ViewCall | undefined = saved.call ? { ...saved.call } : undefined
     // Allowed only where its call ran (it has a result) or was allowed: an
     // early view still waiting on the person when the code reloaded never is.
@@ -1168,7 +1181,7 @@ function waitingRows(view: View) {
 
 /** The heights kept from earlier sessions, at session start. */
 export async function loadRowsSeen($: EngineInterface) {
-  const kept = (await $.store.get(ROWS_SEEN_KEY).catch(() => undefined)) as Record<string, unknown> | undefined
+  const kept = (await $.store.get(storeKey(ROWS_SEEN_KEY)).catch(() => undefined)) as Record<string, unknown> | undefined
   for (const [key, rows] of Object.entries(kept ?? {})) {
     if (typeof rows === 'number' && Number.isFinite(rows) && rows >= 1 && !rowsSeen.has(key)) rowsSeen.set(key, Math.min(200, Math.round(rows)))
   }
@@ -1185,7 +1198,7 @@ function noteRows($: EngineInterface, view: View, rows: number) {
   rowsSaving = true
   void $.clock
     .sleep(2000)
-    .then(() => $.store.set(ROWS_SEEN_KEY, Object.fromEntries(rowsSeen)))
+    .then(() => $.store.set(storeKey(ROWS_SEEN_KEY), Object.fromEntries(rowsSeen)))
     .catch(() => {})
     .finally(() => (rowsSaving = false))
 }
