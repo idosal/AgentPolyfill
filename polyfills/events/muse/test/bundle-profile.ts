@@ -123,11 +123,15 @@ console.log(JSON.stringify(data));
         if (r.status !== 0 || r.stderr) throw Error(r.stderr);
         return r.stdout;
     }
-    async function start(owner: string, extra = {}) {
+    async function connect(owner: string, extra = {}) {
         const cap = command(owner),
             h = new Helper({ ...env(owner), ...extra }, cap.source_path, cap.command.slice(2));
         clients.push(h);
         await h.initialize();
+        return h;
+    }
+    async function start(owner: string, extra = {}) {
+        const h = await connect(owner, extra);
         return (await h.request('tools/list')).result.tools;
     }
     function terminal(tui: boolean) {
@@ -140,5 +144,6 @@ console.log(JSON.stringify(data));
     function hide(owner: string, peers: string[]) {
         writeFileSync(join(home, owner, 'bin/hidden'), JSON.stringify(peers));
     }
-    return { data, rows, save, start, say, install, terminal, close, approvals, hide };
+    return { data, rows, save, start, connect, say, install, terminal, close, approvals, hide, env, session,
+        claimsDir: join(plugins, '..', 'events-claims') };
 }

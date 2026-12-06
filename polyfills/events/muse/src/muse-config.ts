@@ -123,7 +123,7 @@ type DiscoveryOptions = {
  * The servers in Muse's user settings (or `o.file`, a JSON file with `mcpServers`), narrowed to
  * `o.only` and without `o.skip`. `o.isSelf` says which command is the plugin's own server.
  */
-export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & { file?: string; sessionDirectory?: string; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[] } = {}): ServerTable & { file: string; pluginNames?: string[] } {
+export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & { file?: string; sessionDirectory?: string; projectNames?: string[]; allUserServers?: boolean; publisherAccess?: Map<string,{url:string}>; only?: string[] } = {}): ServerTable & { file: string; pluginNames?: string[] } {
     const log = o.log ?? (() => {});
     const file = o.file ? resolve(o.file) : museSettingsPath(env);
     const out: ServerTable & { file: string; pluginNames?: string[] } = { servers: Object.create(null), skipped: Object.create(null), file };
@@ -183,7 +183,8 @@ export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & {
     }
     if (o.pluginOwner && !o.file && isTable(config) && !(config.mcpServers && config.mcp_servers) && (table === undefined || isTable(table))) {
         const entries = isTable(table) ? table : {};
-        const pluginEntries = pluginServers(env, findMuse(env), dirname(dirname(file)), o.pluginOwner, config.runtime_capabilities, Object.keys(entries),
+        const configured = [...Object.keys(entries), ...(o.projectNames ?? [])];
+        const pluginEntries = pluginServers(env, findMuse(env), dirname(dirname(file)), o.pluginOwner, config.runtime_capabilities, configured,
             o.allUserServers ? undefined : o.only);
         for (const [name, entry] of pluginEntries) {
             if (!SERVER_NAME.test(name)) continue;
@@ -203,7 +204,7 @@ export function readMuseSettings(env: NodeJS.ProcessEnv, o: DiscoveryOptions & {
             }
         }
     }
-    const skip = new Set(o.skip ?? []);
+    const skip = new Set([...(o.projectNames ?? []), ...(o.skip ?? [])]);
     for (const name of Object.keys(out.servers)) {
         if (skip.has(name)) {
             delete out.servers[name];
@@ -222,7 +223,7 @@ export function readSessionServers(env: NodeJS.ProcessEnv, options: DiscoveryOpt
         options.log?.(reason);
         return { servers: {}, skipped: { '(all servers)': reason }, file: museSettingsPath(env) };
     }
-    return readMuseSettings(env, { ...choice, ...options, sessionDirectory, skip: [...overrides, ...(options.skip ?? [])] });
+    return readMuseSettings(env, { ...choice, ...options, sessionDirectory, projectNames: overrides });
 }
 
 // ---- The muse command, Muse's enterprise configuration, and what the person turned off ----
@@ -243,10 +244,11 @@ const executable = (p: string) => {
  */
 export function findMuse(env: NodeJS.ProcessEnv = process.env, bin?: string): string | undefined {
     if (bin) return isAbsolute(bin) && executable(bin) ? bin : undefined;
-    for (const dir of (env.PATH ?? '').split(delimiter).filter(Boolean)) if (isAbsolute(dir) && executable(join(dir, 'muse'))) return join(dir, 'muse');
+    const name = process.platform === 'win32' ? 'muse.exe' : 'muse';
+    for (const dir of (env.PATH ?? '').split(delimiter).filter(Boolean)) if (isAbsolute(dir) && executable(join(dir, name))) return join(dir, name);
+    if (process.platform === 'win32') return undefined;
     const known = ['/opt/homebrew/bin/muse', '/usr/local/bin/muse', join(home(env), '.local', 'bin', 'muse')].find(executable);
     if (known) return known;
-    if (process.platform === 'win32') return undefined;
     const r = spawnSync('ps', ['-o', 'comm=', '-p', String(process.ppid)], { encoding: 'utf8', timeout: 5000, shell: false });
     const parent = (r.stdout ?? '').trim();
     return isAbsolute(parent) && /^muse/.test(basename(parent)) && executable(parent) ? parent : undefined;

@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { createClaimStore } from '../../core/src/bundle/index.ts';
 import { serve, type CallResult, type ToolSpec } from '../../codex/src/mcp-server.ts';
 import { bundleResults } from '../../codex/src/bundle-results.ts';
 import { inventory, type Member } from './bundle-inventory.ts';
+import { bundleClaims } from './bundle-claims.ts';
 import { hookOutput } from './bundle-hooks.ts';
-import { bundleChoice, claimOwners, optedIn } from './bundle-policy.ts';
+import { bundleChoice, optedIn } from './bundle-policy.ts';
 import { inbox } from './inbox.ts';
 import { monitorTools } from './monitor-tools.ts';
 import { VERSION } from './version.ts';
@@ -112,6 +112,8 @@ function publisher(member: Member) {
         member,
         ready,
         close,
+        exit,
+        active: () => !stopped && !closing,
         call(name: string, args: Json): Promise<CallResult> {
             if (stopped || closing || !permitted()) return Promise.resolve(unavailable);
             const key = ++id;
@@ -162,7 +164,7 @@ export async function runBundle() {
         if (!event) quiet();
         return;
     }
-    const { self, session, members, directory, interactive } = view;
+    const { self, session, members, interactive } = view;
     if (event === 'UserPromptSubmit' && self.ask) {
         const notice = bundleChoice(
             self.base,
@@ -181,23 +183,14 @@ export async function runBundle() {
         if (!event) quiet();
         return;
     }
-    let store;
-    try {
-        store = createClaimStore({ directory, session, hostPid: process.pid, holder: self.owner });
-    } catch {
-        if (!event) quiet();
-        return;
-    }
-    const claims = store;
+    const claims = bundleClaims(view);
     if (event) {
-        const held = [];
-        for (const m of members) if (m.permitted && (await claims.read(m.owner))?.holder === self.owner) held.push(m);
-        const out = await hookOutput(event, input, session, held);
+        const out = await hookOutput(event, input, session, await claims.held());
         if (out) process.stdout.write(JSON.stringify(out));
         return;
     }
     let owners: string[];
-    try { owners = await claimOwners(members, self.owner, claims); }
+    try { owners = await claims.acquire(); }
     catch { quiet(); return; }
     if (!owners.length) {
         quiet();
@@ -206,12 +199,14 @@ export async function runBundle() {
     const clients = members.filter((m) => owners.includes(m.owner)).map(publisher);
     const parent = process.ppid;
     let stopping = false;
+    const releases = clients.map(c => c.exit.then(() => claims.release(c.member.owner)));
+    for (const release of releases) void release.catch(() => close());
     async function close() {
         if (stopping) return;
         stopping = true;
         setTimeout(() => process.exit(0), 8000).unref();
         await Promise.all(clients.map((c) => c.close()));
-        for (const owner of owners) await claims.release(owner);
+        await Promise.allSettled(releases);
         process.exit(0);
     }
     for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(signal, () => void close());
@@ -248,6 +243,8 @@ export async function runBundle() {
             if (!targets.length) return failure('Unknown declaring plugin or server.');
             if (targets.length > 1 && !['list_event_types', 'list_watches', 'recent_events'].includes(tool))
                 return failure('Supply the declaring plugin with this call: ' + owners.join(', '));
+            if (targets.length > 1) targets = targets.filter(c => c.active());
+            if (!targets.length) return failure('Events has no active publishers.');
             const rows = await Promise.all(targets.map(async (c) => ({ plugin: c.member.owner, ...(await c.call(tool, args)) })));
             return bundleResults(tool, rows);
         }

@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "muse",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "folder": "lib/events",
   "files": [
     {
@@ -44,7 +44,7 @@
             "command": [
               "node",
               "{folder}/events-bundle.mjs",
-              "--events=0.3.0"
+              "--events=0.3.1"
             ]
           }
         ]
@@ -63,7 +63,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-prompt.mjs",
-              "--events=0.3.0",
+              "--events=0.3.1",
               "--prompt"
             ],
             "timeoutMs": 10000
@@ -75,7 +75,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-question.mjs",
-              "--events=0.3.0",
+              "--events=0.3.1",
               "--question"
             ],
             "timeoutMs": 10000
@@ -87,7 +87,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-stop.mjs",
-              "--events=0.3.0",
+              "--events=0.3.1",
               "--stop"
             ],
             "timeoutMs": 10000

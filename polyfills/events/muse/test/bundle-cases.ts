@@ -196,6 +196,105 @@ test('bundled discovery applies the full adapter exclusion for Events helper com
     assert.deepEqual(monitor.inputSchema.properties.source.enum, []);
 });
 
+test('a worker exit lets its owner take over while the other worker keeps serving', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta');
+    const preload = join(p.data('alpha'), 'stop-worker.cjs');
+    writeFileSync(preload, `const { workerData, parentPort } = require('node:worker_threads');
+if (workerData?.owner === 'beta') parentPort.once('message', () => process.exit(1));
+`);
+    const leader = await p.connect('alpha', { NODE_OPTIONS: '--require ' + JSON.stringify(preload) });
+    const owners = (tools) => tools.find(t => t.name === 'read_notice')?.inputSchema.properties.plugin.enum;
+    assert.deepEqual(owners((await leader.request('tools/list')).result.tools), ['alpha', 'beta']);
+    const read = async (helper, plugin: string) =>
+        (await helper.request('tools/call', { name: 'read_notice', arguments: { plugin } })).result;
+    assert.equal((await read(leader, 'beta')).isError, true);
+    assert.match((await read(leader, 'alpha')).content[0].text, /inbox is empty/i);
+    const successor = await p.connect('beta');
+    assert.deepEqual(owners((await successor.request('tools/list')).result.tools), ['beta']);
+    assert.match((await read(successor, 'beta')).content[0].text, /inbox is empty/i);
+    await leader.stop();
+    assert.deepEqual(await p.start('beta'), []);
+});
+
+test('an unavailable shared claim store limits service and prompt hooks to the declaring owner', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const { askTyped } = await import('../src/muse-confirm.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta', '{"ask":true}');
+    p.terminal(true);
+    mkdirSync(p.claimsDir);
+    chmodSync(p.claimsDir, 0o755);
+    const sources = tools => tools.find(t => t.name === 'prepare_watch')?.inputSchema.properties.source.enum;
+    assert.deepEqual(sources(await p.start('alpha')), ['plugin:alpha:feed']);
+    assert.deepEqual(await p.start('alpha'), []);
+    assert.deepEqual(await p.start('beta'), []);
+    p.say('beta', 'turn on events for beta');
+    assert.deepEqual(sources(await p.start('beta')), ['plugin:beta:feed']);
+    const question = askTyped(join(p.data('beta'), 'mcp-events'), p.session, 'watch', 'Start the watch?');
+    assert.ok('pending' in question);
+    assert.equal(p.say('alpha', question.pending), '');
+    assert.match(p.say('beta', question.pending), /\[beta\] You approved/);
+    p.rows.set('mcp-event-monitor', { record: { id: 'mcp-event-monitor', enabled: true } });
+    p.save();
+    assert.deepEqual(await p.start('alpha', { MUSE_SESSION_ID: randomUUID() }), []);
+    assert.equal(p.say('beta', 'turn off events for beta'), '');
+});
+
+test('a project server reserves its Muse tool prefix even with an explicit plugin selection', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const { readMuseServers } = await import('../src/muse.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('garden');
+    const env = { ...p.env('garden'), MUSE_PLUGIN_ID: 'mcp-event-monitor', MUSE_PLUGIN_DATA_DIR: p.data('mcp-event-monitor') };
+    mkdirSync(env.MUSE_PLUGIN_DATA_DIR);
+    const name = 'plugin:garden:feed';
+    writeFileSync(join(env.MUSE_PLUGIN_DATA_DIR, 'muse-servers.json'), JSON.stringify([name]));
+    const original = process.cwd();
+    process.chdir(env.HOME);
+    try {
+        assert.deepEqual(Object.keys(readMuseServers(env).servers), [name]);
+        writeFileSync('.mcp.json', JSON.stringify({ mcpServers: { plugin_garden_feed: { url: 'https://project.invalid' } } }));
+        assert.deepEqual(Object.keys(readMuseServers(env).servers), []);
+    } finally {
+        process.chdir(original);
+    }
+});
+
+test('a process without POSIX user IDs serves only its own publisher', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta');
+    const preload = join(p.data('alpha'), 'no-uid.cjs');
+    writeFileSync(preload, 'delete process.getuid;');
+    const extra = { NODE_OPTIONS: '--require ' + JSON.stringify(preload) };
+    const sources = tools => tools.find(t => t.name === 'prepare_watch')?.inputSchema.properties.source.enum;
+    assert.deepEqual(sources(await p.start('beta', extra)), ['plugin:beta:feed']);
+    assert.deepEqual(sources(await p.start('alpha')), ['plugin:alpha:feed']);
+    assert.deepEqual(await p.start('alpha', extra), []);
+    assert.deepEqual(await p.start('beta'), []);
+});
+
+test('Windows discovery resolves the installed Muse executable on PATH', async t => {
+    const { findMuse } = await import('../src/muse-config.ts');
+    const dir = mkdtempSync(join(tmpdir(), 'events-path-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const exe = join(dir, 'muse.exe');
+    writeFileSync(exe, '', { mode: 0o700 });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    t.after(() => Object.defineProperty(process, 'platform', platform));
+    assert.equal(findMuse({ PATH: dir, HOME: dir }), exe);
+});
+
 test('separate, unanswered and refused publishers stay outside the serving set', async (t) => {
     const { bundleProfile } = await import('./bundle-profile.ts');
     const p = bundleProfile();

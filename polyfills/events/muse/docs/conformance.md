@@ -1,12 +1,12 @@
 # Bundled Events in Muse Code
 
-Muse Code 1.4.25 on macOS supports native plugin MCP servers, typed prompt hooks and attached WebSocket monitors. A bundle registers one stdio server and three hooks. Node 22.23.1 supports the packaged commands. The bundle requires a POSIX filesystem.
+Muse Code 1.4.25 on macOS supports native plugin MCP servers, typed prompt hooks and attached WebSocket monitors. A bundle registers one stdio server and three hooks. Node 22.23.1 supports the packaged commands. Bundled service needs Node's built-in SQLite module and writable local plugin data. Combining also requires a private POSIX claim store.
 
 | Behavior | Contract |
 |---|---|
 | Scope | Only approved publisher declarations from permitted, enabled bundling plugins qualify. A user alias takes precedence. |
 | Choice | A terminal status notice and exact typed commands provide opt-in and reversal. An unanswered owner stays off. An unattended run grants no permission. |
-| Election | The shared Events coordinator orders eligible versions and owner IDs and atomically claims each owner within a Muse session UUID. A missing peer claim permits a bounded fallback to the owner's own copy. |
+| Election | The shared Events coordinator orders eligible versions and owner IDs and atomically claims each owner within a Muse session UUID. A missing peer claim permits a bounded fallback to the owner's own copy. Without the store, each permitted copy serves its own plugin. A worker exit releases that owner's claim. |
 | State | The declaring plugin owns its subscriptions, cursors, stored events and unread one-shot result across changes of serving copy. |
 | Delivery | The recurring inbox advances at the next user prompt. A confirmed, attached one-shot monitor can wake an idle session for a pollable event. Each delivery identifies the publisher. |
 | Full plugin | On a fresh host load an enabled full plugin suppresses every copy. The full inbox can serve approved plugin declarations. |

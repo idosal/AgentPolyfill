@@ -8,7 +8,7 @@ Automatic selection includes both sources. In the plugin data directory, `muse-s
 
 HTTP requires HTTPS or loopback HTTP without inline credentials, a query or a fragment. Stdio supports a bare executable on `PATH` or one package file that Muse resolves inside its installed cache. The child receives the publisher's plugin paths and runs in the session directory. Discovery skips imported manifests, unresolved variables, other path arguments, names longer than 64 characters and the Events plugin itself. Plugin declarations cannot supply headers or a Muse login.
 
-Plugin servers whose names produce the same Muse tool prefix are skipped, even with a named selection.
+A plugin server is skipped if its Muse tool prefix matches another plugin, personal or project server, even with a named selection.
 
 If Muse uses a custom configuration directory, the adapter needs its absolute XDG configuration home as a JSON string in `native-config-home.json` in the adapter's plugin data directory.
 
@@ -38,6 +38,8 @@ Muse has no plugin question dialog. With `ask` enabled, the first prompt in a te
 ### Service and delivery
 
 The highest Events version among permitted combined copies serves their approved servers. Equal versions use ascending plugin ID. A separate copy serves only its own plugin. A session claim identifies the serving process for each declaring plugin. If an owner cannot see its preferred copy claim it, it can claim itself. Other sessions elect independently. Muse starts statically registered commands to discover their tools. Inactive commands return an empty list and exit. Installing and enabling `mcp-event-monitor` gives the full plugin precedence.
+
+Copies do not combine when the private shared claim store is unavailable, including on systems without POSIX user IDs. Each permitted copy serves only its own plugin. A lock in the declaring plugin's data directory prevents duplicate service in the same session. When a publisher worker exits, its claim becomes available to the next copy that starts. Open a new session after changing claim directory permissions.
 
 Recurring watches retain their typed start and stop confirmations. Notices accompany the next user message and name the declaring plugin. For an idle alert on a pollable event, call `prepare_watch`, attach the returned WebSocket with Muse's native monitor, call `read_notice`, and type the displayed phrase. An arrival wakes the attached monitor. Its message identifies the source and keeps publisher payloads in the tool response. Use the declaring `plugin` argument for watch IDs, event IDs and monitor notices when one server serves several publishers.
 
