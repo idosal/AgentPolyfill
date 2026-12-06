@@ -35,3 +35,11 @@ Use `await owner.declaredServers()` for current, enabled declarations from that 
 The newest permitted combining copy leads. Ties use ascending plugin name. With `combine: false` or unavailable shared claims, each copy serves its owner under a local lock. The family’s enabled full plugin or any global switch set to `1` suppresses its copies.
 
 `bundle.json` defaults to `family.askDefault` and `combine: true`. Invalid settings require a question and separate service. A terminal question offers “Not now” then “Turn on”. An unanswered copy stays off unattended. Saved off excludes the owner from shared and separate service even when `ask` is false. From the installed copy’s folder, run `node choice.mjs on`, `node choice.mjs off` or `node choice.mjs reset` and restart open sessions. Reset restores the plugin default.
+
+## Server copies
+
+A plain MCP server uses the same descriptor with `copyKind: 'server'` added to the result of `defineFamily`. The owner's Copilot server map declares one `<owner>-<key>` entry with `"type": "local"`, `"command": "node"`, `"args": ["${PLUGIN_ROOT}/<folder>/server.mjs", "--bundled"]` and `"tools": ["*"]`. That folder holds `server.mjs`, `choice.mjs`, the family's Copilot `release.json` and its `bundle.json`.
+
+Import `installedPlugins`, `inventory`, `copilotHome`, `askServerOwner`, `allocate`, `sharedClaims`, `localLock` and `runChoice` from this kit's `index.ts`. Apply the family's global switch, then call `inventory(family, installedPlugins(), home)` and find the member whose folder holds the running server. For an unanswered copy, call `askServerOwner({ family, home, owner, current, select, tell })`. The `current` callback checks that the same installation still asks and is enabled. Supply `select(message, options)` when the client offers form elicitation. The kit checks that the parent Copilot session has an open terminal before calling it. Return the selected option, or `undefined` when the form is unavailable. The kit saves the answer and sends notices through `tell(text)`.
+
+Read the inventory again after a grant. Reserve permitted owners with `allocate` and the shared claims and local locks as in the Server Cards adapter. `choice.mjs` calls `await runChoice(family, import.meta.url)` with the same descriptor.

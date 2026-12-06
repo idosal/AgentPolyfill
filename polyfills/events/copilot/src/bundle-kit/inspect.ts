@@ -2,10 +2,10 @@ import { realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { familyOff, type Family } from '../../../core/src/bundle/family.ts';
-import { inventory, type Member } from './bundle.ts';
-import { changeChoice, choice, firstUnavailableNotice, saveChoice, terminalOpen } from './choice.ts';
-import { choiceCommand, shellQuote } from './choice-command.ts';
+import { familyOff } from '../../../core/src/bundle/family.ts';
+import { inventory } from './bundle.ts';
+import { choice, terminalOpen } from './choice.ts';
+import { askOwner, ownerQuestion, reportUnavailable } from './question.ts';
 import { copilotHome, isThePersons, startupRows, THREAD_ID } from './host.ts';
 import { rememberMount } from './mounted-copies.ts';
 import { rendezvous, replyInventory } from './session-inventory.ts';
@@ -37,7 +37,8 @@ export async function inspect<S extends BundleSession>({ family, moduleUrl, join
         for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, end);
     }
     const detail = questionDetail?.(self.owner);
-    const question = `Turn on ${family.label} for ${self.owner}?` + (detail ? ' ' + detail : '');
+    const question = ownerQuestion(family, self, detail);
+    const tell = (text: string) => report(session, text);
     const finished = (async () => {
         try {
             if (!self.ask || self.permitted || choice(family, home, self.key)) return;
@@ -45,27 +46,24 @@ export async function inspect<S extends BundleSession>({ family, moduleUrl, join
                 if (firstMessage.signal.aborted) {
                     if (!(await listing()).some(m => m.key === self.key) || choice(family, home, self.key)) return;
                     if (terminalOpen(home, id)) break;
-                    await reportUnavailable(family, question, session, home, self);
+                    await reportUnavailable(family, question, tell, home, self);
                     return;
                 }
                 try { await delay(80, undefined, { signal: firstMessage.signal }); }
                 catch (error) { if (!firstMessage.signal.aborted) throw error; }
             }
-            await askOwner(family, question, session, home, self, listing);
+            const granted = await askOwner({ family, home, owner: self, detail, tell,
+                select: session.capabilities?.ui?.elicitation && session.ui?.select
+                    ? (message, options) => session.ui!.select!(message, options) : undefined,
+                current: async () => (await listing()).some(m => m.key === self.key)
+            }, () => terminalOpen(home, id));
+            if (granted) {
+                try { await session.rpc!.plugins!.reload!(); }
+                catch { await tell(`Restart this Copilot session to use ${family.label} for ` + self.owner + '.'); }
+            }
         } finally { off(); }
     })();
     return { finished, mounted: !!forgetMount };
-}
-
-function change(owner: Member, answer: 'on' | 'off') {
-    const mount = owner.origin.startsWith('path:') ? 'Keep copilot --experimental --plugin-dir ' + shellQuote(owner.root) + ' open. ' : '';
-    return mount + 'To turn it ' + answer + ', run ' + choiceCommand(owner.folder, owner.owner, owner.origin, answer);
-}
-
-async function reportUnavailable(family: Family, question: string, session: BundleSession, home: string, owner: Member) {
-    if (firstUnavailableNotice(family, home, owner.key)) {
-        await report(session, question + ' ' + family.label + ' for ' + owner.owner + ' is off because Copilot could not show the question. ' + change(owner, 'on'));
-    }
 }
 
 async function report(session: BundleSession, text: string) {
@@ -74,31 +72,4 @@ async function report(session: BundleSession, text: string) {
         catch { /* Some hosts have no session timeline. */ }
     }
     process.stderr.write(text + '\n');
-}
-
-async function askOwner(family: Family, question: string, session: BundleSession, home: string, owner: Member, listing: () => Promise<Member[]>) {
-    let granted = false;
-    await changeChoice(family, home, owner.key, async () => {
-        if (choice(family, home, owner.key) || !(await listing()).some(m => m.key === owner.key)) return;
-        let answer: string | null;
-        try {
-            if (!session.capabilities?.ui?.elicitation || !session.ui?.select) throw Error();
-            answer = await session.ui.select(question, ['Not now', 'Turn on']);
-        } catch {
-            if ((await listing()).some(m => m.key === owner.key)) {
-                if (terminalOpen(home, session.sessionId)) saveChoice(family, home, owner.key, 'off');
-                await reportUnavailable(family, question, session, home, owner);
-            }
-            return;
-        }
-        if (!(await listing()).some(m => m.key === owner.key)) return;
-        granted = answer === 'Turn on';
-        const state = granted ? 'on' : 'off';
-        saveChoice(family, home, owner.key, state);
-        await report(session, family.label + ' for ' + owner.owner + ' is ' + state + '. ' + change(owner, granted ? 'off' : 'on'));
-    });
-    if (granted) {
-        try { await session.rpc!.plugins!.reload!(); }
-        catch { await report(session, `Restart this Copilot session to use ${family.label} for ` + owner.owner + '.'); }
-    }
 }

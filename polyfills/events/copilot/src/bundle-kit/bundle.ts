@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Family } from '../../../core/src/bundle/family.ts';
 import { elect, readSettings, type createClaimStore } from '../../../core/src/bundle/index.ts';
 import { choice, ownerKey } from './choice.ts';
-import type { InstalledPlugin } from './plugin-servers.ts';
+import { pluginDeclaration, type InstalledPlugin } from './plugin-servers.ts';
 
 function inside(root: string, path: string) {
     const resolved = realpathSync(path);
@@ -21,10 +21,23 @@ function metadata(root: string, path: string) {
     return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-function member(family: Family, p: InstalledPlugin, home: string) {
-    if (!p.rootPath || !isAbsolute(p.rootPath) || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(p.name)
-        || p.installed === false || (p.source && !['installed', 'live'].includes(p.source))) return;
-    const root = realpathSync(p.rootPath);
+export type CopilotFamily = Family & { copyKind?: 'server' };
+
+function serverFolder(family: Family, p: InstalledPlugin, root: string) {
+    const entry = pluginDeclaration(p.name + '-' + family.key, p, true)?.entry;
+    if (!entry || entry.command !== 'node' || (entry.type !== undefined && entry.type !== 'local' && entry.type !== 'stdio')) return;
+    const args = entry.args;
+    if (!Array.isArray(args) || args.length !== 2 || args[1] !== '--bundled' || typeof args[0] !== 'string') return;
+    const match = /^\$\{PLUGIN_ROOT\}\/(.+)\/server\.mjs$/.exec(args[0]);
+    if (!match || isAbsolute(match[1]) || match[1].split(/[/\\]/).includes('..')) return;
+    const folder = inside(root, resolve(root, match[1]));
+    for (const name of ['server.mjs', 'choice.mjs']) {
+        if (!lstatSync(inside(folder, join(folder, name))).isFile()) return;
+    }
+    return folder;
+}
+
+function extensionFolder(family: Family, p: InstalledPlugin, root: string) {
     const manifest = metadata(root, join(root, existsSync(join(root, '.plugin/plugin.json')) ? '.plugin/plugin.json' : 'plugin.json'));
     if (manifest.name !== p.name || manifest.version !== p.version || manifest.extensions !== 'extensions/') return;
     const entry = join(root, 'extensions', p.name + '-' + family.key);
@@ -35,6 +48,15 @@ function member(family: Family, p: InstalledPlugin, home: string) {
     const folder = inside(root, resolve(root, pointer.folder));
     inside(folder, join(folder, 'bundle.mjs'));
     inside(folder, join(folder, 'choice.mjs'));
+    return folder;
+}
+
+function member(family: CopilotFamily, p: InstalledPlugin, home: string) {
+    if (!p.rootPath || !isAbsolute(p.rootPath) || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(p.name)
+        || p.installed === false || (p.source && !['installed', 'live'].includes(p.source))) return;
+    const root = realpathSync(p.rootPath);
+    const folder = family.copyKind === 'server' ? serverFolder(family, p, root) : extensionFolder(family, p, root);
+    if (!folder) return;
     const release = metadata(folder, join(folder, 'release.json'));
     if (release.extension !== family.marker || release.host !== 'copilot' || typeof release.version !== 'string') return;
     const origin = p.marketplace ? 'marketplace:' + p.marketplace : p.directSourceId ? 'direct:' + p.directSourceId : 'path:' + root;
@@ -47,7 +69,7 @@ function member(family: Family, p: InstalledPlugin, home: string) {
 export type Member = NonNullable<ReturnType<typeof member>>;
 
 // Settings can be changed for disabled installations and for same-named copies.
-export function installedMembers(family: Family, plugins: InstalledPlugin[], home: string): Member[] {
+export function installedMembers(family: CopilotFamily, plugins: InstalledPlugin[], home: string): Member[] {
     const copies: Member[] = [];
     for (const plugin of plugins) {
         try {
@@ -58,7 +80,7 @@ export function installedMembers(family: Family, plugins: InstalledPlugin[], hom
     return copies;
 }
 
-export function inventory(family: Family, plugins: InstalledPlugin[], home: string): Member[] {
+export function inventory(family: CopilotFamily, plugins: InstalledPlugin[], home: string): Member[] {
     if (!Array.isArray(plugins) || plugins.some(p => !p || typeof p.name !== 'string' || typeof p.enabled !== 'boolean')
         || plugins.some(p => p.enabled && p.name === family.full)) return [];
     const enabled = plugins.filter(p => p.enabled);

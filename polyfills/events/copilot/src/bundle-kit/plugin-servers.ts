@@ -27,11 +27,28 @@ function checkedPath(root: string, path: string) {
     return path;
 }
 
-function json(root: string, file: string): Json {
+// JSON.parse keeps the last duplicate. A copy needs an unambiguous declaration.
+function uniqueKeys(source: string) {
+    const objects: Set<string>[] = [];
+    for (const token of source.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
+        if (token[0] === '{') objects.push(new Set());
+        else if (token[0] === '}') objects.pop();
+        else if (token[1]) {
+            const key: string = JSON.parse(token[0].slice(0, -token[1].length));
+            const keys = objects.at(-1)!;
+            if (keys.has(key)) throw Error('Duplicate plugin metadata key.');
+            keys.add(key);
+        }
+    }
+}
+
+function json(root: string, file: string, unique = false): Json {
     if (file.split(/[/\\]/).includes('..')) throw new Error('Parent path in declaration');
     const path = checkedPath(root, resolve(root, file));
     if (!statSync(path).isFile()) throw new Error('Expected a file');
-    const data: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    const text = readFileSync(path, 'utf8');
+    const data: unknown = JSON.parse(unique ? text.replace(/^\uFEFF/, '') : text);
+    if (unique) uniqueKeys(text);
     if (!table(data)) throw new Error('Expected an object');
     return data;
 }
@@ -41,34 +58,51 @@ function present(root: string, file: string) {
 }
 
 const schemas = ['1.0.0', '1.1.0'].map(v => 'https://agent-plugins.org/schemas/' + v + '/');
-function declaration(root: string, plugin: InstalledPlugin, name: string) {
-    const rootManifest = present(root, 'plugin.json') ? json(root, 'plugin.json') : undefined;
+function declaration(root: string, plugin: InstalledPlugin, name: string, unique: boolean) {
+    const read = (file: string) => json(root, file, unique);
+    const rootManifest = present(root, 'plugin.json') ? read('plugin.json') : undefined;
     const schema = schemas.find(s => rootManifest?.$schema === s + 'plugin.schema.json');
     const manifestFile = ['.plugin/plugin.json', 'plugin.json', '.github/plugin/plugin.json', '.claude-plugin/plugin.json'].find(f => present(root, f));
     if (!manifestFile) return;
-    const manifest = schema || manifestFile === 'plugin.json' ? rootManifest! : json(root, manifestFile);
-    if (manifest.name !== plugin.name || manifest.version !== plugin.version || manifest.userConfig) return;
+    const manifest = schema || manifestFile === 'plugin.json' ? rootManifest! : read(manifestFile);
+    if (manifest.name !== plugin.name || manifest.version !== plugin.version || (!unique && manifest.userConfig)) return;
     let servers: unknown;
     if (schema) {
-        const file = json(root, 'mcp.json');
+        const file = read('mcp.json');
         if (file.$schema !== schema + 'mcp.schema.json') return;
         servers = file.mcpServers;
     } else {
         if (String(rootManifest?.$schema).includes('agent-plugins.org')) return;
-        const file = ['.mcp.json', '.github/mcp.json'].find(f => present(root, f)) ?? manifest.mcpServers;
-        if (typeof file === 'string') {
-            if (isAbsolute(file)) return;
-            const data = json(root, file);
-            servers = data.mcpServers ?? data;
-        } else servers = file;
+        const conventional = ['.mcp.json', '.github/mcp.json'];
+        const sources = unique ? conventional.filter(f => present(root, f)) : [conventional.find(f => present(root, f))];
+        const seen = new Set<string>();
+        let selected = false;
+        for (const source of [...sources, manifest.mcpServers]) {
+            if (source === undefined) continue;
+            let map = source;
+            if (typeof source === 'string') {
+                if (isAbsolute(source)) return;
+                const path = resolve(root, source);
+                if (seen.has(path)) continue;
+                seen.add(path);
+                // A shadowed reference can be absent when a conventional file takes precedence.
+                if (selected && !present(root, source)) continue;
+                const data = read(source);
+                map = data.mcpServers ?? data;
+            }
+            if (selected && table(map) && Object.hasOwn(map, name)) return;
+            if (!selected) servers = map;
+            selected = true;
+            if (!unique) break;
+        }
     }
     if (table(servers) && Object.hasOwn(servers, name) && table(servers[name])) return { entry: servers[name], portable: !!schema };
 }
 
-export function pluginDeclaration(name: string, owner: InstalledPlugin) {
+export function pluginDeclaration(name: string, owner: InstalledPlugin, unique = false) {
     const root = owner.rootPath;
-    if (!root || !isAbsolute(root) || root.includes('$')) return;
-    const found = declaration(root, owner, name);
+    if (!root || !isAbsolute(root) || (!unique && root.includes('$'))) return;
+    const found = declaration(root, owner, name, unique);
     if (found) return { root, ...found };
 }
 

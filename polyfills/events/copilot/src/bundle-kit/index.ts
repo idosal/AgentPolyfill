@@ -11,7 +11,11 @@ import { rendezvous, requestInventory } from './session-inventory.ts';
 import type { BundleOptions, BundleSession, Dispatch, OwnerScope } from './types.ts';
 
 export { defineFamily, type Family } from '../../../core/src/bundle/family.ts';
-export { runChoice } from './choice-cli.ts';
+export { inventory, allocate, type CopilotFamily, type Member } from './bundle.ts';
+export { sharedClaims, localLock } from './bundle-lock.ts';
+export { copilotHome, serverTerminalOpen } from './host.ts';
+export { askServerOwner, type SelectChoice } from './question.ts';
+export { installedPlugins, runChoice } from './choice-cli.ts';
 export type { BundleOptions, BundleSession, BundleTool, Dispatch, OwnerScope, ToolResult } from './types.ts';
 
 export function createCopilotBundle<S extends BundleSession>(options: BundleOptions<S>) {

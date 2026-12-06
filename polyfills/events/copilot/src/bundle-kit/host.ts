@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { terminalOpen } from './choice.ts';
 import type { BundleSession } from './types.ts';
 
 export const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -8,6 +9,12 @@ export const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 /** Copilot's home: COPILOT_HOME, else ~/.copilot. */
 export function copilotHome(env: NodeJS.ProcessEnv = process.env): string {
     return env.COPILOT_HOME?.trim() || join(env.HOME || homedir(), '.copilot');
+}
+
+// Plain MCP children receive the parent session under COPILOT_AGENT_SESSION_ID.
+export function serverTerminalOpen(home: string) {
+    const id = process.env.COPILOT_AGENT_SESSION_ID;
+    return !!id && THREAD_ID.test(id) && terminalOpen(home, id);
 }
 
 /**
