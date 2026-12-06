@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -117,6 +117,21 @@ export function publish(path: string, record: object, replace = false) {
     } finally { remove(stage); }
 }
 
+// Only an allocation awaiting its first worker can expire while its host is alive.
+// Older direct workers use their own PID and have no separate worker field.
+export function hasClaim(owner: string) {
+    const path = pathFor(owner);
+    if (!existsSync(path)) return false;
+    const claim = json(path, 2048);
+    return claim.worker !== undefined || (claim.pending !== true && claim.pid !== pid) ||
+        Date.now() - lstatSync(path).mtimeMs < 10_000;
+}
+
+export function acquire(owner: string, record: object) {
+    const path = pathFor(owner);
+    return !hasClaim(owner) && publish(path, record, existsSync(path));
+}
+
 export function attach(owner: string, holder: string, instance: string) {
     return locked(() => {
         const path = pathFor(owner);
@@ -133,7 +148,7 @@ export async function claimDirect(owner: string) {
     const path = pathFor(owner);
     const instance = randomUUID();
     const record = { pid: process.pid, birth: birth(process.pid), holder: owner, publisher: owner, instance, session };
-    if (!await locked(() => publish(path, record))) return;
+    if (!await locked(() => acquire(owner, { ...record, worker: process.pid, workerBirth: record.birth }))) return;
     return () => locked(() => {
         if (json(path, 2048).instance === instance) remove(path);
     });

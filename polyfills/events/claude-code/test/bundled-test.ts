@@ -148,6 +148,8 @@ type ConsentOptions = {
     off?: boolean;
     noRuntime?: boolean;
     unreadable?: boolean;
+    duplicate?: boolean;
+    loseAllocation?: boolean;
     writeFails?: () => boolean;
     read?: () => Promise<unknown>;
     claimed?: Set<string>;
@@ -167,13 +169,22 @@ async function consentSession(owner: string, settings: string | undefined, store
     const spawned: string[][] = [];
     const routes: string[] = [];
     let holder: string | undefined;
+    let lost = false;
     const questions: { text: string; options: string[] }[] = [];
     let answer: (value?: string) => void = () => {}, dismiss: () => void = () => {};
     const host = {
         plugin: { name: owner, root: '/plugins/' + owner },
         env: { get: async (name: string) => options.off && name === 'MCP_EVENTS_OFF' ? '1' : options.noRuntime && name === 'MCP_EVENTS_RUNTIME' ? '/missing-node' : undefined },
         fs: {
-            list: async () => settings === undefined ? [] : [{ name: 'bundle.json', kind: 'file' }],
+            stat: async (path: string) => ({ realPath: path.replace('/hooks/..', '') }),
+            list: async (path: string) => {
+                const root = '/plugins/' + owner;
+                if (path === root) return (options.duplicate ? ['custom', '.example'] : ['custom']).map(name => ({ name, kind: 'dir' }));
+                if (path.endsWith('/hooks')) return [{ name: 'bundled.ts', kind: 'file' }];
+                const entries = [{ name: 'hooks', kind: 'dir' }];
+                if (settings !== undefined) entries.push({ name: 'bundle.json', kind: 'file' });
+                return entries;
+            },
             read: async (path: string) => {
                 if (options.unreadable) throw new Error('EACCES');
                 if (path.endsWith('/bundle.json') && settings !== undefined) return settings;
@@ -195,6 +206,10 @@ async function consentSession(owner: string, settings: string | undefined, store
                     const members = [];
                     if (action === 'start' || action === 'solo') {
                         holder = owner;
+                        if (options.loseAllocation && !lost) {
+                            lost = true;
+                            return { exitCode: 1, stdout: '' };
+                        }
                         members.push({ name: owner, root: '/plugins/' + owner, data: '/plugin-data/' + owner });
                     } else if (action === 'release') holder = undefined;
                     return { exitCode: 0, stdout: JSON.stringify({ members, holder }) };
@@ -245,6 +260,19 @@ test('missing settings and ask false serve immediately without a question', asyn
         assert.equal(host.questions.length, 0);
         assert.equal(host.registered.length, 6);
     }
+});
+
+test('two copies in the owner require approval even when the loaded copy has default settings', async () => {
+    const host = await consentSession('weather', undefined, new Map(), { duplicate: true });
+    assert.equal(host.questions.length, 1);
+    assert.deepEqual(host.registered, []);
+    assert.deepEqual(host.spawned, []);
+});
+
+test('the hook retries an allocation whose reply was lost', async () => {
+    const host = await consentSession('weather', undefined, new Map(), { loseAllocation: true });
+    assert.equal(host.registered.length, 6);
+    assert.equal(host.spawned.length, 1);
 });
 
 for (const answer of ['Turn on', 'Not now', 'dismiss']) {

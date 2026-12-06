@@ -221,6 +221,17 @@ def check(root):
                HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1", NO_PROXY="localhost,127.0.0.1",
                ANTHROPIC_BASE_URL="http://127.0.0.1:1", MCP_EVENTS_RELAY="off", API_RETRY_MAX="0")
     real_claude = shutil.which("claude")
+    native = Path(real_claude).resolve()
+    if native.parent.name == "versions":
+        installed = root / "home/.local/share/claude/versions" / native.name
+        installed.parent.mkdir(parents=True)
+        installed.symlink_to(native)
+        executable = root / "home/.local/bin/claude"
+        executable.parent.mkdir(parents=True)
+        executable.symlink_to(installed)
+    env.update(MCP_EVENTS_RUNTIME=shutil.which("node"), USE_BUILTIN_RIPGREP="0",
+               BUN_RUNTIME_TRANSPILER_CACHE_PATH="0", TMPDIR=str(root / "temp"))
+    (root / "temp").mkdir()
     wrapper = root / "bin/claude"
     wrapper.parent.mkdir()
     wrapper.write_text("""#!/usr/bin/env python3
@@ -278,6 +289,7 @@ else:
     put(root / "observer/hooks/hooks.json", {"modules": ["./register.ts"]})
     (root / "observer/hooks/register.ts").write_text(PROBE)
     cli("--version")
+    cli("plugin", "test", str(market / "mcp-events"))
     cli("plugin", "marketplace", "add", str(market))
     for owner in OWNERS:
         cli("plugin", "install", owner + "@local-events")
@@ -299,6 +311,17 @@ else:
     assert "$.tool.register (weather)" not in text and "$.process.spawn (weather)" not in text
     text, _ = session(root, env, "remembered-no", [])
     assert "$.ui.ask (weather)" not in text and "$.tool.register (weather)" not in text and "$.process.spawn (weather)" not in text
+    weather = market / "weather"
+    example = weather / "vendor/monitor"
+    loaded = weather / ".events"
+    example.rename(loaded)
+    shutil.copytree(loaded, example, ignore=shutil.ignore_patterns("bundle.json"))
+    put(weather / "hooks/hooks.json", {"modules": ["../.events/hooks/bundled.ts"]})
+    _, answers = session(root, env, "ambiguous", [("ships", "list_event_types", {})])
+    assert [s["server"] for s in json.loads(answers[0].split("\n", 1)[1])["servers"]] == ["plugin:ships:feed"]
+    shutil.rmtree(example)
+    loaded.rename(example)
+    put(weather / "hooks/hooks.json", {"modules": ["../vendor/monitor/hooks/bundled.ts"]})
     text, answers = session(root, env, "bundled", calls, emit="weather", choice="Turn on", reopen=True, MCP_EVENTS_CONFIG=str(ambient), MCP_EVENTS_STATE=str(root / "shared"))
     for i, owner in enumerate(OWNERS):
         assert [s["server"] for s in json.loads(answers[i*4].split("\n", 1)[1])["servers"]] == ["plugin:" + owner + ":feed"]
@@ -369,7 +392,7 @@ else:
     cli("plugin", "enable", "mcp-events@local-events")
     _, answers = session(root, env, "standalone", [("mcp-events", "list_event_types", {})])
     assert [s["server"] for s in json.loads(answers[0].split("\n", 1)[1])["servers"]] == ["personal"]
-    print("Passed unattended startup, native consent, remembered refusal, preference reversal, same-session activation, two and three publishers, mixed versions, private copies, partial inventory, session rotation and exit cleanup, exclusive tools, publisher delivery, leader removal, full takeover, off and standalone discovery.")
+    print("Passed unattended startup, native consent, remembered refusal, ambiguous copies, preference reversal, same-session activation, two and three publishers, mixed versions, private copies, partial inventory, session rotation and exit cleanup, exclusive tools, publisher delivery, leader removal, full takeover, off and standalone discovery.")
 
 
 if __name__ == "__main__":

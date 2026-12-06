@@ -45,6 +45,7 @@ const services = new Map<string, Service>()
 let pendingStart: Promise<void> | undefined
 let rows: InventoryRow[] = []
 const instance = String(Math.random()).slice(2) + String(Math.random()).slice(2)
+const loadedAt = Date.now()
 let hasFull = false
 let coordinated = false
 let allocationRuntime: string[] | undefined
@@ -423,24 +424,46 @@ const UNANSWERED = { deny: 'MCP Events could not answer.' }
 const moduleDir = (import.meta as ImportMeta & { dir?: string }).dir
 const preferenceKey = ($: EngineInterface) => `mcp-events/bundle/${$.plugin.name}`
 let preference = false
+let loadedKey: string | undefined
 let interactive = false
 let asking = false
 
-async function asksFirst($: EngineInterface): Promise<boolean> {
-  if (!moduleDir) return true
-  const folder = `${moduleDir}/..`
+async function loadedSettings($: EngineInterface) {
+  const uncertain = { ask: true, combine: false }
+  if (!moduleDir) return uncertain
   try {
-    const entry = (await $.fs.list(folder)).find(file => file.name === 'bundle.json')
-    if (!entry) return false
-    const path = `${folder}/bundle.json`
-    const file = entry
-    if (file.kind !== 'file') return true
-    if (file.size > 65536) return true
-    const raw = await $.fs.read(path)
-    if (raw.length > 65536) return true
-    return parseSettings(JSON.parse(raw)).ask
+    const folder = (await $.fs.stat(moduleDir + '/..', { resolve: true })).realPath
+    const root = (await $.fs.stat($.plugin.root, { resolve: true })).realPath
+    if (!root || !folder) return uncertain
+    const loaded = folder.replaceAll('\\', '/') + '/hooks/bundled.ts'
+    const stack = [{ path: root.replaceAll('\\', '/'), depth: 0 }]
+    let entries = 0, found = false
+    while (stack.length) {
+      const { path, depth } = stack.pop()!
+      const children = await $.fs.list(path)
+      entries += children.length
+      if (entries > 512) return uncertain
+      for (const child of children) {
+        const file = path + '/' + child.name
+        if (child.isLink) return uncertain
+        if (child.kind === 'dir') {
+          if (depth >= 6) return uncertain
+          stack.push({ path: file, depth: depth + 1 })
+        } else if (child.name === 'bundled.ts' && path.endsWith('/hooks')) {
+          if (file !== loaded || child.kind !== 'file') return uncertain
+          found = true
+        }
+      }
+    }
+    if (!found) return uncertain
+    const file = (await $.fs.list(folder)).find(entry => entry.name === 'bundle.json')
+    if (!file) return { ...parseSettings({}), folder }
+    if (file.kind !== 'file' || file.size > 65536) return uncertain
+    const raw = await $.fs.read(folder + '/bundle.json')
+    if (raw.length > 65536) return uncertain
+    return { ...parseSettings(JSON.parse(raw)), folder }
   } catch {
-    return true
+    return uncertain
   }
 }
 
@@ -541,14 +564,24 @@ async function coordinate($: EngineInterface, action: string, target?: string, s
   if (!moduleDir) throw new Error('Missing Events module directory.')
   allocationRuntime ??= await runtime($)
   const env = await $.process.hookEnv()
-  const request = { action, name: $.plugin.name, root: $.plugin.root, bundle: moduleDir + '/..', instance,
-    interactive, rows: action === 'start' ? rows : [], target }
-  const result = await $.process.run([...allocationRuntime, moduleDir + '/../dist/claims.js'], {
-    env: sessionId ? { ...env, CLAUDE_CODE_SESSION_ID: sessionId } : env, stdin: JSON.stringify(request), timeoutMs: 16000
-  })
-  if (result.exitCode !== 0) throw new Error('Could not access the Events claims for this session.')
-  coordinated = true
-  return JSON.parse(result.stdout)
+  const grouped = action === 'start' || action === 'resume'
+  const request = { action, name: $.plugin.name, root: $.plugin.root, bundle: moduleDir + '/..', instance, loadedAt,
+    interactive, rows: grouped ? rows : [], target }
+  const argv = [...allocationRuntime, moduleDir + '/../dist/claims.js']
+  const run = async (retry: boolean) => {
+    const result = await $.process.run(argv, {
+      env: sessionId ? { ...env, CLAUDE_CODE_SESSION_ID: sessionId } : env, stdin: JSON.stringify({ ...request, retry }), timeoutMs: 16000
+    })
+    if (result.exitCode !== 0) throw new Error('Could not access the Events claims for this session.')
+    const allocation = JSON.parse(result.stdout)
+    if (!Array.isArray(allocation.members)) throw new Error('Missing Events claim result.')
+    coordinated = true
+    return allocation
+  }
+  try { return await run(false) } catch (error) {
+    if (state.isEnded || (!grouped && action !== 'solo')) throw error
+    return run(true)
+  }
 }
 
 function toolSpec($: EngineInterface, spec: ToolSpec) {
@@ -588,7 +621,7 @@ async function activate($: EngineInterface, attended: boolean, members?: Member[
   }))
 }
 
-async function startBundle($: EngineInterface, action: 'start' | 'solo') {
+async function startBundle($: EngineInterface, action: 'start' | 'resume' | 'solo') {
   const { members } = await coordinate($, action)
   if (!state.isEnded) await activate($, interactive, members)
 }
@@ -636,7 +669,7 @@ async function route($: EngineInterface, name: string, e: Record<string, unknown
 
 let sessionCwd = ''
 
-async function startSession($: EngineInterface, cwd: string, attended: boolean) {
+async function prepareSession($: EngineInterface, cwd: string, attended: boolean) {
   // MCP_EVENTS_OFF=1: installed, and doing nothing (for when Claude Code handles Events itself).
   active = false
   preference = false
@@ -653,11 +686,26 @@ async function startSession($: EngineInterface, cwd: string, attended: boolean) 
     const inventory = bundleInventory(list?.exitCode === 0 ? list.stdout : undefined)
     if (inventory.full) return
     rows = inventory.rows
+    const flags = await loadedSettings($)
+    preference = flags.ask
+    if (!flags.combine) rows = []
+    if (env.CLAUDE_PID && env.CLAUDE_CODE_SESSION_ID) {
+      const key = preferenceKey($) + '/loaded/' + env.CLAUDE_PID + '/' + env.CLAUDE_CODE_SESSION_ID
+      if (rows.length && 'folder' in flags && (!flags.ask || (attended && await $.store.get(preferenceKey($)).catch(() => false) === true))) {
+        loadedKey = key
+        await $.store.set(key, { folder: flags.folder, at: Date.now() }).catch(() => {})
+      } else if (await $.store.get(key).catch(() => undefined)) {
+        await $.store.delete(key)
+      }
+    }
   }
   state.isEnded = false
   if (!isBundled($)) state.enabled = true
   interactive = attended
-  preference = isBundled($) && await asksFirst($)
+  return true
+}
+
+async function startSession($: EngineInterface, action: 'start' | 'resume' = 'start') {
   if (preference && !interactive) {
     preference = false
     return
@@ -671,7 +719,7 @@ async function startSession($: EngineInterface, cwd: string, attended: boolean) 
     }
   }
   if (isBundled($)) {
-    pendingStart = startBundle($, 'start').catch(async error => {
+    pendingStart = startBundle($, action).catch(async error => {
       debug($, plain(error))
       if (error instanceof NoHelper) {
         allocationProblem = error
@@ -689,9 +737,10 @@ export function registerEvents(on: On, scope: 'full' | 'bundled') {
     return next(e)
   })
   on('session.start', async ($, e, next) => {
-    const started = await next(e)
     sessionCwd = e.cwd
-    await startSession($, e.cwd, e.isInteractive)
+    const enabled = await prepareSession($, e.cwd, e.isInteractive)
+    const started = await next(e)
+    if (enabled) await startSession($)
     return started
   })
 
@@ -765,6 +814,8 @@ export function registerEvents(on: On, scope: 'full' | 'bundled') {
     state.isEnded = true
     active = false
     const closing = (async () => {
+      if (loadedKey) await $.store.delete(loadedKey).catch(() => {})
+      loadedKey = undefined
       await pendingStart
       await Promise.all([...services.values()].map(s => deactivate($, s)))
       services.clear()
@@ -778,7 +829,7 @@ export function registerEvents(on: On, scope: 'full' | 'bundled') {
           return
         }
         await closing.catch(() => {})
-        await startSession($, sessionCwd, interactive)
+        if (await prepareSession($, sessionCwd, interactive)) await startSession($, 'resume')
       }
       $.clock.after(100, reopen)
     }

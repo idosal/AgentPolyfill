@@ -122,20 +122,29 @@ session with a saved **Turn on** answer at startup.
 
 The serving copy claims each declaring plugin before opening its connections.
 A follower checks for its own claim for up to one second in the background.
+After a session change, a copy with missing peers checks their loaded folders
+again after one second.
 With an incomplete inventory, an unclaimed plugin can start its own tools.
-A live claim keeps a second copy from serving the same publisher. Different
+An attached worker keeps a second copy from serving the same publisher. Different
 sessions have separate claims in `plugins/events-claims/` under the Claude
 configuration directory. The directory must be private and writable on a local
 filesystem with atomic hard links and renames. Session
-end releases the claims. A later participating start removes claims left by
-dead processes. A worker still shutting down retains its claim. Where the OS
+end releases the claims. If an allocation loses its reply, the same hook retries
+once. Another copy can replace the claim after ten seconds if its first worker
+has yet to attach. Once a worker attaches, the host retains the claim across
+worker restarts. A later participating start removes claims left by dead
+processes. A worker still shutting down retains its claim. Where the OS
 hides process start times, a reused live process ID delays reclamation.
 
-Discovery reads metadata inside enabled installation roots. It looks through
-up to 128 inventory rows, 512 directory entries per root and six nested folders.
-It skips hidden folders, dependency folders and symbolic links. A peer needs
-one identifiable bundle with a semantic version and a matching plugin manifest.
-A copy that cannot identify its peers can claim its own plugin.
+Each loaded copy checks its installation root, including hidden and dependency
+folders, for a single `hooks/bundled.ts` matching its own entry. A second entry,
+a symbolic link, an unreadable directory or a search exceeding 512 entries or
+six nested folders requires approval and keeps that plugin separate.
+The copy identifies its loaded folder to peers for the current process and session.
+Combining requires that identity, an enabled installation in an inventory of up
+to 128 rows, a matching plugin manifest and a valid bundle version. A plugin
+that cannot identify its peers can serve its own servers. Use version 0.10.1
+or later in every plugin for these consent and recovery rules.
 
 Each declaring plugin keeps its watches and events at
 `plugins/data/<owner>-<marketplace>/mcp-events/<owner>/` under the Claude
@@ -683,6 +692,7 @@ From this folder (`polyfills/events/claude-code` in the repository):
 npm install
 npm test             # the helper and the Events client (Node 22.18+ runs the TypeScript tests)
 npm run test:mod     # the hooks module, with Claude Code's own test runner
+python3 test/bundled-host.py  # installed bundled plugins in an isolated Claude Code terminal
 npm run typecheck
 npm run build        # mod/dist/helper.js; a test fails when it is stale
 npm run validate     # claude plugin validate mod

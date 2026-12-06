@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { MOD } from './harness.ts';
 
-function fixture(t: TestContext, versions: Record<string, string>) {
+function fixture(t: TestContext, versions: Record<string, string>, reportedAt: Record<string, number | null> = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'events-claims-'));
     t.after(() => rmSync(dir, { force: true, recursive: true }));
     const rows = Object.entries(versions).map(([name, version]) => {
@@ -20,7 +21,27 @@ function fixture(t: TestContext, versions: Record<string, string>) {
         writeFileSync(join(bundle, 'dist/package.json'), JSON.stringify({ name: 'mcp-events-claude-code', version, type: 'module' }));
         return { id: name + '@local', enabled: true, root, bundle };
     });
-    function run(name: string, session = 'session', visible = rows, action = 'start', pid = process.pid) {
+    const stores = join(dir, 'plugins/store');
+    mkdirSync(stores, { recursive: true });
+    const loadedAt = Date.now();
+    const preferences = new Map<string, Record<string, { folder: string; at: number }>>();
+    function report(session = 'session', pid = process.pid) {
+        for (const row of rows) {
+            const publisher = row.id.split('@')[0]!;
+            if (reportedAt[publisher] === null) continue;
+            const key = `mcp-events/bundle/${publisher}/loaded/${pid}/${session}`;
+            const stored = preferences.get(row.id) ?? {};
+            if (Object.hasOwn(stored, key)) continue;
+            stored[key] = { folder: row.bundle, at: reportedAt[publisher] ?? Date.now() };
+            preferences.set(row.id, stored);
+            const hash = createHash('sha256').update(row.id).digest('hex').slice(0, 12);
+            const file = join(stores, row.id.replace('@', '_') + '-' + hash + '.json');
+            writeFileSync(file, JSON.stringify(stored));
+        }
+    }
+    function run(name: string, session = 'session', visible = rows, action = 'start', pid = process.pid,
+        options: { instance?: string; retry?: boolean } = {}) {
+        report(session, pid);
         const owner = rows.find(r => r.id === name + '@local')!;
         const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: session, CLAUDE_PID: String(pid), CLAUDE_PLUGIN_DATA: join(dir, 'plugins/data', name + '-local') };
         const child = spawn(process.execPath, [join(MOD, 'dist/claims.js')], { env, stdio: 'pipe' });
@@ -28,14 +49,14 @@ function fixture(t: TestContext, versions: Record<string, string>) {
         child.stdout.on('data', b => stdout += b);
         child.stderr.on('data', b => stderr += b);
         child.stdin.on('error', () => {});
-        child.stdin.end(JSON.stringify({ action, name, root: owner.root, bundle: owner.bundle, interactive: true,
+        child.stdin.end(JSON.stringify({ action, name, root: owner.root, bundle: owner.bundle, loadedAt, interactive: true, ...options,
             rows: visible.map(r => ({ id: r.id, enabled: r.enabled, root: r.root })) }));
         return once(child, 'close').then(([code]) => {
             assert.equal(code, 0, stderr);
             return JSON.parse(stdout).members.map((x: { name: string }) => x.name).sort() as string[];
         });
     }
-    return { dir, rows, run };
+    return { dir, rows, run, report };
 }
 
 for (const [versions, winner] of [
@@ -56,6 +77,74 @@ test('private and unanswered owners stay outside the claimed group', async t => 
     writeFileSync(join(rows[1]!.bundle, 'bundle.json'), '{"combine":false}');
     writeFileSync(join(rows[2]!.bundle, 'bundle.json'), '{"ask":true}');
     assert.deepEqual(await run('a'), ['a']);
+    assert.deepEqual(await run('b'), ['b']);
+});
+
+test('an example copy cannot admit a peer whose loaded copy asks for consent', async t => {
+    const { rows, run } = fixture(t, { a: '1.0.0', b: '1.0.0' });
+    const peer = rows[1]!;
+    const loaded = join(peer.root, '.private/events');
+    cpSync(peer.bundle, loaded, { recursive: true });
+    writeFileSync(join(loaded, 'bundle.json'), '{"ask":true}');
+    mkdirSync(join(peer.root, 'hooks'), { recursive: true });
+    writeFileSync(join(peer.root, 'hooks/hooks.json'), '{"modules":["../.private/events/hooks/bundled.ts"]}');
+    peer.bundle = loaded;
+    assert.deepEqual(await run('a'), ['a']);
+});
+
+test('a peer needs a loaded entry from this host even if its folder contains a single copy', async t => {
+    const { run } = fixture(t, { a: '1.0.0', b: '1.0.0', c: '1.0.0' }, { b: null, c: Date.now() - 60_000 });
+    assert.deepEqual(await run('a'), ['a']);
+});
+
+test('after a clear a peer can identify its loaded copy while the new allocation starts', async t => {
+    const reportedAt: Record<string, number | null> = { b: null };
+    const { run, rows, report } = fixture(t, { a: '1.0.0', b: '1.0.0' }, reportedAt);
+    const allocation = run('a', 'new-session', rows, 'resume');
+    const timer = setTimeout(() => {
+        delete reportedAt.b;
+        report('new-session');
+    }, 200);
+    t.after(() => clearTimeout(timer));
+    assert.deepEqual(await allocation, ['a', 'b']);
+});
+
+test('a later allocation recovers unattached claims while the host stays alive', async t => {
+    const { dir, rows, run } = fixture(t, { a: '1.0.0', b: '1.0.0' });
+    await run('a'); // The allocation result never reaches the hook.
+    assert.deepEqual(await run('b'), []);
+    const folder = join(dir, 'plugins/events-claims');
+    for (const file of readdirSync(folder).filter(n => n.endsWith('.claim.json'))) {
+        const past = new Date(Date.now() - 30_000);
+        utimesSync(join(folder, file), past, past);
+    }
+    assert.deepEqual(await run('b'), ['b']);
+    assert.deepEqual(await run('a', 'session', rows), ['a']);
+});
+
+test('only the same hook instance can recover its pending allocation immediately', async t => {
+    const { rows, run } = fixture(t, { a: '1.0.0', b: '1.0.0' });
+    const start = (instance: string, retry: boolean) => run('a', 'session', rows, 'start', process.pid, { instance, retry });
+    assert.deepEqual(await start('first', false), ['a', 'b']);
+    assert.deepEqual(await start('other', true), []);
+    assert.deepEqual(await start('first', true), ['a', 'b']);
+});
+
+test('the attachment deadline preserves an attached worker and a solo reservation', async t => {
+    const { dir, rows, run } = fixture(t, { a: '1.0.0', b: '1.0.0' });
+    await run('b', 'session', rows, 'reserve');
+    assert.deepEqual(await run('a'), ['a']);
+    const folder = join(dir, 'plugins/events-claims');
+    for (const file of readdirSync(folder).filter(n => n.endsWith('.json'))) {
+        const path = join(folder, file);
+        if (file.endsWith('.claim.json')) {
+            const record = JSON.parse(readFileSync(path, 'utf8'));
+            writeFileSync(path, JSON.stringify({ ...record, worker: process.pid, workerBirth: record.birth }));
+        }
+        const past = new Date(Date.now() - 30_000);
+        utimesSync(path, past, past);
+    }
+    assert.deepEqual(await run('a'), []);
     assert.deepEqual(await run('b'), ['b']);
 });
 

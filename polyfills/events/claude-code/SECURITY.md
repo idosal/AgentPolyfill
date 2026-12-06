@@ -84,7 +84,9 @@ prevented.
   - Combining trusts the serving plugin's code to connect to another plugin's
     declared servers with the commands, transport settings and credentials in
     that declaration. The serving copy uses its own helper and the declaring
-    plugin's data directory. Put `{"combine":false}` in `bundle.json` to
+    plugin's data directory. Each declaring plugin identifies the copy it
+    loaded in this session. Ambiguous copies require approval and stay separate.
+    Put `{"combine":false}` in `bundle.json` to
     keep that plugin's servers with its own copy. Claims coordinate cooperating
     copies running as the same user. Plugins with that user's filesystem access
     can read or change the files.

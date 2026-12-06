@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "claude-code",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "folder": "vendor/events",
   "files": [
     {

@@ -1,13 +1,13 @@
 // The election reads plugin metadata. The Claude process running each copy holds its claims.
-import { existsSync, lstatSync, opendirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { basename, isAbsolute, join } from 'node:path';
-import { birth, config, dir, hash, json, key, live, locked, pathFor, pid, publish, remove } from './claim-store.ts';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { acquire, birth, config, dir, hasClaim, hash, json, key, live, locked, pathFor, pid, publish, remove } from './claim-store.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseSettings } from '../mod/hooks/settings.ts';
 
 const req = JSON.parse(readFileSync(0, 'utf8')) as {
-    action: 'start' | 'solo' | 'reserve' | 'release' | 'end';
-    name: string; root: string; bundle: string; interactive: boolean; instance?: string; target?: string;
+    action: 'start' | 'resume' | 'solo' | 'reserve' | 'release' | 'end';
+    name: string; root: string; bundle: string; interactive: boolean; loadedAt: number; instance?: string; target?: string; retry?: boolean;
     rows: { id: string; enabled: boolean; root?: string }[];
 };
 const namePattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -47,30 +47,9 @@ function metadata(folder: string): string[] | undefined {
         return [...match.slice(1, 4), ...pre];
     } catch { return; }
 }
-function findBundle(root: string) {
-    const stack = [{ path: root, depth: 0 }];
-    let entries = 0;
-    let found: { folder: string; version: string[] } | undefined;
-    while (stack.length) {
-        const { path, depth } = stack.pop()!;
-        const folder = opendirSync(path);
-        try {
-            for (let item; (item = folder.readSync());) {
-                if (++entries > 512) return;
-                if (!item.isDirectory() || item.name.startsWith('.') || item.name === 'node_modules') continue;
-                const version = item.name === 'dist' ? metadata(path) : undefined;
-                if (version) {
-                    if (found) return;
-                    found = { folder: path, version };
-                } else if (depth < 6) stack.push({ path: join(path, item.name), depth: depth + 1 });
-            }
-        } finally { folder.closeSync(); }
-    }
-    return found;
-}
 function candidates(): Member[] {
     const self = { name, root, data: data!, version: metadata(req.bundle) ?? [] };
-    if (!self.version.length || req.action !== 'start' || !settings(req.bundle).combine || req.rows.length > 128) return [self];
+    if (!self.version.length || !['start', 'resume'].includes(req.action) || !settings(req.bundle).combine || req.rows.length > 128) return [self];
     const rows = req.rows.filter(r => r.enabled);
     const own = rows.filter(r => r.id.split('@')[0] === name);
     try {
@@ -85,18 +64,21 @@ function candidates(): Member[] {
         try {
             const base = realpathSync(row.root);
             if (json(join(base, '.claude-plugin/plugin.json'), 1024 * 1024).name !== peer) continue;
-            const bundle = findBundle(base);
-            if (!bundle) continue;
-            const flags = settings(bundle.folder);
-            if (!flags.combine) continue;
-            if (flags.ask) {
-                const store = row.id.replace('@', '_') + '-' + hash(row.id).slice(0, 12) + '.json';
-                if (!req.interactive) continue;
-                const pref = json(join(config, 'plugins/store', store), 4 * 1024 * 1024);
-                const key = 'mcp-events/bundle/' + peer;
-                if (pref[key] !== true || pref[key + '/solo-session'] === process.env.CLAUDE_CODE_SESSION_ID) continue;
-            }
-            members.push({ name: peer, root: base, data: join(config, 'plugins/data', row.id.replace('@', '-')), version: bundle.version });
+            const store = row.id.replace('@', '_') + '-' + hash(row.id).slice(0, 12) + '.json';
+            const pref = json(join(config, 'plugins/store', store), 4 * 1024 * 1024);
+            const key = 'mcp-events/bundle/' + peer;
+            const loaded = pref[key + '/loaded/' + pid + '/' + process.env.CLAUDE_CODE_SESSION_ID];
+            if (!Number.isFinite(req.loadedAt) || !Number.isFinite(loaded?.at) ||
+                loaded.at < req.loadedAt || loaded.at > Date.now()) continue;
+            const folder = loaded.folder;
+            if (typeof folder !== 'string' || !isAbsolute(folder)) continue;
+            const path = relative(base, realpathSync(folder));
+            if (path === '..' || path.startsWith('..' + sep) || isAbsolute(path)) continue;
+            const version = metadata(folder);
+            const flags = settings(folder);
+            if (!version || !flags.combine) continue;
+            if (flags.ask && (!req.interactive || pref[key] !== true || pref[key + '/solo-session'] === process.env.CLAUDE_CODE_SESSION_ID)) continue;
+            members.push({ name: peer, root: base, data: join(config, 'plugins/data', row.id.replace('@', '-')), version });
         } catch { /* An unverifiable peer runs its own election. */ }
     }
     return members.sort((a, b) => newest(a.version, b.version) || (a.name < b.name ? -1 : 1));
@@ -106,6 +88,12 @@ function readClaim(owner: string) {
     return existsSync(path) ? json(path, 2048) : undefined;
 }
 const record = { pid, birth: birth(pid), holder: name, instance, session: process.env.CLAUDE_CODE_SESSION_ID };
+function pendingRetry(owner: string) {
+    if (!req.retry || !req.instance) return false;
+    const claim = readClaim(owner);
+    return claim?.pid === pid && claim.birth === record.birth && claim.holder === name &&
+        claim.instance === instance && claim.pending === true && claim.worker === undefined;
+}
 async function run() {
     if (req.action === 'end' || req.action === 'release' || req.action === 'reserve') {
         return locked(() => {
@@ -128,7 +116,12 @@ async function run() {
             return { members: [] };
         });
     }
-    const members = candidates();
+    let members = candidates();
+    if (req.action === 'resume' && members.length < req.rows.filter(r => r.enabled && r.root).length) {
+        // After a clear, each hook prepares the new session independently.
+        await sleep(1000);
+        members = candidates();
+    }
     // The old session can die while a worker is closing its upstream connections.
     // Keep the old claim until both processes have exited.
     const closing = () => members.some(m => {
@@ -144,11 +137,12 @@ async function run() {
     if (members[0] !== self) {
         const until = Date.now() + 1000;
         do {
-            if (await locked(() => !!readClaim(name))) return { members: [] };
+            if (await locked(() => hasClaim(name) && !pendingRetry(name))) return { members: [] };
             await sleep(80);
         } while (Date.now() < until);
     }
     return locked(() => ({ members: (members[0] === self ? members : [self]).filter(m =>
-        (m.name === name || !existsSync(pathFor(m.name, 'solo'))) && publish(pathFor(m.name), { ...record, publisher: m.name })) }));
+        (m.name === name || !existsSync(pathFor(m.name, 'solo'))) &&
+        (pendingRetry(m.name) || acquire(m.name, { ...record, publisher: m.name, pending: true }))) }));
 }
 console.log(JSON.stringify(await run()));
