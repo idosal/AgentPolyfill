@@ -1,0 +1,95 @@
+{
+  "extension": "events",
+  "host": "hermes",
+  "version": "0.4.0",
+  "folder": "mcp/lib/events",
+  "files": [
+    {
+      "from": "plugin/__init__.py",
+      "to": "__init__.py"
+    },
+    {
+      "from": "plugin/_helper.py",
+      "to": "_helper.py"
+    },
+    {
+      "from": "plugin/_portable.py",
+      "to": "_portable.py"
+    },
+    {
+      "from": "plugin/_servers.py",
+      "to": "_servers.py"
+    },
+    {
+      "from": "plugin/_bundled.py",
+      "to": "_bundled.py"
+    },
+    {
+      "from": "plugin/_choice.py",
+      "to": "_choice.py"
+    },
+    {
+      "from": "plugin/dist/helper.mjs",
+      "to": "dist/helper.mjs"
+    },
+    {
+      "from": "plugin/dist/words.json",
+      "to": "dist/words.json"
+    },
+    {
+      "from": "plugin/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.events",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_events():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import sys",
+        "    path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "    spec = spec_from_file_location(__name__ + \"._events\", path)",
+        "    module = module_from_spec(spec)",
+        "    sys.modules[spec.name] = module",
+        "    spec.loader.exec_module(module)",
+        "    module.register_bundle(ctx)",
+        "_register_bundled_events()"
+      ]
+    }
+  }
+}

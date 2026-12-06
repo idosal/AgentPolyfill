@@ -62,6 +62,110 @@ You need:
 To remove it, run `hermes plugins remove mcp-events`. Its state is in
 `$HERMES_HOME/mcp-events/`.
 
+## Bundle Events in another plugin
+
+A publisher can ship Events with its own MCP servers. Installing the publisher's
+plugin installs the copy. The default starts without an Events setup question.
+Starting or stopping an individual watch still goes through Hermes approval.
+
+Hermes 0.23.6 loads the two parts of one user-installed distribution separately.
+The distribution root is a collection, with no plugin manifest at its root.
+Use the same owner name in both child manifests. For a plugin named `weather`,
+the installed layout under the profile's `plugins/` directory is:
+
+```text
+weather/
+  mcp/plugin.json           portable package named weather
+  mcp/mcp.json              the publisher's MCP server declarations
+  mcp/lib/events/           the copy, at its default location
+  runtime/plugin.yaml       native plugin named weather
+  runtime/__init__.py       register(ctx)
+```
+
+Enable the collection and grant the native entry permission to wake sessions.
+Only the profile operator can grant this permission. A publisher cannot supply
+it in its manifest. For example, merge these settings into the profile config:
+
+```yaml
+plugins:
+  enabled: [weather]
+  entries:
+    weather/runtime:
+      allow_gateway_injection: true
+```
+
+**Files and entry.** [bundle-manifest.json](bundle-manifest.json) is the copy
+list. Copy each `files[].from` from this adapter to `files[].to` under the
+selected folder. It includes the Python package, the built Node helper, the
+tool definitions, the Apache licence and third-party notices. Keep the paths
+inside the folder. Put it anywhere inside the installed owner distribution.
+
+Each key in `entry` names a file relative to the distribution root. Replace
+`{owner}` with the portable package name and `{folder}` with the relative
+bundle path. Apply these operations once:
+
+| Operation | What to write |
+|---|---|
+| `jsonSet` | Set each value at the sequence of object keys in `path`. Create missing objects and retain other keys. The portable manifest identifies the copy by its relative folder. |
+| `createLines` | Create a missing file from the listed lines. An existing native manifest must already name the owner. |
+| `pythonRegister` | Insert the lines inside the owner's synchronous `register(ctx)`, before any return. Create that function if absent. Substitute placeholders as **quoted Python string literals** in this operation. Keep the rest of the owner's registration. |
+
+**What the person sees.** Each participating owner has six tools. For example,
+`ev_weather_watch_event` creates a watch and `ev_weather_get_event` reads an
+event. Both the answer and the wake name the declaring plugin. Hyphens in
+short owner names become underscores. Names containing dots or longer than
+40 characters use `evx_` and a 32-digit hexadecimal owner digest. Reserve
+these tool names and the owner's `/<owner>-events` command.
+
+Put optional settings in `bundle.json` beside the copied `__init__.py`:
+
+```json
+{ "ask": true, "combine": false }
+```
+
+Without the file, or with an empty object, `ask` defaults to false and
+`combine` to true. Each omitted key takes its own default. Invalid JSON,
+a non-object, a nonboolean value for either key, an unreadable or nonregular
+file, or more than 65,536 bytes requires a choice and keeps the owner separate.
+
+With `ask` enabled, the first eligible local turn offers the native picker
+through the owner's choice tool. For example:
+
+> Turn on Events for weather so its watched servers can wake this session?
+
+**Not now** comes first and **Turn on** second. A refusal or dismissal keeps
+the owner off. Hermes saves the answer in the native owner's profile state.
+Type `/weather-events` to change either answer. The command also opens the
+picker directly if the model does not open it. An unattended run cannot
+supply an answer or use an owner that requires the question. If a surface cannot display the picker, open the command in a local session
+with approvals on.
+Open a fresh session if Hermes still shows an earlier tool list.
+
+**Several publishers.** Copies register with one coordinator on the profile's
+in-process plugin manager. Each supplies its own verified server list.
+The highest Events version serves the combined owners. Equal versions use
+the first owner name in ASCII order. An owner waiting for consent or with a
+saved refusal stays out. An owner with `combine: false` serves itself.
+Only the elected copy registers the combined owners' Events tools. It runs
+a separate helper for each declaring owner that needs one. An enabled full
+`mcp-events` plugin takes precedence. `MCP_EVENTS_OFF=1` disables both modes.
+
+Watches, cursors, received payloads and wake counts stay under
+`$HERMES_HOME/bundled-events/<owner>/`, separated by session key. A change of
+serving copy resumes active watches there. The full plugin has its own state.
+For separate HTTPS forwarders, set `MCP_EVENTS_PUBLIC_URL__<owner>` and
+`MCP_EVENTS_RECEIVER_PORT__<owner>` in the gateway environment for each owner.
+These override the shared settings for that owner. A relay supports multiple
+watching sessions.
+
+Bundling requires the in-process gateway, its session-keyed wake route, the
+owner's injection grant, and Node 20 or newer. Host-process isolation and
+classic in-process CLI queues without session-keyed delivery cannot provide this mode. The owner and its portable server definitions must match
+the installed registrations. Personal servers and plugins without a copy are
+outside bundled scope. The [portable server limits](#which-servers-it-works-with)
+apply, including native Events, name conflicts, managed policies and sign-in.
+The bundled integration was checked with Hermes 0.23.6 on macOS.
+
 ## Try it
 
 A demo server with events is hosted for anyone to try, with no sign-in. Add

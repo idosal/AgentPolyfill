@@ -95,6 +95,29 @@ tool result from the same server could. How often is bounded, not prevented.
   uses the relay configured for its profile or selected in its environment.
   See [webhook delivery](README.md#webhook-delivery).
 
+## Bundled copies
+
+A bundled copy serves the declaring owner's registered portable MCP servers.
+The owner name, installed paths and portable manifest bind the native entry
+to that package. A personal entry reserves its name even when disabled.
+Unknown inventory grants no servers. The owner's allowlist and exclusions
+apply alongside any server restrictions configured for the full plugin.
+Hermes's native Events handling, transport checks, watch approvals and
+webhook signature checks also apply.
+
+Combining trusts the elected publisher's installed Python and helper code
+with each participating owner's verified server definitions, headers, watch
+secrets, cursors and event payloads. Election compares version and owner
+name. Neither field authenticates code. Each service uses the declaring
+owner's injection permission and session key. The wake identifies the owner
+and the tool for reading the payload. Each owner's wake limits apply per session.
+
+Set `"combine": false` in the copied folder's `bundle.json` to keep this
+owner's servers, tools and state access with its own copy. All enabled
+in-process Python plugins still run with the gateway user's OS permissions.
+A separate copy isolates routing between cooperating publishers. OS isolation
+requires a separate process or profile with appropriate filesystem controls.
+
 ## Limits
 
 - **Turns another plugin or Hermes itself starts count as the person writing.**

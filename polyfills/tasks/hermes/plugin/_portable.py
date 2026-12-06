@@ -54,11 +54,11 @@ def _declarations(manifest, home, key):
         yield name, config, policies.get(declared, {}), root
 
 
-def entries(plugin_id, config):
+def entries(plugin_id, config, *, owner=None):
     """Read existing registrations without invoking Hermes plugin discovery or loading plugin code."""
     native = config.get("mcp_servers")
     native = native if isinstance(native, dict) else {}
-    result = dict(native)
+    result = dict(native) if owner is None else {}
     settings = config.get("plugins")
     if not isinstance(settings, dict) or not settings.get("enabled"):
         return result
@@ -107,6 +107,8 @@ def entries(plugin_id, config):
                         continue
                     seen.add(name)
                     if owners.get(name) != key or plugin_id in identity or root == Path(__file__).resolve().parent:
+                        continue
+                    if owner is not None and (key, root, m.name) != owner:
                         continue
                     active = registered.get(name)
                     if not isinstance(active, dict):
