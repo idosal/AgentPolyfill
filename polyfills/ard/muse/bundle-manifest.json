@@ -1,0 +1,93 @@
+{
+  "extension": "ard",
+  "host": "muse",
+  "version": "0.1.1",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "42a75cae035a769b9e2ffaf2d37891ee2c75802223b14e2afc6b38234408b30d"
+    },
+    {
+      "from": "bundle/ard-bundle.mjs",
+      "to": "ard-bundle.mjs",
+      "sha256": "d4c6407d99b526f80c207ece8ef0416bac7c7774e0577ebe511cbadb2b4cc436"
+    },
+    {
+      "from": "bundle/ard-prompt.mjs",
+      "to": "ard-prompt.mjs",
+      "sha256": "dc7070c78b97d50453634bd6fab071871ec1e22d61ed33dccf5bcad1f565cf9c"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "27b39a5e59290f1230bedc9f5146361d0e9b529dfeaca8053250feabd5a17dad"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "ad0f4805dd93a59916ac8267789be1abc3b6e7a16c1ed2212dcaf0b4ee5e5cc3"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "ard-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/ard-bundle.mjs",
+              "--ard=0.1.1"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "ard-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/ard-prompt.mjs",
+              "--ard=0.1.1",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}
