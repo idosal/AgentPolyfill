@@ -6,10 +6,12 @@
 import type { Readable, Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { choiceForm, type Ask } from './bundle-kit/choice.ts';
+
+export type { Ask } from './bundle-kit/choice.ts';
 
 type Json = Record<string, unknown>;
 export type ToolSpec = { name: string; description: string; inputSchema: Json; annotations?: Json };
-export type Ask = (message: string) => Promise<Json | undefined>;
 export type CallResult = { text: string; isError?: boolean };
 export type ServerOptions = {
     name: string;
@@ -70,13 +72,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
         };
         const timer = setTimeout(cancel, 30_000);
         forms.set(id, { call, finish, cancel });
-        const choices = [{ const: 'no', title: 'Not now' }, { const: 'on', title: 'Turn on' }];
-        const decision = { type: 'string', title: 'Your answer', ...(modernForm ? { oneOf: choices } :
-            { enum: choices.map(c => c.const), enumNames: choices.map(c => c.title) }) };
-        send({ id, method: 'elicitation/create', params: {
-            ...(modernForm && { mode: 'form' }), message,
-            requestedSchema: { type: 'object', properties: { decision }, required: ['decision'] }
-        } });
+        send({ id, method: 'elicitation/create', params: choiceForm(message, modernForm) });
     });
 
     const handle = async (m: Json) => {

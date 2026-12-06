@@ -12,6 +12,8 @@
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { familyOff } from '../../core/src/bundle/family.ts';
+import { eventsFamily } from './events-family.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -45,8 +47,8 @@ export function runtime(owner?: Plugin, serving?: string, inventory?: ServerTabl
     }
     const { name: serverName, instructions, tools, words, wakeHeader } = wordsFor(owner?.name, forwarder, serving);
     configureHost(words);
-    const off = env.MCP_EVENTS_OFF === '1';
-    const base = owner ? join(env.MCP_EVENTS_STATE || codexHome(env), 'bundled-events', owner.id) : env.MCP_EVENTS_STATE || join(codexHome(env), 'mcp-events');
+    const off = familyOff(eventsFamily, env);
+    const base = owner ? join(env.MCP_EVENTS_STATE || codexHome(env), eventsFamily.names.choices, owner.id) : env.MCP_EVENTS_STATE || join(codexHome(env), 'mcp-events');
     mkdirSync(base, { recursive: true, mode: 0o700 });
 
     // The log is for the user: private to them, kept to a few megabytes, and with known secrets taken out.

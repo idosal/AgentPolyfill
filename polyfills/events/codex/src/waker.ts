@@ -17,6 +17,9 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
+import { THREAD_ID } from './bundle-kit/claims.ts';
+
+export { THREAD_ID };
 
 /**
  * `unreachable`: `codex queue` can never reach this session (a ChatGPT desktop-app chat, which is not a
@@ -30,9 +33,6 @@ export const NOT_LOCAL = "this chat can't be woken: it isn't a local Codex sessi
 export type Wake = (thread: string, text: string) => Promise<QueueResult>;
 /** What to run for `codex`: a program, and any arguments that come before Codex's own. */
 export type CodexCommand = { command: string; args: string[] };
-
-/** A Codex session id: a UUID, as Codex makes them. Nothing else is passed to `codex queue`. */
-export const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const executable = (p: string, platform: NodeJS.Platform) => {
     try {

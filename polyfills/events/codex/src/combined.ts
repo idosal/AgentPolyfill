@@ -2,6 +2,7 @@
 // shared client's process-wide settings, redaction and webhook receivers.
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import type { ServerTable } from '../../core/src/upstream.ts';
+import { eventsLauncherEnv } from './events-family.ts';
 import { onNotice } from './bundle-choice.ts';
 import { bundleResults } from './bundle-results.ts';
 import { readCodexServers } from './codex-config.ts';
@@ -45,7 +46,7 @@ function environmentFor(leader: Plugin, owner: Plugin): NodeJS.ProcessEnv {
     const dataSetting = (key: string) =>
         /^MCP_EVENTS_(?:STATE|SERVERS|SKIP|PRE_STANDARD|BATCH_MS|WAKE_GAP_S|WAKES_PER_HOUR|WAKE_VALUES|MIN_POLL_MS|CONNECT_TIMEOUT_MS|RELAY|RELAY_URL|RELAY_ACCESS_KEY|RELAY_FILE|PUBLIC_URL|RECEIVER_PORT)$/.test(key)
         || key === receiver + 'PUBLIC_URL' || key === receiver + 'RECEIVER_PORT';
-    const control = new Set(['PATH', 'HOME', 'CODEX_HOME', 'MCP_EVENTS_CODEX_BIN', 'MCP_EVENTS_CODEX_REMOTE']);
+    const control = new Set(['PATH', 'HOME', 'CODEX_HOME', ...eventsLauncherEnv]);
     for (const key of Object.keys(launcher(leader).env ?? {})) if (!control.has(key)) delete env[key];
     for (const key of Object.keys(env)) {
         if (dataSetting(key) && !transportEnv.env_vars?.includes(key)) delete env[key];
