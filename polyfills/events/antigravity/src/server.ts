@@ -30,7 +30,8 @@ export function logger(base: string) {
 }
 
 export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: string) => void,
-    read: (names: Set<string>) => ServerTable, off: () => boolean, publisher?: string, sessionEnabled = (_id: string) => true) {
+    read: (names: Set<string>) => ServerTable, off: () => boolean, publisher?: string, sessionEnabled = (_id: string) => true,
+    inventoryIssues?: () => Record<string, string>) {
     const pluginNames = new Set<string>();
     const table = off() ? { servers: {}, skipped: {} } : read(pluginNames);
     const connections = new Map<string, EventsConnection>();
@@ -89,7 +90,7 @@ export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: str
             const spool = new Spool(base, id);
             const manager = new WatchManager({ connections, project, spool, session: id, env, log, connectTimeoutMs: timeout, redact: secrets });
             spool.onAppend = () => { try { requestWake(base, id, env); } catch { log('could not write a wake request; events remain stored'); } };
-            s = { manager, tools: createTools(() => [...connections.values()], () => unavailable, manager) };
+            s = { manager, tools: createTools(() => [...connections.values()], () => unavailable.concat(Object.entries(inventoryIssues?.() ?? {}).map(([name, why]) => ({ name, why }))), manager) };
             sessions.set(id, s);
         }
         s.manager.start();

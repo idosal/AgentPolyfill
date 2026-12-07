@@ -72,11 +72,11 @@ async function start(entry: string, args: string[]) {
   if (args[1] === '--hook' && !hasOrigins(folder)) {
     const parent = hostProcess()
     const input = await host.readHookInput() as HookInput
-    const view = kit.bundleView(entry, parent.attended || host.surfaceOf(input?.transcriptPath) === 'app', process.env, parent.pid)
+    const { view, reasons } = kit.inspect(entry, parent.attended || host.surfaceOf(input?.transcriptPath) === 'app', process.env, parent.pid)
     // There is nothing to offer for this publisher until it declares a usable origin.
     if (view && (args[2] === 'start' || input?.toolCall?.name === 'mcp_' + view.owner + '_sc_enable')) view.self.ask = false
     return kit.hook(service, view, args[2], input, parent.attended, output => new Promise<void>((resolve, reject) =>
-      process.stdout.write(JSON.stringify(output) + '\n', error => error ? reject(error) : resolve())))
+      process.stdout.write(JSON.stringify(output) + '\n', error => error ? reject(error) : resolve())), reasons[0])
   }
   await kit.run(entry, args, service)
 }

@@ -39,6 +39,8 @@ export type Options = {
     /** Optional sentences describing the operation in the approval card and App notice. */
     questionDetail?(owner: string): string;
     appDetail?(owner: string): string;
+    /** This family lists MCP servers declared by participating plugins. */
+    pluginServers?: boolean;
     settingsKeys?: readonly string[];
     settingsDefaults?(settingsDir: string): NodeJS.ProcessEnv;
     /** Optional family setting whose value 'off' disables plugin discovery. */
@@ -51,6 +53,7 @@ export type OwnerScope = {
     pluginRoot: string;
     copyFolder: string;
     servers: Json;
+    skipped: Record<string, string>;
     stateFolder: string;
     settings: NodeJS.ProcessEnv;
     configFile: string;

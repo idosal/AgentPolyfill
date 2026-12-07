@@ -198,3 +198,13 @@ test('transfer tickets belong to their serving owner and bind the call, declarat
     await alpha.request('ping', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {} } } } } });
     assert.deepEqual(await alpha.tools(), []);
 });
+
+test('Files explains an unlisted server in the tool listing', async t => {
+    const w = rig(t), row = w.add('alpha');
+    write(join(w.home, 'rows'), [{ ...row, mcpServers: ['fi'] }]);
+    const files = await w.connect(row);
+    assert.deepEqual(await files.tools(), names);
+    const list = await call(files, row, w.env, w.id, names[0]!);
+    assert.match(list, /Antigravity did not confirm alpha_orders in both inventories/);
+    assert.doesNotMatch(list, /export_orders/);
+});

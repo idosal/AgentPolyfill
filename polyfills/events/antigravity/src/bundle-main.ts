@@ -50,7 +50,7 @@ function eventsService(): Service {
             return serverTable(scope.configFile, fresh?.settings ?? scope.settings, {}, fresh?.servers ?? {}, enabled);
         };
         runtime = eventsRuntime(stateFolder, receiverSettings(scope.settings, name), logger(stateFolder), read,
-            () => !current(), name, call.conversationEnabled);
+            () => !current(), name, call.conversationEnabled, () => current()?.skipped ?? {});
         runtimes.set(name, runtime);
         return runtime;
     }
@@ -71,8 +71,11 @@ function eventsService(): Service {
         async serveOwners(owners, call) {
             const { name, args } = call;
             let targets = owners.filter(owner => args.plugin === undefined || args.plugin === owner.name);
-            if (name === 'watch_event' || (name === 'list_event_types' && args.server !== undefined))
-                targets = targets.filter(owner => typeof args.server === 'string' && Object.hasOwn(owner.servers, args.server));
+            const server = args.server;
+            if (name === 'watch_event' || (name === 'list_event_types' && server !== undefined)) {
+                targets = targets.filter(owner => typeof server === 'string' && (Object.hasOwn(owner.servers, server) ||
+                    (name === 'list_event_types' && Object.hasOwn(owner.skipped, server))));
+            }
             if (!targets.length) return { text: 'No permitted plugin serves that selection.', isError: true };
             if (['watch_event', 'get_event', 'unwatch_event'].includes(name) || name === 'recent_events' && args.watch !== undefined) {
                 if (targets.length !== 1) return { text: 'Supply the declaring plugin for this ID.', isError: true };

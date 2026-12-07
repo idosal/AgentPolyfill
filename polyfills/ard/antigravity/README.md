@@ -187,3 +187,5 @@ and the host asks again for each search. Enabled plugins can share their
 lists. Set `"combine": false` to serve this plugin separately. The copy
 stays off in the IDE, which has no plugin hooks. The installed
 [README](bundle/README.md) describes the App and CLI controls.
+
+If the copy cannot verify its installed launcher, it offers no tools. Its stderr, settings command and session-start hook identify the failed check. Run `agy plugin list --json` to inspect the plugin entry.

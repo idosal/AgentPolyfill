@@ -143,6 +143,8 @@ The copy starts without asking by default. Set `{"ask": true}` in `lib/files/bun
 
 Eligible plugins share the newest permitted copy, with equal versions ordered by plugin name. Set `{"combine": false}` to serve this plugin alone. Tools show the declared server name, or `<owner>/<name>` when names repeat. Server filters use Antigravity's qualified names. Personal declarations can reserve names or endpoints. An enabled full `mcp-files` takes over. [Settings, storage and per-plugin controls](bundle/README.md)
 
+A bundled copy needs a readable personal `mcp_config.json` and a confirmed installation. If either check fails, the copy offers no tools and gives the reason on stderr, in its settings command and through its session-start hook. Run `agy mcp list` to check the personal file or `agy plugin list --json` to check the installation. The Files tool listing names individual server declarations the copy could not verify.
+
 ## Licence
 
 Apache-2.0. The bundle includes third-party code under its own licences:

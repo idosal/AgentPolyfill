@@ -83,12 +83,12 @@ async function start(entry: string, args: string[]) {
   if (args[1] === '--hook' && !listedTools([dirname(entry)]).length) {
     const input = await host.readHookInput() as Parameters<typeof kit.hook>[3]
     const parent = hostProcess()
-    const view = kit.bundleView(entry, parent.attended || host.surfaceOf(input?.transcriptPath) === 'app', process.env, parent.pid)
+    const { view, reasons } = kit.inspect(entry, parent.attended || host.surfaceOf(input?.transcriptPath) === 'app', process.env, parent.pid)
     // An empty publisher has nothing to offer. Stop and workspace hooks still revoke old tickets.
     if (view && (args[2] === 'start' || input?.toolCall?.name === 'mcp_' + view.owner + '_ar_enable')) {
       view.self.ask = false
     }
-    return kit.hook(service, view, args[2], input, parent.attended, async out => { process.stdout.write(JSON.stringify(out) + '\n') })
+    return kit.hook(service, view, args[2], input, parent.attended, async out => { process.stdout.write(JSON.stringify(out) + '\n') }, reasons[0])
   }
   return kit.run(entry, args, service)
 }

@@ -1851,7 +1851,7 @@ import { basename, join as join5 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/settings.ts
 import { readFileSync as readFileSync5 } from "node:fs";
-function savedSettings(file2, family, keys, env, defaults = {}) {
+function savedSettings(file2, family, keys, env, defaults = {}, unreadable) {
   const allowed = /* @__PURE__ */ new Set([family.off, ...family.offAliases ?? [], ...keys]);
   let saved2 = {};
   try {
@@ -1859,7 +1859,10 @@ function savedSettings(file2, family, keys, env, defaults = {}) {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("object required");
     saved2 = Object.fromEntries(Object.entries(value).filter((e) => allowed.has(e[0]) && typeof e[1] === "string"));
   } catch (e) {
-    if (e.code !== "ENOENT") saved2[family.off] = "1";
+    if (e.code !== "ENOENT") {
+      unreadable?.();
+      saved2[family.off] = "1";
+    }
   }
   return { ...defaults, ...saved2, ...env };
 }
@@ -28931,20 +28934,29 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
     return false;
   }
 }
-function installedPlugins(file2, personal, self, env, fullName) {
-  const directory = join10(dirname5(file2), "plugins");
-  if (!existsSync7(directory)) return;
+function installedPlugins(file2, personal, self, env, fullName, onFailure) {
+  const location = "cannot read the installed plugins directory, so run agy plugin list --json to check the installation.";
+  const policyFile = "cannot read the plugin switches in config.json, so open that file and check its plugins object.";
+  const listing = "cannot read the plugin inventory, so run agy plugin list --json to check its output.";
+  const ownerRow = `cannot confirm the ${self} installation, so run agy plugin list --json to check its entry.`;
+  const fail = (why) => {
+    onFailure?.(why);
+    return void 0;
+  };
+  let source = location;
   try {
     const config2 = realpathSync(dirname5(file2));
     const installs = confined(config2, "plugins");
-    if (installs !== join10(config2, "plugins")) return;
+    if (installs !== join10(config2, "plugins")) return fail(location);
+    source = policyFile;
     const policy2 = existsSync7(join10(config2, "config.json")) ? readObject(config2, "config.json") : {};
     const switches = policy2.plugins === void 0 ? {} : policy2.plugins;
-    if (!object2(switches)) return;
+    if (!object2(switches)) return fail(policyFile);
+    source = listing;
     const exe = process.platform === "win32" ? "agy.exe" : "agy";
     const dirs = [...(env.PATH ?? "").split(delimiter2), join10(dirname5(dirname5(config2)), ".local", "bin")];
     const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join10(dir, exe)).find((path) => existsSync7(path) && !inside(installs, realpathSync(path)));
-    if (!cli) return;
+    if (!cli) return fail(listing);
     const rows = JSON.parse(execFileSync(cli, ["plugin", "list", "--json"], {
       cwd: config2,
       env,
@@ -28954,44 +28966,74 @@ function installedPlugins(file2, personal, self, env, fullName) {
       killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024
     }));
-    if (!Array.isArray(rows) || !rows.every(object2)) return;
+    if (!Array.isArray(rows) || !rows.every(object2)) return fail(listing);
     const counts = /* @__PURE__ */ new Map();
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
-    const held = Object.values(personal).filter(object2).map((v) => transport(v, config2));
+    const held = Object.values(personal ?? {}).filter(object2).map((v) => transport(v, config2));
     const plugins = [];
     let full = !counts.has(fullName) && enabledFullInstallation(join10(installs, fullName), switches, fullName);
+    let ownerDisabled = false;
+    let ownerFailure = ownerRow;
     for (const row of rows) {
       const { name, path, mcpServers } = row;
+      if (name === self && counts.get(name) === 1 && row.enabled === false) ownerDisabled = true;
       if (row.enabled !== true || typeof name !== "string" || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
       if (typeof path !== "string" || !isAbsolute2(path) || !Array.isArray(mcpServers)) continue;
       try {
         const root = realpathSync(path);
         if (root !== join10(installs, name)) continue;
+        if (name === self) ownerFailure = `cannot confirm ${name} in its plugin.json, so run agy plugin validate --strict on the installed plugin directory.`;
         const manifest = manifestAt(root);
-        if (!manifest || !enabled(manifest, switches[name])) continue;
+        if (!manifest) continue;
+        if (!enabled(manifest, switches[name])) {
+          const setting = switches[name];
+          if (name === self) {
+            ownerDisabled = setting === void 0 || object2(setting) && setting.enabled === false;
+            ownerFailure = policyFile;
+          }
+          continue;
+        }
         if (manifest.name === fullName) full = true;
         if (manifest.name !== name) continue;
+        if (!personal) continue;
+        if (name === self) ownerFailure = `cannot read the mcpServers object in ${name}'s mcp_config.json, so open that file to check its declarations.`;
         const servers = readObject(root, "mcp_config.json").mcpServers;
         if (!object2(servers)) continue;
-        const entries = /* @__PURE__ */ Object.create(null);
-        for (const key of mcpServers) {
-          if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) continue;
+        const entries = /* @__PURE__ */ Object.create(null), skipped = /* @__PURE__ */ Object.create(null);
+        const listed = new Set(mcpServers);
+        for (const key of /* @__PURE__ */ new Set([...mcpServers, ...Object.keys(servers)])) {
+          if (typeof key !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) {
+            skipped[name + "_(invalid server name)"] = `Antigravity's copy cannot read a server name for ${name}, so compare agy plugin list --json with ${name}'s mcp_config.json.`;
+            continue;
+          }
           const label = name + "_" + key;
-          if (Object.hasOwn(personal, label) || !Object.hasOwn(servers, key)) continue;
+          if (!listed.has(key) || !Object.hasOwn(servers, key)) {
+            skipped[label] = `Antigravity did not confirm ${label} in both inventories, so compare agy plugin list --json with ${name}'s mcp_config.json.`;
+            continue;
+          }
+          if (Object.hasOwn(personal, label)) continue;
+          const declaration = servers[key];
           try {
-            const entry = portable(servers[key], root, name, self, env);
-            if (entry && !held.some((t) => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
+            const entry = portable(declaration, root, name, self, env);
+            if (entry) {
+              if (!held.some((t) => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
+              continue;
+            }
+            if (object2(declaration) && (declaration.disabled === true || "oauth" in declaration || "authProviderType" in declaration)) continue;
           } catch {
           }
+          skipped[label] = `Antigravity's copy cannot resolve the declaration for ${label}, so check its entry in ${name}'s mcp_config.json.`;
         }
-        plugins.push({ name, root, entries, declared: servers, keys: mcpServers });
+        plugins.push({ name, root, entries, skipped, declared: servers, keys: mcpServers });
+        if (name === self) ownerFailure = void 0;
       } catch {
       }
     }
-    return { full, switches, plugins };
+    if (!full && !ownerDisabled && ownerFailure) onFailure?.(ownerFailure);
+    return { full, ownerDisabled, switches, plugins };
   } catch {
+    return fail(source);
   }
-  return;
 }
 
 // polyfills/events/antigravity/src/plugin-servers.ts
@@ -29092,7 +29134,7 @@ function logger(base) {
     }
   };
 }
-function eventsRuntime(base, env, log, read, off, publisher, sessionEnabled = (_id) => true) {
+function eventsRuntime(base, env, log, read, off, publisher, sessionEnabled = (_id) => true, inventoryIssues) {
   const pluginNames = /* @__PURE__ */ new Set();
   const table = off() ? { servers: {}, skipped: {} } : read(pluginNames);
   const connections = /* @__PURE__ */ new Map();
@@ -29168,7 +29210,7 @@ function eventsRuntime(base, env, log, read, off, publisher, sessionEnabled = (_
           log("could not write a wake request; events remain stored");
         }
       };
-      s = { manager, tools: createTools(() => [...connections.values()], () => unavailable, manager) };
+      s = { manager, tools: createTools(() => [...connections.values()], () => unavailable.concat(Object.entries(inventoryIssues?.() ?? {}).map(([name, why]) => ({ name, why }))), manager) };
       sessions.set(id, s);
     }
     s.manager.start();
@@ -29572,16 +29614,17 @@ function file(base, owner) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error("Invalid plugin name.");
   return join14(base, "choices", owner + ".json");
 }
-function saved(base, owner) {
+function saved(base, owner, unreadable) {
   try {
     const record3 = JSON.parse(readFileSync14(file(base, owner), "utf8"));
     if (record3?.answer === "on" || record3?.answer === "off" || record3?.answer === "unset" && record3.appNotified === true) return record3;
   } catch (e) {
     if (e.code === "ENOENT") return { answer: "unset" };
   }
+  unreadable?.();
   return { answer: "off" };
 }
-var choice = (base, owner) => saved(base, owner).answer;
+var choice = (base, owner, unreadable) => saved(base, owner, unreadable).answer;
 var choiceCommand = (entry, answer2) => "node '" + entry.replaceAll("'", "'\\''") + "' --choice " + answer2;
 function choices(options, host2) {
   const { family } = options;
@@ -29658,39 +29701,19 @@ To choose again later, run ${choiceCommand(entry, "reset")}`;
 }
 
 // polyfills/events/antigravity/src/bundle-kit/choice-cli.ts
-import { existsSync as existsSync9 } from "node:fs";
-import { dirname as dirname7, join as join15 } from "node:path";
-async function setChoice(entry, argv2, options, host2, kit) {
-  const { label } = options.family;
-  const error2 = (message) => {
-    process.stderr.write(message + "\n");
-    process.exitCode = 1;
-  };
-  const [flag, answer2] = argv2;
-  try {
-    const location = kit.choiceLocation(entry);
-    if (!location) return error2(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join15(dirname7(host2.configPath()), "plugins") + ".");
-    const valid = argv2.length === 2 && flag === "--choice" && (answer2 === "on" || answer2 === "off" || answer2 === "reset");
-    if (!location.installed) return error2(`This is outside ${location.owner}'s installed copy. ` + (existsSync9(location.target) ? "Run " : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer2 : "on"));
-    if (!valid) return error2("Expected --choice and one of on, off or reset. Run " + choiceCommand(entry, "on") + " (or use off or reset).");
-    await kit.preference(location.base, location.owner, answer2);
-    const status = answer2 === "reset" ? `${label} now uses the default for ` : `${label} is ` + answer2 + " for ";
-    process.stdout.write(status + location.owner + ". Reopen the conversation.\n");
-  } catch {
-    error2(`Could not save the ${label} setting. Check file permissions and retry ` + choiceCommand(entry, ["off", "reset"].includes(answer2) ? answer2 : "on"));
-  }
-}
+import { existsSync as existsSync11 } from "node:fs";
+import { dirname as dirname9, join as join18 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/hooks.ts
-import { existsSync as existsSync11, lstatSync as lstatSync4, mkdirSync as mkdirSync9, readdirSync as readdirSync5, realpathSync as realpathSync3, rmSync as rmSync4, writeFileSync as writeFileSync8 } from "node:fs";
-import { dirname as dirname9, isAbsolute as isAbsolute4, join as join18 } from "node:path";
+import { existsSync as existsSync10, lstatSync as lstatSync4, mkdirSync as mkdirSync9, readdirSync as readdirSync5, realpathSync as realpathSync3, rmSync as rmSync4, writeFileSync as writeFileSync8 } from "node:fs";
+import { dirname as dirname8, isAbsolute as isAbsolute4, join as join17 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/view.ts
-import { existsSync as existsSync10, readFileSync as readFileSync15, realpathSync as realpathSync2, statSync as statSync7 } from "node:fs";
-import { dirname as dirname8, join as join17, relative as relative2, sep as sep2 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync15, realpathSync as realpathSync2, statSync as statSync7 } from "node:fs";
+import { dirname as dirname7, join as join16, relative as relative2, sep as sep2 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/claims.ts
-import { join as join16 } from "node:path";
+import { join as join15 } from "node:path";
 function sharedClaims(label, directory, session, owner, hostPid = process.pid) {
   try {
     return createClaimStore({ directory, session, holder: owner, hostPid, label });
@@ -29709,7 +29732,7 @@ async function claimOwners(store, owner, copies, waitMs = 1e3) {
   }
   return { owners, store };
 }
-var ownerBase = (base, owner) => join16(base, "owners", owner);
+var ownerBase = (base, owner) => join15(base, "owners", owner);
 
 // polyfills/events/antigravity/src/bundle-kit/view.ts
 function discovery(options, host2) {
@@ -29717,81 +29740,143 @@ function discovery(options, host2) {
   const keys = [...options.settingsKeys ?? []];
   if (options.pluginsSwitch) keys.push(options.pluginsSwitch);
   const toolNames = [...options.tools.map((tool) => tool.name), "enable"];
-  const copySettings2 = (dir) => readSettings(join17(dir, "bundle.json"), { ask: family.askDefault });
+  const copySettings2 = (dir) => readSettings(join16(dir, "bundle.json"), { ask: family.askDefault });
   const sharedClaims3 = (directory, session, owner, hostPid = process.pid) => sharedClaims(family.label, directory, session, owner, hostPid);
   function metadata(root, declaration) {
+    let error2 = "launcher";
     try {
       const cfg = declaration;
-      if (!cfg || cfg.command !== "node" || cfg.env !== void 0 || !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== options.flag || typeof cfg.args[0] !== "string" || !cfg.args[0].startsWith("${PLUGIN_ROOT}/") || !cfg.args[0].endsWith("/server.mjs")) return;
+      if (!cfg || cfg.command !== "node" || cfg.env !== void 0 || !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== options.flag || typeof cfg.args[0] !== "string" || !cfg.args[0].startsWith("${PLUGIN_ROOT}/") || !cfg.args[0].endsWith("/server.mjs")) return { error: error2 };
       const path = cfg.args[0].slice("${PLUGIN_ROOT}/".length);
-      if (path.split("/").some((s) => !s || s === "." || s === "..")) return;
-      const entry = join17(root, path);
-      if (realpathSync2(entry) !== entry || !statSync7(entry).isFile()) return;
-      const dir = dirname8(entry), stamp = join17(dir, family.names.version);
-      if (realpathSync2(stamp) !== stamp || statSync7(stamp).size > 1024) return;
+      if (path.split("/").some((s) => !s || s === "." || s === "..")) return { error: error2 };
+      const entry = join16(root, path);
+      if (realpathSync2(entry) !== entry || !statSync7(entry).isFile()) return { error: error2 };
+      error2 = "version";
+      const dir = dirname7(entry), stamp = join16(dir, family.names.version);
+      if (realpathSync2(stamp) !== stamp || statSync7(stamp).size > 1024) return { error: error2 };
       const v = JSON.parse(readFileSync15(stamp, "utf8"));
-      if (v.name !== family.marker || typeof v.version !== "string") return;
+      if (v.name !== family.marker || typeof v.version !== "string") return { error: error2 };
       return { entry, version: v.version, ...copySettings2(dir) };
     } catch {
-      return;
+      return { error: error2 };
     }
   }
   function registeredEntry(root) {
-    const config2 = host2.readConfig(join17(root, "mcp_config.json"));
-    return "config" in config2 ? metadata(root, config2.config.mcpServers[serverKey])?.entry : void 0;
+    const config2 = host2.readConfig(join16(root, "mcp_config.json"));
+    if ("error" in config2) return;
+    const meta2 = metadata(root, config2.config.mcpServers[serverKey]);
+    if ("entry" in meta2) return meta2.entry;
   }
   function choiceLocation2(entry, env = process.env) {
-    const config2 = dirname8(host2.configPath(env));
-    const installs = join17(existsSync10(config2) ? realpathSync2(config2) : config2, "plugins");
-    for (let root = dirname8(entry); root !== dirname8(root); root = dirname8(root)) {
+    const config2 = dirname7(host2.configPath(env));
+    const installs = join16(existsSync9(config2) ? realpathSync2(config2) : config2, "plugins");
+    for (let root = dirname7(entry); root !== dirname7(root); root = dirname7(root)) {
       if (registeredEntry(root) !== entry) continue;
-      const owner = manifestAt(root)?.name;
+      let owner;
+      try {
+        owner = manifestAt(root)?.name;
+      } catch {
+        return;
+      }
       if (typeof owner !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family.full) break;
-      const installed = join17(installs, owner);
-      const target = root === installed ? entry : registeredEntry(installed) ?? join17(installed, relative2(root, entry));
-      return { owner, target, installed: root === installed, base: join17(dirname8(config2), "agentpolyfill", family.names.bundles) };
+      const installed = join16(installs, owner);
+      const target = root === installed ? entry : registeredEntry(installed) ?? join16(installed, relative2(root, entry));
+      return { owner, target, installed: root === installed, base: join16(dirname7(config2), "agentpolyfill", family.names.bundles) };
     }
   }
-  function bundleView2(entry, allowAsked, env = process.env, hostPid = process.ppid) {
+  function lookup(entry, allowAsked, env, hostPid, fail) {
     if (familyOff(family, env)) return;
     const file2 = host2.configPath(env);
-    const state = join17(dirname8(dirname8(file2)), "agentpolyfill");
-    const base = join17(state, family.names.bundles);
-    const settingsFile = join17(state, family.names.settings);
-    const override = env.AGENTPOLYFILL_STATE_DIR ? join17(env.AGENTPOLYFILL_STATE_DIR, family.names.settings) : settingsFile;
-    const fullBase = dirname8(override);
-    const read = (path) => savedSettings(path, family, keys, env, options.settingsDefaults?.(dirname8(path)));
-    if (override !== settingsFile && familyOff(family, read(settingsFile))) return;
+    const state = join16(dirname7(dirname7(file2)), "agentpolyfill");
+    const base = join16(state, family.names.bundles);
+    const settingsFile = join16(state, family.names.settings);
+    const override = env.AGENTPOLYFILL_STATE_DIR ? join16(env.AGENTPOLYFILL_STATE_DIR, family.names.settings) : settingsFile;
+    const fullBase = dirname7(override);
+    let settingsFailure;
+    const read = (path) => savedSettings(path, family, keys, env, options.settingsDefaults?.(dirname7(path)), () => {
+      settingsFailure = `cannot read ${family.names.settings}, so open that file and check its settings.`;
+    });
+    const defaultOff = override !== settingsFile && familyOff(family, read(settingsFile));
+    if (defaultOff && !settingsFailure) return;
     const effective = read(override);
-    if (familyOff(family, effective) || options.pluginsSwitch && effective[options.pluginsSwitch] === "off") return;
-    const personal = host2.readConfig(file2);
-    if ("error" in personal) return;
+    const off = defaultOff || familyOff(family, effective);
+    if (off && !settingsFailure || options.pluginsSwitch && effective[options.pluginsSwitch] === "off") return;
     let installs;
     try {
-      installs = join17(realpathSync2(dirname8(file2)), "plugins");
+      installs = join16(realpathSync2(dirname7(file2)), "plugins");
     } catch {
-      return;
+      return fail("cannot read the installed plugins directory, so run agy plugin list --json to check the installation.");
     }
-    const relative3 = entry.slice(installs.length + 1);
-    const owner = relative3.split(sep2)[0];
+    const owner = entry.slice(installs.length + 1).split(sep2)[0];
     if (!entry.startsWith(installs + sep2) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family.full) return;
-    const inventory = installedPlugins(file2, personal.config.mcpServers, owner, env, family.full);
-    if (!inventory || inventory.full) return;
+    const unreadableChoice = `cannot read the saved choice in ${owner}.json, so run the installed copy with --choice reset.`;
+    const explain = (why) => {
+      if (choice(base, owner, () => fail(unreadableChoice)) !== "off") return fail(why);
+      return void 0;
+    };
+    const personal = off ? void 0 : host2.readConfig(file2);
+    let inventoryFailure;
+    const inventory = installedPlugins(
+      file2,
+      personal && "config" in personal ? personal.config.mcpServers : void 0,
+      owner,
+      env,
+      family.full,
+      (why) => {
+        inventoryFailure = why;
+      }
+    );
+    if (inventory?.full || inventory?.ownerDisabled) return;
+    if (!personal) return explain(settingsFailure);
+    if ("error" in personal) return explain("cannot confirm personal servers from mcp_config.json, so run agy mcp list to check that file.");
+    if (inventoryFailure) return explain(inventoryFailure);
+    if (!inventory) return;
+    let launcherFailure = `cannot confirm the ${serverKey} launcher in ${owner}'s mcp_config.json, so open that file and check the registered server.mjs.`;
+    let choiceFailure = false;
     const copies = inventory.plugins.flatMap((plugin) => {
       if (!Object.hasOwn(plugin.entries, plugin.name + "_" + serverKey) || !plugin.keys.includes(serverKey)) return [];
       const meta2 = metadata(plugin.root, plugin.declared[serverKey]);
-      if (!meta2 || toolNames.some((name) => ("mcp_" + plugin.name + "_" + serverKey + "_" + name).length > 64)) return [];
+      if ("error" in meta2) {
+        if (plugin.name === owner && meta2.error === "version") launcherFailure = `cannot verify ${family.names.version} beside ${owner}'s server.mjs, so open that file and check the copy's name and version.`;
+        return [];
+      }
+      if (toolNames.some((name) => ("mcp_" + plugin.name + "_" + serverKey + "_" + name).length > 64)) {
+        if (plugin.name === owner) launcherFailure = `cannot register tool names over 64 characters, so check the name in ${owner}'s plugin.json.`;
+        return [];
+      }
       if (plugin.name !== owner && Object.keys(plugin.declared).some((key) => !plugin.keys.includes(key))) return [];
-      const answer2 = choice(base, plugin.name);
+      const answer2 = choice(base, plugin.name, () => {
+        if (plugin.name === owner) choiceFailure = true;
+      });
       const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([, server]) => !antigravityCopy(server)));
       return [{ ...meta2, plugin: { ...plugin, entries }, owner: plugin.name, permitted: meta2.ask ? allowAsked && answer2 === "on" : answer2 !== "off" }];
     });
     const self = copies.find((c) => c.owner === owner && c.entry === entry);
-    if (!self) return;
-    const listing = self.permitted ? sharedClaims3(join17(base, "claims"), "host-" + hostPid, owner) : void 0;
+    if (!self) return inventory.plugins.some((p) => p.name === owner) ? explain(launcherFailure) : void 0;
+    if (choiceFailure) fail(unreadableChoice);
+    const listing = self.permitted ? sharedClaims3(join16(base, "claims"), "host-" + hostPid, owner) : void 0;
     return { base, fullBase, owner, self, copies: listing ? copies : [self], file: file2, env: effective, switches: inventory.switches, listing };
   }
-  return { bundleView: bundleView2, choiceLocation: choiceLocation2, copySettings: copySettings2, sharedClaims: sharedClaims3 };
+  const said = /* @__PURE__ */ new Set();
+  function warn(reason) {
+    if (said.has(reason)) return;
+    said.add(reason);
+    process.stderr.write(reason + "\n");
+  }
+  function inspect(entry, allowAsked, env = process.env, hostPid = process.ppid) {
+    const reasons = [];
+    const view = lookup(entry, allowAsked, env, hostPid, (why) => {
+      reasons.push(family.label + " " + why);
+      return void 0;
+    });
+    if (view?.self.permitted && options.pluginServers) reasons.push(...Object.values(view.self.plugin.skipped));
+    reasons.forEach(warn);
+    return { view, reasons };
+  }
+  function bundleView2(entry, allowAsked, env = process.env, hostPid = process.ppid) {
+    return inspect(entry, allowAsked, env, hostPid).view;
+  }
+  return { inspect, warn, bundleView: bundleView2, choiceLocation: choiceLocation2, copySettings: copySettings2, sharedClaims: sharedClaims3 };
 }
 function ownerScope(view, copy) {
   return {
@@ -29799,52 +29884,64 @@ function ownerScope(view, copy) {
     id: copy.owner,
     pluginRoot: copy.plugin.root,
     servers: copy.plugin.entries,
+    skipped: copy.plugin.skipped,
     settings: view.env,
     configFile: view.file,
-    copyFolder: dirname8(copy.entry),
+    copyFolder: dirname7(copy.entry),
     stateFolder: ownerBase(view.base, copy.owner)
   };
 }
 
 // polyfills/events/antigravity/src/bundle-kit/hooks.ts
 var LET_BE2 = { decision: "allow" };
-function workspaceFull(input, switches, fullName) {
-  if (input.workspacePaths === void 0) return false;
-  if (!Array.isArray(input.workspacePaths)) return true;
+function workspaceStatus(input, switches, fullName) {
+  if (input.workspacePaths === void 0) return;
+  if (!Array.isArray(input.workspacePaths)) return "unverified";
   for (const workspace of input.workspacePaths) {
-    if (typeof workspace !== "string" || !isAbsolute4(workspace)) return true;
+    if (typeof workspace !== "string" || !isAbsolute4(workspace)) return "unverified";
     try {
-      const agents = join18(workspace, ".agents");
+      const agents = join17(workspace, ".agents");
       const parent = lstatSync4(agents, { throwIfNoEntry: false });
       if (!parent) continue;
-      if (!parent.isDirectory()) return true;
-      const dir = join18(agents, "plugins");
+      if (!parent.isDirectory()) return "unverified";
+      const dir = join17(agents, "plugins");
       if (!lstatSync4(dir, { throwIfNoEntry: false })) continue;
       const root = realpathSync3(dir);
-      if (root !== join18(realpathSync3(workspace), ".agents/plugins")) return true;
+      if (root !== join17(realpathSync3(workspace), ".agents/plugins")) return "unverified";
       const entries = readdirSync5(dir);
-      if (entries.length > 512) return true;
-      if (entries.some((item) => enabledFullInstallation(join18(root, item), switches, fullName, true))) return true;
+      if (entries.length > 512) return "unverified";
+      if (entries.some((item) => enabledFullInstallation(join17(root, item), switches, fullName, true))) return "full";
     } catch {
-      return true;
+      return "unverified";
     }
   }
-  return false;
 }
-async function bundleHook(kit, service, s, mode2, input, attended, emit2) {
+var workspaceWarning = (label) => label + " cannot confirm the workspace plugins, so check the workspace paths and open the .agents/plugins directory in each one.";
+async function bundleHook(kit, service, s, mode2, input, attended, emit2, reason) {
   const { host: host2, options, offer, serverName, gateBase, appNotice: appNotice2, question: question2 } = kit;
   const { label } = options.family;
   const id = host2.conversationId(input?.conversationId);
   const gate = mode2 === "gate";
-  if (!s || !id) return emit2(gate ? LET_BE2 : {});
-  const block = join18(s.base, "workspace-full", id);
-  if (workspaceFull(input, s.switches, options.family.full)) {
-    mkdirSync9(dirname9(block), { mode: 448, recursive: true });
-    writeFileSync8(block, "", { mode: 384 });
-    if (existsSync11(join18(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
+  if (!id) return emit2(gate ? LET_BE2 : {});
+  const notice = (text) => emit2({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: text } } }] });
+  if (!s) {
+    if (mode2 === "start" && reason && workspaceStatus(input, {}, options.family.full) !== "full") return notice(reason);
     return emit2(gate ? LET_BE2 : {});
   }
-  if (existsSync11(block)) {
+  const block = join17(s.base, "workspace-full", id);
+  const workspace = workspaceStatus(input, s.switches, options.family.full);
+  if (workspace) {
+    mkdirSync9(dirname8(block), { mode: 448, recursive: true });
+    writeFileSync8(block, workspace === "full" ? "" : workspace, { mode: 384 });
+    if (existsSync10(join17(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
+    if (workspace === "unverified" && s.self.permitted) {
+      const why = workspaceWarning(label);
+      kit.warn(why);
+      if (mode2 === "start") return notice(why);
+    }
+    return emit2(gate ? LET_BE2 : {});
+  }
+  if (existsSync10(block)) {
     if (!Array.isArray(input.workspacePaths)) return emit2(gate ? LET_BE2 : {});
     rmSync4(block, { force: true });
   }
@@ -29853,6 +29950,7 @@ async function bundleHook(kit, service, s, mode2, input, attended, emit2) {
   const interactive = attended && surface === "cli";
   const canServeAsked = interactive || surface === "app";
   if (mode2 === "start") {
+    if (reason && !s.self.permitted) return notice(reason);
     if (offer(s, interactive)) return emit2({ injectSteps: [{ systemMessage: { systemMessage: "Call mcp_" + server + "_enable to offer " + label + " for " + s.owner + " through the approval card." } }] });
     if (surface === "app" && s.self.ask && !s.self.permitted && await appNotice2(s.base, s.owner, s.self.entry, (markdown) => emit2({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: markdown } } }] }))) return;
     return emit2({});
@@ -29883,10 +29981,50 @@ async function bundleHook(kit, service, s, mode2, input, attended, emit2) {
     const rules = service.handlers(publisher?.owner ?? s.owner, owners);
     return emit2(await host2.answerHook(input, rules, gateBase(s), Date.now(), server));
   }
-  if (existsSync11(join18(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
+  if (existsSync10(join17(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
   if (mode2 !== "pre-invocation" || !s.self.permitted) return emit2({});
   if (service.preInvocation) return service.preInvocation(s, id, canServeAsked, emit2);
   return emit2({});
+}
+
+// polyfills/events/antigravity/src/bundle-kit/choice-cli.ts
+async function setChoice(entry, argv2, options, host2, kit) {
+  const { label } = options.family;
+  const error2 = (message) => {
+    process.stderr.write(message + "\n");
+    process.exitCode = 1;
+  };
+  const [flag, answer2] = argv2;
+  try {
+    const location = kit.choiceLocation(entry);
+    if (!location) {
+      if (kit.inspect(entry, true).reasons.length) {
+        process.exitCode = 1;
+        return;
+      }
+      return error2(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join18(dirname9(host2.configPath()), "plugins") + ".");
+    }
+    const valid = argv2.length === 2 && flag === "--choice" && (answer2 === "on" || answer2 === "off" || answer2 === "reset");
+    if (!location.installed) return error2(`This is outside ${location.owner}'s installed copy. ` + (existsSync11(location.target) ? "Run " : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer2 : "on"));
+    if (!valid) return error2("Expected --choice and one of on, off or reset. Run " + choiceCommand(entry, "on") + " (or use off or reset).");
+    await kit.preference(location.base, location.owner, answer2);
+    const { view, reasons } = kit.inspect(entry, true);
+    if (view?.self.permitted && workspaceStatus({ workspacePaths: [process.cwd()] }, view.switches, options.family.full) === "unverified") {
+      const why = workspaceWarning(label);
+      kit.warn(why);
+      reasons.push(why);
+    }
+    if (reasons.length) {
+      process.stdout.write(`${label} saved the ${answer2} choice for ${location.owner}.
+${reasons.join("\n")}
+`);
+      return;
+    }
+    const status = answer2 === "reset" ? `${label} now uses the default for ` : `${label} is ` + answer2 + " for ";
+    process.stdout.write(status + location.owner + ". Reopen the conversation.\n");
+  } catch {
+    error2(`Could not save the ${label} setting. Check file permissions and retry ` + choiceCommand(entry, ["off", "reset"].includes(answer2) ? answer2 : "on"));
+  }
 }
 
 // polyfills/events/antigravity/src/bundle-kit/host-process.ts
@@ -29928,7 +30066,7 @@ function hostProcess() {
 
 // polyfills/events/antigravity/src/bundle-kit/server.ts
 import { createHash as createHash6, randomBytes as randomBytes5 } from "node:crypto";
-import { existsSync as existsSync12, renameSync as renameSync6 } from "node:fs";
+import { existsSync as existsSync12, renameSync as renameSync6, statSync as statSync8 } from "node:fs";
 import { join as join19 } from "node:path";
 var failed2 = (text) => ({ text, isError: true });
 function redeem(kit, s, name, args, digest) {
@@ -29944,7 +30082,8 @@ function redeem(kit, s, name, args, digest) {
   }
   return kit.host.redeemConversation(base, name, { ...args, agentpolyfill_ticket: claimed }, kit.serverName(s.owner), digest);
 }
-async function start(kit, service, s, reload, attended) {
+async function start(kit, service, s, inspect, attended) {
+  const reload = () => inspect().view;
   const { options, host: host2, offer, enable } = kit;
   const { label } = options.family;
   const { background } = service;
@@ -29988,13 +30127,20 @@ async function start(kit, service, s, reload, attended) {
   }
   const inFlight = /* @__PURE__ */ new Set();
   async function dispatch(name, args) {
-    const view = reload();
-    if (!view || closing || !kit.names.includes(name)) return failed2(label + " is unavailable.");
+    const { view, reasons } = inspect();
+    if (!view || closing || !kit.names.includes(name)) return failed2(reasons[0] ?? label + " is unavailable.");
     const ownArgs2 = host2.ownArgs(args);
     const digest = name === "enable" ? void 0 : service.ticketDigest?.(name, ownArgs2, members2(view).map((copy) => ownerScope(view, copy)));
     const ticket = redeem(kit, s, name, args, digest);
     if (!ticket.ok) return failed2(ticket.why);
-    if (existsSync12(join19(s.base, "workspace-full", ticket.conversationId))) return failed2(`The full ${label} plugin serves this conversation.`);
+    const block = join19(s.base, "workspace-full", ticket.conversationId);
+    if (existsSync12(block)) {
+      try {
+        if (statSync8(block).size === "unverified".length) return failed2(workspaceWarning(label));
+      } catch {
+      }
+      return failed2(`The full ${label} plugin serves this conversation.`);
+    }
     if (name === "enable") {
       if (!attended || !reload()?.self.ask || ticket.surface !== "cli" || !ticket.generation || !await kit.approve(s.base, s.owner, ticket.generation)) return failed2("The approval is no longer current.");
       roster = await registry2();
@@ -30106,9 +30252,10 @@ function createBundleKit(options, host2) {
   const kit = policy(options, host2);
   const { family } = options;
   const change = (entry, argv2) => setChoice(entry, argv2, options, host2, kit);
-  const hook2 = (service, view, mode2, input, attended, emit2) => bundleHook(kit, service, view, mode2, input, attended, emit2);
+  const hook2 = (service, view, mode2, input, attended, emit2, reason) => bundleHook(kit, service, view, mode2, input, attended, emit2, reason);
   const isChoice = (entry, argv2) => argv2.includes("--choice") || !argv2.includes(options.flag) && existsSync13(join20(dirname10(entry), family.names.version));
   return {
+    inspect: kit.inspect,
     bundleView: kit.bundleView,
     copySettings: kit.copySettings,
     sharedClaims: kit.sharedClaims,
@@ -30124,30 +30271,24 @@ function createBundleKit(options, host2) {
     async run(entry, argv2, service, emit2 = emitJson) {
       if (isChoice(entry, argv2)) return change(entry, argv2);
       const parent = hostProcess();
-      const forSurface = (app) => kit.bundleView(entry, parent.attended || app, process.env, parent.pid);
+      const forSurface = (app) => kit.inspect(entry, parent.attended || app, process.env, parent.pid);
       if (argv2.includes("--hook")) {
         const input = await host2.readHookInput();
-        return hook2(
-          service,
-          forSurface(host2.surfaceOf(input?.transcriptPath) === "app"),
-          argv2[argv2.indexOf("--hook") + 1],
-          input,
-          parent.attended,
-          emit2
-        );
+        const { view: view2, reasons: reasons2 } = forSurface(host2.surfaceOf(input?.transcriptPath) === "app");
+        return hook2(service, view2, argv2[argv2.indexOf("--hook") + 1], input, parent.attended, emit2, reasons2[0]);
       }
       const appData = join20(dirname10(dirname10(host2.configPath())), "antigravity", "plugin_data");
       const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname10(process.env.PLUGIN_DATA) === appData);
-      const view = reload();
+      const { view, reasons } = reload();
       if (view) return start(kit, service, view, reload, parent.attended);
       host2.serve({
         name: family.key,
         title: family.label,
         version: service.version,
-        instructions: "",
+        instructions: reasons.join("\n"),
         tools: () => [],
         endAfterList: true,
-        call: async () => ({ text: family.label + " is unavailable.", isError: true }),
+        call: async () => ({ text: reasons[0] ?? family.label + " is unavailable.", isError: true }),
         onClose: () => process.exit(0)
       });
     }
@@ -30170,6 +30311,7 @@ var eventsBundle = createBundleKit({
   flag: eventsBundleFlag,
   serverKey: eventsServerKey,
   tools: specs,
+  pluginServers: true,
   settingsDefaults,
   settingsKeys,
   pluginsSwitch: "MCP_EVENTS_PLUGINS",
@@ -30234,7 +30376,8 @@ function eventsService() {
       read,
       () => !current(),
       name,
-      call.conversationEnabled
+      call.conversationEnabled,
+      () => current()?.skipped ?? {}
     );
     runtimes.set(name, runtime2);
     return runtime2;
@@ -30256,8 +30399,10 @@ function eventsService() {
     async serveOwners(owners, call) {
       const { name, args } = call;
       let targets = owners.filter((owner) => args.plugin === void 0 || args.plugin === owner.name);
-      if (name === "watch_event" || name === "list_event_types" && args.server !== void 0)
-        targets = targets.filter((owner) => typeof args.server === "string" && Object.hasOwn(owner.servers, args.server));
+      const server = args.server;
+      if (name === "watch_event" || name === "list_event_types" && server !== void 0) {
+        targets = targets.filter((owner) => typeof server === "string" && (Object.hasOwn(owner.servers, server) || name === "list_event_types" && Object.hasOwn(owner.skipped, server)));
+      }
       if (!targets.length) return { text: "No permitted plugin serves that selection.", isError: true };
       if (["watch_event", "get_event", "unwatch_event"].includes(name) || name === "recent_events" && args.watch !== void 0) {
         if (targets.length !== 1) return { text: "Supply the declaring plugin for this ID.", isError: true };

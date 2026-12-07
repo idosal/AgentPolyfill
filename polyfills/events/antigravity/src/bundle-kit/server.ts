@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, renameSync } from 'node:fs';
+import { existsSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimOwners, ownerBase } from './claims.ts';
+import { workspaceWarning } from './hooks.ts';
 import { choiceCommand } from './choice.ts';
 import type { Policy } from './index.ts';
 import { ownerScope, type View } from './view.ts';
@@ -20,7 +21,8 @@ function redeem(kit: Policy, s: View, name: string, args: Record<string, unknown
     return kit.host.redeemConversation(base, name, { ...args, agentpolyfill_ticket: claimed }, kit.serverName(s.owner), digest);
 }
 
-export async function start(kit: Policy, service: Service, s: View, reload: () => View | undefined, attended: boolean) {
+export async function start(kit: Policy, service: Service, s: View, inspect: () => ReturnType<Policy['inspect']>, attended: boolean) {
+    const reload = () => inspect().view;
     const { options, host, offer, enable } = kit;
     const { label } = options.family;
     const { background } = service;
@@ -66,14 +68,19 @@ export async function start(kit: Policy, service: Service, s: View, reload: () =
     }
     const inFlight = new Set<ReturnType<typeof dispatch>>();
     async function dispatch(name: string, args: Record<string, unknown>) {
-        const view = reload();
-        if (!view || closing || !kit.names.includes(name)) return failed(label + ' is unavailable.');
+        const { view, reasons } = inspect();
+        if (!view || closing || !kit.names.includes(name)) return failed(reasons[0] ?? label + ' is unavailable.');
         const ownArgs = host.ownArgs(args);
         const digest = name === 'enable' ? undefined :
             service.ticketDigest?.(name, ownArgs, members(view).map(copy => ownerScope(view, copy)));
         const ticket = redeem(kit, s, name, args, digest);
         if (!ticket.ok) return failed(ticket.why);
-        if (existsSync(join(s.base, 'workspace-full', ticket.conversationId))) return failed(`The full ${label} plugin serves this conversation.`);
+        const block = join(s.base, 'workspace-full', ticket.conversationId);
+        if (existsSync(block)) {
+            // Previous copies and confirmed full installations leave an empty marker.
+            try { if (statSync(block).size === 'unverified'.length) return failed(workspaceWarning(label)); } catch {}
+            return failed(`The full ${label} plugin serves this conversation.`);
+        }
         if (name === 'enable') {
             if (!attended || !reload()?.self.ask || ticket.surface !== 'cli' || !ticket.generation ||
                 !await kit.approve(s.base, s.owner, ticket.generation)) return failed('The approval is no longer current.');

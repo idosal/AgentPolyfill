@@ -17,25 +17,29 @@ export function discovery(options: Options, host: Host) {
         claims(family.label, directory, session, owner, hostPid);
 
     function metadata(root: string, declaration: unknown) {
+        let error: 'launcher' | 'version' = 'launcher';
         try {
             const cfg = declaration as { command?: unknown; args?: unknown; env?: unknown } | undefined;
             if (!cfg || cfg.command !== 'node' || cfg.env !== undefined ||
                 !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== options.flag || typeof cfg.args[0] !== 'string' ||
-                !cfg.args[0].startsWith('${PLUGIN_ROOT}/') || !cfg.args[0].endsWith('/server.mjs')) return;
+                !cfg.args[0].startsWith('${PLUGIN_ROOT}/') || !cfg.args[0].endsWith('/server.mjs')) return { error };
             const path = cfg.args[0].slice('${PLUGIN_ROOT}/'.length);
-            if (path.split('/').some(s => !s || s === '.' || s === '..')) return;
+            if (path.split('/').some(s => !s || s === '.' || s === '..')) return { error };
             const entry = join(root, path);
-            if (realpathSync(entry) !== entry || !statSync(entry).isFile()) return;
+            if (realpathSync(entry) !== entry || !statSync(entry).isFile()) return { error };
+            error = 'version';
             const dir = dirname(entry), stamp = join(dir, family.names.version);
-            if (realpathSync(stamp) !== stamp || statSync(stamp).size > 1024) return;
+            if (realpathSync(stamp) !== stamp || statSync(stamp).size > 1024) return { error };
             const v = JSON.parse(readFileSync(stamp, 'utf8'));
-            if (v.name !== family.marker || typeof v.version !== 'string') return;
+            if (v.name !== family.marker || typeof v.version !== 'string') return { error };
             return { entry, version: v.version, ...copySettings(dir) };
-        } catch { return; }
+        } catch { return { error }; }
     }
     function registeredEntry(root: string) {
         const config = host.readConfig(join(root, 'mcp_config.json'));
-        return 'config' in config ? metadata(root, config.config.mcpServers[serverKey])?.entry : undefined;
+        if ('error' in config) return;
+        const meta = metadata(root, config.config.mcpServers[serverKey]);
+        if ('entry' in meta) return meta.entry;
     }
 
     // Settings belong to the registered file, even while runtime service is switched off.
@@ -44,7 +48,8 @@ export function discovery(options: Options, host: Host) {
         const installs = join(existsSync(config) ? realpathSync(config) : config, 'plugins');
         for (let root = dirname(entry); root !== dirname(root); root = dirname(root)) {
             if (registeredEntry(root) !== entry) continue;
-            const owner = manifestAt(root)?.name;
+            let owner: unknown;
+            try { owner = manifestAt(root)?.name; } catch { return; }
             if (typeof owner !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family.full) break;
             const installed = join(installs, owner);
             const target = root === installed ? entry : registeredEntry(installed) ?? join(installed, relative(root, entry));
@@ -52,7 +57,7 @@ export function discovery(options: Options, host: Host) {
         }
     }
 
-    function bundleView(entry: string, allowAsked: boolean, env = process.env, hostPid = process.ppid) {
+    function lookup(entry: string, allowAsked: boolean, env: NodeJS.ProcessEnv, hostPid: number, fail: (why: string) => undefined) {
         if (familyOff(family, env)) return;
         const file = host.configPath(env);
         const state = join(dirname(dirname(file)), 'agentpolyfill');
@@ -60,42 +65,86 @@ export function discovery(options: Options, host: Host) {
         const settingsFile = join(state, family.names.settings);
         const override = env.AGENTPOLYFILL_STATE_DIR ? join(env.AGENTPOLYFILL_STATE_DIR, family.names.settings) : settingsFile;
         const fullBase = dirname(override);
-        const read = (path: string) => savedSettings(path, family, keys, env, options.settingsDefaults?.(dirname(path)));
-        if (override !== settingsFile && familyOff(family, read(settingsFile))) return;
+        let settingsFailure: string | undefined;
+        const read = (path: string) => savedSettings(path, family, keys, env, options.settingsDefaults?.(dirname(path)), () => {
+            settingsFailure = `cannot read ${family.names.settings}, so open that file and check its settings.`;
+        });
+        const defaultOff = override !== settingsFile && familyOff(family, read(settingsFile));
+        if (defaultOff && !settingsFailure) return;
         const effective = read(override);
-        if (familyOff(family, effective) || (options.pluginsSwitch && effective[options.pluginsSwitch] === 'off')) return;
-        const personal = host.readConfig(file);
-        if ('error' in personal) return;
+        const off = defaultOff || familyOff(family, effective);
+        if (off && !settingsFailure || options.pluginsSwitch && effective[options.pluginsSwitch] === 'off') return;
         let installs: string;
-        try { installs = join(realpathSync(dirname(file)), 'plugins'); } catch { return; }
-        const relative = entry.slice(installs.length + 1);
-        const owner = relative.split(sep)[0];
+        try { installs = join(realpathSync(dirname(file)), 'plugins'); }
+        catch { return fail('cannot read the installed plugins directory, so run agy plugin list --json to check the installation.'); }
+        const owner = entry.slice(installs.length + 1).split(sep)[0];
         if (!entry.startsWith(installs + sep) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family.full) return;
-        const inventory = installedPlugins(file, personal.config.mcpServers, owner, env, family.full);
-        if (!inventory || inventory.full) return;
+        const unreadableChoice = `cannot read the saved choice in ${owner}.json, so run the installed copy with --choice reset.`;
+        const explain = (why: string) => {
+            if (choice(base, owner, () => fail(unreadableChoice)) !== 'off') return fail(why);
+            return undefined;
+        };
+        const personal = off ? undefined : host.readConfig(file);
+        let inventoryFailure: string | undefined;
+        const inventory = installedPlugins(file, personal && 'config' in personal ? personal.config.mcpServers : undefined, owner, env, family.full,
+            why => { inventoryFailure = why; });
+        if (inventory?.full || inventory?.ownerDisabled) return;
+        if (!personal) return explain(settingsFailure!);
+        if ('error' in personal) return explain('cannot confirm personal servers from mcp_config.json, so run agy mcp list to check that file.');
+        if (inventoryFailure) return explain(inventoryFailure);
+        if (!inventory) return;
+        let launcherFailure = `cannot confirm the ${serverKey} launcher in ${owner}'s mcp_config.json, so open that file and check the registered server.mjs.`;
+        let choiceFailure = false;
         const copies = inventory.plugins.flatMap(plugin => {
             if (!Object.hasOwn(plugin.entries, plugin.name + '_' + serverKey) || !plugin.keys.includes(serverKey)) return [];
             const meta = metadata(plugin.root, plugin.declared[serverKey]);
-            if (!meta || toolNames.some(name => ('mcp_' + plugin.name + '_' + serverKey + '_' + name).length > 64)) return [];
+            if ('error' in meta) {
+                if (plugin.name === owner && meta.error === 'version') launcherFailure = `cannot verify ${family.names.version} beside ${owner}'s server.mjs, so open that file and check the copy's name and version.`;
+                return [];
+            }
+            if (toolNames.some(name => ('mcp_' + plugin.name + '_' + serverKey + '_' + name).length > 64)) {
+                if (plugin.name === owner) launcherFailure = `cannot register tool names over 64 characters, so check the name in ${owner}'s plugin.json.`;
+                return [];
+            }
             // A truncated list cannot authorize serving a peer's whole installation.
             // Its own copy can use its local view after the bounded claim wait.
             if (plugin.name !== owner && Object.keys(plugin.declared).some(key => !plugin.keys.includes(key))) return [];
-            const answer = choice(base, plugin.name);
+            const answer = choice(base, plugin.name, () => { if (plugin.name === owner) choiceFailure = true; });
             const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([, server]) => !antigravityCopy(server)));
             return [{ ...meta, plugin: { ...plugin, entries }, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === 'on' : answer !== 'off' }];
         });
         const self = copies.find(c => c.owner === owner && c.entry === entry);
-        if (!self) return;
+        if (!self) return inventory.plugins.some(p => p.name === owner) ? explain(launcherFailure) : undefined;
+        if (choiceFailure) fail(unreadableChoice);
         const listing = self.permitted ? sharedClaims(join(base, 'claims'), 'host-' + hostPid, owner) : undefined;
         return { base, fullBase, owner, self, copies: listing ? copies : [self], file, env: effective, switches: inventory.switches, listing };
     }
-    return { bundleView, choiceLocation, copySettings, sharedClaims };
+    const said = new Set<string>();
+    function warn(reason: string) {
+        if (said.has(reason)) return;
+        said.add(reason);
+        process.stderr.write(reason + '\n');
+    }
+    function inspect(entry: string, allowAsked: boolean, env = process.env, hostPid = process.ppid) {
+        const reasons: string[] = [];
+        const view = lookup(entry, allowAsked, env, hostPid, why => {
+            reasons.push(family.label + ' ' + why);
+            return undefined;
+        });
+        if (view?.self.permitted && options.pluginServers) reasons.push(...Object.values(view.self.plugin.skipped));
+        reasons.forEach(warn);
+        return { view, reasons };
+    }
+    function bundleView(entry: string, allowAsked: boolean, env = process.env, hostPid = process.ppid) {
+        return inspect(entry, allowAsked, env, hostPid).view;
+    }
+    return { inspect, warn, bundleView, choiceLocation, copySettings, sharedClaims };
 }
 export type View = NonNullable<ReturnType<ReturnType<typeof discovery>['bundleView']>>;
 
 export function ownerScope(view: View, copy: View['self']): OwnerScope {
     return {
-        name: copy.owner, id: copy.owner, pluginRoot: copy.plugin.root, servers: copy.plugin.entries,
+        name: copy.owner, id: copy.owner, pluginRoot: copy.plugin.root, servers: copy.plugin.entries, skipped: copy.plugin.skipped,
         settings: view.env, configFile: view.file, copyFolder: dirname(copy.entry), stateFolder: ownerBase(view.base, copy.owner)
     };
 }

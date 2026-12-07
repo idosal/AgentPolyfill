@@ -15,7 +15,7 @@ const specs = TOOLS.map(t => ({
 
 export const eventsBundle = createBundleKit({
     family: eventsFamily, flag: eventsBundleFlag, serverKey: eventsServerKey, tools: specs,
-    settingsDefaults, settingsKeys, pluginsSwitch: 'MCP_EVENTS_PLUGINS',
+    pluginServers: true, settingsDefaults, settingsKeys, pluginsSwitch: 'MCP_EVENTS_PLUGINS',
     questionDetail: owner => `${owner}'s servers can then notify Antigravity (for example when a job finishes). The CLI shows them on your next turn. The App can start a turn when its wake sidecar is on.`,
     appDetail: owner => `${owner}'s servers can then notify Antigravity (for example when a job finishes). With its wake sidecar enabled, Antigravity starts a turn in this session when they do.`
 }, bundleHost);

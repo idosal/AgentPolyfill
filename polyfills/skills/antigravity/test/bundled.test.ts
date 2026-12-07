@@ -194,3 +194,15 @@ test('only the group writer changes marked stub folders across concurrent transp
     } finally { await first.close(); }
     assert.deepEqual(readdirSync(root), [personal!]);
 });
+
+test('Skills explains an unlisted server in list_skills', async t => {
+    const w = rig(t), row = w.add('alpha');
+    write(join(w.home, 'inventory'), [{ ...row, mcpServers: ['sk'] }]);
+    const skills = await client(row, w.env, 'sk');
+    try {
+        assert.deepEqual(await skills.tools(), tools);
+        const list = await skills.call('list_skills', {}, randomUUID());
+        assert.match(list, /Antigravity did not confirm alpha_docs in both inventories/);
+        assert.doesNotMatch(list, /skill:\/\/alpha/);
+    } finally { await skills.close(); }
+});

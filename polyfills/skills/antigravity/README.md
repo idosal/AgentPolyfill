@@ -295,3 +295,5 @@ node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/p
 The [manifest](bundle-manifest.json) installs five files in `lib/skills`, registers the eager MCP server `sk` and adds the hook group `<plugin>-skills`. The complete tool names must fit Antigravity's 64-character limit. Validate the plugin with `agy plugin validate --strict /path/to/plugin`.
 
 The copy serves the owner's declared servers and can share one set of tools with other plugins carrying Skills. It starts without a setup question by default. Each new or changed skill still needs Antigravity's approval. See the [installed copy's guide](bundle/README.md) for startup choices, storage and off switches.
+
+If the bundled copy cannot verify its installation or read the personal `mcp_config.json`, it offers no tools. Stderr, the settings command and the session-start hook identify the failed check. Run `agy mcp list` to check the personal file or `agy plugin list --json` to check the installation. When a single server declaration cannot be verified, `list_skills` gives the reason.

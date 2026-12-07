@@ -25,7 +25,7 @@ const specs = toolsFor({ ...DEFAULT_IDENTITY, serverDescription: 'The server lab
     ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties,
         [TICKET_ARG]: { type: 'string', description: 'Added by the Antigravity approval hook.' } } } }));
 const detail = 'The plugin can list skills from its declared servers. Loading a new or changed skill asks for approval.';
-export const kit = createBundleKit({ family, flag, serverKey: 'sk', tools: specs,
+export const kit = createBundleKit({ family, flag, serverKey: 'sk', pluginServers: true, tools: specs,
     questionDetail: () => detail, appDetail: () => detail }, bundleHost);
 
 export function skillsService(owner: string, dir: string, folder: string): Service {
@@ -47,7 +47,7 @@ export function skillsService(owner: string, dir: string, folder: string): Servi
         return result;
     }
     function signature(owners: OwnerScope[], surface: Call['surface']) {
-        return digestOf({ surface, combine: kit.copySettings(folder).combine, owners: owners.map(o => [o.name, o.servers]) });
+        return digestOf({ surface, combine: kit.copySettings(folder).combine, owners: owners.map(o => [o.name, o.servers, o.skipped]) });
     }
     async function clear() {
         if (!runtime) return;

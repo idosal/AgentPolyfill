@@ -8,39 +8,52 @@ import { ownerScope, type View } from './view.ts';
 const LET_BE = { decision: 'allow' };
 
 // Workspace installations do not appear in the global registry. Hooks see the mounted roots.
-function workspaceFull(input: HookInput, switches: View['switches'], fullName: string) {
-    if (input.workspacePaths === undefined) return false;
-    if (!Array.isArray(input.workspacePaths)) return true;
+export function workspaceStatus(input: HookInput, switches: View['switches'], fullName: string) {
+    if (input.workspacePaths === undefined) return;
+    if (!Array.isArray(input.workspacePaths)) return 'unverified';
     for (const workspace of input.workspacePaths) {
-        if (typeof workspace !== 'string' || !isAbsolute(workspace)) return true;
+        if (typeof workspace !== 'string' || !isAbsolute(workspace)) return 'unverified';
         try {
             const agents = join(workspace, '.agents');
             const parent = lstatSync(agents, { throwIfNoEntry: false });
             if (!parent) continue;
-            if (!parent.isDirectory()) return true;
+            if (!parent.isDirectory()) return 'unverified';
             const dir = join(agents, 'plugins');
             if (!lstatSync(dir, { throwIfNoEntry: false })) continue;
             const root = realpathSync(dir);
-            if (root !== join(realpathSync(workspace), '.agents/plugins')) return true;
+            if (root !== join(realpathSync(workspace), '.agents/plugins')) return 'unverified';
             const entries = readdirSync(dir);
-            if (entries.length > 512) return true;
-            if (entries.some(item => enabledFullInstallation(join(root, item), switches, fullName, true))) return true;
-        } catch { return true; }
+            if (entries.length > 512) return 'unverified';
+            if (entries.some(item => enabledFullInstallation(join(root, item), switches, fullName, true))) return 'full';
+        } catch { return 'unverified'; }
     }
-    return false;
 }
 
-export async function bundleHook(kit: Policy, service: Service, s: View | undefined, mode: string, input: HookInput, attended: boolean, emit: Emit) {
+export const workspaceWarning = (label: string) =>
+    label + ' cannot confirm the workspace plugins, so check the workspace paths and open the .agents/plugins directory in each one.';
+
+export async function bundleHook(kit: Policy, service: Service, s: View | undefined, mode: string, input: HookInput, attended: boolean, emit: Emit, reason?: string) {
     const { host, options, offer, serverName, gateBase, appNotice, question } = kit;
     const { label } = options.family;
     const id = host.conversationId(input?.conversationId);
     const gate = mode === 'gate';
-    if (!s || !id) return emit(gate ? LET_BE : {});
+    if (!id) return emit(gate ? LET_BE : {});
+    const notice = (text: string) => emit({ injectSteps: [{ systemMessage: { systemMessage: '', metadata: { user_markdown: text } } }] });
+    if (!s) {
+        if (mode === 'start' && reason && workspaceStatus(input, {}, options.family.full) !== 'full') return notice(reason);
+        return emit(gate ? LET_BE : {});
+    }
     const block = join(s.base, 'workspace-full', id);
-    if (workspaceFull(input, s.switches, options.family.full)) {
+    const workspace = workspaceStatus(input, s.switches, options.family.full);
+    if (workspace) {
         mkdirSync(dirname(block), { mode: 0o700, recursive: true });
-        writeFileSync(block, '', { mode: 0o600 });
+        writeFileSync(block, workspace === 'full' ? '' : workspace, { mode: 0o600 });
         if (existsSync(join(gateBase(s), 'tickets'))) host.revokeConversation(gateBase(s), id);
+        if (workspace === 'unverified' && s.self.permitted) {
+            const why = workspaceWarning(label);
+            kit.warn(why);
+            if (mode === 'start') return notice(why);
+        }
         return emit(gate ? LET_BE : {});
     }
     if (existsSync(block)) {
@@ -52,6 +65,7 @@ export async function bundleHook(kit: Policy, service: Service, s: View | undefi
     const interactive = attended && surface === 'cli';
     const canServeAsked = interactive || surface === 'app';
     if (mode === 'start') {
+        if (reason && !s.self.permitted) return notice(reason);
         if (offer(s, interactive)) return emit({ injectSteps: [{ systemMessage: { systemMessage: 'Call mcp_' + server + '_enable to offer ' + label + ' for ' + s.owner + ' through the approval card.' } }] });
         if (surface === 'app' && s.self.ask && !s.self.permitted && await appNotice(s.base, s.owner, s.self.entry, markdown =>
             emit({ injectSteps: [{ systemMessage: { systemMessage: '', metadata: { user_markdown: markdown } } }] }))) return;

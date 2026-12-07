@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -10,6 +10,7 @@ import { test, type TestContext } from 'node:test';
 import { adapter, client, hook, install, json, write } from './bundle-fixture.mjs';
 import { appNotice, approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
 import { bundleView, claimOwners, copySettings, receiverSettings, sharedClaims } from '../src/bundle.ts';
+import { eventsBundle } from '../src/events-bundle.ts';
 import { bundleHook } from '../src/bundle-main.ts';
 import { readServers } from '../src/config.ts';
 import { fakeAgentapi, waitFor } from './harness.ts';
@@ -594,4 +595,157 @@ test('copies honor the full settings directory without moving their shared claim
     assert.equal(view.base, bundleView(entry, false, w.env)?.base);
     write(file, { MCP_EVENTS_PLUGINS: 'off' });
     assert.equal(bundleView(entry, false, env), undefined);
+});
+
+const personalReason = 'Events cannot confirm personal servers from mcp_config.json, so run agy mcp list to check that file.';
+
+test('an unreadable personal configuration explains the inactive copy and preserves its saved choice', async t => {
+    const w = rig(t), entry = join(w.a.path, 'unusual folder/deep/server.mjs');
+    const file = join(w.config, 'mcp_config.json');
+    const input = { conversationId: randomUUID(), workspacePaths: [w.a.path] };
+    const start = () => hook(w.a.path, w.env, 'SessionStart', input);
+    writeFileSync(file, '{"secret-value":');
+    const c = await client(w.a, w.env);
+    try { assert.deepEqual(await c.tools(), []); } finally { await c.close(); }
+    assert.equal(start().injectSteps?.[0]?.systemMessage?.metadata?.user_markdown, personalReason);
+    const r = spawnSync(process.execPath, [entry, '--choice', 'on'], { env: w.env, encoding: 'utf8' });
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.includes(personalReason));
+    assert.equal(r.stderr, personalReason + '\n');
+    assert.equal(choice(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles'), 'alpha'), 'on');
+    const off = spawnSync(process.execPath, [entry, '--choice', 'off'], { env: w.env, encoding: 'utf8' });
+    assert.equal(off.stderr, '');
+    assert.deepEqual(start(), {});
+    const full = install(join(w.config, 'plugins/mcp-events'), 'mcp-events', '', false);
+    write(join(w.dir, 'rows'), [w.a, full]);
+    spawnSync(process.execPath, [entry, '--choice', 'on'], { env: w.env });
+    assert.deepEqual(start(), {});
+    rmSync(full.path, { recursive: true });
+    write(join(w.dir, 'rows'), [w.a]);
+    assert.deepEqual(hook(w.a.path, { ...w.env, MCP_EVENTS_OFF: '1' }, 'SessionStart', input), {});
+    rmSync(file);
+    spawnSync(process.execPath, [entry, '--choice', 'reset'], { env: w.env });
+    assert.ok(bundleView(entry, true, w.env)?.self.permitted);
+});
+
+test('lookup failures identify the unreadable file or inventory command in the session', t => {
+    const w = rig(t), input = { conversationId: randomUUID(), workspacePaths: [w.a.path] };
+    const check = (why: string) => assert.equal(hook(w.a.path, w.env, 'SessionStart', input)
+        .injectSteps?.[0]?.systemMessage?.metadata?.user_markdown, 'Events ' + why);
+    const entry = join(w.a.path, 'unusual folder/deep/server.mjs');
+    const why = (path: string, env = w.env) => eventsBundle.inspect(path, true, env).reasons;
+    assert.deepEqual(why(entry, { ...w.env, PATH: '' }), ['Events cannot read the plugin inventory, so run agy plugin list --json to check its output.']);
+    const installs = join(w.config, 'plugins'), moved = join(w.config, 'moved');
+    renameSync(installs, moved);
+    assert.deepEqual(why(entry), ['Events cannot read the installed plugins directory, so run agy plugin list --json to check the installation.']);
+    renameSync(moved, installs);
+    const long = 'a'.repeat(60), longRow = install(join(installs, long), long, 'lib/events');
+    write(join(w.dir, 'rows'), [longRow]);
+    assert.deepEqual(why(join(longRow.path, 'lib/events/server.mjs')), [`Events cannot register tool names over 64 characters, so check the name in ${long}'s plugin.json.`]);
+    write(join(w.dir, 'rows'), [w.a]);
+    const settings = join(w.dir, '.gemini/agentpolyfill/mcp-events/settings.json');
+    write(settings, []);
+    check('cannot read mcp-events/settings.json, so open that file and check its settings.');
+    rmSync(settings);
+    const policy = join(w.config, 'config.json');
+    for (const value of [[], { plugins: [] }]) {
+        write(policy, value);
+        check('cannot read the plugin switches in config.json, so open that file and check its plugins object.');
+    }
+    rmSync(policy);
+    const rows = join(w.dir, 'rows');
+    for (const value of ['private text', '[3]', '{}']) {
+        writeFileSync(rows, value);
+        check('cannot read the plugin inventory, so run agy plugin list --json to check its output.');
+    }
+    for (const value of [[], [w.a, w.a], [{ ...w.a, mcpServers: {} }], [{ ...w.a, path: w.b.path }]]) {
+        write(rows, value);
+        check('cannot confirm the alpha installation, so run agy plugin list --json to check its entry.');
+    }
+    write(rows, [w.a]);
+    write(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/choices/alpha.json'), []);
+    check('cannot read the saved choice in alpha.json, so run the installed copy with --choice reset.');
+    rmSync(join(w.dir, '.gemini/agentpolyfill/mcp-events/bundles/choices/alpha.json'));
+    const marker = join(w.a.path, 'unusual folder/deep/version.json');
+    const original = readFileSync(marker);
+    write(marker, {});
+    check("cannot verify version.json beside alpha's server.mjs, so open that file and check the copy's name and version.");
+    writeFileSync(marker, original);
+    const declarations = join(w.a.path, 'mcp_config.json');
+    const servers = json(declarations);
+    write(declarations, { mcpServers: [] });
+    check("cannot read the mcpServers object in alpha's mcp_config.json, so open that file to check its declarations.");
+    write(declarations, { mcpServers: {} });
+    check("cannot confirm the ev launcher in alpha's mcp_config.json, so open that file and check the registered server.mjs.");
+    write(declarations, servers);
+    write(join(w.a.path, 'plugin.json'), []);
+    check('cannot confirm alpha in its plugin.json, so run agy plugin validate --strict on the installed plugin directory.');
+});
+
+test('a partially listed plugin keeps its tools and names the omitted server in list_event_types', async t => {
+    const w = rig(t), entry = join(w.a.path, 'unusual folder/deep/server.mjs');
+    write(join(w.dir, 'rows'), [{ ...w.a, mcpServers: ['ev'] }]);
+    const why = "Antigravity did not confirm alpha_feed in both inventories, so compare agy plugin list --json with alpha's mcp_config.json.";
+    const c = await client(w.a, w.env);
+    try {
+        assert.equal((await c.tools()).length, 6);
+        const answer = await c.call('list_event_types', {}, randomUUID());
+        assert.deepEqual(JSON.parse(answer.slice(answer.indexOf('\n') + 1)), {
+            servers: [], unavailable: [{ plugin: 'alpha', name: 'alpha_feed', why }]
+        });
+        assert.match(await c.call('list_event_types', { server: 'alpha_feed' }, randomUUID()), /did not confirm alpha_feed/);
+        const args = { server: 'alpha_feed', event: 'ticket.created' }, id = randomUUID();
+        const gate = hook(w.a.path, w.env, 'PreToolUse', { conversationId: id, workspacePaths: [w.a.path],
+            transcriptPath: join(w.dir, '.gemini/antigravity-cli/brain', id, 'transcript.jsonl'),
+            toolCall: { name: 'mcp_alpha_ev_watch_event', args } });
+        assert.equal(gate.decision, 'force_ask');
+        assert.ok(gate.overwrite);
+        const reply = await c.request('tools/call', { name: 'watch_event', arguments: { ...args, ...gate.overwrite } });
+        assert.equal(reply.isError, true);
+    } finally { await c.close(); }
+    const r = spawnSync(process.execPath, [entry, '--choice', 'on'], { env: w.env, encoding: 'utf8' });
+    assert.ok(r.stdout.includes(why));
+    assert.equal(r.stderr, why + '\n');
+});
+
+test('the running Events copy explains a newly unlisted server and writes each reason once per process', async t => {
+    const w = rig(t), entry = join(w.a.path, 'unusual folder/deep/server.mjs'), id = randomUUID();
+    write(join(w.dir, 'rows'), [w.a]);
+    const c = await client(w.a, w.env);
+    try {
+        assert.match(await c.call('list_event_types', {}, id), /ticket.created/);
+        write(join(w.dir, 'rows'), [{ ...w.a, mcpServers: ['ev'] }]);
+        const changed = await c.call('list_event_types', {}, id);
+        assert.match(changed, /did not confirm alpha_feed/);
+        assert.doesNotMatch(changed, /ticket.created/);
+    } finally { await c.close(); }
+
+    write(join(w.a.path, 'mcp_config.json'), { mcpServers: {
+        ev: json(join(w.a.path, 'mcp_config.json')).mcpServers.ev, feed: { command: [] }
+    } });
+    write(join(w.dir, 'rows'), [{ ...w.a, mcpServers: ['ev', 'feed', { private: 'hidden-value' }] }]);
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    for (let i = 0; i < 2; i++) assert.ok(bundleView(entry, true, w.env));
+    const lines = stderr.mock.calls.map(call => call.arguments[0]);
+    assert.deepEqual(lines, [
+        "Antigravity's copy cannot resolve the declaration for alpha_feed, so check its entry in alpha's mcp_config.json.\n",
+        "Antigravity's copy cannot read a server name for alpha, so compare agy plugin list --json with alpha's mcp_config.json.\n"
+    ]);
+});
+
+test('an unreadable workspace plugin directory explains the blocked conversation and keeps its gates closed', t => {
+    const w = rig(t), { dir, ticket } = workspaceGate(w), workspace = dirname(dirname(dir));
+    rmSync(dir, { recursive: true });
+    writeFileSync(dir, 'private fixture');
+    const why = 'Events cannot confirm the workspace plugins, so check the workspace paths and open the .agents/plugins directory in each one.';
+    const input = { conversationId: randomUUID(), workspacePaths: [workspace] };
+    assert.equal(hook(w.a.path, w.env, 'SessionStart', input).injectSteps?.[0]?.systemMessage?.metadata?.user_markdown, why);
+    assert.equal(ticket(), undefined);
+    const result = spawnSync(process.execPath, [join(w.a.path, 'unusual folder/deep/server.mjs'), '--choice', 'on'],
+        { cwd: workspace, env: w.env, encoding: 'utf8' });
+    assert.ok(result.stdout.includes(why));
+    assert.equal(result.stderr, why + '\n');
+    rmSync(dir);
+    assert.deepEqual(hook(w.a.path, w.env, 'SessionStart', input), {});
+    assert.ok(ticket());
 });

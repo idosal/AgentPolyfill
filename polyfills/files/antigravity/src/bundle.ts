@@ -37,7 +37,7 @@ function member(scope: OwnerScope, surface?: Call['surface']) {
             }
         }
     }
-    return { owner: scope.name, table: { servers: unprefix(qualified.servers), skipped: unprefix(qualified.skipped) } };
+    return { owner: scope.name, table: { servers: unprefix(qualified.servers), skipped: unprefix({ ...qualified.skipped, ...scope.skipped }) } };
 }
 
 function selection(owners: OwnerScope[], args: Json, surface?: Call['surface']) {
@@ -87,7 +87,7 @@ export function filesBundle() {
         }
     };
     const kit = createBundleKit({
-        family, serverKey: 'fi', flag, pluginsSwitch: 'MCP_FILES_PLUGINS',
+        family, serverKey: 'fi', flag, pluginServers: true, pluginsSwitch: 'MCP_FILES_PLUGINS',
         settingsKeys: ['MCP_FILES_DIR', 'MCP_FILES_MAX_MB', 'MCP_FILES_ORIGINS', 'MCP_FILES_SERVERS', 'MCP_FILES_SKIP', 'MCP_FILES_CONNECT_TIMEOUT_MS'],
         tools: TOOLS.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as Json,
             [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } })),

@@ -83,8 +83,8 @@ function transport(v: Table, base: string) {
     return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
 
-export type Installation = { name: string; root: string; entries: Table; declared: Table; keys: unknown[] };
-export type Inventory = { full: boolean; switches: Table; plugins: Installation[] };
+export type Installation = { name: string; root: string; entries: Table; skipped: Record<string, string>; declared: Table; keys: unknown[] };
+export type Inventory = { full: boolean; ownerDisabled: boolean; switches: Table; plugins: Installation[] };
 
 export function manifestAt(root: string, workspace = false) {
     const file = ['.antigravity-plugin/plugin.json', '.gemini-plugin/plugin.json', 'plugin.json']
@@ -105,56 +105,93 @@ export function enabledFullInstallation(root: string, switches: Table, fullName:
     } catch { return false; }
 }
 
-export function installedPlugins(file: string, personal: Table, self: string, env: NodeJS.ProcessEnv, fullName: string): Inventory | undefined {
-    const directory = join(dirname(file), 'plugins');
-    if (!existsSync(directory)) return;
+export function installedPlugins(file: string, personal: Table | undefined, self: string, env: NodeJS.ProcessEnv, fullName: string,
+    onFailure?: (why: string) => void): Inventory | undefined {
+    const location = 'cannot read the installed plugins directory, so run agy plugin list --json to check the installation.';
+    const policyFile = 'cannot read the plugin switches in config.json, so open that file and check its plugins object.';
+    const listing = 'cannot read the plugin inventory, so run agy plugin list --json to check its output.';
+    const ownerRow = `cannot confirm the ${self} installation, so run agy plugin list --json to check its entry.`;
+    const fail = (why: string) => { onFailure?.(why); return undefined; };
+    let source = location;
     try {
         const config = realpathSync(dirname(file));
         const installs = confined(config, 'plugins');
-        if (installs !== join(config, 'plugins')) return;
+        if (installs !== join(config, 'plugins')) return fail(location);
+        source = policyFile;
         const policy = existsSync(join(config, 'config.json')) ? readObject(config, 'config.json') : {};
         const switches = policy.plugins === undefined ? {} : policy.plugins;
-        if (!object(switches)) return;
+        if (!object(switches)) return fail(policyFile);
+        source = listing;
         const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
         const dirs = [...(env.PATH ?? '').split(delimiter), join(dirname(dirname(config)), '.local', 'bin')];
         const cli = dirs.filter(dir => isAbsolute(dir) && !inside(installs, dir)).map(dir => join(dir, exe)).find(path => existsSync(path) && !inside(installs, realpathSync(path)));
-        if (!cli) return;
+        if (!cli) return fail(listing);
         const rows: unknown = JSON.parse(execFileSync(cli, ['plugin', 'list', '--json'], {
             cwd: config, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024
         }));
-        if (!Array.isArray(rows) || !rows.every(object)) return;
+        if (!Array.isArray(rows) || !rows.every(object)) return fail(listing);
         const counts = new Map<string, number>();
         for (const row of rows) if (typeof row.name === 'string') counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
-        const held = Object.values(personal).filter(object).map(v => transport(v, config));
+        const held = Object.values(personal ?? {}).filter(object).map(v => transport(v, config));
         const plugins: Installation[] = [];
         let full = !counts.has(fullName) && enabledFullInstallation(join(installs, fullName), switches, fullName);
+        let ownerDisabled = false;
+        let ownerFailure: string | undefined = ownerRow;
         for (const row of rows) {
             const { name, path, mcpServers } = row;
+            if (name === self && counts.get(name) === 1 && row.enabled === false) ownerDisabled = true;
             if (row.enabled !== true || typeof name !== 'string' || counts.get(name) !== 1 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) continue;
             if (typeof path !== 'string' || !isAbsolute(path) || !Array.isArray(mcpServers)) continue;
             try {
                 const root = realpathSync(path);
                 if (root !== join(installs, name)) continue;
+                if (name === self) ownerFailure = `cannot confirm ${name} in its plugin.json, so run agy plugin validate --strict on the installed plugin directory.`;
                 const manifest = manifestAt(root);
-                if (!manifest || !enabled(manifest, switches[name])) continue;
+                if (!manifest) continue;
+                if (!enabled(manifest, switches[name])) {
+                    const setting = switches[name];
+                    if (name === self) {
+                        ownerDisabled = setting === undefined || (object(setting) && setting.enabled === false);
+                        ownerFailure = policyFile;
+                    }
+                    continue;
+                }
                 if (manifest.name === fullName) full = true;
                 if (manifest.name !== name) continue;
+                // The plugin manifests still identify an enabled full installation when the personal file is unreadable.
+                if (!personal) continue;
+                if (name === self) ownerFailure = `cannot read the mcpServers object in ${name}'s mcp_config.json, so open that file to check its declarations.`;
                 const servers = readObject(root, 'mcp_config.json').mcpServers;
                 if (!object(servers)) continue;
-                const entries: Table = Object.create(null);
-                for (const key of mcpServers) {
-                    if (typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) continue;
+                const entries: Table = Object.create(null), skipped: Record<string, string> = Object.create(null);
+                const listed = new Set(mcpServers);
+                for (const key of new Set([...mcpServers, ...Object.keys(servers)])) {
+                    if (typeof key !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(key)) {
+                        skipped[name + '_(invalid server name)'] = `Antigravity's copy cannot read a server name for ${name}, so compare agy plugin list --json with ${name}'s mcp_config.json.`;
+                        continue;
+                    }
                     const label = name + '_' + key;
-                    if (Object.hasOwn(personal, label) || !Object.hasOwn(servers, key)) continue;
+                    if (!listed.has(key) || !Object.hasOwn(servers, key)) {
+                        skipped[label] = `Antigravity did not confirm ${label} in both inventories, so compare agy plugin list --json with ${name}'s mcp_config.json.`;
+                        continue;
+                    }
+                    if (Object.hasOwn(personal, label)) continue;
+                    const declaration = servers[key];
                     try {
-                        const entry = portable(servers[key], root, name, self, env);
-                        if (entry && !held.some(t => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
-                    } catch { /* This declaration refers to an unresolved path or value. */ }
+                        const entry = portable(declaration, root, name, self, env);
+                        if (entry) {
+                            if (!held.some(t => isDeepStrictEqual(t, transport(entry, root)))) entries[label] = entry;
+                            continue;
+                        }
+                        if (object(declaration) && (declaration.disabled === true || 'oauth' in declaration || 'authProviderType' in declaration)) continue;
+                    } catch { /* A path or value in the declaration could not be resolved. */ }
+                    skipped[label] = `Antigravity's copy cannot resolve the declaration for ${label}, so check its entry in ${name}'s mcp_config.json.`;
                 }
-                plugins.push({ name, root, entries, declared: servers, keys: mcpServers });
-            } catch { /* The installation disappeared or its declaration cannot be read. */ }
+                plugins.push({ name, root, entries, skipped, declared: servers, keys: mcpServers });
+                if (name === self) ownerFailure = undefined;
+            } catch { /* The current file identifies which part of the owner's lookup failed. */ }
         }
-        return { full, switches, plugins };
-    } catch { /* An unavailable inventory grants access to no plugin servers. */ }
-    return;
+        if (!full && !ownerDisabled && ownerFailure) onFailure?.(ownerFailure);
+        return { full, ownerDisabled, switches, plugins };
+    } catch { return fail(source); }
 }

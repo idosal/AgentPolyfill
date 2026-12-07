@@ -10,6 +10,7 @@ export function bundleTable(owners: OwnerScope[], surface: Surface = 'unknown') 
         const servers = Object.fromEntries(Object.entries(owner.servers).map(([key, value]) =>
             [key.slice(owner.name.length + 1), value]));
         const table = serverTable({}, servers, {}, '');
+        for (const [name, why] of Object.entries(owner.skipped)) table.skipped[name.slice(owner.name.length + 1)] = why;
         for (const cfg of Object.values(table.servers)) if ('command' in cfg && cfg.env) {
             // Hooks do not inherit PLUGIN_DATA. Resolve the same publisher's directory in both processes.
             cfg.env = { ...cfg.env };

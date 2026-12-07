@@ -33,33 +33,33 @@ export function createBundleKit(options: Options, host: Host) {
     const kit = policy(options, host);
     const { family } = options;
     const change = (entry: string, argv: string[]) => setChoice(entry, argv, options, host, kit);
-    const hook = (service: Service, view: View | undefined, mode: string, input: HookInput, attended: boolean, emit: Emit) =>
-        bundleHook(kit, service, view, mode, input, attended, emit);
+    const hook = (service: Service, view: View | undefined, mode: string, input: HookInput, attended: boolean, emit: Emit, reason?: string) =>
+        bundleHook(kit, service, view, mode, input, attended, emit, reason);
 
     const isChoice = (entry: string, argv: string[]) => argv.includes('--choice') ||
         (!argv.includes(options.flag) && existsSync(join(dirname(entry), family.names.version)));
 
     return {
-        bundleView: kit.bundleView, copySettings: kit.copySettings, sharedClaims: kit.sharedClaims,
+        inspect: kit.inspect, bundleView: kit.bundleView, copySettings: kit.copySettings, sharedClaims: kit.sharedClaims,
         choiceLocation: kit.choiceLocation, preference: kit.preference, question: kit.question,
         approve: kit.approve, appNotice: kit.appNotice, isChoice, setChoice: change, hook,
         hookGroup: (owner: string) => owner + '-' + family.id,
         async run(entry: string, argv: string[], service: Service, emit = emitJson) {
             if (isChoice(entry, argv)) return change(entry, argv);
             const parent = hostProcess();
-            const forSurface = (app: boolean) => kit.bundleView(entry, parent.attended || app, process.env, parent.pid);
+            const forSurface = (app: boolean) => kit.inspect(entry, parent.attended || app, process.env, parent.pid);
             if (argv.includes('--hook')) {
                 const input = await host.readHookInput() as HookInput;
-                return hook(service, forSurface(host.surfaceOf(input?.transcriptPath) === 'app'),
-                    argv[argv.indexOf('--hook') + 1], input, parent.attended, emit);
+                const { view, reasons } = forSurface(host.surfaceOf(input?.transcriptPath) === 'app');
+                return hook(service, view, argv[argv.indexOf('--hook') + 1], input, parent.attended, emit, reasons[0]);
             }
             const appData = join(dirname(dirname(host.configPath())), 'antigravity', 'plugin_data');
             const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname(process.env.PLUGIN_DATA) === appData);
-            const view = reload();
+            const { view, reasons } = reload();
             if (view) return start(kit, service, view, reload, parent.attended);
             host.serve({
-                name: family.key, title: family.label, version: service.version, instructions: '', tools: () => [], endAfterList: true,
-                call: async () => ({ text: family.label + ' is unavailable.', isError: true }), onClose: () => process.exit(0)
+                name: family.key, title: family.label, version: service.version, instructions: reasons.join('\n'), tools: () => [], endAfterList: true,
+                call: async () => ({ text: reasons[0] ?? family.label + ' is unavailable.', isError: true }), onClose: () => process.exit(0)
             });
         }
     };

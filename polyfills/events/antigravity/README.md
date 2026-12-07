@@ -153,6 +153,15 @@ installation or `MCP_EVENTS_OFF=1` suppresses bundled service. The full
 plugin can serve the plugin feeds itself. The same server filters, credential
 exclusions, one-use conversation tickets and watch approvals apply.
 
+If the copy cannot verify its installation or read the personal
+`mcp_config.json`, it offers no tools. Run `agy mcp list` to check the
+personal configuration and `agy plugin list --json` to check the installed
+plugin. The copy writes the reason once per process to stderr and includes
+it in its MCP instructions and the answer to `--choice on`. Its
+`SessionStart` hook also returns the reason as a user notice. If only a
+server declaration cannot be verified, `list_event_types` names it under
+`unavailable` and the other confirmed servers remain available.
+
 Combined plugins share six tools under the serving plugin's MCP name.
 The highest Events version has first choice. Equal versions use ascending
 plugin name. Each process claims its publishers before serving a UUID

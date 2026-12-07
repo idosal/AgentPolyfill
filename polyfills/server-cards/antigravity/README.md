@@ -276,3 +276,5 @@ An enabled full `mcp-server-cards` installation takes over globally or for
 conversations in its workspace. The gate binds each lookup to its conversation.
 `PreInvocation` and `Stop` clear unused tickets before the next model call and
 at turn end. [Manifest](bundle-manifest.json) · [Installed guide](bundle/README.md)
+
+If the copy cannot verify its installed launcher, it offers no tools. Its stderr, settings command and session-start hook identify the failed check. Run `agy plugin list --json` to inspect the plugin entry.

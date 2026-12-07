@@ -10,16 +10,17 @@ function file(base: string, owner: string) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error('Invalid plugin name.');
     return join(base, 'choices', owner + '.json');
 }
-function saved(base: string, owner: string): { answer: Answer; generation?: string; appNotified?: boolean } {
+function saved(base: string, owner: string, unreadable?: () => void): { answer: Answer; generation?: string; appNotified?: boolean } {
     try {
         const record = JSON.parse(readFileSync(file(base, owner), 'utf8'));
         if (record?.answer === 'on' || record?.answer === 'off' || (record?.answer === 'unset' && record.appNotified === true)) return record;
     } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { answer: 'unset' };
     }
+    unreadable?.();
     return { answer: 'off' };
 }
-export const choice = (base: string, owner: string) => saved(base, owner).answer;
+export const choice = (base: string, owner: string, unreadable?: () => void) => saved(base, owner, unreadable).answer;
 
 export const choiceCommand = (entry: string, answer: string) => "node '" + entry.replaceAll("'", "'\\''") + "' --choice " + answer;
 
