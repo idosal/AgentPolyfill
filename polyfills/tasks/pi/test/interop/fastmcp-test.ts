@@ -56,7 +56,7 @@ test('real Pi completes a FastMCP task and answers an in-task form over HTTP', {
         }, 15_000, 'FastMCP to listen');
         pi = new Pi({
             extensions: [plugin], piBin, agentDir, cwd: dir,
-            answer: (question) => question.method === 'input' ? '{"name":"Luca"}' : question.options?.at(-1),
+            answer: (question) => question.method === 'input' ? 'Luca' : question.options?.at(-1),
             rules: [
                 { when: '^add$', call: { name: 'start_task', args: { server: 'jobs', tool: 'slow_add', arguments: { a: 2, b: 40, seconds: 1 } } } },
                 { when: '^greet$', call: { name: 'start_task', args: { server: 'jobs', tool: 'greet', arguments: {} } } },
@@ -73,8 +73,8 @@ test('real Pi completes a FastMCP task and answers an in-task form over HTTP', {
         await session.prompt('greet');
         const sent = await waitFor(() => session.toolResults('provide_task_input')[0], 15_000, 'the FastMCP form and answer');
         assert.match(sent.text, /Sent 1 answer/);
-        assert.ok(session.ui.some((question) => question.method === 'select' && /What is your name/.test(question.title ?? '')));
-        assert.ok(session.ui.some((question) => question.method === 'input' && question.title === 'Answer for the MCP server (JSON)'));
+        assert.deepEqual(session.ui.map(q => q.method), ['select', 'select', 'input']);
+        assert.match(session.ui.at(-1)?.title ?? '', /What is your name[\s\S]*Your name/);
         const task = session.toolResults('start_task')[1]?.text.match(/\b(t-[0-9a-f]{6})\b/)?.[1];
         assert.ok(task);
         const persisted = join(agentDir, 'mcp-tasks', 'threads');
