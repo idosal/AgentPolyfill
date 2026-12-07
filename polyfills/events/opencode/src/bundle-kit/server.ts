@@ -1,13 +1,22 @@
 import { unwatchFile, watchFile } from 'node:fs';
 import { join } from 'node:path';
 import type { Family } from '../../../core/src/bundle/family.ts';
+import { activePlugin, diagnosticRpc, inventoryReason, markerReason } from './diagnostics.ts';
 import { captureDeclarations, hostContext } from './declarations.ts';
-import type { Plugin } from './opencode.ts';
+import type { Context, Plugin } from './opencode.ts';
 import { createRegistry, type Member } from './registry.ts';
 import type { BundleSurface } from './scope.ts';
 import {
     bundleSettings, choicePath, copyFolder, copyVersion, off, ownerKey, ownerLabel, ownerPackage, readChoice, stateDir, type BundleOptions
 } from './settings.ts';
+
+async function fullPluginActive(ctx: Context, full: string) {
+    try {
+        return activePlugin((await ctx.plugin?.list())?.data, full);
+    } catch {
+        return undefined;
+    }
+}
 
 export function serverKit(family: Family, options: BundleOptions) {
     const { fullStarted, location, members, namespaceFor, ownerScope, reconcile } = createRegistry(family, options);
@@ -21,11 +30,18 @@ export function serverKit(family: Family, options: BundleOptions) {
             async setup(context) {
                 if (off(family, context.options)) return previous.setup(context);
                 const version = copyVersion(family, options);
-                if (!version) return previous.setup(context);
                 const folder = copyFolder(options);
-                const settings = bundleSettings(family, folder);
                 const state = stateDir(family, options.stateEnv);
                 const choice = choicePath(family, state, owner);
+                if (!version) {
+                    const { group, forget } = location(hostContext(context));
+                    try {
+                        if (readChoice(choice) !== false && !group.full.size && !(await fullPluginActive(context, family.full)))
+                            process.stderr.write(markerReason(family, owner) + '\n');
+                    } finally { forget(); }
+                    return previous.setup(context);
+                }
+                const settings = bundleSettings(family, folder);
                 const permitted = () => readChoice(choice) ?? !settings.ask;
                 const scope = captureDeclarations(context, permitted);
                 const cleanup = await previous.setup(scope.ownerContext);
@@ -38,10 +54,18 @@ export function serverKit(family: Family, options: BundleOptions) {
                     get allowed() { return this.fullObserved === false && permitted(); }
                 };
                 // Inventory also detects full plugins that don't announce themselves.
+                let warned = false;
+                const inventoryWarning = () => member.fullObserved === undefined && !group.full.size &&
+                    ![...group.members.values()].some(m => m.fullObserved) && readChoice(choice) !== false;
                 const observe = async () => {
-                    const inventory = await ctx.plugin?.list().catch(() => undefined);
-                    if (!inventory) return false;
-                    const seen = inventory.data.some(row => row.id === family.full && row.state.status === 'active');
+                    const seen = await fullPluginActive(ctx, family.full);
+                    if (seen === undefined) {
+                        if (!warned && inventoryWarning()) {
+                            warned = true;
+                            process.stderr.write(inventoryReason(family, owner) + '\n');
+                        }
+                        return false;
+                    }
                     if (member.fullObserved === seen) return false;
                     member.fullObserved = seen;
                     return true;
@@ -74,6 +98,15 @@ export function serverKit(family: Family, options: BundleOptions) {
                     });
                 };
                 const registration = await register().catch(async error => { await remove(true); throw error; });
+                const diagnostics = await ctx.rpc?.register(diagnosticRpc(family, owner), {
+                    async status({ includeServers }) {
+                        if (inventoryWarning()) return { reasons: [inventoryReason(family, owner)] };
+                        const serving = [...group.members.values()].some(leader => members(group, leader).includes(member));
+                        if (!includeServers || !serving || !scope.hasTransforms()) return { reasons: [] };
+                        const table = await scope.servers.table();
+                        return { reasons: Object.values(table.skipped) };
+                    }
+                }).catch(() => undefined);
                 const refresh = () => {
                     void reconcile(group, true).then(() => ctx.tool.reload?.()).catch(() => {});
                 };
@@ -94,7 +127,9 @@ export function serverKit(family: Family, options: BundleOptions) {
                     changes.abort();
                     unwatchFile(choice, refresh);
                     if (group.members.get(owner) === member) group.members.delete(owner);
-                    try { await registration.dispose(); } finally { await remove(); }
+                    try { await diagnostics?.dispose(); } finally {
+                        try { await registration.dispose(); } finally { await remove(); }
+                    }
                 };
             }
         };

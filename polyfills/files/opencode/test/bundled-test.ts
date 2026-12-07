@@ -55,7 +55,8 @@ function fixture(t: TestContext) {
             ...base.tool,
             list: async () => [...(await base.tool.list()), ...Object.keys(servers).map(name => ({ id: name + '_export_orders', name: 'export_orders', options: { namespace: name } }))]
         }, rpc: {
-            register: async (schema: { id: string }, dialog: Dialog) => {
+            register: async (schema: { id: string }, dialog: Dialog | { status: unknown }) => {
+                if ('status' in dialog) return { dispose: async () => {} };
                 dialogs.set(schema.id, dialog);
                 return { events: { emit: async (_: string, q: Ticket) => events.get(schema.id)?.(q) }, dispose: async () => { dialogs.delete(schema.id); } };
             }
@@ -233,4 +234,11 @@ test('a combined call uses the declaring owner’s terminal, permission and down
         assert.match(await run(), /not called/);
         assert.equal(upstream.calls().length, 1);
     } finally { if (typeof end === 'function') await end(); }
+});
+
+test('the server list explains a name already defined in the project', async t => {
+    const f = fixture(t);
+    await f.load('publisher', { servers: { personal: f.w.cfg('publisher') } });
+    const answer = await f.run('publisher');
+    assert.match(answer, /already defines "personal".*opencode mcp list/);
 });

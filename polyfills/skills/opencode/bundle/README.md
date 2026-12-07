@@ -19,6 +19,8 @@ The default for `XDG_DATA_HOME` is `~/.local/share`. OpenCode's plugin storage
 keeps the server and URI of skills loaded in each session and saved load permissions
 for the project. Skill text stays out of these records.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status. When the project, personal configuration or an earlier plugin already defines a server name, the copy skips it. The `list_skills` answer and the local command palette’s settings for this copy give the reason. Run `opencode mcp list` to inspect the project’s servers.
+
 ## Turn it off
 
 In a local OpenCode terminal, open the command palette and choose **Change

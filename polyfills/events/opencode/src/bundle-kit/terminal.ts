@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { Family } from '../../../core/src/bundle/family.ts';
+import { activePlugin, diagnosticRpc, inventoryReason, markerReason } from './diagnostics.ts';
 import { bundleSettings, choicePath, copyFolder, copyVersion, off, ownerKey, ownerLabel, readChoice, stateDir, type BundleOptions } from './settings.ts';
 
 export type Select = (question: { title: string; current: string; options: { title: string; value: string }[] }) => Promise<unknown>;
@@ -64,6 +65,9 @@ export type TuiContext = {
     options?: Record<string, unknown>;
     data: { location: { default(): Location } };
     client: {
+        rpc?(definition: ReturnType<typeof diagnosticRpc>): {
+            status?(input: { includeServers: boolean }, options: { location: Location }): Promise<{ reasons: string[] }>;
+        };
         plugin: { list(input: unknown): Promise<{ location: { directory: string }; data: { id: string; state: { status: string } }[] }> };
     };
     ui: { slot(input: { append: string; render(): null }): unknown; dialog: { select: Select }; toast: { show(input: unknown): unknown } };
@@ -77,7 +81,7 @@ export function withTerminal(family: Family, options: BundleOptions, previous: T
         async setup(ctx: TuiContext) {
             const cleanup = await previous?.setup(ctx);
             if (
-                off(family, ctx.options) || !copyVersion(family, options) ||
+                off(family, ctx.options) ||
                 !process.stdin.isTTY ||
                 !process.stdout.isTTY ||
                 process.argv.some((a) => a === '--server' || a.startsWith('--server='))
@@ -87,32 +91,57 @@ export function withTerminal(family: Family, options: BundleOptions, previous: T
             if (!location?.directory || !isAbsolute(location.directory) || location.workspaceID) return cleanup;
             const file = choicePath(family, stateDir(family, options.stateEnv), owner);
             let closed = false;
-            async function eligible() {
-                const inventory = await ctx.client.plugin.list({ location }).catch(() => undefined);
-                return (
-                    !closed &&
-                    !off(family, ctx.options) &&
-                    inventory?.location?.directory === location.directory &&
-                    inventory.data.some((row) => row.id === owner && row.state?.status === 'active') &&
-                    !inventory.data.some((row) => row.id === family.full && row.state?.status === 'active')
-                );
+            const shown = new Set<string>();
+            const warn = (message: string, repeat = false) => {
+                if (closed || readChoice(file) === false || (!repeat && shown.has(message))) return;
+                shown.add(message);
+                ctx.ui.toast.show({ message, variant: 'warning' });
+            };
+            async function eligible(repeat = false) {
+                if (closed || off(family, ctx.options)) return false;
+                const inventory = await ctx.client.plugin?.list?.({ location }).catch(() => undefined);
+                const full = activePlugin(inventory?.data, family.full);
+                if (full === undefined || inventory?.location?.directory !== location.directory) {
+                    warn(inventoryReason(family, owner), repeat);
+                    return false;
+                }
+                if (full) return false;
+                if (!activePlugin(inventory.data, owner)) {
+                    warn(`OpenCode could not confirm the active plugin "${ownerLabel(owner)}" through plugin.list (run opencode plugin list).`, repeat);
+                    return false;
+                }
+                if (!copyVersion(family, options)) {
+                    warn(markerReason(family, owner), repeat);
+                    return false;
+                }
+                return true;
+            }
+            async function reasons(includeServers: boolean) {
+                const rpc = ctx.client.rpc?.(diagnosticRpc(family, owner));
+                const answer = await rpc?.status?.({ includeServers }, { location }).catch(() => undefined);
+                return answer?.reasons ?? [];
             }
             async function ask(reverse = false) {
-                if (!(await eligible())) return;
-                await offer(family, options, file, owner, (q) => ctx.ui.dialog.select(q), reverse, eligible);
+                if (!(await eligible(reverse))) return;
+                const lines = reverse ? await reasons(true) : [];
+                await offer(family, options, file, owner, q => ctx.ui.dialog.select(
+                    lines.length ? { ...q, title: [q.title, ...lines].join('\n') } : q
+                ), reverse, eligible);
             }
             // Each local terminal presents one selection dialog at a time.
             const key = Symbol.for(`org.agentpolyfill.${family.key}.opencode.terminal.v1`);
             const queue = Symbol.for('org.agentpolyfill.opencode.terminal.v1');
             const shared = globalThis as typeof globalThis & Record<symbol, Promise<void> | undefined>;
             const enqueue = (reverse = false) => {
-                shared[queue] = shared[key] = Promise.all([shared[queue], shared[key]])
+                return shared[queue] = shared[key] = Promise.all([shared[queue], shared[key]])
                     .then(() => ask(reverse))
                     .catch(() => {
                         ctx.ui.toast.show({ message: `Could not change ${family.label} for ${ownerLabel(owner)}.`, variant: 'warning' });
                     });
             };
-            if (await eligible()) {
+            const available = await eligible();
+            if (available || shown.size) {
+                if (available) for (const why of await reasons(false)) warn(why);
                 ctx.ui.slot({
                     append: 'app',
                     render() {
@@ -131,7 +160,7 @@ export function withTerminal(family: Family, options: BundleOptions, previous: T
                         return null;
                     }
                 });
-                if (bundleSettings(family, copyFolder(options)).ask) enqueue();
+                if (available && bundleSettings(family, copyFolder(options)).ask) enqueue();
             }
             return async () => {
                 closed = true;

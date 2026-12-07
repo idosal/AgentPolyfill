@@ -24,6 +24,8 @@ Task handles, approved arguments, pending questions and results live under
 `mcp-tasks/bundled/combined/<location hash>/threads/<session>/`. A separate copy
 uses `owners/<plugin hash>/` in place of `combined/`. A new leader can reopen a shared handle.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status. When the project, personal configuration or an earlier plugin already defines a server name, the copy skips it. The `list_task_servers` answer and the local command palette’s settings for this copy give the reason. Run `opencode mcp list` to inspect the project’s servers.
+
 ## Turn it off
 
 In a local terminal, choose **Change Tasks for `<plugin>`** in the command palette.

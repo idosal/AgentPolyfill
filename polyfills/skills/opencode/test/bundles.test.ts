@@ -249,3 +249,10 @@ test('the shipped marker is the manifest and full adapter release', () => {
     assert.equal(manifest.version, json('plugin/package.json').version);
     assert.deepEqual(json('bundle/version.json'), { name: 'mcp-skills-opencode', version: manifest.version });
 });
+
+test('the skill list explains a name already defined in the project', async t => {
+    const w = world(t);
+    await w.load('publisher', { server: 'personal' });
+    assert.match(await w.invoke('publisher', 'list_skills'), /already defines "personal".*opencode mcp list/);
+    assert.deepEqual([...w.listed().keys()], []);
+});

@@ -210,6 +210,7 @@ It describes an origin on the list and shows add commands for compatible
 streamable HTTP remotes. The newest participating copy serves the combined
 list, with ties settled by plugin ID. Set `combine` to false to serve a plugin
 separately. The full `mcp-server-cards` plugin takes over when active.
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status.
 
 By default the copy starts without a question. Add `--ask` to the setup
 command to ask once in a local OpenCode terminal. The copy stays off until

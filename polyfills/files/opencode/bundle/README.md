@@ -20,6 +20,8 @@ holds its log and its `downloads/` folder. If you set `MCP_FILES_DIR`, files
 go there. Participating plugins can share one set of tools. The full Files
 plugin takes over when enabled.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status. When the project, personal configuration or an earlier plugin already defines a server name, the copy skips it. The `list_servers` answer and the local command palette’s settings for this copy give the reason. Run `opencode mcp list` to inspect the project’s servers.
+
 ## Turn it off
 
 In a local OpenCode terminal, open the command palette and choose **Change Files

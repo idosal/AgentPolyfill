@@ -194,3 +194,55 @@ for (const ask of [false, true]) test('the local command palette changes Events 
     assert.equal(visible, 2);
     await end?.();
 });
+
+test('the palette explains skipped servers and the local terminal warns when it cannot confirm the plugin inventory', async t => {
+    for (const stream of [process.stdin, process.stdout]) {
+        const old = Object.getOwnPropertyDescriptor(stream, 'isTTY');
+        Object.defineProperty(stream, 'isTTY', { value: true, configurable: true });
+        t.after(() => old ? Object.defineProperty(stream, 'isTTY', old) : Reflect.deleteProperty(stream, 'isTTY'));
+    }
+    const root = temporary();
+    const { terminal } = await installCopy(root, 'kit', 'vendor/events');
+    const location = { directory: root };
+    const why = 'OpenCode already defines "tickets" in project or personal configuration or an earlier plugin, so this copy skips the name (check opencode.json and run opencode mcp list).';
+    const messages: string[] = [];
+    const titles: string[] = [];
+    let run: (() => Promise<void>) | undefined;
+    let readable = true;
+    let activeId = 'kit';
+    const ctx = {
+        location, data: { location: { default: () => location } },
+        client: {
+            plugin: { async list() {
+                if (!readable) throw Error('private-value');
+                return { location, data: [{ id: activeId, state: { status: 'active' } }] };
+            } },
+            rpc: () => ({ status: async ({ includeServers }: { includeServers: boolean }) => ({ reasons: includeServers ? [why] : [] }) })
+        },
+        ui: { slot: (s: { render(): null }) => s.render(), toast: { show: (v: { message: string }) => messages.push(v.message) },
+            dialog: { select: async (v: { title: string }) => { titles.push(v.title); } } },
+        keymap: { layer: (get: () => { commands: { run(): Promise<void> }[] }) => { run = get().commands[0]!.run; } }
+    };
+    await terminal.setup(ctx);
+    await run!();
+    assert.ok(titles[0]?.includes(why));
+    readable = false;
+    await run!();
+    assert.match(messages.join('\n'), /plugin.list.*opencode plugin list/);
+    assert.doesNotMatch(messages.join('\n'), /private-value/);
+    run = undefined;
+    const count = messages.length;
+    await terminal.setup(ctx);
+    assert.equal(messages.length, count + 1);
+    await run!();
+    assert.equal(messages.length, count + 2);
+    assert.equal(titles.length, 1);
+    readable = true;
+    activeId = 'other';
+    await run!();
+    assert.equal(messages.at(-1), 'OpenCode could not confirm the active plugin "kit" through plugin.list (run opencode plugin list).');
+    activeId = 'mcp-events';
+    const before = messages.length;
+    await run!();
+    assert.deepEqual([messages.length, titles.length], [before, 1]);
+});

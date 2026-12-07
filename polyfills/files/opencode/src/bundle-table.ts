@@ -6,6 +6,7 @@ import { mergeServerTables } from '../../core/src/app.ts';
 /** Only the owner's captured transports qualify, and only while OpenCode can use them. */
 async function scopedTable(scope: OwnerScope, env: NodeJS.ProcessEnv) {
     const declared = await scope.servers.table();
+    if (!Object.keys(declared.servers).length) return { owner: scope.owner, table: declared };
     const { data } = await scope.ctx.mcp.list().catch(() => ({ data: [] }));
     const statuses = new Map(data.map(row => [row.name, typeof row.status === 'string' ? row.status : row.status.status]));
     const names = (value?: string) => value?.split(',').map(name => name.trim()).filter(Boolean) ?? [];

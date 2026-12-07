@@ -10,14 +10,14 @@ export function hostContext(ctx: Context): Context {
 }
 
 export function captureDeclarations(ctx: Context, permitted: () => boolean) {
-    const transforms = new Set<Map<string, McpServerConfig>>();
+    const transforms = new Set<Map<string, McpServerConfig | null>>();
     const ownerContext = {
         ...ctx,
         [host]: hostContext(ctx),
         mcp: {
             ...ctx.mcp,
             transform: async (callback: (editor: MCPEditor) => void) => {
-                const declared = new Map<string, McpServerConfig>();
+                const declared = new Map<string, McpServerConfig | null>();
                 transforms.add(declared);
                 const registration = await ctx.mcp.transform((editor) => {
                     declared.clear();
@@ -28,16 +28,17 @@ export function captureDeclarations(ctx: Context, permitted: () => boolean) {
                         list: () => editor.list(),
                         get: (name) => editor.get(name),
                         set(name, config) {
-                            if (!inherited.has(name) && (!editor.get(name) || declared.has(name)))
+                            if (!inherited.has(name) && (!editor.get(name) || declared.get(name)))
                                 declared.set(name, structuredClone(config));
+                            else declared.set(name, null);
                             editor.set(name, config);
                         },
                         update(name, update) {
                             editor.update(name, update);
-                            if (declared.has(name)) declared.set(name, structuredClone(editor.get(name)!));
+                            if (declared.get(name)) declared.set(name, structuredClone(editor.get(name)!));
                         },
                         remove(name) {
-                            if (editor.get(name) && !declared.has(name)) inherited.add(name);
+                            if (editor.get(name) && !declared.get(name)) inherited.add(name);
                             declared.delete(name);
                             editor.remove(name);
                         }
@@ -52,16 +53,21 @@ export function captureDeclarations(ctx: Context, permitted: () => boolean) {
             }
         }
     };
-    const servers = new OpenCodeServers(hostContext(ctx), (editor) => {
+    const servers = new OpenCodeServers(hostContext(ctx), (editor, skipped) => {
         const result: [string, McpServerConfig][] = [];
         for (const declared of transforms)
             for (const [name, config] of declared) {
-                const effective = editor.get(name);
-                if (effective && (effective.disabled || isDeepStrictEqual(upstreamOf(config), upstreamOf(effective)))) {
-                    result.push([name, structuredClone(effective)]);
+                if (config === null) {
+                    skipped.set(name, 'inherited');
+                    continue;
                 }
+                const effective = editor.get(name);
+                if (!effective) skipped.set(name, 'missing');
+                else if (effective.disabled || isDeepStrictEqual(upstreamOf(config), upstreamOf(effective)))
+                    result.push([name, structuredClone(effective)]);
+                else skipped.set(name, 'changed');
             }
         return result;
     });
-    return { ownerContext, servers };
+    return { ownerContext, servers, hasTransforms: () => transforms.size > 0 };
 }

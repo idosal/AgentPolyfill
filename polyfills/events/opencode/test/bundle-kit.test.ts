@@ -104,11 +104,16 @@ test('Files elects by marker version and then owner id, and verifies the marker 
         await activate(w, kit.withFiles(declarer(w, id), id));
         assert.deepEqual(filesTools(w), [tool(id)]);
     }
+    const writes = t.mock.method(process.stderr, 'write', () => true);
     const { kit, folder } = await files(w, 'wrong', '9.0.0', { ask: false });
     writeFileSync(join(folder, 'version.json'), '{"name":"mcp-events-opencode","version":"9.0.0"}');
     await activate(w, kit.withFiles(declarer(w, 'wrong'), 'wrong'));
     rmSync(join(folder, 'version.json'));
     await activate(w, kit.withFiles(declarer(w, 'missing'), 'missing'));
+    for (const owner of ['wrong', 'missing'])
+        assert.ok(writes.mock.calls.some(c => String(c.arguments[0]).includes(
+            `The Files copy in "${owner}" could not confirm its release in version.json (open the copy’s version.json).`
+        )));
     assert.deepEqual(filesTools(w), [tool('b')]);
     assert.deepEqual(JSON.parse(await w.call('list_files', {})).map((r: { servers: string[] }) => r.servers), [['b'], ['z'], ['a']]);
     mkdirSync(join(choice('b'), '..'), { recursive: true });

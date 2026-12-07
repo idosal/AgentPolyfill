@@ -33,12 +33,18 @@ async function answer(scopes: readonly OwnerScope[], name: string, input: unknow
     if (targets.length > 1 && typeof args.server === 'string') {
         const server = args.server;
         const tables = await Promise.allSettled(targets.map((m) => m.servers.table()));
-        targets = targets.filter((_m, i) => {
+        // A collision explains a refusal but cannot make its copy a second route to another owner's server.
+        const refused: string[] = [];
+        targets = targets.filter((m, i) => {
             const table = tables[i]!;
-            return (
-                table.status === 'fulfilled' && (Object.hasOwn(table.value.servers, server) || Object.hasOwn(table.value.skipped, server))
-            );
+            if (table.status !== 'fulfilled') return false;
+            if (table.value.unclaimed?.includes(server)) {
+                refused.push(`[${ownerLabel(m.owner)}] ${table.value.skipped[server]}`);
+                return false;
+            }
+            return Object.hasOwn(table.value.servers, server) || Object.hasOwn(table.value.skipped, server);
         });
+        if (!targets.length && refused.length) return refused.join('\n');
     }
     if (!targets.length) return 'No participating plugin declares this server.';
     if (targets.length > 1 && !['list_event_types', 'list_watches', 'recent_events'].includes(name))

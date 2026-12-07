@@ -7,17 +7,17 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "41a002c81b59d56ddc0d546115986cc884eeaaab8304a546467e600231f0456f"
+      "sha256": "610910eec56ab09f5fb032c28cb62c06902e713a08dd0a4d5147cd9ad891adab"
     },
     {
       "from": "bundle/bundled.mjs",
       "to": "bundled.mjs",
-      "sha256": "5974ea6703655e88dc9d5ab7fcaf817397e3c7e68b4a772e4c1bb257ae77d3ea"
+      "sha256": "a2c125d17ec7cae963ac4d39861b9c01c8e8f0a50134f9a7f6103c29d837040f"
     },
     {
       "from": "bundle/terminal.mjs",
       "to": "terminal.mjs",
-      "sha256": "67e64aa7c4ab6ab92d4c58a8c6e97fe6f494f830f4f5fefe8544f24522f185eb"
+      "sha256": "201c6589a2fd462d2347823789227127e60605c4621a4ad84182a3f25944bf47"
     },
     {
       "from": "bundle/version.json",

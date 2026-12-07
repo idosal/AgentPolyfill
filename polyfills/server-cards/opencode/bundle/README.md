@@ -19,6 +19,8 @@ you choose **Turn on**. An empty or invalid origin list offers no tool or
 terminal control. Participating plugins can share one tool for their listed
 origins. Installing and enabling the full Server Cards plugin takes over.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status.
+
 ## Turn it off
 
 In the `plugins` list of `opencode.json`, replace the package string with

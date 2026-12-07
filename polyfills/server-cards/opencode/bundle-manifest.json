@@ -4,9 +4,9 @@
   "version": "0.1.1",
   "folder": "vendor/server-cards",
   "files": [
-    { "from": "bundle/README.md", "to": "README.md", "sha256": "787a0bcd0b91e3b5c83305f1b6a791ac1d77463ae672bda6a9f2d923843c03a2" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "41580c3d8c11c78c1d02ed8a57377d62fe5de17cfb081746053d38760fda71cc" },
-    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "f4192b030549c0414454272ac1ca73657b9ff62c813d83b5446c99e50c93525f" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "317db3f6438b68552a339c10b42dc320c3b9bd43bb65864109002bc1f0b61e40" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "57d0c11d13245bc30b607866b3060a277f12a83053febf163f257435f9c51323" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "c54930b5b8c829a413f83ba2ee2ebb476fcb71891139a3e9cf0f4739345aae48" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "fac5ad3a6f8433d7b69a070c26b42ae5d4f934dd6582bfacfd25783f85fb52e8" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }

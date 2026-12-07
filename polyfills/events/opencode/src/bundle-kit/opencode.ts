@@ -3,6 +3,8 @@
 // time. Each shape was checked against the package's own declarations
 // (dist/promise/*.d.ts) and against a running OpenCode 2.4.1.
 
+import type { diagnosticRpc } from './diagnostics.ts';
+
 export type Json = Record<string, unknown>;
 export type Registration = { dispose(): Promise<void> };
 
@@ -66,6 +68,9 @@ export type Context = {
     plugin?: {
         list(): Promise<{data: {id: string; state: {status: string}}[]}>;
     };
+    rpc?: { register(definition: ReturnType<typeof diagnosticRpc>, handlers: {
+        status(input: { includeServers: boolean }): Promise<{ reasons: string[] }>;
+    }): Promise<Registration> };
     mcp: {
         list(): Promise<{ data: McpServerInfo[] }>;
         transform(callback: (editor: MCPEditor) => void): Promise<Registration>;

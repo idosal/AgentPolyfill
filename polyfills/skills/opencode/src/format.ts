@@ -63,7 +63,7 @@ export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { 
         for (const r of o.refused.filter((x) => x.label === s.name).slice(0, 20)) out.push(`- left out${r.uri ? ` (${oneLine(r.uri, 200)})` : ''}: ${r.reason}`);
     }
     if (o.without.length) out.push(`Connected, and not serving skills over the extension: ${o.without.map(q).join(', ')}.`);
-    for (const u of o.unavailable) out.push(`Not used: ${q(u.name)}: ${u.why}.`);
+    for (const u of o.unavailable) out.push(`Not used: ${q(u.name)}: ${u.why.endsWith('.') ? u.why : u.why + '.'}`);
     if (o.servers.length) out.push(`Load a skill with ${names.tool.load}, giving its server and uri; OpenCode's permission rules decide whether it loads. A skill a server does not list can be loaded by the URI of its SKILL.md too.`);
     return out.join('\n');
 }

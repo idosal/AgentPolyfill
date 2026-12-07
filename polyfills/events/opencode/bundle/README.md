@@ -21,6 +21,8 @@ For webhook delivery you can configure another destination with `MCP_EVENTS_RELA
 a relay settings file (normally `~/.mcp-events/relay.json`), or `MCP_EVENTS_RELAY=public`
 for the public relay. With `MCP_EVENTS_PUBLIC_URL` it can listen locally for your forwarder.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status. When the project, personal configuration or an earlier plugin already defines a server name, the copy skips it. The `list_event_types` answer and the local command palette’s settings for this copy give the reason. Run `opencode mcp list` to inspect the project’s servers.
+
 ## Turn it off
 
 In a local OpenCode terminal, open the command palette and choose

@@ -156,6 +156,7 @@ for (const fullActive of [true, false])
         t.mock.method(ctx.plugin!, 'list', () => Promise.reject(new Error('Inventory unavailable')), { times: 1 });
         const reload = t.mock.fn(async () => {});
         ctx.tool.reload = reload;
+        const warnings = t.mock.method(process.stderr, 'write', () => true);
         const toolCounts: number[] = [];
         const updated = new Promise<void>((done) => {
             ctx.event.subscribe = async function* () {
@@ -170,6 +171,7 @@ for (const fullActive of [true, false])
         try {
             await updated;
             assert.deepEqual(toolCounts, [0, fullActive ? 0 : 6]);
+            assert.equal(warnings.mock.calls.filter(c => /plugin.list.*opencode plugin list/.test(String(c.arguments[0]))).length, 1);
             assert.equal(existsSync(join(w.dir, 'state')), false);
             if (!fullActive) assert.equal(reload.mock.callCount(), 1);
         } finally {
@@ -267,4 +269,105 @@ test('an already open location can activate an unanswered owner without rerunnin
     writeFileSync(file, 'on\n');
     assert.equal(w.added().size, 6);
     assert.match(await w.call('list_event_types', {}), /"server": "waiting"/);
+});
+
+test('an inherited server name has the same explanation in discovery, a watch and stderr', async t => {
+    const w = host(t);
+    const writes = t.mock.method(process.stderr, 'write', () => true);
+    await w.load('personal');
+    const catalog = await w.call('list_event_types', {});
+    const why = 'OpenCode already defines "personal" in project or personal configuration or an earlier plugin, so this copy skips the name (check opencode.json and run opencode mcp list).';
+    assert.ok(catalog.includes(JSON.stringify(why)));
+    assert.ok((await w.call('watch_event', { server: 'personal', event: 'ticket.created' })).includes(why));
+    assert.equal(w.asks.length, 0);
+    assert.equal(writes.mock.calls.filter(c => String(c.arguments[0]).includes(why)).length, 1);
+});
+
+test('a later transform can remove or replace a declared server and an owner can withdraw its declaration', async t => {
+    const w = host(t);
+    const ctx = w.context('publisher');
+    const { captureDeclarations } = await import('../src/declarations.ts');
+    const { ownerContext, servers } = captureDeclarations(ctx, () => true);
+    await ownerContext.mcp.transform(e => {
+        for (const name of ['missing', 'changed', 'withdrawn']) e.set(name, w.cfg(name));
+        e.remove('withdrawn');
+        e.remove('personal');
+        e.set('personal', w.cfg('personal'));
+    });
+    await ctx.mcp.transform(e => { e.remove('missing'); e.set('changed', w.cfg('private-command-value')); });
+    const table = await servers.table();
+    assert.deepEqual(Object.keys(table.servers), []);
+    assert.deepEqual(Object.keys(table.skipped).sort(), ['changed', 'missing', 'personal']);
+    assert.match(table.skipped.missing!, /no effective MCP entry.*"missing".*opencode mcp list/);
+    assert.match(table.skipped.changed!, /different transport.*"changed".*opencode mcp list/);
+    assert.doesNotMatch(JSON.stringify(table.skipped), /private-command-value/);
+});
+
+test('unusable MCP entries identify the setting and where to inspect it', async t => {
+    const w = host(t);
+    const ctx = w.context('publisher');
+    const { captureDeclarations } = await import('../src/declarations.ts');
+    const { ownerContext, servers } = captureDeclarations(ctx, () => true);
+    await ownerContext.mcp.transform(e => {
+        e.set('off', { type: 'local', command: ['fixture'], disabled: true });
+        e.set('host-off', w.cfg('host-off'));
+        e.set('empty', { type: 'local', command: [] });
+        e.set('unresolved', { type: 'local', command: ['{file:private-value}'] });
+        e.set('future', { type: 'future' } as never);
+    });
+    const list = ctx.mcp.list;
+    ctx.mcp.list = async () => ({ data: (await list()).data.map(row => row.name === 'host-off' ? { ...row, status: 'disabled' } : row) });
+    const table = await servers.table();
+    for (const [name, reason] of [['off', 'disabled'], ['host-off', 'turned off'], ['empty', 'no command'],
+        ['unresolved', 'value OpenCode fills in'], ['future', 'kind of server']]) {
+        assert.ok(table.skipped[name!]?.includes(reason!));
+        assert.ok(table.skipped[name!]?.includes('opencode mcp list'));
+    }
+    assert.doesNotMatch(JSON.stringify(table.skipped), /private-value/);
+});
+
+test('an unreadable MCP inventory identifies the failed lookup and retries on the next call', async t => {
+    const w = host(t);
+    const ctx = w.context('kit');
+    const { captureDeclarations } = await import('../src/declarations.ts');
+    const { ownerContext, servers } = captureDeclarations(ctx, () => true);
+    await ownerContext.mcp.transform(e => e.set('tickets', w.cfg('tickets')));
+    t.mock.method(ctx.mcp, 'list', async () => { throw Error('private-value'); }, { times: 1 });
+    let table = await servers.table();
+    assert.deepEqual(Object.keys(table.servers), []);
+    assert.match(JSON.stringify(table.skipped), /mcp.list.*opencode mcp list/);
+    assert.doesNotMatch(JSON.stringify(table.skipped), /private-value/);
+    table = await servers.table();
+    assert.deepEqual(Object.keys(table.servers), ['tickets']);
+    t.mock.method(ctx.mcp, 'transform', async () => { throw Error('private-value'); });
+    assert.match(JSON.stringify((await servers.table()).skipped), /mcp.transform.*opencode mcp list/);
+});
+
+test('a second plugin setting the same transport cannot take the first plugin’s watch', async t => {
+    const w = host(t);
+    await w.load('tickets');
+    const source = `export default { id: 'second', async setup(ctx) {
+        const r = await ctx.mcp.transform(e => e.set('tickets', ${JSON.stringify(w.cfg('tickets'))}));
+        return () => r.dispose();
+    } }`;
+    const { server } = await installCopy(join(w.dir, 'second'), 'second', 'vendor/events', source);
+    w.stop.push(await server.setup(w.context('second')));
+    const input = { server: 'tickets', event: 'ticket.created' };
+    assert.match(await w.call('watch_event', input), /\[tickets\] Watching tickets/);
+    assert.match(await w.call('watch_event', { ...input, plugin: 'second' }), /already defines "tickets"/);
+    assert.equal(w.asks.length, 1);
+});
+
+test('an unrecognized plugin inventory keeps the copy inactive and hides the contents of the response', async t => {
+    const w = host(t);
+    const ctx = w.context('kit');
+    const warnings = t.mock.method(process.stderr, 'write', () => true);
+    ctx.plugin!.list = async () => ({ data: { private: 'private-value' } } as never);
+    const { server } = await installCopy(w.dir, 'kit', 'vendor/events');
+    w.stop.push(await server.setup(ctx));
+    assert.equal(w.added().size, 0);
+    const lines = warnings.mock.calls.map(c => String(c.arguments[0]));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0]!, /plugin.list.*opencode plugin list/);
+    assert.doesNotMatch(lines[0]!, /private-value/);
 });

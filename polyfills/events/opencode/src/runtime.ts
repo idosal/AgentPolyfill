@@ -165,6 +165,7 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, scope?
     secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
     const servers = scope?.servers ?? new OpenCodeServers(ctx);
     const unavailable: Unavailable[] = [];
+    let skipped: Record<string, string> = Object.create(null);
     const connections = new Map<string, EventsConnection>();
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
@@ -173,7 +174,7 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, scope?
     const discover = (): Promise<void> =>
         (discovery ??= (async () => {
             if (!active()) return;
-            let table: ServerTable;
+            let table: ServerTable & { retry?: boolean };
             try {
                 table = await servers.table();
             } catch (e) {
@@ -181,13 +182,15 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, scope?
                 return;
             }
             if (!active()) return;
-            if (!Object.keys(table.servers).length && !Object.keys(table.skipped).length) {
+            skipped = table.skipped;
+            unavailable.length = 0;
+            for (const [name, why] of Object.entries(skipped)) unavailable.push({ name, why });
+            if (table.retry || (!Object.keys(table.servers).length && !Object.keys(table.skipped).length)) {
                 // Nothing listed yet (OpenCode may not have applied its configuration): looked at again next time.
                 discovery = undefined;
                 return;
             }
             log(`OpenCode's MCP configuration: ${Object.keys(table.servers).length} server(s) to look at${Object.keys(table.skipped).length ? `, ${Object.keys(table.skipped).length} left alone` : ''}`);
-            for (const [name, why] of Object.entries(table.skipped)) unavailable.push({ name, why });
             for (const cfg of Object.values(table.servers)) {
                 if (isHttp(cfg)) {
                     secrets.add(...Object.values(cfg.headers ?? {}));
@@ -271,6 +274,7 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, scope?
             const type = connections.get(p.server)?.eventTypes.find((t) => t.name === p.event);
             const problem = watchTextProblem(p);
             if (problem) return `Error: ${problem}. Nothing was watched.`;
+            if (scope && !connections.has(p.server) && Object.hasOwn(skipped, p.server)) return `Error: ${skipped[p.server]}`;
             if (type) await ask(call, ACTIONS.watch, p.server, p.event, { arguments: p.arguments ?? {}, note: p.note ?? '' });
         }
         if (name === 'unwatch_event' && typeof p.watch === 'string') {

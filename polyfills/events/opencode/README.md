@@ -153,7 +153,17 @@ that owner its own six tools. The full Events plugin takes precedence.
 While it is enabled, bundled watches are dormant and the full plugin uses
 its existing session state. Each copy waits until OpenCode lists its plugins
 and reports no active full Events plugin before it offers tools or resumes
-watches.
+watches. If that first lookup fails, the copy writes the reason to stderr and the
+local terminal shows a warning. Run `opencode plugin list` to inspect the installation.
+
+If the project, personal configuration or an earlier plugin already defined an MCP
+name, the copy cannot claim it. OpenCode can still show the server as connected.
+`list_event_types` lists the name and reason under `unavailable`, and a watch for
+that server returns the reason before asking permission. The copy writes each
+reason to stderr once. **Change Events for `<plugin>`** in the local command
+palette shows the current reasons. Run `opencode mcp list` in the project to
+inspect its servers.
+
 `MCP_EVENTS_OFF=1` disables all Events copies. For one plugin, set
 `options.events.off` to `true` in its OpenCode plugin entry. The plugin-wide
 `options.off` disables every bundled family in that entry. Each serving namespace is

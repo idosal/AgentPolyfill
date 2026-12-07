@@ -64,7 +64,8 @@ function fixture(t: TestContext) {
         const terminal: Terminal = (await import(pathToFileURL(join(root, pkg.exports['./tui'])).href)).default;
         assert.equal(server.id, owner);
         const ctx = { ...w.context(owner), options: { ...options.options }, rpc: {
-            register: async (schema: { id: string }, methods: Dialog) => {
+            register: async (schema: { id: string }, methods: Dialog | { status: unknown }) => {
+                if ('status' in methods) return { dispose: async () => {} };
                 assert.equal(schema.id, dialogId(owner));
                 assert.ok(!dialogs.has(schema.id));
                 dialogs.set(schema.id, methods);
@@ -286,4 +287,11 @@ test('a successor follows a running upstream handle and wakes the session under 
     assert.doesNotMatch(wake.text, /durable/);
     assert.match(await f.run('newer', 'get_task_result', { task }), /done: durable/);
     assert.equal(readFileSync(f.log, 'utf8').split('\n').filter(l => l.includes('"method":"tools/call"')).length, 1);
+});
+
+test('the server list explains a name already defined in the project', async t => {
+    const f = fixture(t);
+    await f.load('publisher', { servers: { personal: f.w.cfg('publisher') } });
+    const answer = await f.run('publisher');
+    assert.match(answer, /already defines "personal".*opencode mcp list/);
 });

@@ -26,6 +26,8 @@ The terminal saves your choice in
 `~/.local/share/opencode/mcp-ard/bundled/choices/<plugin hash>/answer`.
 If you set `XDG_DATA_HOME`, the path starts there, under `opencode/`.
 
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status.
+
 ## Turn it off
 
 Choose **Change ARD for `<plugin>`** in the local command palette and select

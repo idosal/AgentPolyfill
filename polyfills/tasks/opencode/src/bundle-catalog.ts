@@ -8,6 +8,7 @@ export type Member = { scope: RuntimeScope; ctx: Context; ui: Awaited<ReturnType
 
 async function inventory({ scope, ctx }: Member) {
     const table: ServerTable = await scope.servers.table();
+    if (!Object.keys(table.servers).length) return { owner: scope.id, table };
     const { data } = await ctx.mcp.list();
     const statuses = new Map(data.map(({ name, status }) => [name, typeof status === 'string' ? status : status.status]));
     for (const [name, cfg] of Object.entries(table.servers)) {
