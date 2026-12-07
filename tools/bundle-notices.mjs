@@ -68,7 +68,8 @@ for (const input of Object.keys(metafile.inputs)) {
 
 const entries = [...packages.entries()]
     .map(([dir, name]) => {
-        const abs = join(folder, dir);
+        // esbuild reports an absolute input when the staged package is on another drive.
+        const abs = resolve(folder, dir);
         const pkg = JSON.parse(readFileSync(join(abs, 'package.json'), 'utf8'));
         const files = readdirSync(abs).filter((f) => LICENSE_FILE.test(f)).sort();
         return { name, version: pkg.version, license: typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license ?? pkg.licenses ?? 'UNKNOWN'), texts: files.map((f) => ({ f, text: readFileSync(join(abs, f), 'utf8').trim() })) };
