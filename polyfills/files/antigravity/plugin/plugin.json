@@ -1,9 +1,0 @@
-{
-  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "mcp-files",
-  "displayName": "MCP Files (experimental)",
-  "description": "Experimental. Saves the files your MCP servers' tools return, outside the conversation, after you approve each call.",
-  "version": "0.1.0",
-  "author": { "name": "Ido Salomon", "url": "https://github.com/idosal" },
-  "license": "Apache-2.0"
-}

@@ -1,7 +1,0 @@
-node_modules/
-*.log
-.DS_Store
-# What the helper writes into the plugin folder while it runs (stubs.ts).
-/mod/skills/served/
-# Per-run state of tests.
-/.test-state/

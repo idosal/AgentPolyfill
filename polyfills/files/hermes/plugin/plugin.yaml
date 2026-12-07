@@ -1,4 +1,0 @@
-name: mcp-files
-version: "0.1.0"
-description: Experimental. Call a tool of an MCP server that offers MCP Files, and save the files it returns, with /mcp-files.
-author: Ido Salomon
