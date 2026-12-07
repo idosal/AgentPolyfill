@@ -554,6 +554,9 @@ export class TaskApp {
             s.store.update(t.id, (x) => {
                 x.answeredKeys.push(...keys);
                 x.seenKeys.push(...keys.filter((k) => !x.seenKeys.includes(k)));
+                // The answer was the person's turn, so the next wake about this task (its finish, or
+                // its next question) does not wait out the gap. The hourly budget still applies.
+                delete x.lastWakeAt;
             });
             s.runner?.schedule(t.id);
         }

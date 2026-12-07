@@ -168,8 +168,9 @@ a question the plugin writes, standing in for one Codex would ask.
 - `codex queue` is run with no shell, with the plugin's own settings taken out
   of its environment, and only for a session id that is a UUID.
 - **Wakes have a budget:** one a minute about the same task, 30 an hour for a
-  session (`MCP_TASKS_WAKE_GAP_S`, `MCP_TASKS_WAKES_PER_HOUR`). A server can't
-  keep waking a session by asking question after question.
+  session (`MCP_TASKS_WAKE_GAP_S`, `MCP_TASKS_WAKES_PER_HOUR`). Only an answer
+  the person gives clears a task's minute, and the hourly limit still holds,
+  so a server can't keep waking a session by asking question after question.
 
 ## What is stored
 

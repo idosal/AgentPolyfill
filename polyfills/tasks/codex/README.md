@@ -258,8 +258,9 @@ restart. What doesn't, and what in Codex would close each:
   the question shows every argument exactly as it would be sent, each
   character you couldn't see written as `\u{…}`, and nothing is cut.
 - **Wakes have a budget:** one a minute about the same task, 30 an hour for a
-  session, as for Events. A task that asks a question and then finishes wakes
-  the session the second time a minute after the first.
+  session, as for Events. An answer to a task's question clears that task's
+  minute, so a task that finishes once it has its answer wakes the session at
+  once.
 - **A task id must be visible ASCII, up to 512 characters,** because it goes
   in an `Mcp-Name` header. The spec sets no limit; such a task is refused.
 - **The earlier form isn't accepted.** Servers that speak only the
