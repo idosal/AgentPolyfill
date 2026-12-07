@@ -44,3 +44,11 @@ test("from Chrome's accessibility tree: tree order, controls said as such, each 
   assert.equal(altFromTree({ nodes: [{ nodeId: "1", role: { value: "textbox" }, value: { value: "typed\u001b[31m" } }] }), "typed [31m (textbox)");
   assert.ok(altFromTree({ nodes: [{ nodeId: "1", role: { value: "StaticText" }, name: { value: "word ".repeat(200) } }] }).length <= ALT_CHARS);
 });
+
+test('control picker includes enabled focusable controls without disclosing field values', async () => {
+  const {focusableControls} = await import('../alt.mjs');
+  const node = {role:{value:'textbox'}, name:{value:'Find'}, value:{value:'private'}, backendDOMNodeId:13,
+    properties:[{name:'focusable', value:{value:true}}]};
+  assert.deepEqual(focusableControls({nodes:[node, {...node, ignored:true}, {...node, properties:[]},
+    {...node, properties:[...node.properties, {name:'disabled',value:{value:true}}]}]}), [{id:13, name:'Find', role:'textbox'}]);
+});

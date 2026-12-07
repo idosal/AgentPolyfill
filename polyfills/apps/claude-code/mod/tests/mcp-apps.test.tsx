@@ -2540,3 +2540,28 @@ for (const [before, asks, after] of [['refused', true, 'refused again'], ['refus
     finish()
   })
 }
+test('the controls picker focuses without clicking, and insert text forwards multiline input once', async ($, on) => {
+  const control = {id:17, role:'textbox', name:'Comment'}
+  const {sent, finish} = standIns(on, {answers:{'/controls':{ok:true, controls:[control]}}})
+  await $.session.start({cwd:'/', surface:'terminal', isInteractive:true})
+  await $.tool.call({tool:TOOL, tool_use_id:TOOL_USE_ID})
+  await settle(() => sent.some(s => s.route === '/open'))
+  let ui = await $.ui.mount({...ROW, surface:'terminal'})
+  for (let i = 0; i < 20 && !(await ui.find({type:'Raster'})); i++) {
+    await ui.unmount()
+    ui = await $.ui.mount({...ROW, surface:'terminal'})
+  }
+  await ui.press({key:'controls-' + TOOL_USE_ID})
+  await settle(() => sent.some(s => s.route === '/controls'))
+  await ui.advance(100)
+  await ui.input({key:'filter-' + TOOL_USE_ID, text:'comm'})
+  await settle(() => sent.some(s => s.route === '/focus-control'))
+  expect(sent.find(s => s.route === '/focus-control')?.body.control).toEqual(control)
+  expect(sent.some(s => s.route === '/input')).toBe(false)
+  await ui.press({key:'insert-' + TOOL_USE_ID})
+  await ui.input({key:'text-' + TOOL_USE_ID, text:'first\nשורה'})
+  await settle(() => sent.some(s => s.route === '/input'))
+  expect(sent.filter(s => s.route === '/input').map(s => s.body.event)).toEqual([{kind:'text', text:'first\nשורה'}])
+  await ui.unmount()
+  finish()
+})

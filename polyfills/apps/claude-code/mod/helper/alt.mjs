@@ -77,3 +77,11 @@ export function altFromTree(tree) {
   walk(nodes[0]);
   return shorten([...new Set(parts)].join(". "));
 }
+
+// Only controls belonging to the app frame are offered. Field values stay in the page.
+export function focusableControls(tree) {
+  return (tree?.nodes ?? []).filter(node => !node.ignored && ALT_CONTROLS.has(node.role?.value) &&
+    Number.isSafeInteger(node.backendDOMNodeId) && node.properties?.some(p => p.name === "focusable" && p.value?.value === true) &&
+    !node.properties.some(p => p.name === "disabled" && p.value?.value === true))
+    .map(node => ({id: node.backendDOMNodeId, name: plainText(node.name?.value ?? "").slice(0, 120), role: node.role.value}));
+}

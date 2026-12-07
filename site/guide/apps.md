@@ -27,7 +27,7 @@ In the interactive Node builds of Pi 1.6.0, 1.6.1 or 1.7.0, with Chrome or
 Chromium installed, install the Apps-only release and restart Pi:
 
 ```sh
-pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.0
+pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1
 ```
 
 If you already use the full Pi package, run `/mcp-app` for the renderer setup

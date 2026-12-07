@@ -120,6 +120,8 @@ appears under the call, sized to fit.
 
 - Click into the view to use it. **Esc** gives the keyboard back. **ctrl+]**,
   or **esc** in the view's header, sends the app an Escape.
+- **Ctrl+G** opens a searchable list of the app’s controls. Selecting a control moves focus. Press Enter or Space to activate it.
+- To paste into a focused app field, choose **insert text** in the active view’s header, paste the text and submit it.
 - A view taller than its box scrolls with PgUp/PgDn.
 - The header moves the view: **fullscreen**, **pane** (beside the chat, still
   running) or **back to the chat**.
@@ -209,12 +211,12 @@ Or remove it with `claude plugin uninstall mcp-apps-cli@agent-polyfill`.
     config file;
   - every server, under a managed MCP policy.
 - **Clicks and keys** reach a view only in the fullscreen layout. There's no
-  mouse wheel over inline views (use PgUp/PgDn), and a paste goes to the
-  prompt.
+  mouse wheel over inline views (use PgUp/PgDn), and a direct paste goes to the
+  prompt. Use the view’s **insert text** field to direct a paste to the app.
 - **Memory:** Chrome takes about 260 MB while views are open, plus 120–350 MB
   per live view. At most 3 views stay live, and a view you scrolled away from
   and never used sleeps after 10 minutes.
-- **Cells** are one character each, so wide characters show as `?`.
+- **Text rendering.** Styled rows preserve wide characters, emoji and combining marks. The compact Raster used during motion has one fixed-width glyph per cell and substitutes unsupported characters.
 
 [What hosts would need to change](../../../docs/host-changes.md) covers what
 Apps needs from a host.

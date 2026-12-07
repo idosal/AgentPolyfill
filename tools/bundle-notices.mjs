@@ -18,6 +18,7 @@
 //
 // Repeat --entry to cover every bundle shipped in one plugin. --esbuild-from selects
 // the package providing the pinned bundler when several plugins share one build.
+// --out writes the notices directly into a staged archive.
 // --check fails if the file on disk differs from what it would write.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -92,7 +93,7 @@ for (const e of entries) {
 }
 const text = out.join('\n').trimEnd() + '\n';
 const trimLineEnds = (s) => s.replace(/[ \t]+$/gm, '');
-const target = join(folder, plugin, 'THIRD_PARTY_LICENSES.txt');
+const target = option('--out') ? resolve(option('--out')) : join(folder, plugin, 'THIRD_PARTY_LICENSES.txt');
 
 const current = existsSync(target) ? readFileSync(target, 'utf8') : '';
 const changed = trimLineEnds(current) !== trimLineEnds(text);

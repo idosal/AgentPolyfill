@@ -231,3 +231,17 @@ test("a tooltip sliding off a dense 2D canvas leaves no trail", () => {
     assert.deepEqual(after, cells(render(chart(), 8, 2, [], { photos: [box], memory: {}, painter, ...opts })));
   }
 });
+
+test("styled rows preserve grapheme widths, convert a DOM caret offset and clip partial glyphs", () => {
+  const img = page(64, 32, [20, 20, 20]);
+  const label = "界👩‍💻e\u0301";
+  const frame = render(img, 8, 2, [
+    {x:0, cy:8, t:label + "Z", color:"#ddd", caret:label.length},
+    {x:-8, cy:24, t:"界A", color:"#eee"},
+    {x:56, cy:24, t:"界", color:"#eee"}
+  ], {lines:true, truecolor:true});
+  const [top, bottom] = frame.lines;
+  assert.equal(top.map(run => run[0]).join(""), label + "Z  ");
+  assert.equal(top.find(run => run[3] & 2)?.[0], "Z");
+  assert.equal(bottom.map(run => run[0]).join(""), " A      ");
+});

@@ -16,6 +16,7 @@ pub(crate) struct Candidate {
 }
 pub(crate) struct Candidates {
     pub all: Vec<Candidate>,
+    inverse_area_product: Vec<f64>,
     pub hx: usize,
     pub hy: usize,
     pub t1: usize,
@@ -105,7 +106,12 @@ impl Candidates {
                     nf,
                 });
         }
-        Self { all, hx, hy, t1, t2, cw, ch }
+        let n = (cw * ch) as f64;
+        let inverse_area_product = all.iter().map(|c| {
+            let areas = c.nf * (n - c.nf);
+            if areas > 0.0 { 1.0 / areas } else { 0.0 }
+        }).collect();
+        Self { all, inverse_area_product, hx, hy, t1, t2, cw, ch }
     }
     pub fn list(&self) -> &[Candidate] { &self.all[..28] }
     pub fn partitions(&self, sextants: bool) -> Vec<usize> {
@@ -135,6 +141,8 @@ pub(crate) struct Gather {
     col: Vec<f64>,
     quad: [f64; 12],
     sext: [f64; 18],
+    sext_subsets: [[f64; 3]; 16],
+    subsets_ready: bool,
     pub sf: [f64; 3],
     pub t: [f64; 3],
     pub n: f64,
@@ -147,6 +155,8 @@ impl Gather {
             col: vec![0.0; (c.cw+1)*3],
             quad: [0.0; 12],
             sext: [0.0; 18],
+            sext_subsets: [[0.0; 3]; 16],
+            subsets_ready: false,
             sf: [0.0; 3],
             t: [0.0; 3],
             n: (c.cw * c.ch) as f64,
@@ -159,25 +169,29 @@ impl Gather {
         self.col.fill(0.0);
         self.quad.fill(0.0);
         self.sext.fill(0.0);
+        self.subsets_ready = false;
         for y in 0..c.ch {
             let py = (y0 + y).min(img.height - 1);
             let qy = if y < c.hy { 0 } else { 6 };
             let sy = if y < c.t1 { 0 } else if y < c.t2 { 6 } else { 12 };
             let mut sum = [0.0; 3];
+            let mut left = [0.0; 3];
             for x in 0..c.cw {
                 let px = (x0 + x).min(img.width - 1);
                 let i = (py * img.width + px) * 4;
-                let q = qy + if x < c.hx { 0 } else { 3 };
-                let e = sy + if x < c.hx { 0 } else { 3 };
                 for (k, sum) in sum.iter_mut().enumerate() {
                     let v = img.data[i + k] as f64;
                     *sum += v;
                     self.col[(x + 1) * 3 + k] += v;
-                    self.quad[q + k] += v;
-                    self.sext[e + k] += v;
                 }
+                if x + 1 == c.hx { left = sum; }
             }
             for (k, v) in sum.iter().enumerate() {
+                let right = v - left[k];
+                self.quad[qy + k] += left[k];
+                self.sext[sy + k] += left[k];
+                self.quad[qy + 3 + k] += right;
+                self.sext[sy + 3 + k] += right;
                 self.row[(y + 1) * 3 + k] = self.row[y * 3 + k] + v;
             }
         }
@@ -189,22 +203,39 @@ impl Gather {
         self.t.copy_from_slice(&self.row[c.ch * 3..c.ch * 3 + 3]);
         self.w = w;
     }
-    pub fn fit(&mut self, c: &Candidate) -> f64 {
+    fn foreground_sum(&mut self, c: &Candidate) {
         self.sf.fill(0.0);
-        if c.kind == 0 || c.kind == 3 {
-            let (parts, max) =
-                if c.kind == 3 {
-                    (&self.sext[..], 6)
-                } else { (&self.quad[..], 4) };
-            for k in 0..max {
+        if c.kind == 3 {
+            if !self.subsets_ready {
+                for group in 0..2 {
+                    for mask in 1usize..8 {
+                        let bit = mask.trailing_zeros() as usize;
+                        let pixel = 9 * group + 3 * bit;
+                        let rest = group * 8 + (mask ^ (1 << bit));
+                        for k in 0..3 {
+                            self.sext_subsets[group * 8 + mask][k] =
+                                self.sext_subsets[rest][k] + self.sext[pixel + k];
+                        }
+                    }
+                }
+                self.subsets_ready = true;
+            }
+            let a = self.sext_subsets[c.mask & 7];
+            let b = self.sext_subsets[8 + (c.mask >> 3)];
+            for k in 0..3 { self.sf[k] = a[k] + b[k]; }
+        } else if c.kind == 0 {
+            for k in 0..4 {
                 if c.mask & (1 << k) != 0 {
-                    for j in 0..3 { self.sf[j] += parts[k * 3 + j]; }
+                    for j in 0..3 { self.sf[j] += self.quad[k * 3 + j]; }
                 }
             }
         } else {
             let p = if c.kind == 1 { &self.row } else { &self.col };
             for k in 0..3 { self.sf[k] = p[c.b * 3 + k] - p[c.a * 3 + k]; }
         }
+    }
+    pub fn fit(&mut self, c: &Candidate) -> f64 {
+        self.foreground_sum(c);
         let [a, b, cw] = self.w;
         let [r, g, bv] = self.sf;
         let [tr, tg, tb] = self.t;
@@ -240,21 +271,31 @@ impl Fit {
     fn flat(c: i32) -> Self { Self::new(-1, c, c, c) }
 }
 pub(crate) fn fit_cell(s: &mut Gather, img: &Image, x: usize, y: usize,
-    c: &Candidates, photo: bool) -> Fit {
+    c: &Candidates, photo: bool, previous: i16, sextants: bool) -> Fit {
     s.gather(img, x, y, c, if photo { PHOTO_WEIGHTS } else { [1.0; 3] });
-    let flat = s.flat();
+    let [mr, mg, mb] = s.t.map(|total| total / s.n);
+    let mean = pack(mr, mg, mb);
     let mut best = -1;
-    let mut best_j = flat;
-    for (k, cand) in c.list().iter().enumerate() {
-        let j = s.fit(cand);
-        if j > best_j { best_j = j; best = k as i16; }
+    let mut best_gain = 0.0;
+    let mut previous_gain = 0.0;
+    let shapes = if sextants { &c.all[..(c.all.len() + c.list().len()) / 2] } else { c.list() };
+    for (k, cand) in shapes.iter().enumerate() {
+        if cand.kind == 0 && cand.mask > 7 { continue; }
+        s.foreground_sum(cand);
+        let r = s.sf[0] - mr * cand.nf;
+        let g = s.sf[1] - mg * cand.nf;
+        let b = s.sf[2] - mb * cand.nf;
+        // Reduction in weighted mean squared error relative to a flat fill.
+        let gain = (s.w[0]*r*r + s.w[1]*g*g + s.w[2]*b*b) * c.inverse_area_product[k];
+        if gain > best_gain { best_gain = gain; best = k as i16; }
+        if k as i16 == previous { previous_gain = gain; }
     }
-    let mean = pack(s.t[0] / s.n, s.t[1] / s.n, s.t[2] / s.n);
-    if best < 0 || (best_j - flat) / s.n < if photo { 3.0 } else { 45.0 } {
+    if best < 0 || best_gain < if photo { 3.0 } else { 45.0 } {
         return Fit::flat(mean);
     }
-    let cand = &c.list()[best as usize];
-    s.fit(cand);
+    if previous >= 0 && previous_gain >= 0.8 * best_gain { best = previous; }
+    let cand = &shapes[best as usize];
+    s.foreground_sum(cand);
     let (fg, bg) = s.colors(cand.nf);
     Fit::new(best, fg, bg, mean)
 }

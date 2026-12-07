@@ -48,8 +48,8 @@ function themeOf(value: unknown): Theme {
 export function userAgent($: EngineInterface) {
   state.agent ??= $.session
     .version()
-    .then(({ version }) => `Claude Code/${version} mcp-apps-cli/0.1.6`)
-    .catch(() => 'Claude Code mcp-apps-cli/0.1.6')
+    .then(({ version }) => `Claude Code/${version} mcp-apps-cli/0.1.7`)
+    .catch(() => 'Claude Code mcp-apps-cli/0.1.7')
   return state.agent
 }
 

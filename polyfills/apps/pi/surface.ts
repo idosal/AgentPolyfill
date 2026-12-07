@@ -4,7 +4,7 @@ import {
 } from '@earendil-works/pi-tui';
 
 type Grid = { cols: number; rows: number };
-type Cell = [string, string, string];
+type Cell = [string, string, string, number?];
 type PointerInput = { kind: 'pointer'; type: 'down' | 'up' | 'move'; fine: { x: number; y: number }; button?: 'left' | 'middle' | 'right' }
     | { kind: 'wheel'; by: number };
 
@@ -14,10 +14,21 @@ function color(hex: string, code: number) {
     return '\x1b[' + code + ';2;' + (rgb >> 16) + ';' + ((rgb >> 8) & 255) + ';' + (rgb & 255) + 'm';
 }
 
+function cellRowWidth(text: string) {
+    // ASCII, box drawing, block elements, Braille and sextants are one column
+    // each. A sextant occupies two UTF-16 code units. For text with marks,
+    // emoji or any other character, Pi measures the whole grapheme sequence.
+    if (/[^\x20-\x7e\u2500-\u259f\u2800-\u28ff\u{1fb00}-\u{1fb3b}]/u.test(text)) return visibleWidth(text);
+    let columns = 0;
+    for (const _ of text) columns++;
+    return columns;
+}
+
 /** Map terminal-local input back to the grid of the last frame actually drawn. */
 export class AppSurface {
     private cells = ['Opening MCP App…'];
     private cellWidth = 0;
+    private readonly encoded = new WeakMap<Cell[], {width:number; row:string}>();
     private picture?: { png: string; dimensions: ImageDimensions };
     private frame?: Grid;
     private drawn?: { box: Grid; scaleX: number; scaleY: number };
@@ -41,8 +52,23 @@ export class AppSurface {
     setCells(frame: Cell[][], cols: number) {
         this.cellWidth = 0;
         this.cells = frame.map(line => {
-            let row = '', plain = '', foreground = '', background = '';
-            for (const [text, fg, bg] of line) {
+            const cached = this.encoded.get(line);
+            if (cached) {
+                this.cellWidth = Math.max(this.cellWidth, cached.width);
+                return cached.row;
+            }
+            let row = '', plain = '', foreground = '', background = '', attributes = 0;
+            for (const [text, fg, bg, flags = 0] of line) {
+                if (flags !== attributes) {
+                    // SGR 22 clears bold and dim together. Inverse is independent.
+                    if ((flags ^ attributes) & 5) {
+                        row += '\x1b[22m';
+                        if (flags & 1) row += '\x1b[1m';
+                        if (flags & 4) row += '\x1b[2m';
+                    }
+                    if ((flags ^ attributes) & 2) row += flags & 2 ? '\x1b[7m' : '\x1b[27m';
+                    attributes = flags;
+                }
                 if (fg !== foreground) row += color(fg, 38) || '\x1b[39m';
                 if (bg !== background) row += color(bg, 48) || '\x1b[49m';
                 foreground = fg;
@@ -53,8 +79,11 @@ export class AppSurface {
             }
             // Measure only the glyphs, once. Parsing every colour escape on
             // every render can cost more than drawing the row.
-            this.cellWidth = Math.max(this.cellWidth, visibleWidth(plain));
-            return row + '\x1b[0m';
+            const width = cellRowWidth(plain);
+            this.cellWidth = Math.max(this.cellWidth, width);
+            row += '\x1b[0m';
+            this.encoded.set(line, {width, row});
+            return row;
         });
         this.frame = { cols, rows: frame.length };
     }

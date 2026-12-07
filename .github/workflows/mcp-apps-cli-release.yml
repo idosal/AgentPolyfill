@@ -24,6 +24,7 @@ on:
     # parity tests compare against, the packing script and the bench checks.
     # (Path filters do not apply to tags.)
     paths:
+      - "polyfills/apps/claude-code/mod/.claude-plugin/plugin.json"
       - "polyfills/apps/claude-code/helper-rs/**"
       - "polyfills/apps/claude-code/mod/helper/**"
       - "polyfills/apps/claude-code/package/**"
@@ -33,6 +34,7 @@ on:
   # pushes (see the build job's `if`), so each change runs once.
   pull_request:
     paths:
+      - "polyfills/apps/claude-code/mod/.claude-plugin/plugin.json"
       - "polyfills/apps/claude-code/helper-rs/**"
       - "polyfills/apps/claude-code/mod/helper/**"
       - "polyfills/apps/claude-code/package/**"
@@ -59,7 +61,24 @@ jobs:
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
       all: ${{ steps.pick.outputs.all }}
+      release_tag: ${{ steps.release.outputs.tag }}
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          fetch-depth: 0
+      - id: release
+        env:
+          PREVIOUS: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/mcp-apps-cli-v* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            manifest=polyfills/apps/claude-code/mod/.claude-plugin/plugin.json
+            previous=$(git show "$PREVIOUS:$manifest" | jq -er .version)
+            version=$(jq -er .version "$manifest")
+            if [[ "$version" != "$previous" ]]; then echo "tag=mcp-apps-cli-v$version" >> "$GITHUB_OUTPUT"; fi
+          fi
       - id: pick
         env:
           PLATFORMS: ${{ inputs.platforms || 'all' }}
@@ -155,7 +174,7 @@ jobs:
       # the build keeps its ad-hoc signature (build-into-plugin.sh), which
       # runs: Claude Code's install marks nothing for quarantine.
       - name: Sign and notarize (macOS)
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/mcp-apps-cli-v') && env.HAS_MACOS_SIGNING == 'true'
+        if: runner.os == 'macOS' && needs.platforms.outputs.release_tag != '' && env.HAS_MACOS_SIGNING == 'true'
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -230,7 +249,9 @@ jobs:
 
   release:
     needs: [platforms, pack]
-    if: startsWith(github.ref, 'refs/tags/mcp-apps-cli-v') && needs.platforms.outputs.all == 'true'
+    if: needs.platforms.outputs.release_tag != '' && needs.platforms.outputs.all == 'true'
+    env:
+      RELEASE_TAG: ${{ needs.platforms.outputs.release_tag }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -243,7 +264,7 @@ jobs:
       - name: The tag is the plugin's version
         run: |
           version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' polyfills/apps/claude-code/mod/.claude-plugin/plugin.json | head -1)
-          [ "mcp-apps-cli-v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, but plugin.json says $version" >&2; exit 1; }
+          [ "mcp-apps-cli-v$version" = "$RELEASE_TAG" ] || { echo "tag $RELEASE_TAG, but plugin.json says $version" >&2; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
@@ -263,7 +284,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/mcp-apps-cli-$VERSION.zip dist/mcp-apps-cli-$VERSION.zip.sha256 \
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" dist/mcp-apps-cli-$VERSION.zip dist/mcp-apps-cli-$VERSION.zip.sha256 \
             --title "mcp-apps-cli $VERSION" --notes "The Apps polyfill (mcp-apps-cli) with its helper for macOS (Apple Silicon, Intel), Linux (x64, Arm) and Windows x64. Installed through this repository's marketplace once its pull request is merged: \`claude plugin install mcp-apps-cli --marketplace $GITHUB_REPOSITORY\`."
       # Only this plugin's source changes; the rest of the marketplace file,
       # the entry's description included, stays as it is. A pull request
@@ -273,7 +294,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch="release/$GITHUB_REF_NAME"
+          branch="release/$RELEASE_TAG"
           git fetch --no-tags origin main
           git switch -c "$branch" origin/main
           file=.claude-plugin/marketplace.json
@@ -285,4 +306,4 @@ jobs:
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Marketplace: mcp-apps-cli $VERSION"
           git push origin "$branch"
           gh pr create --base main --head "$branch" --title "Marketplace: mcp-apps-cli $VERSION" \
-            --body "Points the mcp-apps-cli entry of $file at the $GITHUB_REF_NAME release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256))."
+            --body "Points the mcp-apps-cli entry of $file at the $RELEASE_TAG release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256))."

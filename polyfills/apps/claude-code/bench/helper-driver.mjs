@@ -35,7 +35,11 @@ const ready = new Promise((resolve) => helper.stdout.on("data", (d) => {
         .then((r) => post("/reply", { id: m.id, result: r }), (e) => post("/reply", { id: m.id, error: String(e) }));
     }
     if (m.type === "frame" && m.frame && savePng) fsMod.writeFileSync(savePng + ".frame.json", JSON.stringify(m.frame));
-    if (m.type === "frame" && !m.image) frames.push({ t: (Date.now() - t0) / 1000, len: 0, hash: "cells" + frames.length, v: m.v });
+    if (m.type === "frame" && m.frame && !m.image) {
+      const payload = JSON.stringify(m.frame);
+      frames.push({ t:(Date.now() - t0) / 1000, len:Buffer.byteLength(payload), wire:Buffer.byteLength(line) + 1,
+        hash:crypto.createHash("sha256").update(payload).digest("hex").slice(0, 12), v:m.v });
+    }
     if (m.type === "frame" && m.image) {
       if (m.image.strips) {
         globalThis.bands ??= [];
@@ -45,7 +49,7 @@ const ready = new Promise((resolve) => helper.stdout.on("data", (d) => {
       const bytes = m.image.png ? Buffer.from(m.image.png, "base64") : m.image.file ? fsMod.readFileSync(m.image.file) : Buffer.concat(m.image.strips.map((st) => Buffer.from(st.png, "base64")));
       if (savePng) fsMod.writeFileSync(savePng, bytes);
       const raw = bytes;
-      frames.push({ t: (Date.now() - t0) / 1000, len: raw.length, hash: crypto.createHash("md5").update(raw.subarray(0, 33)).update(raw.subarray(60)).digest("hex").slice(0, 8), v: m.v });
+      frames.push({ t: (Date.now() - t0) / 1000, len: raw.length, wire: Buffer.byteLength(line) + 1, hash: crypto.createHash("md5").update(raw.subarray(0, 33)).update(raw.subarray(60)).digest("hex").slice(0, 8), v: m.v });
     }
   }
 }));
@@ -140,7 +144,8 @@ helper.kill();
 const kinds = new Map();
 for (const f of frames) { if (!kinds.has(f.hash)) kinds.set(f.hash, kinds.size); }
 console.log(frames.map((f) => `${f.t.toFixed(2)} v${f.v} #${kinds.get(f.hash)}`).join("\n"));
-console.log("frames", frames.length, "distinct pixel sets", kinds.size);
+console.log("frames", frames.length, "distinct frames", kinds.size);
+if (frames.length) console.log("mean helper stdout bytes/frame", Math.round(frames.reduce((n, f) => n + f.wire, 0) / frames.length));
 const late = frames.filter((f) => f.t > 5); if (late.length > 1) console.log("fps after 5 s", ((late.length - 1) / (late[late.length - 1].t - late[0].t)).toFixed(1), "avg KB", (late.reduce((a, f) => a + f.len, 0) / late.length / 1024).toFixed(0));
 if (hoverWindow) console.log("during hover", frames.filter((f) => f.t >= hoverWindow[0] && f.t <= hoverWindow[1]).length, "within 1.5 s after", frames.filter((f) => f.t > hoverWindow[1] && f.t <= hoverWindow[1] + 1.5).length);
 process.exit(0);

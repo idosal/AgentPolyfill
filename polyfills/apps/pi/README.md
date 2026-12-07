@@ -13,10 +13,10 @@ cells otherwise.
 Install the Apps-only release using Pi's package manager and restart Pi:
 
 ```sh
-pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.0
+pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1
 ```
 
-The tagged Git package installs the renderer dependencies alongside the extension. It requires a Node build of Pi listed under Compatibility and a local Chrome or Chromium browser. If you already use the full AgentPolyfill bundle, follow the bundle setup below.
+The tagged Git package includes the browser driver and prebuilt Rust cell workers for macOS and Linux on arm64 and x64, and Windows on x64. Pi selects its worker automatically. It requires a Node build of Pi listed under Compatibility and a local Chrome or Chromium browser. If you already use the full AgentPolyfill bundle, follow the bundle setup below.
 
 **Full bundle or source checkout.** Install the repository with `pi install git:github.com/idosal/AgentPolyfill`, or use
 `pi install /absolute/path/to/AgentPolyfill` for a local clone. Run `/mcp-app`
@@ -30,6 +30,33 @@ npm ci --omit=dev --ignore-scripts --prefix polyfills/apps/claude-code/mod/helpe
 
 Install Chrome or set `MCP_APPS_CLI_CHROME` to a Chromium executable.
 Set `MCP_APPS_OFF=1` before launching Pi to disable the adapter.
+
+### Native rendering
+
+The Git install above selects the matching Rust worker. To install from a platform archive, download the file for your OS and CPU from the [release](https://github.com/idosal/AgentPolyfill/releases/tag/pi-mcp-apps-v0.1.1), extract it, run `pi install /absolute/path/to/package`, then restart Pi. The package contains the browser driver and uses your local Chrome or Chromium. Pi keeps its original MCP connection and handles approvals. The worker receives screenshot pixels, text and layout for one view.
+
+For a source checkout, install the worker from the repository root with Rust and Cargo on your path.
+
+```sh
+node polyfills/apps/pi/build-cell-worker.mjs
+```
+
+This installs the worker for both Pi and the OpenCode counter. The viewer selects the local binary automatically and uses JavaScript if it is missing. If the worker exits, returns an invalid frame or takes over five seconds to reply, JavaScript renders that same frame and handles the rest of the view. Set `MCP_APPS_CLI_DEBUG=1` to log the first native frame and any fallback, or `MCP_APPS_CLI_CELL_ENGINE=js` to select JavaScript explicitly. The experimental `MCP_APPS_CLI_SNAP=1` setting also uses JavaScript. Pi uses its own color capability for cell output and passes fresh full-image PNGs from Chromium directly to Kitty or iTerm2.
+
+To build a portable archive locally, install the locked build dependencies in `polyfills/events/pi` and `polyfills/apps/claude-code/mod/helper`, then run the following from the repository root.
+
+```sh
+node polyfills/apps/pi/build-cell-worker.mjs
+node polyfills/apps/pi/package/pack-native.mjs polyfills/apps/pi/dist
+node polyfills/apps/pi/test/verify-native-package.mjs polyfills/apps/pi/dist/*.tgz
+```
+
+On macOS and Linux, the live archive check opens the counter in Chromium, tests permissions in OpenCode, and drives a Pi terminal session with the extracted plugin. It requires Python 3, local loopback access and Chrome or Chromium.
+
+```sh
+npm ci --prefix tools/opencode
+node polyfills/apps/pi/test/verify-native-package.mjs polyfills/apps/pi/dist/*.tgz --live
+```
 
 ### Walkthroughs
 
@@ -103,7 +130,7 @@ The specification makes the restrictive default mandatory
 and recommends warning users about external access. [MCP Apps host behavior](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx#host-behavior)
 and [security requirements](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx#4-content-security-policy-enforcement).
 
-Use `/mcp-app` while an authorized MCP tool is running or after it completes. Pi asks before reading its app and again before sharing the input and result. The reviewed app can request chat messages, model context, external links, downloads, clipboard text and same-server tool calls. Each action has a separate approval. Use Ctrl+G to list and call tools the app offers. Ctrl+L shows its recent log messages inside the view.
+Use `/mcp-app` while an authorized MCP tool is running or after it completes. Pi asks before reading its app and again before sharing the input and result. The reviewed app can request chat messages, model context, external links, downloads, clipboard text and same-server tool calls. Each action has a separate approval. Use Ctrl+O to find a control by its accessible name. Selecting it moves focus. Enter or Space activates it. Paste into a focused text field to insert multiline text. Use Ctrl+G to list and call tools the app offers. Ctrl+L shows its recent log messages inside the view.
 
 Model-visible tool calls require the agent to open the viewer with `open_mcp_app` so Pi can apply its normal tool permissions. App-only tools use explicit approval on the original connection. Print, JSON and RPC modes have no interactive viewer. Camera, microphone and geolocation are unavailable. The [coverage report](COMPLIANCE.md#limits-and-exceptions) describes these limits and the difference between the stable spec and optional SDK features.
 
