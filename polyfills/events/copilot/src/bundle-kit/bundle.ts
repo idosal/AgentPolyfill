@@ -1,11 +1,17 @@
 // Read peer metadata from roots supplied by the foreground session.
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Family } from '../../../core/src/bundle/family.ts';
 import { elect, readSettings, type createClaimStore } from '../../../core/src/bundle/index.ts';
 import { choice, ownerKey } from './choice.ts';
-import { pluginDeclaration, type InstalledPlugin } from './plugin-servers.ts';
+import { pluginDeclaration, validPlugins, type InstalledPlugin } from './plugin-servers.ts';
+
+import { LookupFailure, pluginListFailure } from './diagnostics.ts';
+
+function metadataFailure(file: string) {
+    return new LookupFailure(`Copilot could not confirm ${file} for this copy, so open the installed plugin folder to check it.`);
+}
 
 function inside(root: string, path: string) {
     const resolved = realpathSync(path);
@@ -15,10 +21,14 @@ function inside(root: string, path: string) {
 }
 
 function metadata(root: string, path: string) {
-    const file = inside(root, path);
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 65536) throw Error('Invalid plugin metadata.');
-    return JSON.parse(readFileSync(file, 'utf8'));
+    try {
+        const file = inside(root, path);
+        const stat = lstatSync(file);
+        if (!stat.isFile() || stat.size > 65536) throw Error();
+        const data = JSON.parse(readFileSync(file, 'utf8'));
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error();
+        return data;
+    } catch { throw metadataFailure(basename(path)); }
 }
 
 export type CopilotFamily = Family & { copyKind?: 'server' };
@@ -44,7 +54,9 @@ function extensionFolder(family: Family, p: InstalledPlugin, root: string) {
     inside(root, join(entry, 'extension.mjs'));
     inside(root, join(root, 'extensions', p.name + '-' + family.key + '-inventory', 'extension.mjs'));
     const pointer = metadata(root, join(entry, family.key + '.json'));
-    if (typeof pointer.folder !== 'string' || isAbsolute(pointer.folder) || pointer.folder.split(/[/\\]/).includes('..')) return;
+    if (typeof pointer.folder !== 'string' || isAbsolute(pointer.folder) || pointer.folder.split(/[/\\]/).includes('..')) {
+        throw metadataFailure(family.key + '.json');
+    }
     const folder = inside(root, resolve(root, pointer.folder));
     inside(folder, join(folder, 'bundle.mjs'));
     inside(folder, join(folder, 'choice.mjs'));
@@ -58,7 +70,7 @@ function member(family: CopilotFamily, p: InstalledPlugin, home: string) {
     const folder = family.copyKind === 'server' ? serverFolder(family, p, root) : extensionFolder(family, p, root);
     if (!folder) return;
     const release = metadata(folder, join(folder, 'release.json'));
-    if (release.extension !== family.marker || release.host !== 'copilot' || typeof release.version !== 'string') return;
+    if (release.extension !== family.marker || release.host !== 'copilot' || typeof release.version !== 'string') throw metadataFailure('release.json');
     const origin = p.marketplace ? 'marketplace:' + p.marketplace : p.directSourceId ? 'direct:' + p.directSourceId : 'path:' + root;
     const key = ownerKey(p.name, origin);
     const { ask, combine } = readSettings(join(folder, 'bundle.json'), { ask: family.askDefault });
@@ -68,23 +80,43 @@ function member(family: CopilotFamily, p: InstalledPlugin, home: string) {
 
 export type Member = NonNullable<ReturnType<typeof member>>;
 
+function containsCopy(plugin: InstalledPlugin, folder: string) {
+    if (typeof plugin.rootPath !== 'string' || !isAbsolute(plugin.rootPath)) return false;
+    try { return folder.startsWith(realpathSync(plugin.rootPath) + sep); }
+    catch { return folder.startsWith(resolve(plugin.rootPath) + sep); }
+}
+
 // Settings can be changed for disabled installations and for same-named copies.
-export function installedMembers(family: CopilotFamily, plugins: InstalledPlugin[], home: string): Member[] {
+export function installedMembers(family: CopilotFamily, plugins: InstalledPlugin[], home: string, folder?: string): Member[] {
     const copies: Member[] = [];
+    let failure: LookupFailure | undefined;
     for (const plugin of plugins) {
         try {
             const copy = member(family, plugin, home);
             if (copy) copies.push(copy);
-        } catch { /* Unreadable metadata cannot identify this installation. */ }
+            else if (folder && containsCopy(plugin, folder)) {
+                failure = metadataFailure(family.copyKind === 'server' ? 'the MCP server declaration' : 'the extension entry in plugin.json');
+            }
+        } catch (e) {
+            if (folder && containsCopy(plugin, folder)) failure = e instanceof LookupFailure ? e : metadataFailure('the installed copy entry');
+        }
     }
+    if (failure && !copies.some(copy => copy.folder === folder)) throw failure;
     return copies;
 }
 
-export function inventory(family: CopilotFamily, plugins: InstalledPlugin[], home: string): Member[] {
-    if (!Array.isArray(plugins) || plugins.some(p => !p || typeof p.name !== 'string' || typeof p.enabled !== 'boolean')
-        || plugins.some(p => p.enabled && p.name === family.full)) return [];
+export function inventory(family: CopilotFamily, plugins: InstalledPlugin[], home: string, folder?: string, atLaunch = false): Member[] {
+    if (!validPlugins(plugins)) {
+        if (folder) throw pluginListFailure();
+        return [];
+    }
+    if (plugins.some(p => p.enabled && p.name === family.full)) return [];
     const enabled = plugins.filter(p => p.enabled);
-    return installedMembers(family, enabled.filter(p => enabled.filter(other => other.name === p.name).length === 1), home);
+    const copies = installedMembers(family, enabled.filter(p => enabled.filter(other => other.name === p.name).length === 1), home, folder);
+    if (atLaunch && folder && !copies.some(m => m.folder === folder) && !plugins.some(p => !p.enabled && containsCopy(p, folder))) {
+        throw new LookupFailure('Copilot could not confirm this copy’s enabled installation in plugins.list, so run copilot plugin list to check its source.');
+    }
+    return copies;
 }
 
 export async function allocate(self: Member, members: Member[], store: ReturnType<typeof createClaimStore>) {

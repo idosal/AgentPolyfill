@@ -227,3 +227,22 @@ process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\
     }
   })
 }
+
+test('the MCP server sends the installed plugin lookup failure with an empty tool list', t => {
+  const { home } = world(t)
+  const fake = join(home, 'copilot')
+  writeFileSync(fake, '#!' + process.execPath + '\nprocess.stdout.write("private diagnostic")\n', { mode: 0o700 })
+  const requests = [1, 2].map(id => JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list', params: {} }))
+  const result = spawnSync(process.execPath, [join(adapter, 'bundle/server.mjs'), '--bundled'], {
+    env: { ...process.env, HOME: home, COPILOT_HOME: home, COPILOT_CLI_PATH: fake,
+      ...(process.platform === 'win32' && { NODE_OPTIONS: '--require=' + JSON.stringify(join(adapter, '../../events/copilot/test/fake-sdk/installed.cjs')) }) },
+    input: requests.join('\n') + '\n', encoding: 'utf8', timeout: 5000,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const messages = result.stdout.trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(messages.filter(m => m.id).map(m => m.result.tools), [[], []])
+  const notices = messages.filter(m => m.method === 'notifications/message')
+  assert.equal(notices.length, 1)
+  assert.match(notices[0].params.data, /plugins\.list.*copilot plugin list/)
+  assert.equal(result.stderr.trim(), notices[0].params.data)
+})

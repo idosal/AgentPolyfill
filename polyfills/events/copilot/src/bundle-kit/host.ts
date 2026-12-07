@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { validPlugins } from './plugin-servers.ts';
+import { pluginListFailure } from './diagnostics.ts';
 import { terminalOpen } from './choice.ts';
 import type { BundleSession } from './types.ts';
 
@@ -28,10 +30,14 @@ export function isThePersons(data: { source?: unknown; agentId?: unknown } | und
 
 export async function startupRows(session: BundleSession) {
     for (let attempt = 1; ; attempt++) {
-        try { return (await session.rpc?.plugins?.list?.())?.plugins ?? []; }
+        let rows;
+        try { rows = (await session.rpc?.plugins?.list?.())?.plugins; }
         catch {
-            if (attempt === 3) return [];
+            if (attempt === 3) throw pluginListFailure();
             await delay(50 * attempt);
+            continue;
         }
+        if (!validPlugins(rows)) throw pluginListFailure();
+        return rows;
     }
 }

@@ -1,4 +1,5 @@
 // Open the service on the first tools/list so the client's form can be used before any tool is offered.
+import { LookupFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import type { SelectChoice } from '../../../events/copilot/src/bundle-kit/index.ts'
@@ -65,8 +66,13 @@ export async function serveCopy(name: string, version: string,
     if (method !== 'tools/list' && method !== 'tools/call') return send({ id, error: { code: -32601, message: 'Method not found' } })
     if (!service) {
       openingRequest = id
-      service = open(canAsk ? select : undefined,
-        text => send({ method: 'notifications/message', params: { level: 'notice', logger: name, data: text } }))
+      const tell = (text: string) => send({ method: 'notifications/message', params: { level: 'notice', logger: name, data: text } })
+      service = open(canAsk ? select : undefined, tell).catch(error => {
+        if (!(error instanceof LookupFailure)) throw error
+        warn(error.message)
+        tell(error.message)
+        return undefined
+      })
     }
     const tools = (await service)?.tools ?? []
     if (closed) return

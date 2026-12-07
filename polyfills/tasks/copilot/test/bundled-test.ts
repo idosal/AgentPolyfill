@@ -303,3 +303,14 @@ test('owner and family tool namespaces are distinct and bounded', () => {
     assert.equal(tasks.marker, 'mcp-tasks-copilot');
     for (const folder of Object.values(tasks.names)) assert.ok(!Object.values(eventsFamily.names).includes(folder));
 });
+
+test('the Tasks server list explains an unavailable Copilot server inventory', async t => {
+    const r = setup(t);
+    write(r.listing, [r.alpha]);
+    r.choice(r.alpha, 'on');
+    const { service } = r.launch(r.alpha, newSession(), tasks, { FAKE_COPILOT_CONFIGURED: 'error' });
+    await waitFor(() => service.published.length);
+    const result = await service.call('alpha_tasks_list_task_servers');
+    assert.match(result.text, /mcp\.listConfigured.*open \/mcp/);
+    assert.equal(service.stderr.split('mcp.listConfigured').length - 1, 1);
+});

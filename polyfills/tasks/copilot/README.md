@@ -94,5 +94,11 @@ with its own store. Set `"ask": true` to request permission to enable the
 copy. By default there is no setup question. Each task start still requires
 Copilot's approval dialog. The enabled full plugin takes over for all copies.
 
+Copilot uses `tasks-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
 The [copy's README](bundle/README.md) covers state, per-plugin controls and
 the global off switch. [Guide to bundled copies](https://agentpolyfill.com/guide/bundled-copies).

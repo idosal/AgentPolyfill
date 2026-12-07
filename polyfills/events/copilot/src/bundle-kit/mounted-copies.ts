@@ -7,6 +7,7 @@ import type { Family } from '../../../core/src/bundle/family.ts';
 import type { InstalledPlugin } from './plugin-servers.ts';
 import type { Member } from './bundle.ts';
 import { ownerKey, terminalOpen } from './choice.ts';
+import { warn } from './diagnostics.ts';
 import { THREAD_ID } from './host.ts';
 import { privateDirectory } from './session-inventory.ts';
 
@@ -51,14 +52,17 @@ export function mountedCopies(family: Family, home: string): InstalledPlugin[] {
     const dir = join(home, family.names.mounts);
     privateDirectory(family, dir);
     const rows: InstalledPlugin[] = [];
+    const unreadable = () => warn(`Copilot could not confirm a live mount record in ${family.names.mounts}, so open the mounted plugin in Copilot to check it.`);
     for (const { path, pid, session, key } of liveMounts(dir)) {
         if (!terminalOpen(home, session, pid)) continue;
         try {
             const row = JSON.parse(readFileSync(path, 'utf8'));
             if (row.sessionId === session && ownerKey(row.name, 'path:' + row.rootPath) === key) {
                 rows.push({ name: row.name, version: row.version, rootPath: row.rootPath, marketplace: '', enabled: true });
-            }
-        } catch { /* The inspector can exit during the lookup. */ }
+            } else unreadable();
+        } catch (e) {
+            if ((e as NodeJS.ErrnoException).code !== 'ENOENT') unreadable();
+        }
     }
     return rows;
 }

@@ -49,7 +49,7 @@ function familyOff(family2, env) {
 
 // polyfills/events/copilot/src/bundle-kit/bundle.ts
 import { existsSync, lstatSync as lstatSync5, readFileSync as readFileSync6, realpathSync as realpathSync2 } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join7, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute4, join as join7, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
 import { setTimeout as delay3 } from "node:timers/promises";
 
 // polyfills/events/core/src/bundle/settings.ts
@@ -374,31 +374,196 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
 
 // polyfills/events/copilot/src/bundle-kit/choice.ts
 import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync4, renameSync as renameSync4, rmSync as rmSync2, statSync, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join5 } from "node:path";
+import { mkdirSync as mkdirSync4, readFileSync as readFileSync5, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join6 } from "node:path";
 
 // polyfills/events/copilot/src/bundle-kit/bundle-lock.ts
 import { createHash as createHash3 } from "node:crypto";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 
 // polyfills/events/copilot/src/bundle-kit/session-inventory.ts
-import { lstatSync as lstatSync3, mkdirSync as mkdirSync3, readFileSync as readFileSync3, readdirSync as readdirSync2, renameSync as renameSync3, rmdirSync as rmdirSync2, rmSync, writeFileSync as writeFileSync3 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join3 } from "node:path";
+import { closeSync as closeSync2, constants as constants2, fchmodSync, fstatSync as fstatSync2, lstatSync as lstatSync4, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, readdirSync as readdirSync2, renameSync as renameSync3, rmdirSync as rmdirSync2, rmSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename as basename2, isAbsolute as isAbsolute3, join as join4 } from "node:path";
 import { userInfo } from "node:os";
 import { execFileSync as execFileSync2 } from "node:child_process";
-function privateDirectory(family2, path) {
-  if (!isAbsolute2(path)) throw Error(family2.label + " requires an absolute directory.");
-  mkdirSync3(path, { mode: 448, recursive: true });
-  const stat = lstatSync3(path);
-  if (!stat.isDirectory()) throw Error(family2.label + " requires a private directory.");
-  if (process.platform !== "win32") {
-    if (stat.uid !== (process.getuid?.() ?? userInfo().uid) || stat.mode & 63) throw Error(family2.label + " requires a private directory.");
-    if (process.platform === "darwin" && /\n\s*\d+: /.test(execFileSync2("/bin/ls", ["-lden", "--", path], { encoding: "utf8", env: { LC_ALL: "C" }, timeout: 500 }))) {
-      throw Error(family2.label + " requires a directory without an ACL.");
-    }
-    return;
+
+// polyfills/events/copilot/src/bundle-kit/plugin-servers.ts
+import { lstatSync as lstatSync3, readFileSync as readFileSync3, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "node:path";
+
+// polyfills/events/copilot/src/bundle-kit/diagnostics.ts
+var LookupFailure = class extends Error {
+};
+var pluginListFailure = () => new LookupFailure("Copilot could not confirm the installed plugins from plugins.list, so run copilot plugin list to check the installation.");
+var written = /* @__PURE__ */ new Set();
+function warn(message) {
+  if (!written.has(message)) {
+    written.add(message);
+    process.stderr.write(message + "\n");
   }
-  const shell = join3(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+}
+
+// polyfills/events/copilot/src/bundle-kit/plugin-servers.ts
+var table = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function validPlugins(rows) {
+  return Array.isArray(rows) && rows.every((p) => p && typeof p.name === "string" && typeof p.enabled === "boolean");
+}
+function requireInside(root, path) {
+  const rel = relative(root, path);
+  if (isAbsolute2(rel) || rel === ".." || rel.startsWith(".." + sep)) throw new Error("Outside plugin");
+}
+function checkedPath(root, path) {
+  requireInside(root, path);
+  let parent = path;
+  while (!lstatSync3(parent, { throwIfNoEntry: false })) parent = dirname(parent);
+  requireInside(realpathSync(root), realpathSync(parent));
+  return path;
+}
+function uniqueKeys(source) {
+  const objects = [];
+  for (const token of source.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
+    if (token[0] === "{") objects.push(/* @__PURE__ */ new Set());
+    else if (token[0] === "}") objects.pop();
+    else if (token[1]) {
+      const key = JSON.parse(token[0].slice(0, -token[1].length));
+      const keys = objects.at(-1);
+      if (keys.has(key)) throw Error("Duplicate plugin metadata key.");
+      keys.add(key);
+    }
+  }
+}
+function json(root, file, unique = false) {
+  if (file.split(/[/\\]/).includes("..")) throw new Error("Parent path in declaration");
+  const path = checkedPath(root, resolve(root, file));
+  if (!statSync(path).isFile()) throw new Error("Expected a file");
+  const text = readFileSync3(path, "utf8");
+  const data = JSON.parse(unique ? text.replace(/^\uFEFF/, "") : text);
+  if (unique) uniqueKeys(text);
+  if (!table(data)) throw new Error("Expected an object");
+  return data;
+}
+function present(root, file) {
+  return !!lstatSync3(join3(root, file), { throwIfNoEntry: false });
+}
+var schemas = ["1.0.0", "1.1.0"].map((v) => "https://agent-plugins.org/schemas/" + v + "/");
+function declaration(root, plugin, name, unique) {
+  const read = (file) => {
+    try {
+      return json(root, file, unique);
+    } catch {
+      const leaf = basename(file);
+      const label = /^[.\w-]{1,80}\.json$/.test(leaf) ? leaf : "the referenced MCP configuration";
+      throw new LookupFailure(`Copilot could not confirm the server declaration in ${label}, so open the installed plugin folder to check it.`);
+    }
+  };
+  const rootManifest = present(root, "plugin.json") ? read("plugin.json") : void 0;
+  const schema = schemas.find((s) => rootManifest?.$schema === s + "plugin.schema.json");
+  const manifestFile = [".plugin/plugin.json", "plugin.json", ".github/plugin/plugin.json", ".claude-plugin/plugin.json"].find((f) => present(root, f));
+  if (!manifestFile) return;
+  const manifest = schema || manifestFile === "plugin.json" ? rootManifest : read(manifestFile);
+  if (manifest.name !== plugin.name || manifest.version !== plugin.version || !unique && manifest.userConfig) return;
+  let servers;
+  if (schema) {
+    const file = read("mcp.json");
+    if (file.$schema !== schema + "mcp.schema.json") return;
+    servers = file.mcpServers;
+  } else {
+    if (String(rootManifest?.$schema).includes("agent-plugins.org")) return;
+    const conventional = [".mcp.json", ".github/mcp.json"];
+    const sources = unique ? conventional.filter((f) => present(root, f)) : [conventional.find((f) => present(root, f))];
+    const seen = /* @__PURE__ */ new Set();
+    let selected = false;
+    for (const source of [...sources, manifest.mcpServers]) {
+      if (source === void 0) continue;
+      let map = source;
+      if (typeof source === "string") {
+        if (isAbsolute2(source)) return;
+        const path = resolve(root, source);
+        if (seen.has(path)) continue;
+        seen.add(path);
+        if (selected && !present(root, source)) continue;
+        const data = read(source);
+        map = data.mcpServers ?? data;
+      }
+      if (selected && table(map) && Object.hasOwn(map, name)) return;
+      if (!selected) servers = map;
+      selected = true;
+      if (!unique) break;
+    }
+  }
+  if (table(servers) && Object.hasOwn(servers, name) && table(servers[name])) return { entry: servers[name], portable: !!schema };
+}
+function pluginDeclaration(name, owner, unique = false) {
+  const root = owner.rootPath;
+  if (!root || !isAbsolute2(root) || !unique && root.includes("$")) return;
+  const found = declaration(root, owner, name, unique);
+  if (found) return { root, ...found };
+}
+
+// polyfills/events/copilot/src/bundle-kit/session-inventory.ts
+function directoryFailure(family2, path, why) {
+  const name = Object.values(family2.names).includes(basename2(path)) ? basename2(path) : family2.names.start;
+  return new LookupFailure(`${family2.label} cannot use ${name} because ${why}, so inspect its permissions in your Copilot home.`);
+}
+function accessList(fd, path) {
+  const stat = fstatSync2(fd);
+  const result = execFileSync2("/bin/sh", ["-c", "/usr/bin/stat -f '%d:%i' . && exec /bin/ls -lden ."], {
+    cwd: path,
+    encoding: "utf8",
+    env: { LC_ALL: "C" },
+    timeout: 1500,
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  if (!result.startsWith(stat.dev + ":" + stat.ino + "\nd")) throw Error();
+  return /\n\s*\d+: /.test(result);
+}
+function privateDirectory(family2, path) {
+  const fail = (why) => directoryFailure(family2, path, why);
+  if (!isAbsolute3(path)) throw fail("the directory path is relative");
+  try {
+    let stat = lstatSync4(path, { throwIfNoEntry: false });
+    if (!stat) {
+      mkdirSync3(path, { mode: 448, recursive: true });
+      stat = lstatSync4(path);
+    }
+    if (stat.isSymbolicLink()) throw fail("it is a symbolic link");
+    if (!stat.isDirectory()) throw fail("it is not a directory");
+    if (process.platform === "win32") return checkWindows(family2, path);
+    const uid = process.getuid?.() ?? userInfo().uid;
+    if (stat.uid !== uid) throw fail("it belongs to another user");
+    if (stat.mode & 18) throw fail("another user can write to it");
+    const macos = process.platform === "darwin";
+    if (!(stat.mode & 63)) {
+      if (macos && /\n\s*\d+: /.test(execFileSync2("/bin/ls", ["-lden", "--", path], {
+        encoding: "utf8",
+        env: { LC_ALL: "C" },
+        timeout: 500,
+        stdio: ["ignore", "pipe", "ignore"]
+      }))) throw fail("it has an access control list");
+      return;
+    }
+    if (!macos && process.platform !== "linux") throw fail("other users can read it");
+    const fd = openSync2(path, constants2.O_RDONLY | constants2.O_DIRECTORY | constants2.O_NOFOLLOW);
+    try {
+      const before = fstatSync2(fd);
+      if (stat.dev !== before.dev || stat.ino !== before.ino || before.uid !== uid || before.mode & 18) throw fail("its permissions changed");
+      if (macos && accessList(fd, path)) throw fail("it has an access control list");
+      fchmodSync(fd, 448);
+      if (macos && accessList(fd, path)) throw fail("it has an access control list");
+      const after = lstatSync4(path);
+      if (!after.isDirectory() || after.dev !== before.dev || after.ino !== before.ino || after.uid !== uid || after.mode & 63) {
+        throw fail("its permissions changed");
+      }
+    } finally {
+      closeSync2(fd);
+    }
+  } catch (e) {
+    if (e instanceof LookupFailure) throw e;
+    throw fail("its private directory permissions could not be verified");
+  }
+}
+function checkWindows(family2, path) {
+  const shell = join4(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
   const variable = "COPILOT_" + family2.key.toUpperCase().replace(/[^A-Z0-9_]/g, "_") + "_CHECK_DIR";
   execFileSync2(shell, ["-NoProfile", "-NonInteractive", "-Command", `
         $ErrorActionPreference = 'Stop'
@@ -418,17 +583,17 @@ function privateDirectory(family2, path) {
 // polyfills/events/copilot/src/bundle-kit/bundle-lock.ts
 function sharedClaims(family2, home, session, holder) {
   try {
-    return createClaimStore({ directory: join4(home, family2.names.claims), session, hostPid: process.pid, holder, label: family2.label });
+    return createClaimStore({ directory: join5(home, family2.names.claims), session, hostPid: process.pid, holder, label: family2.label });
   } catch {
     return void 0;
   }
 }
 function localLock(family2, home, session, key) {
-  const dir = join4(home, family2.names.locks);
+  const dir = join5(home, family2.names.locks);
   privateDirectory(family2, dir);
   const name = createHash3("sha256").update(JSON.stringify([session, key])).digest("hex");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const db = new DatabaseSync(join4(dir, name));
+  const db = new DatabaseSync(join5(dir, name));
   try {
     db.exec("BEGIN EXCLUSIVE");
   } catch (error) {
@@ -468,17 +633,17 @@ function ownerKey(owner, origin) {
 }
 function choice(family2, home, key) {
   try {
-    return readFileSync4(join5(home, family2.names.choices, key), "utf8") === "on" ? "on" : "off";
+    return readFileSync5(join6(home, family2.names.choices, key), "utf8") === "on" ? "on" : "off";
   } catch (e) {
     return e.code === "ENOENT" ? void 0 : "off";
   }
 }
 function saveChoice(family2, home, key, answer) {
-  const dir = join5(home, family2.names.choices);
+  const dir = join6(home, family2.names.choices);
   mkdirSync4(dir, { recursive: true, mode: 448 });
-  const file = join5(dir, key);
+  const file = join6(dir, key);
   if (answer === "reset") return rmSync2(file, { force: true });
-  const tmp = join5(dir, randomUUID3());
+  const tmp = join6(dir, randomUUID3());
   try {
     writeFileSync4(tmp, answer, { flag: "wx", mode: 384 });
     renameSync4(tmp, file);
@@ -487,10 +652,10 @@ function saveChoice(family2, home, key, answer) {
   }
 }
 function firstUnavailableNotice(family2, home, key) {
-  const dir = join5(home, family2.names.notices);
+  const dir = join6(home, family2.names.notices);
   mkdirSync4(dir, { recursive: true, mode: 448 });
   try {
-    writeFileSync4(join5(dir, key), "", { flag: "wx", mode: 384 });
+    writeFileSync4(join6(dir, key), "", { flag: "wx", mode: 384 });
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
@@ -499,10 +664,10 @@ function firstUnavailableNotice(family2, home, key) {
 }
 function terminalOpen(home, id, hostPid = process.ppid) {
   try {
-    const row = JSON.parse(readFileSync4(join5(home, "open-sessions-state.json"), "utf8"))[id];
-    const file = join5(home, "session-state", id, "inuse." + hostPid + ".lock");
-    const created = statSync(file).birthtimeMs;
-    return row?.schemaVersion === 1 && created > 0 && Date.parse(row.openedAt) >= Math.floor(created) && readFileSync4(file, "utf8").trim() === String(hostPid);
+    const row = JSON.parse(readFileSync5(join6(home, "open-sessions-state.json"), "utf8"))[id];
+    const file = join6(home, "session-state", id, "inuse." + hostPid + ".lock");
+    const created = statSync2(file).birthtimeMs;
+    return row?.schemaVersion === 1 && created > 0 && Date.parse(row.openedAt) >= Math.floor(created) && readFileSync5(file, "utf8").trim() === String(hostPid);
   } catch {
     return false;
   }
@@ -518,95 +683,10 @@ async function changeChoice(family2, home, key, action) {
   }
 }
 
-// polyfills/events/copilot/src/bundle-kit/plugin-servers.ts
-import { lstatSync as lstatSync4, readFileSync as readFileSync5, realpathSync, statSync as statSync2 } from "node:fs";
-import { dirname, isAbsolute as isAbsolute3, join as join6, relative, resolve, sep } from "node:path";
-var table = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-function requireInside(root, path) {
-  const rel = relative(root, path);
-  if (isAbsolute3(rel) || rel === ".." || rel.startsWith(".." + sep)) throw new Error("Outside plugin");
-}
-function checkedPath(root, path) {
-  requireInside(root, path);
-  let parent = path;
-  while (!lstatSync4(parent, { throwIfNoEntry: false })) parent = dirname(parent);
-  requireInside(realpathSync(root), realpathSync(parent));
-  return path;
-}
-function uniqueKeys(source) {
-  const objects = [];
-  for (const token of source.matchAll(/"(?:\\.|[^"\\])*"(\s*:)?|[{}]/g)) {
-    if (token[0] === "{") objects.push(/* @__PURE__ */ new Set());
-    else if (token[0] === "}") objects.pop();
-    else if (token[1]) {
-      const key = JSON.parse(token[0].slice(0, -token[1].length));
-      const keys = objects.at(-1);
-      if (keys.has(key)) throw Error("Duplicate plugin metadata key.");
-      keys.add(key);
-    }
-  }
-}
-function json(root, file, unique = false) {
-  if (file.split(/[/\\]/).includes("..")) throw new Error("Parent path in declaration");
-  const path = checkedPath(root, resolve(root, file));
-  if (!statSync2(path).isFile()) throw new Error("Expected a file");
-  const text = readFileSync5(path, "utf8");
-  const data = JSON.parse(unique ? text.replace(/^\uFEFF/, "") : text);
-  if (unique) uniqueKeys(text);
-  if (!table(data)) throw new Error("Expected an object");
-  return data;
-}
-function present(root, file) {
-  return !!lstatSync4(join6(root, file), { throwIfNoEntry: false });
-}
-var schemas = ["1.0.0", "1.1.0"].map((v) => "https://agent-plugins.org/schemas/" + v + "/");
-function declaration(root, plugin, name, unique) {
-  const read = (file) => json(root, file, unique);
-  const rootManifest = present(root, "plugin.json") ? read("plugin.json") : void 0;
-  const schema = schemas.find((s) => rootManifest?.$schema === s + "plugin.schema.json");
-  const manifestFile = [".plugin/plugin.json", "plugin.json", ".github/plugin/plugin.json", ".claude-plugin/plugin.json"].find((f) => present(root, f));
-  if (!manifestFile) return;
-  const manifest = schema || manifestFile === "plugin.json" ? rootManifest : read(manifestFile);
-  if (manifest.name !== plugin.name || manifest.version !== plugin.version || !unique && manifest.userConfig) return;
-  let servers;
-  if (schema) {
-    const file = read("mcp.json");
-    if (file.$schema !== schema + "mcp.schema.json") return;
-    servers = file.mcpServers;
-  } else {
-    if (String(rootManifest?.$schema).includes("agent-plugins.org")) return;
-    const conventional = [".mcp.json", ".github/mcp.json"];
-    const sources = unique ? conventional.filter((f) => present(root, f)) : [conventional.find((f) => present(root, f))];
-    const seen = /* @__PURE__ */ new Set();
-    let selected = false;
-    for (const source of [...sources, manifest.mcpServers]) {
-      if (source === void 0) continue;
-      let map = source;
-      if (typeof source === "string") {
-        if (isAbsolute3(source)) return;
-        const path = resolve(root, source);
-        if (seen.has(path)) continue;
-        seen.add(path);
-        if (selected && !present(root, source)) continue;
-        const data = read(source);
-        map = data.mcpServers ?? data;
-      }
-      if (selected && table(map) && Object.hasOwn(map, name)) return;
-      if (!selected) servers = map;
-      selected = true;
-      if (!unique) break;
-    }
-  }
-  if (table(servers) && Object.hasOwn(servers, name) && table(servers[name])) return { entry: servers[name], portable: !!schema };
-}
-function pluginDeclaration(name, owner, unique = false) {
-  const root = owner.rootPath;
-  if (!root || !isAbsolute3(root) || !unique && root.includes("$")) return;
-  const found = declaration(root, owner, name, unique);
-  if (found) return { root, ...found };
-}
-
 // polyfills/events/copilot/src/bundle-kit/bundle.ts
+function metadataFailure(file) {
+  return new LookupFailure(`Copilot could not confirm ${file} for this copy, so open the installed plugin folder to check it.`);
+}
 function inside(root, path) {
   const resolved = realpathSync2(path);
   const rel = relative2(root, resolved);
@@ -614,10 +694,16 @@ function inside(root, path) {
   return resolved;
 }
 function metadata(root, path) {
-  const file = inside(root, path);
-  const stat = lstatSync5(file);
-  if (!stat.isFile() || stat.size > 65536) throw Error("Invalid plugin metadata.");
-  return JSON.parse(readFileSync6(file, "utf8"));
+  try {
+    const file = inside(root, path);
+    const stat = lstatSync5(file);
+    if (!stat.isFile() || stat.size > 65536) throw Error();
+    const data = JSON.parse(readFileSync6(file, "utf8"));
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
+    return data;
+  } catch {
+    throw metadataFailure(basename3(path));
+  }
 }
 function serverFolder(family2, p, root) {
   const entry = pluginDeclaration(p.name + "-" + family2.key, p, true)?.entry;
@@ -639,7 +725,9 @@ function extensionFolder(family2, p, root) {
   inside(root, join7(entry, "extension.mjs"));
   inside(root, join7(root, "extensions", p.name + "-" + family2.key + "-inventory", "extension.mjs"));
   const pointer = metadata(root, join7(entry, family2.key + ".json"));
-  if (typeof pointer.folder !== "string" || isAbsolute4(pointer.folder) || pointer.folder.split(/[/\\]/).includes("..")) return;
+  if (typeof pointer.folder !== "string" || isAbsolute4(pointer.folder) || pointer.folder.split(/[/\\]/).includes("..")) {
+    throw metadataFailure(family2.key + ".json");
+  }
   const folder = inside(root, resolve2(root, pointer.folder));
   inside(folder, join7(folder, "bundle.mjs"));
   inside(folder, join7(folder, "choice.mjs"));
@@ -651,7 +739,7 @@ function member(family2, p, home) {
   const folder = family2.copyKind === "server" ? serverFolder(family2, p, root) : extensionFolder(family2, p, root);
   if (!folder) return;
   const release = metadata(folder, join7(folder, "release.json"));
-  if (release.extension !== family2.marker || release.host !== "copilot" || typeof release.version !== "string") return;
+  if (release.extension !== family2.marker || release.host !== "copilot" || typeof release.version !== "string") throw metadataFailure("release.json");
   const origin = p.marketplace ? "marketplace:" + p.marketplace : p.directSourceId ? "direct:" + p.directSourceId : "path:" + root;
   const key = ownerKey(p.name, origin);
   const { ask, combine } = readSettings(join7(folder, "bundle.json"), { ask: family2.askDefault });
@@ -668,21 +756,43 @@ function member(family2, p, home) {
     permitted: (choice(family2, home, key) ?? (ask ? "off" : "on")) === "on"
   };
 }
-function installedMembers(family2, plugins, home) {
+function containsCopy(plugin, folder) {
+  if (typeof plugin.rootPath !== "string" || !isAbsolute4(plugin.rootPath)) return false;
+  try {
+    return folder.startsWith(realpathSync2(plugin.rootPath) + sep2);
+  } catch {
+    return folder.startsWith(resolve2(plugin.rootPath) + sep2);
+  }
+}
+function installedMembers(family2, plugins, home, folder) {
   const copies = [];
+  let failure;
   for (const plugin of plugins) {
     try {
       const copy = member(family2, plugin, home);
       if (copy) copies.push(copy);
-    } catch {
+      else if (folder && containsCopy(plugin, folder)) {
+        failure = metadataFailure(family2.copyKind === "server" ? "the MCP server declaration" : "the extension entry in plugin.json");
+      }
+    } catch (e) {
+      if (folder && containsCopy(plugin, folder)) failure = e instanceof LookupFailure ? e : metadataFailure("the installed copy entry");
     }
   }
+  if (failure && !copies.some((copy) => copy.folder === folder)) throw failure;
   return copies;
 }
-function inventory(family2, plugins, home) {
-  if (!Array.isArray(plugins) || plugins.some((p) => !p || typeof p.name !== "string" || typeof p.enabled !== "boolean") || plugins.some((p) => p.enabled && p.name === family2.full)) return [];
+function inventory(family2, plugins, home, folder, atLaunch = false) {
+  if (!validPlugins(plugins)) {
+    if (folder) throw pluginListFailure();
+    return [];
+  }
+  if (plugins.some((p) => p.enabled && p.name === family2.full)) return [];
   const enabled = plugins.filter((p) => p.enabled);
-  return installedMembers(family2, enabled.filter((p) => enabled.filter((other) => other.name === p.name).length === 1), home);
+  const copies = installedMembers(family2, enabled.filter((p) => enabled.filter((other) => other.name === p.name).length === 1), home, folder);
+  if (atLaunch && folder && !copies.some((m) => m.folder === folder) && !plugins.some((p) => !p.enabled && containsCopy(p, folder))) {
+    throw new LookupFailure("Copilot could not confirm this copy\u2019s enabled installation in plugins.list, so run copilot plugin list to check its source.");
+  }
+  return copies;
 }
 async function allocate(self, members2, store) {
   if (!self.permitted) return [];
@@ -769,7 +879,7 @@ import { execFileSync as execFileSync3 } from "node:child_process";
 
 // polyfills/events/copilot/src/bundle-kit/copilot-command.ts
 import { existsSync as existsSync2, readFileSync as readFileSync7 } from "node:fs";
-import { basename, dirname as dirname2, isAbsolute as isAbsolute5, join as join10 } from "node:path";
+import { basename as basename4, dirname as dirname2, isAbsolute as isAbsolute5, join as join10 } from "node:path";
 function copilotCommand(platform = process.platform, path = process.env.PATH ?? "") {
   if (platform !== "win32") return ["copilot"];
   for (const entry of path.split(";")) {
@@ -778,7 +888,7 @@ function copilotCommand(platform = process.platform, path = process.env.PATH ?? 
     const exe = join10(dir, "copilot.exe");
     if (existsSync2(exe)) return [exe];
     if (!existsSync2(join10(dir, "copilot.cmd"))) continue;
-    const modules = basename(dir).toLowerCase() === ".bin" ? dirname2(dir) : join10(dir, "node_modules");
+    const modules = basename4(dir).toLowerCase() === ".bin" ? dirname2(dir) : join10(dir, "node_modules");
     const pkg = join10(modules, "@github", "copilot");
     const manifest = JSON.parse(readFileSync7(join10(pkg, "package.json"), "utf8"));
     if (manifest.name === "@github/copilot" && typeof manifest.bin?.copilot === "string") {
@@ -790,7 +900,14 @@ function copilotCommand(platform = process.platform, path = process.env.PATH ?? 
 }
 
 // polyfills/events/copilot/src/bundle-kit/choice-cli.ts
-function installedPlugins(command = copilotCommand()) {
+function installedPlugins(command) {
+  try {
+    return readInstalled(command ?? copilotCommand());
+  } catch {
+    throw pluginListFailure();
+  }
+}
+function readInstalled(command) {
   const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "plugins.list", params: {} });
   const [program, ...args] = command;
   const output = execFileSync3(program, [...args, "--headless", "--no-auto-update", "--no-auto-login", "--disable-client-telemetry", "--stdio"], {
@@ -804,7 +921,7 @@ function installedPlugins(command = copilotCommand()) {
   const length2 = /^Content-Length: (\d+)$/im.exec(output.toString("ascii", 0, start2));
   if (!length2 || start2 < 0 || output.length !== start2 + 4 + Number(length2[1])) throw Error();
   const reply = JSON.parse(output.subarray(start2 + 4).toString());
-  if (reply.id !== 1 || !Array.isArray(reply.result?.plugins)) throw Error();
+  if (reply.id !== 1 || !validPlugins(reply.result?.plugins)) throw Error();
   return reply.result.plugins;
 }
 
@@ -2007,10 +2124,13 @@ async function serveCopy(name, version2, open) {
     if (method !== "tools/list" && method !== "tools/call") return send({ id, error: { code: -32601, message: "Method not found" } });
     if (!service) {
       openingRequest = id;
-      service = open(
-        canAsk ? select : void 0,
-        (text) => send({ method: "notifications/message", params: { level: "notice", logger: name, data: text } })
-      );
+      const tell = (text) => send({ method: "notifications/message", params: { level: "notice", logger: name, data: text } });
+      service = open(canAsk ? select : void 0, tell).catch((error) => {
+        if (!(error instanceof LookupFailure)) throw error;
+        warn(error.message);
+        tell(error.message);
+        return void 0;
+      });
     }
     const tools = (await service)?.tools ?? [];
     if (closed) return;
@@ -2174,13 +2294,13 @@ function scopedTools(options, fetchImpl) {
 }
 
 // polyfills/server-cards/copilot/src/copilot.ts
-import { accessSync, constants as constants2, statSync as statSync3 } from "node:fs";
+import { accessSync, constants as constants3, statSync as statSync3 } from "node:fs";
 import { delimiter, isAbsolute as isAbsolute6, join as join11 } from "node:path";
 var SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 var executable = (path) => {
   if (!path || !isAbsolute6(path)) return void 0;
   try {
-    accessSync(path, constants2.X_OK);
+    accessSync(path, constants3.X_OK);
     return statSync3(path).isFile() ? path : void 0;
   } catch {
     return void 0;
@@ -2223,17 +2343,17 @@ function cardTools(owners, fetchImpl = globalThis.fetch) {
 function installedPlugins2() {
   if (process.platform === "win32") return installedPlugins();
   const [cli] = copilotCandidates();
-  if (!cli) throw Error("Copilot CLI is unavailable.");
+  if (!cli) throw pluginListFailure();
   return installedPlugins([cli]);
 }
 
 // polyfills/server-cards/copilot/src/bundled.ts
-function members(home) {
+function members(home, folder, atLaunch = false) {
   const value = process.env[cards.off];
   const env = /^(true|on|yes)$/i.test(value ?? "") ? { [cards.off]: "1" } : process.env;
-  return familyOff(cards, env) ? [] : inventory(cards, installedPlugins2(), home);
+  return familyOff(cards, env) ? [] : inventory(cards, installedPlugins2(), home, folder, atLaunch);
 }
-async function openCopy(folder, home, listing = () => members(home), available = listing()) {
+async function openCopy(folder, home, listing = () => members(home, folder), available = listing()) {
   const self = available.find((member2) => member2.folder === folder && member2.permitted);
   if (!self) return;
   const session = JSON.stringify([process.ppid, process.env.COPILOT_AGENT_SESSION_ID]);
@@ -2270,7 +2390,14 @@ async function openCopy(folder, home, listing = () => members(home), available =
     const tools = tool ? [{
       ...tool,
       async run(args, ctx) {
-        const current = listing();
+        let current;
+        try {
+          current = listing();
+        } catch (e) {
+          if (!(e instanceof LookupFailure)) throw e;
+          warn(e.message);
+          return { text: e.message, isError: true };
+        }
         const stillHere = (m) => current.find((c) => c.key === m.key && c.folder === m.folder && c.permitted);
         const leader = stillHere(self);
         const owners = leader ? [...held.keys()].filter((m) => {
@@ -2292,8 +2419,8 @@ async function openCopy(folder, home, listing = () => members(home), available =
 async function start() {
   const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
   const home = copilotHome();
-  const listing = () => members(home);
-  const available = process.argv[2] === "--bundled" ? listing() : [];
+  const listing = () => members(home, folder);
+  const available = process.argv[2] === "--bundled" ? members(home, folder, true) : [];
   const owner = available.find((member2) => member2.folder === folder);
   const active = owner?.permitted ? await openCopy(folder, home, listing, available) : void 0;
   if (owner && !owner.permitted) {
@@ -2318,9 +2445,13 @@ async function start() {
 if (isMain(import.meta.url)) {
   try {
     await start();
-  } catch {
-    console.error("Server Cards could not confirm which plugins it can serve.");
-    serve({ name: cards.marker, version, tools: [] });
+  } catch (e) {
+    const why = (e instanceof LookupFailure ? e : pluginListFailure()).message;
+    warn(why);
+    await serveCopy(cards.marker, version, async (_select, tell) => {
+      tell(why);
+      return void 0;
+    });
   }
 }
 export {

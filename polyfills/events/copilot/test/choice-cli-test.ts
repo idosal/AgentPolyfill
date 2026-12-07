@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 // @ts-expect-error Shared fixture also runs directly in Node.
@@ -85,7 +85,7 @@ test('an unreadable mount registry gets its own one-line settings error', () => 
     const result = spawnSync(process.execPath, [script, 'off'], { cwd: w.cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 1);
     assert.equal(result.stdout, '');
-    assert.equal(result.stderr, 'Could not read Events mounts. Check permissions on events-mounts in your Copilot home, then run ' + choiceCommand(dirname(script), 'off') + '\n');
+    assert.equal(result.stderr, 'Events cannot use events-mounts because it is not a directory, so inspect its permissions in your Copilot home.\n');
 });
 
 test('Windows resolves the first native executable or npm shim on PATH without a shell', async () => {

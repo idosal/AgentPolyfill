@@ -23,6 +23,10 @@ With `"combine": false` the copy serves its own plugin alone. The enabled
 full plugin, `ard-discovery`, takes over from every copy. If copies cannot
 share a private claims folder, each serves its own plugin.
 
+If Copilot cannot confirm the installed copy, the server offers no tools. It sends
+an MCP log notification and writes the reason on stderr. Start Copilot with
+`--log-level debug` to see that message in its host log.
+
 ## Controls and storage
 
 From this installed folder, run `node choice.mjs off` for this plugin,

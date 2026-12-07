@@ -1,26 +1,75 @@
 // The service needs a host inventory before its one opportunity to register tools.
 // A fresh request directory binds the reply to this service startup.
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, isAbsolute, join } from 'node:path';
 import { userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Family } from '../../../core/src/bundle/family.ts';
-import type { InstalledPlugin } from './plugin-servers.ts';
+import { validPlugins, type InstalledPlugin } from './plugin-servers.ts';
+import { LookupFailure } from './diagnostics.ts';
+
+function directoryFailure(family: Family, path: string, why: string) {
+    const name = Object.values(family.names).includes(basename(path)) ? basename(path) : family.names.start;
+    return new LookupFailure(`${family.label} cannot use ${name} because ${why}, so inspect its permissions in your Copilot home.`);
+}
+
+function accessList(fd: number, path: string): boolean {
+    const stat = fstatSync(fd);
+    // Both commands inspect the same current directory even if its pathname is renamed.
+    const result = execFileSync('/bin/sh', ['-c', "/usr/bin/stat -f '%d:%i' . && exec /bin/ls -lden ."], {
+        cwd: path, encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 1500, stdio: ['ignore', 'pipe', 'ignore']
+    });
+    if (!result.startsWith(stat.dev + ':' + stat.ino + '\nd')) throw Error();
+    return /\n\s*\d+: /.test(result);
+}
 
 export function privateDirectory(family: Family, path: string) {
-    if (!isAbsolute(path)) throw Error(family.label + ' requires an absolute directory.');
-    mkdirSync(path, { mode: 0o700, recursive: true });
-    const stat = lstatSync(path);
-    if (!stat.isDirectory()) throw Error(family.label + ' requires a private directory.');
-    if (process.platform !== 'win32') {
-        if (stat.uid !== (process.getuid?.() ?? userInfo().uid) || (stat.mode & 0o077)) throw Error(family.label + ' requires a private directory.');
-        if (process.platform === 'darwin' && /\n\s*\d+: /.test(execFileSync('/bin/ls', ['-lden', '--', path], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 500 }))) {
-            throw Error(family.label + ' requires a directory without an ACL.');
+    const fail = (why: string) => directoryFailure(family, path, why);
+    if (!isAbsolute(path)) throw fail('the directory path is relative');
+    try {
+        let stat = lstatSync(path, { throwIfNoEntry: false });
+        if (!stat) {
+            mkdirSync(path, { mode: 0o700, recursive: true });
+            stat = lstatSync(path);
         }
-        return;
+        if (stat.isSymbolicLink()) throw fail('it is a symbolic link');
+        if (!stat.isDirectory()) throw fail('it is not a directory');
+        if (process.platform === 'win32') return checkWindows(family, path);
+        const uid = process.getuid?.() ?? userInfo().uid;
+        if (stat.uid !== uid) throw fail('it belongs to another user');
+        if (stat.mode & 0o022) throw fail('another user can write to it');
+        // macOS access control lists are separate from the mode. On Linux the group bits are also
+        // the mask of any list, so mode 0700 leaves no entry in effect.
+        const macos = process.platform === 'darwin';
+        if (!(stat.mode & 0o077)) {
+            if (macos && /\n\s*\d+: /.test(execFileSync('/bin/ls', ['-lden', '--', path], {
+                encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 500, stdio: ['ignore', 'pipe', 'ignore']
+            }))) throw fail('it has an access control list');
+            return;
+        }
+        if (!macos && process.platform !== 'linux') throw fail('other users can read it');
+        // Nobody else could write here, so making the directory private loses nothing.
+        const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+        try {
+            const before = fstatSync(fd);
+            if (stat.dev !== before.dev || stat.ino !== before.ino || before.uid !== uid || (before.mode & 0o022)) throw fail('its permissions changed');
+            if (macos && accessList(fd, path)) throw fail('it has an access control list');
+            fchmodSync(fd, 0o700);
+            if (macos && accessList(fd, path)) throw fail('it has an access control list');
+            const after = lstatSync(path);
+            if (!after.isDirectory() || after.dev !== before.dev || after.ino !== before.ino || after.uid !== uid || (after.mode & 0o077)) {
+                throw fail('its permissions changed');
+            }
+        } finally { closeSync(fd); }
+    } catch (e) {
+        if (e instanceof LookupFailure) throw e;
+        throw fail('its private directory permissions could not be verified');
     }
+}
+
+function checkWindows(family: Family, path: string) {
     // Windows mode bits do not describe who can read or write the handoff.
     const shell = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
     const variable = 'COPILOT_' + family.key.toUpperCase().replace(/[^A-Z0-9_]/g, '_') + '_CHECK_DIR';
@@ -48,18 +97,27 @@ export function rendezvous(family: Family, home: string, session: string, bundle
     return dir;
 }
 
+export function handoffFailure(family: Family) {
+    return new LookupFailure(`${family.label} could not read the plugins.json inventory reply in ${family.names.start}, so open the Copilot session log.`);
+}
+
 export async function requestInventory(family: Family, dir: string) {
     const request = join(dir, process.pid + '-' + randomUUID());
     privateDirectory(family, request);
     try {
         for (let i = 0; i < 200; i++) {
-            try { return JSON.parse(readFileSync(join(request, 'plugins.json'), 'utf8')) as InstalledPlugin[]; }
-            catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+            try {
+                const plugins: unknown = JSON.parse(readFileSync(join(request, 'plugins.json'), 'utf8'));
+                if (!validPlugins(plugins)) throw handoffFailure(family);
+                return plugins;
+            } catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw handoffFailure(family);
+            }
             await delay(25);
         }
-        return [];
+        throw handoffFailure(family);
     } finally {
-        rmSync(request, { recursive: true, force: true });
+        try { rmSync(request, { recursive: true, force: true }); } catch { throw handoffFailure(family); }
         try { rmdirSync(dir); } catch { /* Another startup can share the directory. */ }
     }
 }

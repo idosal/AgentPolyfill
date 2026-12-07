@@ -307,6 +307,10 @@ copy off. From the installed folder, run `node choice.mjs on`,
 `node choice.mjs off` or `node choice.mjs reset`, then restart open sessions.
 An enabled full plugin or `MCP_SERVER_CARDS_DISABLED=1` suppresses every copy.
 
+If Copilot cannot confirm the installed copy, the server offers no tools. It sends
+an MCP log notification and writes the reason on stderr. Start Copilot with
+`--log-level debug` to see that message in its host log.
+
 [Bundle manifest](bundle-manifest.json) · [Installed guide](bundle/README.md)
 
 ## Development

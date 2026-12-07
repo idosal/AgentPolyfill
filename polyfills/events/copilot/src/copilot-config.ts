@@ -35,13 +35,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { InstalledPlugin } from './plugin-servers.ts';
 import { eventsFamily } from './events-family.ts';
-import { ambiguousNames, parseServer as parseEntry, readPluginServer, SERVER_NAME, type Configured, type DiscoveryRpc } from './bundle-kit/servers.ts';
+import { ambiguousNames, ambiguousServer, configuredRows, installedRows, parseServer as parseEntry, readPluginServer, SERVER_NAME, type Configured, type DiscoveryRpc } from './bundle-kit/servers.ts';
 import { copilotHome } from './bundle-kit/host.ts';
 import { dirname, join, parse, resolve } from 'node:path';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
 export { expand, type Configured, type DiscoveryRpc } from './bundle-kit/servers.ts';
 export { copilotHome };
+import { LookupFailure, serverListFailure, warn } from './bundle-kit/diagnostics.ts';
 
 type Json = Record<string, unknown>;
 const isTable = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -108,17 +109,28 @@ export type CopilotServers = Omit<ServerTable, 'servers'> & {
 export async function sessionServers(rpc: DiscoveryRpc | undefined, env: NodeJS.ProcessEnv, ownPlugin: string, log?: (s: string) => void, declaringPlugin?: InstalledPlugin) {
     const options: ReadOptions = { ownPlugin, declaringPlugin };
     if (declaringPlugin) env = { ...env, MCP_EVENTS_CONFIG: undefined };
+    let incomplete = false;
     if (!env.MCP_EVENTS_CONFIG) {
         try {
-            options.configured = (await rpc?.mcp?.listConfigured?.())?.servers;
+            options.configured = declaringPlugin ? await configuredRows(rpc, () => { incomplete = true; }) :
+                (await rpc?.mcp?.listConfigured?.())?.servers;
             if (options.configured?.some(c => c.enabled && c.source === 'plugin' && c.sourcePlugin !== ownPlugin)) {
-                options.plugins = (await rpc?.plugins?.list?.())?.plugins;
+                options.plugins = declaringPlugin ? await installedRows(rpc) : (await rpc?.plugins?.list?.())?.plugins;
             }
-        } catch {
-            // An unavailable inventory grants no plugin servers.
+        } catch (e) {
+            if (declaringPlugin && e instanceof LookupFailure) {
+                warn(e.message);
+                return { servers: {} as CopilotServers['servers'], skipped: { '(all servers)': e.message },
+                    expanded: [], configured: options.configured };
+            }
         }
     }
-    return { ...readCopilotServers(env, log, options), configured: options.configured };
+    const table = readCopilotServers(env, log, options);
+    if (incomplete) {
+        table.skipped['(server inventory)'] = serverListFailure().message;
+        warn(table.skipped['(server inventory)']);
+    }
+    return { ...table, configured: options.configured };
 }
 
 /** The servers this extension may connect to, and the ones left out with their reasons. */
@@ -166,8 +178,11 @@ export function readCopilotServers(env: NodeJS.ProcessEnv = process.env, log: (s
         const ambiguous = ambiguousNames(o.configured);
         for (const c of o.configured) {
             if (o.declaringPlugin && (c.source !== 'plugin' || c.sourcePlugin !== o.declaringPlugin.name)) continue;
-            if (ambiguous.has(c.name)) continue;
-            if (!SERVER_NAME.test(c.name)) continue;
+            if (typeof c.name !== 'string' || !SERVER_NAME.test(c.name)) continue;
+            if (ambiguous.has(c.name)) {
+                if (o.declaringPlugin && c.enabled) out.skipped[c.name] = ambiguousServer(c.name);
+                continue;
+            }
             if (!c.enabled) continue;
             if (c.source === 'builtin') continue;
             if (c.source === 'plugin') {

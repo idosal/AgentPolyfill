@@ -153,6 +153,12 @@ over. Each declaring plugin keeps its own downloads and log in Copilot’s home.
 The [installed README](bundle/README.md) explains the per-plugin switch and
 `MCP_FILES_OFF`.
 
+Copilot uses `files-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
 ## Development
 
 ```bash

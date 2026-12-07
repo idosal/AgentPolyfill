@@ -191,3 +191,44 @@ test('two Files copies combine by newest version then owner name, and respect se
         assert.deepEqual(owners.map((row: { name: string }) => row.name), [p.name]);
     }
 });
+
+test('private directory checks preserve rejected folders and symlink targets', { skip: process.platform === 'win32' }, async t => {
+    const { chmodSync, symlinkSync } = await import('node:fs');
+    const { privateDirectory } = await import('../src/session-inventory.ts');
+    const w = world();
+    const target = join(w.dir, 'target'), link = join(w.dir, 'link');
+    mkdirSync(target); chmodSync(target, 0o755); symlinkSync(target, link);
+    assert.throws(() => privateDirectory(link), /symbolic link/);
+    assert.equal(statSync(target).mode & 0o777, 0o755);
+    for (const mode of [0o775, 0o757]) {
+        chmodSync(target, mode);
+        assert.throws(() => privateDirectory(target), /another user can write/);
+        assert.equal(statSync(target).mode & 0o777, mode);
+    }
+    chmodSync(target, 0o755);
+    const uid = t.mock.method(process as NodeJS.Process & { getuid(): number }, 'getuid', () => statSync(target).uid + 1);
+    assert.throws(() => privateDirectory(target), /another user/);
+    assert.equal(statSync(target).mode & 0o777, 0o755);
+    uid.mock.restore();
+    if (process.platform === 'darwin') {
+        execFileSync('/bin/chmod', ['+a', 'everyone allow list', target]);
+        t.after(() => execFileSync('/bin/chmod', ['-N', target]));
+        assert.throws(() => privateDirectory(target), /access control list/);
+        assert.equal(statSync(target).mode & 0o777, 0o755);
+    }
+});
+
+test('an invalid or missing inventory reply reports the handoff file', async () => {
+    const { requestInventory } = await import('../src/session-inventory.ts');
+    const w = world();
+    for (const value of ['private parser input', '{}', undefined]) {
+        const dir = join(w.copilotHome, newSession());
+        mkdirSync(dir, { mode: 0o700 });
+        const reading = requestInventory(dir);
+        if (value !== undefined) {
+            const [request] = readdirSync(dir);
+            writeFileSync(join(dir, request!, 'plugins.json'), value);
+        }
+        await assert.rejects(reading, { message: 'Events could not read the plugins.json inventory reply in events-start, so open the Copilot session log.' });
+    }
+});

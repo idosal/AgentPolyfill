@@ -249,3 +249,11 @@ test('Events skips the ARD launcher, and ARD ignores Events declarations and per
   }
   assert.deepEqual(before, readFileSync(join(f.home, 'mcp-config.json')))
 })
+
+test('a failed installed plugin lookup explains why the tool list is empty', async t => {
+  const f = fixture(t), owner = f.owner('alpha', { origins: [origin] })
+  write(f.listing, { unexpected: true })
+  const client = owner.launch()
+  assert.deepEqual(await listed(client), [])
+  assert.match(client.stderr(), /plugins\.list.*copilot plugin list/)
+})

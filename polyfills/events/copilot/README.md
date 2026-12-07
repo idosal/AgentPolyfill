@@ -337,6 +337,12 @@ and delivery checks. Wakes start a turn in the same session. The wake and
 tool result name the declaring owner. An enabled full `mcp-events` plugin or
 `MCP_EVENTS_OFF=1` leaves the bundled entries inactive.
 
+Copilot uses `events-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
 Among participating owners the highest Events version serves, with ascending
 owner name breaking ties. A copy excluded from combining serves only itself.
 Copies do not combine on native Windows or when the shared claims directory

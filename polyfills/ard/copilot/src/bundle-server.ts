@@ -1,4 +1,5 @@
 // Copilot can ask about the installation on tools/list and about a search on tools/call.
+import { LookupFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { randomUUID } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import type { SelectChoice } from '../../../events/copilot/src/bundle-kit/index.ts'
@@ -77,8 +78,13 @@ export async function serveCopy(name: string, version: string, active: Service |
           const decision = answer.content?.decision
           return answer.action === 'accept' && typeof decision === 'string' && options.includes(decision) ? decision : undefined
         }
-        service = open(canAsk ? select : undefined, text =>
-          send({ method: 'notifications/message', params: { level: 'notice', logger: name, data: text } }))
+        const tell = (text: string) => send({ method: 'notifications/message', params: { level: 'notice', logger: name, data: text } })
+        service = open(canAsk ? select : undefined, tell).catch(error => {
+          if (!(error instanceof LookupFailure)) throw error
+          warn(error.message)
+          tell(error.message)
+          return undefined
+        })
       }
       const tools = (await service)?.tools ?? []
       if (signal.aborted || closed) return
@@ -89,6 +95,10 @@ export async function serveCopy(name: string, version: string, active: Service |
         elicit: (message, schema) => elicit(message, schema, signal, 10 * 60_000) }
       const answer = await tool.run(object(args.arguments), ctx)
       if (!signal.aborted) reply({ content: [{ type: 'text', text: answer.text }], isError: !!answer.isError })
+    } catch (error) {
+      if (!(error instanceof LookupFailure)) throw error
+      warn(error.message)
+      reply({ content: [{ type: 'text', text: error.message }], isError: true })
     } finally { calls.delete(id) }
   }
 

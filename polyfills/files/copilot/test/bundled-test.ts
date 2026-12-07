@@ -112,7 +112,11 @@ test('the copy respects Copilot reloads, Files filters and expanded secrets in a
     const rows = read(r.configured);
     rows.push({ name: 'alpha-shop', source: 'user', enabled: true });
     write(r.configured, rows);
-    assert.doesNotMatch(await list(copy.service, r.alpha), /alpha-shop/);
+    const conflict = await list(copy.service, r.alpha);
+    assert.match(conflict, /alpha-shop: left alone: Copilot lists more than one server named alpha-shop/);
+    assert.doesNotMatch(conflict, /alpha-shop: tools:/);
+    assert.equal((await copy.service.call('alpha_files_call_file_tool', args)).isError, true);
+    assert.equal(shop.calls().length, 0);
 });
 
 test('the enabled full Files plugin and global switch suppress both entry points', async t => {
@@ -198,4 +202,14 @@ test('long and punctuated names have bounded distinct tool names and description
     }
     assert.equal(files.marker, 'mcp-files-copilot');
     for (const name of Object.values(files.names)) assert.ok(!Object.values(eventsFamily.names).includes(name) && name !== files.full);
+});
+
+test('the Files server list explains an unavailable Copilot server inventory', async t => {
+    const r = rig(t);
+    write(r.rows, [r.alpha]);
+    write(r.configured, { unexpected: true });
+    const { service } = r.launch(r.alpha);
+    assert.match(await list(service, r.alpha), /mcp\.listConfigured.*open \/mcp/);
+    assert.match(await list(service, r.alpha), /mcp\.listConfigured/);
+    assert.equal(service.stderr.split('mcp.listConfigured').length - 1, 1);
 });

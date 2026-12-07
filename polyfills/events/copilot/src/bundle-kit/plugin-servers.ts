@@ -1,6 +1,8 @@
 // Copilot supplies installation roots and server provenance separately.
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+
+import { LookupFailure } from './diagnostics.ts';
 
 type Json = Record<string, unknown>;
 const table = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -12,6 +14,10 @@ export type InstalledPlugin = {
     name: string; marketplace: string; rootPath?: string; enabled: boolean; version?: string;
     source?: string; installed?: boolean; id?: string; directSourceId?: string;
 };
+
+export function validPlugins(rows: unknown): rows is InstalledPlugin[] {
+    return Array.isArray(rows) && rows.every(p => p && typeof p.name === 'string' && typeof p.enabled === 'boolean');
+}
 
 function requireInside(root: string, path: string) {
     const rel = relative(root, path);
@@ -59,7 +65,14 @@ function present(root: string, file: string) {
 
 const schemas = ['1.0.0', '1.1.0'].map(v => 'https://agent-plugins.org/schemas/' + v + '/');
 function declaration(root: string, plugin: InstalledPlugin, name: string, unique: boolean) {
-    const read = (file: string) => json(root, file, unique);
+    const read = (file: string) => {
+        try { return json(root, file, unique); }
+        catch {
+            const leaf = basename(file);
+            const label = /^[.\w-]{1,80}\.json$/.test(leaf) ? leaf : 'the referenced MCP configuration';
+            throw new LookupFailure(`Copilot could not confirm the server declaration in ${label}, so open the installed plugin folder to check it.`);
+        }
+    };
     const rootManifest = present(root, 'plugin.json') ? read('plugin.json') : undefined;
     const schema = schemas.find(s => rootManifest?.$schema === s + 'plugin.schema.json');
     const manifestFile = ['.plugin/plugin.json', 'plugin.json', '.github/plugin/plugin.json', '.claude-plugin/plugin.json'].find(f => present(root, f));

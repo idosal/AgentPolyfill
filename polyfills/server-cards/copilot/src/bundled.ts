@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allocate, askServerOwner, copilotHome, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
+import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { familyOff } from '../../../events/core/src/bundle/family.ts'
 import { isMain } from '../../codex/src/host'
 import { serve, type Tool } from '../../codex/src/mcp'
@@ -13,13 +14,13 @@ import { installedPlugins } from './installed'
 
 export { cardTools, cards, installedPlugins }
 
-function members(home: string) {
+function members(home: string, folder?: string, atLaunch = false) {
   const value = process.env[cards.off]
   const env = /^(true|on|yes)$/i.test(value ?? '') ? { [cards.off]: '1' } : process.env
-  return familyOff(cards, env) ? [] : inventory(cards, installedPlugins(), home)
+  return familyOff(cards, env) ? [] : inventory(cards, installedPlugins(), home, folder, atLaunch)
 }
 
-export async function openCopy(folder: string, home: string, listing = () => members(home), available = listing()) {
+export async function openCopy(folder: string, home: string, listing = () => members(home, folder), available = listing()) {
   const self = available.find(member => member.folder === folder && member.permitted)
   if (!self) return
   // A host process may serve more than one Copilot session.
@@ -55,7 +56,13 @@ export async function openCopy(folder: string, home: string, listing = () => mem
     const tools: Tool[] = tool ? [{
       ...tool,
       async run(args, ctx) {
-        const current = listing()
+        let current
+        try { current = listing() }
+        catch (e) {
+          if (!(e instanceof LookupFailure)) throw e
+          warn(e.message)
+          return { text: e.message, isError: true }
+        }
         const stillHere = (m: Member) => current.find(c => c.key === m.key && c.folder === m.folder && c.permitted)
         const leader = stillHere(self)
         const owners = leader ? [...held.keys()].filter(m => {
@@ -76,9 +83,9 @@ export async function openCopy(folder: string, home: string, listing = () => mem
 async function start() {
   const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
   const home = copilotHome()
-  const listing = () => members(home)
+  const listing = () => members(home, folder)
   // Each server reserves its owners at startup, even when Copilot lists its follower's tools first.
-  const available = process.argv[2] === '--bundled' ? listing() : []
+  const available = process.argv[2] === '--bundled' ? members(home, folder, true) : []
   const owner = available.find(member => member.folder === folder)
   const active = owner?.permitted ? await openCopy(folder, home, listing, available) : undefined
   if (owner && !owner.permitted) {
@@ -94,8 +101,9 @@ async function start() {
 
 if (isMain(import.meta.url)) {
   try { await start() }
-  catch {
-    console.error('Server Cards could not confirm which plugins it can serve.')
-    serve({ name: cards.marker, version, tools: [] })
+  catch (e) {
+    const why = (e instanceof LookupFailure ? e : pluginListFailure()).message
+    warn(why)
+    await serveCopy(cards.marker, version, async (_select, tell) => { tell(why); return undefined })
   }
 }

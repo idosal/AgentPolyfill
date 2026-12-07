@@ -34,6 +34,12 @@ cursors and webhook keys in `threads/<session>/`, and received events in
 Windows uses PowerShell for permission checks. Operation on Windows is
 unconfirmed in a live Copilot session.
 
+Copilot uses `events-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
 ## Turn it off
 
 In this folder, run `node choice.mjs off` to turn Events off for this plugin

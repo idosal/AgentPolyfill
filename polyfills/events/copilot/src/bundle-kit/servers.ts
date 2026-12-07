@@ -1,6 +1,8 @@
 import { isAbsolute, resolve } from 'node:path';
 import { copilotCopy } from '../../../core/src/bundle/copyServer.ts';
-import { checkLocalPaths, pluginDeclaration, resolvePluginEntry, type InstalledPlugin } from './plugin-servers.ts';
+import { checkLocalPaths, pluginDeclaration, resolvePluginEntry, validPlugins, type InstalledPlugin } from './plugin-servers.ts';
+
+import { LookupFailure, pluginListFailure, serverListFailure, warn } from './diagnostics.ts';
 
 type Json = Record<string, unknown>;
 const isTable = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -80,13 +82,19 @@ export function parseServer(label: string, v: Json, env: NodeJS.ProcessEnv, base
     }
     if (typeof v.url === 'string') {
         if (type === 'sse') return { skip: `it is an SSE server, and the ${label} client speaks Streamable HTTP and stdio only` };
-        if (type !== undefined && type !== 'http') return { skip: `its transport (${type}) is not supported (only stdio and Streamable HTTP are)` };
+        if (type !== undefined && type !== 'http') return { skip: 'its transport is not supported (only stdio and Streamable HTTP are)' };
         const url = x(v.url);
         const headers = Object.fromEntries(Object.entries(stringMap(v.headers) ?? {}).map(([k, val]) => [k, x(val)]));
         if (missing.size) return leave();
         return { url, headers: Object.keys(headers).length ? headers : undefined, ...enabledTools(v) };
     }
     return { skip: 'its transport is not supported (only stdio and Streamable HTTP are)' };
+}
+
+export function ambiguousServer(name: string) {
+    const why = `Copilot lists more than one server named ${name}, so open /mcp to check which entry is in use.`;
+    warn(why);
+    return why;
 }
 
 export function ambiguousNames(configured: Configured[]) {
@@ -100,11 +108,16 @@ export function ambiguousNames(configured: Configured[]) {
 
 export function readPluginServer(label: string, row: Configured, plugins: InstalledPlugin[] | undefined,
     home: string, env: NodeJS.ProcessEnv, used: Set<string> | undefined, full?: string, declaring?: InstalledPlugin) {
+    const unavailable = (why: string) => {
+        if (declaring) warn(why);
+        return { skip: why };
+    };
+    const unconfirmed = () => unavailable(`Copilot could not confirm the ${row.name} server entry for this installed plugin, so open /mcp to check its source.`);
     const matches = plugins?.filter(p => p.name === row.sourcePlugin && p.enabled === true);
     const owner = matches?.length === 1 ? matches[0] : undefined;
     if (declaring && (!owner || owner.name !== declaring.name || owner.rootPath !== declaring.rootPath ||
         owner.marketplace !== declaring.marketplace || owner.directSourceId !== declaring.directSourceId ||
-        owner.version !== declaring.version)) return;
+        owner.version !== declaring.version)) return unconfirmed();
     if (owner && full && owner.name !== full && owner.installed !== false &&
         (!owner.source || owner.source === 'live' || owner.source === 'installed') && owner.version === row.sourcePluginVersion) {
         try {
@@ -118,24 +131,60 @@ export function readPluginServer(label: string, row: Configured, plugins: Instal
                 cfg.pluginIdentity = JSON.stringify([owner.id, owner.marketplace, owner.name, owner.version, found.root]);
                 return cfg;
             }
-        } catch { /* Invalid declarations and paths outside the installation grant no server. */ }
+        } catch (e) {
+            if (e instanceof LookupFailure) return unavailable(e.message);
+        }
     }
+    if (declaring) return unconfirmed();
     return { skip: `the plugin ${row.sourcePlugin ?? '(unnamed)'} has no matching enabled installation or supported declaration` };
 }
 
+export async function configuredRows(rpc: DiscoveryRpc | undefined, incomplete?: () => void) {
+    try {
+        const rows = (await rpc?.mcp?.listConfigured?.())?.servers;
+        if (Array.isArray(rows) && rows.every(row => row && typeof row === 'object')) {
+            if (rows.some(row => typeof row.name !== 'string' || typeof row.enabled !== 'boolean')) incomplete?.();
+            return rows;
+        }
+    } catch { /* The RPC error can include configuration contents. */ }
+    throw serverListFailure();
+}
+
+export async function installedRows(rpc: DiscoveryRpc | undefined) {
+    try {
+        const rows = (await rpc?.plugins?.list?.())?.plugins;
+        if (validPlugins(rows)) return rows;
+    } catch { /* Only the method name is reported. */ }
+    throw pluginListFailure();
+}
+
 export async function declaredServers(label: string, full: string, rpc: DiscoveryRpc | undefined, owner: InstalledPlugin,
-    home: string, env: NodeJS.ProcessEnv): Promise<Record<string, CopilotUpstream>> {
+    home: string, env: NodeJS.ProcessEnv, skipped: Record<string, string> = {}): Promise<Record<string, CopilotUpstream>> {
     const servers: Record<string, CopilotUpstream> = Object.create(null);
     try {
-        const configured = (await rpc?.mcp?.listConfigured?.())?.servers ?? [];
-        const plugins = (await rpc?.plugins?.list?.())?.plugins;
+        const configured = await configuredRows(rpc, () => {
+            skipped['(server inventory)'] = serverListFailure().message;
+            warn(skipped['(server inventory)']);
+        });
+        const plugins = await installedRows(rpc);
         const ambiguous = ambiguousNames(configured);
         for (const row of configured) {
             if (!row.enabled || row.source !== 'plugin' || row.sourcePlugin !== owner.name ||
-                !SERVER_NAME.test(row.name) || ambiguous.has(row.name)) continue;
+                typeof row.name !== 'string' || !SERVER_NAME.test(row.name)) continue;
+            if (ambiguous.has(row.name)) {
+                skipped[row.name] = ambiguousServer(row.name);
+                continue;
+            }
             const cfg = readPluginServer(label, row, plugins, home, env, undefined, full, owner);
-            if (cfg && !('skip' in cfg)) servers[row.name] = cfg;
+            if (!cfg) continue;
+            if ('skip' in cfg) skipped[row.name] = cfg.skip;
+            else servers[row.name] = cfg;
         }
-    } catch { return {}; }
+    } catch (e) {
+        const why = e instanceof LookupFailure ? e.message : serverListFailure().message;
+        skipped['(all servers)'] = why;
+        warn(why);
+        return {};
+    }
     return servers;
 }

@@ -3,12 +3,14 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { familyOff } from '../../../core/src/bundle/family.ts';
+import { LookupFailure, notice, pluginListFailure } from './diagnostics.ts';
 import { inventory } from './bundle.ts';
 import { choice, terminalOpen } from './choice.ts';
 import { askOwner, ownerQuestion, reportUnavailable } from './question.ts';
 import { copilotHome, isThePersons, startupRows, THREAD_ID } from './host.ts';
+import { installedRows } from './servers.ts';
 import { rememberMount } from './mounted-copies.ts';
-import { rendezvous, replyInventory } from './session-inventory.ts';
+import { handoffFailure, rendezvous, replyInventory } from './session-inventory.ts';
 import type { BundleOptions, BundleSession } from './types.ts';
 
 export async function inspect<S extends BundleSession>({ family, moduleUrl, joinSession, questionDetail }: BundleOptions<S>) {
@@ -19,17 +21,35 @@ export async function inspect<S extends BundleSession>({ family, moduleUrl, join
     const folder = realpathSync(dirname(fileURLToPath(moduleUrl)));
     const firstMessage = new AbortController();
     const off = session.on('user.message', e => { if (isThePersons(e.data, e.agentId)) firstMessage.abort(); });
-    const rows = async () => (await session.rpc?.plugins?.list?.())?.plugins ?? [];
-    const plugins = await startupRows(session);
-    const listing = async () => inventory(family, await rows(), home);
-    const self = inventory(family, plugins, home).find(m => m.folder === folder);
+    const listing = async () => {
+        try { return inventory(family, await installedRows(session.rpc), home, folder); }
+        catch (e) {
+            await notice(session, (e instanceof LookupFailure ? e : pluginListFailure()).message);
+            return [];
+        }
+    };
+    let plugins, self;
     try {
-        await replyInventory(rendezvous(family, home, id, folder), self ? plugins : []);
-    } catch (error) { off(); throw error; }
+        plugins = await startupRows(session);
+        self = inventory(family, plugins, home, folder, true).find(m => m.folder === folder);
+    } catch (e) {
+        await notice(session, (e instanceof LookupFailure ? e : pluginListFailure()).message);
+    }
+    try {
+        await replyInventory(rendezvous(family, home, id, folder), self && plugins ? plugins : []);
+    } catch (error) {
+        off();
+        // The service reports directory failures after joining without tools.
+        if (!(error instanceof LookupFailure)) await notice(session, handoffFailure(family).message);
+        return;
+    }
     if (!self) { off(); return; }
     let forgetMount;
     try { forgetMount = rememberMount(family, home, id, self); }
-    catch { await report(session, `${family.label} could not record the folder for ${self.owner}. Check permissions on ${family.names.mounts} in your Copilot home.`); }
+    catch (e) {
+        await notice(session, e instanceof LookupFailure ? e.message :
+            `${family.label} could not record the folder for ${self.owner}, so check permissions on ${family.names.mounts} in your Copilot home.`);
+    }
     if (forgetMount) {
         process.once('exit', forgetMount);
         const end = () => process.exit(0);

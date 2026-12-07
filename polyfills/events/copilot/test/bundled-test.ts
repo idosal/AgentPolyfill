@@ -82,7 +82,7 @@ function rig() {
         const child = new Extension(env, w.cwd, entry(p));
         const inspector = new Extension(env, w.cwd, join(p.rootPath!, 'extensions', p.name + '-events-inventory', 'extension.mjs'));
         children.push(child, inspector);
-        return Object.assign(child, { inspector, owner: p.name });
+        return Object.assign(child, { inspector, owner: p.name, listing });
     };
     const stop = async () => { for (const child of children.splice(0)) await child.stop(); };
     const registry = join(w.dir, 'installed.json');
@@ -353,12 +353,13 @@ test('a mount registry failure reports one line and still serves the directory p
     const mount = { ...r.alpha, marketplace: '' };
     const registry = join(r.w.copilotHome, 'events-mounts');
     if (process.platform === 'win32') writeFileSync(registry, 'unusable');
-    else { mkdirSync(registry); chmodSync(registry, 0o755); }
+    else { mkdirSync(registry); chmodSync(registry, 0o775); }
     const child = r.launch(mount, newSession(), { rows: [mount], interactive: true });
     await toolsOn(child, ['alpha']);
     assert.match((await child.call('alpha_events_list_event_types')).text, /alpha-server/);
     await quiet(child.inspector);
-    assert.deepEqual(child.inspector.notices, ['Events could not record the folder for alpha. Check permissions on events-mounts in your Copilot home.']);
+    const why = process.platform === 'win32' ? 'it is not a directory' : 'another user can write to it';
+    assert.deepEqual(child.inspector.notices, [`Events cannot use events-mounts because ${why}, so inspect its permissions in your Copilot home.`]);
 });
 
 test('mount registration prunes dead records and each inspector removes its own record on shutdown', async t => {
@@ -482,4 +483,73 @@ test('different source metadata for the same session owner cannot grant a second
     assert.notEqual(first!.key, second!.key);
     assert.equal((await allocate(first!, [first!], store('first'))).length, 1);
     assert.deepEqual(await allocate(second!, [second!], store('second')), []);
+});
+
+test('a readable inventory directory becomes private before the copy serves its plugin', { skip: process.platform === 'win32' }, async t => {
+    const r = rig(); t.after(r.stop);
+    const start = join(r.w.copilotHome, 'events-start');
+    mkdirSync(start); chmodSync(start, 0o755);
+    const locks = join(r.w.copilotHome, 'events-locks');
+    mkdirSync(locks); chmodSync(locks, 0o755);
+    const child = r.launch(r.alpha, newSession(), { rows: [r.alpha] });
+    await toolsOn(child, ['alpha']);
+    assert.equal(statSync(start).mode & 0o777, 0o700);
+    assert.equal(statSync(locks).mode & 0o777, 0o700);
+    assert.match((await child.call('alpha_events_list_event_types')).text, /alpha-server/);
+});
+
+test('an unsafe inventory directory leaves tools off and gives the reason in the timeline and settings', { skip: process.platform === 'win32' }, async t => {
+    const r = rig(); t.after(r.stop);
+    const start = join(r.w.copilotHome, 'events-start');
+    mkdirSync(start); chmodSync(start, 0o775);
+    const child = r.launch(r.alpha, newSession(), { rows: [r.alpha] });
+    await quiet(child); await quiet(child.inspector);
+    const reason = 'Events cannot use events-start because another user can write to it, so inspect its permissions in your Copilot home.';
+    assert.deepEqual([...child.notices, ...child.inspector.notices], [reason]);
+    assert.equal((child.stderr + child.inspector.stderr).split(reason).length - 1, 1);
+    assert.equal(statSync(start).mode & 0o777, 0o775);
+    const result = spawnSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'on'], { env: r.cliEnv, encoding: 'utf8' });
+    assert.match(result.stdout + result.stderr, /Events cannot use events-start because another user can write to it/);
+});
+
+test('the inventory explains malformed plugin rows and unreadable copy metadata', async t => {
+    const r = rig(); t.after(r.stop);
+    for (const [rows, pattern] of [
+        [[], /enabled installation in plugins\.list.*copilot plugin list/],
+        [[{ name: 'alpha' }], /plugins\.list.*copilot plugin list/],
+        [[r.alpha], /release\.json.*installed plugin/],
+    ] as const) {
+        if (rows[0] === r.alpha) writeFileSync(file(r.alpha, 'release.json'), 'private parser input');
+        const child = r.launch(r.alpha, newSession(), { rows: [...rows] as InstalledPlugin[] });
+        await quiet(child); await quiet(child.inspector);
+        const notices = [...child.notices, ...child.inspector.notices];
+        assert.equal(notices.length, 1);
+        assert.match(notices[0]!, pattern);
+        assert.doesNotMatch(notices[0]!, /private parser input/);
+    }
+});
+
+test('a running copy explains a lost inventory in the Events catalog', async t => {
+    const r = rig(); t.after(r.stop);
+    const child = r.launch(r.alpha, newSession(), { rows: [r.alpha] });
+    await toolsOn(child, ['alpha']);
+    assert.match((await child.call('alpha_events_list_event_types')).text, /alpha-server/);
+    writeFileSync(child.listing, '{');
+    const result = await child.call('alpha_events_list_event_types');
+    const data = JSON.parse(result.text.slice(result.text.indexOf('\n') + 1));
+    assert.deepEqual(data.servers, []);
+    assert.match(data.unavailable[0].why, /plugins\.list.*copilot plugin list/);
+});
+
+test('the settings command reports an unreadable live mount and can still set an installed copy', async t => {
+    const r = rig(); t.after(r.stop);
+    const id = newSession();
+    r.openTerminal(id);
+    const mounts = join(r.w.copilotHome, 'events-mounts');
+    mkdirSync(mounts, { mode: 0o700 });
+    writeFileSync(join(mounts, process.pid + '-' + id + '-' + '0'.repeat(64)), 'private mount contents');
+    const result = spawnSync(process.execPath, [file(r.alpha, 'choice.mjs'), 'off'], { env: r.cliEnv, encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /Events for alpha is off/);
+    assert.equal(result.stderr.trim(), 'Copilot could not confirm a live mount record in events-mounts, so open the mounted plugin in Copilot to check it.');
 });

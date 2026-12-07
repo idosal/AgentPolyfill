@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { LookupFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { BundleOptions, BundleSession, Dispatch, OwnerScope } from '../../../events/copilot/src/bundle-kit/index.ts';
 import { pluginDeclaration, resolvePluginEntry } from '../../../events/copilot/src/bundle-kit/plugin-servers.ts';
@@ -50,7 +51,7 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
     const read = async () => mergeServerTables(await Promise.all(owners.map(async owner => {
         const table = emptyTable();
         const used = new Set<string>();
-        for (const [name, cfg] of Object.entries(await owner.declaredServers())) {
+        for (const [name, cfg] of Object.entries(await owner.declaredServers(table.skipped))) {
             // Keep expanded values out of results even when a variable is part of a URL path or local argument.
             try {
                 const declaration = pluginDeclaration(name, owner.plugin);
@@ -58,8 +59,11 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
                 const { pluginIdentity, ...transport } = cfg;
                 if (found && isDeepStrictEqual(transport, parseServer(files.label, found.entry, found.env, found.root, used))) {
                     table.servers[name] = cfg;
+                    continue;
                 }
-            } catch { /* The declaration disappeared or changed while reading it. */ }
+            } catch (e) { if (e instanceof LookupFailure) table.skipped[name] = e.message; }
+            table.skipped[name] ??= `Copilot could not confirm the current ${name} server entry, so open /mcp to check its configuration.`;
+            warn(table.skipped[name]);
         }
         secrets.add(...used);
         return { owner: owner.owner, table };
@@ -71,6 +75,12 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
     const snapshot = async () => {
         const [current, baseline] = await Promise.all([read(), loaded]);
         const tables = new Map<string, ServerTable>();
+        for (const [name, why] of Object.entries(current.table.skipped)) {
+            const { owner } = current.sourceOf(name)!;
+            const table = tables.get(owner) ?? emptyTable();
+            tables.set(owner, table);
+            table.skipped[name] = why;
+        }
         for (const [name, cfg] of Object.entries(current.table.servers)) {
             const source = current.sourceOf(name)!;
             const table = tables.get(source.owner) ?? emptyTable();

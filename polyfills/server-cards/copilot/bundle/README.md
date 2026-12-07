@@ -19,6 +19,10 @@ offers “Not now” and “Turn on” when it lists the tools. It remembers you
 selection for this plugin. If Copilot cannot show the form, the copy stays
 off for that session and sends one notice with the command to turn it on.
 
+If Copilot cannot confirm the installed copy, the server offers no tools. It sends
+an MCP log notification and writes the reason on stderr. Start Copilot with
+`--log-level debug` to see that message in its host log.
+
 ## Controls
 
 The per-plugin command in this folder is `node choice.mjs off`. Use

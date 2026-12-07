@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allocate, askServerOwner, copilotHome, installedPlugins, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
 import { choice } from '../../../events/copilot/src/bundle-kit/choice.ts'
+import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { familyOff } from '../../../events/core/src/bundle/family.ts'
 import { readList } from '../../../events/core/src/bundle/settings.ts'
 import { isMain } from '../../../server-cards/codex/src/host'
@@ -16,12 +17,12 @@ import { serveCopy } from './bundle-server'
 
 export { ard }
 
-function members(home: string) {
+function members(home: string, folder?: string, atLaunch = false) {
   const env = /^(true|on|yes)$/i.test(process.env[ard.off] ?? '') ? { [ard.off]: '1' } : process.env
   if (familyOff(ard, env)) return []
   const [cli] = process.platform === 'win32' ? [] : copilotCandidates()
-  if (!cli && process.platform !== 'win32') return []
-  return inventory(ard, installedPlugins(cli ? [cli] : undefined), home).map(member => member.ask ? member : {
+  if (!cli && process.platform !== 'win32') throw pluginListFailure()
+  return inventory(ard, installedPlugins(cli ? [cli] : undefined), home, folder, atLaunch).map(member => member.ask ? member : {
     // ARD fixes ask for every participant, even if its author edits bundle.json by hand.
     ...member, ask: true, permitted: choice(ard, home, member.key) === 'on',
   })
@@ -108,8 +109,8 @@ async function start() {
   useCopilotHost()
   const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
   const home = copilotHome()
-  const listing = () => members(home)
-  const available = process.argv[2] === '--bundled' ? listing() : []
+  const listing = () => members(home, folder)
+  const available = process.argv[2] === '--bundled' ? members(home, folder, true) : []
   const owner = available.find(m => m.folder === folder)
   if (!owner) {
     serve({ name: ard.marker, version, tools: [] })
@@ -133,8 +134,9 @@ async function start() {
 
 if (isMain(import.meta.url)) {
   try { await start() }
-  catch {
-    console.error('ARD could not confirm which plugins it can serve.')
-    serve({ name: ard.marker, version, tools: [] })
+  catch (e) {
+    const why = (e instanceof LookupFailure ? e : pluginListFailure()).message
+    warn(why)
+    await serveCopy(ard.marker, version, undefined, async (_select, tell) => { tell(why); return undefined })
   }
 }

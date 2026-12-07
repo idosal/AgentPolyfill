@@ -21,7 +21,7 @@ export type BundleSession = {
 export type OwnerScope = Member & {
     stateFolder: string;
     allowed(): Promise<boolean>;
-    declaredServers(): Promise<Record<string, CopilotUpstream>>;
+    declaredServers(skipped?: Record<string, string>): Promise<Record<string, CopilotUpstream>>;
 };
 
 export type BundleOptions<S extends BundleSession = BundleSession> = {
@@ -30,6 +30,7 @@ export type BundleOptions<S extends BundleSession = BundleSession> = {
     moduleUrl: string;
     joinSession(config: { tools?: BundleTool[] }): Promise<S>;
     questionDetail?(owner: string): string;
+    unavailable?(tool: string, reason: string): ToolResult | undefined;
     /** Override the Copilot home for owner service state only. */
     stateRoot?: string;
     tools(leader: string, ownerNames: string[], dispatch: Dispatch): BundleTool[];

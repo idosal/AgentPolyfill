@@ -22,6 +22,12 @@ It lists the extension that checks the plugins the same way once that check is d
 A plugin can ask to turn its copy on first or keep its servers separate.
 Installing and enabling the full `mcp-tasks` plugin takes over for all copies.
 
+Copilot uses `tasks-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
 In `~/.copilot/` (or `COPILOT_HOME`), `bundled-tasks/` holds session records
 including approved arguments, task handles, input requests and results. Copies
 serving together share a store. Separate copies have their own. The

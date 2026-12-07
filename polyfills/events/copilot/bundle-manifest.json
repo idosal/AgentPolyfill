@@ -7,12 +7,12 @@
     {
       "from": "dist/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "7e811602db9302162083acb9315e555ae80e65f0d36d7261e401cfefe5b6ac8c"
+      "sha256": "a24c5e6fac395fbe63d511e906fdab77eaaa02e78fe834c3d058b7eeb0d81505"
     },
     {
       "from": "dist/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "6b60a958d1539ff2e6e127624130ccfc4c27a91bbcdffe10ea18d3c558384a06"
+      "sha256": "0570e5dd1319e1f822830743bafa26020aff06a71e2c86367ad2df0ec96f1d59"
     },
     {
       "from": "dist/release.json",
@@ -32,7 +32,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "5377e1b9eb75bf6db1239d2e0f77b7a3eddbad427ab248aeaeb74f375878c6e3"
+      "sha256": "f34cd83bbc14ed90aa31502ac42dc8026f863f671ecb560ed29a6f6610e2226d"
     }
   ],
   "entry": {

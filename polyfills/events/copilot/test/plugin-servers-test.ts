@@ -93,3 +93,29 @@ test('portable MCP declarations use the matching schema and the installed plugin
         assert.deepEqual(Object.keys(read().servers), []);
     }
 });
+
+test('a copy names the inventory method or configuration file that kept a server out', async () => {
+    const { home, root, plugin, row } = fixture();
+    const { sessionServers } = await import('../src/copilot-config.ts');
+    const { declaredServers } = await import('../src/bundle-kit/servers.ts');
+    writeFileSync(join(root, '.mcp.json'), 'private parser input');
+    const configured = async () => ({ servers: [row] });
+    const plugins = async () => ({ plugins: [plugin] });
+    const broken = async (): Promise<never> => { throw Error('private RPC detail'); };
+    for (const [rpc, pattern] of [
+        [{ plugins: { list: plugins }, mcp: { listConfigured: broken } }, /mcp\.listConfigured.*open \/mcp/],
+        [{ plugins: { list: plugins }, mcp: { listConfigured: async () => ({ servers: [{} as typeof row] }) } }, /mcp\.listConfigured.*open \/mcp/],
+        [{ plugins: { list: broken }, mcp: { listConfigured: configured } }, /plugins\.list.*copilot plugin list/],
+        [{ plugins: { list: plugins }, mcp: { listConfigured: async () => ({ servers: [row, { ...row, source: 'user' }] }) } }, /more than one server named daily.*open \/mcp/],
+        [{ plugins: { list: plugins }, mcp: { listConfigured: configured } }, /\.mcp\.json.*installed plugin/]
+    ] as const) {
+        const table = await sessionServers(rpc, { COPILOT_HOME: home }, 'mcp-events', undefined, plugin);
+        const skipped: Record<string, string> = {};
+        const servers = await declaredServers('Files', 'mcp-files', rpc, plugin, home, {}, skipped);
+        for (const [entries, reasons] of [[table.servers, table.skipped], [servers, skipped]]) {
+            assert.deepEqual(Object.keys(entries), []);
+            assert.match(JSON.stringify(reasons), pattern);
+            assert.doesNotMatch(JSON.stringify(reasons), /private parser input|private RPC detail/);
+        }
+    }
+});

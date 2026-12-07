@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts';
 import { isDeepStrictEqual } from 'node:util';
 import type { BundleOptions, BundleSession, Dispatch, OwnerScope } from '../../../events/copilot/src/bundle-kit/index.ts';
 import { localLock } from '../../../events/copilot/src/bundle-kit/bundle-lock.ts';
@@ -40,13 +41,17 @@ export function bundledTools(leader: string, owners: string[], dispatch: Dispatc
 // Collect secrets used in an admitted declaration, including variables embedded in a path or argument.
 async function ownerTable(owner: OwnerScope, home: string): Promise<ServerTable> {
     const table: ServerTable = { servers: Object.create(null), skipped: {} };
-    for (const [name, config] of Object.entries(await owner.declaredServers())) {
+    for (const [name, config] of Object.entries(await owner.declaredServers(table.skipped))) {
         const row = { name, enabled: true, source: 'plugin', sourcePlugin: owner.owner, sourcePluginVersion: owner.plugin.version };
         const used = new Set<string>();
         const checked = readPluginServer(tasks.label, row, [owner.plugin], home, process.env, used, tasks.full, owner.plugin);
         // The kit omits the live RPC's plugin id from its startup handoff. Compare the transport
         // and retain the identity from declaredServers(), which rechecked the current installation.
-        if (!checked || 'skip' in checked || !isDeepStrictEqual(config, { ...checked, pluginIdentity: config.pluginIdentity })) continue;
+        if (!checked || 'skip' in checked || !isDeepStrictEqual(config, { ...checked, pluginIdentity: config.pluginIdentity })) {
+            table.skipped[name] = `Copilot could not confirm the current ${name} server entry, so open /mcp to check its configuration.`;
+            warn(table.skipped[name]);
+            continue;
+        }
         if ('url' in config) {
             if (!URL.canParse(config.url)) continue;
             const url = new URL(config.url);
