@@ -52,7 +52,7 @@
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:c570547cde5e3c2cd08b4b5a829048a3d52e6b8ce2e93fccdfef463580c54a43"
+        "digest": "sha256:18f91934184344c89f9f12dd6d80e95fb909667791f9bd114a8c0003369e6568"
       },
       "availability": {
         "status": "available"
@@ -66,7 +66,7 @@
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:b2c4b04b1cb5978cd269946a9a7563a7e4a04b0d8583170c2b17f5b0f0a5bb83"
+        "digest": "sha256:b9e06018c1ca516c72250afe92760d31822688631b55c6a0dcd5860793617268"
       },
       "availability": {
         "status": "available"
