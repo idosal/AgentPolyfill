@@ -47,6 +47,6 @@ try {
     pi:{extensions:['./polyfills/apps/pi/index.mjs'], prompts:[], skills:[], themes:[]}}, null, 2) + '\n');
   mkdirSync(out, {recursive:true});
   const archive = resolve(out, 'mcp-apps-terminal-' + version + '-' + platform + '.tgz');
-  execFileSync('tar', ['-czf', archive, '-C', temp, 'package']);
+  execFileSync('tar', ['-czf', archive, '-C', temp, 'package'], {env:{...process.env, COPYFILE_DISABLE:'1'}});
   console.log(archive);
 } finally { rmSync(temp, {recursive:true, force:true}); }
