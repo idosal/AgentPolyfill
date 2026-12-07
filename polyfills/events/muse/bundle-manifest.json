@@ -4,8 +4,8 @@
   "version": "0.3.2",
   "folder": "lib/events",
   "files": [
-    { "from": "bundle/README.md", "to": "README.md", "sha256": "9299e3ee5415ca551bd65d33b1d79346aa10dc70bd75145b0628feae572eed41" },
-    { "from": "plugin/dist/inbox.mjs", "to": "events-bundle.mjs", "sha256": "7acdee332db3d7f60d17e673221600b02b9ac65fa1582390bf28a6d259b7348c" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "5f1c1b7872367cc4b1a85db501dede5e44f53ec7089581bfd557d39fb1bc22a8" },
+    { "from": "plugin/dist/inbox.mjs", "to": "events-bundle.mjs", "sha256": "55a48f90f4ac99b7472f926f84b356bcff61fbc5414bae282b282b5b2c6fa533" },
     { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "83121b179f7f0e780ea3db9f6466ffa34324a7f80859165bab2a2cda629a1798" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/events-prompt.mjs", "to": "events-prompt.mjs", "sha256": "84b6bd1effbf4aa26a8625fad9b469fcdf5ebd5f313e62aab197558276b10459" },

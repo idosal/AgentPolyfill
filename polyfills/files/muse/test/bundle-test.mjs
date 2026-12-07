@@ -242,3 +242,11 @@ test('an unreadable inventory retires a typed yes, and a native Files client see
     assert.deepEqual((await h.request('tools/list', declarations)).result.tools, []);
     assert.equal((await call(h, 'call_file_tool', args)).isError, true);
 });
+
+test('the file server listing explains when Muse cannot inspect another participating plugin', async t => {
+    const { p, install, connect, call } = await fixture(t);
+    for (const owner of ['alpha', 'beta']) install(owner);
+    p.hide('alpha', ['beta']);
+    const listing = await call(connect('alpha'), 'list_file_servers');
+    assert.match(listing.text, /muse plugins inspect beta --json/);
+});

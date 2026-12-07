@@ -179,3 +179,11 @@ test('a newer copy checks and cancels an existing publisher task in its original
     assert.equal(methods.filter(m => m === 'tasks/cancel').length, 1);
     assert.equal(statSync(join(p.claimsDir, '../bundled-tasks/tasks.sqlite')).mode & 0o777, 0o600);
 });
+
+test('the task tool listing explains when Muse cannot inspect another participating plugin', async t => {
+    const { p, install, start } = copies(t);
+    for (const owner of ['alpha', 'beta']) await install(owner);
+    p.hide('alpha', ['beta']);
+    const result = await call(start('alpha'), 'list_task_tools', { source: 'beta/feed' });
+    assert.match(result.content[0].text, /muse plugins inspect beta --json/);
+});

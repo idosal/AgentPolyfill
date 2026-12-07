@@ -28,6 +28,8 @@ Each declaring plugin keeps its own confirmations, permits, session locks, log a
 Its Files settings can change the download directory. Copies coordinate in
 `~/.local/share/muse/files-claims/`. If set, `$XDG_DATA_HOME` replaces `~/.local/share`.
 
+If the copy cannot read the workspace server settings or confirm its plugin with Muse, it offers no tools. Its prompt hook shows the reason once in a session and the server writes it to stderr. Where the organisation's Muse policy is what the copy cannot confirm, the hook stays quiet at ordinary prompts. Type `files help` to see what to check.
+
 ## Turn it off
 
 In Muse Code, type `turn off files for <plugin>` or `turn on files for <plugin>`,

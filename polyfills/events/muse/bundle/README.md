@@ -23,6 +23,8 @@ It holds your answer in `bundle-choice`, subscriptions, recent events, cursors, 
 a log and session locks. Copies coordinate in `~/.local/share/muse/events-claims/`.
 If set, `$XDG_DATA_HOME` replaces `~/.local/share`.
 
+If the copy cannot read the workspace server settings or confirm its plugin with Muse, it offers no tools. Its prompt hook shows the reason once in a session and the server writes it to stderr. Where the organisation's Muse policy is what the copy cannot confirm, the hook stays quiet at ordinary prompts. Type `events help` to see what to check.
+
 ## Turn it off
 
 In Muse Code, type `turn off events for <plugin>` or `turn on events for <plugin>`

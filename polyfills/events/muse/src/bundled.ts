@@ -15,7 +15,7 @@ const file = fileURLToPath(import.meta.url);
 const failure = (text: string) => ({ text, isError: true });
 
 function runPublisher(member: OwnerScope) {
-    const table = { servers: member.servers, skipped: {}, pluginNames: Object.keys(member.servers) };
+    const table = { servers: member.servers, skipped: member.skipped ?? {}, pluginNames: Object.keys(member.servers) };
     const recurring = inbox(process.env, member.state, table);
     const monitor = monitorTools(process.env, member.state, table);
     const port = parentPort!;

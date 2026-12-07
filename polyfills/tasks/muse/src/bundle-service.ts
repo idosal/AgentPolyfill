@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { schema, stringField, text } from '../../../../tools/muse-grok/runtime.ts';
-import type { OwnerScope, Tool } from '../../../events/muse/src/bundle-host.ts';
+import type { Member, OwnerScope, Tool } from '../../../events/muse/src/bundle-host.ts';
 import { fingerprintOf, TasksConnection } from '../../core/src/connection.ts';
 import { TERMINAL, TOOL_NAME, type TaskState } from '../../core/src/protocol.ts';
 import { mergeServerTables, type UpstreamConfig } from '../../core/src/upstream.ts';
@@ -14,7 +14,7 @@ const unknown = () => failure('Unknown or expired handle in this session.');
 const unavailable = () => failure('This publisher is no longer available in this session.');
 
 export function taskService(scopes: OwnerScope[], session: string, base: string, version: string,
-    current: () => Map<string, Record<string, UpstreamConfig>>) {
+    current: () => Map<string, Member['table']>) {
     const { table, sourceOf } = mergeServerTables(scopes.map(({ owner, servers }) => {
         const prefix = 'plugin:' + owner + ':';
         const local = Object.entries(servers).filter(([name]) => name.startsWith(prefix))
@@ -53,7 +53,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
     const live = new Map<string, TasksConnection>();
     const busy = new Set<string>();
     let closed = false;
-    const permitted = (p: Publisher, view = current()) => !closed && isDeepStrictEqual(view.get(p.owner)?.[p.native], p.cfg);
+    const permitted = (p: Publisher, view = current()) => !closed && isDeepStrictEqual(view.get(p.owner)?.servers[p.native], p.cfg);
     async function connect(p: Publisher) {
         // The publisher sees its declaring plugin's client name across a change of leader.
         const displayName = p.owner + '-tasks';
@@ -78,7 +78,14 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
     }
     async function startOrList(tool: string, args: Json) {
         const p = typeof args.source === 'string' && bySource.get(args.source);
-        if (!p || !permitted(p)) return unavailable();
+        const view = current();
+        if (!p || !permitted(p, view)) {
+            if (tool === 'list_task_tools') {
+                const reasons = scopes.flatMap(s => Object.values(view.get(s.owner)?.skipped ?? {}));
+                if (reasons.length) return failure(reasons.join('\n'));
+            }
+            return unavailable();
+        }
         const start = tool === 'run_task';
         const name = args.tool, input = args.arguments;
         if (start && (typeof name !== 'string' || !TOOL_NAME.test(name) || !input || typeof input !== 'object' || Array.isArray(input)))

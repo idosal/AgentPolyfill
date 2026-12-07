@@ -37,8 +37,9 @@ export function projectOverrides(cwd: string): string[] | undefined {
             const stat = lstatSync(file, { throwIfNoEntry: false });
             if (!stat) continue;
             if (!stat.isFile() || stat.size > 1024 * 1024) return undefined;
-            const project: unknown = readConfig(file);
+            const project: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file)));
             if (!isTable(project)) return undefined;
+            if (!Object.hasOwn(project, 'mcpServers') && !Object.hasOwn(project, 'mcp_servers')) continue;
             const table = project.mcpServers ?? project.mcp_servers;
             if (!isTable(table) || (project.mcpServers && project.mcp_servers)) return undefined;
             for (const name of Object.keys(table)) names.add(name);

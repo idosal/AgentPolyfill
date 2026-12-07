@@ -225,3 +225,12 @@ test('the newest copy combines member origins, breaks ties by owner ID and exclu
   say('charlie', 'turn off cards for charlie')
   assert.match((await h.call(name, { domain: tied }, p.session)).text, /does not list/)
 })
+
+test('discovery explains when Muse cannot inspect another participating plugin', async t => {
+  const { p, install, connect } = fixture(t)
+  for (const owner of ['alpha', 'beta']) install(owner, { origins: ['https://docs.invalid'] })
+  p.hide('alpha', ['beta'])
+  const h = connect('alpha')
+  const result = await h.call(name, { domain: 'https://unlisted.invalid' }, p.session)
+  assert.match(result.text, /muse plugins inspect beta --json/)
+})

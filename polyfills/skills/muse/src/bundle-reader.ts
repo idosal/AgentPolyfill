@@ -5,9 +5,9 @@ import { choicePermits } from '../../../events/muse/src/bundle-kit/policy.ts';
 import { Connection } from '../../core/src/wire.ts';
 import { SkillsHost, declarationOf, keyOf, manifestHash, resolveRef } from '../../core/src/skills.ts';
 import { describeError, LocalError } from '../../core/src/untrusted.ts';
-import { mergeServerTables, type UpstreamConfig } from '../../core/src/upstream.ts';
+import { mergeServerTables } from '../../core/src/upstream.ts';
 import { schema, stringField } from '../../../../tools/muse-grok/runtime.ts';
-import type { OwnerScope, Service } from '../../../events/muse/src/bundle-host.ts';
+import type { Member, OwnerScope, Service } from '../../../events/muse/src/bundle-host.ts';
 import { selectionState } from './bundle-hooks.ts';
 import { catalogRoutes, publishRoutes } from './bundle-stubs.ts';
 import { reservePrompt, takeNative, turnChoice } from './activation.ts';
@@ -21,7 +21,7 @@ const refuse = (message: string): never => { throw new LocalError(message); };
 const result = (value: unknown) => ({ text: JSON.stringify(value) });
 
 export function skillsService(scopes: OwnerScope[], session: string, version: string,
-    current: () => Map<string, Record<string, UpstreamConfig>>, release: (owner: string) => Promise<void>): Service {
+    current: () => Map<string, Member['table']>, release: (owner: string) => Promise<void>): Service {
     const active = new Map(scopes.map(s => [s.owner, s]));
     const { table, sourceOf } = mergeServerTables(scopes.map(s => ({ owner: s.owner, table: { servers: s.servers, skipped: {} } })));
     const wires = new Map<string, Connection>();
@@ -32,7 +32,7 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
 
     function permitted(name: string, view: ReturnType<typeof current>) {
         const source = sourceOf(name);
-        const now = source && view.get(source.owner)?.[source.name];
+        const now = source && view.get(source.owner)?.servers[source.name];
         return Boolean(source && active.has(source.owner) && now && JSON.stringify(now) === JSON.stringify(table.servers[name]));
     }
     function check(name: string) {
@@ -121,11 +121,17 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
             try {
                 await ready;
                 const server = typeof args.server === 'string' ? args.server : '';
-                if (args.server !== undefined) check(server);
                 if (name === listSkills) {
+                    const view = inspect();
+                    const missing = [...active.keys()].flatMap(id => Object.entries(view.get(id)?.skipped ?? {})
+                        .filter(([name]) => !server || name === server)
+                        .map(([server, unavailable]) => ({ server, unavailable })));
+                    if (server && missing.length) return result(missing);
+                    if (args.server !== undefined) check(server);
                     const rows = await catalog();
-                    return result(rows.filter(r => !server || r.source === server));
+                    return result([...rows.filter(r => !server || r.source === server), ...missing]);
                 }
+                if (args.server !== undefined) check(server);
                 const scope = active.get(sourceOf(server)?.owner ?? '');
                 const wire = wires.get(server);
                 if (!scope || !wire?.connected || typeof args.uri !== 'string') return refuse('Choose a listed server and skill URI.');

@@ -61,7 +61,7 @@ if (marker.name !== cards.marker || marker.version !== version) throw Error('Ser
 useMuseHost()
 // The Muse kit identifies a capability by the basename of its approved executable.
 await runMuseBundle({ ...cards, marker: 'cards-bundle.mjs' }, {
-  executable: fileURLToPath(import.meta.url), version: marker.version, tools: [tool],
+  executable: fileURLToPath(import.meta.url), version: marker.version, tools: [tool], listing: tool,
   description: owner => `Muse Code can look up public Server Cards on the origins ${owner} lists and show their add commands.`,
   serve,
 })

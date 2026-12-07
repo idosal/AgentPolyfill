@@ -6,18 +6,24 @@ import { writeAtomic } from './state.ts';
 
 const choiceFile = (base: string) => join(base, 'bundle-choice');
 
-function savedChoice(base: string): boolean | undefined {
+export function savedChoice(base: string): 'on' | 'off' | 'unreadable' | undefined {
     const file = choiceFile(base);
     try {
         const entry = lstatSync(file);
-        return entry.isFile() && entry.size === 2 && readFileSync(file, 'utf8') === 'on';
+        if (entry.isFile() && (entry.size === 2 || entry.size === 3)) {
+            const answer = readFileSync(file, 'utf8');
+            if (entry.size === 2 && answer === 'on') return 'on';
+            if (entry.size === 3 && answer === 'off') return 'off';
+        }
+        return 'unreadable';
     } catch (error) {
-        return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : false;
+        return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'unreadable';
     }
 }
 
 export function choicePermits(base: string, ask: boolean) {
-    return savedChoice(base) ?? !ask;
+    const answer = savedChoice(base);
+    return answer === undefined ? !ask : answer === 'on';
 }
 
 export function bundlePolicy({ family }: Copy, folder: string, data: string, interactive: boolean | (() => boolean)) {

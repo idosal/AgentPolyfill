@@ -438,3 +438,229 @@ test('a third-party launcher with the full inbox filename cannot enter personal 
     assert.deepEqual((await helper.request('tools/list')).result.tools, []);
     assert.equal(existsSync(join(dir,'mcp-events.log')),false);
 });
+
+test('a workspace file with neither server table reserves no names, and parent folders still apply', async t => {
+    const { projectOverrides } = await import('../src/muse-config.ts');
+    const root = mkdtempSync(join(tmpdir(), 'muse-project-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    mkdirSync(join(root, '.git'));
+    const child = join(root, 'work');
+    mkdirSync(child);
+    const file = join(child, '.mcp.json');
+    const parent = 'plugin:alpha:parent';
+    writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { [parent]: {} } }));
+    for (const project of [{}, { servers: { notes: {} } }]) {
+        writeFileSync(file, JSON.stringify(project));
+        assert.deepEqual(projectOverrides(child), [parent]);
+    }
+    for (const key of ['mcpServers', 'mcp_servers']) {
+        writeFileSync(file, JSON.stringify({ [key]: { notes: {} } }));
+        assert.deepEqual(projectOverrides(child), ['notes', parent]);
+    }
+    for (const invalid of ['{', '[]', 'null', '{"mcpServers":null}', '{"mcpServers":[]}',
+        '{"mcpServers":{},"mcp_servers":{}}', '{}'.padEnd(1024 * 1024 + 1),
+        Buffer.concat([Buffer.from('{"x":"'), Buffer.from([0xff]), Buffer.from('"}')]),
+        Buffer.concat([Buffer.from('{"mcpServers":{"'), Buffer.from([0xff]), Buffer.from('":{}}}')])]) {
+        writeFileSync(file, invalid);
+        assert.equal(projectOverrides(child), undefined);
+    }
+    rmSync(file);
+    symlinkSync(join(root, '.mcp.json'), file);
+    assert.equal(projectOverrides(child), undefined);
+});
+
+test('an incomplete Muse lookup explains which file or command to check', async t => {
+    const { inventory } = await import('../src/bundle-kit/inventory.ts');
+    const { eventsCopy } = await import('../src/bundle-family.ts');
+    const { museHost } = await import('../src/bundle-host.ts');
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    const env = p.env('alpha');
+    const row = p.rows.get('alpha');
+    const launcher = row.plugin.capabilities.mcp_servers.find(c => c.id === 'events-copy').source_path;
+    const settings = join(env.HOME, '.config/muse/settings.json');
+    const list = join(env.HOME, 'inventory');
+    for (const [host, change, reset, expected] of [
+        [{ findMuse: () => undefined }, {}, () => {}, /muse command.*muse --version/],
+        [{ museConfigDir: () => { throw Error('SENSITIVE'); } }, {}, () => {}, /native-config-home.json/],
+        [{ projectOverrides: () => undefined }, {}, () => {}, /\.mcp\.json/],
+        [{ museManaged: () => 'SENSITIVE' }, {}, () => {}, /policy.*muse config status --json/],
+        [{ serverChoice: () => { throw Error('SENSITIVE'); } }, {}, () => {}, /muse-servers.json/],
+        [{}, { MUSE_PLUGIN_ID: 'bad\nid' }, () => {}, /MUSE_PLUGIN_ID/],
+        [{}, { MUSE_SESSION_ID: 'bad' }, () => {}, /MUSE_SESSION_ID/],
+        [{}, { MUSE_PLUGIN_DATA_DIR: '/wrong' }, () => {}, /MUSE_PLUGIN_DATA_DIR/],
+        [{}, {}, () => writeFileSync(settings, '{SENSITIVE'), /settings.json/],
+        [{}, {}, () => writeFileSync(settings, '{"runtime_capabilities":[]}'), /runtime_capabilities.*settings.json/],
+        [{}, {}, () => writeFileSync(settings, '{"runtime_capabilities":{},"mcpServers":[]}'), /settings.json/],
+        [{}, {}, () => writeFileSync(list, '{SENSITIVE'), /muse plugins list --json/],
+        [{}, {}, () => writeFileSync(list, '{"alpha":{"record":{}}}'), /muse plugins list --json/],
+        [{}, {}, () => writeFileSync(list, '{}'), /muse plugins list --json/],
+        [{}, {}, () => p.hide('alpha', ['alpha']), /muse plugins inspect alpha --json/],
+    ] as const) {
+        p.save();
+        p.hide('alpha', []);
+        reset();
+        const reasons: string[] = [];
+        const view = inventory(eventsCopy, { ...museHost, ...host }, { ...env, ...change }, launcher,
+            why => reasons.push(why));
+        assert.equal(view, undefined);
+        assert.equal(reasons.length, 1, String(expected));
+        assert.match(reasons[0], expected);
+        assert.doesNotMatch(reasons[0], /SENSITIVE|\n/);
+    }
+});
+
+test('configuration failures retain their reasons for approval changes, name conflicts and unreadable sessions', async t => {
+    const { inventory } = await import('../src/bundle-kit/inventory.ts');
+    const { eventsCopy } = await import('../src/bundle-family.ts');
+    const { museHost } = await import('../src/bundle-host.ts');
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha', '{"ask":true}');
+    p.terminal(true);
+    const env = p.env('alpha');
+    const cache = p.rows.get('alpha').plugin.capabilities.mcp_servers;
+    const launcher = cache.find(c => c.id === 'events-copy').source_path;
+    const data = join(p.data('alpha'), 'mcp-events');
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(data, 'bundle-choice'), 'on');
+    const name = 'plugin:alpha:feed';
+    const approvals = p.approvals;
+    const file = join(env.HOME, '.config/muse/settings.json');
+    const view = () => inventory(eventsCopy, museHost, env, launcher, () => {});
+    for (const [personal, expected] of [
+        [{ plugin_alpha_feed: {} }, /unique Muse tool name.*muse mcp list/],
+        [{ personal: { url: 'https://alpha.invalid/mcp' } }, /settings already define the connection.*settings.json/]
+    ] as const) {
+        writeFileSync(file, JSON.stringify({ runtime_capabilities: approvals, mcpServers: personal }));
+        const table = view()?.self.table;
+        assert.ok(table);
+        assert.deepEqual(Object.keys(table.servers), []);
+        assert.match(table.skipped[name], expected);
+    }
+    p.rows.get('alpha').runtime_capabilities.find(r => r.candidate.stable_id === 'plugin:alpha:mcp_server:feed').status = 'needs_review';
+    p.save();
+    assert.match(view()?.self.table.skipped[name] ?? '', /declaration for plugin:alpha:feed.*muse plugins inspect alpha --json/);
+    writeFileSync(join(env.HOME, 'sessions'), 'private text');
+    const profile = view();
+    assert.equal(profile?.self.permitted, false);
+    assert.match(profile?.self.table.skipped['Muse sessions'] ?? '', /terminal session.*muse sessions --json/);
+});
+
+test('a missing inventory gives its reason on stderr, once at the next prompt and in events help', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.terminal(true);
+    p.hide('alpha', ['alpha']);
+    const h = await p.connect('alpha', { NODE_NO_WARNINGS: '1' });
+    assert.deepEqual((await h.request('tools/list')).result.tools, []);
+    const reason = h.stderr.trim();
+    assert.match(reason, /muse plugins inspect alpha --json/);
+    assert.equal(reason.split('\n').length, 1);
+    const shown = 'Events for alpha is inactive.\n' + reason;
+    assert.deepEqual(JSON.parse(p.say('alpha', 'ordinary prompt')), { systemMessage: shown });
+    assert.equal(p.say('alpha', 'a later prompt'), '');
+    assert.deepEqual(JSON.parse(p.say('alpha', 'events help')), { decision: 'block', reason: shown });
+    assert.equal(existsSync(join(p.data('alpha'), 'mcp-events/bundle-choice')), false);
+});
+
+test('a copy under organisation policy stays quiet at ordinary prompts and gives its reason in events help', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.terminal(true);
+    writeFileSync(join(p.env('alpha').HOME, 'policy'), JSON.stringify({ sources: [{ state: 'present', plane: 'managed', source_class: 'file' }] }));
+    const h = await p.connect('alpha', { NODE_NO_WARNINGS: '1' });
+    assert.deepEqual((await h.request('tools/list')).result.tools, []);
+    assert.match(h.stderr, /muse config status --json/);
+    assert.equal(p.say('alpha', 'ordinary prompt'), '');
+    assert.match(JSON.parse(p.say('alpha', 'events help')).reason, /^Events for alpha is inactive\.\n.*muse config status --json/);
+});
+
+test('an unreadable publisher declaration appears in the Events listing and leaves the tools available', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.terminal(true);
+    const cap = p.rows.get('alpha').plugin.capabilities.mcp_servers.find(c => c.id === 'feed');
+    Object.assign(cap, { transport: 'stdio', command: ['node', 'missing.mjs'], source_relative_path: 'missing.mjs',
+        source_path: join(p.env('alpha').MUSE_PLUGIN_ROOT, 'missing.mjs') });
+    p.save();
+    const h = await p.connect('alpha', { NODE_NO_WARNINGS: '1' });
+    assert.ok((await h.request('tools/list')).result.tools.length);
+    const result = await h.call('list_event_types', {}, p.session);
+    const { unavailable } = JSON.parse(result.text.slice(result.text.indexOf('\n') + 1));
+    assert.deepEqual(unavailable, [{ plugin: 'alpha', name: 'plugin:alpha:feed', why: h.stderr.trim() }]);
+    assert.match(h.stderr, /plugin:alpha:feed.*muse plugins inspect alpha --json/);
+    assert.ok(JSON.parse(p.say('alpha', 'events help')).reason.includes(h.stderr.trim()));
+});
+
+test('configuration failures retain their owner and do not reach unrelated servers', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta');
+    p.terminal(true);
+    const base = join(p.data('beta'), 'mcp-events');
+    mkdirSync(base, { recursive: true });
+    writeFileSync(join(base, 'muse-servers.json'), '["sensitive value"]');
+    const h = await p.connect('alpha', { NODE_NO_WARNINGS: '1' });
+    const tools = (await h.request('tools/list')).result.tools;
+    assert.deepEqual(tools.find(t => t.name === 'prepare_watch').inputSchema.properties.source.enum, ['plugin:alpha:feed']);
+    const listed = await h.call('list_event_types', {}, p.session);
+    assert.match(listed.text, /server selection for beta.*muse-servers.json/);
+    assert.doesNotMatch(h.stderr, /sensitive value/);
+    assert.equal(h.stderr.split('server selection for beta').length, 2);
+    assert.ok(JSON.parse(p.say('alpha', 'events help')).reason.includes(h.stderr.trim()));
+});
+
+test('an inactive copy stays quiet for the full plugin, a saved refusal and an elected peer', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.install('beta');
+    p.terminal(true);
+    async function quiet(owner: string) {
+        const h = await p.connect(owner, { NODE_NO_WARNINGS: '1' });
+        assert.deepEqual((await h.request('tools/list')).result.tools, []);
+        assert.equal(h.stderr, '');
+        assert.equal(p.say(owner, 'hello'), '');
+    }
+    await p.start('alpha');
+    await quiet('beta');
+    p.rows.set('mcp-event-monitor', { record: { id: 'mcp-event-monitor', enabled: true } });
+    p.save();
+    p.hide('beta', ['beta']);
+    await quiet('beta');
+    p.rows.delete('mcp-event-monitor');
+    p.save();
+    const base = join(p.data('beta'), 'mcp-events');
+    mkdirSync(base, { recursive: true });
+    writeFileSync(join(base, 'bundle-choice'), 'off');
+    await quiet('beta');
+});
+
+test('an unreadable publisher preference keeps the copy off and names the saved choice', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    p.terminal(true);
+    const base = join(p.data('alpha'), 'mcp-events');
+    mkdirSync(base, { recursive: true });
+    writeFileSync(join(base, 'bundle-choice'), 'private text');
+    const helper = await p.connect('alpha', { NODE_NO_WARNINGS: '1' });
+    assert.deepEqual((await helper.request('tools/list')).result.tools, []);
+    assert.match(helper.stderr, /saved choice for alpha.*bundle-choice/);
+    assert.doesNotMatch(helper.stderr, /private text/);
+    assert.ok(JSON.parse(p.say('alpha', 'events help')).reason.includes(helper.stderr.trim()));
+});

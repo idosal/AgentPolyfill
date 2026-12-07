@@ -49,7 +49,7 @@ const hiddenFile=path.join(path.dirname(process.argv[1]),'hidden');
 const hidden=fs.existsSync(hiddenFile)?JSON.parse(fs.readFileSync(hiddenFile)):[];
 const args=process.argv.slice(2);
 const data=args[0]==='sessions'?{sessions:JSON.parse(fs.readFileSync(path.join(home,'sessions')))}:
-args[0]==='config'?{sources:[{state:'absent'}]}:args[1]==='list'?{plugins:Object.values(rows)}:
+args[0]==='config'?(fs.existsSync(path.join(home,'policy'))?JSON.parse(fs.readFileSync(path.join(home,'policy'))):{sources:[{state:'absent'}]}):args[1]==='list'?{plugins:Object.values(rows)}:
 args[1]==='inspect'&&!hidden.includes(args[2])?rows[args[2]]:undefined;
 if(!data)process.exit(1);
 console.log(JSON.stringify(data));

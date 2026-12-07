@@ -21,6 +21,8 @@ Approved copies can share one tool for their combined origins. A plugin can set
 `"combine": false` to serve its own list separately. Installing and enabling the
 full `mcp-server-cards` plugin turns the copies off.
 
+If the copy cannot read the workspace server settings or confirm its plugin with Muse, it offers no tools. Its prompt hook shows the reason once in a session and the server writes it to stderr. Where the organisation's Muse policy is what the copy cannot confirm, the hook stays quiet at ordinary prompts. Type `cards help` to see what to check.
+
 ## Turn it off
 
 In Muse Code, type `turn off cards for <plugin>` or `turn on cards for <plugin>`

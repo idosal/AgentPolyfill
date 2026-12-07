@@ -28,6 +28,8 @@ export interface CopyOptions {
     decline?: string;
     /** Additional approved hooks. The kit always requires the preference prompt hook. */
     hooks?: Readonly<Record<string, { event: string; tool?: string }>>;
+    /** Text listing that includes inventory warnings in its answer. */
+    listing?: string;
     skipSetting?: string;
     isSelf?: (arg: string) => boolean;
 }
@@ -51,6 +53,7 @@ export interface OwnerScope {
     dataDir: string;
     state: string;
     servers: Record<string, Connection>;
+    skipped?: Record<string, string>;
     ask: boolean;
 }
 

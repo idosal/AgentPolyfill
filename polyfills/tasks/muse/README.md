@@ -43,4 +43,6 @@ Set `"ask": true` in `lib/tasks/bundle.json` to ask before serving, or
 newest version, then the first plugin ID for a tie. A unique server uses its declared name.
 A repeated name appears as `<plugin>/<server>`. An enabled `mcp-task-monitor` takes precedence.
 
+When the copy cannot confirm its plugin or read the workspace server settings, the prompt hook explains why it is inactive. Type `tasks help` to see the reason.
+
 [Bundle manifest](bundle-manifest.json) · [State and off switches](bundle/README.md)

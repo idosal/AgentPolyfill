@@ -35,14 +35,14 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
             const prefix = 'plugin:' + m.owner + ':';
             const servers = Object.fromEntries(Object.entries(m.table.servers)
                 .filter(([name]) => name.startsWith(prefix)).map(([name, cfg]) => [name.slice(prefix.length), cfg]));
-            return [{ owner: m.owner, base: m.base, env, table: { servers, skipped: {} } }];
+            return [{ owner: m.owner, base: m.base, env, table: { servers, skipped: {} }, skipped: m.table.skipped }];
         });
         const { table, sourceOf } = mergeServerTables(members);
-        const routes = members.map(({ owner, base, env }) => {
+        const routes = members.map(({ owner, base, env, skipped }) => {
             const servers = Object.fromEntries(Object.entries(table.servers).filter(([name]) => sourceOf(name)?.owner === owner));
             const policy = [env.MCP_FILES_SKIP, env.MCP_FILES_DIR, env.MCP_FILES_MAX_MB, env.MCP_FILES_ORIGINS, env.MCP_FILES_CONNECT_TIMEOUT_MS];
             const binding = JSON.stringify([serving, owner, servers, policy]);
-            return { owner, base, env, binding, table: { servers, skipped: {} } };
+            return { owner, base, env, binding, table: { servers, skipped: {} }, skipped };
         });
         return { routes, sourceOf };
     }
@@ -96,7 +96,7 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 if (name === DEFAULT_TOOL_NAMES.list) {
                     const lists = await Promise.all(view.routes.map(async route => {
                         const result = await appFor(route).call(name, args, ctx);
-                        return route.owner + '\n' + result.text;
+                        return [route.owner, result.text, ...Object.values(route.skipped)].join('\n');
                     }));
                     return { text: lists.join('\n\n') };
                 }

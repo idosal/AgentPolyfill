@@ -1,8 +1,9 @@
-import { readFileSync, writeSync } from 'node:fs';
-import { basename } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { Family } from '../../../core/src/bundle/family.ts';
 import { bundleClaims } from './claims.ts';
-import { copyHooks, inventory } from './inventory.ts';
+import { copyHooks, inventory, ownData, warnOnce } from './inventory.ts';
 import { bundleChoice, helpNotice } from './policy.ts';
 import type { BundleOptions, Json, Listener, MuseHost } from './types.ts';
 
@@ -38,17 +39,44 @@ export async function runMuseBundle(family: Family, options: BundleOptions, host
         if (hook?.tool && input.tool_name !== 'mcp__' + prefix + '__' + hook.tool) return;
     }
     let view;
-    try { view = inventory(copy, host, env, options.executable); }
-    catch { /* An unknown host profile cannot authorize service. */ }
+    const issues = new Set<string>(), onRequest = new Set<string>();
+    try { view = inventory(copy, host, env, options.executable, (reason, asked) => (asked ? onRequest : issues).add(reason)); }
+    catch { issues.add('This copy cannot confirm the Muse plugin inventory, so run muse plugins list --json to check the installation.'); }
+    const inactive = (reasons: Iterable<string>) => [`${label} for ${env.MUSE_PLUGIN_ID} is inactive.`, ...reasons].join('\n');
+    // An unprompted notice appears once in a session. A copy with nowhere to record that shows none.
+    function firstNotice(reason: string) {
+        const data = ownData(env), session = env.MUSE_SESSION_ID;
+        if (!data || !session) return false;
+        try {
+            const dir = join(data, family.names.data);
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
+            const file = join(dir, 'notice-' + createHash('sha256').update(reason).digest('hex').slice(0, 16));
+            try { if (readFileSync(file, 'utf8') === session) return false; } catch { /* Nothing was shown yet. */ }
+            writeFileSync(file, session, { mode: 0o600 });
+            return true;
+        } catch { return false; }
+    }
+    const prompt = String(input.prompt ?? '').trim().toLowerCase();
+    const help = prompt === key + ' help';
 
     const name = env.MUSE_PLUGIN_ID + '-' + key;
     const identity = { name, title: name, version };
-    const quiet = () => listen({
-        ...identity, instructions: '', tools: () => [], endAfterList: true,
-        call: async () => ({ text: label + ' is inactive.', isError: true }), onClose: () => process.exit(0)
+    const quiet = (reason = '') => listen({
+        ...identity, instructions: reason, tools: () => [], endAfterList: true,
+        call: async () => ({ text: reason || label + ' is inactive.', isError: true }), onClose: () => process.exit(0)
     });
     if (!view) {
-        if (!event) quiet();
+        const all = [...issues, ...onRequest];
+        if (!event) {
+            all.forEach(warnOnce);
+            quiet(all.join('\n'));
+        } else if (event === 'UserPromptSubmit' && env.MUSE_THREAD_ID === env.MUSE_SESSION_ID && all.length) {
+            const owner = env.MUSE_PLUGIN_ID.toLowerCase();
+            const choice = [`turn on ${key} for`, `turn off ${key} for`, options.decline ?? `skip ${key} for`]
+                .some(prefix => prompt === prefix + ' ' + owner || prompt === prefix + ' ' + owner + '.');
+            if (help || choice) process.stdout.write(JSON.stringify({ decision: 'block', reason: inactive(all) }));
+            else if (issues.size && firstNotice([...issues].join('\n'))) process.stdout.write(JSON.stringify({ systemMessage: inactive(issues) }));
+        }
         return;
     }
     const { self, session, members } = view;
@@ -56,23 +84,36 @@ export async function runMuseBundle(family: Family, options: BundleOptions, host
         // A bare decline belongs to one family. Use a named decline when the owner carries several.
         const consent = (member: typeof self) => member.otherCopies || options.decline ? copy :
             { family, options: { ...options, decline: 'not now for' } };
-        const prompt = String(input.prompt ?? '');
-        if (prompt.trim().toLowerCase() === key + ' help') {
+        if (help) {
             // A single hook prints the explanation for every participating owner.
             if (members.some(m => m.owner < self.owner)) return;
-            const reason = members.map(m => helpNotice(consent(m), m.owner, m.permitted)).join('\n\n');
+            const reasons = new Set([...issues, ...members.filter(m => m.permitted).flatMap(m => Object.values(m.table.skipped))]);
+            const reason = [...members.map(m => helpNotice(consent(m), m.owner, m.permitted)), ...reasons].join('\n\n');
             process.stdout.write(JSON.stringify({ decision: 'block', reason }));
             return;
         }
-        const notice = bundleChoice(consent(self), self.base, self.owner, prompt, true, members.map(m => m.owner), self.ask);
+        const notice = bundleChoice(consent(self), self.base, self.owner, String(input.prompt ?? ''), true, members.map(m => m.owner), self.ask);
         if (notice) {
+            if ('reason' in notice) {
+                const reasons = new Set([...issues, ...Object.values(self.table.skipped)]);
+                notice.reason = [notice.reason, ...reasons].join('\n');
+            }
             process.stdout.write(JSON.stringify(notice));
             return;
         }
     }
+    if (help && event === 'UserPromptSubmit' && env.MUSE_THREAD_ID === session && issues.size && !view.interactive) {
+        process.stdout.write(JSON.stringify({ systemMessage: [...issues].join('\n') }));
+        return;
+    }
     // A leader can still deliver another owner's notices after its own permission is withdrawn.
     if (!self.permitted && (!event || !view.interactive || !members.some(m => m.permitted))) {
-        if (!event) quiet();
+        if (!event) {
+            issues.forEach(warnOnce);
+            quiet([...issues].join('\n'));
+        } else if (event === 'UserPromptSubmit' && issues.size && env.MUSE_THREAD_ID === session && firstNotice([...issues].join('\n'))) {
+            process.stdout.write(JSON.stringify({ systemMessage: inactive(issues) }));
+        }
         return;
     }
     if (event && !options.hook) return;
@@ -89,8 +130,10 @@ export async function runMuseBundle(family: Family, options: BundleOptions, host
 
     const scopes = members.filter(m => owners.includes(m.owner)).map(m => ({
         owner: m.owner, id: m.owner, root: m.root, folder: m.folder, state: m.base, dataDir: m.dataDir,
-        servers: m.table.servers, ask: m.ask
+        servers: m.table.servers, ...(Object.keys(m.table.skipped).length && { skipped: m.table.skipped }), ask: m.ask
     }));
+    const reasons = new Set(scopes.flatMap(s => Object.values(s.skipped ?? {})));
+    reasons.forEach(warnOnce);
     const held = new Set(owners);
     async function release(owner: string) {
         if (!held.delete(owner)) return;
@@ -126,10 +169,13 @@ export async function runMuseBundle(family: Family, options: BundleOptions, host
     }
     const allowed = new Set(options.tools);
     listen({
-        ...identity, instructions: service.instructions,
+        ...identity, instructions: [service.instructions, ...[...reasons].map(reason => 'Not available: ' + reason)].join('\n'),
         tools: () => service.tools().filter(t => allowed.has(t.name)),
-        call: (tool, args, meta) => allowed.has(tool) ? service.call(tool, args, meta) :
-            Promise.resolve({ text: 'Unknown ' + label + ' tool.', isError: true }),
+        async call(tool, args, meta) {
+            if (!allowed.has(tool)) return { text: 'Unknown ' + label + ' tool.', isError: true };
+            const result = await service.call(tool, args, meta);
+            return tool === options.listing && reasons.size ? { ...result, text: [result.text, ...reasons].join('\n') } : result;
+        },
         onClose
     });
 }

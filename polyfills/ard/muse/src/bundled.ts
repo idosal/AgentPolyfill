@@ -61,7 +61,7 @@ useMuseHost()
 if (/^(true|on|yes)$/i.test(process.env[ard.off] ?? '')) process.env[ard.off] = '1'
 // The kit matches the approved executable by basename. The release marker identifies its contents.
 await runMuseBundle({ ...ard, marker: 'ard-bundle.mjs' }, {
-  executable: fileURLToPath(import.meta.url), version: marker.version, tools: [discover],
+  executable: fileURLToPath(import.meta.url), version: marker.version, tools: [discover], listing: discover,
   description: owner => `Muse Code can look up the origins ${owner} lists and show the MCP servers they publish.`,
   serve,
 })

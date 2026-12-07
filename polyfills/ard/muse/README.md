@@ -28,3 +28,5 @@ List up to 64 HTTPS origins in `lib/ard/bundle.json`. HTTP is also allowed on lo
 The copy offers `ard_copy_discover`. Registry search is unavailable on Muse Code. Type `ard help` for per-plugin controls. See the [installed copy’s README](bundle/README.md).
 
 Muse Code 1.4.25 lists ARD and Events together and gives the full ARD plugin precedence. With ARD as the plugin’s only copy, its terminal shows the setup notice and accepts the help, decline, turn-on and turn-off phrases.
+
+When the copy cannot confirm its plugin or read the workspace server settings, the prompt hook explains why it is inactive. Type `ard help` to see the reason.

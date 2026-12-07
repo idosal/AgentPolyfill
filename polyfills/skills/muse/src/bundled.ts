@@ -37,7 +37,7 @@ await runMuseBundle(launcher, {
             try {
                 const view = inventory({ family: launcher, options }, museHost, process.env, options.executable);
                 return new Map(view?.members.filter(m => m.permitted && (m === view.self || (m.combine && view.self.combine)))
-                    .map(m => [m.owner, m.table.servers]));
+                    .map(m => [m.owner, m.table]));
             } catch { return new Map(); }
         }
         return skillsService(scopes, session, options.version, current, relinquish);

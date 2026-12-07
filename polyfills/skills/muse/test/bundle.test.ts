@@ -184,3 +184,13 @@ test('an inactive launcher reaps crashed catalog writers and preserves a persona
     assert.equal(existsSync(join(native, first.folder)), false);
     assert.equal(readFileSync(personal, 'utf8'), 'My own guide');
 });
+
+test('the skill listing explains when Muse cannot inspect another participating plugin', async t => {
+    const { p, install, start } = copies(t);
+    for (const owner of ['alpha', 'beta']) install(owner);
+    p.hide('alpha', ['beta']);
+    const listing = await start('alpha').call('list_skills', {}, p.session);
+    const rows = JSON.parse(listing.text);
+    assert.ok(rows.some(row => row.server === 'beta' && row.unavailable.includes('muse plugins inspect beta --json')));
+    assert.ok(rows.some(row => row.source === 'plugin:alpha:feed'));
+});

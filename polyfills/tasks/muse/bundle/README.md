@@ -23,6 +23,8 @@ Copies coordinate under `~/.local/share/muse/tasks-claims/` and keep session loc
 and your saved answer under `plugins/data/<plugin>/mcp-task-monitor/`.
 If you set `XDG_DATA_HOME`, it replaces `~/.local/share`.
 
+If the copy cannot read the workspace server settings or confirm its plugin with Muse, it offers no tools. Its prompt hook shows the reason once in a session and the server writes it to stderr. Where the organisation's Muse policy is what the copy cannot confirm, the hook stays quiet at ordinary prompts. Type `tasks help` to see what to check.
+
 ## Turn it off
 
 Type `turn off tasks for <plugin>` in the Muse terminal and open a new session.

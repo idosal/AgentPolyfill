@@ -23,6 +23,8 @@ Muse keeps the plugin’s answer and session locks in
 in `~/.local/share/muse/ard-claims/`. If set, `$XDG_DATA_HOME` replaces
 `~/.local/share`. Discovery results are returned as text.
 
+If the copy cannot read the workspace server settings or confirm its plugin with Muse, it offers no tools. Its prompt hook shows the reason once in a session and the server writes it to stderr. Where the organisation's Muse policy is what the copy cannot confirm, the hook stays quiet at ordinary prompts. Type `ard help` to see what to check.
+
 ## Turn it off
 
 In Muse Code, type `turn off ard for <plugin>` or `turn on ard for <plugin>`

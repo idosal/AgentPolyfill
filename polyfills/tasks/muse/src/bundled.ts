@@ -35,7 +35,7 @@ await runMuseBundle(launcher, {
             const now = view();
             if (!now?.self.permitted || now.self.combine !== self.combine) return new Map();
             return new Map(now.members.filter(m => m.permitted && (m === now.self || (now.self.combine && m.combine)))
-                .map(m => [m.owner, m.table.servers]));
+                .map(m => [m.owner, m.table]));
         });
     }
 });
