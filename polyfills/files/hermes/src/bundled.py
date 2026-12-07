@@ -65,7 +65,8 @@ def serve(publication, members):
         revision = {**config, "members": tuple(_runtime.approval_settings(table) for table in tables)}
         return config, deepcopy((revision, grants, profile.get("plugins", {}).get("entries", {}).get(FILES.full)))
 
-    publication.files_command, close = _runtime.command_runtime(leader.ctx, configuration, leader.command_name)
+    publication.files_command, close = _runtime.command_runtime(leader.ctx, configuration, leader.command_name,
+                                                                share_saved_files=True)
     return close
 
 

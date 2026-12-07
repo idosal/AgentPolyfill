@@ -12,12 +12,12 @@
     {
       "from": "bundle/__init__.py",
       "to": "__init__.py",
-      "sha256": "24d6674e0aecddc7b871bbd3f3ecb54cbd2c621873ffde7501099af97b41f07e"
+      "sha256": "eb686b1f3e3f38b118f043d180b73ebf543ed577507b3fa96a517a3fd9aa1aa6"
     },
     {
       "from": "plugin/__init__.py",
       "to": "_runtime.py",
-      "sha256": "274588da1e75d72c00cf51bac944cf5ac5d273e210a799a2a038cf9fd64af3a0"
+      "sha256": "0eb430c7a5d83f4e4b50bde0c6febcf8df3677ea787d5cf2dd89b38b086d0248"
     },
     {
       "from": "plugin/_family.py",
@@ -52,7 +52,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "f0c7492dd4d86e4d9a4b431ea0653b223e1915b0d51cff525e6687a5e9f988a1"
+      "sha256": "b7a6c8f1fb188d6a9bdd59cc191d942dce7142c27126e816f007ed6b5ede7412"
     },
     {
       "from": "bundle/version.json",

@@ -55,9 +55,11 @@ class Session(unittest.TestCase):
                 tick.set()
 
         self.enterContext(patch.object(plugin, "Event", Sweep))
+        self.hooks = {}
         self.ctx = SimpleNamespace(
             get_config=self.options.get, ask_choice=self.yes,
             register_command=lambda _, fn, **kw: setattr(self, "command", fn),
+            register_hook=lambda name, fn: (self.hooks.setdefault(name, []).append(fn), SimpleNamespace(dispose=lambda: None))[1],
             on_unload=self.addCleanup)
         plugin.register(self.ctx)
 
@@ -82,6 +84,19 @@ class Session(unittest.TestCase):
     def yes(self, question, choices):
         self.questions.append(question)
         return choices[-1]
+
+    def test_saved_file_path_reaches_the_next_turn_once(self):
+        def context(sid="original"):
+            return [reply["context"] for hook in self.hooks["pre_llm_call"]
+                    if (reply := hook(session_id=sid, parent_session_id=None))]
+
+        self.assertIn("orders.csv", self.command("call shop export_orders"))
+        saved, = sorted((self.home / "mcp-files").rglob("*.csv"))
+        self.assertEqual(context("other"), [])
+        receipt, = context()
+        self.assertIn(str(saved), receipt)
+        self.assertNotIn("id,total", receipt)
+        self.assertEqual(context(), [])
 
     def test_early_typed_yes(self):
         self.ctx.ask_choice = lambda q, choices: (self.questions.append(choices), plugin.YES)[1]

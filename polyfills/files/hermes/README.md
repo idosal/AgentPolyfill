@@ -94,7 +94,8 @@ cannot call the tool. Hermes may keep the command and its arguments in history.
 
 You run the command; the model doesn't. Hermes lets a plugin ask only from a command a
 person runs, so the plugin offers the model no tool. It works where Hermes has a chooser
-for plugin commands: the classic CLI and the terminal UI.
+for plugin commands: the classic CLI and the terminal UI. After a file saves, the model
+receives its full local path on the next turn in the same chat.
 
 To try it without a server of your own, run the test server from a clone of the repository,
 add it to `mcp_servers` and name it in the settings above:
@@ -178,7 +179,8 @@ For a plugin named `weather`, use `/weather-files servers`, `describe` or
 `call`. With no arguments, `/weather-files` changes your preference.
 The newest participating copy provides the group's command, with plugin name
 order breaking version ties. Another member's command tells you which command
-serves the group. Each transfer still uses the Hermes chooser. Downloads and logs
+serves the group. You approve each transfer in the Hermes chooser. After a file
+saves, the model receives its full local path on the next turn in the same chat. Downloads and logs
 live under `$HERMES_HOME/bundled-files/<server-owner>/`, including when another
 plugin leads the group. Hermes resolves conflicts between server declarations
 before a copy reads the registered servers.

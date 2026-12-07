@@ -46,6 +46,7 @@ class Session:
     running: int = 0
     used: float = field(default_factory=time.monotonic)
     targets: list = field(default_factory=list)
+    file_receipts: list[str] = field(default_factory=list)
     sequence: int = 0
 
 
@@ -144,24 +145,35 @@ def register(ctx):
                     deepcopy({k: stored_settings.get(k) for k in SETTINGS}))
         return config, revision
 
-    command, close = command_runtime(ctx, configuration)
+    command, close = command_runtime(ctx, configuration, share_saved_files=True)
     ctx.register_command("mcp-files", command,
                          description="Call an MCP server's tool and save the files it returns (experimental)",
                          args_hint=USAGE)
     ctx.on_unload(close)
 
 
-def command_runtime(ctx, configuration, name="mcp-files"):
+def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=False):
     """One session pool for a command. Retiring the command also retires its pending approvals."""
     from gateway.session_context import get_session_env
 
     usage = USAGE.replace("/mcp-files", "/" + name)
     lock = Lock()
     stopping = Event()
-    # One current durable session per route. Idle sessions retain only their target memory.
+    # One current durable session per route, including its redaction history and pending receipts.
     sessions = {}
     # Each command's question queue, and the servers it was started with.
     requests = {}
+
+    def next_turn(session_id=None, parent_session_id=None, **kwargs):
+        if parent_session_id:
+            return
+        key = get_session_env("HERMES_SESSION_KEY", "")
+        with lock:
+            session = sessions.get(key)
+            if session and session.sid == session_id and session.file_receipts:
+                context = "\n\n".join(session.file_receipts)
+                session.file_receipts.clear()
+                return {"context": context}
 
     def host(method, params):
         if method != "ask":
@@ -248,7 +260,7 @@ def command_runtime(ctx, configuration, name="mcp-files"):
                     if session.child and (session.child.closed or idle >= IDLE):
                         children.append(session.child)
                         session.child = None
-                    if idle >= MEMORY_IDLE or (not session.child and not session.targets):
+                    if idle >= MEMORY_IDLE or (not session.child and not session.targets and not session.file_receipts):
                         session.targets = []
                         del sessions[key]
             for child in children:
@@ -278,13 +290,19 @@ def command_runtime(ctx, configuration, name="mcp-files"):
         def call():
             try:
                 result = child.request("call", {"tool": tool, "args": args, "id": rid, "config": config}, timeout=QUESTION_WAIT + 6 * 60)
+                text = result.get("text", "")
                 with lock:
+                    if share_saved_files and tool == "call_file_tool" and sessions.get(key) is session:
+                        # FilesApp's redacted receipt precedes the last paragraph introducing the
+                        # publisher's response. The publisher's own blocks live in result["content"].
+                        receipt = text.rpartition("\n\n")[0]
+                        if '\n- saved: "' in receipt:
+                            session.file_receipts.append(receipt)
                     # Python callers can resume in a different order from the Node replies.
                     if sessions.get(key) is session and session.child is child and result["sequence"] > session.sequence:
                         session.sequence = result["sequence"]
                         session.targets = result["targets"]
-                parts = [result.get("text", "")] + [b.get("text", json.dumps(b, ensure_ascii=False))
-                                                    for b in result.get("content", [])]
+                parts = [text] + [b.get("text", json.dumps(b, ensure_ascii=False)) for b in result.get("content", [])]
                 output = "\n".join(p for p in parts if p)
             except Exception as exc:  # noqa: BLE001
                 output = f"{name} could not finish: {exc}"
@@ -308,6 +326,8 @@ def command_runtime(ctx, configuration, name="mcp-files"):
 
     def close():
         stopping.set()
+        if context_hook is not None:
+            context_hook.dispose()
         with lock:
             children = [s.child for s in sessions.values() if s.child]
             requests.clear()
@@ -317,5 +337,6 @@ def command_runtime(ctx, configuration, name="mcp-files"):
         for child in children:
             child.close()
 
+    context_hook = ctx.register_hook("pre_llm_call", next_turn) if share_saved_files else None
     _helper.spawn(reap, name=f"hermes-{name}-idle")
     return command, close

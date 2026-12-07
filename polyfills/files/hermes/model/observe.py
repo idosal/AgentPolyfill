@@ -124,6 +124,7 @@ def observe(pages, answers, change=None, lapse=False, field="grant"):
 
     ctx = SimpleNamespace(get_config=lambda k, default: ["shop"] if k == "servers" else default,
                           ask_choice=ask, register_command=lambda _, fn, **kw: setattr(ctx, "command", fn),
+                          register_hook=lambda *_: SimpleNamespace(dispose=lambda: None),
                           on_unload=lambda fn: setattr(ctx, "unload", fn))
     with patch.dict("os.environ", {"MCP_FILES_OFF": "0"}), patch.object(plugin._servers, "raw_config", config), \
          patch.object(plugin._helper, "Helper", Helper), patch.object(plugin._helper, "find_node", return_value=("node", "")), \
