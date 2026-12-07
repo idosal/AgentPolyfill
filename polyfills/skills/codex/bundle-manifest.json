@@ -4,7 +4,7 @@
   "version": "0.1.10",
   "folder": "lib/skills",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "8592a904bbc16375715c45f7a55556272c267c58ddadff8e6ce622a27bcc9a77" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "b520dbc284797a42bde2f3f2787cbc39036f577ac888cc4368f40ab0b2b7dce2" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "16adf80edb7a3761f50e29940d4d201fe567b84f160a67c0ab7f40276af0a3ce" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "aa5143dc86c32c39ea447ee4b33622740bbf570637a7156e047925f413b46180" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

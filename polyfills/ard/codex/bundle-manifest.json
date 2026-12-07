@@ -4,7 +4,7 @@
   "version": "0.1.5",
   "folder": "lib/ard",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "ed8dd398cbebb7f067b12ff7aa956d86589fa8920a6a9285fe0959ec26622b3b" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "4eb41f97e2960ee2ed1ab663270b788b461e09fc6aadd853f485da8bcab80a5c" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "93c0974b7350542a2191a647d295c7b273b691ca1ea7d0ca9617f73503a9228f" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

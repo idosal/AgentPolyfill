@@ -791,7 +791,7 @@ function createInventory(family2, options2, choices) {
     for (const row of enabled) {
       const plugin = installedCopy(row, home, path);
       if (plugin && bundleEntry(plugin) === path) {
-        owner = plugin;
+        owner = { ...plugin, copyFolder: dirname3(path) };
         break;
       }
     }
@@ -837,7 +837,7 @@ function createInventory(family2, options2, choices) {
         if (!isDeepStrictEqual(controls(plugin), ownControls)) return fallback;
         const version2 = versionAt(file);
         const defaultEntry = !settings2.ask && newest(version2, directChoiceVersion) <= 0 ? file : void 0;
-        candidates.push({ plugin: { ...plugin, defaultEntry }, version: version2 });
+        candidates.push({ plugin: { ...plugin, copyFolder: dirname3(file), defaultEntry }, version: version2 });
       }
       if (!candidates.some((c) => c.plugin.id === owner.id) || new Set(candidates.map((c) => c.plugin.name)).size !== candidates.length) return fallback;
       candidates.sort((a, b) => newest(a.version, b.version) || (a.plugin.name < b.plugin.name ? -1 : 1));
