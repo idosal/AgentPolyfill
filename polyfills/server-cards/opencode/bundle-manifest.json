@@ -5,7 +5,7 @@
   "folder": "vendor/server-cards",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "317db3f6438b68552a339c10b42dc320c3b9bd43bb65864109002bc1f0b61e40" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "57d0c11d13245bc30b607866b3060a277f12a83053febf163f257435f9c51323" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "803fa7a504944ea87416da3a70ba50463a95c83eff6d9c7afefd462ec48b718f" },
     { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "c54930b5b8c829a413f83ba2ee2ebb476fcb71891139a3e9cf0f4739345aae48" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "fac5ad3a6f8433d7b69a070c26b42ae5d4f934dd6582bfacfd25783f85fb52e8" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },

@@ -56,6 +56,7 @@ export class OpenCodeServers {
     #registered?: Promise<unknown>;
     #declared?: Declared;
     #reported = new Set<string>();
+    #unconfirmed?: { warned: boolean };
 
     constructor(ctx: Context, declared?: Declared) {
         this.#ctx = ctx;
@@ -71,10 +72,14 @@ export class OpenCodeServers {
     async applied(timeoutMs = 30000): Promise<void> {
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), timeoutMs);
+        const hasServers = async () => {
+            const table = this.#declared ? await this.#ownerTable(this.#declared, 'readiness') : await this.table();
+            return Object.keys(table.servers).length > 0;
+        };
         try {
             const events = this.#ctx.event.subscribe({ types: ['mcp.status.changed', 'config.updated'], signal: ac.signal });
-            if (Object.keys((await this.table()).servers).length) return;
-            for await (const _ of events) if (Object.keys((await this.table()).servers).length) return;
+            if (await hasServers()) return;
+            for await (const _ of events) if (await hasServers()) return;
         } catch {
             // aborted (the time is up), or no event stream: go on with what is there
         } finally {
@@ -84,15 +89,7 @@ export class OpenCodeServers {
     }
 
     async table(): Promise<ServerTable> {
-        if (this.#declared) {
-            const table = await this.#ownerTable(this.#declared);
-            for (const why of Object.values(table.skipped)) {
-                if (this.#reported.has(why)) continue;
-                this.#reported.add(why);
-                process.stderr.write(why + '\n');
-            }
-            return table;
-        }
+        if (this.#declared) return this.#ownerTable(this.#declared);
         // A transform that only looks: OpenCode replays it whenever it rebuilds its MCP configuration.
         this.#registered ??= this.#ctx.mcp.transform((editor) => {
             this.#configs = editor.list().map(([name, cfg]) => [name, structuredClone(cfg) as McpServerConfig] as const);
@@ -108,7 +105,10 @@ export class OpenCodeServers {
         return this.#table(this.#configs, statuses);
     }
 
-    async #ownerTable(declared: Declared): Promise<ServerTable> {
+    async #ownerTable(declared: Declared, purpose: 'lookup' | 'readiness' = 'lookup'): Promise<ServerTable> {
+        // Only a lookup started after a failure can report it. Readiness probes
+        // run while OpenCode is still applying the configuration.
+        const previousFailure = purpose === 'lookup' ? this.#unconfirmed : undefined;
         // Append the reader after the current transforms. Only the owner's keys are read.
         let configs: (readonly [string, McpServerConfig])[] | undefined;
         const exclusions = new Map<string, Exclusion>();
@@ -142,7 +142,20 @@ export class OpenCodeServers {
             } finally { await registration.dispose(); }
         } catch {
             table = { servers: Object.create(null), skipped: Object.create(null), retry: true };
-            table.skipped['(MCP inventory)'] = `OpenCode could not confirm the MCP configuration through ${lookup} (run opencode mcp list).`;
+            const why = `OpenCode could not confirm the MCP configuration through ${lookup} (run opencode mcp list).`;
+            table.skipped['(MCP inventory)'] = why;
+            this.#unconfirmed ??= { warned: false };
+            if (previousFailure === this.#unconfirmed && !previousFailure.warned) {
+                previousFailure.warned = true;
+                process.stderr.write(why + '\n');
+            }
+            return table;
+        }
+        this.#unconfirmed = undefined;
+        for (const why of Object.values(table.skipped)) {
+            if (this.#reported.has(why)) continue;
+            this.#reported.add(why);
+            process.stderr.write(why + '\n');
         }
         return table;
     }

@@ -5,8 +5,8 @@
   "folder": "vendor/ard",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "7bda9abdd89f7d9db7b6d68308f4cb3bc293b4a57d03024bd86b560d8cd26273" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "81c95aa441082b22c7fbb4164125bf75b4e2b39fd3d4d8439d782e915488000b" },
-    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "63954cdf8e82422b715a38a8e52ad9f2cdaef0f3aa4a40367e4ec9947c15b72b" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "d25cf225a7ecc8b94bc0b601c4a622abe83a3d9637ffc9e9386e115e2d4ccafa" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "08224718e0ce8edd9f206bc76ed59e49e21a99627d7876dd49551b4070cdddc3" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "02fa643c0dd3afa4b500fc2ba659ae4a16485a7ee058c971904f22a95fa777c5" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }

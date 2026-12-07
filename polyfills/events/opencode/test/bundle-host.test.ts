@@ -343,6 +343,37 @@ test('an unreadable MCP inventory identifies the failed lookup and retries on th
     assert.match(JSON.stringify((await servers.table()).skipped), /mcp.transform.*opencode mcp list/);
 });
 
+test('only a failed retry of an unconfirmed MCP inventory reaches stderr', async t => {
+    const w = host(t);
+    const ctx = w.context('kit');
+    const { captureDeclarations } = await import('../src/declarations.ts');
+    const { ownerContext, servers } = captureDeclarations(ctx, () => true);
+    await ownerContext.mcp.transform(e => e.set('tickets', w.cfg('tickets')));
+    const stderr = t.mock.method(process.stderr, 'write', () => true);
+    const warning = 'OpenCode could not confirm the MCP configuration through mcp.transform (run opencode mcp list).';
+
+    // During setup, list() can resolve before OpenCode calls the registered readers.
+    const startup = t.mock.method(ctx.mcp, 'list', async () => ({ data: [] }));
+    for (const table of await Promise.all([servers.table(), servers.table()])) {
+        assert.equal(table.retry, true);
+        assert.deepEqual(Object.keys(table.servers), []);
+        assert.equal(table.skipped['(MCP inventory)'], warning);
+    }
+    await servers.applied();
+    assert.equal(stderr.mock.callCount(), 0);
+    startup.mock.restore();
+    assert.deepEqual(Object.keys((await servers.table()).servers), ['tickets']);
+    assert.equal(stderr.mock.callCount(), 0);
+
+    t.mock.method(ctx.mcp, 'list', async () => ({ data: [] }));
+    await servers.table();
+    assert.equal(stderr.mock.callCount(), 0);
+    await servers.table();
+    assert.deepEqual(stderr.mock.calls.map(call => call.arguments[0]), [warning + '\n']);
+    await servers.table();
+    assert.equal(stderr.mock.callCount(), 1);
+});
+
 test('a second plugin setting the same transport cannot take the first plugin’s watch', async t => {
     const w = host(t);
     await w.load('tickets');
