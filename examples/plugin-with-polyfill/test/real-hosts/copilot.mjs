@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { command, json, owner, repo, short, tools } from './common.mjs';
@@ -14,7 +15,13 @@ export async function prepare(c) {
     process.env.COPILOT_CLI_DIST_DIR = runtime;
     c.cli = join(runtime, 'index.js');
     c.sdk = await import(pathToFileURL(join(runtime, 'copilot-sdk/index.js')));
-    command(process.execPath, [c.cli, 'plugin', 'install', c.installed]);
+    // Copilot installs by name from a marketplace; an install by path is going away.
+    const market = 'polyfill-check';
+    mkdirSync(join(c.market, '.github/plugin'), { recursive: true });
+    writeFileSync(join(c.market, '.github/plugin/marketplace.json'), JSON.stringify({ name: market, owner: { name: 'Fixture' },
+        plugins: [{ name: owner, description: 'Bundled copies under test', version: '1.0.0', source: './' + basename(c.installed) }] }, null, 2) + '\n');
+    command(process.execPath, [c.cli, 'plugin', 'marketplace', 'add', c.market]);
+    command(process.execPath, [c.cli, 'plugin', 'install', owner + '@' + market]);
     const listing = JSON.parse(command(process.execPath, [c.cli, 'plugin', 'list', '--json']));
     const entry = (listing.plugins ?? listing).find(p => p.name === owner);
     if (!entry) throw Error(JSON.stringify(listing));
@@ -31,7 +38,11 @@ function connect(c) {
         path: c.cli, workingDirectory: c.root, baseDirectory: process.env.COPILOT_HOME, args: ['--experimental', '--no-auto-update', '--disable-client-telemetry'], env: process.env }) });
 }
 export async function inspect(c, full) {
-    if (full) command(process.execPath, [c.cli, 'plugin', 'install', join(repo, 'polyfills/ard/copilot/plugin')]);
+    if (full) {
+        // The full plugin, as people install it: from this repository's marketplace.
+        command(process.execPath, [c.cli, 'plugin', 'marketplace', 'add', repo]);
+        command(process.execPath, [c.cli, 'plugin', 'install', 'ard-discovery@agent-polyfill']);
+    }
     const client = connect(c);
     try {
         const session = await client.createSession({ model: 'gpt-4.1', workingDirectory: c.root, enableConfigDiscovery: true, extensions: { enabled: true },

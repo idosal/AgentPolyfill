@@ -430,6 +430,43 @@ no tools unless the person starts Copilot with `MCP_TASKS_FALLBACK=1`.
 
 Server Cards and ARD each register an MCP server in `plugin.json`.
 
+### Publish it in a marketplace
+
+Copilot installs a plugin by name from a marketplace. Installing one by its
+path or repository still works, and Copilot warns that a later release will
+accept only installs from a marketplace. A marketplace is a repository or a
+folder with `.github/plugin/marketplace.json`:
+
+```json
+{
+  "name": "acme",
+  "owner": { "name": "Acme" },
+  "plugins": [
+    {
+      "name": "acme-deploys",
+      "description": "Deploys",
+      "version": "1.0.0",
+      "source": "./plugins/acme-deploys"
+    }
+  ]
+}
+```
+
+The person adds the marketplace once and installs from it:
+
+```bash
+copilot plugin marketplace add acme/plugins
+```
+
+```bash
+copilot plugin install acme-deploys@acme
+```
+
+A marketplace added from a folder on the machine loads the plugin from that
+folder. One added from a repository or a URL keeps its own copy of the
+plugin in Copilot's folder, and the bundled copies run from there. They work
+the same way from either.
+
 ### Offering the full install
 
 An extension asks in Copilot's own dialog, installs, and reloads plugins.

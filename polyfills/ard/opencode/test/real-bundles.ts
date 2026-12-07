@@ -69,7 +69,8 @@ try {
       await world.api('GET', '/api/skill' + location)
       const initial = await waitFor(async () => {
         const list = await inventory()
-        if (list.ids.includes('events_' + hash(owner).slice(0, 20) + '_list_event_types') && (!full || list.ids.includes('ard_discover'))) return list
+        // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
+        if (list.ids.includes('events_' + hash(owner).slice(0, 20) + '_list_event_types') && (!full || (list.ids.includes('ard_discover') && !list.ids.some(id => id.startsWith(prefix(owner)))))) return list
       }, 15000, 'installed tool inventory')
       assert.equal(initial.ids.filter(id => id.startsWith('events_' + hash(owner).slice(0, 20) + '_')).length, 6)
       assert.deepEqual(initial.ids.filter(id => id.startsWith('ard_')).sort(), full

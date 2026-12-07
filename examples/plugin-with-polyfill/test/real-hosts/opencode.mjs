@@ -35,7 +35,9 @@ export async function inspect(c, full) {
         try {
             await waitFor(async () => {
                 ({ output: { ids, servers } } = await world.api('POST', '/api/rpc/orchard/inventory' + location, { input: {} }));
-                return c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))));
+                // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
+                return c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))))
+                    && !(full && ids.some(n => n.startsWith(prefix(takeover))));
             }, 15000, 'publisher tools');
         } catch (e) { c.problem(e.message); }
         c.unique('server', servers.map(s => s.name));
