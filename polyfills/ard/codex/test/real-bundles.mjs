@@ -17,7 +17,7 @@ const owner = 'docs-kit'
 const plugin = join(market, owner)
 const proxy = 'http://127.0.0.1:1'
 const env = {
-  HOME: dir, CODEX_HOME: home, TMPDIR: dir,
+  HOME: dir, CODEX_HOME: home, TMPDIR: join(dir, 'tmp'),
   PATH: [dirname(process.execPath), ...(process.argv[2] ? [dirname(resolve(codex))] : []), process.env.PATH].join(delimiter),
   XDG_CONFIG_HOME: join(dir, 'config'), XDG_CACHE_HOME: join(dir, 'cache'), XDG_DATA_HOME: join(dir, 'data'),
   GIT_ALLOW_PROTOCOL: 'file', DISABLE_AUTOUPDATER: '1',
@@ -63,6 +63,7 @@ async function catalogs() {
 }
 
 try {
+  mkdirSync(env.TMPDIR)
   mkdirSync(home)
   writeFileSync(join(home, 'config.toml'), [
     'check_for_update_on_startup = false',

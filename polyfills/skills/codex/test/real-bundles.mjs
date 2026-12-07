@@ -18,7 +18,7 @@ const owner = 'garden';
 const plugin = join(market, owner);
 const binary = process.env.CODEX_BIN || 'codex';
 const proxy = 'http://127.0.0.1:1';
-const env = { HOME: dir, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: dir,
+const env = { HOME: dir, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: join(dir, 'tmp'),
     XDG_CACHE_HOME: join(dir, 'cache'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
     GIT_ALLOW_PROTOCOL: 'file', DISABLE_AUTOUPDATER: '1', OTEL_SDK_DISABLED: 'true',
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost' };
@@ -30,9 +30,11 @@ async function check() {
     const exited = once(child, 'close');
     let stderr = '', next = 0;
     const pending = new Map();
+    let docsStartup;
     child.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-4096); });
     createInterface({ input: child.stdout }).on('line', line => {
         const message = JSON.parse(line);
+        if (message.method === 'mcpServer/startupStatus/updated' && message.params.name === 'docs') docsStartup = message.params;
         pending.get(message.id)?.(message);
     });
     function rpc(method, params) {
@@ -54,6 +56,8 @@ async function check() {
         const { thread } = await rpc('thread/start', { cwd: dir, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only' });
         const { data } = await rpc('mcpServerStatus/list', { threadId: thread.id });
         const tools = name => Object.keys(data.find(row => row.name === name)?.tools ?? {}).sort();
+        assert.equal(docsStartup?.status, 'ready', docsStartup?.error);
+        assert.deepEqual(tools('docs'), []);
         assert.deepEqual(tools('garden-skills'), ['list_skill_directory', 'list_skills', 'load_skill', 'read_skill_file']);
         assert.equal(tools('garden-events').length, 6);
         const answer = await rpc('mcpServer/tool/call', { threadId: thread.id, server: 'garden-skills', tool: 'list_skills', arguments: {} });
@@ -73,6 +77,7 @@ async function check() {
 }
 
 try {
+    mkdirSync(env.TMPDIR);
     mkdirSync(home);
     writeFileSync(join(home, 'config.toml'), [
         'check_for_update_on_startup = false', 'model = "local"', 'model_provider = "fixture"',

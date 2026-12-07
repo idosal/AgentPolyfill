@@ -71,6 +71,8 @@ function handle(m: Json): void {
                 return;
             case 'ping':
                 return void reply({});
+            case 'tools/list':
+                return void reply({ resultType: 'complete', tools: [], ...cache(s) });
             case 'resources/list':
                 return void reply({ resultType: 'complete', resources: [], ...cache(s) });
             case 'skills/list': {

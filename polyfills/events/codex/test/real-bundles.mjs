@@ -15,7 +15,7 @@ const owners = ['alpha-kit', 'beta-kit'];
 const dir = mkdtempSync(join(tmpdir(), 'codex-bundled-'));
 const home = join(dir, 'codex');
 const market = join(dir, 'market');
-const env = { PATH: process.env.PATH, HOME: dir, CODEX_HOME: home, TMPDIR: dir, GIT_ALLOW_PROTOCOL: 'file',
+const env = { PATH: process.env.PATH, HOME: dir, CODEX_HOME: home, TMPDIR: join(dir, 'tmp'), GIT_ALLOW_PROTOCOL: 'file',
     XDG_CACHE_HOME: join(dir, 'cache'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
     DISABLE_AUTOUPDATER: '1', HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
 const config = join(home, 'config.toml');
@@ -30,6 +30,7 @@ function codex(...args) {
 }
 
 function setup(httpURL) {
+    mkdirSync(env.TMPDIR);
     mkdirSync(home);
     writeFileSync(partialCLI, `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process');

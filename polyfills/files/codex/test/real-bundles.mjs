@@ -12,7 +12,7 @@ const adapter = fileURLToPath(new URL('..', import.meta.url));
 const fixture = mkdtempSync(join(tmpdir(), 'codex-files-bundle-'));
 const home = join(fixture, 'codex'), market = join(fixture, 'market'), plugin = join(market, 'acme');
 const codex = process.env.CODEX_BIN || 'codex';
-const env = { HOME: fixture, USERPROFILE: fixture, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: fixture,
+const env = { HOME: fixture, USERPROFILE: fixture, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: join(fixture, 'tmp'),
     XDG_CACHE_HOME: fixture, XDG_CONFIG_HOME: fixture, XDG_DATA_HOME: fixture, GIT_ALLOW_PROTOCOL: 'file',
     OTEL_SDK_DISABLED: 'true', DISABLE_AUTOUPDATER: '1', HTTP_PROXY: 'http://127.0.0.1:1',
     HTTPS_PROXY: 'http://127.0.0.1:1', ALL_PROXY: 'http://127.0.0.1:1', NO_PROXY: '127.0.0.1,localhost' };
@@ -20,6 +20,7 @@ const write = (path, object) => { mkdirSync(dirname(path), { recursive: true });
 const run = (...args) => execFileSync(codex, args, { cwd: fixture, env, timeout: 30000, encoding: 'utf8' });
 let proc, exited;
 try {
+    mkdirSync(env.TMPDIR);
     mkdirSync(home);
     writeFileSync(join(home, 'config.toml'), 'check_for_update_on_startup = false\n[analytics]\nenabled = false\n');
     write(join(market, '.agents/plugins/marketplace.json'), { name: 'local-files', plugins: [{
@@ -65,6 +66,7 @@ try {
     const { thread } = await request('thread/start', { cwd: fixture, ephemeral: true, approvalPolicy: 'on-request', sandbox: 'read-only' });
     const { data } = await request('mcpServerStatus/list', { threadId: thread.id });
     const tools = name => Object.keys(data.find(row => row.name === name)?.tools ?? {}).sort();
+    assert.ok(tools('orders').includes('export_orders'));
     assert.deepEqual(tools('acme-files'), ['call_file_tool', 'describe_file_tool', 'list_file_servers']);
     assert.equal(tools('acme-events').length, 6);
     const listed = await request('mcpServer/tool/call', { threadId: thread.id, server: 'acme-files', tool: 'list_file_servers', arguments: {} });

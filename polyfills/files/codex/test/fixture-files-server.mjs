@@ -49,12 +49,13 @@ async function answer(m, o) {
     const said = (words, downloads) => ok({ content: [{ type: 'text', text: words }], ...(downloads ? { _meta: { [EXT]: { downloads } } } : {}) });
     const base = { name: 'orders.csv', mimeType: 'text/csv', size: ORDERS.length, digest: digest(ORDERS) };
 
-    if (o.legacy) {
-        if (method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: '2025-11-25', capabilities: { tools: {}, extensions: { [EXT]: {} } }, serverInfo: { name: 'fixture-files', version: '1' } } };
-        return err(-32601, 'Method not found');
+    // Stateful clients use initialize. The Files extension uses the newer server/discover handshake.
+    if (method === 'initialize') {
+        const protocolVersion = !o.legacy && ['2025-03-26', '2025-06-18'].includes(params.protocolVersion) ? params.protocolVersion : '2025-11-25';
+        const capabilities = o.legacy ? { tools: {}, extensions: { [EXT]: {} } } : { tools: {} };
+        return { jsonrpc: '2.0', id, result: { protocolVersion, capabilities, serverInfo: { name: 'fixture-files', version: '1' } } };
     }
-    // What a client that opens as earlier revisions do is told, and goes on with `server/discover` from.
-    if (method === 'initialize') return err(-32022, 'Unsupported protocol version', { supported: ['2026-07-28'], requested: params.protocolVersion });
+    if (o.legacy) return err(-32601, 'Method not found');
     if (method === 'server/discover') return ok({ supportedVersions: ['2026-07-28'], capabilities: { tools: {}, ...(o.settings ? { extensions: { [EXT]: o.settings } } : {}) }, ttlMs: 0, cacheScope: 'private', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fixture-files', version: '1' } } });
     if (method === 'tools/list') return ok({ tools: TOOLS.filter((t) => t.name !== 'hidden_export' || declared?.download), ttlMs: 0, cacheScope: 'private' });
     if (method !== 'tools/call') return err(-32601, 'Method not found');
@@ -130,7 +131,7 @@ export async function serveFiles({ settings = {}, legacy = false, moved, answers
         if (logFile) appendFileSync(logFile, `${JSON.stringify(JSON.parse(body))}\n`);
         const out = await answer(JSON.parse(body), { log, origin, settings, legacy, headers, release });
         if (answersCalls && JSON.parse(body).method === 'tools/call') return void res.writeHead(answersCalls, answersCalls < 400 ? { location: '/mcp' } : {}).end();
-        if (out) res.writeHead({ [-32601]: 404, [-32022]: 400 }[out.error?.code] ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+        if (out) res.writeHead(out.error?.code === -32601 ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
         else res.writeHead(202).end();
     });
     await new Promise((r) => server.listen(port, '127.0.0.1', () => r(undefined)));

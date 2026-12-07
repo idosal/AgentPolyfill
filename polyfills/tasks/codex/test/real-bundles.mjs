@@ -17,7 +17,7 @@ const owner = 'garden';
 const plugin = join(market, owner);
 const binary = process.env.CODEX_BIN || 'codex';
 const proxy = 'http://127.0.0.1:1';
-const env = { HOME: dir, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: dir,
+const env = { HOME: dir, CODEX_HOME: home, PATH: process.env.PATH, TMPDIR: join(dir, 'tmp'),
     XDG_CACHE_HOME: join(dir, 'cache'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_DATA_HOME: join(dir, 'data'),
     GIT_ALLOW_PROTOCOL: 'file', DISABLE_AUTOUPDATER: '1', OTEL_SDK_DISABLED: 'true',
     HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost' };
@@ -83,6 +83,7 @@ async function check() {
 }
 
 try {
+    mkdirSync(env.TMPDIR);
     mkdirSync(home);
     writeFileSync(join(home, 'config.toml'), [
         'check_for_update_on_startup = false', 'model = "local"', 'model_provider = "fixture"',
