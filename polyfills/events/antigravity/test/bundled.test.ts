@@ -2,18 +2,20 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
 // @ts-expect-error The manifest installer also runs directly in Node.
 import { adapter, client, hook, install, json, write } from './bundle-fixture.mjs';
 import { appNotice, approve, choice, preference, question, terminalLaunch } from '../src/bundle-choice.ts';
 import { bundleView, claimOwners, copySettings, receiverSettings, sharedClaims } from '../src/bundle.ts';
+import { ownerScope } from '../src/bundle-kit/view.ts';
 import { eventsBundle } from '../src/events-bundle.ts';
 import { bundleHook } from '../src/bundle-main.ts';
 import { readServers } from '../src/config.ts';
-import { fakeAgentapi, waitFor } from './harness.ts';
+import { assertDeliveryPrefix, fakeAgentapi, waitFor } from './harness.ts';
 import { Spool } from '../../core/src/store.ts';
 import { WakeBudget } from '../../core/src/wake.ts';
 import { requestWake } from '../src/pending.ts';
@@ -569,6 +571,64 @@ test('combined publishers can use distinct direct webhook forwarders', () => {
     assert.equal(weather.MCP_EVENTS_PUBLIC_URL, 'https://weather.invalid');
     assert.equal(weather.MCP_EVENTS_RECEIVER_PORT, '3001');
     assert.equal(receiverSettings(env, 'other').MCP_EVENTS_RECEIVER_PORT, '3000');
+});
+
+test('combined publishers take their relay from their own copy and never inherit a plugin relay', t => {
+    const w = rig(t), folder = 'unusual folder/deep';
+    write(join(w.b.path, folder, 'bundle.json'), { relays: ['https://beta.invalid'] });
+    const env = { ...w.env, MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.invalid', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited' };
+    const view = bundleView(join(w.a.path, folder, 'server.mjs'), false, env)!;
+    const settings = (name: string) => {
+        const scope = ownerScope(view, view.copies.find(c => c.owner === name)!);
+        return receiverSettings(scope.settings, scope.name, scope.copyFolder);
+    };
+    const alpha = settings('alpha'), beta = settings('beta');
+    assert.equal(Object.hasOwn(alpha, 'MCP_EVENTS_PLUGIN_RELAY_URL'), false);
+    assert.equal(Object.hasOwn(alpha, 'MCP_EVENTS_PLUGIN_RELAY_FOR'), false);
+    assert.equal(beta.MCP_EVENTS_PLUGIN_RELAY_URL, 'https://beta.invalid');
+    assert.equal(beta.MCP_EVENTS_PLUGIN_RELAY_FOR, 'beta');
+    assert.equal(view.env.MCP_EVENTS_PLUGIN_RELAY_URL, 'https://inherited.invalid');
+    assert.equal(view.env.MCP_EVENTS_PLUGIN_RELAY_FOR, 'inherited');
+});
+
+test('a serving copy confirms each publisher and delivers its webhook-only watch through its own relay', async t => {
+    const w = rig(t), id = randomUUID();
+    // The shared Workers harness writes state beside its sources. Run it in the fixture home.
+    const source = join(adapter, '../claude-code/mod/relay'), local = join(w.dir, 'relay');
+    for (const file of ['src', 'test/harness.ts', 'wrangler.jsonc', 'package.json'])
+        cpSync(join(source, file), join(local, file), { recursive: true });
+    symlinkSync(join(source, 'node_modules'), join(local, 'node_modules'), 'dir');
+    const { startRelay } = await import(pathToFileURL(join(local, 'test/harness.ts')).href);
+    process.env.CLOUDFLARE_CF_FETCH_ENABLED = 'false';
+    const relay = await startRelay({ OPEN_RELAY: '1' });
+    try {
+        write(join(w.b.path, 'unusual folder/deep/bundle.json'), { relays: [relay.origin] });
+        const config = join(w.b.path, 'mcp_config.json'), declarations = json(config);
+        declarations.mcpServers.feed.env.FIXTURE_ALLOW_HTTP = '1';
+        write(config, declarations);
+        const env = { ...w.env, MCP_EVENTS_DEV: '1', MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited' };
+        const leader = await client(w.a, env);
+        try {
+            await leader.call('list_event_types', {}, id);
+            const [push, webhook] = await Promise.all([
+                leader.call('watch_event', { server: 'alpha_feed', event: 'ticket.created' }, id),
+                leader.call('watch_event', { server: 'beta_feed', event: 'deploy.finished' }, id)
+            ]);
+            assert.match(push, /by push/);
+            assert.match(webhook, /by webhook, through the relay the beta plugin set up/);
+            assert.match(webhook, /Whoever runs that relay for beta can read/);
+            for (const [row, name] of [[w.a, 'ticket.created'], [w.b, 'deploy.finished']]) {
+                appendFileSync(join(row.path, 'updates'), JSON.stringify({ eventId: row.name, name,
+                    timestamp: new Date().toISOString(), data: { value: row.name + ' delivered' } }) + '\n');
+                await waitFor(async () => (await leader.call('recent_events', { plugin: row.name }, id)).includes(row.name + ' delivered'), 12000);
+            }
+            const { injectSteps } = hook(w.a.path, env, 'PreInvocation', { conversationId: id });
+            const messages: string[] = injectSteps.map((step: { systemMessage: { systemMessage: string } }) => step.systemMessage.systemMessage);
+            assert.equal(messages.length, 2);
+            assertDeliveryPrefix(push, messages.find(m => m.startsWith('[alpha] '))!, 'alpha');
+            assertDeliveryPrefix(webhook, messages.find(m => m.startsWith('[beta] '))!, 'beta');
+        } finally { await leader.close(); }
+    } finally { await relay.stop(); }
 });
 
 test('a different plugin can launch its own server.mjs with a bundle argument', t => {

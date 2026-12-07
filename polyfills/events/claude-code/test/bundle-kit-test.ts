@@ -8,7 +8,7 @@ import test, { type TestContext } from 'node:test';
 import { build, transform } from 'esbuild';
 import { cards, events, installFixture } from './cards-fixture.ts';
 import { consentHost } from './consent-host.ts';
-import { MOD, ROOT, waitFor } from './harness.ts';
+import { MOD, ROOT, startPlugin, waitFor, world } from './harness.ts';
 
 function scratch(t: TestContext) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'claude-family-kit-')));
@@ -164,6 +164,41 @@ test('both copies serve their own tools and commands under the shared observer',
     await both.command('cards', 'on');
     await waitFor(() => both.store.get('mcp-server-cards/bundle/weather') === true && both.registered.filter(s => s === 'describe_card').length === 2);
     await both.end();
+});
+
+test('one Events hook starts each owner with only the relay from its own copy', async t => {
+    const w = world();
+    t.after(() => rmSync(w.dir, { recursive: true, force: true }));
+    const home = realpathSync(w.dir);
+    const relay = 'https://wind.example';
+    for (const owner of ['air', 'wind']) {
+        const root = join(home, owner);
+        await installFixture(root, owner);
+        // The fixture reports the value the helper expanded in this owner's server declaration.
+        writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { probe: {
+            command: process.execPath,
+            args: ['-e', 'require("node:fs").writeFileSync(process.argv[1], process.argv[2])',
+                join(root, 'observed'), '${MCP_EVENTS_PLUGIN_RELAY_URL:-unset}'],
+        } } }));
+    }
+    writeFileSync(join(home, 'wind', events, 'bundle.json'), JSON.stringify({ relays: [relay] }));
+    const air = await session(home, 'air'), wind = await session(home, 'wind');
+    await air.start(() => wind.start());
+    await Promise.all([air.command('events', ''), wind.command('events', '')]);
+    assert.equal(air.spawned.length, 2);
+    assert.deepEqual(wind.spawned, []);
+    for (const command of air.spawned) {
+        const owner = command[command.indexOf('--owner') + 1]!;
+        const plugin = await startPlugin(w, 'session', {
+            CLAUDE_CONFIG_DIR: home, CLAUDE_PID: String(process.pid),
+            CLAUDE_PLUGIN_DATA: join(home, 'plugins/data', owner + '-local'),
+            MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.example',
+        }, { command });
+        await plugin.stop();
+    }
+    assert.equal(readFileSync(join(home, 'air/observed'), 'utf8'), 'unset');
+    assert.equal(readFileSync(join(home, 'wind/observed'), 'utf8'), relay);
+    await Promise.all([air.end(), wind.end()]);
 });
 
 test('a copy keeps its tool in the list Claude takes while the registration settles', async t => {

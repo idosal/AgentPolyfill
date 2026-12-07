@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
-import { readRelaySettings } from '../../core/src/relay.ts';
+import { readRelaySettings, withPluginRelay } from '../../core/src/relay.ts';
 import { pruneSessions } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
@@ -24,6 +24,7 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
     mkdirSync(base, { recursive: true, mode: 0o700 });
     // Muse passes a plugin's server no variables of the person's: the settings come from a file.
     const fromFile = applyPluginSettings(env, base);
+    if (!scoped) env = withPluginRelay(env, undefined);
     const off = env.MCP_EVENTS_OFF === '1';
 
     // The log is for the user: private to them, kept to a few megabytes, and with known secrets taken out.

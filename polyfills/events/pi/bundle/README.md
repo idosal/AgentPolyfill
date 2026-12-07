@@ -25,6 +25,11 @@ For webhook delivery you can choose a relay with `MCP_EVENTS_RELAY_URL`, a relay
 file (normally `~/.mcp-events/relay.json`), or `MCP_EVENTS_RELAY=public` for the public relay.
 With `MCP_EVENTS_PUBLIC_URL` it can listen locally for your own forwarder.
 
+This plugin can name a relay its publisher runs in `bundle.json`. Pi uses it only for this
+plugin’s servers and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or `MCP_EVENTS_RELAY=public`, takes precedence. `MCP_EVENTS_RELAY=off` disables
+the plugin’s relay. Whoever runs it can read the event payloads it carries.
+
 ## Turn it off
 
 Type `events preference <package>` in Pi, using the plugin’s package name.

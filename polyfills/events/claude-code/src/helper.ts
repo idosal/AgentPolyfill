@@ -34,7 +34,7 @@ import { discoverServers, isHttp, type InstalledPlugin } from './config.ts';
 import { Delivery, type Batch } from './delivery.ts';
 import { EventsConnection, preStandardPolicy } from './events-client.ts';
 import { oneLine } from './format.ts';
-import { readRelaySettings } from './relay.ts';
+import { readRelaySettings, withPluginRelay } from './relay.ts';
 import { ProjectState, pruneSessions, sessionId, Spool, stateDir } from './store.ts';
 import { createTools, type Unavailable } from './tools.ts';
 import { describeError, secrets } from './untrusted.ts';
@@ -45,7 +45,9 @@ import { WatchManager } from './watcher.ts';
 import { events as eventsFamily } from '../mod/hooks/family.js';
 
 const env = process.env;
-const [, , mode, name, root, serving, instance] = process.argv;
+const [, , mode, name, root, ...args] = process.argv;
+const copyFolder = args[0] === '--copy-folder' ? args.splice(0, 2)[1] : undefined;
+const [serving, instance] = args;
 const owner = mode === '--owner' ? { name: name ?? '', root: root ?? '' } : undefined;
 if (owner && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(owner.name) || !isAbsolute(owner.root) || !env.CLAUDE_PLUGIN_DATA || !isAbsolute(env.CLAUDE_PLUGIN_DATA))) {
     throw new Error('Bundled Events needs the owner name, plugin root and plugin data directory.');
@@ -61,6 +63,11 @@ if (owner) {
 }
 const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, eventsFamily.names.data!, owner.name) : stateDir();
 if (owner) {
+    const own = withPluginRelay(env, copyFolder, owner.name);
+    for (const key of ['MCP_EVENTS_PLUGIN_RELAY_URL', 'MCP_EVENTS_PLUGIN_RELAY_FOR']) {
+        if (own[key] !== undefined) env[key] = own[key];
+        else delete env[key];
+    }
     for (const key of ['MCP_EVENTS_PUBLIC_URL', 'MCP_EVENTS_RECEIVER_PORT']) {
         const value = env[`${key}__${owner.name}`];
         if (value !== undefined) env[key] = value;

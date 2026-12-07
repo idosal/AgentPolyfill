@@ -70,7 +70,7 @@ function checkSettings(settings, where) {
   const lists = settings.lists ?? {}
   if (!plain(lists)) fail('.lists must be an object')
   for (const [name, list] of Object.entries(lists)) {
-    if (!['origins', 'registries'].includes(name)) fail(`.lists has an unknown list "${name}"`)
+    if (!['origins', 'registries', 'relays'].includes(name)) fail(`.lists has an unknown list "${name}"`)
     if (!plain(list) || Object.keys(list).some((key) => !['max', 'kind'].includes(key))) fail(`.lists.${name} takes max and kind`)
     if (!Number.isInteger(list.max) || list.max < 1 || list.max > 64) fail(`.lists.${name}.max must be a whole number from 1 to 64`)
     if (!['origin', 'url'].includes(list.kind)) fail(`.lists.${name}.kind must be "origin" or "url"`)

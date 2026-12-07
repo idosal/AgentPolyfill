@@ -123,6 +123,36 @@ why the mod says so each time. What keeps it from being more than that:
   is ever retired, a plugin release without it comes first, and its
   `workers.dev` subdomain is kept, not given up for someone else to claim.
 
+## A relay for your plugin
+
+A plugin that bundles Events can name a relay its publisher runs. The copy
+uses it for that plugin's servers only, and only for the event types they
+deliver by webhook alone, so the people who install the plugin need no relay
+of their own for them.
+
+Deploy it open, as the public relay is, under your own name. Copy
+`wrangler.public.jsonc` to a file of your own, change `name`, `OPERATOR` and
+`ABUSE_CONTACT`, and keep `DELIVERY_TTL_S` at 82800 or less: the copy drops a
+delivery a relay held for more than 25 hours. Deploy it with
+
+```bash
+npx wrangler deploy -c wrangler.my-plugin.jsonc
+```
+
+on an account like the one described above for the public relay. Then name
+its address when you bundle Events:
+
+```bash
+npx agentpolyfill add events --relay https://events-relay.example.com
+```
+
+A relay or forwarder the person set up themselves comes first, and so does
+the public relay when they turn it on. `MCP_EVENTS_RELAY=off` turns yours off.
+Each watch that goes through it tells the person that your plugin set it up
+and that whoever runs it can read the payloads it carries. A relay that asks
+for an access key cannot be named, because the copy has no key to give it.
+The public relay cannot be named either: only the person can turn it on.
+
 ## What it is trusted with
 
 Nothing it could misuse to make an event up.

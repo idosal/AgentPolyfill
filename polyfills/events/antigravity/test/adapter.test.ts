@@ -10,7 +10,7 @@ import { callDigest, handlers } from '../src/conversation.ts';
 import { readServers } from '../src/config.ts';
 import { settings } from '../src/settings.ts';
 import { TOOLS, VERSION } from '../src/words.ts';
-import { Adapter, config, invocation, matches, newThread, preToolUse, ROOT, runHook, SERVER, startHelper, tempHome, untilActive, waitFor, world } from './harness.ts';
+import { Adapter, assertDeliveryPrefix, config, invocation, matches, newThread, preToolUse, ROOT, runHook, SERVER, startHelper, tempHome, untilActive, waitFor, world } from './harness.ts';
 
 test('C-1 local command/args/env/cwd and URL aliases with plain headers are read literally', () => {
     const home = tempHome(); config(home, {
@@ -85,13 +85,21 @@ test('G-2 no ticket, expired ticket or non-UUID ticket fails closed; metadata is
 test('G-3 two conversations in one server are isolated and UUID case is normalized', async () => {
     const w = world(), h = await startHelper(w, {}, false), a = newThread(), b = newThread();
     try {
-        await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, a.toUpperCase()); await untilActive(h, a);
+        const confirmation = await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, a.toUpperCase()); await untilActive(h, a);
         w.emit('ticket.created', { title: 'private to a' });
         await waitFor(() => existsSync(join(w.state, 'sessions', a, 'events.jsonl')) && readFileSync(join(w.state, 'sessions', a, 'events.jsonl'), 'utf8').includes('private to a'));
         assert.match((await h.call('get_event', { id: 'e1' }, a)).text, /private to a/);
         assert.equal((await h.call('get_event', { id: 'e1' }, b)).isError, true);
         assert.deepEqual(invocation(w.dir, { conversationId: b }), {});
-        assert.ok(invocation(w.dir, { conversationId: a }).injectSteps);
+        assertDeliveryPrefix(confirmation.text, invocation(w.dir, { conversationId: a }).injectSteps[0].systemMessage.systemMessage, 'mcp-events');
+    } finally { await h.stop(); }
+});
+test('the standalone plugin ignores an inherited publisher relay and its name', async () => {
+    const w = world(), h = await startHelper(w, { MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited' }, false);
+    try {
+        const result = await h.call('watch_event', { server: 'tickets', event: 'deploy.finished' }, newThread());
+        assert.equal(result.isError, true);
+        assert.match(result.text, /needs a public HTTPS address/);
     } finally { await h.stop(); }
 });
 test('G-4 malformed hook input gets allow and nothing else; a failed state directory denies only this plugin\'s own call; always JSON and exit zero', () => {

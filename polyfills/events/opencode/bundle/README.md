@@ -16,10 +16,15 @@ if set, or at `$MCP_EVENTS_STATE` if set). The setup answer is in `choices/<plug
 Subscriptions, cursors, events and logs are in `owners/<plugin hash>/`. OpenCode also stores
 “Allow always” permissions in its plugin storage.
 
-By default Events connects only to the participating plugins’ own servers.
-For webhook delivery you can configure another destination with `MCP_EVENTS_RELAY_URL`,
+For webhook delivery you can choose a relay with `MCP_EVENTS_RELAY_URL`,
 a relay settings file (normally `~/.mcp-events/relay.json`), or `MCP_EVENTS_RELAY=public`
 for the public relay. With `MCP_EVENTS_PUBLIC_URL` it can listen locally for your forwarder.
+
+This plugin can name a relay its publisher runs. Only this plugin’s servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`,
+takes priority. `MCP_EVENTS_RELAY=off` turns off the plugin’s relay.
+Whoever runs it can read the event payloads it carries.
 
 If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status. When the project, personal configuration or an earlier plugin already defines a server name, the copy skips it. The `list_event_types` answer and the local command palette’s settings for this copy give the reason. Run `opencode mcp list` to inspect the project’s servers.
 

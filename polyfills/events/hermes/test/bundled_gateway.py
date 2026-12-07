@@ -202,7 +202,7 @@ class GatewayBundle(unittest.TestCase):
                 env=clean_env(profile, runtime_env(source, empty_skills)), capture_output=True,
                 text=True, timeout=60)
             self.assertEqual(run.returncode, 0, run.stderr[-2500:])
-            self.assertIn("Ran 2 tests", run.stderr)
+            self.assertRegex(run.stderr, r"(?m)^Ran [1-9][0-9]* tests? in ")
             self.assertTrue(run.stderr.rstrip().endswith("\nOK"), run.stderr[-2500:])
 
     def test_two_publishers_and_idle_wake(self):

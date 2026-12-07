@@ -89,6 +89,9 @@ export function createTools(conns: () => EventsConnection[], unavailable: () => 
                       addr?.kind === 'relay' && addr.isPublic
                         ? // Said every time, so the user knows whose server their events pass through.
                           `webhook, through the public relay run by ${PUBLIC_RELAY.operator} (you turned it on with MCP_EVENTS_RELAY=public). This watch's event payloads pass through that server, which keeps them for up to ${PUBLIC_RELAY.retention} until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
+                        : addr?.kind === 'relay' && addr.plugin
+                        ? // Said every time, as for the public relay: the person did not choose this relay.
+                          `webhook, through the relay the ${addr.plugin} plugin set up, because the server sends this event type only by webhook. Whoever runs that relay for ${addr.plugin} can read this watch's event payloads while it keeps them, until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
                         : addr?.kind === 'relay'
                         ? `webhook, through your relay (which keeps this watch's events while ${host.name} is closed)`
                         : `webhook, to this ${host.kind}'s receiver (at the address set in MCP_EVENTS_PUBLIC_URL)`

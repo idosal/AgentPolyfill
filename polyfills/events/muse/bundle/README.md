@@ -13,10 +13,12 @@ permissions and sessions. A serving process runs a worker for each participating
 It starts local servers or connects to remote ones to discover events and receive notifications.
 An attached monitor listens on this machine. Each subscription needs your approval.
 
-By default it contacts only the participating plugins’ own servers.
 For webhook delivery you can choose a relay in the plugin’s Events settings
 (`MCP_EVENTS_RELAY_URL`, a private `relay.json`, or `MCP_EVENTS_RELAY=public` for the public relay).
-With `MCP_EVENTS_PUBLIC_URL`, it can listen locally for your own forwarder.
+With `MCP_EVENTS_PUBLIC_URL`, it can listen locally for your own forwarder. The publisher can also
+name a relay it runs, used only for this plugin’s servers, only for event types they deliver by
+webhook alone, and only when you chose none of your own. `MCP_EVENTS_RELAY=off` turns it off.
+Whoever runs a relay can read the event payloads it carries.
 
 The default data folder is `~/.local/share/muse/plugins/data/<plugin>/mcp-events/`.
 It holds your answer in `bundle-choice`, subscriptions, recent events, cursors, approvals,

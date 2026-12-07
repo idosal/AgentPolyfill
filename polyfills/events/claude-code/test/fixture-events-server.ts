@@ -37,6 +37,8 @@ const ALLOW_HTTP = process.env.FIXTURE_ALLOW_HTTP === '1';
 // subscriptions/listen, adds an event type (alert.raised) and says so.
 const LIST_CHANGED = process.env.FIXTURE_LIST_CHANGED === '1';
 const HEARTBEAT_DEFAULT = Number(process.env.FIXTURE_HEARTBEAT_MS ?? 15000);
+// A server slow to take a stream: it reads its position this many milliseconds after the request.
+const STREAM_DELAY_MS = Number(process.env.FIXTURE_STREAM_DELAY_MS ?? 0);
 const SUB_ID = 'io.modelcontextprotocol/subscriptionId';
 
 const ERR = { NotFound: -32023, Forbidden: -32024, Unsupported: -32026, CallbackEndpointError: -32027, InvalidParams: -32602 };
@@ -358,6 +360,16 @@ async function handle(m: Json) {
             case 'events/poll':
                 return reply(poll(p));
             case 'events/stream':
+                if (STREAM_DELAY_MS > 0) {
+                    setTimeout(() => {
+                        try {
+                            stream(id!, p);
+                        } catch (e) {
+                            send({ jsonrpc: '2.0', id, error: (e as { rpc?: Json }).rpc ?? { code: -32603, message: String(e) } });
+                        }
+                    }, STREAM_DELAY_MS);
+                    return;
+                }
                 return stream(id!, p);
             case 'events/subscribe':
                 return reply(await subscribe(p));

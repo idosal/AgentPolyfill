@@ -176,6 +176,12 @@ Use the owner's tool prefix in uppercase for other names. A single owner
 can use the ordinary `MCP_EVENTS_PUBLIC_URL` and `MCP_EVENTS_RECEIVER_PORT`.
 A relay supports multiple owners without separate local ports.
 
+A plugin can name a relay its publisher runs, with the setup command's `--relay`, which writes
+`"relays": ["https://relay.example.com"]` into its copy's `bundle.json`. Pi uses it only for that plugin’s servers and only for event types they
+deliver by webhook alone. Your own relay or forwarder, or `MCP_EVENTS_RELAY=public`, takes
+precedence. `MCP_EVENTS_RELAY=off` disables the plugin’s relay. Whoever runs it can read the
+event payloads it carries.
+
 ## Try it
 
 A demo server with events is hosted for anyone to try, with no sign-in. Add it

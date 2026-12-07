@@ -360,6 +360,12 @@ and `WEATHER_KIT_EVENTS_RECEIVER_PORT`. These take precedence over the
 ordinary receiver settings for that owner. Relay delivery uses a separate
 mailbox per server and requires no local forwarded port.
 
+A plugin can name a relay its publisher runs. Only that plugin's servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes
+precedence. `MCP_EVENTS_RELAY=off` turns off the plugin's relay. Whoever runs
+it can read the event payloads it carries.
+
 ### Servers that need credentials
 
 The extension expands variables in a server's URL, headers, command,

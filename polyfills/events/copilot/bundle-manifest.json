@@ -7,7 +7,7 @@
     {
       "from": "dist/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "a24c5e6fac395fbe63d511e906fdab77eaaa02e78fe834c3d058b7eeb0d81505"
+      "sha256": "9d4b6236cffad70dc1da010dd38cf255e844ebc43757e9ea430b1a54271178bf"
     },
     {
       "from": "dist/choice.mjs",
@@ -32,7 +32,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "f34cd83bbc14ed90aa31502ac42dc8026f863f671ecb560ed29a6f6610e2226d"
+      "sha256": "df62fc2ded91e3de40ff807d52915338f9b3bfc04c4e812e7550c3162341ce51"
     }
   ],
   "entry": {
@@ -67,6 +67,14 @@
         "if (!pending) process.exit(0);",
         "pending.finished.then(() => { if (!pending.mounted) process.exit(0); }, () => process.exit(1));"
       ]
+    }
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
     }
   }
 }

@@ -55,6 +55,23 @@ describe('push (events/stream)', () => {
         }
     });
 
+    test('an event published as soon as watch_event answers is not passed over, though the server is slow to take the stream', async () => {
+        const w = world({ FIXTURE_STREAM_DELAY_MS: '1500' });
+        const plugin = await startPlugin(w);
+        const monitor = startMonitor(w);
+        try {
+            const r = await plugin.call('watch_event', { server: 'tickets', event: 'ticket.created' });
+            assert.equal(r.isError, false, r.text);
+            w.emit('ticket.created', { ticketId: 'T-9', title: 'Right away', priority: 'high' });
+            await waitFor(() => monitor.lines.find((l) => l.includes('T-9')), 8000, 'monitor line');
+            const list = JSON.parse((await plugin.call('list_watches')).text);
+            assert.equal(list[0].status, 'active');
+        } finally {
+            monitor.stop();
+            await plugin.stop();
+        }
+    });
+
     test('unwatch cancels the stream on the server (notifications/cancelled)', async () => {
         const w = world();
         const plugin = await startPlugin(w);

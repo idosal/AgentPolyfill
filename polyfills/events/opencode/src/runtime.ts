@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
-import { readRelaySettings } from '../../core/src/relay.ts';
+import { readRelaySettings, withPluginRelay } from '../../core/src/relay.ts';
 import { pruneSessions } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, NAME, secrets } from '../../core/src/untrusted.ts';
@@ -133,12 +133,24 @@ function savedSessions(base: string, directory: string): string[] {
 
 export type RuntimeScope = {
     owner: string;
+    folder?: string;
     namespace: string;
     base: string;
     servers: Pick<OpenCodeServers, 'table' | 'applied'>;
     active(): boolean;
 };
-export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, scope?: RuntimeScope) {
+export function runtimeEnvironment(hostEnv: NodeJS.ProcessEnv, scope?: Pick<RuntimeScope, 'owner' | 'folder'>) {
+    const env = withPluginRelay(hostEnv, scope?.folder, scope?.owner);
+    if (!scope) return env;
+    const prefix = scope.owner.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_EVENTS_';
+    for (const setting of ['PUBLIC_URL', 'RECEIVER_PORT']) {
+        if (env[prefix + setting] !== undefined) env['MCP_EVENTS_' + setting] = env[prefix + setting];
+    }
+    return env;
+}
+
+export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, scope?: RuntimeScope) {
+    const env = runtimeEnvironment(hostEnv, scope);
     configureHost(OPENCODE);
     const base = scope?.base ?? stateDir(env);
     mkdirSync(base, { recursive: true, mode: 0o700 });

@@ -546,7 +546,8 @@ Hermes’s native webhook listener.
 Some servers deliver only by webhook, and a webhook needs a public https
 address, which Claude Code on your machine does not have. A relay is that
 address: it keeps each delivery until the mod collects it. Nothing uses a
-relay until you set one up.
+relay until you set one up, except that a plugin which bundles Events can
+name one for its own servers (below).
 
 **Your own relay (recommended)** is a small Cloudflare Worker deployed to your
 own Cloudflare account. From inside Claude Code:
@@ -567,11 +568,19 @@ or alter an event: the signing secret never leaves your machine, and the mod
 checks every delivery. It is a courtesy with limits and no promise of
 availability.
 
+**A plugin's relay.** A plugin that bundles Events can name a relay its
+publisher runs. Its copy uses that relay for the plugin's own servers, and
+only for event types they deliver by webhook alone. Your own relay or
+forwarder comes first, and so does the public relay when you turn it on.
+`MCP_EVENTS_RELAY=off` turns a plugin's relay off. Each watch that goes
+through it says which plugin set it up.
+
 | Delivery | Besides you and the MCP server |
 |---|---|
 | Push, poll | Nobody. |
 | Webhook, your own relay | Nobody else's server. It runs on your Cloudflare account. |
 | Webhook, the public relay | The public relay's operator could read payloads in transit and while stored (about a day at most). It cannot forge them. |
+| Webhook, a plugin's relay | Whoever runs that plugin's relay could read payloads in transit and while stored. It cannot forge them. |
 | Webhook, `MCP_EVENTS_PUBLIC_URL` | Whoever runs the forwarder you pointed it at. |
 
 ## Where it runs
@@ -701,6 +710,7 @@ Environment variables, for example in the `env` block of
 | `MCP_EVENTS_WAKE_VALUES=1` | Put a few short fields of each event's payload into the message that wakes the session. Off by default: it puts text a server wrote into a prompt. |
 | `MCP_EVENTS_MIN_POLL_MS` | The least time between two polls of one watch. Default 1000. |
 | `MCP_EVENTS_RELAY=public` | Use the public relay for webhook delivery when you have no relay of your own. Off by default. |
+| `MCP_EVENTS_RELAY=off` | Use no public relay and no relay a plugin names. Your own relay, if you set one up, is still used. |
 | `MCP_EVENTS_RELAY_URL`, `MCP_EVENTS_RELAY_ACCESS_KEY` | Your own relay, instead of `~/.mcp-events/relay.json`. |
 | `MCP_EVENTS_PUBLIC_URL` | A public https forwarder of your own to the helper's local receiver, instead of a relay. |
 | `MCP_EVENTS_STATE` | Where watches and events are kept. Default: the plugin's data folder. |

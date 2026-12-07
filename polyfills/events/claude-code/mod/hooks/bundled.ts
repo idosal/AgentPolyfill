@@ -238,7 +238,7 @@ function ensureHelper($: BundleHost, isAsked = false, state = services.values().
         if (bundled && !moduleDir) throw new Error('Claude Code did not supply the Events module directory')
         const helper = bundled ? `${moduleDir}/../dist/helper.js` : `${$.plugin.root}/dist/helper.js`
         const owner = state.member
-        const mode = owner ? ['--owner', owner.name, owner.root, $.plugin.name, bundle.instance] : []
+        const mode = owner ? ['--owner', owner.name, owner.root, '--copy-folder', owner.folder, $.plugin.name, bundle.instance] : []
         if (owner) Object.assign(env, { CLAUDE_PLUGIN_DATA: owner.data, CLAUDE_PLUGIN_ROOT: owner.root })
         const child = $.spawn({ argv: [...argv, helper, ...mode], env: isAsked ? { ...env, MCP_EVENTS_PROBE: 'fresh' } : env })
         state.child = child

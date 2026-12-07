@@ -9,7 +9,7 @@ from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from bundle_fixture import ROOT, MANIFEST, build, native
+from bundle_fixture import ROOT, MANIFEST, build, local_relay, native
 
 
 class Handle:
@@ -603,6 +603,61 @@ class Bundles(unittest.TestCase):
             self.assertIs(servers["beta"].ctx, b)
             self.assertEqual(env["MCP_EVENTS_RECEIVER_PORT"], "8002")
             self.assertEqual(env["MCP_EVENTS_PUBLIC_URL"], "https://beta.example/callback")
+
+    def test_each_helper_uses_only_its_owners_plugin_relay(self):
+        relay = "https://beta.example"
+        beta = self.owner("beta", settings={"relays": [relay]})
+        alpha = self.owner("alpha")
+        services = alpha.member.group.services
+        with patch.dict(os.environ, MCP_EVENTS_PLUGIN_RELAY_URL="https://inherited.example",
+                        MCP_EVENTS_PLUGIN_RELAY_FOR="inherited"):
+            self.assertIs(services["beta"].leader, alpha.member)
+            self.assertIs(services["alpha"].leader, alpha.member)
+            env = services["beta"].helper_environment()
+            self.assertEqual(env["MCP_EVENTS_PLUGIN_RELAY_URL"], relay)
+            self.assertEqual(env["MCP_EVENTS_PLUGIN_RELAY_FOR"], "beta")
+            alpha_env = services["alpha"].helper_environment()
+            self.assertNotIn("MCP_EVENTS_PLUGIN_RELAY_URL", alpha_env)
+            self.assertNotIn("MCP_EVENTS_PLUGIN_RELAY_FOR", alpha_env)
+            for invalid in ([], [relay, relay], relay, [None], [relay + "\n"], ["x" * 2049]):
+                with self.subTest(relays=invalid):
+                    (beta.member.folder / "bundle.json").write_text(json.dumps({"relays": invalid}))
+                    invalid_env = services["beta"].helper_environment()
+                    self.assertNotIn("MCP_EVENTS_PLUGIN_RELAY_URL", invalid_env)
+                    self.assertNotIn("MCP_EVENTS_PLUGIN_RELAY_FOR", invalid_env)
+
+    def test_bundled_webhook_watch_names_the_publishers_relay(self):
+        from e2e_test import emit, fixture_server, wait_for
+
+        self.enterContext(patch.dict(os.environ, {"HOME": str(self.home), "PATH": os.environ["PATH"]}, clear=True))
+        relay = self.enterContext(local_relay(self.home / "relay"))
+        beta = self.owner("beta", settings={"relays": [relay]})
+        alpha = self.owner("alpha")
+        service = alpha.member.group.services["beta"]
+        server, upstream = fixture_server(self.home, FIXTURE_ALLOW_HTTP="1")
+        self.enterContext(patch.object(beta.member, "servers", return_value=({"beta-board": server}, {})))
+        module = sys.modules["test_events_alpha._events"]
+        self.enterContext(patch.object(module._servers, "approvals_bypassed", return_value=""))
+        # Only this test helper may accept the Workers harness's loopback HTTP origin.
+        self.enterContext(patch.object(service, "helper_environment",
+                                       return_value={**service.helper_environment(), "MCP_EVENTS_DEV": "1"}))
+
+        def watch(event):
+            args = {"server": "beta-board", "event": event}
+            decisions = [hook(tool_name="ev_beta_watch_event", args=args, session_id="one")
+                         for hook in alpha.hooks["pre_tool_call"]]
+            self.assertEqual([d["action"] for d in decisions if d], ["approve"])
+            answer = json.loads(alpha.tools["ev_beta_watch_event"](args, session_id="one"))
+            self.assertIn("result", answer)
+            return answer["result"]
+
+        answer = watch("deploy.finished")
+        self.assertIn("by webhook, through the relay the beta plugin set up", answer)
+        self.assertIn("Whoever runs that relay for beta can read", answer)
+        emit(upstream, "deploy.finished", {"service": "relay receipt"})
+        wait_for(lambda: "relay receipt" in alpha.tools["ev_beta_recent_events"]({}, session_id="one"),
+                 10, "the relayed deploy")
+        self.assertIn("by push", watch("ticket.created"))
 
     def test_concurrent_sessions_open_one_picker(self):
         import threading

@@ -187,6 +187,8 @@ forwarders for concurrent publishers. For `weather-kit`, set
 The relay uses a separate mailbox for each publisher's server.
 The CLI delivers at its next model call. The IDE lacks the required hooks.
 
+A plugin can name a relay its publisher runs, with the setup command's `--relay`. It carries events only for that plugin's servers and only for event types delivered exclusively by webhook. Your own relay or forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes precedence. Set `MCP_EVENTS_RELAY=off` to disable the plugin's relay. Whoever runs it can read the event payloads it carries.
+
 ### Settings and approval
 
 Put an optional `bundle.json` next to `server.mjs`.

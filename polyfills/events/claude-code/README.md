@@ -229,7 +229,13 @@ The copy ignores `MCP_EVENTS_CONFIG` and `MCP_EVENTS_STATE`. The other
 filters and delivery settings apply. For separate direct webhook forwarders,
 set `MCP_EVENTS_PUBLIC_URL__<owner>` and `MCP_EVENTS_RECEIVER_PORT__<owner>`
 with the exact plugin name. They override the shared address and port for
-that owner. A configured relay can serve multiple owners.
+that owner. A relay you configure can serve multiple owners.
+
+A plugin can name a relay its publisher runs. Events uses it only for that plugin’s
+servers, and only for event types the server delivers by webhook alone. Your own
+relay or forwarder takes precedence, as does selecting the public relay with
+`MCP_EVENTS_RELAY=public`. Set `MCP_EVENTS_RELAY=off` to disable the plugin’s relay.
+Whoever runs it can read the payloads it carries.
 
 Plugin discovery supports stdio and Streamable HTTP. It skips ambiguous names
 and declarations that need private plugin options. Dynamically registered

@@ -7,7 +7,7 @@
     {
       "from": "plugin/dist/server.mjs",
       "to": "server.mjs",
-      "sha256": "524a004f02f4a2d1d06fa228dcead6a80674e59634453f33035ea7cc9f83300d"
+      "sha256": "723f8edb15c18b3055e67ae5198d58a01042905789227d659a5584b819cd6788"
     },
     {
       "from": "version.json",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "e588a5ac781da13b2eaa751ad099c49e9fa5061afcc3a7b1a4cb5abd3e4832e3"
+      "sha256": "0ab0de7b69f3f89482006529c52bad4e402632ad7cc7be81fe8b92ee78e34b67"
     }
   ],
   "entry": {
@@ -144,6 +144,14 @@
       "restart_policy": "on-failure",
       "display_name": "Events wake for {owner}",
       "description": "Wake App conversations for events from {owner}."
+    }
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
     }
   }
 }

@@ -1,5 +1,6 @@
 """Profile-local registration, election and ownership of bundled Events services."""
 import json
+import unicodedata
 
 from . import (HERE, Runtime, WORDS, WAKE_PREFIX, _bundle_kit as kit, _choice, _helper,
                _portable, _servers, _session_key, approval, standdown)
@@ -21,6 +22,20 @@ CHOICE = EVENTS.choice
 
 def settings(folder):
     return kit.settings(folder, EVENTS.ask_default)
+
+
+def plugin_relay(folder):
+    try:
+        relays = read_object(folder / "bundle.json").get("relays")
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(relays, list) or len(relays) != 1:
+        return None
+    url = relays[0]
+    if (isinstance(url, str) and 0 < len(url) <= 2048
+            and all(unicodedata.category(c) not in ("Cc", "Cs") for c in url)):
+        return url
+    return None
 
 
 def tool_prefix(owner):
@@ -135,6 +150,10 @@ class Service(Runtime):
 
     def helper_environment(self):
         env = super().helper_environment()
+        relay = plugin_relay(self.owner.folder)
+        if relay:
+            env["MCP_EVENTS_PLUGIN_RELAY_URL"] = relay
+            env["MCP_EVENTS_PLUGIN_RELAY_FOR"] = self.owner.name
         for key in ("MCP_EVENTS_PUBLIC_URL", "MCP_EVENTS_RECEIVER_PORT"):
             selected = env.get(f"{key}__{self.owner.name}")
             for variable in list(env):

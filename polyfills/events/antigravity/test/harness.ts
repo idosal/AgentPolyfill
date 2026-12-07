@@ -16,6 +16,15 @@ export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 export const SERVER = join(ROOT, 'plugin/dist/server.mjs');
 export const FIXTURE = join(ROOT, '../claude-code/test/fixture-events-server.ts');
 
+export function assertDeliveryPrefix(confirmation: string, message: string, plugin: string) {
+    const announced = /message from the (\S+) plugin that starts with "([^"]+)"/.exec(confirmation);
+    assert.ok(announced, confirmation);
+    assert.equal(announced[1], plugin);
+    assert.equal(announced[2], `[${plugin}]`);
+    assert.equal(message.split(' ', 1)[0], announced[2]);
+    assert.ok(message.split('\n', 1)[0]!.includes(`the ${plugin} plugin`), message);
+}
+
 export function config(home: string, servers: Record<string, unknown>) {
     const file = join(home, '.gemini/config/mcp_config.json');
     mkdirSync(join(file, '..'), { recursive: true });

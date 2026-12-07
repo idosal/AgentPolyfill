@@ -17,7 +17,7 @@ import { eventsFamily } from './events-family.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
-import { readRelaySettings } from '../../core/src/relay.ts';
+import { readRelaySettings, withPluginRelay } from '../../core/src/relay.ts';
 import { pruneSessions, writeAtomic } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
@@ -28,11 +28,11 @@ import { isThePersons, shownBy, threadOf } from './meta.ts';
 import { ThreadSession } from './threads.ts';
 import { VERSION } from './version.ts';
 import { codexNotFound, findCodex, queueMessage, THREAD_ID, type Wake } from './waker.ts';
-import type { Plugin } from './plugin-inventory.ts';
+import type { BundleMember } from './plugin-inventory.ts';
 import { wordsFor } from './words.ts';
 
-export function runtime(owner?: Plugin, serving?: string, inventory?: ServerTable): ServerOptions {
-    const env = { ...process.env };
+export function runtimeEnvironment(owner?: BundleMember, inherited = process.env) {
+    const env = withPluginRelay(inherited, owner?.copyFolder, owner?.name);
     let forwarder: string | undefined;
     if (owner) {
         const prefix = owner.name.toUpperCase().replaceAll('-', '_') + '_EVENTS_';
@@ -45,6 +45,11 @@ export function runtime(owner?: Plugin, serving?: string, inventory?: ServerTabl
             delete env[variable];
         }
     }
+    return { env, forwarder };
+}
+
+export function runtime(owner?: BundleMember, serving?: string, inventory?: ServerTable): ServerOptions {
+    const { env, forwarder } = runtimeEnvironment(owner);
     const { name: serverName, instructions, tools, words, wakeHeader } = wordsFor(owner?.name, forwarder, serving);
     configureHost(words);
     const off = familyOff(eventsFamily, env);

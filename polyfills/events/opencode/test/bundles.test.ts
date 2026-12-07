@@ -6,6 +6,7 @@ import { afterEach, test } from 'node:test';
 import { bundleSettings, choicePath, readChoice } from '../src/bundle-settings.ts';
 import { offer } from '../src/bundle-tui.ts';
 import { election, type Candidate } from '../src/bundles.ts';
+import { runtimeEnvironment } from '../src/runtime.ts';
 import { installCopy } from './install-copy.ts';
 import { VERSION } from '../src/version.ts';
 
@@ -17,6 +18,27 @@ function temporary() {
 }
 afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+test('each owner gets its own relay and forwarder settings in the same process', () => {
+    const alpha = { owner: 'alpha', folder: temporary() };
+    const beta = { owner: 'beta-kit', folder: temporary() };
+    const relay = 'https://relay.beta.example';
+    writeFileSync(join(alpha.folder, 'bundle.json'), '{}');
+    writeFileSync(join(beta.folder, 'bundle.json'), JSON.stringify({ relays: [relay] }));
+    const hostEnv = Object.freeze({
+        MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.example', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited',
+        ALPHA_EVENTS_PUBLIC_URL: 'https://forwarder.alpha.example', ALPHA_EVENTS_RECEIVER_PORT: '8123'
+    });
+    const b = runtimeEnvironment(hostEnv, beta);
+    assert.deepEqual([b.MCP_EVENTS_PLUGIN_RELAY_URL, b.MCP_EVENTS_PLUGIN_RELAY_FOR], [relay, beta.owner]);
+    assert.equal(b.MCP_EVENTS_PUBLIC_URL, undefined);
+    const a = runtimeEnvironment(hostEnv, alpha);
+    assert.deepEqual([a.MCP_EVENTS_PUBLIC_URL, a.MCP_EVENTS_RECEIVER_PORT], [hostEnv.ALPHA_EVENTS_PUBLIC_URL, '8123']);
+    for (const env of [a, runtimeEnvironment(hostEnv, { owner: 'older-copy' }), runtimeEnvironment(hostEnv)]) {
+        assert.equal(Object.hasOwn(env, 'MCP_EVENTS_PLUGIN_RELAY_URL'), false);
+        assert.equal(Object.hasOwn(env, 'MCP_EVENTS_PLUGIN_RELAY_FOR'), false);
+    }
 });
 
 test('bundle settings default each absent key and fail closed on invalid files', () => {

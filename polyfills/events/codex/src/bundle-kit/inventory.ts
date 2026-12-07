@@ -21,7 +21,7 @@ const table = (v: unknown): v is Table => typeof v === 'object' && v !== null &&
 const component = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(v);
 export type Plugin = { name: string; id: string; root: string; servers: Table };
 
-export type BundleMember = Plugin & { defaultEntry?: string };
+export type BundleMember = Plugin & { copyFolder: string; defaultEntry?: string };
 export type BundlePlan = { owner: BundleMember; members: BundleMember[]; pending?: boolean; follower?: boolean; wait?: boolean; rows?: unknown[] };
 
 function inside(root: string, path: string): boolean {
@@ -365,7 +365,7 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         let owner: BundleMember | undefined;
         for (const row of enabled) {
             const plugin = installedCopy(row, home, path);
-            if (plugin && bundleEntry(plugin) === path) { owner = plugin; break; }
+            if (plugin && bundleEntry(plugin) === path) { owner = { ...plugin, copyFolder: dirname(path) }; break; }
         }
         if (!owner) return;
         const settings = bundleSettings(path);
@@ -393,7 +393,7 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
                 const key = row.name + suffix;
                 const effective = rows.find(r => table(r) && r.name === key && r.enabled === true && !r.disabled_reason);
                 if (!effective) continue;
-                const plugin: BundleMember | undefined = row.name === owner.name && row.name + '@' + row.marketplaceName === owner.id ? owner : installedCopy(row, home);
+                const plugin: Plugin | undefined = row.name === owner.name && row.name + '@' + row.marketplaceName === owner.id ? owner : installedCopy(row, home);
                 if (!plugin) return fallback;
                 // A peer whose files lie in a folder Codex gave no plugins for stays off by itself.
                 const { root } = plugin;
@@ -410,7 +410,7 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
                 const version = versionAt(file);
                 // Advertise a settings command only for a copy that implements it.
                 const defaultEntry = !settings.ask && newest(version, directChoiceVersion) <= 0 ? file : undefined;
-                candidates.push({ plugin: { ...plugin, defaultEntry }, version });
+                candidates.push({ plugin: { ...plugin, copyFolder: dirname(file), defaultEntry }, version });
             }
             if (!candidates.some(c => c.plugin.id === owner.id) || new Set(candidates.map(c => c.plugin.name)).size !== candidates.length) return fallback;
             candidates.sort((a, b) => newest(a.version, b.version) || (a.plugin.name < b.plugin.name ? -1 : 1));

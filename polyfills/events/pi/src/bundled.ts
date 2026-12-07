@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { configureHost } from '../../core/src/host.ts';
+import { withPluginRelay } from '../../core/src/relay.ts';
 import { WakeBudget, wakeLimits } from '../../core/src/wake.ts';
 import { registerCopy } from './bundle-kit/registry.ts';
 import { ownerEntries, ownerTable } from './bundle-kit/servers.ts';
@@ -74,7 +75,11 @@ export function joinBundle(pi: ExtensionAPI, entry: string, version: string) {
                 return { env, budget };
             };
         },
-        open: (owner, rows) => serveEvents(pi, { ...owner, table: () => ownerTable(piConfig, owner.context, ownerEntries(piConfig, owner.context, rows), piConfig.shellCommand) }),
+        open: (owner, rows) => serveEvents(pi, {
+            ...owner,
+            env: withPluginRelay(owner.env, owner.folder, owner.name),
+            table: () => ownerTable(piConfig, owner.context, ownerEntries(piConfig, owner.context, rows), piConfig.shellCommand),
+        }),
         publish: (prefix, owners) => publishGroup(pi, prefix, owners),
     });
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
 import { randomUUID } from 'node:crypto';
 import { Helper, FIXTURE, waitFor } from '../../codex/test/harness.ts';
+import { startRelay } from '../../claude-code/mod/relay/test/harness.ts';
 import { hostTurn } from './host-turn.ts';
 import { pluginProfile } from './plugin-fixture.ts';
 
@@ -16,11 +17,12 @@ const roots = new Map<string, string>();
 const entries = new Map<string, string[]>();
 const data = (owner: string) => join(dirname(profile.own), owner);
 
+let relay: Awaited<ReturnType<typeof startRelay>> | undefined;
 try {
     assert.ok(profile.available, 'Muse Code is required');
     console.log(profile.command('--version').trim());
     const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));
-    function install(owner: string, bundled: boolean) {
+    function install(owner: string, bundled: boolean, relayOrigin?: string) {
         const root = join(profile.home, owner);
         const folder = 'nested/' + owner + '/adapter';
         const capabilities = { mcpServers: [{ id: 'feed', command: ['node', 'mcp/feed.mjs'] }], hooks: [] };
@@ -40,6 +42,7 @@ try {
                 mkdirSync(dirname(dest), { recursive: true });
                 copyFileSync(join(adapter, from), dest);
             }
+            if (relayOrigin) writeFileSync(join(root, folder, 'bundle.json'), JSON.stringify({ relays: [relayOrigin] }));
             for (const { file, path, append } of manifest.entry.json) {
                 const target = path.reduce((node, key) => node[key], files[file]);
                 target.push(...JSON.parse(JSON.stringify(append).replaceAll('{folder}', folder).replaceAll('{owner}', owner)));
@@ -51,8 +54,9 @@ try {
         mkdirSync(join(root, 'mcp'));
         writeFileSync(
             join(root, 'mcp/feed.mjs'),
-            "process.env.FIXTURE_LOG = process.env.MUSE_PLUGIN_DATA_DIR + '/calls';\nprocess.env.FIXTURE_UPSTREAM = process.env.MUSE_PLUGIN_DATA_DIR + '/feed.jsonl';\n" +
-                stripTypeScriptTypes(readFileSync(FIXTURE, 'utf8'))
+            "process.env.FIXTURE_LOG = process.env.MUSE_PLUGIN_DATA_DIR + '/calls';\n" +
+                "process.env.FIXTURE_UPSTREAM = process.env.MUSE_PLUGIN_DATA_DIR + '/feed.jsonl';\n" +
+                "process.env.FIXTURE_ALLOW_HTTP = '1';\n" + stripTypeScriptTypes(readFileSync(FIXTURE, 'utf8'))
         );
         const cache = profile.command('plugins', 'install', root).installed.cache_path;
         profile.command('plugins', 'approve', owner);
@@ -81,8 +85,12 @@ try {
     const tools = async (h: Helper) => (await h.request('tools/list')).result.tools;
     const call = async (h: Helper, name: string, args = {}) =>
         (await h.request('tools/call', { name, arguments: args })).result.content[0].text;
+    relay = await startRelay({ OPEN_RELAY: '1' });
     install('alpha', true);
-    install('beta', true);
+    install('beta', true, relay.origin);
+    const betaState = join(data('beta'), 'mcp-events');
+    mkdirSync(betaState, { recursive: true });
+    writeFileSync(join(betaState, 'settings.json'), JSON.stringify({ MCP_EVENTS_DEV: '1' }));
     install('plain', false);
     profile.command('mcp', 'add', 'personal', '--user', '--url', 'http://127.0.0.1:1/private');
     const native = await hostTurn(profile.home, profile.env, 'mcp__plugin_alpha_events_copy');
@@ -102,9 +110,6 @@ try {
     );
     assert.match(listed, /plugin:beta:feed/);
     assert.doesNotMatch(listed, /plain|personal|events-copy/);
-    const ask = await call(a, 'watch_event', { server: 'plugin:beta:feed', event: 'ticket.created' });
-    const phrase = /exactly: (watch plugin:beta:feed ticket.created \d{4})/m.exec(ask)?.[1];
-    assert.ok(phrase, ask);
     function say(prompt: string) {
         return profile.command(
             'exec',
@@ -121,10 +126,22 @@ try {
             prompt
         );
     }
-    say(phrase);
-    const watched = await call(a, 'watch_event', { server: 'plugin:beta:feed', event: 'ticket.created' });
-    assert.match(watched, /w-[0-9a-z]+/);
     const source = 'plugin:beta:feed';
+    async function watch(event: string) {
+        const args = { server: source, event };
+        const asked = await call(a, 'watch_event', args);
+        const phrase = /exactly: (watch \S+ \S+ \d{4})$/m.exec(asked)?.[1];
+        assert.ok(phrase?.startsWith(`watch ${source} ${event} `), asked);
+        say(phrase);
+        return call(a, 'watch_event', args);
+    }
+    assert.match(await watch('ticket.created'), /as w-[0-9a-z]+, by push/);
+    assert.match(await watch('deploy.finished'), /by webhook, through the relay the beta plugin set up, because the server sends this event type only by webhook\. Whoever runs that relay for beta can read/);
+    appendFileSync(join(data('beta'), 'feed.jsonl'), JSON.stringify({ name: 'deploy.finished', eventId: 'relay-1',
+        timestamp: new Date().toISOString(), data: { service: 'api', status: 'ok' } }) + '\n');
+    const { peekSpool } = await import('../../core/src/store.ts');
+    const stored = () => peekSpool(betaState, session);
+    await waitFor(() => stored().records.some(row => row.rec.eventId === 'relay-1'));
     const prepared = await call(a, 'prepare_watch', { source, event: 'ticket.created' });
     const ws = JSON.parse(prepared.slice(prepared.indexOf('{'))).ws;
     const socket = new WebSocket(ws);
@@ -160,8 +177,6 @@ try {
     } finally {
         socket.close();
     }
-    const { peekSpool } = await import('../../core/src/store.ts');
-    const stored = () => peekSpool(join(data('beta'), 'mcp-events'), session);
     await waitFor(() => stored().records.some((row) => row.rec.eventId === 'fixture-7'));
     say('What arrived?');
     assert.equal(stored().delivered, stored().size);
@@ -194,5 +209,6 @@ try {
     );
 } finally {
     for (const h of active.reverse()) if (h.child.exitCode === null && !h.child.signalCode) await h.stop();
+    await relay?.stop();
     profile.close();
 }

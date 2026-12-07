@@ -21,7 +21,7 @@ export const { run, inspect } = createCopilotBundle({
         const budget = sessionBudget(home, session, process.env);
         session.on('user.message', e => { if (isThePersons(e.data, e.agentId)) void budget.spoke().catch(() => {}); });
         for (const owner of owners) {
-            const env = ownerEnvironment(owner.owner, owner.stateFolder, process.env);
+            const env = ownerEnvironment(owner, owner.stateFolder, process.env);
             const service = await start(async config => {
                 services.set(owner.owner, config.tools ?? []);
                 return session;

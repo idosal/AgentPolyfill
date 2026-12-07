@@ -21,10 +21,15 @@ The helper exits when the session ends, when you turn the plugin’s Events off,
 or by default after 20 idle seconds with no connected event servers, active
 subscriptions or waiting deliveries. A tool call can start it again.
 
-For webhook delivery the public relay is selected with `MCP_EVENTS_RELAY=public`.
-A relay can also be configured by URL using `MCP_EVENTS_RELAY_URL` or
-`~/.mcp-events/relay.json` (override with `MCP_EVENTS_RELAY_FILE`).
-Without a configured relay, the helper contacts only the plugin’s servers. On macOS or Linux,
+For webhook delivery, set your own relay's URL in `MCP_EVENTS_RELAY_URL` or
+`~/.mcp-events/relay.json` (override with `MCP_EVENTS_RELAY_FILE`), or select the
+public relay with `MCP_EVENTS_RELAY=public`. This plugin can also name a relay its
+publisher runs. Events uses it only for this plugin's servers, only for event types
+they deliver by webhook alone, and only when you set up no relay or forwarder of your
+own. `MCP_EVENTS_RELAY=off` turns it off. Whoever runs a relay can read the payloads
+it carries. With no relay, the helper contacts only the plugin's servers.
+
+On macOS or Linux,
 `/<plugin>-events setup` can download Bun from GitHub only after you choose **Download**. The full download and
 installation have not been confirmed in a live Claude Code session.
 

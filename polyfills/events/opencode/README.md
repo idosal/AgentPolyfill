@@ -183,6 +183,12 @@ ID and each non-alphanumeric character with an underscore. One listening
 port can belong to only one receiver. Relay mailboxes are scoped to the
 declaring owner's session and server.
 
+A plugin can name a relay its publisher runs. Only that plugin’s servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`,
+takes priority. `MCP_EVENTS_RELAY=off` turns off the plugin’s relay.
+Whoever runs it can read the event payloads it carries.
+
 On OpenCode 2.4.1, server modules in one location share a JavaScript global
 in both `serve` and the standalone terminal. Standalone terminal UI modules
 share another global in the terminal process. Terminal choices are stored

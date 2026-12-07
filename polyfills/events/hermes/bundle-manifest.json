@@ -7,12 +7,12 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "e5fa05246734c88be9e9cf2ca0af889e46e84de4733a0e3b163611fe4a99ef13"
+      "sha256": "20f05da5adb42fef3bbb960d43cdbefc6b9e1996c82d66f7674af1efbd48f73f"
     },
     {
       "from": "plugin/__init__.py",
       "to": "__init__.py",
-      "sha256": "d7f1cbe6b529f212f283ea380ac63eed379845f6e11f1a2be04be55e208df1c7"
+      "sha256": "d33c50bc9c0e808fdd1964c606e551959adda6a02496f6180c63f3e38cddd2ab"
     },
     {
       "from": "plugin/_helper.py",
@@ -32,7 +32,7 @@
     {
       "from": "plugin/_bundled.py",
       "to": "_bundled.py",
-      "sha256": "fe0fdc3f2bbd6f870b9fdbe685e182e546d4168f081b0ca79196aee7a55b64c0"
+      "sha256": "ce0719db24ce8df2aceae8d2e030f8f07e21a9a0297b5661a044b827a9fcd3d8"
     },
     {
       "from": "plugin/_choice.py",
@@ -52,7 +52,7 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "ccef178892d55c8cff6d6de0f3abdec8f9205cf28d69d978643d56a8fe9a2961"
+      "sha256": "f39e81a92ea0cd7167b0e66e57081f1b2996b13ddebf06445f0ae3803797dd4a"
     },
     {
       "from": "plugin/dist/words.json",
@@ -127,6 +127,14 @@
         "        globals().pop(\"_bundled_events_load_warned\", None)",
         "_register_bundled_events()"
       ]
+    }
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
     }
   }
 }

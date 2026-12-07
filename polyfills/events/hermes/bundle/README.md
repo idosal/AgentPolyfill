@@ -15,13 +15,17 @@ or when Hermes resumes saved notifications, it starts a Node helper. The
 helper can start the plugin's local server programs or connect to its remote
 servers. Hermes asks before starting or stopping an individual subscription.
 
-Plugins that carry Events can share one helper, which serves each of those
-plugins' servers. By default it connects to nothing else. For webhook
-delivery it can also contact a relay if you set `MCP_EVENTS_RELAY=public`,
-set `MCP_EVENTS_RELAY_URL`, or supply a relay settings file
-(`MCP_EVENTS_RELAY_FILE` or `relay.json` in the plugin's Events data folder).
-The relay can read those notifications. With your own HTTPS forwarder,
-the helper listens on the configured local port.
+Plugins that carry Events can share one copy, which starts a separate helper
+for each plugin. For webhook delivery you can set `MCP_EVENTS_RELAY_URL` or
+supply a relay settings file (`MCP_EVENTS_RELAY_FILE` or `relay.json` in the
+plugin's Events data folder). With your own HTTPS forwarder, the helper
+listens on the configured local port.
+
+A plugin can name a relay its publisher runs. Only that plugin's servers use
+it, and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`,
+takes precedence. `MCP_EVENTS_RELAY=off` turns off the plugin's relay.
+Whoever runs a relay can read the payloads it carries.
 
 The default profile is `~/.hermes`. Other profiles use their own
 `$HERMES_HOME`. For a plugin named `deploy-watch`, Events stores subscriptions,

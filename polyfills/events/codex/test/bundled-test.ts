@@ -5,10 +5,12 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { bundleSettings, choice, choiceFile, requestChoice, resetChoice, setChoice } from '../src/bundle-choice.ts';
 import { bundlePlan, requiresBundle } from '../src/plugin-inventory.ts';
 import { readCodexServers } from '../src/codex-config.ts';
-import { Helper, FIXTURE, PLUGIN, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
+import { runtimeEnvironment } from '../src/runtime.ts';
+import { Helper, FIXTURE, PLUGIN, ROOT, cleanup, newThread, untilActive, waitFor, world } from './harness.ts';
 
 afterEach(cleanup);
 
@@ -309,6 +311,58 @@ test('hosts sharing the personal config reader keep their original discovery sco
 
 const preferences = (root: string, contents: string) => writeFileSync(join(root, 'lib/events/bundle.json'), contents);
 const countTools = async (h: Helper) => ((await h.request('tools/list')).result as { tools: unknown[] }).tools.length;
+
+test('combined runtime environments take a plugin relay only from the declaring copy', () => {
+    const x = installation(undefined, true);
+    const relay = 'https://beta.example';
+    preferences(x.roots[1]!, JSON.stringify({ ask: true, relays: [relay] }));
+    setChoice(choiceFile(x.w.codexHome, 'beta-kit@local'), 'on');
+    const inherited = { ...x.env, MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.example' };
+    const plan = bundlePlan(join(x.roots[0]!, 'lib/events/helper.js'), x.w.codexHome, inherited);
+    assert.ok(plan);
+    assert.deepEqual(plan.members.map(member => [member.name, runtimeEnvironment(member, inherited).env.MCP_EVENTS_PLUGIN_RELAY_URL]),
+        [['alpha-kit', undefined], ['beta-kit', relay]]);
+    assert.equal(inherited.MCP_EVENTS_PLUGIN_RELAY_URL, 'https://inherited.example');
+});
+
+const relayProject = join(ROOT, '../claude-code/mod/relay');
+test('a combined helper delivers a peer’s webhook-only event through the relay that peer names', {
+    skip: !existsSync(join(relayProject, 'node_modules/wrangler')) && 'requires the local relay test dependencies'
+}, async () => {
+    const x = installation(undefined, true);
+    // The Workers harness writes state beside its source. Run it in this test's temporary world.
+    const relayDir = join(x.w.dir, 'relay');
+    for (const file of ['package.json', 'wrangler.jsonc', 'src', 'test/harness.ts']) {
+        cpSync(join(relayProject, file), join(relayDir, file), { recursive: true });
+    }
+    symlinkSync(realpathSync(join(relayProject, 'node_modules')), join(relayDir, 'node_modules'), 'junction');
+    const { startRelay } = await import(pathToFileURL(join(relayDir, 'test/harness.ts')).href);
+    const relay = await startRelay({ OPEN_RELAY: '1' });
+    preferences(x.roots[1]!, JSON.stringify({ relays: [relay.origin] }));
+    const leader = x.start(0, { MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'unrelated' });
+    const thread = newThread();
+    try {
+        const watch = (server: string, event: string) => leader.call('watch_event', { server, event }, thread);
+        const missing = await watch('alpha-kit', 'deploy.finished');
+        assert.equal(missing.isError, true, missing.text);
+        assert.match(missing.text, /none is set up/);
+        const push = await watch('beta-kit', 'ticket.created');
+        assert.equal(push.isError, false, push.text);
+        assert.match(push.text, /by push/);
+        const webhook = await watch('beta-kit', 'deploy.finished');
+        assert.equal(webhook.isError, false, webhook.text);
+        assert.match(webhook.text, /through the relay the beta-kit plugin set up/);
+        assert.match(webhook.text, /Whoever runs that relay for beta-kit can read/);
+        x.w.emit('deploy.finished', { service: 'api', status: 'finished' });
+        await waitFor(() => x.w.queued().some(wake => wake.thread === thread && wake.message.startsWith('[beta-kit]')));
+        const event = await leader.call('get_event', { plugin: 'beta-kit', id: 'e1' }, thread);
+        assert.equal(event.isError, false, event.text);
+        assert.match(event.text, /"status": "finished"/);
+    } finally {
+        await leader.stop();
+        await relay.stop();
+    }
+});
 
 test('a default copy with a saved off offers no tools', async () => {
     const x = installation(['alpha-kit']);

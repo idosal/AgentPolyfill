@@ -14,7 +14,9 @@ In `~/.gemini/agentpolyfill/mcp-events/bundles/`, `choices/` holds your answer a
 
 For idle turns, enable `"<plugin>/events-wake": {"enabled": true}` under `sidecars` in `~/.gemini/config/config.json`, using the installed plugin name. Restart the App. It runs the Node.js sidecar, which calls `agentapi send-message` for the session with pending events. Antigravity keeps sidecar data under `~/.gemini/antigravity/sidecar_data/<plugin>/`.
 
-By default Events connects only to the participating plugins' servers. For webhook delivery it can also contact a relay you configure with `MCP_EVENTS_RELAY_URL` or a relay settings file, or the public relay if you set `MCP_EVENTS_RELAY=public`. The relay receives event contents. Using a relay requires Node.js 22 or newer on this machine. With your own forwarder, the copy listens locally instead.
+For webhook delivery you can configure your own relay with `MCP_EVENTS_RELAY_URL` or a relay settings file, or the public relay with `MCP_EVENTS_RELAY=public`. A relay receives event contents. Using a relay requires Node.js 22 or newer on this machine. With your own forwarder, the copy listens locally instead.
+
+This plugin can name a relay its publisher runs. It carries events only for this plugin's servers and only for event types delivered exclusively by webhook. Your own relay or forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes precedence. Set `MCP_EVENTS_RELAY=off` to disable the plugin's relay. Whoever runs it can read the event payloads it carries.
 
 ## Turn it off
 

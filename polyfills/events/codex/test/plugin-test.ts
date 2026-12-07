@@ -47,6 +47,11 @@ describe('the plugin folder', () => {
         const read = new Set([...helper.matchAll(/env\.(MCP_EVENTS_[A-Z_]+)/g)].map((m) => m[1]!));
         // For tests on this machine only: plain http and stand-ins (DEV), and a short relay backoff.
         for (const v of ['MCP_EVENTS_DEV', 'MCP_EVENTS_PUBLIC_RELAY_URL', 'MCP_EVENTS_RELAY_BACKOFF_MS']) read.delete(v);
+        // The runtime derives the publisher's relay and its owner from the bundled copy.
+        for (const v of ['MCP_EVENTS_PLUGIN_RELAY_URL', 'MCP_EVENTS_PLUGIN_RELAY_FOR']) {
+            read.delete(v);
+            assert.ok(!server.env_vars.includes(v));
+        }
         assert.deepEqual([...read].filter((v) => !server.env_vars.includes(v)).sort(), [], 'settings the plugin does not forward');
         assert.ok(server.env_vars.includes('CODEX_HOME'));
         // Listed in the Codex marketplace of this repository, by the folder that is installed.

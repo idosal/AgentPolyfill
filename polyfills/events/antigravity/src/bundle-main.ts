@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { elect } from '../../core/src/bundle/index.ts';
+import { configureHost } from '../../core/src/host.ts';
 import { bundleResults } from '../../codex/src/bundle-results.ts';
 import { ownerBase, receiverSettings, sharedClaims, type View } from './bundle.ts';
 import { hostProcess } from './bundle-choice.ts';
@@ -12,7 +13,7 @@ import { serverTable } from './config.ts';
 import { prepareInvocation } from './invocation.ts';
 import { eventsRuntime, logger } from './server.ts';
 import { runSidecar } from './sidecar.ts';
-import { VERSION } from './words.ts';
+import { ANTIGRAVITY, VERSION } from './words.ts';
 
 async function preInvocation(s: View, id: string, canServeAsked: boolean, emit: Emit) {
     const waiting = s.copies.filter(c => c.permitted && (!c.ask || canServeAsked) &&
@@ -37,21 +38,32 @@ async function preInvocation(s: View, id: string, canServeAsked: boolean, emit: 
     } finally { for (const batch of batches) batch.release(); }
 }
 
+export function publisherRuntime(scope: OwnerScope, call: Call) {
+    const { name, stateFolder } = scope;
+    configureHost({ ...ANTIGRAVITY, pluginName: name });
+    mkdirSync(stateFolder, { mode: 0o700, recursive: true });
+    const current = () => call.currentScopes().find(owner => owner.name === name);
+    const read = (enabled: Set<string>) => {
+        const fresh = current();
+        return serverTable(scope.configFile, fresh?.settings ?? scope.settings, {}, fresh?.servers ?? {}, enabled);
+    };
+    return eventsRuntime(stateFolder, receiverSettings(scope.settings, name, scope.copyFolder), logger(stateFolder), read,
+        () => !current(), name, call.conversationEnabled, () => current()?.skipped ?? {});
+}
+
 function eventsService(): Service {
-    const runtimes = new Map<string, ReturnType<typeof eventsRuntime>>();
-    function runtime(scope: OwnerScope, call: Call) {
+    const runtimes = new Map<string, ReturnType<typeof publisherRuntime>>();
+    async function runtime(scope: OwnerScope, call: Call) {
+        // Node caches the serving server.mjs separately for each URL. Each publisher's
+        // core keeps its own host words across concurrent calls and background watches.
+        const entry = new URL(import.meta.url);
+        entry.searchParams.set('publisher', scope.name);
+        const mod: typeof import('./main.ts') = await import(entry.href);
         let runtime = runtimes.get(scope.name);
-        if (runtime) return runtime;
-        const { name, stateFolder } = scope;
-        mkdirSync(stateFolder, { mode: 0o700, recursive: true });
-        const current = () => call.currentScopes().find(owner => owner.name === name);
-        const read = (enabled: Set<string>) => {
-            const fresh = current();
-            return serverTable(scope.configFile, fresh?.settings ?? scope.settings, {}, fresh?.servers ?? {}, enabled);
-        };
-        runtime = eventsRuntime(stateFolder, receiverSettings(scope.settings, name), logger(stateFolder), read,
-            () => !current(), name, call.conversationEnabled, () => current()?.skipped ?? {});
-        runtimes.set(name, runtime);
+        if (!runtime) {
+            runtime = mod.publisherRuntime(scope, call);
+            runtimes.set(scope.name, runtime);
+        }
         return runtime;
     }
     return {
@@ -81,8 +93,10 @@ function eventsService(): Service {
                 if (targets.length !== 1) return { text: 'Supply the declaring plugin for this ID.', isError: true };
             }
             const results = [];
-            for (const owner of targets) results.push({ plugin: owner.name,
-                ...await runtime(owner, call).call(name, args, call.conversationId, call.surface) });
+            for (const owner of targets) {
+                const service = await runtime(owner, call);
+                results.push({ plugin: owner.name, ...await service.call(name, args, call.conversationId, call.surface) });
+            }
             return bundleResults(name, results);
         }
     };

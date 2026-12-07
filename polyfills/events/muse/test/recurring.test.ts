@@ -331,6 +331,23 @@ describe('the helper in Muse', () => {
         }
     });
 
+    test('the full plugin ignores inherited bundle relay settings', async t => {
+        const w = museWorld();
+        t.after(() => rmSync(w.dir, { recursive: true, force: true }));
+        const h = await startMuse(w.env({
+            MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited'
+        }));
+        t.after(() => h.stop());
+        const args = { server: 'tickets', event: 'deploy.finished' };
+        const asked = await call(h, 'watch_event', args);
+        const phrase = /exactly: (watch tickets deploy\.finished \d{4})$/m.exec(asked.text)?.[1];
+        assert.ok(phrase, asked.text);
+        w.say(phrase);
+        const result = await call(h, 'watch_event', args);
+        assert.ok(result.isError);
+        assert.match(result.text, /needs a public https address to deliver to, and none is set up/);
+    });
+
     test('MCP_EVENTS_OFF=1 in the settings file serves no tools', async () => {
         const w = museWorld({ MCP_EVENTS_OFF: '1' });
         const h = await startMuse(w.env());

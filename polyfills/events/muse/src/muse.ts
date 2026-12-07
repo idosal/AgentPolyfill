@@ -49,8 +49,8 @@ export function applyPluginSettings(env: NodeJS.ProcessEnv, base: string): { app
     const applied: string[] = [];
     for (const [k, v] of Object.entries(j)) {
         if (!/^MCP_EVENTS_[A-Z0-9_]+$/.test(k) || typeof v !== 'string' || env[k] !== undefined) continue;
-        // Where the state lives is decided before this file is found, so it cannot move it.
-        if (k === 'MCP_EVENTS_STATE') continue;
+        // The host selects the state directory. Only the owner's bundle.json can name its plugin relay.
+        if (k === 'MCP_EVENTS_STATE' || k === 'MCP_EVENTS_PLUGIN_RELAY_URL' || k === 'MCP_EVENTS_PLUGIN_RELAY_FOR') continue;
         env[k] = v;
         applied.push(k);
     }

@@ -39,6 +39,8 @@ Place an optional UTF-8 `bundle.json` beside `events-bundle.mjs`.
 
 An absent file uses both defaults. A missing key in a JSON object uses its own default. A non-object, malformed JSON, a nonboolean flag, a link, an unreadable file or more than 16,384 bytes selects `ask: true` and `combine: false`.
 
+The publisher can name a relay it runs, with the setup command's `--relay`. Only this plugin’s servers use it, and only for event types they deliver by webhook alone. Your own relay or forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes precedence. Set `MCP_EVENTS_RELAY=off` to turn off the plugin’s relay. Whoever runs it can read the event payloads it carries.
+
 With `ask` enabled, the first ordinary prompt in a Muse Code terminal shows “Turn on Events for alpha?” for the plugin named `alpha`. The notice explains session notifications and lists the phrases for answering. Ignoring it or typing `not now for alpha` leaves Events off. Unattended sessions keep an opt-in copy off, even after a terminal approval.
 
 For any participating plugin, type `turn off events for alpha` or `turn on events for alpha`, using its plugin ID. Open a new session to load the resulting tools. Each plugin remembers its answer across versions. A copy that starts automatically honors a saved refusal. Type `events help` for one reply listing the available phrases for every participating plugin. Muse handles them before they reach the model.

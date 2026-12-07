@@ -1861,6 +1861,15 @@ test('Hermes removal keeps the manifest the author\'s server list relies on, and
   assert.equal(existsSync(join(q.dir, '.add-polyfill-hermes.json')), false)
 })
 
+test('a Hermes plugin whose only manifest is in mcp/ is checked there after removal', () => {
+  const p = plugin(ownerFiles.hermes)
+  const from = ['--from', EXAMPLES, '--host', 'hermes']
+  assert.match(ok(p.run(...from, 'server-cards')), /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n?$/)
+  const gone = ok(p.run(...from, '--remove', 'all'))
+  assert.equal(existsSync(join(p.dir, 'runtime/plugin.yaml')), false)
+  assert.match(gone, /Check it with: hermes plugins validate mcp\n?$/)
+})
+
 test('a changed Muse server registration replaces the managed id and preserves other ids', () => {
   const data = json(join(REPO, 'polyfills/events/muse/bundle-manifest.json'))
   const p = plugin({ [muse]: { ...manifest, capabilities: { mcpServers: [{ id: 'feed' }] } } })
@@ -3036,6 +3045,23 @@ test('each list uses the kind declared for it and enforces its limit before any 
   ok(p.run(...args, '--remove-origin', 'https://two.test/b'))
 })
 
+test('an Events copy keeps one relay the publisher runs, and never the public relay', () => {
+  const f = bundleSource()
+  const { config } = cardManifest(f, 'codex', { lists: { relays: { max: 1, kind: 'origin' } } }, 'events')
+  const p = plugin(ownerFiles.codex)
+  const args = ['--from', f.source, 'events@codex']
+  fails(p, [...args, '--relay', 'https://mcp-events-public-relay.idosalomon.workers.dev/'], /--relay cannot name the public relay\. Only the person who installs your plugin can turn it on\. Name a relay you run\. Nothing was changed\./)
+  fails(p, [...args, '--relay', 'https://relay.acme.test/hooks'], /--relay needs an origin/)
+  fails(p, [...args, '--relay', 'https://one.acme.test', '--relay', 'https://two.acme.test'], /allows at most 1 entr.*relays.*leave 2.*Nothing was changed/)
+  assert.match(ok(p.run(...args, '--relay', 'HTTPS://Relay.Acme.test:443/')), /Codex: events bundled[^\n]*relays list has 1 entry/)
+  assert.deepEqual(p.json(config).relays, ['https://relay.acme.test'])
+  again(p, ...args, '--relay', 'https://relay.acme.test')
+  assert.match(ok(p.run('--from', f.source, '--list')), /Codex\n  events +bundled copy[^\n]*\n    relays: https:\/\/relay\.acme\.test/)
+  ok(p.run(...args, '--remove-relay', 'https://relay.acme.test'))
+  assert.deepEqual(p.json(config).relays, [])
+  assert.match(ok(p.run('--from', f.source, '--list')), /relays: none/)
+})
+
 test('ask and combine can each name one or several polyfills by name or alias', () => {
   const f = bundleSource()
   const { config } = cardManifest(f, 'codex', { ask: true })
@@ -3223,7 +3249,8 @@ function checkedAgain(p, args) {
 // One entry for every list a copy declares, so a copy gets the same lists alone and beside the others.
 function requiredFlags(descriptions) {
   const lists = new Set(descriptions.flatMap(data => Object.keys(data.settings?.lists || {})))
-  return [...lists].sort().flatMap(key => key === 'origins' ? ['--origin', 'https://origin.example'] : ['--registry', 'https://registry.example/index'])
+  const flags = { origins: ['--origin', 'https://origin.example'], registries: ['--registry', 'https://registry.example/index'], relays: ['--relay', 'https://relay.example'] }
+  return [...lists].sort().flatMap(key => flags[key])
 }
 
 test('every repository bundle composes and restores the complete owner plugin', async t => {

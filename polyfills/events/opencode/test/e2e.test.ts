@@ -4,14 +4,15 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
 import { freePort, textOf, waitFor, World, type McpConfig, type Rule } from '../../../../tools/opencode/harness.ts';
+import { ownerKey } from '../src/bundle-settings.ts';
+import { installCopy } from './install-copy.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // The fixture servers' event logs are removed when the test process ends.
@@ -188,6 +189,57 @@ describe('mcp-events by webhook, inside OpenCode', () => {
         const wake = (await ew.world.messages(session)).find((m) => m.type === 'synthetic' && textOf(m).includes('deploy.finished'));
         assert.ok(wake, 'a wake for the delivery');
     });
+});
+
+const relayProject = join(ROOT, '../claude-code/mod/relay');
+test('a combined copy delivers a webhook through the declaring plugin’s relay', {
+    skip: !existsSync(join(relayProject, 'node_modules/wrangler')) && 'requires the local Workers test runtime'
+}, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'opencode-plugin-relay-'));
+    // The Workers harness writes state beside its config. Give this run its own copy.
+    const relayDir = join(dir, 'relay');
+    try {
+        for (const file of ['package.json', 'wrangler.jsonc', 'src', 'test/harness.ts'])
+            cpSync(join(relayProject, file), join(relayDir, file), { recursive: true });
+        symlinkSync(realpathSync(join(relayProject, 'node_modules')), join(relayDir, 'node_modules'), 'junction');
+        const { startRelay } = await import(pathToFileURL(join(relayDir, 'test/harness.ts')).href);
+        const relay = await startRelay({ OPEN_RELAY: '1' });
+        try {
+            const upstream = join(dir, 'events.jsonl');
+            writeFileSync(upstream, '');
+            const plugins = [];
+            for (const owner of ['alpha', 'beta']) {
+                const root = join(dir, owner);
+                const server = { type: 'local', command: [process.execPath, '--no-warnings', FIXTURE],
+                    environment: { FIXTURE_UPSTREAM: upstream, FIXTURE_ALLOW_HTTP: '1' } };
+                await installCopy(root, owner, 'deep/events', `export default { id: "${owner}",
+                    async setup(ctx) { await ctx.mcp.transform(e => e.set("${owner}", ${JSON.stringify(server)})) } }`);
+                plugins.push(root);
+            }
+            writeFileSync(join(dir, 'beta/deep/events/bundle.json'), JSON.stringify({ relays: [relay.origin] }));
+            const world = new World({ plugins, env: {
+                MCP_EVENTS_PLUGIN_RELAY_URL: relay.origin, MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited',
+                MCP_EVENTS_DEV: '1', MCP_EVENTS_BATCH_MS: '50', OPENCODE_DB: ':memory:',
+                OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1', BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0'
+            } });
+            try {
+                await world.start();
+                const session = await world.createSession();
+                const watch = 'CALL events_' + ownerKey('alpha').slice(0, 20) + '_watch_event ';
+                const subscribe = (owner: string, event: string) => turn(world, session, watch + JSON.stringify({
+                    plugin: owner, server: owner, event
+                }), 'once');
+                assert.match(await subscribe('beta', 'ticket.created'), /by push/);
+                assert.match(await subscribe('beta', 'deploy.finished'), /by webhook, through the relay the beta plugin set up[^.]*\. Whoever runs that relay for beta can read/);
+                assert.match(await subscribe('alpha', 'deploy.finished'), /needs a public https address to deliver to, and none is set up/);
+                appendFileSync(upstream, JSON.stringify({ eventId: 'evt_deploy', name: 'deploy.finished',
+                    timestamp: new Date().toISOString(), data: { service: 'billing', status: 'ok' } }) + '\n');
+                await waitFor(async () => (await world.messages(session)).some(m =>
+                    m.type === 'synthetic' && textOf(m).includes('[beta]') && textOf(m).includes('deploy.finished')
+                ), 15000, 'beta’s relayed webhook to wake the session');
+            } finally { await world.stop(); }
+        } finally { await relay.stop(); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 describe('mcp-events with a server that needs a sign-in', () => {

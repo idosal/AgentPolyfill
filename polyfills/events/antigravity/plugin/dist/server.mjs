@@ -559,18 +559,867 @@ function configureHost(words) {
   LINE_PREFIX = `[${host.pluginName ?? "mcp-events"}]`;
 }
 
-// polyfills/server-cards/antigravity/src/gate.ts
-import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+// polyfills/events/core/src/relay.ts
+import { randomBytes as randomBytes2 } from "node:crypto";
+import { chmodSync, closeSync as closeSync2, constants as constants2, existsSync, fstatSync as fstatSync2, openSync as openSync2, readFileSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+// polyfills/events/claude-code/mod/relay/src/protocol.ts
+var SUBPROTOCOL = "mcp-events-relay.v1";
+var KEY_PREFIX = "key.";
+var ACCESS_PREFIX = "access.";
+var HOOK_RE = /^[A-Za-z0-9_-]{16,64}$/;
+var KEY_RE = /^[A-Za-z0-9_-]{43,128}$/;
+var ACCESS_KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
+async function mailboxIdOf(key) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+  let bin = "";
+  for (const b of digest) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+// polyfills/events/core/src/untrusted.ts
+var NAME = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/;
+var KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
+var TOKEN = /^[A-Za-z0-9_.:/@#+-]{1,64}$/;
+var LocalError = class extends Error {
+};
+var CODES = {
+  [-32020]: "header mismatch",
+  [-32023]: "not found",
+  [-32024]: "forbidden",
+  [-32025]: "too many subscriptions or streams",
+  [-32026]: "not supported",
+  [-32027]: "the server could not reach or verify the webhook address",
+  [-32600]: "invalid request",
+  [-32601]: "method not found",
+  [-32602]: "invalid parameters",
+  [-32603]: "internal error"
+};
+function errorCode(e) {
+  const c = e?.code;
+  return typeof c === "number" && Number.isInteger(c) ? c : void 0;
+}
+function describeError(e) {
+  if (e instanceof LocalError) return e.message;
+  const code2 = errorCode(e);
+  if (code2 !== void 0) return `the server answered error ${code2}${CODES[code2] ? ` (${CODES[code2]})` : ""}`;
+  const sys = e?.code ?? e?.cause?.code;
+  if (typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys)) return /^(ECONN|ENOTFOUND|ETIMEDOUT|EAI_|EHOST|ENET|EPIPE|UND_ERR|CONNECTION_CLOSED$|ERA_NEGOTIATION_FAILED$)/.test(sys) ? `could not connect (${sys})` : `a local error (${sys})`;
+  return "the request failed";
+}
+function isoDate(v) {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(v) ? v : void 0;
+}
+var MAX_SCHEMA_BYTES = 16 * 1024;
+function tameSchema(schema) {
+  let budget = 400;
+  const walk = (v, depth) => {
+    if (--budget < 0 || depth > 8) return void 0;
+    if (Array.isArray(v)) return v.slice(0, 64).map((x) => walk(x, depth + 1));
+    if (typeof v !== "object" || v === null) return typeof v === "string" && v.length > 512 ? void 0 : v;
+    const out = {};
+    for (const [k, x] of Object.entries(v).slice(0, 64)) {
+      if (k.length > 64) continue;
+      const w = walk(x, depth + 1);
+      if (w !== void 0) out[k] = w;
+    }
+    return out;
+  };
+  if (typeof schema !== "object" || schema === null) return void 0;
+  const tamed = walk(schema, 0);
+  if (budget < 0 || tamed === void 0) return void 0;
+  return JSON.stringify(tamed).length > MAX_SCHEMA_BYTES ? void 0 : tamed;
+}
+var Redactor = class {
+  #secrets = /* @__PURE__ */ new Set();
+  add(...secrets2) {
+    for (const s of secrets2) {
+      if (typeof s !== "string" || s.length < 8) continue;
+      this.#secrets.add(s);
+      const bare = s.replace(/^(Bearer|Basic|Token)\s+/i, "").replace(/^whsec_/, "");
+      if (bare.length >= 8) this.#secrets.add(bare);
+    }
+  }
+  scrub(text) {
+    let out = text;
+    for (const s of this.#secrets) out = out.split(s).join("[redacted]");
+    return out;
+  }
+  /** The same, for every string inside a value (an event's data, a description). */
+  scrubDeep(v, depth = 0) {
+    if (typeof v === "string") return this.scrub(v);
+    if (depth > 32 || typeof v !== "object" || v === null) return v;
+    if (Array.isArray(v)) return v.map((x) => this.scrubDeep(x, depth + 1));
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [this.scrub(k), this.scrubDeep(x, depth + 1)]));
+  }
+};
+var secrets = new Redactor();
+
+// polyfills/events/core/src/webhooks.ts
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+var MAX_BODY = 256 * 1024;
+var FRESHNESS_S = 5 * 60;
+function newSecret() {
+  return "whsec_" + randomBytes(32).toString("base64");
+}
+function sign(secret, id, timestamp, body) {
+  const key = Buffer.from(secret.slice("whsec_".length), "base64");
+  return "v1," + createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
+}
+function verify(secret, headers, body, nowS = Math.floor(Date.now() / 1e3)) {
+  const h = (k) => {
+    const v = headers[k];
+    return Array.isArray(v) ? v[0] : v;
+  };
+  const id = h("webhook-id");
+  const ts = Number(h("webhook-timestamp"));
+  const sigs = (h("webhook-signature") ?? "").split(" ").filter(Boolean);
+  if (!id || !Number.isFinite(ts) || sigs.length === 0) return { ok: false, reason: "missing Standard Webhooks headers" };
+  if (nowS - ts > FRESHNESS_S) return { ok: false, reason: "timestamp more than 5 minutes old", stale: true };
+  if (ts - nowS > FRESHNESS_S) return { ok: false, reason: "timestamp more than 5 minutes ahead" };
+  const expected = Buffer.from(sign(secret, id, ts, body).slice(3), "base64");
+  for (const s of sigs) {
+    if (!s.startsWith("v1,")) continue;
+    const got = Buffer.from(s.slice(3), "base64");
+    if (got.length === expected.length && timingSafeEqual(got, expected)) return { ok: true, id, timestamp: ts };
+  }
+  return { ok: false, reason: "no matching v1 signature" };
+}
+var MAX_AGE_S = 8 * 24 * 3600;
+var MAX_REMEMBERED = 1e3;
+var MAX_CURSOR = 16 * 1024;
+var ReplayGuard = class {
+  state;
+  #inProgress = /* @__PURE__ */ new Set();
+  constructor(state) {
+    this.state = { newest: state?.newest, floor: state?.floor, recent: Array.isArray(state?.recent) ? state.recent.filter((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "number") : [] };
+  }
+  /** Starts taking a delivery. Returns a reason to refuse, `'duplicate'` for one already taken, `'busy'` for one being taken right now, or nothing (then `commit` or `abort` must follow). */
+  begin(id, timestamp, nowS = Math.floor(Date.now() / 1e3)) {
+    if (timestamp < nowS - MAX_AGE_S) return "signed too long ago";
+    const { floor, recent } = this.state;
+    if (floor !== void 0 && timestamp < floor) return "signed at or before deliveries already accepted and forgotten (a replay)";
+    if (recent.some(([seen]) => seen === id)) return "duplicate";
+    if (this.#inProgress.has(id)) return "busy";
+    this.#inProgress.add(id);
+    return void 0;
+  }
+  /** The delivery was taken: remember it. Returns a way to take that back (if saving the memory fails). */
+  commit(id, timestamp, nowS = Math.floor(Date.now() / 1e3)) {
+    this.#inProgress.delete(id);
+    const s = this.state;
+    const before = { newest: s.newest, floor: s.floor, recent: [...s.recent] };
+    s.recent.push([id, timestamp]);
+    if (s.newest === void 0 || timestamp > s.newest) s.newest = timestamp;
+    s.recent = s.recent.filter(([, t]) => t >= nowS - MAX_AGE_S);
+    if (s.recent.length > MAX_REMEMBERED) {
+      s.recent.sort((a, b) => a[1] - b[1]);
+      const forgotten = s.recent.splice(0, s.recent.length - MAX_REMEMBERED);
+      s.floor = Math.max(s.floor ?? 0, forgotten[forgotten.length - 1][1] + 1);
+    }
+    return () => {
+      s.newest = before.newest;
+      s.floor = before.floor;
+      s.recent = before.recent;
+    };
+  }
+  /** The delivery was not taken after all (it could not be stored): it may be tried again. */
+  abort(id) {
+    this.#inProgress.delete(id);
+  }
+};
+function isChallenge(raw) {
+  try {
+    const b = JSON.parse(raw);
+    return typeof b === "object" && b !== null && b.type === "verification";
+  } catch {
+    return false;
+  }
+}
+async function handleDelivery(hook, headers, raw, o = {}) {
+  if (Buffer.byteLength(raw, "utf8") > MAX_BODY) return { status: 413, reason: "larger than 256 KiB" };
+  const v = verify(hook.secret, headers, raw, o.nowS);
+  if (!v.ok) return { status: v.stale ? 410 : 401, reason: v.reason };
+  if (o.maxAgeS !== void 0 && v.timestamp < Math.floor(Date.now() / 1e3) - o.maxAgeS) return { status: 410, reason: "signed longer ago than the relay keeps a delivery" };
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return { status: 400, reason: "the body is not JSON" };
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: 400, reason: "the body is not a JSON object" };
+  if (body.type === "verification") return { status: 200, body: { challenge: typeof body.challenge === "string" ? body.challenge : void 0 } };
+  const refused = hook.replay?.begin(v.id, v.timestamp);
+  if (refused === "duplicate") return { status: 200, reason: "already taken" };
+  if (refused === "busy") return { status: 503, reason: "the same delivery is being taken right now" };
+  if (refused) return { status: 410, reason: refused };
+  const h = headers["x-mcp-subscription-id"];
+  const subId = Array.isArray(h) ? h[0] : h;
+  let undo;
+  try {
+    if (typeof body.type === "string") {
+      if (body.type === "gap") await hook.onGap?.(typeof body.cursor === "string" && body.cursor.length <= MAX_CURSOR ? body.cursor : null, subId);
+      else if (body.type === "terminated") {
+        const code2 = body.error?.code;
+        await hook.onTerminated?.({ code: typeof code2 === "number" ? code2 : void 0 });
+      }
+    } else {
+      await hook.onEvent(body, subId);
+    }
+    undo = hook.replay?.commit(v.id, v.timestamp);
+    hook.accepted?.();
+  } catch {
+    undo?.();
+    hook.replay?.abort(v.id);
+    return { status: 503, reason: "could not store the delivery" };
+  }
+  return { status: 200 };
+}
+var Receiver = class {
+  #server;
+  #hooks = /* @__PURE__ */ new Map();
+  port = 0;
+  log = () => {
+  };
+  async start(port = 0, host2 = "127.0.0.1") {
+    if (this.#server) return this.port;
+    this.#server = createServer((req, res) => {
+      this.#handle(req, res).catch(() => {
+        try {
+          if (!res.headersSent) res.writeHead(400);
+          res.end();
+        } catch {
+        }
+      });
+    });
+    this.#server.on("clientError", (_e, socket) => socket.destroy());
+    await new Promise((resolve4, reject) => {
+      this.#server.once("error", reject);
+      this.#server.listen(port, host2, () => resolve4());
+    });
+    this.port = this.#server.address().port;
+    return this.port;
+  }
+  /** Registers a hook and returns its path (`/hooks/<random>`). */
+  add(hook) {
+    const path = "/hooks/" + randomBytes(18).toString("base64url");
+    this.#hooks.set(path, hook);
+    return path;
+  }
+  remove(path) {
+    this.#hooks.delete(path);
+  }
+  async close() {
+    await new Promise((r) => this.#server ? this.#server.close(() => r()) : r());
+    this.#server = void 0;
+  }
+  async #handle(req, res) {
+    const reply = (status, body) => {
+      res.writeHead(status, body === void 0 ? {} : { "content-type": "application/json" });
+      res.end(body === void 0 ? void 0 : JSON.stringify(body));
+    };
+    const path = (req.url ?? "/").split("?")[0];
+    if (req.method === "GET" && path === "/healthz") return reply(200, { ok: true });
+    if (req.method !== "POST") return reply(405);
+    const hook = this.#hooks.get(path);
+    if (!hook) return reply(404);
+    let size = 0;
+    const chunks = [];
+    for await (const c of req) {
+      size += c.length;
+      if (size > MAX_BODY) return reply(413);
+      chunks.push(c);
+    }
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const r = await handleDelivery(hook, req.headers, raw);
+    if (r.status === 401 || r.status === 410) this.log(`rejected a delivery to ${path.slice(0, 14)}\u2026: ${r.reason}`);
+    else if (r.status === 503) this.log(r.reason ?? "could not store a delivery");
+    return reply(r.status, r.body);
+  }
+};
+
+// polyfills/events/core/src/bundle/settings.ts
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+
+// polyfills/events/core/src/bundle/object.ts
+function plainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) return true;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
+}
+
+// polyfills/events/core/src/bundle/settings.ts
+function parseSettings(value, defaults) {
+  if (plainObject(value)) {
+    const ask = Object.hasOwn(value, "ask") ? value.ask : defaults?.ask ?? false;
+    const combine = Object.hasOwn(value, "combine") ? value.combine : defaults?.combine ?? true;
+    if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
+  }
+  return { ask: true, combine: false };
+}
+function readBundle(file2) {
+  const limit = 16384;
+  try {
+    if (!lstatSync(file2).isFile()) return null;
+  } catch (error2) {
+    return error2.code === "ENOENT" ? {} : null;
+  }
+  try {
+    const fd = openSync(file2, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > limit) return null;
+      const bytes = Buffer.alloc(limit + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const count = readSync(fd, bytes, length, bytes.length - length, null);
+        if (count === 0) break;
+        length += count;
+      }
+      if (length > limit) return null;
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+      return JSON.parse(text);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+function readSettings(file2, defaults) {
+  return parseSettings(readBundle(file2), defaults);
+}
+function readList(file2, key, limit) {
+  const value = readBundle(file2);
+  if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
+  const entries = value[key];
+  if (!Array.isArray(entries) || !Number.isSafeInteger(limit) || entries.length > limit) return [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
+    seen.add(entry);
+  }
+  return entries;
+}
+
+// polyfills/events/core/src/relay.ts
+var PUBLIC_RELAY = {
+  url: "https://mcp-events-public-relay.idosalomon.workers.dev",
+  get operator() {
+    if (host.pluginName) return "the MCP Events public relay operator";
+    return `Ido Salomon, the author of this ${host.kind}`;
+  },
+  retention: "24 hours",
+  /**
+   * The longest a delivery from it is taken after it was signed: its retention (23 hours, cleared
+   * out hourly) and an hour more. It says when a delivery arrived, and that is only its word.
+   */
+  maxHeldS: 25 * 3600
+};
+var LOOPBACK = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "[::1]"]);
+function checked(url2, accessKey, source, log, dev = false) {
+  const ignore = (why) => void log(`relay settings from ${source} ignored: ${why}`);
+  if (typeof url2 !== "string" || !url2.trim()) return ignore("no url");
+  let u;
+  try {
+    u = new URL(url2);
+  } catch {
+    return ignore("the url cannot be read");
+  }
+  if (u.protocol !== "https:" && !(dev && u.protocol === "http:" && LOOPBACK.has(u.hostname))) return ignore("the url must be https");
+  if (u.username || u.password || u.search || u.hash || u.pathname !== "/" && u.pathname !== "") return ignore("the url must be just the relay's address, e.g. https://mcp-events-relay.example.workers.dev");
+  if (accessKey !== void 0 && accessKey !== "" && (typeof accessKey !== "string" || !ACCESS_KEY_RE.test(accessKey))) return ignore('the access key must be 16 to 128 characters of A-Z, a-z, 0-9, "_" and "-"');
+  const isPublic = u.protocol === "https:" && u.port === "" && u.hostname.replace(/\.$/, "") === new URL(PUBLIC_RELAY.url).hostname;
+  return { url: u.origin, ...accessKey ? { accessKey } : {}, source, ...isPublic ? { isPublic: true } : {} };
+}
+function readRelaySettings(env = process.env, log = () => {
+}) {
+  return ownRelaySettings(env, log) ?? publicRelaySettings(env, log) ?? pluginRelaySettings(env, log);
+}
+function pluginRelaySettings(env, log) {
+  const url2 = env.MCP_EVENTS_PLUGIN_RELAY_URL;
+  const plugin = env.MCP_EVENTS_PLUGIN_RELAY_FOR ?? host.pluginName;
+  if (!url2 || !plugin || env.MCP_EVENTS_PUBLIC_URL || relayChoice(env) === "off") return void 0;
+  if (!PLUGIN_NAME.test(plugin)) return void log("the relay a plugin names is not used: the plugin's name cannot be shown as it is");
+  const settings2 = checked(url2, void 0, `the ${plugin} plugin`, log, env.MCP_EVENTS_DEV === "1");
+  if (settings2?.isPublic) return void log(`the relay the ${plugin} plugin names is the public relay, which only the user can turn on; it is not used`);
+  return settings2 && { ...settings2, plugin };
+}
+var PLUGIN_NAME = /^[A-Za-z0-9@][A-Za-z0-9@/._-]{0,213}$/;
+function withPluginRelay(env, copyFolder, plugin) {
+  const relay = copyFolder ? readList(join(copyFolder, "bundle.json"), "relays", 1)[0] : void 0;
+  const next = { ...env };
+  delete next.MCP_EVENTS_PLUGIN_RELAY_URL;
+  delete next.MCP_EVENTS_PLUGIN_RELAY_FOR;
+  if (relay) {
+    next.MCP_EVENTS_PLUGIN_RELAY_URL = relay;
+    if (plugin) next.MCP_EVENTS_PLUGIN_RELAY_FOR = plugin;
+  }
+  return next;
+}
+var relayChoice = (env) => (env.MCP_EVENTS_RELAY ?? "").trim().toLowerCase();
+function publicRelaySettings(env, log) {
+  const asked = relayChoice(env);
+  if (!asked || asked === "off") return void 0;
+  if (asked !== "public") return void log('MCP_EVENTS_RELAY is set to something other than "public" or "off", and is ignored');
+  const standIn = env.MCP_EVENTS_DEV === "1" ? env.MCP_EVENTS_PUBLIC_RELAY_URL : void 0;
+  const settings2 = checked(standIn || PUBLIC_RELAY.url, void 0, "MCP_EVENTS_RELAY=public", log, env.MCP_EVENTS_DEV === "1");
+  return settings2 && { ...settings2, isPublic: true };
+}
+function ownRelaySettings(env, log) {
+  if (env.MCP_EVENTS_RELAY_URL) return checked(env.MCP_EVENTS_RELAY_URL, env.MCP_EVENTS_RELAY_ACCESS_KEY, "MCP_EVENTS_RELAY_URL", log, env.MCP_EVENTS_DEV === "1");
+  const path = env.MCP_EVENTS_RELAY_FILE || join(env.HOME || homedir(), ".mcp-events", "relay.json");
+  const ignore = (why) => void log(`relay settings in ${path} ignored: ${why}`);
+  let fd;
+  try {
+    fd = openSync2(path, constants2.O_RDONLY | constants2.O_NONBLOCK);
+    const stat = fstatSync2(fd);
+    if (!stat.isFile()) return ignore("not a regular file");
+    if (process.platform !== "win32" && stat.mode & 63) return ignore("group or others can read it; use chmod 600");
+    if (process.getuid && stat.uid !== process.getuid()) return ignore("not owned by the current user");
+    let value;
+    try {
+      value = JSON.parse(readFileSync(fd, "utf8"));
+    } catch {
+      return ignore("cannot read JSON");
+    }
+    if (typeof value !== "object" || value === null) return ignore("not a JSON object");
+    return checked(value.url, value.accessKey, path, log, env.MCP_EVENTS_DEV === "1");
+  } catch (e) {
+    if (e.code !== "ENOENT") ignore("cannot read the file");
+    return void 0;
+  } finally {
+    if (fd !== void 0) closeSync2(fd);
+  }
+}
+var keysFile = (dir) => join(dir, "relay-mailbox.json");
+function readKeys(dir, relay) {
+  const file2 = keysFile(dir);
+  if (!existsSync(file2)) return { servers: {} };
+  try {
+    const saved2 = JSON.parse(readFileSync(file2, "utf8"));
+    if (saved2.relay !== relay) return { servers: {} };
+    if (process.platform !== "win32") chmodSync(file2, 384);
+    const servers = {};
+    if (typeof saved2.servers === "object" && saved2.servers !== null && !Array.isArray(saved2.servers)) {
+      for (const [name, key] of Object.entries(saved2.servers)) if (typeof key === "string" && KEY_RE.test(key)) servers[name] = key;
+    }
+    return { servers, ...typeof saved2.key === "string" && KEY_RE.test(saved2.key) ? { legacy: saved2.key } : {} };
+  } catch {
+    return { servers: {} };
+  }
+}
+function writeKeys(dir, relay, keys) {
+  writeFileSync(keysFile(dir), JSON.stringify({ relay, servers: keys.servers, ...keys.legacy ? { key: keys.legacy } : {} }) + "\n", { mode: 384 });
+  if (process.platform !== "win32") chmodSync(keysFile(dir), 384);
+}
+function serverMailboxKey(dir, relay, server) {
+  const keys = readKeys(dir, relay);
+  const have = keys.servers[server];
+  if (have) return have;
+  keys.servers[server] = randomBytes2(32).toString("base64url");
+  writeKeys(dir, relay, keys);
+  return keys.servers[server];
+}
+function legacyMailboxKey(dir, relay) {
+  return readKeys(dir, relay).legacy;
+}
+function dropLegacyMailboxKey(dir, relay) {
+  const keys = readKeys(dir, relay);
+  if (!keys.legacy) return;
+  delete keys.legacy;
+  writeKeys(dir, relay, keys);
+}
+var REQUEST_TIMEOUT_MS = 1e4;
+var FLUSH_TIMEOUT_MS = 2e4;
+var PING_EVERY_MS = 25e3;
+var PONG_WITHIN_MS = 1e4;
+var REPLACED_WAIT_MS = 3e4;
+var MAX_FRAME = 768 * 1024;
+var MAX_WAITING = 2e3;
+var ACK_BATCH = 500;
+var ACK_EVERY_MS = 200;
+var MAX_WAITING_BYTES = 24 * 1024 * 1024;
+var MAX_MISSED = 256;
+var HEADER = /^[\x20-\x7e]{1,2048}$/;
+var RelayClient = class {
+  url;
+  #o;
+  #log;
+  #mailbox;
+  #hooks = /* @__PURE__ */ new Map();
+  #ws;
+  #open;
+  #pending = /* @__PURE__ */ new Map();
+  #n = 0;
+  #closed = false;
+  /** Deliveries are judged one at a time, in the order the relay sent them. */
+  #work = Promise.resolve();
+  /** Per hook: how many held deliveries an `add` is still waiting for. */
+  #flush = /* @__PURE__ */ new Map();
+  #waiting = 0;
+  #waitingBytes = 0;
+  #acks = [];
+  #ackTimer;
+  /** Hooks asked for on the current connection. */
+  #attached = /* @__PURE__ */ new Set();
+  /**
+   * Hooks the relay still sends for on this connection although collecting for them stopped here
+   * (the relay is told only when an address is retired), and which of those had a delivery arrive
+   * meanwhile. The relay sends what it holds for a hook once per connection, so collecting such a
+   * hook again takes a new connection.
+   */
+  #stale = /* @__PURE__ */ new Set();
+  #missed = /* @__PURE__ */ new Set();
+  #backoff;
+  #retry;
+  #ping;
+  #pong;
+  constructor(o) {
+    this.#o = o;
+    this.url = o.settings.url;
+    this.#log = o.log ?? (() => {
+    });
+    this.#backoff = o.backoffMs ?? 1e3;
+  }
+  async #mailboxId() {
+    this.#mailbox ??= await mailboxIdOf(this.#o.key);
+    return this.#mailbox;
+  }
+  #protocols() {
+    return [SUBPROTOCOL, KEY_PREFIX + this.#o.key, ...this.#o.settings.accessKey ? [ACCESS_PREFIX + this.#o.settings.accessKey] : []];
+  }
+  /** Opens the socket, or says plainly why the relay would not have it. */
+  connect() {
+    if (this.#closed) return Promise.reject(new LocalError("the relay connection is closed"));
+    this.#open ??= this.#dial().catch(async () => {
+      this.#open = void 0;
+      throw new LocalError(await this.#diagnose());
+    });
+    return this.#open;
+  }
+  async #dial() {
+    const mailbox = await this.#mailboxId();
+    const ws = (this.#o.socket ?? ((u, p) => new WebSocket(u, p)))(`${this.url.replace(/^http/, "ws")}/mailboxes/${mailbox}/socket`, this.#protocols());
+    await new Promise((resolve4, reject) => {
+      const timer = setTimeout(() => {
+        ws.close();
+        reject(new Error("no answer in time"));
+      }, REQUEST_TIMEOUT_MS);
+      ws.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve4();
+      }, { once: true });
+      ws.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("the connection was refused"));
+      }, { once: true });
+    });
+    this.#ws = ws;
+    this.#attached.clear();
+    this.#stale.clear();
+    this.#missed.clear();
+    ws.addEventListener("message", (e) => this.#onMessage(ws, e.data));
+    ws.addEventListener("close", (e) => this.#onClose(ws, e.code));
+    this.#backoff = this.#o.backoffMs ?? 1e3;
+    this.#ping = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send("ping");
+      this.#pong ??= setTimeout(() => ws.close(), PONG_WITHIN_MS);
+      this.#pong.unref();
+    }, PING_EVERY_MS);
+    this.#ping.unref();
+  }
+  /** A refused WebSocket says nothing about why, so ask the same address over plain HTTP. Only the status is used: the relay's own words are not repeated. */
+  async #diagnose() {
+    const where = `the relay at ${this.url}`;
+    try {
+      const mailbox = await this.#mailboxId();
+      const u = new URL(`${this.url}/mailboxes/${mailbox}/socket`);
+      const status = await new Promise((resolve4, reject) => {
+        const headers = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes2(16).toString("base64"), "sec-websocket-protocol": this.#protocols().join(", ") };
+        const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, { method: "GET", headers, timeout: 8e3 }, (res) => {
+          resolve4(res.statusCode ?? 0);
+          res.destroy();
+        });
+        req.on("upgrade", (_res, socket) => {
+          socket.destroy();
+          resolve4(101);
+        });
+        req.on("timeout", () => req.destroy(new Error("timed out")));
+        req.on("error", reject);
+        req.end();
+      });
+      if (status === 403 && this.#o.settings.plugin) return `${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.`;
+      if (status === 403) return `${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`;
+      if (status === 401) return `${where} refused this project's mailbox key.`;
+      if (status === 503)
+        return this.#o.settings.isPublic || this.#o.settings.plugin ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.` : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
+      if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
+      if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
+      if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}` : ""}.`;
+      if (status === 101) return `${where} accepted the connection on a second try; try again.`;
+      return `${where} answered status ${status}. Is that address an mcp-events relay?`;
+    } catch (e) {
+      const sys = e?.code;
+      return `cannot reach ${where}${typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ""}`;
+    }
+  }
+  /**
+   * Acknowledges a delivery. Acks go out together, a moment after the first, so that a busy
+   * project sends the relay one message for many deliveries: the relay closes a connection that
+   * sends more messages in a minute than a client has reason to.
+   */
+  #ack(seq) {
+    this.#acks.push(seq);
+    if (this.#acks.length >= ACK_BATCH) return this.#flushAcks();
+    if (this.#ackTimer) return;
+    this.#ackTimer = setTimeout(() => this.#flushAcks(), ACK_EVERY_MS);
+    this.#ackTimer.unref();
+  }
+  #flushAcks() {
+    clearTimeout(this.#ackTimer);
+    this.#ackTimer = void 0;
+    if (!this.#acks.length) return;
+    this.#send({ t: "ack", seqs: this.#acks.splice(0) });
+  }
+  #send(m) {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(m));
+  }
+  #request(m) {
+    const n = ++this.#n;
+    return new Promise((resolve4, reject) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(n);
+        reject(new LocalError(`the relay did not answer (${m.t})`));
+      }, REQUEST_TIMEOUT_MS);
+      this.#pending.set(n, { resolve: resolve4, reject, timer });
+      this.#send({ ...m, n });
+    });
+  }
+  #onMessage(ws, data) {
+    if (ws !== this.#ws || typeof data !== "string") return;
+    if (data === "pong") {
+      clearTimeout(this.#pong);
+      this.#pong = void 0;
+      return;
+    }
+    if (data.length > MAX_FRAME) {
+      this.#log("relay: dropped the connection after an oversized frame");
+      try {
+        ws.close(4009, "frame too large");
+      } catch {
+      }
+      return;
+    }
+    let m;
+    try {
+      m = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (typeof m !== "object" || m === null || typeof m.t !== "string") return;
+    if (m.t === "ok" || m.t === "error") {
+      const p = typeof m.n === "number" ? this.#pending.get(m.n) : void 0;
+      if (!p) return;
+      clearTimeout(p.timer);
+      this.#pending.delete(m.n);
+      if (m.t === "ok") p.resolve(m);
+      else p.reject(new LocalError("the relay refused the request"));
+    } else if (m.t === "delivery") {
+      const d = m;
+      const headers = d.headers;
+      const sound = Number.isSafeInteger(d.seq) && typeof d.hook === "string" && HOOK_RE.test(d.hook) && typeof d.body === "string" && Number.isFinite(d.receivedAt) && typeof headers === "object" && headers !== null && Object.values(headers).every((v) => typeof v === "string" && HEADER.test(v));
+      if (!sound) {
+        if (Number.isSafeInteger(d.seq)) this.#ack(d.seq);
+        return void this.#log("relay: dropped a malformed delivery");
+      }
+      const bytes = d.body.length;
+      if (this.#waiting >= MAX_WAITING || this.#waitingBytes + bytes > (this.#o.maxWaitingBytes ?? MAX_WAITING_BYTES)) {
+        if (this.#hooks.has(d.hook)) this.#miss(d.hook);
+        return;
+      }
+      this.#waiting++;
+      this.#waitingBytes += bytes;
+      this.#work = this.#work.then(async () => {
+        try {
+          const hook = this.#hooks.get(d.hook);
+          if (!hook) this.#miss(d.hook);
+          if (hook) {
+            let r;
+            try {
+              r = await handleDelivery(hook, d.headers, d.body, { nowS: d.receivedAt, ...this.#o.settings.isPublic || this.#o.settings.plugin ? { maxAgeS: PUBLIC_RELAY.maxHeldS } : {} });
+            } catch {
+              r = { status: 503, reason: "could not judge a delivery" };
+            }
+            if (r.status === 503) this.#log(`relay: ${r.reason}`);
+            else {
+              if (r.status !== 200) this.#log(`relay: dropped a delivery that does not verify (${r.reason})`);
+              this.#ack(d.seq);
+            }
+          }
+        } finally {
+          this.#waiting--;
+          this.#waitingBytes -= bytes;
+          const f = this.#flush.get(d.hook);
+          if (f && --f.left <= 0) f.done();
+        }
+      });
+    } else if (m.t === "ask") {
+      const a = m;
+      if (typeof a.id !== "string" || typeof a.hook !== "string" || typeof a.body !== "string" || typeof a.headers !== "object" || a.headers === null) return;
+      if (!isChallenge(a.body)) return;
+      void (async () => {
+        const hook = this.#hooks.get(a.hook);
+        if (!hook) return;
+        let status = 503;
+        let body;
+        try {
+          ({ status, body } = await handleDelivery(hook, a.headers, a.body));
+        } catch {
+        }
+        this.#send({ t: "answer", id: a.id, status, ...body !== void 0 ? { body: JSON.stringify(body) } : {} });
+      })();
+    }
+  }
+  /**
+   * Remembers that a delivery came for a hook while nobody here collected for it. Only hooks this
+   * client has collected for count: a relay that names others is not given memory to fill.
+   */
+  #miss(hook) {
+    if ((this.#hooks.has(hook) || this.#stale.has(hook)) && this.#missed.size < MAX_MISSED) this.#missed.add(hook);
+  }
+  #onClose(ws, code2, reopening = false) {
+    if (ws !== this.#ws) return;
+    clearTimeout(this.#ackTimer);
+    this.#ackTimer = void 0;
+    this.#acks = [];
+    clearInterval(this.#ping);
+    clearTimeout(this.#pong);
+    this.#pong = void 0;
+    this.#open = void 0;
+    this.#ws = void 0;
+    for (const [n, p] of this.#pending) {
+      clearTimeout(p.timer);
+      p.reject(new LocalError("the relay connection closed"));
+      this.#pending.delete(n);
+    }
+    for (const f of this.#flush.values()) f.done();
+    if (reopening || this.#closed || this.#hooks.size === 0) return;
+    if (code2 === 4001 && this.#o.owner && !this.#o.owner()) {
+      this.#log(`relay: another ${host.other} took over ${host.scope} watches and its mailbox; this one stops collecting`);
+      return;
+    }
+    const wait = code2 === 4001 ? Math.max(REPLACED_WAIT_MS, this.#backoff) : this.#backoff;
+    if (code2 === 4001) this.#log("relay: another connection took over this mailbox; trying again shortly");
+    else this.#log(`relay: connection closed (${code2}); reconnecting in ${wait} ms`);
+    this.#backoff = Math.min(this.#backoff * 2, 6e4);
+    this.#schedule(wait);
+  }
+  #schedule(ms) {
+    clearTimeout(this.#retry);
+    this.#retry = setTimeout(() => void this.#resume(), ms);
+    this.#retry.unref();
+  }
+  /** Connects if need be, and asks for every hook not yet asked for on this connection (which also collects what the relay held). */
+  async #ensure() {
+    await this.connect();
+    clearTimeout(this.#retry);
+    for (const hook of [...this.#hooks.keys()]) if (!this.#attached.has(hook)) await this.#attach(hook);
+  }
+  async #resume() {
+    if (this.#closed || this.#hooks.size === 0) return;
+    try {
+      await this.#ensure();
+    } catch (e) {
+      this.#log(`relay: ${e instanceof LocalError ? e.message : "could not reconnect"}`);
+      if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.close();
+      else {
+        this.#schedule(this.#backoff);
+        this.#backoff = Math.min(this.#backoff * 2, 6e4);
+      }
+    }
+  }
+  /** Asks the relay for a hook's deliveries, and waits until the ones it already held have been judged. */
+  async #attach(hook) {
+    const ok2 = await this.#request({ t: "add", hook });
+    this.#attached.add(hook);
+    this.#stale.delete(hook);
+    const held = Number(ok2.queued ?? 0);
+    if (held <= 0) return;
+    await new Promise((resolve4) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.#flush.delete(hook);
+        resolve4();
+      };
+      const timer = setTimeout(done, FLUSH_TIMEOUT_MS);
+      this.#flush.set(hook, { left: held, done });
+    });
+  }
+  /**
+   * Gives a hook an address on the relay and starts collecting for it. Resolves with the
+   * address once everything the relay already held for the hook has been judged.
+   */
+  async add(hook, h) {
+    if (!HOOK_RE.test(hook)) throw new LocalError("not a hook name");
+    this.#hooks.set(hook, h);
+    try {
+      if (this.#stale.has(hook) && this.#missed.has(hook)) this.#reopen();
+      await this.#ensure();
+    } catch (e) {
+      this.#hooks.delete(hook);
+      throw e;
+    }
+    return `${this.url}/hooks/${await this.#mailboxId()}/${hook}`;
+  }
+  /** Stops collecting for a hook. `forget` also retires its address at the relay, for good. */
+  async remove(hook, forget) {
+    this.#hooks.delete(hook);
+    if (this.#attached.delete(hook) && !forget) this.#stale.add(hook);
+    if (forget && this.#ws?.readyState === WebSocket.OPEN) await this.#request({ t: "remove", hook }).catch((e) => this.#log(`relay: ${e instanceof LocalError ? e.message : "could not retire an address"}`));
+  }
+  /** Drops the current connection without waiting for it, so the next `connect` starts a new one. */
+  #reopen() {
+    const ws = this.#ws;
+    if (!ws) return;
+    this.#flushAcks();
+    this.#onClose(ws, 1e3, true);
+    try {
+      ws.close();
+    } catch {
+    }
+  }
+  async close() {
+    this.#closed = true;
+    clearTimeout(this.#retry);
+    clearInterval(this.#ping);
+    clearTimeout(this.#pong);
+    await Promise.race([this.#work, new Promise((r) => setTimeout(r, 2e3))]);
+    this.#flushAcks();
+    this.#ws?.close();
+  }
+};
+
+// polyfills/server-cards/antigravity/src/gate.ts
+import { createHash, randomBytes as randomBytes3 } from "node:crypto";
+import { chmodSync as chmodSync2, mkdirSync, readdirSync, readFileSync as readFileSync2, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { join as join2 } from "node:path";
 var TICKET_ARG = "agentpolyfill_ticket";
 var TICKET_TTL_MS = 60 * 6e4;
 var stateDir = (plugin, env = process.env) => {
-  const dir = env.AGENTPOLYFILL_STATE_DIR ? join(env.AGENTPOLYFILL_STATE_DIR, plugin) : join(env.HOME || homedir(), ".gemini", "agentpolyfill", plugin);
+  const dir = env.AGENTPOLYFILL_STATE_DIR ? join2(env.AGENTPOLYFILL_STATE_DIR, plugin) : join2(env.HOME || homedir2(), ".gemini", "agentpolyfill", plugin);
   mkdirSync(dir, { recursive: true, mode: 448 });
   try {
-    chmodSync(dir, 448);
+    chmodSync2(dir, 448);
   } catch {
   }
   return dir;
@@ -583,25 +1432,25 @@ var canonical = (v) => {
   return JSON.stringify(v ?? null);
 };
 var writePrivate = (file2, text) => {
-  const tmp = `${file2}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(tmp, text, { mode: 384 });
+  const tmp = `${file2}.${process.pid}.${randomBytes3(4).toString("hex")}.tmp`;
+  writeFileSync2(tmp, text, { mode: 384 });
   renameSync(tmp, file2);
 };
 var NONCE = /^[0-9a-f]{32}$/;
 var ticketDir = (dir) => {
-  const t = join(dir, "tickets");
+  const t = join2(dir, "tickets");
   mkdirSync(t, { recursive: true, mode: 448 });
   return t;
 };
-var ticketFile = (dir, nonce) => join(ticketDir(dir), `${createHash("sha256").update(nonce).digest("hex")}.json`);
+var ticketFile = (dir, nonce) => join2(ticketDir(dir), `${createHash("sha256").update(nonce).digest("hex")}.json`);
 function issueTicket(dir, t, now = Date.now()) {
   const tickets = ticketDir(dir);
   for (const f of readdirSync(tickets))
     try {
-      if (now - statSync(join(tickets, f)).mtimeMs > TICKET_TTL_MS) rmSync(join(tickets, f), { force: true });
+      if (now - statSync(join2(tickets, f)).mtimeMs > TICKET_TTL_MS) rmSync(join2(tickets, f), { force: true });
     } catch {
     }
-  const nonce = randomBytes(16).toString("hex");
+  const nonce = randomBytes3(16).toString("hex");
   writePrivate(ticketFile(dir, nonce), JSON.stringify({ ...t, issued: now }));
   return nonce;
 }
@@ -611,9 +1460,9 @@ function revokeConversation(dir, conversationId2) {
   const tickets = ticketDir(dir);
   for (const f of readdirSync(tickets))
     try {
-      const t = JSON.parse(readFileSync(join(tickets, f), "utf8"));
+      const t = JSON.parse(readFileSync2(join2(tickets, f), "utf8"));
       if (t.conversationId === conversationId2) {
-        rmSync(join(tickets, f), { force: true });
+        rmSync(join2(tickets, f), { force: true });
         n++;
       }
     } catch {
@@ -629,7 +1478,7 @@ function redeemTicket(dir, nonce, tool, digest, now = Date.now(), server) {
   const file2 = ticketFile(dir, nonce);
   let t;
   try {
-    t = JSON.parse(readFileSync(file2, "utf8"));
+    t = JSON.parse(readFileSync2(file2, "utf8"));
   } catch {
     return { ok: false, why: "the approval for this call was not found (it was used already, it expired, or the turn it was given in ended)" };
   } finally {
@@ -841,15 +1690,6 @@ function toolsFor(sender, scope) {
 }
 var TOOLS = toolsFor(SERVER_NAME, personalScope);
 
-// polyfills/events/core/src/bundle/object.ts
-function plainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype === null || prototype === Object.prototype) return true;
-  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
-  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
-}
-
 // polyfills/events/core/src/bundle/family.ts
 function defineFamily(value) {
   if (!plainObject(value)) throw Error("Expected a family object with an id.");
@@ -928,9 +1768,9 @@ var TOOLS2 = TOOLS.map((tool) => {
 var SERVER = "mcp-events_events";
 
 // polyfills/server-cards/antigravity/src/antigravity.ts
-import { chmodSync as chmodSync2, existsSync, mkdirSync as mkdirSync2, readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { dirname, join as join2 } from "node:path";
+import { chmodSync as chmodSync3, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3, statSync as statSync2 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { dirname, join as join3 } from "node:path";
 
 // polyfills/server-cards/claude-code/mod/hooks/card.ts
 var URL_CHAR = "[\\x21-\\x3b\\x3d\\x3f-\\x5a\\x5e\\x5f\\x61-\\x7e]";
@@ -943,7 +1783,7 @@ var PREFIXED_KEY = new RegExp(`^${LABEL}(?:\\.${LABEL})*/${NAME_PART}$`);
 var META_KEY = new RegExp(`^(?:${LABEL}(?:\\.${LABEL})*/)?${NAME_PART}$`);
 
 // polyfills/server-cards/claude-code/mod/hooks/http.ts
-var MAX_BODY = 512 * 1024;
+var MAX_BODY2 = 512 * 1024;
 var MAX_CACHED = 64 * 1024;
 var writes = Promise.resolve();
 
@@ -1019,12 +1859,12 @@ var K = new Uint32Array([
 ]);
 
 // polyfills/server-cards/antigravity/src/antigravity.ts
-var configPath = (env = process.env) => join2(env.HOME || homedir2(), ".gemini", "config", "mcp_config.json");
+var configPath = (env = process.env) => join3(env.HOME || homedir3(), ".gemini", "config", "mcp_config.json");
 function readConfig(file2) {
-  if (!existsSync(file2)) return { config: { mcpServers: {} } };
+  if (!existsSync2(file2)) return { config: { mcpServers: {} } };
   let parsed;
   try {
-    const text = readFileSync2(file2, "utf8").replace(/^﻿/, "");
+    const text = readFileSync3(file2, "utf8").replace(/^﻿/, "");
     parsed = text.trim() ? JSON.parse(text) : {};
   } catch {
     return { error: `${file2} is not JSON the plugin can read; it was left as it is` };
@@ -1038,88 +1878,8 @@ function readConfig(file2) {
 
 // polyfills/events/core/src/store.ts
 import { createHash as createHash2 } from "node:crypto";
-import { appendFileSync, chmodSync as chmodSync3, closeSync, fstatSync, fsyncSync, mkdirSync as mkdirSync3, openSync, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync2, writeSync } from "node:fs";
-import { join as join3, resolve } from "node:path";
-
-// polyfills/events/core/src/untrusted.ts
-var NAME = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/;
-var KEY = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
-var TOKEN = /^[A-Za-z0-9_.:/@#+-]{1,64}$/;
-var LocalError = class extends Error {
-};
-var CODES = {
-  [-32020]: "header mismatch",
-  [-32023]: "not found",
-  [-32024]: "forbidden",
-  [-32025]: "too many subscriptions or streams",
-  [-32026]: "not supported",
-  [-32027]: "the server could not reach or verify the webhook address",
-  [-32600]: "invalid request",
-  [-32601]: "method not found",
-  [-32602]: "invalid parameters",
-  [-32603]: "internal error"
-};
-function errorCode(e) {
-  const c = e?.code;
-  return typeof c === "number" && Number.isInteger(c) ? c : void 0;
-}
-function describeError(e) {
-  if (e instanceof LocalError) return e.message;
-  const code2 = errorCode(e);
-  if (code2 !== void 0) return `the server answered error ${code2}${CODES[code2] ? ` (${CODES[code2]})` : ""}`;
-  const sys = e?.code ?? e?.cause?.code;
-  if (typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys)) return /^(ECONN|ENOTFOUND|ETIMEDOUT|EAI_|EHOST|ENET|EPIPE|UND_ERR|CONNECTION_CLOSED$|ERA_NEGOTIATION_FAILED$)/.test(sys) ? `could not connect (${sys})` : `a local error (${sys})`;
-  return "the request failed";
-}
-function isoDate(v) {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(v) ? v : void 0;
-}
-var MAX_SCHEMA_BYTES = 16 * 1024;
-function tameSchema(schema) {
-  let budget = 400;
-  const walk = (v, depth) => {
-    if (--budget < 0 || depth > 8) return void 0;
-    if (Array.isArray(v)) return v.slice(0, 64).map((x) => walk(x, depth + 1));
-    if (typeof v !== "object" || v === null) return typeof v === "string" && v.length > 512 ? void 0 : v;
-    const out = {};
-    for (const [k, x] of Object.entries(v).slice(0, 64)) {
-      if (k.length > 64) continue;
-      const w = walk(x, depth + 1);
-      if (w !== void 0) out[k] = w;
-    }
-    return out;
-  };
-  if (typeof schema !== "object" || schema === null) return void 0;
-  const tamed = walk(schema, 0);
-  if (budget < 0 || tamed === void 0) return void 0;
-  return JSON.stringify(tamed).length > MAX_SCHEMA_BYTES ? void 0 : tamed;
-}
-var Redactor = class {
-  #secrets = /* @__PURE__ */ new Set();
-  add(...secrets2) {
-    for (const s of secrets2) {
-      if (typeof s !== "string" || s.length < 8) continue;
-      this.#secrets.add(s);
-      const bare = s.replace(/^(Bearer|Basic|Token)\s+/i, "").replace(/^whsec_/, "");
-      if (bare.length >= 8) this.#secrets.add(bare);
-    }
-  }
-  scrub(text) {
-    let out = text;
-    for (const s of this.#secrets) out = out.split(s).join("[redacted]");
-    return out;
-  }
-  /** The same, for every string inside a value (an event's data, a description). */
-  scrubDeep(v, depth = 0) {
-    if (typeof v === "string") return this.scrub(v);
-    if (depth > 32 || typeof v !== "object" || v === null) return v;
-    if (Array.isArray(v)) return v.map((x) => this.scrubDeep(x, depth + 1));
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [this.scrub(k), this.scrubDeep(x, depth + 1)]));
-  }
-};
-var secrets = new Redactor();
-
-// polyfills/events/core/src/store.ts
+import { appendFileSync, chmodSync as chmodSync4, closeSync as closeSync3, fstatSync as fstatSync3, fsyncSync, mkdirSync as mkdirSync3, openSync as openSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readSync as readSync2, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync3, writeSync } from "node:fs";
+import { join as join4, resolve } from "node:path";
 function projectKey(projectDir) {
   return createHash2("sha256").update(resolve(projectDir)).digest("hex").slice(0, 16);
 }
@@ -1134,14 +1894,14 @@ function writeAll(fd, data) {
 function writeAtomic(file2, data) {
   const tmp = `${file2}.${process.pid}.tmp`;
   try {
-    const fd = openSync(tmp, "w", 384);
+    const fd = openSync3(tmp, "w", 384);
     try {
       writeAll(fd, data);
       fsyncSync(fd);
     } finally {
-      closeSync(fd);
+      closeSync3(fd);
     }
-    chmodSync3(tmp, 384);
+    chmodSync4(tmp, 384);
     renameSync2(tmp, file2);
   } catch (e) {
     try {
@@ -1157,15 +1917,15 @@ var ProjectState = class {
   watches = [];
   /** `o.dir`: a folder of the host's choosing instead of one per project folder (Codex: one per thread, `projectDir` then says whose). */
   constructor(base, projectDir, o = {}) {
-    this.dir = o.dir ?? join3(base, "projects", projectKey(projectDir));
+    this.dir = o.dir ?? join4(base, "projects", projectKey(projectDir));
     mkdirSync3(this.dir, { recursive: true, mode: 448 });
     this.reload();
-    writeAtomic(join3(this.dir, "project.json"), JSON.stringify(o.dir ? { for: projectDir } : { projectDir: resolve(projectDir) }) + "\n");
+    writeAtomic(join4(this.dir, "project.json"), JSON.stringify(o.dir ? { for: projectDir } : { projectDir: resolve(projectDir) }) + "\n");
   }
   /** Reads the watches as last saved (by this session, or by the one that ran them before). */
   reload() {
     try {
-      const j = JSON.parse(readFileSync3(join3(this.dir, "watches.json"), "utf8"));
+      const j = JSON.parse(readFileSync4(join4(this.dir, "watches.json"), "utf8"));
       this.watches = Array.isArray(j.watches) ? j.watches : [];
     } catch {
       this.watches = [];
@@ -1173,7 +1933,7 @@ var ProjectState = class {
   }
   save() {
     const keep = this.watches.filter((w) => w.status !== "ended");
-    writeAtomic(join3(this.dir, "watches.json"), JSON.stringify({ version: 1, watches: keep }, null, 2) + "\n");
+    writeAtomic(join4(this.dir, "watches.json"), JSON.stringify({ version: 1, watches: keep }, null, 2) + "\n");
   }
   /**
    * One session per project runs the watches, so two Claude Code windows on the same
@@ -1182,21 +1942,21 @@ var ProjectState = class {
    * exited happen under a lock (a directory, which only one process can create).
    */
   claim(session, pid = process.pid) {
-    const file2 = join3(this.dir, "owner.json");
-    const lock = join3(this.dir, "owner.lock");
+    const file2 = join4(this.dir, "owner.json");
+    const lock = join4(this.dir, "owner.lock");
     let held = false;
     for (let attempt = 0; attempt < 60 && !held; attempt++) {
       try {
-        writeFileSync2(lock, String(pid), { flag: "wx", mode: 384 });
+        writeFileSync3(lock, String(pid), { flag: "wx", mode: 384 });
         held = true;
       } catch (e) {
         if (e.code !== "EEXIST") throw e;
         try {
-          const locker = Number(readFileSync3(lock, "utf8"));
+          const locker = Number(readFileSync4(lock, "utf8"));
           if (!Number.isInteger(locker) || locker <= 0 || !alive(locker)) {
             const aside = `${lock}.${pid}.${attempt}`;
             renameSync2(lock, aside);
-            const moved = Number(readFileSync3(aside, "utf8"));
+            const moved = Number(readFileSync4(aside, "utf8"));
             if (moved === locker) unlinkSync(aside);
             else renameSync2(aside, lock);
           }
@@ -1209,7 +1969,7 @@ var ProjectState = class {
     try {
       let cur;
       try {
-        cur = JSON.parse(readFileSync3(file2, "utf8"));
+        cur = JSON.parse(readFileSync4(file2, "utf8"));
       } catch {
       }
       if (cur && typeof cur.pid === "number" && cur.pid !== pid && alive(cur.pid)) return { owner: false, holder: { session: String(cur.session ?? "unknown"), pid: cur.pid } };
@@ -1217,7 +1977,7 @@ var ProjectState = class {
       return this.owns(session, pid) ? { owner: true } : { owner: false, holder: { session: "unknown", pid: 0 } };
     } finally {
       try {
-        if (Number(readFileSync3(lock, "utf8")) === pid) unlinkSync(lock);
+        if (Number(readFileSync4(lock, "utf8")) === pid) unlinkSync(lock);
       } catch {
       }
     }
@@ -1225,7 +1985,7 @@ var ProjectState = class {
   /** Whether this session still holds the claim. */
   owns(session, pid = process.pid) {
     try {
-      const cur = JSON.parse(readFileSync3(join3(this.dir, "owner.json"), "utf8"));
+      const cur = JSON.parse(readFileSync4(join4(this.dir, "owner.json"), "utf8"));
       return cur.pid === pid && cur.session === session;
     } catch {
       return false;
@@ -1238,7 +1998,7 @@ var ProjectState = class {
    */
   listed() {
     try {
-      const j = JSON.parse(readFileSync3(join3(this.dir, "sessions.json"), "utf8"));
+      const j = JSON.parse(readFileSync4(join4(this.dir, "sessions.json"), "utf8"));
       return Array.isArray(j.sessions) ? j.sessions.filter((x) => typeof x?.session === "string" && typeof x?.pid === "number") : [];
     } catch {
       return [];
@@ -1246,17 +2006,17 @@ var ProjectState = class {
   }
   list(session, pid = process.pid) {
     const rest = this.listed().filter((x) => x.session !== session);
-    writeAtomic(join3(this.dir, "sessions.json"), JSON.stringify({ sessions: [...rest, { session, pid }].slice(-LISTED_MAX) }) + "\n");
+    writeAtomic(join4(this.dir, "sessions.json"), JSON.stringify({ sessions: [...rest, { session, pid }].slice(-LISTED_MAX) }) + "\n");
   }
   unlist(sessions) {
     if (!sessions.length) return;
-    writeAtomic(join3(this.dir, "sessions.json"), JSON.stringify({ sessions: this.listed().filter((x) => !sessions.includes(x.session)) }) + "\n");
+    writeAtomic(join4(this.dir, "sessions.json"), JSON.stringify({ sessions: this.listed().filter((x) => !sessions.includes(x.session)) }) + "\n");
   }
   /** Gives the claim up, if this process holds it. */
   release(pid = process.pid) {
-    const file2 = join3(this.dir, "owner.json");
+    const file2 = join4(this.dir, "owner.json");
     try {
-      if (JSON.parse(readFileSync3(file2, "utf8")).pid === pid) unlinkSync(file2);
+      if (JSON.parse(readFileSync4(file2, "utf8")).pid === pid) unlinkSync(file2);
     } catch {
     }
   }
@@ -1270,21 +2030,21 @@ function alive(pid) {
   }
 }
 function sessionDir(base, session) {
-  return join3(base, "sessions", session.replace(/[^A-Za-z0-9_-]/g, "_"));
+  return join4(base, "sessions", session.replace(/[^A-Za-z0-9_-]/g, "_"));
 }
 var PEEK_BYTES = 16 * 1024 * 1024;
 var RECENT_BYTES = 4 * 1024 * 1024;
 function deliveredPosition(dir) {
-  for (const file2 of [join3(dir, "delivered.pos"), join3(dir, "monitor.pos")]) {
+  for (const file2 of [join4(dir, "delivered.pos"), join4(dir, "monitor.pos")]) {
     try {
-      return Math.max(0, Number(JSON.parse(readFileSync3(file2, "utf8")).bytes) || 0);
+      return Math.max(0, Number(JSON.parse(readFileSync4(file2, "utf8")).bytes) || 0);
     } catch {
     }
   }
   return 0;
 }
 function saveDeliveredPosition(dir, bytes) {
-  writeFileSync2(join3(dir, "delivered.pos"), JSON.stringify({ bytes }), { mode: 384 });
+  writeFileSync3(join4(dir, "delivered.pos"), JSON.stringify({ bytes }), { mode: 384 });
 }
 function peekSpool(base, session) {
   const dir = sessionDir(base, session);
@@ -1292,12 +2052,12 @@ function peekSpool(base, session) {
   const out = { dir, size: 0, delivered, records: [] };
   let fd;
   try {
-    fd = openSync(join3(dir, "events.jsonl"), "r");
-    const size = fstatSync(fd).size;
+    fd = openSync3(join4(dir, "events.jsonl"), "r");
+    const size = fstatSync3(fd).size;
     out.size = size;
     const from = Math.max(0, size - PEEK_BYTES, Math.min(delivered, size - RECENT_BYTES));
     const buf = Buffer.alloc(size - from);
-    const got = readSync(fd, buf, 0, buf.length, from);
+    const got = readSync2(fd, buf, 0, buf.length, from);
     let at = from;
     let first = true;
     for (const line of buf.subarray(0, got).toString("utf8").split("\n")) {
@@ -1313,7 +2073,7 @@ function peekSpool(base, session) {
     }
   } catch {
   } finally {
-    if (fd !== void 0) closeSync(fd);
+    if (fd !== void 0) closeSync3(fd);
   }
   return out;
 }
@@ -1330,13 +2090,13 @@ var Spool = class {
   constructor(base, session) {
     this.dir = sessionDir(base, session);
     mkdirSync3(this.dir, { recursive: true, mode: 448 });
-    this.file = join3(this.dir, "events.jsonl");
+    this.file = join4(this.dir, "events.jsonl");
     appendFileSync(this.file, "", { mode: 384 });
     this.#count();
   }
   /** How many records the file holds, and how many bytes: what the next id and the size cap go by. */
   #count() {
-    const raw = readFileSync3(this.file);
+    const raw = readFileSync4(this.file);
     this.#seq = raw.toString("utf8").split("\n").filter(Boolean).length;
     this.#bytes = raw.length;
   }
@@ -1346,11 +2106,11 @@ var Spool = class {
   }
   /** Appends several records in one write and one flush: all of them are on disk, or none was taken. */
   appendMany(recs) {
-    const fd = openSync(this.file, "a", 384);
+    const fd = openSync3(this.file, "a", 384);
     let full;
     let bytes;
     try {
-      if (fstatSync(fd).size !== this.#bytes) this.#count();
+      if (fstatSync3(fd).size !== this.#bytes) this.#count();
       full = recs.map((rec, i) => ({ id: `e${this.#seq + 1 + i}`, receivedAt: (/* @__PURE__ */ new Date()).toISOString(), ...rec }));
       const text = full.map((r) => JSON.stringify(r) + "\n").join("");
       bytes = Buffer.byteLength(text);
@@ -1358,7 +2118,7 @@ var Spool = class {
       writeAll(fd, text);
       fsyncSync(fd);
     } finally {
-      closeSync(fd);
+      closeSync3(fd);
     }
     this.#seq += full.length;
     this.#bytes += bytes;
@@ -1366,7 +2126,7 @@ var Spool = class {
     return full;
   }
   all() {
-    return readFileSync3(this.file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !this.visible || this.visible(r));
+    return readFileSync4(this.file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !this.visible || this.visible(r));
   }
   get(id) {
     return this.all().find((r) => r.id === id);
@@ -1376,49 +2136,6 @@ var Spool = class {
 // polyfills/events/codex/src/mcp-server.ts
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-
-// polyfills/events/core/src/bundle/settings.ts
-import { closeSync as closeSync2, constants, fstatSync as fstatSync2, lstatSync, openSync as openSync2, readSync as readSync2 } from "node:fs";
-function parseSettings(value, defaults) {
-  if (plainObject(value)) {
-    const ask = Object.hasOwn(value, "ask") ? value.ask : defaults?.ask ?? false;
-    const combine = Object.hasOwn(value, "combine") ? value.combine : defaults?.combine ?? true;
-    if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
-  }
-  return { ask: true, combine: false };
-}
-function readBundle(file2) {
-  const limit = 16384;
-  try {
-    if (!lstatSync(file2).isFile()) return null;
-  } catch (error2) {
-    return error2.code === "ENOENT" ? {} : null;
-  }
-  try {
-    const fd = openSync2(file2, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    try {
-      const stat = fstatSync2(fd);
-      if (!stat.isFile() || stat.size > limit) return null;
-      const bytes = Buffer.alloc(limit + 1);
-      let length = 0;
-      while (length < bytes.length) {
-        const count = readSync2(fd, bytes, length, bytes.length - length, null);
-        if (count === 0) break;
-        length += count;
-      }
-      if (length > limit) return null;
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-      return JSON.parse(text);
-    } finally {
-      closeSync2(fd);
-    }
-  } catch {
-    return null;
-  }
-}
-function readSettings(file2, defaults) {
-  return parseSettings(readBundle(file2), defaults);
-}
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
 function choiceForm(message, modernForm) {
@@ -1643,15 +2360,15 @@ var handlers = (off, publisher) => Object.fromEntries(TOOLS2.map((t) => [t.name,
 var redeemConversation2 = (base, name, args, server = SERVER) => redeemConversation(base, name, args, server);
 
 // polyfills/events/antigravity/src/invocation.ts
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // polyfills/events/antigravity/src/pending.ts
-import { existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync5, mkdirSync as mkdirSync4, readFileSync as readFileSync7 } from "node:fs";
+import { join as join7 } from "node:path";
 
 // polyfills/events/core/src/delivery.ts
-import { closeSync as closeSync3, existsSync as existsSync3, fstatSync as fstatSync3, openSync as openSync3, readFileSync as readFileSync4, readSync as readSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join4 } from "node:path";
+import { closeSync as closeSync4, existsSync as existsSync4, fstatSync as fstatSync4, openSync as openSync4, readFileSync as readFileSync5, readSync as readSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join5 } from "node:path";
 
 // polyfills/events/core/src/format.ts
 function oneLine(s, max = 120) {
@@ -1729,10 +2446,10 @@ var Delivery = class {
     this.#visible = o.visible;
     this.#values = o.values === true;
     this.#spool = spool;
-    this.#posFile = join4(spool.dir, "delivered.pos");
-    for (const file2 of [this.#posFile, join4(spool.dir, "monitor.pos")]) {
+    this.#posFile = join5(spool.dir, "delivered.pos");
+    for (const file2 of [this.#posFile, join5(spool.dir, "monitor.pos")]) {
       try {
-        this.#delivered = Math.max(0, Number(JSON.parse(readFileSync4(file2, "utf8")).bytes) || 0);
+        this.#delivered = Math.max(0, Number(JSON.parse(readFileSync5(file2, "utf8")).bytes) || 0);
         break;
       } catch {
       }
@@ -1740,11 +2457,11 @@ var Delivery = class {
   }
   #size() {
     try {
-      const fd = openSync3(this.#spool.file, "r");
+      const fd = openSync4(this.#spool.file, "r");
       try {
-        return fstatSync3(fd).size;
+        return fstatSync4(fd).size;
       } finally {
-        closeSync3(fd);
+        closeSync4(fd);
       }
     } catch {
       return 0;
@@ -1762,11 +2479,11 @@ var Delivery = class {
   }
   /** The next batch: what the spool holds past the last acknowledged hand-over, as lines. Nothing is marked until `ack`. */
   take() {
-    if (!existsSync3(this.#spool.file)) return void 0;
+    if (!existsSync4(this.#spool.file)) return void 0;
     let fd;
     try {
-      fd = openSync3(this.#spool.file, "r");
-      const size = fstatSync3(fd).size;
+      fd = openSync4(this.#spool.file, "r");
+      const size = fstatSync4(fd).size;
       if (size < this.#delivered) this.#delivered = 0;
       if (size === this.#delivered) return void 0;
       const buf = Buffer.alloc(Math.min(size - this.#delivered, MAX_READ));
@@ -1808,15 +2525,15 @@ var Delivery = class {
     } catch {
       return void 0;
     } finally {
-      if (fd !== void 0) closeSync3(fd);
+      if (fd !== void 0) closeSync4(fd);
     }
   }
   /** The watches whose records lie between the acknowledged position and `upto` (a batch handed over by an earlier helper). */
   watchesUpTo(upto) {
     let fd;
     try {
-      fd = openSync3(this.#spool.file, "r");
-      const end = Math.min(upto, fstatSync3(fd).size, this.#delivered + MAX_READ);
+      fd = openSync4(this.#spool.file, "r");
+      const end = Math.min(upto, fstatSync4(fd).size, this.#delivered + MAX_READ);
       if (end <= this.#delivered) return [];
       const buf = Buffer.alloc(end - this.#delivered);
       const got = readSync3(fd, buf, 0, buf.length, this.#delivered);
@@ -1832,7 +2549,7 @@ var Delivery = class {
     } catch {
       return [];
     } finally {
-      if (fd !== void 0) closeSync3(fd);
+      if (fd !== void 0) closeSync4(fd);
     }
   }
   /** Claude Code has taken everything up to `upto`. */
@@ -1840,22 +2557,22 @@ var Delivery = class {
     if (!Number.isFinite(upto) || upto <= this.#delivered) return;
     this.#delivered = Math.min(upto, this.#size());
     try {
-      writeFileSync3(this.#posFile, JSON.stringify({ bytes: this.#delivered }), { mode: 384 });
+      writeFileSync4(this.#posFile, JSON.stringify({ bytes: this.#delivered }), { mode: 384 });
     } catch {
     }
   }
 };
 
 // polyfills/events/antigravity/src/settings.ts
-import { basename, join as join5 } from "node:path";
+import { basename, join as join6 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/settings.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 function savedSettings(file2, family, keys, env, defaults = {}, unreadable) {
   const allowed = /* @__PURE__ */ new Set([family.off, ...family.offAliases ?? [], ...keys]);
   let saved2 = {};
   try {
-    const value = JSON.parse(readFileSync5(file2, "utf8"));
+    const value = JSON.parse(readFileSync6(file2, "utf8"));
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("object required");
     saved2 = Object.fromEntries(Object.entries(value).filter((e) => allowed.has(e[0]) && typeof e[1] === "string"));
   } catch (e) {
@@ -1869,9 +2586,9 @@ function savedSettings(file2, family, keys, env, defaults = {}, unreadable) {
 
 // polyfills/events/antigravity/src/settings.ts
 var settingsKeys = ["OFF", "PRE_STANDARD", "SERVERS", "SKIP", "PLUGINS", "CONFIG", "BATCH_MS", "WAKE_GAP_S", "WAKES_PER_HOUR", "MIN_POLL_MS", "CONNECT_TIMEOUT_MS", "RELAY", "RELAY_URL", "RELAY_ACCESS_KEY", "RELAY_FILE", "PUBLIC_URL", "RECEIVER_PORT"].map((k) => `MCP_EVENTS_${k}`);
-var settingsDefaults = (base) => ({ MCP_EVENTS_RELAY_FILE: join5(base, "relay.json") });
+var settingsDefaults = (base) => ({ MCP_EVENTS_RELAY_FILE: join6(base, "relay.json") });
 function settings(base, env = process.env) {
-  return savedSettings(join5(base, basename(eventsFamily.names.settings)), eventsFamily, settingsKeys, env, settingsDefaults(base));
+  return savedSettings(join6(base, basename(eventsFamily.names.settings)), eventsFamily, settingsKeys, env, settingsDefaults(base));
 }
 var milliseconds = (v, fallback) => {
   const n = Number(v);
@@ -1879,16 +2596,16 @@ var milliseconds = (v, fallback) => {
 };
 
 // polyfills/events/antigravity/src/pending.ts
-var requestsDir = (base) => join6(base, "wake-requests");
+var requestsDir = (base) => join7(base, "wake-requests");
 function recordSurface(base, id, surface) {
   if (!conversationId(id)) return;
-  const dir = join6(base, "sessions", id);
+  const dir = join7(base, "sessions", id);
   mkdirSync4(dir, { recursive: true, mode: 448 });
-  writePrivate(join6(dir, "surface.json"), JSON.stringify({ surface }));
+  writePrivate(join7(dir, "surface.json"), JSON.stringify({ surface }));
 }
 function surfaceOfSession(base, id) {
   try {
-    const s = JSON.parse(readFileSync6(join6(base, "sessions", id, "surface.json"), "utf8")).surface;
+    const s = JSON.parse(readFileSync7(join7(base, "sessions", id, "surface.json"), "utf8")).surface;
     return s === "app" || s === "cli" || s === "ide" ? s : "unknown";
   } catch {
     return "unknown";
@@ -1898,24 +2615,24 @@ var wakeable = (base, id) => surfaceOfSession(base, id) === "app";
 function requestWake(base, id, env) {
   if (!conversationId(id) || !wakeable(base, id)) return;
   mkdirSync4(requestsDir(base), { recursive: true, mode: 448 });
-  const file2 = join6(requestsDir(base), `${id}.json`);
+  const file2 = join7(requestsDir(base), `${id}.json`);
   const now = Date.now();
   let after = now + milliseconds(env.MCP_EVENTS_BATCH_MS, 1e3);
   try {
-    const old = JSON.parse(readFileSync6(file2, "utf8")).after;
+    const old = JSON.parse(readFileSync7(file2, "utf8")).after;
     if (typeof old === "number" && old > now) after = Math.min(after, old);
   } catch {
   }
   writePrivate(file2, JSON.stringify({ conversationId: id, after }));
 }
 function pending(base, id) {
-  if (!conversationId(id) || !existsSync4(join6(base, "sessions", id, "events.jsonl"))) return;
+  if (!conversationId(id) || !existsSync5(join7(base, "sessions", id, "events.jsonl"))) return;
   const spool = new Spool(base, id);
   return { spool, delivery: new Delivery(spool) };
 }
 function readNumber(file2) {
   try {
-    const n = JSON.parse(readFileSync6(file2, "utf8")).bytes;
+    const n = JSON.parse(readFileSync7(file2, "utf8")).bytes;
     return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
   } catch {
     return 0;
@@ -1935,7 +2652,7 @@ ${what} waiting for this conversation${which}. Call recent_events to read them, 
 function prepareInvocation(base, id, publisher) {
   const first = pending(base, id);
   if (!first) return;
-  const claim2 = new ProjectState(base, `delivery ${id}`, { dir: join7(first.spool.dir, "invocation") });
+  const claim2 = new ProjectState(base, `delivery ${id}`, { dir: join8(first.spool.dir, "invocation") });
   if (!claim2.claim(id).owner) return;
   try {
     const current = pending(base, id);
@@ -1949,7 +2666,7 @@ function prepareInvocation(base, id, publisher) {
   }
   claim2.release();
 }
-async function preInvocation(input, base, emit2, off = false) {
+async function preInvocation(input, base, emit, off = false) {
   const id = input && typeof input === "object" ? conversationId(input.conversationId) : void 0;
   let prepared;
   try {
@@ -1957,7 +2674,7 @@ async function preInvocation(input, base, emit2, off = false) {
   } catch {
   }
   try {
-    await emit2(prepared ? { injectSteps: [prepared.step] } : {});
+    await emit(prepared ? { injectSteps: [prepared.step] } : {});
     prepared?.ack();
   } finally {
     prepared?.release();
@@ -1966,11 +2683,11 @@ async function preInvocation(input, base, emit2, off = false) {
 
 // polyfills/events/antigravity/src/sidecar.ts
 import { spawn } from "node:child_process";
-import { accessSync, constants as constants2, existsSync as existsSync5, mkdirSync as mkdirSync5, readFileSync as readFileSync8, readdirSync as readdirSync3, statSync as statSync4, rmSync as rmSync2 } from "node:fs";
-import { delimiter, dirname as dirname3, isAbsolute, join as join8 } from "node:path";
+import { accessSync, constants as constants3, existsSync as existsSync6, mkdirSync as mkdirSync5, readFileSync as readFileSync9, readdirSync as readdirSync3, statSync as statSync4, rmSync as rmSync2 } from "node:fs";
+import { delimiter, dirname as dirname3, isAbsolute, join as join9 } from "node:path";
 
 // polyfills/events/core/src/wake.ts
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync8 } from "node:fs";
 var HOUR_MS = 3600 * 1e3;
 function wakeLimits(env) {
   const num = (v, fallback) => {
@@ -2034,7 +2751,7 @@ var WakeBudget = class {
     this.#handed = void 0;
     if (!this.#file) return;
     try {
-      const saved2 = JSON.parse(readFileSync7(this.#file, "utf8"));
+      const saved2 = JSON.parse(readFileSync8(this.#file, "utf8"));
       for (const [k, v] of Object.entries(saved2.last ?? {})) if (typeof v === "number") this.#last.set(k, v);
       this.#wakes = (saved2.wakes ?? []).filter((t) => typeof t === "number");
       this.#paused = saved2.paused === true;
@@ -2159,21 +2876,21 @@ var WakeBudget = class {
 // polyfills/events/antigravity/src/sidecar.ts
 var HEARTBEAT_MS = 5e3;
 function findAgentapi(env = process.env) {
-  const own2 = env.HOME && isAbsolute(env.HOME) ? join8(env.HOME, ".gemini", "antigravity", "bin", process.platform === "win32" ? "agentapi.exe" : "agentapi") : void 0;
+  const own2 = env.HOME && isAbsolute(env.HOME) ? join9(env.HOME, ".gemini", "antigravity", "bin", process.platform === "win32" ? "agentapi.exe" : "agentapi") : void 0;
   for (const file2 of own2 ? [own2] : []) {
     try {
       if (statSync4(file2).isFile()) {
-        accessSync(file2, constants2.X_OK);
+        accessSync(file2, constants3.X_OK);
         return file2;
       }
     } catch {
     }
   }
   for (const dir of (env.PATH ?? "").split(delimiter).filter(isAbsolute)) {
-    const file2 = join8(dir, process.platform === "win32" ? "agentapi.exe" : "agentapi");
+    const file2 = join9(dir, process.platform === "win32" ? "agentapi.exe" : "agentapi");
     try {
       if (statSync4(file2).isFile()) {
-        accessSync(file2, constants2.X_OK);
+        accessSync(file2, constants3.X_OK);
         return file2;
       }
     } catch {
@@ -2210,7 +2927,7 @@ function wakeAvailability(base, now = Date.now(), surface = "unknown", publisher
   if (surface !== "app")
     return "Idle wakes are unavailable for this conversation: the plugin could not tell that it is the App's, and only App conversations are woken. Events wait for this conversation's next model call.";
   try {
-    const h = JSON.parse(readFileSync8(join8(base, "wake-heartbeat.json"), "utf8"));
+    const h = JSON.parse(readFileSync9(join9(base, "wake-heartbeat.json"), "utf8"));
     if (Number.isInteger(h.pid) && h.pid > 0 && alive(h.pid) && typeof h.at === "number" && h.at <= now && now - h.at < HEARTBEAT_MS * 3) {
       if (h.available === true) return "Idle wakes are available: the App wake sidecar has a recent heartbeat and agentapi on PATH.";
       return "Idle wakes are unavailable: the sidecar has no agentapi executable on PATH. Events wait for this conversation's next model call.";
@@ -2226,7 +2943,7 @@ var WakeSidecar = class {
     this.env = env;
     this.log = log;
     this.publisher = publisher;
-    this.claim = new ProjectState(base, "Antigravity wake sidecar", { dir: join8(base, "wake-owner") });
+    this.claim = new ProjectState(base, "Antigravity wake sidecar", { dir: join9(base, "wake-owner") });
   }
   base;
   env;
@@ -2234,7 +2951,7 @@ var WakeSidecar = class {
   publisher;
   claim;
   heartbeat(bin) {
-    writePrivate(join8(this.base, "wake-heartbeat.json"), JSON.stringify({ pid: process.pid, at: Date.now(), available: !!bin }));
+    writePrivate(join9(this.base, "wake-heartbeat.json"), JSON.stringify({ pid: process.pid, at: Date.now(), available: !!bin }));
   }
   async tick() {
     const env = settings(this.base, this.env);
@@ -2252,10 +2969,10 @@ var WakeSidecar = class {
       const id = conversationId(name.slice(0, -5));
       if (!name.endsWith(".json") || !id || name !== `${id}.json`) continue;
       try {
-        const request = JSON.parse(readFileSync8(join8(requestsDir(this.base), name), "utf8"));
+        const request = JSON.parse(readFileSync9(join9(requestsDir(this.base), name), "utf8"));
         if (request.conversationId !== id || !Number.isFinite(request.after) || request.after > Date.now()) continue;
         if (!wakeable(this.base, id)) {
-          rmSync2(join8(requestsDir(this.base), name), { force: true });
+          rmSync2(join9(requestsDir(this.base), name), { force: true });
           continue;
         }
         if (await this.wake(id, bin, env)) this.dropRequest(name, request.after);
@@ -2265,23 +2982,23 @@ var WakeSidecar = class {
     }
   }
   dropRequest(name, after) {
-    const file2 = join8(requestsDir(this.base), name);
+    const file2 = join9(requestsDir(this.base), name);
     try {
-      if (JSON.parse(readFileSync8(file2, "utf8")).after === after) rmSync2(file2, { force: true });
+      if (JSON.parse(readFileSync9(file2, "utf8")).after === after) rmSync2(file2, { force: true });
     } catch {
     }
   }
   /** Wakes a conversation for its new events. True when its request is done with: sent, or nothing to send. */
   async wake(id, bin, env) {
     if (!conversationId(id)) return true;
-    if (this.publisher && existsSync5(join8(dirname3(dirname3(this.base)), "workspace-full", id))) return false;
+    if (this.publisher && existsSync6(join9(dirname3(dirname3(this.base)), "workspace-full", id))) return false;
     const p = pending(this.base, id);
     if (!p) return true;
-    const positionFile = join8(p.spool.dir, "wake.pos");
-    const errorFile = join8(p.spool.dir, "wake-error.json");
-    const shared = this.publisher ? join8(dirname3(dirname3(this.base)), "wake-budgets", id) : p.spool.dir;
+    const positionFile = join9(p.spool.dir, "wake.pos");
+    const errorFile = join9(p.spool.dir, "wake-error.json");
+    const shared = this.publisher ? join9(dirname3(dirname3(this.base)), "wake-budgets", id) : p.spool.dir;
     mkdirSync5(shared, { mode: 448, recursive: true });
-    const lock = this.publisher ? new ProjectState(shared, "wake budget", { dir: join8(shared, "writer") }) : void 0;
+    const lock = this.publisher ? new ProjectState(shared, "wake budget", { dir: join9(shared, "writer") }) : void 0;
     if (lock && !lock.claim(id).owner) return false;
     try {
       return await this.sendBatch(id, bin, env, p, positionFile, errorFile, shared);
@@ -2290,12 +3007,12 @@ var WakeSidecar = class {
     }
   }
   async sendBatch(id, bin, env, p, positionFile, errorFile, shared) {
-    const budget = new WakeBudget(wakeLimits(env), join8(shared, "wakes.json"), { liftAfterMs: 36e5 });
+    const budget = new WakeBudget(wakeLimits(env), join9(shared, "wakes.json"), { liftAfterMs: 36e5 });
     const handed = budget.handed;
     if (handed) {
       const wasNotice = budget.noticeHanded;
       const previous = handed.watches[0]?.split(":")[0];
-      const previousPos = this.publisher && previous && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(previous) ? join8(dirname3(this.base), previous, "sessions", id, "wake.pos") : positionFile;
+      const previousPos = this.publisher && previous && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(previous) ? join9(dirname3(this.base), previous, "sessions", id, "wake.pos") : positionFile;
       writePrivate(previousPos, JSON.stringify({ bytes: Math.max(readNumber(previousPos), handed.upto) }));
       budget.woke(handed.watches);
       if (wasNotice) budget.pause();
@@ -2327,7 +3044,7 @@ ${budget.notice(batch.events)}` : WAKE_PROMPT;
   }
   close() {
     if (this.claim.owns("wake")) {
-      rmSync2(join8(this.base, "wake-heartbeat.json"), { force: true });
+      rmSync2(join9(this.base, "wake-heartbeat.json"), { force: true });
       this.claim.release();
     }
   }
@@ -16096,10 +16813,10 @@ var require_util = /* @__PURE__ */ __commonJSMin(((exports) => {
     return jsPropertySyntax ? (0, codegen_1.getProperty)(dataProp).toString() : "/" + escapeJsonPointer(dataProp);
   }
   exports.getErrorPath = getErrorPath;
-  function checkStrictMode(it, msg, mode2 = it.opts.strictSchema) {
-    if (!mode2) return;
+  function checkStrictMode(it, msg, mode = it.opts.strictSchema) {
+    if (!mode) return;
     msg = `strict mode: ${msg}`;
-    if (mode2 === true) throw new Error(msg);
+    if (mode === true) throw new Error(msg);
     it.self.logger.warn(msg);
   }
   exports.checkStrictMode = checkStrictMode;
@@ -22300,8 +23017,8 @@ var require_dist = /* @__PURE__ */ __commonJSMin(((exports, module) => {
     if (opts.keywords) (0, limit_1.default)(ajv);
     return ajv;
   };
-  formatsPlugin.get = (name, mode2 = "full") => {
-    const f = (mode2 === "fast" ? formats_1.fastFormats : formats_1.fullFormats)[name];
+  formatsPlugin.get = (name, mode = "full") => {
+    const f = (mode === "fast" ? formats_1.fastFormats : formats_1.fullFormats)[name];
     if (!f) throw new Error(`Unknown format "${name}"`);
     return f;
   };
@@ -23892,14 +24609,14 @@ function parseJsonRpcErrorBody(body) {
 }
 var DEFAULT_VERSION_NEGOTIATION_MODE = "legacy";
 function resolveVersionNegotiation(options, supportedProtocolVersionsOption) {
-  const mode2 = options?.mode ?? DEFAULT_VERSION_NEGOTIATION_MODE;
-  if (mode2 === "legacy") return { kind: "legacy" };
+  const mode = options?.mode ?? DEFAULT_VERSION_NEGOTIATION_MODE;
+  if (mode === "legacy") return { kind: "legacy" };
   const probe = options?.probe ?? {};
-  if (typeof mode2 === "object") {
-    if (!isModernProtocolVersion(mode2.pin)) throw new TypeError(`versionNegotiation: { pin: '${mode2.pin}' } is not a modern protocol revision \u2014 pinning is for 2026-07-28 and later; omit versionNegotiation (or use mode: 'legacy') for 2025-era servers.`);
+  if (typeof mode === "object") {
+    if (!isModernProtocolVersion(mode.pin)) throw new TypeError(`versionNegotiation: { pin: '${mode.pin}' } is not a modern protocol revision \u2014 pinning is for 2026-07-28 and later; omit versionNegotiation (or use mode: 'legacy') for 2025-era servers.`);
     return {
       kind: "pin",
-      version: mode2.pin,
+      version: mode.pin,
       probe
     };
   }
@@ -27203,688 +27920,6 @@ var EventsConnection = class {
   }
 };
 
-// polyfills/events/core/src/relay.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
-import { chmodSync as chmodSync4, closeSync as closeSync4, constants as constants3, existsSync as existsSync6, fstatSync as fstatSync4, openSync as openSync4, readFileSync as readFileSync9, writeFileSync as writeFileSync4 } from "node:fs";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
-import { homedir as homedir3 } from "node:os";
-import { join as join9 } from "node:path";
-
-// polyfills/events/claude-code/mod/relay/src/protocol.ts
-var SUBPROTOCOL = "mcp-events-relay.v1";
-var KEY_PREFIX = "key.";
-var ACCESS_PREFIX = "access.";
-var HOOK_RE = /^[A-Za-z0-9_-]{16,64}$/;
-var KEY_RE = /^[A-Za-z0-9_-]{43,128}$/;
-var ACCESS_KEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
-async function mailboxIdOf(key) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
-  let bin = "";
-  for (const b of digest) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-// polyfills/events/core/src/webhooks.ts
-import { createHmac, randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
-var MAX_BODY2 = 256 * 1024;
-var FRESHNESS_S = 5 * 60;
-function newSecret() {
-  return "whsec_" + randomBytes2(32).toString("base64");
-}
-function sign(secret, id, timestamp, body) {
-  const key = Buffer.from(secret.slice("whsec_".length), "base64");
-  return "v1," + createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
-}
-function verify(secret, headers, body, nowS = Math.floor(Date.now() / 1e3)) {
-  const h = (k) => {
-    const v = headers[k];
-    return Array.isArray(v) ? v[0] : v;
-  };
-  const id = h("webhook-id");
-  const ts = Number(h("webhook-timestamp"));
-  const sigs = (h("webhook-signature") ?? "").split(" ").filter(Boolean);
-  if (!id || !Number.isFinite(ts) || sigs.length === 0) return { ok: false, reason: "missing Standard Webhooks headers" };
-  if (nowS - ts > FRESHNESS_S) return { ok: false, reason: "timestamp more than 5 minutes old", stale: true };
-  if (ts - nowS > FRESHNESS_S) return { ok: false, reason: "timestamp more than 5 minutes ahead" };
-  const expected = Buffer.from(sign(secret, id, ts, body).slice(3), "base64");
-  for (const s of sigs) {
-    if (!s.startsWith("v1,")) continue;
-    const got = Buffer.from(s.slice(3), "base64");
-    if (got.length === expected.length && timingSafeEqual(got, expected)) return { ok: true, id, timestamp: ts };
-  }
-  return { ok: false, reason: "no matching v1 signature" };
-}
-var MAX_AGE_S = 8 * 24 * 3600;
-var MAX_REMEMBERED = 1e3;
-var MAX_CURSOR = 16 * 1024;
-var ReplayGuard = class {
-  state;
-  #inProgress = /* @__PURE__ */ new Set();
-  constructor(state) {
-    this.state = { newest: state?.newest, floor: state?.floor, recent: Array.isArray(state?.recent) ? state.recent.filter((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "number") : [] };
-  }
-  /** Starts taking a delivery. Returns a reason to refuse, `'duplicate'` for one already taken, `'busy'` for one being taken right now, or nothing (then `commit` or `abort` must follow). */
-  begin(id, timestamp, nowS = Math.floor(Date.now() / 1e3)) {
-    if (timestamp < nowS - MAX_AGE_S) return "signed too long ago";
-    const { floor, recent } = this.state;
-    if (floor !== void 0 && timestamp < floor) return "signed at or before deliveries already accepted and forgotten (a replay)";
-    if (recent.some(([seen]) => seen === id)) return "duplicate";
-    if (this.#inProgress.has(id)) return "busy";
-    this.#inProgress.add(id);
-    return void 0;
-  }
-  /** The delivery was taken: remember it. Returns a way to take that back (if saving the memory fails). */
-  commit(id, timestamp, nowS = Math.floor(Date.now() / 1e3)) {
-    this.#inProgress.delete(id);
-    const s = this.state;
-    const before = { newest: s.newest, floor: s.floor, recent: [...s.recent] };
-    s.recent.push([id, timestamp]);
-    if (s.newest === void 0 || timestamp > s.newest) s.newest = timestamp;
-    s.recent = s.recent.filter(([, t]) => t >= nowS - MAX_AGE_S);
-    if (s.recent.length > MAX_REMEMBERED) {
-      s.recent.sort((a, b) => a[1] - b[1]);
-      const forgotten = s.recent.splice(0, s.recent.length - MAX_REMEMBERED);
-      s.floor = Math.max(s.floor ?? 0, forgotten[forgotten.length - 1][1] + 1);
-    }
-    return () => {
-      s.newest = before.newest;
-      s.floor = before.floor;
-      s.recent = before.recent;
-    };
-  }
-  /** The delivery was not taken after all (it could not be stored): it may be tried again. */
-  abort(id) {
-    this.#inProgress.delete(id);
-  }
-};
-function isChallenge(raw) {
-  try {
-    const b = JSON.parse(raw);
-    return typeof b === "object" && b !== null && b.type === "verification";
-  } catch {
-    return false;
-  }
-}
-async function handleDelivery(hook2, headers, raw, o = {}) {
-  if (Buffer.byteLength(raw, "utf8") > MAX_BODY2) return { status: 413, reason: "larger than 256 KiB" };
-  const v = verify(hook2.secret, headers, raw, o.nowS);
-  if (!v.ok) return { status: v.stale ? 410 : 401, reason: v.reason };
-  if (o.maxAgeS !== void 0 && v.timestamp < Math.floor(Date.now() / 1e3) - o.maxAgeS) return { status: 410, reason: "signed longer ago than the relay keeps a delivery" };
-  let body;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return { status: 400, reason: "the body is not JSON" };
-  }
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return { status: 400, reason: "the body is not a JSON object" };
-  if (body.type === "verification") return { status: 200, body: { challenge: typeof body.challenge === "string" ? body.challenge : void 0 } };
-  const refused = hook2.replay?.begin(v.id, v.timestamp);
-  if (refused === "duplicate") return { status: 200, reason: "already taken" };
-  if (refused === "busy") return { status: 503, reason: "the same delivery is being taken right now" };
-  if (refused) return { status: 410, reason: refused };
-  const h = headers["x-mcp-subscription-id"];
-  const subId = Array.isArray(h) ? h[0] : h;
-  let undo;
-  try {
-    if (typeof body.type === "string") {
-      if (body.type === "gap") await hook2.onGap?.(typeof body.cursor === "string" && body.cursor.length <= MAX_CURSOR ? body.cursor : null, subId);
-      else if (body.type === "terminated") {
-        const code2 = body.error?.code;
-        await hook2.onTerminated?.({ code: typeof code2 === "number" ? code2 : void 0 });
-      }
-    } else {
-      await hook2.onEvent(body, subId);
-    }
-    undo = hook2.replay?.commit(v.id, v.timestamp);
-    hook2.accepted?.();
-  } catch {
-    undo?.();
-    hook2.replay?.abort(v.id);
-    return { status: 503, reason: "could not store the delivery" };
-  }
-  return { status: 200 };
-}
-var Receiver = class {
-  #server;
-  #hooks = /* @__PURE__ */ new Map();
-  port = 0;
-  log = () => {
-  };
-  async start(port = 0, host2 = "127.0.0.1") {
-    if (this.#server) return this.port;
-    this.#server = createServer((req, res) => {
-      this.#handle(req, res).catch(() => {
-        try {
-          if (!res.headersSent) res.writeHead(400);
-          res.end();
-        } catch {
-        }
-      });
-    });
-    this.#server.on("clientError", (_e, socket) => socket.destroy());
-    await new Promise((resolve4, reject) => {
-      this.#server.once("error", reject);
-      this.#server.listen(port, host2, () => resolve4());
-    });
-    this.port = this.#server.address().port;
-    return this.port;
-  }
-  /** Registers a hook and returns its path (`/hooks/<random>`). */
-  add(hook2) {
-    const path = "/hooks/" + randomBytes2(18).toString("base64url");
-    this.#hooks.set(path, hook2);
-    return path;
-  }
-  remove(path) {
-    this.#hooks.delete(path);
-  }
-  async close() {
-    await new Promise((r) => this.#server ? this.#server.close(() => r()) : r());
-    this.#server = void 0;
-  }
-  async #handle(req, res) {
-    const reply = (status, body) => {
-      res.writeHead(status, body === void 0 ? {} : { "content-type": "application/json" });
-      res.end(body === void 0 ? void 0 : JSON.stringify(body));
-    };
-    const path = (req.url ?? "/").split("?")[0];
-    if (req.method === "GET" && path === "/healthz") return reply(200, { ok: true });
-    if (req.method !== "POST") return reply(405);
-    const hook2 = this.#hooks.get(path);
-    if (!hook2) return reply(404);
-    let size = 0;
-    const chunks = [];
-    for await (const c of req) {
-      size += c.length;
-      if (size > MAX_BODY2) return reply(413);
-      chunks.push(c);
-    }
-    const raw = Buffer.concat(chunks).toString("utf8");
-    const r = await handleDelivery(hook2, req.headers, raw);
-    if (r.status === 401 || r.status === 410) this.log(`rejected a delivery to ${path.slice(0, 14)}\u2026: ${r.reason}`);
-    else if (r.status === 503) this.log(r.reason ?? "could not store a delivery");
-    return reply(r.status, r.body);
-  }
-};
-
-// polyfills/events/core/src/relay.ts
-var PUBLIC_RELAY = {
-  url: "https://mcp-events-public-relay.idosalomon.workers.dev",
-  get operator() {
-    if (host.pluginName) return "the MCP Events public relay operator";
-    return `Ido Salomon, the author of this ${host.kind}`;
-  },
-  retention: "24 hours",
-  /**
-   * The longest a delivery from it is taken after it was signed: its retention (23 hours, cleared
-   * out hourly) and an hour more. It says when a delivery arrived, and that is only its word.
-   */
-  maxHeldS: 25 * 3600
-};
-var LOOPBACK = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "[::1]"]);
-function checked(url2, accessKey, source, log, dev = false) {
-  const ignore = (why) => void log(`relay settings from ${source} ignored: ${why}`);
-  if (typeof url2 !== "string" || !url2.trim()) return ignore("no url");
-  let u;
-  try {
-    u = new URL(url2);
-  } catch {
-    return ignore("the url cannot be read");
-  }
-  if (u.protocol !== "https:" && !(dev && u.protocol === "http:" && LOOPBACK.has(u.hostname))) return ignore("the url must be https");
-  if (u.username || u.password || u.search || u.hash || u.pathname !== "/" && u.pathname !== "") return ignore("the url must be just the relay's address, e.g. https://mcp-events-relay.example.workers.dev");
-  if (accessKey !== void 0 && accessKey !== "" && (typeof accessKey !== "string" || !ACCESS_KEY_RE.test(accessKey))) return ignore('the access key must be 16 to 128 characters of A-Z, a-z, 0-9, "_" and "-"');
-  const isPublic = u.protocol === "https:" && u.port === "" && u.hostname.replace(/\.$/, "") === new URL(PUBLIC_RELAY.url).hostname;
-  return { url: u.origin, ...accessKey ? { accessKey } : {}, source, ...isPublic ? { isPublic: true } : {} };
-}
-function readRelaySettings(env = process.env, log = () => {
-}) {
-  return ownRelaySettings(env, log) ?? publicRelaySettings(env, log);
-}
-function publicRelaySettings(env, log) {
-  const asked = (env.MCP_EVENTS_RELAY ?? "").trim().toLowerCase();
-  if (!asked) return void 0;
-  if (asked !== "public") return void log('MCP_EVENTS_RELAY is set to something other than "public", and is ignored');
-  const standIn = env.MCP_EVENTS_DEV === "1" ? env.MCP_EVENTS_PUBLIC_RELAY_URL : void 0;
-  const settings2 = checked(standIn || PUBLIC_RELAY.url, void 0, "MCP_EVENTS_RELAY=public", log, env.MCP_EVENTS_DEV === "1");
-  return settings2 && { ...settings2, isPublic: true };
-}
-function ownRelaySettings(env, log) {
-  if (env.MCP_EVENTS_RELAY_URL) return checked(env.MCP_EVENTS_RELAY_URL, env.MCP_EVENTS_RELAY_ACCESS_KEY, "MCP_EVENTS_RELAY_URL", log, env.MCP_EVENTS_DEV === "1");
-  const path = env.MCP_EVENTS_RELAY_FILE || join9(env.HOME || homedir3(), ".mcp-events", "relay.json");
-  const ignore = (why) => void log(`relay settings in ${path} ignored: ${why}`);
-  let fd;
-  try {
-    fd = openSync4(path, constants3.O_RDONLY | constants3.O_NONBLOCK);
-    const stat = fstatSync4(fd);
-    if (!stat.isFile()) return ignore("not a regular file");
-    if (process.platform !== "win32" && stat.mode & 63) return ignore("group or others can read it; use chmod 600");
-    if (process.getuid && stat.uid !== process.getuid()) return ignore("not owned by the current user");
-    let value;
-    try {
-      value = JSON.parse(readFileSync9(fd, "utf8"));
-    } catch {
-      return ignore("cannot read JSON");
-    }
-    if (typeof value !== "object" || value === null) return ignore("not a JSON object");
-    return checked(value.url, value.accessKey, path, log, env.MCP_EVENTS_DEV === "1");
-  } catch (e) {
-    if (e.code !== "ENOENT") ignore("cannot read the file");
-    return void 0;
-  } finally {
-    if (fd !== void 0) closeSync4(fd);
-  }
-}
-var keysFile = (dir) => join9(dir, "relay-mailbox.json");
-function readKeys(dir, relay) {
-  const file2 = keysFile(dir);
-  if (!existsSync6(file2)) return { servers: {} };
-  try {
-    const saved2 = JSON.parse(readFileSync9(file2, "utf8"));
-    if (saved2.relay !== relay) return { servers: {} };
-    if (process.platform !== "win32") chmodSync4(file2, 384);
-    const servers = {};
-    if (typeof saved2.servers === "object" && saved2.servers !== null && !Array.isArray(saved2.servers)) {
-      for (const [name, key] of Object.entries(saved2.servers)) if (typeof key === "string" && KEY_RE.test(key)) servers[name] = key;
-    }
-    return { servers, ...typeof saved2.key === "string" && KEY_RE.test(saved2.key) ? { legacy: saved2.key } : {} };
-  } catch {
-    return { servers: {} };
-  }
-}
-function writeKeys(dir, relay, keys) {
-  writeFileSync4(keysFile(dir), JSON.stringify({ relay, servers: keys.servers, ...keys.legacy ? { key: keys.legacy } : {} }) + "\n", { mode: 384 });
-  if (process.platform !== "win32") chmodSync4(keysFile(dir), 384);
-}
-function serverMailboxKey(dir, relay, server) {
-  const keys = readKeys(dir, relay);
-  const have = keys.servers[server];
-  if (have) return have;
-  keys.servers[server] = randomBytes3(32).toString("base64url");
-  writeKeys(dir, relay, keys);
-  return keys.servers[server];
-}
-function legacyMailboxKey(dir, relay) {
-  return readKeys(dir, relay).legacy;
-}
-function dropLegacyMailboxKey(dir, relay) {
-  const keys = readKeys(dir, relay);
-  if (!keys.legacy) return;
-  delete keys.legacy;
-  writeKeys(dir, relay, keys);
-}
-var REQUEST_TIMEOUT_MS = 1e4;
-var FLUSH_TIMEOUT_MS = 2e4;
-var PING_EVERY_MS = 25e3;
-var PONG_WITHIN_MS = 1e4;
-var REPLACED_WAIT_MS = 3e4;
-var MAX_FRAME = 768 * 1024;
-var MAX_WAITING = 2e3;
-var ACK_BATCH = 500;
-var ACK_EVERY_MS = 200;
-var MAX_WAITING_BYTES = 24 * 1024 * 1024;
-var MAX_MISSED = 256;
-var HEADER = /^[\x20-\x7e]{1,2048}$/;
-var RelayClient = class {
-  url;
-  #o;
-  #log;
-  #mailbox;
-  #hooks = /* @__PURE__ */ new Map();
-  #ws;
-  #open;
-  #pending = /* @__PURE__ */ new Map();
-  #n = 0;
-  #closed = false;
-  /** Deliveries are judged one at a time, in the order the relay sent them. */
-  #work = Promise.resolve();
-  /** Per hook: how many held deliveries an `add` is still waiting for. */
-  #flush = /* @__PURE__ */ new Map();
-  #waiting = 0;
-  #waitingBytes = 0;
-  #acks = [];
-  #ackTimer;
-  /** Hooks asked for on the current connection. */
-  #attached = /* @__PURE__ */ new Set();
-  /**
-   * Hooks the relay still sends for on this connection although collecting for them stopped here
-   * (the relay is told only when an address is retired), and which of those had a delivery arrive
-   * meanwhile. The relay sends what it holds for a hook once per connection, so collecting such a
-   * hook again takes a new connection.
-   */
-  #stale = /* @__PURE__ */ new Set();
-  #missed = /* @__PURE__ */ new Set();
-  #backoff;
-  #retry;
-  #ping;
-  #pong;
-  constructor(o) {
-    this.#o = o;
-    this.url = o.settings.url;
-    this.#log = o.log ?? (() => {
-    });
-    this.#backoff = o.backoffMs ?? 1e3;
-  }
-  async #mailboxId() {
-    this.#mailbox ??= await mailboxIdOf(this.#o.key);
-    return this.#mailbox;
-  }
-  #protocols() {
-    return [SUBPROTOCOL, KEY_PREFIX + this.#o.key, ...this.#o.settings.accessKey ? [ACCESS_PREFIX + this.#o.settings.accessKey] : []];
-  }
-  /** Opens the socket, or says plainly why the relay would not have it. */
-  connect() {
-    if (this.#closed) return Promise.reject(new LocalError("the relay connection is closed"));
-    this.#open ??= this.#dial().catch(async () => {
-      this.#open = void 0;
-      throw new LocalError(await this.#diagnose());
-    });
-    return this.#open;
-  }
-  async #dial() {
-    const mailbox = await this.#mailboxId();
-    const ws = (this.#o.socket ?? ((u, p) => new WebSocket(u, p)))(`${this.url.replace(/^http/, "ws")}/mailboxes/${mailbox}/socket`, this.#protocols());
-    await new Promise((resolve4, reject) => {
-      const timer = setTimeout(() => {
-        ws.close();
-        reject(new Error("no answer in time"));
-      }, REQUEST_TIMEOUT_MS);
-      ws.addEventListener("open", () => {
-        clearTimeout(timer);
-        resolve4();
-      }, { once: true });
-      ws.addEventListener("error", () => {
-        clearTimeout(timer);
-        reject(new Error("the connection was refused"));
-      }, { once: true });
-    });
-    this.#ws = ws;
-    this.#attached.clear();
-    this.#stale.clear();
-    this.#missed.clear();
-    ws.addEventListener("message", (e) => this.#onMessage(ws, e.data));
-    ws.addEventListener("close", (e) => this.#onClose(ws, e.code));
-    this.#backoff = this.#o.backoffMs ?? 1e3;
-    this.#ping = setInterval(() => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      ws.send("ping");
-      this.#pong ??= setTimeout(() => ws.close(), PONG_WITHIN_MS);
-      this.#pong.unref();
-    }, PING_EVERY_MS);
-    this.#ping.unref();
-  }
-  /** A refused WebSocket says nothing about why, so ask the same address over plain HTTP. Only the status is used: the relay's own words are not repeated. */
-  async #diagnose() {
-    const where = `the relay at ${this.url}`;
-    try {
-      const mailbox = await this.#mailboxId();
-      const u = new URL(`${this.url}/mailboxes/${mailbox}/socket`);
-      const status = await new Promise((resolve4, reject) => {
-        const headers = { connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13", "sec-websocket-key": randomBytes3(16).toString("base64"), "sec-websocket-protocol": this.#protocols().join(", ") };
-        const req = (u.protocol === "https:" ? httpsRequest : httpRequest)(u, { method: "GET", headers, timeout: 8e3 }, (res) => {
-          resolve4(res.statusCode ?? 0);
-          res.destroy();
-        });
-        req.on("upgrade", (_res, socket) => {
-          socket.destroy();
-          resolve4(101);
-        });
-        req.on("timeout", () => req.destroy(new Error("timed out")));
-        req.on("error", reject);
-        req.end();
-      });
-      if (status === 403) return `${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`;
-      if (status === 401) return `${where} refused this project's mailbox key.`;
-      if (status === 503)
-        return this.#o.settings.isPublic ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.` : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
-      if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
-      if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
-      if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic ? `, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}` : ""}.`;
-      if (status === 101) return `${where} accepted the connection on a second try; try again.`;
-      return `${where} answered status ${status}. Is that address an mcp-events relay?`;
-    } catch (e) {
-      const sys = e?.code;
-      return `cannot reach ${where}${typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ""}`;
-    }
-  }
-  /**
-   * Acknowledges a delivery. Acks go out together, a moment after the first, so that a busy
-   * project sends the relay one message for many deliveries: the relay closes a connection that
-   * sends more messages in a minute than a client has reason to.
-   */
-  #ack(seq) {
-    this.#acks.push(seq);
-    if (this.#acks.length >= ACK_BATCH) return this.#flushAcks();
-    if (this.#ackTimer) return;
-    this.#ackTimer = setTimeout(() => this.#flushAcks(), ACK_EVERY_MS);
-    this.#ackTimer.unref();
-  }
-  #flushAcks() {
-    clearTimeout(this.#ackTimer);
-    this.#ackTimer = void 0;
-    if (!this.#acks.length) return;
-    this.#send({ t: "ack", seqs: this.#acks.splice(0) });
-  }
-  #send(m) {
-    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(m));
-  }
-  #request(m) {
-    const n = ++this.#n;
-    return new Promise((resolve4, reject) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(n);
-        reject(new LocalError(`the relay did not answer (${m.t})`));
-      }, REQUEST_TIMEOUT_MS);
-      this.#pending.set(n, { resolve: resolve4, reject, timer });
-      this.#send({ ...m, n });
-    });
-  }
-  #onMessage(ws, data) {
-    if (ws !== this.#ws || typeof data !== "string") return;
-    if (data === "pong") {
-      clearTimeout(this.#pong);
-      this.#pong = void 0;
-      return;
-    }
-    if (data.length > MAX_FRAME) {
-      this.#log("relay: dropped the connection after an oversized frame");
-      try {
-        ws.close(4009, "frame too large");
-      } catch {
-      }
-      return;
-    }
-    let m;
-    try {
-      m = JSON.parse(data);
-    } catch {
-      return;
-    }
-    if (typeof m !== "object" || m === null || typeof m.t !== "string") return;
-    if (m.t === "ok" || m.t === "error") {
-      const p = typeof m.n === "number" ? this.#pending.get(m.n) : void 0;
-      if (!p) return;
-      clearTimeout(p.timer);
-      this.#pending.delete(m.n);
-      if (m.t === "ok") p.resolve(m);
-      else p.reject(new LocalError("the relay refused the request"));
-    } else if (m.t === "delivery") {
-      const d = m;
-      const headers = d.headers;
-      const sound = Number.isSafeInteger(d.seq) && typeof d.hook === "string" && HOOK_RE.test(d.hook) && typeof d.body === "string" && Number.isFinite(d.receivedAt) && typeof headers === "object" && headers !== null && Object.values(headers).every((v) => typeof v === "string" && HEADER.test(v));
-      if (!sound) {
-        if (Number.isSafeInteger(d.seq)) this.#ack(d.seq);
-        return void this.#log("relay: dropped a malformed delivery");
-      }
-      const bytes = d.body.length;
-      if (this.#waiting >= MAX_WAITING || this.#waitingBytes + bytes > (this.#o.maxWaitingBytes ?? MAX_WAITING_BYTES)) {
-        if (this.#hooks.has(d.hook)) this.#miss(d.hook);
-        return;
-      }
-      this.#waiting++;
-      this.#waitingBytes += bytes;
-      this.#work = this.#work.then(async () => {
-        try {
-          const hook2 = this.#hooks.get(d.hook);
-          if (!hook2) this.#miss(d.hook);
-          if (hook2) {
-            let r;
-            try {
-              r = await handleDelivery(hook2, d.headers, d.body, { nowS: d.receivedAt, ...this.#o.settings.isPublic ? { maxAgeS: PUBLIC_RELAY.maxHeldS } : {} });
-            } catch {
-              r = { status: 503, reason: "could not judge a delivery" };
-            }
-            if (r.status === 503) this.#log(`relay: ${r.reason}`);
-            else {
-              if (r.status !== 200) this.#log(`relay: dropped a delivery that does not verify (${r.reason})`);
-              this.#ack(d.seq);
-            }
-          }
-        } finally {
-          this.#waiting--;
-          this.#waitingBytes -= bytes;
-          const f = this.#flush.get(d.hook);
-          if (f && --f.left <= 0) f.done();
-        }
-      });
-    } else if (m.t === "ask") {
-      const a = m;
-      if (typeof a.id !== "string" || typeof a.hook !== "string" || typeof a.body !== "string" || typeof a.headers !== "object" || a.headers === null) return;
-      if (!isChallenge(a.body)) return;
-      void (async () => {
-        const hook2 = this.#hooks.get(a.hook);
-        if (!hook2) return;
-        let status = 503;
-        let body;
-        try {
-          ({ status, body } = await handleDelivery(hook2, a.headers, a.body));
-        } catch {
-        }
-        this.#send({ t: "answer", id: a.id, status, ...body !== void 0 ? { body: JSON.stringify(body) } : {} });
-      })();
-    }
-  }
-  /**
-   * Remembers that a delivery came for a hook while nobody here collected for it. Only hooks this
-   * client has collected for count: a relay that names others is not given memory to fill.
-   */
-  #miss(hook2) {
-    if ((this.#hooks.has(hook2) || this.#stale.has(hook2)) && this.#missed.size < MAX_MISSED) this.#missed.add(hook2);
-  }
-  #onClose(ws, code2, reopening = false) {
-    if (ws !== this.#ws) return;
-    clearTimeout(this.#ackTimer);
-    this.#ackTimer = void 0;
-    this.#acks = [];
-    clearInterval(this.#ping);
-    clearTimeout(this.#pong);
-    this.#pong = void 0;
-    this.#open = void 0;
-    this.#ws = void 0;
-    for (const [n, p] of this.#pending) {
-      clearTimeout(p.timer);
-      p.reject(new LocalError("the relay connection closed"));
-      this.#pending.delete(n);
-    }
-    for (const f of this.#flush.values()) f.done();
-    if (reopening || this.#closed || this.#hooks.size === 0) return;
-    if (code2 === 4001 && this.#o.owner && !this.#o.owner()) {
-      this.#log(`relay: another ${host.other} took over ${host.scope} watches and its mailbox; this one stops collecting`);
-      return;
-    }
-    const wait = code2 === 4001 ? Math.max(REPLACED_WAIT_MS, this.#backoff) : this.#backoff;
-    if (code2 === 4001) this.#log("relay: another connection took over this mailbox; trying again shortly");
-    else this.#log(`relay: connection closed (${code2}); reconnecting in ${wait} ms`);
-    this.#backoff = Math.min(this.#backoff * 2, 6e4);
-    this.#schedule(wait);
-  }
-  #schedule(ms) {
-    clearTimeout(this.#retry);
-    this.#retry = setTimeout(() => void this.#resume(), ms);
-    this.#retry.unref();
-  }
-  /** Connects if need be, and asks for every hook not yet asked for on this connection (which also collects what the relay held). */
-  async #ensure() {
-    await this.connect();
-    clearTimeout(this.#retry);
-    for (const hook2 of [...this.#hooks.keys()]) if (!this.#attached.has(hook2)) await this.#attach(hook2);
-  }
-  async #resume() {
-    if (this.#closed || this.#hooks.size === 0) return;
-    try {
-      await this.#ensure();
-    } catch (e) {
-      this.#log(`relay: ${e instanceof LocalError ? e.message : "could not reconnect"}`);
-      if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.close();
-      else {
-        this.#schedule(this.#backoff);
-        this.#backoff = Math.min(this.#backoff * 2, 6e4);
-      }
-    }
-  }
-  /** Asks the relay for a hook's deliveries, and waits until the ones it already held have been judged. */
-  async #attach(hook2) {
-    const ok2 = await this.#request({ t: "add", hook: hook2 });
-    this.#attached.add(hook2);
-    this.#stale.delete(hook2);
-    const held = Number(ok2.queued ?? 0);
-    if (held <= 0) return;
-    await new Promise((resolve4) => {
-      const done = () => {
-        clearTimeout(timer);
-        this.#flush.delete(hook2);
-        resolve4();
-      };
-      const timer = setTimeout(done, FLUSH_TIMEOUT_MS);
-      this.#flush.set(hook2, { left: held, done });
-    });
-  }
-  /**
-   * Gives a hook an address on the relay and starts collecting for it. Resolves with the
-   * address once everything the relay already held for the hook has been judged.
-   */
-  async add(hook2, h) {
-    if (!HOOK_RE.test(hook2)) throw new LocalError("not a hook name");
-    this.#hooks.set(hook2, h);
-    try {
-      if (this.#stale.has(hook2) && this.#missed.has(hook2)) this.#reopen();
-      await this.#ensure();
-    } catch (e) {
-      this.#hooks.delete(hook2);
-      throw e;
-    }
-    return `${this.url}/hooks/${await this.#mailboxId()}/${hook2}`;
-  }
-  /** Stops collecting for a hook. `forget` also retires its address at the relay, for good. */
-  async remove(hook2, forget) {
-    this.#hooks.delete(hook2);
-    if (this.#attached.delete(hook2) && !forget) this.#stale.add(hook2);
-    if (forget && this.#ws?.readyState === WebSocket.OPEN) await this.#request({ t: "remove", hook: hook2 }).catch((e) => this.#log(`relay: ${e instanceof LocalError ? e.message : "could not retire an address"}`));
-  }
-  /** Drops the current connection without waiting for it, so the next `connect` starts a new one. */
-  #reopen() {
-    const ws = this.#ws;
-    if (!ws) return;
-    this.#flushAcks();
-    this.#onClose(ws, 1e3, true);
-    try {
-      ws.close();
-    } catch {
-    }
-  }
-  async close() {
-    this.#closed = true;
-    clearTimeout(this.#retry);
-    clearInterval(this.#ping);
-    clearTimeout(this.#pong);
-    await Promise.race([this.#work, new Promise((r) => setTimeout(r, 2e3))]);
-    this.#flushAcks();
-    this.#ws?.close();
-  }
-};
-
 // polyfills/events/core/src/tools.ts
 var LIMIT = 3800;
 var ok = (text) => ({ text });
@@ -27953,6 +27988,9 @@ ${JSON.stringify({ servers: out, unavailable: unavailable() }, null, 2)}`);
         addr?.kind === "relay" && addr.isPublic ? (
           // Said every time, so the user knows whose server their events pass through.
           `webhook, through the public relay run by ${PUBLIC_RELAY.operator} (you turned it on with MCP_EVENTS_RELAY=public). This watch's event payloads pass through that server, which keeps them for up to ${PUBLIC_RELAY.retention} until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
+        ) : addr?.kind === "relay" && addr.plugin ? (
+          // Said every time, as for the public relay: the person did not choose this relay.
+          `webhook, through the relay the ${addr.plugin} plugin set up, because the server sends this event type only by webhook. Whoever runs that relay for ${addr.plugin} can read this watch's event payloads while it keeps them, until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
         ) : addr?.kind === "relay" ? `webhook, through your relay (which keeps this watch's events while ${host.name} is closed)` : `webhook, to this ${host.kind}'s receiver (at the address set in MCP_EVENTS_PUBLIC_URL)`
       ) : w.mode;
       return ok(`Watching ${w.server} / ${w.event}${Object.keys(w.arguments).length ? ` ${JSON.stringify(w.arguments)}` : ""} as ${w.id}, by ${how}, from now on. New events will be announced in a message from the ${host.pluginName ?? "mcp-events"} plugin that starts with "${LINE_PREFIX}" and gives their ids; get_event returns one. Stop with unwatch_event ${w.id}.${host.afterWatch}`);
@@ -28043,6 +28081,7 @@ var DEFAULT_POLL_FLOOR_MS = 1e3;
 var DEFAULT_POLL_MS = 3e4;
 var FIRST_MESSAGE_MS = 6e4;
 var MAX_BACKOFF_MS = 6e4;
+var START_WAIT_MS = 1e4;
 var SEEN_LIMIT = 500;
 var MAX_EVENT_BYTES = 256 * 1024;
 var MAX_EVENT_DEPTH = 24;
@@ -28091,6 +28130,8 @@ var WatchManager = class {
   holder;
   /** Where webhook deliveries go, once a webhook watch has set it up. */
   webhookAddress;
+  /** Watches just added, until their server has taken them (see `#taken`). */
+  #starting = /* @__PURE__ */ new Map();
   constructor(o) {
     this.connections = o.connections;
     this.project = o.project;
@@ -28214,8 +28255,8 @@ var WatchManager = class {
     if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(", ") || "none"}`);
     const type = conn.eventTypes.find((t) => t.name === p.event);
     if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(", ")}`);
-    const mode2 = this.#mode(conn, type.delivery);
-    if (mode2 === "webhook") await this.#rx(p.server);
+    const mode = this.#mode(conn, type.delivery);
+    if (mode === "webhook") await this.#rx(p.server);
     const w = {
       id: "w-" + randomBytes4(3).toString("hex"),
       server: p.server,
@@ -28224,7 +28265,7 @@ var WatchManager = class {
       arguments: p.arguments ?? {},
       note: p.note,
       ...typeof p.maxAgeMs === "number" && Number.isSafeInteger(p.maxAgeMs) && p.maxAgeMs > 0 ? { maxAgeMs: p.maxAgeMs } : {},
-      mode: mode2,
+      mode,
       cursor: null,
       // null = from now on
       createdAt: (/* @__PURE__ */ new Date()).toISOString(),
@@ -28235,7 +28276,27 @@ var WatchManager = class {
     this.watches.push(w);
     this.#saveNow();
     this.#run(w);
+    await this.#taken(w);
     return w;
+  }
+  /**
+   * Waits until the server has taken a new watch (its stream is open, its first poll answered, its
+   * subscription made) or turned it down, for a few seconds at most. A server starts a watch with no
+   * cursor at its position when it takes it, so an event it publishes after the user is told
+   * "from now on" is not passed over. A server that never confirms a stream is waited for only as
+   * long as the cap.
+   */
+  #taken(w) {
+    if (w.status !== "starting") return Promise.resolve();
+    return new Promise((resolve4) => {
+      const done = () => {
+        clearTimeout(timer);
+        if (this.#starting.get(w.id) === done) this.#starting.delete(w.id);
+        resolve4();
+      };
+      const timer = setTimeout(done, Math.min(this.#timeout, START_WAIT_MS));
+      this.#starting.set(w.id, done);
+    });
   }
   /**
    * The host no longer lets this session use `server` (switched off or removed mid-session): its
@@ -28276,9 +28337,14 @@ var WatchManager = class {
     return w;
   }
   // ---- internals -----------------------------------------------------------------
-  /** Whether a webhook address is set up at all (a relay, or a public forwarder of the user's). */
-  #webhookConfigured() {
-    return !!this.#relay() || !!this.#env.MCP_EVENTS_PUBLIC_URL;
+  /**
+   * Whether the user set up a webhook address (a relay or a forwarder of their own, or the public
+   * relay), so that webhook is preferred where a server offers it. A relay a plugin chose is not
+   * counted: it is used only for event types delivered by webhook alone.
+   */
+  #webhookPreferred() {
+    const relay = this.#relay();
+    return !!relay && !relay.plugin || !!this.#env.MCP_EVENTS_PUBLIC_URL;
   }
   /**
    * The relay's settings, where it can be used. It is reached over a WebSocket, which Node has
@@ -28300,7 +28366,7 @@ var WatchManager = class {
    */
   #mode(conn, delivery) {
     const authenticated = conn.authenticated || this.#env.MCP_EVENTS_DEV === "1";
-    if (delivery.includes("webhook") && authenticated && this.#webhookConfigured()) return "webhook";
+    if (delivery.includes("webhook") && authenticated && this.#webhookPreferred()) return "webhook";
     if (delivery.includes("push")) return "push";
     if (delivery.includes("poll")) return "poll";
     if (!authenticated) throw new LocalError("this event type is delivered by webhook only, and a webhook subscription needs a connection that carries your credentials (the Events extension requires an authenticated caller); this one has none");
@@ -28325,6 +28391,7 @@ var WatchManager = class {
     const entry = { ac, unwatch: false, done: Promise.resolve() };
     entry.done = loop.catch((e) => void this.#fail(w, describeError(e))).then((again) => {
       this.#runs.delete(w.id);
+      this.#starting.get(w.id)?.();
       if (again === "restart" && !ac.signal.aborted && this.owner) this.#run(w);
     });
     this.#runs.set(w.id, entry);
@@ -28352,6 +28419,7 @@ var WatchManager = class {
     }
   }
   #status(w, status, error2) {
+    if (status !== "starting") this.#starting.get(w.id)?.();
     if (w.status === status && w.error === error2) return;
     w.status = status;
     w.error = error2;
@@ -28604,13 +28672,13 @@ var WatchManager = class {
         const client = new RelayClient({ settings: relay, key, log: this.#log, backoffMs: Number(this.#env.MCP_EVENTS_RELAY_BACKOFF_MS) || void 0, owner: () => this.project.owns(this.session) });
         await client.connect();
         this.#log(`webhooks of ${server} arrive through the ${relay.isPublic ? "public relay" : "relay"} at ${relay.url} (settings from ${relay.source})`);
-        this.webhookAddress = { url: relay.url, kind: "relay", ...relay.isPublic ? { isPublic: true } : {} };
+        this.webhookAddress = { url: relay.url, kind: "relay", ...relay.isPublic ? { isPublic: true } : {}, ...relay.plugin ? { plugin: relay.plugin } : {} };
         return {
           kind: "relay",
           url: relay.url,
           prefix: `${relay.url}/hooks/${await mailboxIdOf(key)}/`,
           lasting: true,
-          add: async (hook2, id = randomBytes4(18).toString("base64url")) => ({ id, url: await client.add(id, hook2) }),
+          add: async (hook, id = randomBytes4(18).toString("base64url")) => ({ id, url: await client.add(id, hook) }),
           remove: (id, forget) => client.remove(id, forget),
           close: () => client.close()
         };
@@ -28626,8 +28694,8 @@ var WatchManager = class {
         url: address.url,
         prefix: address.url,
         lasting: false,
-        add: async (hook2) => {
-          const path = receiver.add(hook2);
+        add: async (hook) => {
+          const path = receiver.add(hook);
           return { id: path, url: address.url + path };
         },
         remove: async (path) => receiver.remove(path),
@@ -29917,16 +29985,16 @@ function workspaceStatus(input, switches, fullName) {
   }
 }
 var workspaceWarning = (label) => label + " cannot confirm the workspace plugins, so check the workspace paths and open the .agents/plugins directory in each one.";
-async function bundleHook(kit, service, s, mode2, input, attended, emit2, reason) {
+async function bundleHook(kit, service, s, mode, input, attended, emit, reason) {
   const { host: host2, options, offer, serverName, gateBase, appNotice: appNotice2, question: question2 } = kit;
   const { label } = options.family;
   const id = host2.conversationId(input?.conversationId);
-  const gate = mode2 === "gate";
-  if (!id) return emit2(gate ? LET_BE2 : {});
-  const notice = (text) => emit2({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: text } } }] });
+  const gate = mode === "gate";
+  if (!id) return emit(gate ? LET_BE2 : {});
+  const notice = (text) => emit({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: text } } }] });
   if (!s) {
-    if (mode2 === "start" && reason && workspaceStatus(input, {}, options.family.full) !== "full") return notice(reason);
-    return emit2(gate ? LET_BE2 : {});
+    if (mode === "start" && reason && workspaceStatus(input, {}, options.family.full) !== "full") return notice(reason);
+    return emit(gate ? LET_BE2 : {});
   }
   const block = join17(s.base, "workspace-full", id);
   const workspace = workspaceStatus(input, s.switches, options.family.full);
@@ -29937,35 +30005,35 @@ async function bundleHook(kit, service, s, mode2, input, attended, emit2, reason
     if (workspace === "unverified" && s.self.permitted) {
       const why = workspaceWarning(label);
       kit.warn(why);
-      if (mode2 === "start") return notice(why);
+      if (mode === "start") return notice(why);
     }
-    return emit2(gate ? LET_BE2 : {});
+    return emit(gate ? LET_BE2 : {});
   }
   if (existsSync10(block)) {
-    if (!Array.isArray(input.workspacePaths)) return emit2(gate ? LET_BE2 : {});
+    if (!Array.isArray(input.workspacePaths)) return emit(gate ? LET_BE2 : {});
     rmSync4(block, { force: true });
   }
   const server = serverName(s.owner);
   const surface = host2.surfaceOf(input.transcriptPath);
   const interactive = attended && surface === "cli";
   const canServeAsked = interactive || surface === "app";
-  if (mode2 === "start") {
+  if (mode === "start") {
     if (reason && !s.self.permitted) return notice(reason);
-    if (offer(s, interactive)) return emit2({ injectSteps: [{ systemMessage: { systemMessage: "Call mcp_" + server + "_enable to offer " + label + " for " + s.owner + " through the approval card." } }] });
-    if (surface === "app" && s.self.ask && !s.self.permitted && await appNotice2(s.base, s.owner, s.self.entry, (markdown) => emit2({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: markdown } } }] }))) return;
-    return emit2({});
+    if (offer(s, interactive)) return emit({ injectSteps: [{ systemMessage: { systemMessage: "Call mcp_" + server + "_enable to offer " + label + " for " + s.owner + " through the approval card." } }] });
+    if (surface === "app" && s.self.ask && !s.self.permitted && await appNotice2(s.base, s.owner, s.self.entry, (markdown) => emit({ injectSteps: [{ systemMessage: { systemMessage: "", metadata: { user_markdown: markdown } } }] }))) return;
+    return emit({});
   }
   if (gate) {
     const call = host2.identify(input, kit.names, server);
-    if (!call || input.toolCall?.name !== "mcp_" + server + "_" + call.tool) return emit2(LET_BE2);
+    if (!call || input.toolCall?.name !== "mcp_" + server + "_" + call.tool) return emit(LET_BE2);
     if (call.tool === "enable") {
       const enable = async (args) => {
         const card = !Object.keys(args).length && offer(s, interactive) && await question2(s.base, s.owner, true, s.self.entry);
         return card ? { ask: card.reason, digest: host2.callDigest("enable", args), meta: { generation: card.generation, surface: "cli" } } : { deny: `No pending ${label} choice.` };
       };
-      return emit2(await host2.answerHook(input, { enable }, gateBase(s), Date.now(), server));
+      return emit(await host2.answerHook(input, { enable }, gateBase(s), Date.now(), server));
     }
-    if (!s.self.permitted || s.self.ask && !canServeAsked) return emit2(LET_BE2);
+    if (!s.self.permitted || s.self.ask && !canServeAsked) return emit(LET_BE2);
     let members2 = [s.self];
     const listing = s.listing;
     if (listing) {
@@ -29974,27 +30042,27 @@ async function bundleHook(kit, service, s, mode2, input, attended, emit2, reason
         if (copy.permitted && (!copy.ask || canServeAsked) && (copy.owner === s.owner || copy.combine && s.self.combine) && (await listing.read(copy.owner))?.holder === s.owner) held.push(copy);
       }
       if (held.length) members2 = held;
-      else if (await listing.read(s.owner)) return emit2(LET_BE2);
+      else if (await listing.read(s.owner)) return emit(LET_BE2);
     }
     const owners = members2.map((copy) => ownerScope(s, copy));
     const publisher = s.copies.find((copy) => typeof call.args.server === "string" && Object.hasOwn(copy.plugin.entries, call.args.server));
     const rules = service.handlers(publisher?.owner ?? s.owner, owners);
-    return emit2(await host2.answerHook(input, rules, gateBase(s), Date.now(), server));
+    return emit(await host2.answerHook(input, rules, gateBase(s), Date.now(), server));
   }
   if (existsSync10(join17(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
-  if (mode2 !== "pre-invocation" || !s.self.permitted) return emit2({});
-  if (service.preInvocation) return service.preInvocation(s, id, canServeAsked, emit2);
-  return emit2({});
+  if (mode !== "pre-invocation" || !s.self.permitted) return emit({});
+  if (service.preInvocation) return service.preInvocation(s, id, canServeAsked, emit);
+  return emit({});
 }
 
 // polyfills/events/antigravity/src/bundle-kit/choice-cli.ts
-async function setChoice(entry, argv2, options, host2, kit) {
+async function setChoice(entry, argv, options, host2, kit) {
   const { label } = options.family;
   const error2 = (message) => {
     process.stderr.write(message + "\n");
     process.exitCode = 1;
   };
-  const [flag, answer2] = argv2;
+  const [flag, answer2] = argv;
   try {
     const location = kit.choiceLocation(entry);
     if (!location) {
@@ -30004,7 +30072,7 @@ async function setChoice(entry, argv2, options, host2, kit) {
       }
       return error2(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join18(dirname9(host2.configPath()), "plugins") + ".");
     }
-    const valid = argv2.length === 2 && flag === "--choice" && (answer2 === "on" || answer2 === "off" || answer2 === "reset");
+    const valid = argv.length === 2 && flag === "--choice" && (answer2 === "on" || answer2 === "off" || answer2 === "reset");
     if (!location.installed) return error2(`This is outside ${location.owner}'s installed copy. ` + (existsSync11(location.target) ? "Run " : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer2 : "on"));
     if (!valid) return error2("Expected --choice and one of on, off or reset. Run " + choiceCommand(entry, "on") + " (or use off or reset).");
     await kit.preference(location.base, location.owner, answer2);
@@ -30251,9 +30319,9 @@ var emitJson = (output) => new Promise((resolve4, reject) => process.stdout.writ
 function createBundleKit(options, host2) {
   const kit = policy(options, host2);
   const { family } = options;
-  const change = (entry, argv2) => setChoice(entry, argv2, options, host2, kit);
-  const hook2 = (service, view, mode2, input, attended, emit2, reason) => bundleHook(kit, service, view, mode2, input, attended, emit2, reason);
-  const isChoice = (entry, argv2) => argv2.includes("--choice") || !argv2.includes(options.flag) && existsSync13(join20(dirname10(entry), family.names.version));
+  const change = (entry, argv) => setChoice(entry, argv, options, host2, kit);
+  const hook = (service, view, mode, input, attended, emit, reason) => bundleHook(kit, service, view, mode, input, attended, emit, reason);
+  const isChoice = (entry, argv) => argv.includes("--choice") || !argv.includes(options.flag) && existsSync13(join20(dirname10(entry), family.names.version));
   return {
     inspect: kit.inspect,
     bundleView: kit.bundleView,
@@ -30266,16 +30334,16 @@ function createBundleKit(options, host2) {
     appNotice: kit.appNotice,
     isChoice,
     setChoice: change,
-    hook: hook2,
+    hook,
     hookGroup: (owner) => owner + "-" + family.id,
-    async run(entry, argv2, service, emit2 = emitJson) {
-      if (isChoice(entry, argv2)) return change(entry, argv2);
+    async run(entry, argv, service, emit = emitJson) {
+      if (isChoice(entry, argv)) return change(entry, argv);
       const parent = hostProcess();
       const forSurface = (app) => kit.inspect(entry, parent.attended || app, process.env, parent.pid);
-      if (argv2.includes("--hook")) {
+      if (argv.includes("--hook")) {
         const input = await host2.readHookInput();
         const { view: view2, reasons: reasons2 } = forSurface(host2.surfaceOf(input?.transcriptPath) === "app");
-        return hook2(service, view2, argv2[argv2.indexOf("--hook") + 1], input, parent.attended, emit2, reasons2[0]);
+        return hook(service, view2, argv[argv.indexOf("--hook") + 1], input, parent.attended, emit, reasons2[0]);
       }
       const appData = join20(dirname10(dirname10(host2.configPath())), "antigravity", "plugin_data");
       const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname10(process.env.PLUGIN_DATA) === appData);
@@ -30321,8 +30389,8 @@ var eventsBundle = createBundleKit({
 
 // polyfills/events/antigravity/src/bundle.ts
 var { sharedClaims: sharedClaims2, copySettings, bundleView, choiceLocation } = eventsBundle;
-function receiverSettings(env, owner) {
-  const settings2 = { ...env };
+function receiverSettings(env, owner, copyFolder) {
+  const settings2 = withPluginRelay(env, copyFolder, owner);
   const prefix = owner.toUpperCase().replaceAll("-", "_") + "_EVENTS_";
   for (const key of ["PUBLIC_URL", "RECEIVER_PORT"]) {
     if (env[prefix + key]) settings2["MCP_EVENTS_" + key] = env[prefix + key];
@@ -30334,9 +30402,9 @@ function receiverSettings(env, owner) {
 var { preference, appNotice, question, approve } = eventsBundle;
 
 // polyfills/events/antigravity/src/bundle-main.ts
-async function preInvocation2(s, id, canServeAsked, emit2) {
+async function preInvocation2(s, id, canServeAsked, emit) {
   const waiting = s.copies.filter((c) => c.permitted && (!c.ask || canServeAsked) && existsSync14(join21(ownerBase(s.base, c.owner), "sessions", id, "events.jsonl")));
-  if (!waiting.length) return emit2({});
+  if (!waiting.length) return emit({});
   const roster = sharedClaims2(join21(s.base, "claims"), id, s.owner);
   const advertised = s.listing;
   const preferred = elect(s.copies).first?.owner;
@@ -30351,35 +30419,43 @@ async function preInvocation2(s, id, canServeAsked, emit2) {
       const batch = prepareInvocation(ownerBase(s.base, c.owner), id, c.owner);
       if (batch) batches.push(batch);
     }
-    await emit2(batches.length ? { injectSteps: batches.map((b) => b.step) } : {});
+    await emit(batches.length ? { injectSteps: batches.map((b) => b.step) } : {});
     for (const batch of batches) batch.ack();
   } finally {
     for (const batch of batches) batch.release();
   }
 }
+function publisherRuntime(scope, call) {
+  const { name, stateFolder } = scope;
+  configureHost({ ...ANTIGRAVITY, pluginName: name });
+  mkdirSync10(stateFolder, { mode: 448, recursive: true });
+  const current = () => call.currentScopes().find((owner) => owner.name === name);
+  const read = (enabled2) => {
+    const fresh = current();
+    return serverTable(scope.configFile, fresh?.settings ?? scope.settings, {}, fresh?.servers ?? {}, enabled2);
+  };
+  return eventsRuntime(
+    stateFolder,
+    receiverSettings(scope.settings, name, scope.copyFolder),
+    logger(stateFolder),
+    read,
+    () => !current(),
+    name,
+    call.conversationEnabled,
+    () => current()?.skipped ?? {}
+  );
+}
 function eventsService() {
   const runtimes = /* @__PURE__ */ new Map();
-  function runtime(scope, call) {
+  async function runtime(scope, call) {
+    const entry = new URL(import.meta.url);
+    entry.searchParams.set("publisher", scope.name);
+    const mod = await import(entry.href);
     let runtime2 = runtimes.get(scope.name);
-    if (runtime2) return runtime2;
-    const { name, stateFolder } = scope;
-    mkdirSync10(stateFolder, { mode: 448, recursive: true });
-    const current = () => call.currentScopes().find((owner) => owner.name === name);
-    const read = (enabled2) => {
-      const fresh = current();
-      return serverTable(scope.configFile, fresh?.settings ?? scope.settings, {}, fresh?.servers ?? {}, enabled2);
-    };
-    runtime2 = eventsRuntime(
-      stateFolder,
-      receiverSettings(scope.settings, name),
-      logger(stateFolder),
-      read,
-      () => !current(),
-      name,
-      call.conversationEnabled,
-      () => current()?.skipped ?? {}
-    );
-    runtimes.set(name, runtime2);
+    if (!runtime2) {
+      runtime2 = mod.publisherRuntime(scope, call);
+      runtimes.set(scope.name, runtime2);
+    }
     return runtime2;
   }
   return {
@@ -30408,20 +30484,20 @@ function eventsService() {
         if (targets.length !== 1) return { text: "Supply the declaring plugin for this ID.", isError: true };
       }
       const results = [];
-      for (const owner of targets) results.push({
-        plugin: owner.name,
-        ...await runtime(owner, call).call(name, args, call.conversationId, call.surface)
-      });
+      for (const owner of targets) {
+        const service = await runtime(owner, call);
+        results.push({ plugin: owner.name, ...await service.call(name, args, call.conversationId, call.surface) });
+      }
       return bundleResults(name, results);
     }
   };
 }
-function setChoice2(argv2) {
-  return eventsBundle.setChoice(fileURLToPath(import.meta.url), argv2);
+function setChoice2(argv) {
+  return eventsBundle.setChoice(fileURLToPath(import.meta.url), argv);
 }
-async function bundled(argv2, emit2) {
+async function bundled(argv, emit) {
   const entry = fileURLToPath(import.meta.url);
-  if (argv2.includes("--sidecar") && !argv2.includes("--hook")) {
+  if (argv.includes("--sidecar") && !argv.includes("--hook")) {
     const { pid } = hostProcess();
     const view = () => eventsBundle.bundleView(entry, true, process.env, pid);
     const initial = view();
@@ -30430,59 +30506,65 @@ async function bundled(argv2, emit2) {
     mkdirSync10(base, { recursive: true, mode: 448 });
     return runSidecar(base, initial.env, logger(base), initial.owner, () => !!view()?.self.permitted);
   }
-  return eventsBundle.run(entry, argv2, eventsService(), emit2);
+  return eventsBundle.run(entry, argv, eventsService(), emit);
 }
 
 // polyfills/events/antigravity/src/main.ts
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-configureHost(ANTIGRAVITY);
-var argv = process.argv.slice(2);
-var manual = eventsBundle.isChoice(fileURLToPath2(import.meta.url), argv);
-var hook = !manual && argv.includes("--hook");
-var mode = hook ? argv[argv.indexOf("--hook") + 1] : void 0;
-if (hook) process.stdout.on("error", () => {
-  process.exitCode = 0;
-});
-var emit = (out) => new Promise((resolve4, reject) => {
-  process.stdout.write(`${JSON.stringify(out)}
-`, (e) => e ? reject(e) : resolve4());
-});
-var open2 = () => {
-  const base = stateDir("mcp-events");
-  return { base, env: settings(base) };
-};
-try {
-  if (manual) await setChoice2(argv);
-  else if (argv.includes(eventsBundleFlag)) await bundled(argv, emit);
-  else if (mode === "pre-invocation") {
-    const input = await readHookInput();
-    let state;
-    try {
-      state = open2();
-    } catch {
-    }
-    const id = input && typeof input === "object" ? input.conversationId : void 0;
-    if (state && typeof id === "string" && id) try {
-      revokeConversation(state.base, id);
-    } catch {
-    }
-    if (state) await preInvocation(input, state.base, emit, state.env.MCP_EVENTS_OFF === "1");
-    else await emit({});
-  } else if (mode === "stop") await runStop(() => stateDir("mcp-events"));
-  else if (hook) await runHook({ server: SERVER, tools: TOOLS2.map((t) => t.name), gate: () => {
-    const s = open2();
-    return { handlers: handlers(s.env.MCP_EVENTS_OFF === "1"), dir: s.base };
-  } });
-  else if (argv.includes("--sidecar")) {
-    const s = open2();
-    await runSidecar(s.base, process.env, logger(s.base));
-  } else {
-    const s = open2();
-    runServer(s.base, s.env, logger(s.base));
-  }
-} catch {
-  if (hook) await emit(mode === "pre-invocation" || mode === "stop" || mode === "start" ? {} : { ...LET_BE }).catch(() => {
+if (!new URL(import.meta.url).searchParams.has("publisher")) await main();
+async function main() {
+  configureHost(ANTIGRAVITY);
+  const argv = process.argv.slice(2);
+  const manual = eventsBundle.isChoice(fileURLToPath2(import.meta.url), argv);
+  const hook = !manual && argv.includes("--hook");
+  const mode = hook ? argv[argv.indexOf("--hook") + 1] : void 0;
+  if (hook) process.stdout.on("error", () => {
+    process.exitCode = 0;
   });
-  else process.exitCode = 1;
+  const emit = (out) => new Promise((resolve4, reject) => {
+    process.stdout.write(`${JSON.stringify(out)}
+`, (e) => e ? reject(e) : resolve4());
+  });
+  const open2 = () => {
+    const base = stateDir("mcp-events");
+    return { base, env: settings(base) };
+  };
+  try {
+    if (manual) await setChoice2(argv);
+    else if (argv.includes(eventsBundleFlag)) await bundled(argv, emit);
+    else if (mode === "pre-invocation") {
+      const input = await readHookInput();
+      let state;
+      try {
+        state = open2();
+      } catch {
+      }
+      const id = input && typeof input === "object" ? input.conversationId : void 0;
+      if (state && typeof id === "string" && id) try {
+        revokeConversation(state.base, id);
+      } catch {
+      }
+      if (state) await preInvocation(input, state.base, emit, state.env.MCP_EVENTS_OFF === "1");
+      else await emit({});
+    } else if (mode === "stop") await runStop(() => stateDir("mcp-events"));
+    else if (hook) await runHook({ server: SERVER, tools: TOOLS2.map((t) => t.name), gate: () => {
+      const s = open2();
+      return { handlers: handlers(s.env.MCP_EVENTS_OFF === "1"), dir: s.base };
+    } });
+    else if (argv.includes("--sidecar")) {
+      const s = open2();
+      await runSidecar(s.base, process.env, logger(s.base));
+    } else {
+      const s = open2();
+      runServer(s.base, withPluginRelay(s.env, void 0), logger(s.base));
+    }
+  } catch {
+    if (hook) await emit(mode === "pre-invocation" || mode === "stop" || mode === "start" ? {} : { ...LET_BE }).catch(() => {
+    });
+    else process.exitCode = 1;
+  }
+  if (hook) process.exitCode = 0;
 }
-if (hook) process.exitCode = 0;
+export {
+  publisherRuntime
+};

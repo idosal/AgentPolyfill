@@ -127,6 +127,8 @@ class Runtime:
     def helper_environment(self):
         env = _helper.helper_env()
         env.pop("MCP_EVENTS_DEV", None)
+        env.pop("MCP_EVENTS_PLUGIN_RELAY_URL", None)
+        env.pop("MCP_EVENTS_PLUGIN_RELAY_FOR", None)
         return env
 
     def ensure(self) -> Optional[_helper.Helper]:

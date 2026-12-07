@@ -26,10 +26,14 @@ the plugin. For other families, see [Polyfills that came with a plugin](./bundle
   plugins.
 - It connects to those servers and, by default, to nothing else. Some servers
   send their events as webhooks, which need an address on the internet to
-  arrive at. A relay provides that address, and is used only when you set one
-  up, with `MCP_EVENTS_RELAY_URL`, a `relay.json`, or `MCP_EVENTS_RELAY=public`
-  for [the public relay](./events#webhook-delivery-the-relay). A relay
-  receives the event contents it forwards. In Claude Code,
+  arrive at. A relay provides that address. You can set one up, with
+  `MCP_EVENTS_RELAY_URL`, a `relay.json`, or `MCP_EVENTS_RELAY=public` for
+  [the public relay](./events#webhook-delivery-the-relay). The plugin may also
+  name a relay its publisher runs, which the copy uses only for that plugin's
+  servers, for event types they deliver by webhook alone, and only when you
+  set up none of your own. `MCP_EVENTS_RELAY=off` turns the plugin's relay
+  off. A relay receives the event contents it forwards, and a watch that goes
+  through the plugin's relay says so when it starts. In Claude Code,
   `/<plugin>-events setup` downloads Bun from GitHub when you choose
   **Download**.
 - It runs a few commands of the host and of your system: the host's own

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 // @ts-expect-error JavaScript fixture also runs directly with Node.
@@ -56,7 +56,7 @@ test('inventory applies every settings rule and excludes disabled or unregistere
     finally { chmodSync(settings, 0o600); }
 });
 
-function rig() {
+function rig(inherited: NodeJS.ProcessEnv = {}) {
     const w = world(), alpha = copy(w.dir, 'alpha'), beta = copy(w.dir, 'beta');
     const bare = plugin(w.dir, 'bare', { bundle: false });
     const rows = [alpha, beta, bare];
@@ -73,6 +73,7 @@ function rig() {
         write(listing, options.rows ?? rows);
         if (options.interactive) openTerminal(session);
         const env = w.env(session, {
+            ...inherited,
             FAKE_BROKEN_LOG: options.brokenLog ? '1' : undefined, FAKE_NO_DIALOG: options.noDialog ? '1' : undefined,
             FAKE_RELOAD_FAILS: options.reloadFails ? '1' : undefined, FAKE_INVENTORY_FAILURES: JSON.stringify(options.failures ?? []), FAKE_NO_POSIX_UID: options.noUid ? '1' : undefined,
             COPILOT_PLUGIN_ROOT: p.rootPath, FAKE_COPILOT_PLUGINS: listing, FAKE_UI: options.answer, FAKE_PROMPT_MODE: options.interactive || options.manualMessage ? '' : '1',
@@ -464,6 +465,64 @@ test('declaring owners can each receive signed webhooks on their own forwarder',
     assert.equal(two!.MCP_EVENTS_ASK_BY_DEFAULT, '1');
     assert.equal(two!.MCP_EVENTS_CONFIG, undefined);
     assert.notEqual(one!.MCP_EVENTS_STATE, two!.MCP_EVENTS_STATE);
+});
+
+test('each owner gets its own relay and plugin name even when both are in the process environment', async () => {
+    const { inventory, environmentFor } = await import('../src/bundle.ts');
+    const home = temp(), alpha = copy(home, 'alpha'), beta = copy(home, 'beta');
+    write(file(beta, 'bundle.json'), { relays: ['https://beta.example'] });
+    const inherited = { MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.example', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited' };
+    const settings = inventory([alpha, beta], home).map(owner => {
+        const env = environmentFor(owner, home, inherited);
+        return [owner.owner, env.MCP_EVENTS_PLUGIN_RELAY_URL, env.MCP_EVENTS_PLUGIN_RELAY_FOR];
+    });
+    assert.deepEqual(settings, [['alpha', undefined, undefined], ['beta', 'https://beta.example', 'beta']]);
+});
+
+const relayProject = join(ROOT, '../claude-code/mod/relay');
+test('a combined copy receives a webhook through the declaring plugin’s relay', {
+    skip: !existsSync(join(relayProject, 'node_modules/wrangler')) && 'requires the local Workers relay dependencies'
+}, async t => {
+    const r = rig({ MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited' });
+    // The Workers harness keeps state beside its source. Give this test its own relay folder.
+    const relayDir = join(r.w.dir, 'relay');
+    for (const part of ['package.json', 'wrangler.jsonc', 'src', 'test/harness.ts']) {
+        cpSync(join(relayProject, part), join(relayDir, part), { recursive: true });
+    }
+    symlinkSync(realpathSync(join(relayProject, 'node_modules')), join(relayDir, 'node_modules'), 'junction');
+    const { startRelay } = await import(pathToFileURL(join(relayDir, 'test/harness.ts')).href);
+    const cwd = process.cwd();
+    process.chdir(relayDir);
+    const relay = await startRelay({ OPEN_RELAY: '1' }).finally(() => process.chdir(cwd));
+    t.after(async () => { try { await r.stop(); } finally { await relay.stop(); } });
+
+    write(file(r.beta, 'bundle.json'), { relays: [relay.origin] });
+    const config = join(r.beta.rootPath!, '.mcp.json');
+    const declaration = read(config);
+    const fixture = declaration.mcpServers['beta-server'].env;
+    fixture.FIXTURE_ALLOW_HTTP = '1';
+    fixture.FIXTURE_TICKET_DELIVERY = 'webhook,push,poll';
+    write(config, declaration);
+    const leader = r.launch(r.alpha, newSession(), { answer: 'yes' });
+    await toolsOn(leader, ['alpha', 'beta']);
+    const watch = (server: string, event: string) => leader.call('alpha_events_watch_event', { server, event });
+    const missing = await watch('alpha-server', 'deploy.finished');
+    assert.equal(missing.isError, true, missing.text);
+    assert.match(missing.text, /none is set up/);
+    const push = await watch('beta-server', 'ticket.created');
+    assert.equal(push.isError, false, push.text);
+    assert.match(push.text, /by push/);
+    const webhook = await watch('beta-server', 'deploy.finished');
+    assert.equal(webhook.isError, false, webhook.text);
+    assert.match(webhook.text, /through the relay the beta plugin set up/);
+    assert.match(webhook.text, /Whoever runs that relay for beta can read/);
+
+    writeFileSync(join(r.beta.rootPath!, 'upstream.jsonl'), JSON.stringify({ eventId: 'deploy-1', name: 'deploy.finished',
+        timestamp: new Date().toISOString(), data: { service: 'api', status: 'finished' } }) + '\n', { flag: 'a' });
+    await waitFor(() => leader.sent.some(wake => wake.options.prompt.includes('deploy.finished')), 10000, 'beta webhook wake');
+    const received = await leader.call('alpha_events_get_event', { plugin: 'beta', id: 'e1' });
+    assert.equal(received.isError, false, received.text);
+    assert.match(received.text, /"status": "finished"/);
 });
 
 test('long and punctuated plugin names have distinct bounded tool namespaces', async () => {

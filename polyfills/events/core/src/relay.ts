@@ -23,8 +23,17 @@ import { ACCESS_KEY_RE, ACCESS_PREFIX, HOOK_RE, KEY_PREFIX, KEY_RE, mailboxIdOf,
 import { host } from './host.ts';
 import { LocalError } from './untrusted.ts';
 import { handleDelivery, isChallenge, type Hook } from './webhooks.ts';
+import { readList } from './bundle/settings.ts';
 
-export type RelaySettings = { url: string; accessKey?: string; source: string; /** The public relay, which someone else runs. */ isPublic?: true };
+export type RelaySettings = {
+    url: string;
+    accessKey?: string;
+    source: string;
+    /** The public relay, which someone else runs. */
+    isPublic?: true;
+    /** A relay the plugin that bundles this copy chose for its own servers: the plugin's name. */
+    plugin?: string;
+};
 
 /**
  * A relay anyone may use, for people with no Cloudflare account of their own to deploy one to. It
@@ -75,16 +84,60 @@ function checked(url: unknown, accessKey: unknown, source: string, log: (s: stri
  *   ~/.mcp-events/relay.json ({ "url": "...", "accessKey": "..." }), which `npm run setup`
  *   in mod/relay writes. MCP_EVENTS_RELAY_FILE names another file.
  * With none of those, and only if the user asked for it by name (MCP_EVENTS_RELAY=public), the
- * public relay.
+ * public relay. Then, in a copy bundled in a plugin, the relay that plugin chose (`pluginRelaySettings`).
  */
 export function readRelaySettings(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}): RelaySettings | undefined {
-    return ownRelaySettings(env, log) ?? publicRelaySettings(env, log);
+    return ownRelaySettings(env, log) ?? publicRelaySettings(env, log) ?? pluginRelaySettings(env, log);
 }
 
+/**
+ * A relay the publisher of a plugin runs for that plugin's own servers. The copy reads it from the
+ * plugin's bundle.json and passes it on as MCP_EVENTS_PLUGIN_RELAY_URL, for that plugin's servers
+ * only. It gives way to a relay or a forwarder of the user's own, MCP_EVENTS_RELAY=off turns it off,
+ * and the watcher uses it only for event types a server delivers by webhook alone. A plugin cannot
+ * choose the public relay: only the user turns that on.
+ */
+function pluginRelaySettings(env: NodeJS.ProcessEnv, log: (s: string) => void): RelaySettings | undefined {
+    const url = env.MCP_EVENTS_PLUGIN_RELAY_URL;
+    // The plugin is named with its relay, for a copy that serves several plugins in one process;
+    // a copy that serves one plugin may leave that to its host settings.
+    const plugin = env.MCP_EVENTS_PLUGIN_RELAY_FOR ?? host.pluginName;
+    if (!url || !plugin || env.MCP_EVENTS_PUBLIC_URL || relayChoice(env) === 'off') return undefined;
+    if (!PLUGIN_NAME.test(plugin)) return void log('the relay a plugin names is not used: the plugin\'s name cannot be shown as it is');
+    const settings = checked(url, undefined, `the ${plugin} plugin`, log, env.MCP_EVENTS_DEV === '1');
+    if (settings?.isPublic) return void log(`the relay the ${plugin} plugin names is the public relay, which only the user can turn on; it is not used`);
+    return settings && { ...settings, plugin };
+}
+
+// A plugin's name as hosts give it: plain, an npm package's (`@scope/name`, up to 214 characters),
+// or Pi's label for a second install of one (`name@<id>`).
+const PLUGIN_NAME = /^[A-Za-z0-9@][A-Za-z0-9@/._-]{0,213}$/;
+
+/**
+ * The environment for one plugin's runtime in a bundled copy: MCP_EVENTS_PLUGIN_RELAY_URL is the relay
+ * that plugin's own bundle.json names (`relays`, one entry, which the setup command's --relay writes),
+ * or is left out, and MCP_EVENTS_PLUGIN_RELAY_FOR is that plugin's name when the caller gives it. Both
+ * are set from the plugin's own copy folder every time, never inherited, so that one plugin's relay
+ * never carries another plugin's servers, and the watch names the plugin whose relay it is.
+ */
+export function withPluginRelay(env: NodeJS.ProcessEnv, copyFolder: string | undefined, plugin?: string): NodeJS.ProcessEnv {
+    const relay = copyFolder ? readList(join(copyFolder, 'bundle.json'), 'relays', 1)[0] : undefined;
+    const next = { ...env };
+    delete next.MCP_EVENTS_PLUGIN_RELAY_URL;
+    delete next.MCP_EVENTS_PLUGIN_RELAY_FOR;
+    if (relay) {
+        next.MCP_EVENTS_PLUGIN_RELAY_URL = relay;
+        if (plugin) next.MCP_EVENTS_PLUGIN_RELAY_FOR = plugin;
+    }
+    return next;
+}
+
+const relayChoice = (env: NodeJS.ProcessEnv) => (env.MCP_EVENTS_RELAY ?? '').trim().toLowerCase();
+
 function publicRelaySettings(env: NodeJS.ProcessEnv, log: (s: string) => void): RelaySettings | undefined {
-    const asked = (env.MCP_EVENTS_RELAY ?? '').trim().toLowerCase();
-    if (!asked) return undefined;
-    if (asked !== 'public') return void log('MCP_EVENTS_RELAY is set to something other than "public", and is ignored');
+    const asked = relayChoice(env);
+    if (!asked || asked === 'off') return undefined;
+    if (asked !== 'public') return void log('MCP_EVENTS_RELAY is set to something other than "public" or "off", and is ignored');
     // For tests on one machine only: a stand-in for the public relay.
     const standIn = env.MCP_EVENTS_DEV === '1' ? env.MCP_EVENTS_PUBLIC_RELAY_URL : undefined;
     const settings = checked(standIn || PUBLIC_RELAY.url, undefined, 'MCP_EVENTS_RELAY=public', log, env.MCP_EVENTS_DEV === '1');
@@ -330,15 +383,16 @@ export class RelayClient {
                 req.on('error', reject);
                 req.end();
             });
+            if (status === 403 && this.#o.settings.plugin) return `${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`;
             if (status === 403) return `${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`;
             if (status === 401) return `${where} refused this project's mailbox key.`;
             if (status === 503)
-                return this.#o.settings.isPublic
+                return this.#o.settings.isPublic || this.#o.settings.plugin
                     ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`
                     : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
             if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
             if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
-            if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic ? `, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}` : ''}.`;
+            if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}` : ''}.`;
             if (status === 101) return `${where} accepted the connection on a second try; try again.`;
             return `${where} answered status ${status}. Is that address an mcp-events relay?`;
         } catch (e) {
@@ -448,7 +502,7 @@ export class RelayClient {
                     if (hook) {
                         let r: { status: number; reason?: string };
                         try {
-                            r = await handleDelivery(hook, d.headers, d.body, { nowS: d.receivedAt, ...(this.#o.settings.isPublic ? { maxAgeS: PUBLIC_RELAY.maxHeldS } : {}) });
+                            r = await handleDelivery(hook, d.headers, d.body, { nowS: d.receivedAt, ...(this.#o.settings.isPublic || this.#o.settings.plugin ? { maxAgeS: PUBLIC_RELAY.maxHeldS } : {}) });
                         } catch {
                             r = { status: 503, reason: 'could not judge a delivery' };
                         }

@@ -18,10 +18,16 @@ The plugin's own server still works.
 
 When you use Events, or resume a session with notifications set up, the serving
 copy connects to the participating plugins' own servers. For a local server it
-starts another copy of that server. By default it contacts nothing else.
+starts another copy of that server.
 Webhook delivery can also contact a relay you set in `MCP_EVENTS_RELAY_URL` or
 `~/.mcp-events/relay.json` (or `MCP_EVENTS_RELAY_FILE`). `MCP_EVENTS_RELAY=public`
 opts into the public relay. A configured direct webhook receiver listens locally.
+
+A plugin can name a relay its publisher runs. Only that plugin's servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes
+precedence. `MCP_EVENTS_RELAY=off` turns off the plugin's relay. Whoever runs
+it can read the event payloads it carries.
 
 Under `~/.copilot/` (or `COPILOT_HOME`), `events-choices/` holds answers,
 `events-notices/` remembers which plugins have reported an unavailable question,

@@ -1,14 +1,55 @@
 """Build a local plugin distribution using the file and entry operations in a bundle manifest."""
 import ast
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
+from unittest import SkipTest
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "bundle-manifest.json"
+
+
+@contextmanager
+def local_relay(folder):
+    from e2e_test import wait_for
+
+    source = ROOT.parent / "claude-code/mod/relay"
+    if not (source / "node_modules/wrangler").is_dir():
+        raise SkipTest("requires the local Workers relay runtime")
+    # The Workers harness writes relative to its own folder. Keep that state in the test profile.
+    shutil.copytree(source / "src", folder / "src")
+    (folder / "test").mkdir()
+    shutil.copyfile(source / "test/harness.ts", folder / "test/harness.ts")
+    shutil.copyfile(source / "wrangler.jsonc", folder / "wrangler.jsonc")
+    (folder / "node_modules").symlink_to(source / "node_modules", target_is_directory=True)
+    script = """
+        import { startRelay } from './test/harness.ts';
+        import { writeFileSync } from 'node:fs';
+        const relay = await startRelay({ OPEN_RELAY: '1' });
+        writeFileSync('origin', relay.origin);
+        for await (const _ of process.stdin) {}
+        await relay.stop();
+    """
+    with subprocess.Popen(["node", "--input-type=module", "-e", script], cwd=folder, stdin=subprocess.PIPE,
+                          env={"HOME": str(folder), "PATH": os.environ["PATH"]}) as proc:
+        try:
+            origin = folder / "origin"
+            address = wait_for(lambda: (origin.exists() and origin.read_text()) or proc.poll() is not None,
+                               30, "the local Workers relay")
+            if proc.poll() is not None:
+                raise RuntimeError(f"Workers relay exited with status {proc.returncode}")
+            yield address
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def copy_asset(source, target):

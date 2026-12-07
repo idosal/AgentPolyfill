@@ -8,17 +8,8 @@ import { NAMESPACE_DESCRIPTION, TOOLS } from './words.ts';
 
 export { election, type Candidate } from './bundle-kit/election.ts';
 
-function environment(owner: string) {
-    const env = { ...process.env };
-    const prefix = owner.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_EVENTS_';
-    for (const setting of ['PUBLIC_URL', 'RECEIVER_PORT']) {
-        if (env[prefix + setting] !== undefined) env['MCP_EVENTS_' + setting] = env[prefix + setting];
-    }
-    return env;
-}
-
 const kit = createOpenCodeBundle(eventsFamily, {
-    ...eventsOptions, moduleUrl: import.meta.url, environment,
+    ...eventsOptions, moduleUrl: import.meta.url,
     resume: base => existsSync(join(base, 'threads'))
 });
 export const fullStarted = kit.fullStarted;

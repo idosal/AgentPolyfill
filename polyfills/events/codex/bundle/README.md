@@ -25,12 +25,12 @@ Your Codex home is `~/.codex` unless you set `CODEX_HOME`. Events writes these f
   moves this data to the same `bundled-events/<plugin>@<marketplace>/` path under that directory.
   Your answer and the records in `events-claims/` stay in the Codex home.
 
-By default Events contacts only the participating plugins' servers. For webhook delivery, a
-configured relay also receives event data. Its address can come from `MCP_EVENTS_RELAY_URL` or
-`~/.mcp-events/relay.json` (another file if `MCP_EVENTS_RELAY_FILE` is set).
-`MCP_EVENTS_RELAY=public` selects the public relay when no private relay is configured.
-A configured public forwarding address can instead route webhooks to a local listener.
-With `MCP_EVENTS_CODEX_REMOTE`, Codex sends notifications to the specified Codex app server.
+Events contacts the participating plugins' servers. For webhook delivery a relay also receives event
+data: yours from `MCP_EVENTS_RELAY_URL` or `~/.mcp-events/relay.json` (or `MCP_EVENTS_RELAY_FILE`), the
+public relay with `MCP_EVENTS_RELAY=public`, or else one this plugin's publisher runs, for its servers'
+event types delivered by webhook alone (`MCP_EVENTS_RELAY=off` turns that one off). Whoever runs a relay
+can read the payloads it carries. A public forwarding address can instead route webhooks to a local
+listener. With `MCP_EVENTS_CODEX_REMOTE`, Codex sends notifications to that Codex app server.
 
 **Servers that need credentials.** If Codex reports a missing variable, the plugin author can
 add its name to `env_vars` on the plugin's Events launcher. It must also be set where Codex starts.

@@ -169,6 +169,8 @@ command, until you give another `--ref` or clear it with `--no-ref`.
 | `--registry <url>` | Adds a registry ARD can search. Repeat for up to three endpoints. Muse Code accepts origins only. |
 | `--remove-origin <https origin>` | Takes that origin out of the copy's list. |
 | `--remove-registry <url>` | Takes that registry out of the copy's list. |
+| `--relay <https origin>` | Events: a relay you run, for your servers' event types that are delivered only by webhook. One per copy. See [How your server delivers events](#how-your-server-delivers-events). |
+| `--remove-relay <https origin>` | Takes that relay out of the copy. |
 | `--assets <folder>` | Reads the helper programs for Claude Code Apps from this folder by their release filenames. |
 | `--from <folder>` | Reads setup files from a local AgentPolyfill checkout. |
 | `--owner <id>` | OpenCode: the id your server plugin exports, when the command cannot read it from the module. |
@@ -201,8 +203,8 @@ The command also keeps two records, and both belong in your repository:
   the command says so.
 
 Your choices for a copy are in a `bundle.json` inside its folder, such as
-`{ "ask": true }` or `{ "combine": false }`. The same file holds any origins
-and registries you name.
+`{ "ask": true }` or `{ "combine": false }`. The same file holds any origins,
+registries and relay you name.
 
 When one folder is a plugin for several hosts, a path that two hosts would
 share carries the host's name instead, and the command prints the path it
@@ -255,6 +257,40 @@ by installing them. Where your servers carry credentials that only your own
 release should handle, bundle with `--no-combine`: your servers are then
 served only by your copy. The person then sees your plugin's tools
 beside the set that the combined copies share.
+
+### How your server delivers events
+
+An Events copy takes events the way your server offers them. With push or
+poll, the copy connects from the person's machine to your server and nothing
+else is involved. The person sets nothing up, and nobody but them and your
+server sees an event. Watches pick up from where they stopped when the host
+is opened again.
+
+A server that delivers only by webhook needs a public HTTPS address to post
+to, and the person's machine has none. So offer push or poll on every event
+type you can, beside webhook if you want it.
+
+Where you cannot, run a relay for your plugin and name it:
+
+```bash
+npx agentpolyfill add events --relay https://events-relay.example.com
+```
+
+The copy then uses that relay for your plugin's servers, and only for their
+event types that are delivered by webhook alone. Push and poll stay direct.
+A relay or forwarder the person set up themselves comes first, and so does
+the public relay when they turn it on. `MCP_EVENTS_RELAY=off` turns yours
+off. Whoever runs the relay can read the payloads it carries until the
+person's host collects them, so each watch through it tells the person that
+your plugin set it up.
+[The relay's guide](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/claude-code/mod/relay#a-relay-for-your-plugin)
+says how to deploy one. You cannot name the public relay: only the person
+can turn it on.
+
+Without a relay of yours, a watch on a webhook-only event type fails until
+the person sets up
+[a relay or a forwarder of their own](./events#webhook-delivery-the-relay),
+and it tells them how.
 
 ### Tell the people who install your plugin
 

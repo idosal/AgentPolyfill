@@ -100,6 +100,13 @@ Both fields require booleans when present. An unreadable file, invalid JSON,
 a non-object, a nonboolean field value or a file over 16 KiB requires the
 question and keeps this owner separate. Use `{ "ask": true }` to ask.
 
+A publisher can name a relay they run with the setup command's `--relay`, which
+writes `"relays": ["https://relay.example.com"]` into that copy's `bundle.json`. It
+carries events only from that plugin's servers, and only for event types they deliver
+by webhook alone. Your own relay or forwarder, or the public relay you select with
+`MCP_EVENTS_RELAY=public`, takes precedence. `MCP_EVENTS_RELAY=off` turns the plugin's
+relay off. Whoever runs it can read the payloads it carries.
+
 When a plugin asks first and you have no saved answer, Codex lists the six tools.
 The first call in a turn you start in the TUI or composer requests a Codex form.
 It asks whether to turn on Events for the named plugin and gives the commands

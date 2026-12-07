@@ -178,6 +178,9 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
   --registry <url>    add a registry to copies that use a registries list
   --remove-origin <url>    take an origin out of those lists
   --remove-registry <url>  take a registry out of those lists
+  --relay <url>       Events: a relay you run, for your servers' event types
+                      that are delivered only by webhook
+  --remove-relay <url>     stop using that relay
                       Repeat a list option for each address.
   --offer             offer the full install instead of bundling
   --no-offer          set up bundled copies only, and skip the rest
@@ -196,7 +199,10 @@ Options apply to the polyfills and hosts named in the same run.
 Guide: https://agentpolyfill.com/guide/plugin-authors
 `
 
-const LIST_FLAGS = { '--origin': 'origins', '--registry': 'registries', '--remove-origin': 'origins', '--remove-registry': 'registries' }
+const LIST_FLAGS = { '--origin': 'origins', '--registry': 'registries', '--relay': 'relays', '--remove-origin': 'origins', '--remove-registry': 'registries', '--remove-relay': 'relays' }
+const LIST_FLAG = { origins: '--origin', registries: '--registry', relays: '--relay' }
+// Only the person can turn the public relay on. A plugin names a relay its publisher runs.
+const PUBLIC_RELAY = 'https://mcp-events-public-relay.idosalomon.workers.dev'
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
 const VALUES = ['--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
 const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
@@ -683,7 +689,7 @@ async function main(input = process.argv.slice(2)) {
         } else {
           wrappers.delete(form)
           delete record.wrapperEntry
-          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists)
+          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists?.origins && !bundle.settings?.lists?.registries)
         }
         lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
           (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
@@ -769,9 +775,12 @@ async function main(input = process.argv.slice(2)) {
     if (done.size) changed = true
     else lines.push('Nothing changed.')
     for (const step of new Set(todo)) lines.push(`\nLeft for you: ${step}`)
-    const split = id === 'hermes' && files.entry(withoutLinks(dir, 'runtime/plugin.yaml')).next
+    const has = file => files.entry(withoutLinks(dir, file)).next
+    const split = id === 'hermes' && has('runtime/plugin.yaml')
     // Hermes validates the two folders of a split plugin one at a time: the plugin, then the package that lists its servers.
-    const checks = [split ? path.join(dir, 'runtime') : dir, ...(split && files.entry(withoutLinks(dir, 'mcp/plugin.json')).next ? [path.join(dir, 'mcp')] : [])]
+    // A plugin left with only that package, as after removal, is checked there.
+    const checks = split ? [path.join(dir, 'runtime'), ...(has('mcp/plugin.json') ? [path.join(dir, 'mcp')] : [])]
+      : id === 'hermes' && !has('plugin.yaml') && !has('plugin.json') && has('mcp/plugin.json') ? [path.join(dir, 'mcp')] : [dir]
     if (host.check && (done.size || todo.length)) lines.push(`\nCheck it with: ${checks.map(folder => `${host.check} ${shown(folder)}`).join(', and ')}`)
     reports.push(lines)
   }
@@ -1203,7 +1212,7 @@ function manifestSettings(settings) {
   for (const key of fixed) if (key !== 'ask') throw Error(`settings.fixed can name only ask. It names ${JSON.stringify(key)}.`)
   if (fixed.includes('ask') && settings.ask !== true) throw Error('settings.ask must be true when settings.fixed names ask.')
   if (settings.lists !== undefined) {
-    fields(settings.lists, 'settings.lists', ['origins', 'registries'])
+    fields(settings.lists, 'settings.lists', ['origins', 'registries', 'relays'])
     for (const [key, rule] of Object.entries(settings.lists)) {
       const where = 'settings.lists.' + key
       fields(rule, where, ['max', 'kind'])
@@ -1306,7 +1315,7 @@ function listValue(value, kind, where) {
 }
 
 function listCommand(bundle, key, opts) {
-  const args = [bundle.extension + '@' + bundle.host, key === 'origins' ? '--origin' : '--registry', 'https://example.com']
+  const args = [bundle.extension + '@' + bundle.host, LIST_FLAG[key], 'https://example.com']
   // The example must still find a copy that exists only in the author's source.
   for (const option of ['from', 'ref', 'plugin', 'assets']) if (opts[option] !== undefined) args.push('--' + option, opts[option])
   return command('add', args)
@@ -1322,6 +1331,9 @@ function listEntries(bundle, config, key, edits) {
     const entries = new Set(existing.map(value => listValue(value, rule.kind, where)))
     for (const { flag, value } of changes) {
       const normalized = listValue(value, rule.kind, flag)
+      if (key === 'relays' && !flag.startsWith('--remove-') && normalized === PUBLIC_RELAY) {
+        throw Error(`${flag} cannot name the public relay. Only the person who installs your plugin can turn it on. Name a relay you run. Nothing was changed.`)
+      }
       if (flag.startsWith('--remove-')) entries.delete(normalized)
       else entries.add(normalized)
     }
@@ -2291,12 +2303,22 @@ async function listing(dir, files, id, { state, bundles, offers }, source) {
     }
   }
   for (const form of offers) lines.push(`  ${form.padEnd(14)}offers once to install ${host.names[form]}.`)
-  const rest = Object.keys(host.names).filter(form => !bundles.includes(form) && !offers.includes(form))
+  // A polyfill that can only be bundled has no full plugin name, and is still one the plugin could have.
+  let forms = Object.keys(host.names)
+  let available
+  try {
+    const found = await capabilities(id, source, bundles)
+    forms = [...new Set([...forms, ...found.available.keys()])]
+    available = found.lines
+  } catch (error) {
+    available = [`  What can be bundled could not be read. ${error.message}`]
+  }
+  const rest = forms.filter(form => !bundles.includes(form) && !offers.includes(form) && !Object.hasOwn(host.native || {}, form))
   if (rest.length) lines.push(`  Not set up: ${rest.join(', ')}.`)
   for (const [form, why] of Object.entries(host.native || {})) lines.push(`  No polyfill needed for ${form}: ${why}.`)
   if (source.packageDefault) lines.push(source.packageDefault)
   else if (state.ref) lines.push(`  The files come from AgentPolyfill at ${state.ref}.`)
-  return [...lines, ...await availableForms(id, source, bundles)].join('\n')
+  return [...lines, ...available].join('\n')
 }
 
 async function capabilities(id, source, bundles) {

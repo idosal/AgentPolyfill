@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { CallResult, ToolSpec } from '../../codex/src/mcp-server.ts';
 import { bundleResults } from '../../codex/src/bundle-results.ts';
+import { withPluginRelay } from '../../core/src/relay.ts';
 import { runMuseBundle, type OwnerScope, type Service } from './bundle-host.ts';
 import { eventsCopy } from './bundle-family.ts';
 import { TOOLS } from '../../codex/src/words.ts';
@@ -48,7 +49,7 @@ function runPublisher(member: OwnerScope) {
 function publisher(member: OwnerScope) {
     const data = member.dataDir;
     const env = {
-        ...process.env,
+        ...withPluginRelay(process.env, member.folder, member.owner),
         MUSE_PLUGIN_ID: member.owner,
         MUSE_PLUGIN_ROOT: member.root,
         PLUGIN_ROOT: member.root,

@@ -304,6 +304,37 @@ test('bundled discovery applies the full adapter exclusion for Events helper com
     assert.deepEqual(monitor.inputSchema.properties.source.enum, []);
 });
 
+test('combined publisher workers take their relay only from their own copy', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const p = bundleProfile();
+    t.after(p.close);
+    const relay = 'https://beta.example';
+    p.install('alpha');
+    p.install('beta', JSON.stringify({ relays: [relay] }));
+    const state = join(p.data('alpha'), 'mcp-events');
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, 'settings.json'), JSON.stringify({
+        MCP_EVENTS_PLUGIN_RELAY_URL: 'https://settings.example', MCP_EVENTS_PLUGIN_RELAY_FOR: 'settings'
+    }));
+
+    // Observe each worker's environment on its first call, after Muse has applied its settings.
+    const preload = join(p.data('alpha'), 'observe-relay.cjs');
+    writeFileSync(preload, `const { parentPort, workerData } = require('node:worker_threads');
+if (parentPort) parentPort.once('message', () => require('node:fs').writeFileSync(
+    require('node:path').join(workerData.dataDir, 'observed-relay'),
+    JSON.stringify({ url: process.env.MCP_EVENTS_PLUGIN_RELAY_URL, owner: process.env.MCP_EVENTS_PLUGIN_RELAY_FOR })));
+`);
+    const leader = await p.connect('alpha', {
+        MCP_EVENTS_PLUGIN_RELAY_URL: 'https://inherited.example',
+        MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited',
+        NODE_OPTIONS: '--require ' + JSON.stringify(preload)
+    });
+    for (const [plugin, expected] of [['alpha', {}], ['beta', { url: relay, owner: 'beta' }]] as const) {
+        await leader.call('read_notice', { plugin }, p.session);
+        assert.deepEqual(JSON.parse(readFileSync(join(p.data(plugin), 'observed-relay'), 'utf8')), expected);
+    }
+});
+
 test('a worker exit lets its owner take over while the other worker keeps serving', async t => {
     const { bundleProfile } = await import('./bundle-profile.ts');
     const p = bundleProfile();
