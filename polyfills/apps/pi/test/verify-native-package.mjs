@@ -9,7 +9,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const archive = resolve(process.argv[2]);
 const temp = mkdtempSync(join(tmpdir(), 'apps-native-install-'));
 try {
-  execFileSync('tar', ['-xzf', archive, '-C', temp]);
+  copyFileSync(archive, join(temp, 'platform.tgz'));
+  execFileSync('tar', ['-xzf', 'platform.tgz'], {cwd:temp});
   const root = join(temp, 'package');
   const pkg = JSON.parse(readFileSync(join(root, 'package.json')));
   assert.ok(existsSync(join(root, pkg.pi.extensions[0])));
