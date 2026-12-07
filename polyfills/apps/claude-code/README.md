@@ -175,6 +175,95 @@ Or remove it with `claude plugin uninstall mcp-apps-cli@agent-polyfill`.
   doesn't give plugins the UI metadata of a tool or of a resource. So the
   helper opens its own connection to each server, from your MCP config, and
   that connection can't sign in.
+- **Own sign-in (opt-in, one server at a time, macOS only for now).** If you
+  need a server's apps before Claude Code shares its connection, the helper
+  can sign in to that server itself. It is off unless you list the server
+  under **Own sign-in (OAuth)** in `/config` and run
+  `mcp-apps-cli-helper signin <server>` once (the helper binary the plugin
+  carries, in its `helper/bin/<platform>/` folder, from a terminal in your
+  project's folder). Linux and Windows will follow if the idea is kept. Know
+  what that means before you do:
+  - **It is a separate grant, with its own life.** The server registers
+    `mcp-apps-cli` as a client of its own and asks for your consent again.
+    Signing out of the server in `/mcp` doesn't end it, and signing out here
+    doesn't touch Claude Code's.
+  - **The tokens are kept on your Mac, where you set once for every server.**
+    The macOS Keychain (the default), or a file encrypted with a passphrase (AES-256-GCM, key
+    from PBKDF2-HMAC-SHA256) under `~/.cache/mcp-apps-cli/oauth/`
+    (`MCP_APPS_CLI_OAUTH_DIR` puts it elsewhere). A plain file, not
+    encrypted, exists only as an explicit setting (`MCP_APPS_CLI_TOKEN_STORE=file`, or
+    `--token-store file`) for a machine with no Keychain. A token is sent
+    only to the address it was issued for, over `https` or to this machine
+    itself, and no redirect is followed.
+  - **Your organisation's controls for MCP sign-in don't see it.** With a
+    managed MCP policy, or an allow or deny list for MCP servers, the helper
+    uses no server at all, so this is off there too. The server's
+    administrators see a client named `mcp-apps-cli`.
+  - **To end it:** `mcp-apps-cli-helper signout <server>` asks the server to
+    revoke the tokens where it offers that, then deletes them. A helper that
+    is running reads the login for each request, so it stops with the
+    deletion, and can't write a refreshed token back after it. A login that
+    can't be read (an encrypted file without its passphrase), or that the
+    server didn't revoke, is left in place and said, so you can try again:
+    `--local` deletes it without asking the server. For a server that has left
+    your configuration, `signout <server> --url <address>` deletes the login
+    made for that address (nothing is sent). Signing in again revokes the
+    login it replaces. Removing the server from the setting stops the use of
+    its tokens at once.
+
+  `signin` prints one line ("Press Enter to review and approve in your
+  browser"), then serves a small consent page on a loopback address of its own
+  (a random port, a token against forged requests, closed after your answer
+  or after five minutes). The page shows who the server says it is, read from
+  what the server publishes without signing in (its name, icon, website,
+  description and permissions, from the MCP `serverInfo` and the OAuth
+  protected resource metadata, RFC 9728, with links to its policy and terms
+  when it gives them; what it does not publish is left out, and the icon is
+  downloaded by the helper, from the server's own address only, never loaded by the page). It shows what the server says it can allow,
+  in everyday words (with the server's own permission names in small print):
+  these are the permissions the server publishes, not a promise of what is
+  given, which the server's own page decides next and the page says so,
+  where the login is saved (a closed lock by the buttons for the
+  Keychain or a passphrase-locked file, an open amber one for a plain file; hover
+  for the words), and a gear that opens the details (where the login is kept and
+  how to change it, that it is separate from Claude Code's own login, how to
+  disconnect, the server's links). The buttons say what happens
+  ("Continue to <server>", "Cancel"); Accept goes on to the server's own sign-in in the same tab, Refuse
+  keeps nothing. Without a
+  browser, `--no-browser` shows the same in the terminal (the summary with a lock line, in
+  colours where the terminal takes them and none when `NO_COLOR` is set, then
+  `Continue to <server> [y/N/?]`: no by default, `?` shows the details; without
+  a terminal it refuses). To skip the question and the
+  page, pass `--yes`, or set `MCP_APPS_CLI_SIGNIN_YES=1` in your environment
+  to skip them every time (a terminal can't read `/config`); only do that for
+  servers you have already decided to sign in to. Where logins are
+  kept is one setting for every server: `MCP_APPS_CLI_TOKEN_STORE`
+  (`keychain`, the default, `encrypted` or `file`), or `--token-store` for one
+  run. The page only says what is set. There is no silent fall back: if the Keychain isn't
+  available (or can't be read later, in a session), the helper says so and what
+  to use instead, and never picks a plain file, or an older login in another
+  store, for you.
+
+  With `encrypted`, `signin` needs the passphrase too (the page can't take
+  one): set `MCP_APPS_CLI_PASSPHRASE`. A file encrypted with a passphrase can't
+  be opened by a session's helper unless it has the passphrase: set it in the
+  environment you start Claude Code from (the helper can't ask). The helper
+  takes it out of its own environment as it starts, so the processes it starts
+  (stdio MCP servers, Chrome) aren't handed it, and keeps it in memory while it
+  runs. Everything else started from that same environment, Claude Code's own
+  MCP servers included, can still read it there: the passphrase protects the
+  file at rest, not from those programs, and the Keychain is the stronger
+  choice. A passphrase needs at least 8 characters, wherever it comes from. The Keychain
+  needs nothing. It works with a server of MCP 2026-07-28 and with one of the
+  2025 revisions, only for `streamable-http` servers (not the older `sse`
+  ones), only servers that register clients themselves (dynamic client
+  registration), and not a server whose config already sets an
+  `Authorization` header (`signin` refuses those before it asks or sends
+  anything). The helper still uses a server only while Claude
+  Code itself is connected to it in the session, and never reads Claude
+  Code's stored credentials. Claude Code's sign-in is the recommended way;
+  [host change 1](../../../docs/host-changes.md) would make this unnecessary,
+  and the option will be removed when it lands.
 - **A view gets Claude's tool result as the model reads it.** That is all
   Claude Code gives plugins: a result with `structuredContent` comes as one
   text block of that object's JSON, and the server's own `content` and the
