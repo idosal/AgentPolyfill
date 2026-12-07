@@ -140,7 +140,7 @@ async function serveOwners(members: OwnerScope[], _session: string, release: (ow
         tools: () => [...specs.values()],
         close,
         instructions:
-            'Recurring notices accompany the next prompt. For an idle alert, use prepare_watch, attach muse.monitor to its ws, then call read_notice with the declaring plugin and show its typed approval phrase. Report the event after the monitor wakes. Use plugin with event and watch IDs.',
+            'Recurring notices accompany the next prompt. For an idle alert, use prepare_watch, attach muse.monitor to its ws, then call read_notice with the declaring plugin. If Muse denies shell execution, tell the person the watch cannot wake this session and to start Muse without --disable-shell. Only show a typed approval phrase after the monitor connects. Report the event after the monitor wakes. Use plugin with event and watch IDs.',
         async call(tool, args) {
             if (!specs.has(tool)) return failure('Unknown Events tool.');
             let targets = clients.filter((c) => args.plugin === undefined || args.plugin === c.member.owner);

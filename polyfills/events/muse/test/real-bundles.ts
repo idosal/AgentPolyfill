@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,6 +20,10 @@ const data = (owner: string) => join(dirname(profile.own), owner);
 
 let relay: Awaited<ReturnType<typeof startRelay>> | undefined;
 try {
+    const hostPath = execFileSync('python3', ['-B', join(adapter, 'test/host_environment.py'), profile.home], {
+        env: profile.env, cwd: profile.home, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit']
+    }).trim();
+    profile.env.PATH = profile.pluginEnv.PATH = hostPath;
     assert.ok(profile.available, 'Muse Code is required');
     console.log(profile.command('--version').trim());
     const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));

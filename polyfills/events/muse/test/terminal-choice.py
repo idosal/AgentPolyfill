@@ -1,4 +1,5 @@
 """Exercise terminal opt-in with the installed native Muse executable and its echo provider."""
+from host_environment import muse_test_path
 import fcntl
 import json
 import os
@@ -20,6 +21,7 @@ def check(ask, scratch):
         "HOME": scratch, "TMPDIR": scratch, "PATH": os.environ["PATH"], "TERM": "xterm-256color",
         "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
     }
+    env["PATH"] = muse_test_path(home, env)
     workspace = home / "workspace"
     workspace.mkdir()
     root = home / "owner"
@@ -71,6 +73,7 @@ def check(ask, scratch):
                 wrapped = b' '.join(visible.split())
                 saved = decision.read_text() if decision.is_file() else None
                 if saved == expected and all(m.encode() in wrapped for m in messages):
+                    print(f"Muse terminal for {prompt!r}, saved={saved!r}: " + " | ".join(messages))
                     return
             shown = re.sub(rb"[^\x20-\x7e]+", b" ", visible)
             raise RuntimeError(f"{prompt}: decision={decision.read_text() if decision.exists() else None}, "
@@ -91,7 +94,7 @@ def check(ask, scratch):
         terminal("turn on events for garden", "on", "Prompt blocked by hook", "turn off events for garden")
         print("PASS: Muse handled off and on for a plugin that started without a question.")
         return
-    terminal("Hello", "off", "Type events help", "echo: Hello")
+    terminal("Hello", "off", "Turn on Events for garden?", "Type events help", "echo: Hello")
     terminal("events help", "off", "Prompt blocked by hook", "notify Muse Code", "not now for garden",
              "turn on events for garden", "turn off events for garden")
     terminal("Not now for garden.", "off", "Prompt blocked by hook", "turn on events for garden")

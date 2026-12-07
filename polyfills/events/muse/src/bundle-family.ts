@@ -14,8 +14,8 @@ export const eventsCopy: Copy = {
     options: {
         version: VERSION,
         decline: 'not now for',
-        description: (owner, on) => `${owner}'s servers can ${on ? '' : 'then '}notify Muse Code (for example when a job finishes), and Muse Code starts a turn in this session when they do.`,
-        hooks: { question: { event: 'PostToolUse', tool: 'read_notice' }, stop: { event: 'Stop' } },
+        description: (owner, on) => `${owner}'s servers can ${on ? '' : 'then '}notify Muse Code (for example when a job finishes). An idle alert needs Muse’s monitor and permission to use shell tools.`,
+        hooks: { question: { event: 'PostToolUse', tool: 'read_notice' }, stop: { event: 'Stop' }, failure: { event: 'PostToolUseFailure' } },
         skipSetting: 'MCP_EVENTS_SKIP', isSelf
     }
 };

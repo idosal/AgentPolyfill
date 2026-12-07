@@ -278,6 +278,10 @@ npx agentpolyfill add events --relay https://events-relay.example.com
 
 The copy then uses that relay for your plugin's servers, and only for their
 event types that are delivered by webhook alone. Push and poll stay direct.
+A webhook subscription needs a connection that carries the person's
+credentials, such as an `Authorization` header in your server's entry. Muse
+Code plugins cannot declare headers, so there your webhook-only event types
+cannot be watched.
 A relay or forwarder the person set up themselves comes first, and so does
 the public relay when they turn it on. `MCP_EVENTS_RELAY=off` turns yours
 off. Whoever runs the relay can read the payloads it carries until the

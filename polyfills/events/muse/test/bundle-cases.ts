@@ -117,7 +117,7 @@ test('terminal choice names the plugin once and remembers yes, refusal and dismi
     assert.equal(choose('', false), undefined);
     assert.equal(choose('turn on events for alpha', false), undefined);
     assert.equal(existsSync(data), false);
-    assert.deepEqual(choose(), { systemMessage: "Turn on Events for alpha? Type events help for details. alpha's servers can then notify Muse Code (for example when a job finishes), and Muse Code starts a turn in this session when they do." +
+    assert.deepEqual(choose(), { systemMessage: "Turn on Events for alpha? Type events help for details. alpha's servers can then notify Muse Code (for example when a job finishes). An idle alert needs Muse’s monitor and permission to use shell tools." +
         ' Type "not now for alpha" or "turn on events for alpha". To turn it off later, type "turn off events for alpha".' });
     assert.equal(choose(), undefined);
     assert.equal(bundleChoice(data, 'alpha', 'turn on Events for alpha.', true, ['alpha', 'alpha.']), undefined);
@@ -694,4 +694,52 @@ test('an unreadable publisher preference keeps the copy off and names the saved 
     assert.match(helper.stderr, /saved choice for alpha.*bundle-choice/);
     assert.doesNotMatch(helper.stderr, /private text/);
     assert.ok(JSON.parse(p.say('alpha', 'events help')).reason.includes(helper.stderr.trim()));
+});
+
+test('only a native shell denial for this pending monitor tells its owner that the session cannot wake', async t => {
+    const { bundleProfile } = await import('./bundle-profile.ts');
+    const { hookOutput } = await import('../src/bundle-hooks.ts');
+    const { FIXTURE } = await import('../../codex/test/harness.ts');
+    const { pathToFileURL } = await import('node:url');
+    const p = bundleProfile();
+    t.after(p.close);
+    p.install('alpha');
+    const session = p.session, base = join(p.data('alpha'), 'mcp-events');
+    const feed = join(p.env('alpha').MUSE_PLUGIN_ROOT, 'feed.mjs');
+    writeFileSync(feed, "process.env.FIXTURE_UPSTREAM = process.env.MUSE_PLUGIN_DATA_DIR + '/feed.jsonl';\n" +
+        'await import(' + JSON.stringify(pathToFileURL(FIXTURE).href) + ');');
+    const cap = p.rows.get('alpha').plugin.capabilities.mcp_servers.find(c => c.id === 'feed');
+    Object.assign(cap, { transport: 'stdio', command: ['node', 'feed.mjs'], source_path: feed, source_relative_path: 'feed.mjs' });
+    p.save();
+    const h = await p.connect('alpha');
+    const call = async (name, args = {}) => (await h.request('tools/call', { name, arguments: args })).result.content[0].text;
+    const prepare = async () => {
+        const text = await call('prepare_watch', { source: 'plugin:alpha:feed', event: 'ticket.created' });
+        return JSON.parse(text.slice(text.indexOf('{')));
+    };
+    const first = await prepare();
+    assert.equal(first.status, 'awaiting_monitor');
+    const failure = { tool_name: 'monitor', error: 'tool failed: tool policy denied shell execution', tool_input: { ws: first.ws } };
+    const report = (input = failure, id = session, ownerBase = base) =>
+        hookOutput('PostToolUseFailure', input, id, [{ owner: 'alpha', base: ownerBase, table: { servers: {} } }]);
+    assert.equal(await report({ ...failure, tool_name: 'other' }), undefined);
+    assert.equal(await report({ ...failure, error: 'connection refused' }), undefined);
+    assert.equal(await report(failure, randomUUID()), undefined);
+    assert.equal(await report(failure, session, join(base, 'beta')), undefined);
+    assert.equal(await report({ ...failure, tool_input: { ws: first.ws + 'x' } }), undefined);
+    assert.match(await call('read_notice'), /awaiting_monitor/);
+    const warning = await report();
+    assert.match(warning?.systemMessage ?? '', /Start Muse without --disable-shell.*[Ss]hell policy.*cannot wake/s);
+    assert.equal(await report(), undefined);
+    assert.match(await call('read_notice'), /--disable-shell.*cannot wake/s);
+    assert.match(await call('read_notice'), /No active watch/);
+    const next = await prepare();
+    assert.notEqual(first.ws, next.ws);
+    assert.equal(await report(), undefined);
+    const socket = new WebSocket(next.ws);
+    try {
+        await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = reject; });
+        assert.equal(await report({ ...failure, tool_input: { ws: next.ws } }), undefined);
+        assert.match(await call('read_notice'), /To approve, type exactly: monitor plugin:alpha:feed ticket.created/);
+    } finally { socket.close(); }
 });

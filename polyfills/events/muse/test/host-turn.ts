@@ -97,9 +97,10 @@ export async function hostTurn(home: string, env: NodeJS.ProcessEnv, namespace: 
             'never',
             'List the Events publishers.'
         ];
+        const started = Date.now();
         const trace = await new Promise<string>((resolve, reject) => {
             execFile('muse', args, { cwd, env, timeout: 30000, maxBuffer: 2 * 1024 * 1024 }, (error, out, err) => {
-                if (error) reject(Error(err.slice(-800) + ' ' + out.slice(-800)));
+                if (error) reject(Error(`Muse exec failed after ${Date.now() - started} ms (${error.signal ?? error.code}).\n${err.slice(-800)}\n${out.slice(-800)}`));
                 else resolve(out);
             }).stdin!.end('local-fixture\n');
         });
@@ -116,6 +117,7 @@ export async function hostTurn(home: string, env: NodeJS.ProcessEnv, namespace: 
                     .join('\n')
                     .slice(-2800)
         );
+        console.log(`Muse completed the ${namespace} turn in ${Date.now() - started} ms.`);
         return { received, catalog };
     } finally {
         http.closeAllConnections();

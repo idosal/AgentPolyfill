@@ -2,14 +2,12 @@
 
 This is Events from AgentPolyfill, an [independent open-source project](https://github.com/idosal/AgentPolyfill).
 The plugin that contains this folder carries its own copy. Installing the plugin installs Events with it.
-Its servers can notify Muse Code. An alert you attach to a monitor can start a turn in that session.
+Its servers can notify Muse Code. An alert can wake an idle session once Muse connects its monitor and you approve the watch. Muse requires shell tools for that connection. If its shell policy blocks the watch, start Muse without `--disable-shell` and ask for the alert again.
 Recurring notifications arrive with your next message.
 
 ## What it does on this machine in Muse Code
 
-Muse starts a Node process to discover tools and runs short Node commands when you submit
-a prompt, read an alert notice or finish a turn. This needs Node 22.13 or later with SQLite. They call Muse to check installed plugins,
-permissions and sessions. A serving process runs a worker for each participating plugin.
+Muse starts a Node process to discover tools. It runs short Node commands when you submit a prompt, when you read an alert notice, when a tool fails and when a turn finishes. These commands need Node 22.13 or later with SQLite. They call Muse to check installed plugins, permissions and sessions. A serving process runs a worker for each participating plugin.
 It starts local servers or connects to remote ones to discover events and receive notifications.
 An attached monitor listens on this machine. Each subscription needs your approval.
 
@@ -18,7 +16,9 @@ For webhook delivery you can choose a relay in the plugin’s Events settings
 With `MCP_EVENTS_PUBLIC_URL`, it can listen locally for your own forwarder. The publisher can also
 name a relay it runs, used only for this plugin’s servers, only for event types they deliver by
 webhook alone, and only when you chose none of your own. `MCP_EVENTS_RELAY=off` turns it off.
-Whoever runs a relay can read the event payloads it carries.
+Whoever runs a relay can read the event payloads it carries. A webhook subscription also needs a
+connection that carries your credentials, and a Muse plugin cannot declare any for its servers, so
+their webhook-only event types cannot be watched here.
 
 The default data folder is `~/.local/share/muse/plugins/data/<plugin>/mcp-events/`.
 It holds your answer in `bundle-choice`, subscriptions, recent events, cursors, approvals,

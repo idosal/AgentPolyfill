@@ -1490,7 +1490,7 @@ function checkRegistration(p, host, data) {
     case 'muse': {
       const { mcpServers, hooks } = p.json(muse).capabilities
       assert.deepEqual(mcpServers.map(x => x.id), ['events-copy'])
-      assert.deepEqual(hooks.filter(x => x.id !== 'offer-polyfill').map(x => x.event), ['UserPromptSubmit', 'PostToolUse', 'Stop'])
+      assert.deepEqual(hooks.filter(x => x.id !== 'offer-polyfill').map(x => x.event), ['UserPromptSubmit', 'PostToolUse', 'Stop', 'PostToolUseFailure'])
       for (const item of [...mcpServers, ...hooks.filter(x => x.id !== 'offer-polyfill')]) {
         assert.ok(existsSync(join(p.dir, item.command.find(arg => arg.endsWith('.mjs')))))
       }
@@ -3405,7 +3405,7 @@ for (const host of [...Object.keys(ownerFiles), 'copilot-servers']) {
         const capabilities = reference.json(muse).capabilities
         assert.deepEqual(capabilities.mcpServers.map(server => server.id), order.map(key => key + '-copy'))
         assert.deepEqual(capabilities.hooks.map(hook => hook.id), order.flatMap(key =>
-          ['prompt', 'question', 'stop'].map(suffix => key + '-copy-' + suffix)))
+          ['prompt', 'question', 'stop', 'failure'].map(suffix => key + '-copy-' + suffix)))
       }
       for (const key of order) {
         if (id === 'codex') assert.deepEqual(codexServers(reference)[manifest.name + '-' + key].args, ['./lib/' + key + '/helper.js', '--bundled'])

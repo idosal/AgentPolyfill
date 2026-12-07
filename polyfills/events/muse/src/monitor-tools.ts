@@ -10,6 +10,7 @@ import { availablePublishers, publisherAccess } from './publisher-access.ts';
 import { applyPluginSettings, findMuse, museManaged, museSession } from './muse.ts';
 import { askTyped, confirmationKey, monitorDecision } from './muse-confirm.ts';
 import { bundledNotice, markUnread, clearUnread } from './monitor-reminder.ts';
+import { monitorAttachment, shellPolicyNotice } from './monitor-attachment.ts';
 import { nextOccurrence } from './poll.ts';
 import { schema, settings, sourceUrl, stringField, text } from '../../../../tools/muse-grok/runtime.ts';
 export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable) {
@@ -67,6 +68,7 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
         const binding = JSON.stringify([grant?.id, id]);
         const key = confirmationKey(question, binding);
         let args: MonitorArgs | undefined;
+        let attachment: ReturnType<typeof monitorAttachment> | undefined;
         let phrase: string | undefined;
         let attached = false;
         let polling = false;
@@ -79,6 +81,8 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
             ws.close();
             http.close();
             if (watch?.stop === stop) watch = undefined;
+            // A stale receipt names only this expired URL. Cleanup cannot keep the watch alive.
+            try { attachment?.close(); } catch { /* A later preparation replaces the receipt. */ }
             if (session && phrase) {
                 monitorDecision(base, session, phrase, key, true);
                 if (delivered && !scoped) clearUnread(base, session, id);
@@ -87,8 +91,12 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
         const expiresAt = Date.now() + 600000;
         const expiry = setTimeout(stop, 600000);
         const status = () => {
+            if (!attached && attachment?.denied()) {
+                stop();
+                return text(shellPolicyNotice);
+            }
             if (!attached) return text({status: 'awaiting_monitor', ...args,
-                next_step: 'Now call the built-in muse.monitor tool in WebSocket mode with ws, description, timeout_ms and wake_delay_ms. Then call read_notice to get the consent question.'});
+                next_step: 'Call muse.monitor with ws, description, timeout_ms and wake_delay_ms. If Muse denies shell execution, tell the person the watch cannot wake this session and to start Muse without --disable-shell. Call read_notice for the result. Only a connected monitor can ask for consent.'});
             if (phrase && !polling) return text(question + '\nTo approve, type exactly: ' + phrase + '\nThe listener is connected. Polling starts only when the person sends the phrase. Show the question and wait.');
             if (delivered) return text('The watch completed. Read its notice if the inbox is not empty.');
             return text('Monitoring ' + label + ' / ' + event + '. The inbox is empty.');
@@ -97,6 +105,9 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
         http.on('upgrade', (req, socket, head) => {
             if (controller.signal.aborted || attached || req.url !== path || req.headers.origin) { socket.destroy(); return; }
             ws.handleUpgrade(req, socket, head, peer => {
+                try {
+                    if (attachment && !attachment.attach()) { peer.terminate(); return; }
+                } catch { peer.terminate(); return; }
                 attached = true;
                 peer.on('error', stop);
                 peer.on('close', stop);
@@ -145,6 +156,10 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
             const addr = http.address();
             if (!addr || typeof addr === 'string' || controller.signal.aborted) throw Error('Monitor unavailable');
             args = { ws: 'ws://127.0.0.1:' + addr.port + path, timeout_ms: 600000, wake_delay_ms: 0, description: 'One subscribed event from ' + label };
+            if (scoped && session) {
+                attachment = monitorAttachment(base, session, args.ws);
+                attachment.prepare(expiresAt);
+            }
             return status();
         } catch (err) { stop(); throw err; }
     }

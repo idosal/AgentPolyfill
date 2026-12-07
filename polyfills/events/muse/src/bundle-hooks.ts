@@ -1,10 +1,18 @@
 import { confirmFromPrompt, monitorStarted, pendingMonitorQuestion } from './muse-confirm.ts';
+import { monitorAttachment, shellPolicyNotice } from './monitor-attachment.ts';
 import { remindUnread } from './monitor-reminder.ts';
 import { INBOX_MAX_CHARS, takeStored } from './muse.ts';
 import { WAKE_HEADER } from './header.ts';
 import type { Member } from './bundle-inventory.ts';
 
 export async function hookOutput(event: string, input: Record<string, unknown>, session: string, members: Member[]) {
+    if (event === 'PostToolUseFailure') {
+        const ws = (input.tool_input as { ws?: unknown } | undefined)?.ws;
+        if (input.tool_name !== 'monitor' || input.error !== 'tool failed: tool policy denied shell execution' ||
+            typeof ws !== 'string' || !ws.startsWith('ws://127.0.0.1:')) return;
+        if (members.some(member => monitorAttachment(member.base, session, ws).deny())) return { systemMessage: shellPolicyNotice };
+        return;
+    }
     const messages: string[] = [],
         context: string[] = [];
     for (const member of members) {

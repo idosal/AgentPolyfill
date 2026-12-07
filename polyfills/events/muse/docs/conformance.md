@@ -1,6 +1,6 @@
 # Bundled Events in Muse Code
 
-Muse Code 1.4.25 on macOS supports native plugin MCP servers, typed prompt hooks and attached WebSocket monitors. A bundle registers one stdio server and three hooks. Bundled service needs Node 22.13 or later with built-in SQLite and writable local plugin data. Combining also requires a private POSIX claim store.
+Muse Code 1.4.25 on macOS supports native plugin MCP servers, typed prompt hooks and attached WebSocket monitors. A bundle registers one stdio server and four hooks. Bundled service needs Node 22.13 or later with built-in SQLite and writable local plugin data. Combining also requires a private POSIX claim store.
 
 | Behavior | Contract |
 |---|---|
