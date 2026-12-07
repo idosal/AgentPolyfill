@@ -42,6 +42,7 @@ export interface HubEnv {
     MIN_POLL_MS?: string;
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
+    HELD_BATCH_TTL_MS?: string;
     MAX_PENDING_EVENTS?: string;
     WEBHOOK_START_TIMEOUT_MS?: string;
 }
@@ -145,6 +146,7 @@ const SEEN_LIMIT = 500;
 const MAX_CURSOR = 16 * 1024;
 const HOUR_MS = 3600_000;
 const DAY_MS = 24 * HOUR_MS;
+const DEFAULT_HELD_BATCH_TTL_MS = 15 * 60_000;
 const TTL_WEBHOOK_MS = 24 * HOUR_MS;
 const MAX_REFRESH_WAIT_MS = HOUR_MS;
 const DEFAULT_POLL_MS = 15_000;
@@ -162,7 +164,7 @@ type ServerAuth = { ok: true; cfg: UpstreamServerConfig } | { ok: false; error: 
 type WakeWaiter = (signal: string | null) => void;
 type TraceHop = 'webhook' | 'poll' | 'wake_offer' | 'wake_delivered' | 'batch_read' | 'batch_ack' | 'delivery' | 'watch';
 type TraceStatus = 'received' | 'verification' | 'duplicate' | 'appended' | 'created' | 'delivered' | 'page' | 'final' |
-    'acknowledged' | 'held' | 'paused' | 'auth_error' | 'retrying' | 'ended' | 'error';
+    'acknowledged' | 'held' | 'expired' | 'paused' | 'auth_error' | 'retrying' | 'ended' | 'error';
 type TraceFields = {
     watch?: Pick<WatchRow, 'server' | 'id'>;
     seq?: number;
@@ -311,6 +313,9 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 text TEXT
             );
             CREATE INDEX IF NOT EXISTS event_sequences ON events(seq) WHERE kind = 'event';
+            CREATE TABLE IF NOT EXISTS expired_batches (
+                last_seq INTEGER PRIMARY KEY
+            );
             CREATE TABLE IF NOT EXISTS traces (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts TEXT NOT NULL,
@@ -370,13 +375,13 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         if (!this.#getMeta('delivery_status')) {
             this.#setMeta('delivery_status', JSON.stringify({ lastAcknowledgedAt: null, lastAcknowledgedBy: null, lastError: null }));
         }
-        // Older deployments could leave a starting subscription without a recovery alarm.
+        // Older deployments could leave a starting subscription or a held batch without a recovery alarm.
         void ctx.blockConcurrencyWhile(async () => {
             const recovered = this.#sql.exec<{ id: string }>(
                 "UPDATE watches SET refresh_before_ms = ? WHERE status = 'starting' AND mode = 'webhook' AND refresh_before_ms IS NULL RETURNING id",
                 Date.now()
             ).toArray();
-            if (recovered.length) await this.#scheduleNextAlarm();
+            if (recovered.length || this.#getAttempt()?.held) await this.#scheduleNextAlarm();
         });
     }
 
@@ -619,7 +624,11 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     }
 
     #wakeDue(now: number, attempt: AttemptState | null): number | null {
-        if (!canOfferMuseWake(this.env) || attempt?.held) return null;
+        if (!canOfferMuseWake(this.env)) return null;
+        if (attempt?.held) {
+            // nextRetryAt is the final offer deadline, including for holds saved by older versions.
+            return attempt.nextRetryAt + envInt(this.env.HELD_BATCH_TTL_MS, DEFAULT_HELD_BATCH_TTL_MS, 1000, DAY_MS);
+        }
         if (!attempt && !this.#pendingCount()) return null;
         if (attempt?.signals.length === MAX_WAKE_OFFERS) return attempt.nextRetryAt;
 
@@ -637,6 +646,10 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         let attempt = this.#getAttempt();
         const due = this.#wakeDue(now, attempt);
         if (due === null || due > now) return;
+        if (attempt?.held) {
+            this.#expireAttempt(attempt);
+            return;
+        }
         if (!attempt) {
             // Notices alone never wake Muse. Include notices between events in the same batch.
             const rows = this.#sql.exec<{ seq: number }>(
@@ -725,12 +738,29 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         return signal ? Response.json({ signal }, { headers }) : new Response(null, { status: 204, headers });
     }
 
+    #finishAttempt(attempt: AttemptState): void {
+        this.#setThrough(attempt.last);
+        this.#setAttempt(null);
+        this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+    }
+
+    #expireAttempt(attempt: AttemptState): void {
+        const batch = this.#batchRef(attempt.first, attempt.last);
+        this.ctx.storage.transactionSync(() => {
+            this.#sql.exec('INSERT INTO expired_batches (last_seq) VALUES (?)', attempt.last);
+            this.#finishAttempt(attempt);
+            this.#setDeliveryStatus({
+                ...this.#getDeliveryStatus(),
+                lastError: `Unacknowledged batch ${batch} expired. Its events remain in the inbox for manual review.`
+            });
+            this.#trace('delivery', 'expired', { batch });
+        });
+    }
+
     #acknowledge(attempt: AttemptState, by: 'reader' | 'operator'): void {
         this.ctx.storage.transactionSync(() => {
-            this.#setThrough(attempt.last);
+            this.#finishAttempt(attempt);
             this.#setMeta('acknowledged_signals', JSON.stringify(attempt.signals));
-            this.#setAttempt(null);
-            this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
             this.#setDeliveryStatus({
                 lastAcknowledgedAt: new Date().toISOString(),
                 lastAcknowledgedBy: by,
@@ -1473,7 +1503,10 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first > last) {
                         return fail('Batch reference is invalid.');
                     }
-                    if (last <= this.#getThrough()) return acknowledged();
+                    if (last <= this.#getThrough()) {
+                        const expired = this.#sql.exec('SELECT 1 FROM expired_batches WHERE last_seq = ?', last).toArray();
+                        return expired.length ? fail('Batch expired before acknowledgment.') : acknowledged();
+                    }
                     if (!attempt || args.batch !== this.#batchRef(attempt.first, attempt.last)) {
                         return fail('Batch reference is no longer current.');
                     }

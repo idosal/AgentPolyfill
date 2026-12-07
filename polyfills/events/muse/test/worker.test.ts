@@ -875,6 +875,89 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
         await callTool(worker.origin, readerKey, 'unwatch_event', { watch: watchId });
     });
 
+    test('a persisted held batch expires after restart and newer events are delivered', async (t) => {
+        const persist = mkdtempSync(join(tmpdir(), 'muse-held-test-'));
+        const source = await startModernUpstream();
+        t.after(source.close);
+        const vars = {
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ fixture: { url: source.url } }),
+            MUSE_WAKE_SIGNALS: '1', WAKE_GAP_S: '1', BATCH_MS: '25', RETRY_BASE_MS: '50', RETRY_MAX_MS: '100'
+        };
+        const admin = { authorization: 'Bearer ' + adminKey };
+        const deliveryHealth = async (origin: string) => {
+            const response = await fetch(origin + '/admin/servers', { headers: admin });
+            assert.equal(response.status, 200);
+            return (await response.json() as {
+                delivery: { pending: number; held: boolean; heldBatch: string | null;
+                    nextRetryAt: number | null; lastError: string | null; lastAcknowledgedAt: string | null }
+            }).delivery;
+        };
+        const sendEvent = async (eventId: string) => {
+            const response = await source.sendWebhook(0, { eventId });
+            assert.equal(response.status, 200);
+            await response.body?.cancel();
+        };
+
+        const first = await startWorker(vars, persist);
+        t.after(() => rmSync(persist, { recursive: true, force: true }));
+        let expiredBatch: string;
+        let oldSignal: string;
+        try {
+            const watched = await callTool(first.origin, readerKey, 'watch_event', {
+                server: 'fixture', event: 'deploy.finished', arguments: { env: 'test' }
+            });
+            assert.ok(!watched.isError, watched.content[0]!.text);
+            await sendEvent('unanswered');
+            oldSignal = await awaitWake(first.origin);
+            const original = await callTool(first.origin, readerKey, 'read_batch', { signal: oldSignal });
+            expiredBatch = JSON.parse(original.content[0]!.text).batch;
+            await sendEvent('newer');
+            await until(async () => (await deliveryHealth(first.origin)).held);
+            const held = await deliveryHealth(first.origin);
+            assert.equal(held.heldBatch, expiredBatch);
+            assert.equal(held.pending, 2);
+            assert.ok(held.nextRetryAt && held.nextRetryAt > Date.now());
+            assert.equal(await getWake(first.origin), null);
+        } finally {
+            await first.stop();
+        }
+
+        // The prior alarm is far in the future. A restarted object must schedule the hold using its current policy.
+        const resumed = await startWorker({ ...vars, HELD_BATCH_TTL_MS: '1000' }, persist);
+        try {
+            await deliveryHealth(resumed.origin);
+            const signal = await awaitWake(resumed.origin, oldSignal);
+            const health = await deliveryHealth(resumed.origin);
+            assert.equal(health.pending, 1);
+            assert.equal(health.held, false);
+            assert.equal(health.lastAcknowledgedAt, null);
+            assert.match(health.lastError ?? '', /expired/);
+
+            const staleRead = await callTool(resumed.origin, readerKey, 'read_batch', { signal: oldSignal });
+            assert.equal(staleRead.isError, true);
+            const staleAck = await callTool(resumed.origin, readerKey, 'ack_batch', { batch: expiredBatch });
+            assert.equal(staleAck.isError, true);
+            assert.match(staleAck.content[0]!.text, /expired before acknowledgment/);
+            const inbox = await callTool(resumed.origin, readerKey, 'recent_events');
+            assert.match(inbox.content[0]!.text, /unanswered/);
+
+            const next = await callTool(resumed.origin, readerKey, 'read_batch', { signal });
+            const batch = JSON.parse(next.content[0]!.text);
+            assert.deepEqual(batch.untrustedEvents.map((event: { eventId: string }) => event.eventId), ['newer']);
+            for (let i = 0; i < 2; i++) {
+                const ack = await callTool(resumed.origin, readerKey, 'ack_batch', { batch: batch.batch });
+                assert.deepEqual(JSON.parse(ack.content[0]!.text), { acknowledged: true });
+            }
+            assert.equal((await deliveryHealth(resumed.origin)).pending, 0);
+            const response = await fetch(resumed.origin + '/admin/traces', { headers: admin });
+            const { traces } = await response.json() as { traces: Array<{ batch: string; status: string }> };
+            assert.ok(traces.some((trace) => trace.batch === expiredBatch && trace.status === 'expired'));
+        } finally {
+            await resumed.stop();
+        }
+    });
+
     test('a healthy poll wakes Muse while a slow poll is in flight, then reuses and recovers its session', { timeout: 20_000 }, async (t) => {
         const [blocker, healthy, slow] = await Promise.all([startModernUpstream(), startModernUpstream(), startModernUpstream()]);
         const block = gate();
