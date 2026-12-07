@@ -61,6 +61,7 @@ class Bundles(unittest.TestCase):
                                        has_gateway_message_injector=False, _cli_ref=None)
         self.enterContext(patch.dict("sys.modules", hermes_constants=SimpleNamespace(
             get_hermes_home=lambda: self.home)))
+        self.enterContext(patch.dict(sys.modules, {"hermes_cli.config": SimpleNamespace(read_raw_config=dict)}))
         self.contexts = {}
 
     def owner(self, owner, version=None, settings=None, grant=True, saved_answer=None):
@@ -131,7 +132,45 @@ class Bundles(unittest.TestCase):
         (root / "mcp/plugin.json").write_text("{}")
         ctx = Context(self.manager, "alpha")
         native(root, "missing_metadata_alpha").register(ctx)
-        self.assertFalse(ctx.tools or ctx.hooks or ctx.commands)
+        self.assertFalse(ctx.tools)
+        reason = "Hermes could not confirm the Events copy for alpha from mcp/plugin.json, so open that plugin's mcp/plugin.json."
+        self.assertEqual(ctx.commands["alpha-events"](""), reason)
+        ctx.post_message = Mock(return_value=SimpleNamespace(ok=True, result={"delivered": True}))
+        for _ in range(2):
+            for hook in ctx.hooks["pre_llm_call"]:
+                hook(user_message="Hello", session_id="chat")
+        ctx.post_message.assert_called_once_with(reason)
+
+    def test_unreadable_version_identifies_the_installed_file(self):
+        root = self.home / "plugins/alpha"
+        folder = build(root, "alpha")
+        # The runtime imports its tools from words.json before joining the group.
+        words = json.loads((folder / "dist/words.json").read_text())
+        words["version"] = "unknown"
+        (folder / "dist/words.json").write_text(json.dumps(words))
+        ctx = Context(self.manager, "alpha")
+        native(root, "version_alpha").register(ctx)
+        self.assertFalse(ctx.tools)
+        self.assertEqual(ctx.commands["alpha-events"](""), "Hermes could not read the Events version in "
+                         "dist/words.json, so open that file in the installed copy.")
+
+    def test_invalid_consent_settings_keep_the_picker_and_explain_the_file(self):
+        ctx = self.owner("alpha", settings={"ask": 42})
+        self.assertTrue(ctx.member.ask)
+        self.assertFalse(ctx.member.combine)
+        with patch.object(ctx.member, "interactive", return_value=False):
+            self.assertIn("Hermes could not read the copy's consent and sharing settings in bundle.json, "
+                          "so open that file.", ctx.commands["alpha-events"](""))
+
+    def test_an_unreadable_saved_choice_gives_a_notice_and_settings_answer(self):
+        ctx = self.owner("alpha")
+        ctx.state.get = Mock(side_effect=RuntimeError("private contents"))
+        ctx.post_message = Mock(return_value=SimpleNamespace(ok=True, result={"delivered": True}))
+        ctx.member.turn(user_message="Hello")
+        self.assertFalse(ctx.tools)
+        reason = "Hermes could not access the saved Events choice in state.json for alpha, so open that plugin's state.json."
+        ctx.post_message.assert_called_once_with(reason)
+        self.assertIn(reason, ctx.commands["alpha-events"](""))
 
     def test_probe_and_absent_copy_preserve_publishers_tool(self):
         root = self.home / "plugins/alpha"
@@ -690,7 +729,9 @@ class Bundles(unittest.TestCase):
         a = self.owner("alpha")
         runtime = a.member.group.services["alpha"]
         with patch.object(a.member, "servers", side_effect=ValueError("malformed settings")):
-            self.assertEqual(runtime.wanted(), ({}, {}))
+            servers, skipped = runtime.wanted()
+            self.assertFalse(servers)
+            self.assertIn("Hermes could not read the package server grants in the profile config.yaml, so run hermes config check.", skipped.values())
 
     def test_scope_excludes_personal_even_when_inventory_is_unavailable(self):
         from plugin import _portable

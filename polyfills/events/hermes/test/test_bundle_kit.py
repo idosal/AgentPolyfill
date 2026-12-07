@@ -45,6 +45,7 @@ class Families(unittest.TestCase):
         self.manager = SimpleNamespace(home_path=self.home, has_tui_message_injector=True,
                                        has_gateway_message_injector=False)
         self.enterContext(patch.dict(sys.modules, hermes_constants=SimpleNamespace(get_hermes_home=lambda: self.home)))
+        self.enterContext(patch.dict(sys.modules, {"hermes_cli.config": SimpleNamespace(read_raw_config=dict)}))
         self.full = set()
 
     def owner(self, name, version="1.0.0", *, ask=False, combine=True, saved=None, grant=True):
@@ -94,6 +95,10 @@ class Families(unittest.TestCase):
         files = {entry["to"]: entry["from"] for entry in manifest["files"]}
         for name in ("_bundle_kit.py", "_bundle_choice.py"):
             self.assertEqual((ROOT / files[name]).read_bytes(), (ROOT.parents[2] / "tools/hermes/shared" / name).read_bytes())
+        source = (ROOT / files["_bundle_kit.py"]).read_bytes()
+        for manifest in ROOT.parents[1].glob("*/hermes/bundle-manifest.json"):
+            asset, = (f for f in json.loads(manifest.read_text())["files"] if f["to"] == "_bundle_kit.py")
+            self.assertEqual((manifest.parent / asset["from"]).read_bytes(), source, str(manifest))
 
     def test_full_and_global_switches_apply_to_one_family(self):
         self.full.add("mcp-events")

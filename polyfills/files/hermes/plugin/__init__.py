@@ -107,6 +107,14 @@ def file_settings(ctx):
     return settings
 
 
+def approval_settings(settings):
+    """Freeze the same server decisions for approval while displaying the current lookup diagnostics."""
+    table = settings["table"]
+    # Hermes server names start with a letter or digit. Parenthesized lookup labels carry no grant.
+    skipped = {name: why for name, why in table["skipped"].items() if not name.startswith("(")}
+    return {**settings, "table": {**table, "skipped": skipped}}
+
+
 def register(ctx):
     if os.environ.get("MCP_FILES_OFF") == "1":
         return
@@ -119,12 +127,10 @@ def register(ctx):
 
     def configuration():
         _servers.check_profile(home)
-        config = _servers.raw_config()
+        config = _portable.profile_config()
         raw = _portable.entries("mcp-files", config)
-        entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-files") or {}
-        stored_settings = entry.get("settings") or {}
-        granted, skip = _servers.server_limits(stored_settings, ctx.get_config)
-        servers, skipped = _servers.read_servers("mcp-files", granted, skip=skip, servers=raw, standdown=cost_policy)
+        granted, skip, stored_settings = _portable.full_grants(config, "mcp-files", ctx.get_config)
+        servers, skipped = _portable.read_servers("mcp-files", granted, skip=skip, servers=raw, standdown=cost_policy)
         for name in list(servers):
             if any(k in raw[name] for k in FILTERS):
                 skipped[name] = "Hermes limits this server's tools, and mcp-files leaves a server with a tool filter alone"
@@ -134,7 +140,7 @@ def register(ctx):
                   "settings": settings}
         # Keep the raw definitions in Python. A field omitted by the Node projection
         # can still change what the user granted. Freeze the snapshot before asking.
-        revision = (config, deepcopy(raw), granted, _servers.grant(stored_settings.get("servers")), skip,
+        revision = (approval_settings(config), deepcopy(raw), granted, _servers.grant(stored_settings.get("servers")), skip,
                     deepcopy({k: stored_settings.get(k) for k in SETTINGS}))
         return config, revision
 

@@ -178,6 +178,10 @@ plugins have no declarative MCP server entry. Without a compatible registry,
 the plugin serves eligible profile entries. A portable HTTP server on port 80
 with configured headers is skipped because the transport can forward those
 headers on an upgrade to HTTPS. Use the final HTTPS address.
+If Hermes cannot read the managed `config.yaml`, `list_skills` explains why
+package servers are unavailable. Bundled copies include the same reason in their
+server listing and `/<plugin>-skills` command. A copy whose `mcp/plugin.json`
+cannot confirm its owner shows a session notice.
 
 As for the [Events form](../../events/hermes/README.md#which-servers-it-works-with):
 local commands and URLs with or without `headers` work; a value that takes

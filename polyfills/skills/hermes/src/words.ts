@@ -1,7 +1,13 @@
 // What this plugin says in Hermes: its tools as the model is told of them, the paragraph for
 // the session's system prompt, and what it says of a server that needs a sign-in.
 
+import { statusText as formatStatus } from '../../codex/src/format.ts';
 import { VERSION } from './version.ts';
+
+export function statusText(options: Parameters<typeof formatStatus>[0], identity?: Parameters<typeof formatStatus>[1]) {
+    const unavailable = options.unavailable.map(note => ({ ...note, why: note.why.replace(/\.$/, '') }));
+    return formatStatus({ ...options, unavailable }, identity);
+}
 
 export const PLUGIN = 'mcp-skills';
 export const CLIENT = { name: 'mcp-skills-hermes', version: VERSION };

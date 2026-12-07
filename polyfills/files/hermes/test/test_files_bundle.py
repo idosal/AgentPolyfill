@@ -61,6 +61,15 @@ class FilesBundles(unittest.TestCase):
         rows = (self.home / (label + ".jsonl")).read_text().splitlines()
         return [r["params"]["name"] for line in rows if (r := json.loads(line))["method"] == "tools/call"]
 
+    def test_the_server_listing_and_choice_explain_an_unreadable_managed_file(self):
+        ctx = self.owner("alpha")
+        portable = ctx.package._runtime._portable
+        inventory = portable.Inventory({}).omit(portable.MANAGED)
+        self.declarations["alpha"] = inventory
+        self.assertIn(portable.MANAGED, ctx.run("servers"))
+        with patch.object(ctx.member, "interactive", return_value=False):
+            self.assertIn(portable.MANAGED, ctx.commands[ctx.member.command_name](""))
+
     def test_manifest_names_and_events_coexist(self):
         ctx = self.owner("mcp", events=True)
         manifest = json.loads((ROOT / "bundle-manifest.json").read_text())
@@ -174,6 +183,19 @@ class FilesBundles(unittest.TestCase):
         self.assertFalse((a.member.state_folder / "downloads").exists())
         self.assertEqual(self.calls("beta"), ["export_orders"])
         self.assertFalse(self.calls("alpha"))
+
+    def test_a_peer_diagnostic_keeps_the_owners_file_approval(self):
+        a, b = self.owner("alpha"), self.owner("beta")
+        portable = a.package._runtime._portable
+        self.declarations["alpha"] = portable.Inventory({})
+        self.declarations["beta"] = {"shop": self.server("beta")}
+        def approve(question, choices):
+            self.declarations["alpha"].omit(portable.MANAGED)
+            return choices[-1]
+        a.ask_choice.side_effect = approve
+        a.run("call shop plain")
+        self.assertEqual(self.calls("beta"), ["plain"])
+        self.assertIn(portable.MANAGED, a.run("servers"))
 
     def test_chooser_rechecks_member_on_both_sides(self):
         a, b = self.owner("alpha"), self.owner("beta")

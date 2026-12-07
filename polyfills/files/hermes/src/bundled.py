@@ -59,10 +59,11 @@ def serve(publication, members):
         _servers.check_profile(leader.home)
         if publication.closed or not all(m.available() and kit.allows_service(m, m.answer()) for m in members):
             raise ValueError("The Files group or its permissions changed.")
-        profile = _servers.raw_config()
+        profile = _portable.profile_config()
         tables, grants = zip(*(member.snapshot(profile) for member in members))
         config = {"members": tables, "leader": leader.name, "command": leader.command_name}
-        return config, deepcopy((config, grants, profile.get("plugins", {}).get("entries", {}).get(FILES.full)))
+        revision = {**config, "members": tuple(_runtime.approval_settings(table) for table in tables)}
+        return config, deepcopy((revision, grants, profile.get("plugins", {}).get("entries", {}).get(FILES.full)))
 
     publication.files_command, close = _runtime.command_runtime(leader.ctx, configuration, leader.command_name)
     return close

@@ -266,6 +266,9 @@ session and can change their answer with `/weather-ard`. Each search goes
 through Hermes approval. Discovery and search show text and leave the
 person's MCP configuration alone.
 
+If Hermes cannot verify the copy from `mcp/plugin.json`, it leaves the tools
+off and identifies the file in a session notice and the copy's slash command.
+
 The newest enabled copy serves the combined lists, with ties settled by
 ascending plugin name. Searches use the first three distinct endpoints in
 plugin-name and declaration order. Set `combine` to false for a plugin that

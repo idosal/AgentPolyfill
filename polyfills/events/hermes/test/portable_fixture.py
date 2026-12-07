@@ -80,3 +80,16 @@ def check_inventory(case, plugin_id, read, fixture, exercise, env=None):
             cf.write_text(json.dumps(cfg))
             shutil.rmtree(root)
             case.assertNotIn("ticket-board", read(cfg, None)[0])
+
+
+def check_managed_listing(case, home, listing):
+    import os
+    managed = home / "managed"
+    managed.mkdir()
+    file = managed / "config.yaml"
+    reason = "Hermes could not read managed config.yaml to check package server policy, so open that file and check its encoding and YAML."
+    with patch.dict(os.environ, HERMES_MANAGED_DIR=str(managed)):
+        file.write_bytes(b"# caf\xe9\ndisplay: {}\n")
+        case.assertIn(reason, listing())
+        file.write_text("# café\ndisplay: {}\n", encoding="utf-8")
+        case.assertNotIn(reason, listing())

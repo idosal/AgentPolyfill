@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 
-from . import _bundle_kit as kit, _helper, _runtime, _servers
+from . import _bundle_kit as kit, _portable, _helper, _runtime, _servers
 
 
 class SkillsFamily(kit.Family):
@@ -81,7 +81,7 @@ class Service(_runtime.Runtime):
 
     def tables(self):
         _servers.check_profile(self.leader.home)
-        config = _servers.raw_config()
+        config = _portable.profile_config()
         members = []
         for m in self.members.values():
             servers, skipped = m.servers(config)

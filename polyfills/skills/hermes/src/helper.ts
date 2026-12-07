@@ -23,12 +23,12 @@ import { describeError, LocalError, oneLine, secrets } from '../../core/src/untr
 import { fingerprintOf } from '../../core/src/wire.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
 import { App, type Asked } from '../../codex/src/app.ts';
-import { previewText, questionText, statusText } from '../../codex/src/format.ts';
+import { previewText, questionText } from '../../codex/src/format.ts';
 import { Store } from '../../codex/src/store.ts';
 import { Bridge, RpcError } from '../../../../tools/hermes/shared/bridge.ts';
 import { MAX_STUBS, stubNames, syncStubs, type Stub } from './stubs.ts';
 import { VERSION } from './version.ts';
-import { CLIENT, PLUGIN, SIGN_IN, TOOLS } from './words.ts';
+import { CLIENT, PLUGIN, SIGN_IN, TOOLS, statusText } from './words.ts';
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);

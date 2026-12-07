@@ -77,8 +77,8 @@ class Runtime:
         """Current server definitions subject to this plugin's grants and native Events ownership."""
         granted = _servers.grant(self.ctx.get_config("servers", None))
         skip = _servers.names(self.ctx.get_config("skip", []))
-        raw = _portable.entries(PLUGIN_ID, _servers.raw_config() if config is None else config)
-        return _servers.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown, servers=raw)
+        raw = _portable.entries(PLUGIN_ID, _portable.profile_config() if config is None else config)
+        return _portable.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown, servers=raw)
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use (a server
@@ -150,10 +150,13 @@ class Runtime:
             state = self._state()
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
-                config = _servers.raw_config()
+                config = _portable.profile_config()
                 servers, skipped = self.wanted(config)
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable = f"Hermes's config.yaml could not be read ({exc})"
+            except _portable.ConfigError as exc:
+                self.unavailable = exc
+                return None
+            except Exception:  # noqa: BLE001
+                self.unavailable = _portable.ConfigError(_portable.warn(_portable.PROFILE))
                 return None
             env = self.helper_environment()
             personal = config.get("mcp_servers")
@@ -238,7 +241,10 @@ class Runtime:
                                              "configuration, changed after the question), so nothing was done. Ask again.")})
         helper = self.ensure()
         if helper is None:
-            return json.dumps({"error": f"mcp-events cannot run: {self.unavailable}."})
+            if isinstance(self.unavailable, _portable.ConfigError) and name == "list_event_types":
+                catalog = {"servers": [], "unavailable": [{"name": "(inventory)", "why": str(self.unavailable)}]}
+                return json.dumps({"result": "Hermes Events catalog\n" + json.dumps(catalog, indent=2)})
+            return json.dumps({"error": f"mcp-events cannot run: {str(self.unavailable).rstrip('.')}."})
         try:
             r = helper.request("call", {"name": name, "arguments": args, "session": key}, timeout=120)
         except Exception as exc:  # noqa: BLE001

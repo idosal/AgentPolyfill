@@ -12,12 +12,12 @@
     {
       "from": "bundle/__init__.py",
       "to": "__init__.py",
-      "sha256": "ad9e08b7271dfcfcb43e2e3458500bc68e65a060ba4d5e3d971709cae5c8bf7f"
+      "sha256": "6098c37e9d673c880846ebc9faf4acce9105892c4b159345680addb049c6c5a0"
     },
     {
       "from": "bundle/_bundle_kit.py",
       "to": "_bundle_kit.py",
-      "sha256": "d44e46ecdcd78228c58a73f16029a81bf2f7345d1955e263bafa4f80ed9d1be3"
+      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
     },
     {
       "from": "bundle/_bundle_choice.py",
@@ -27,7 +27,7 @@
     {
       "from": "plugin/__init__.py",
       "to": "_runtime.py",
-      "sha256": "7070ecd7d2ff639405e702922fdbf6417e67302b2555406fe358468de833effa"
+      "sha256": "f603f03785b8066b41e5219c4fcc27d07f13cd1dde05aeb1479d0e0d52503882"
     },
     {
       "from": "plugin/_helper.py",
@@ -42,12 +42,12 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "81da8929940a85538c9b9f845898b3a3cf22c3a7fd8da9b8b874134f60557254"
+      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
     },
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "3ac3b6d37a5ecf4a83a305bc3aa321e1e139cb9f2876f9ee44048eb018521eed"
+      "sha256": "f353067e31d051b44d3a91be7fc917f3d08fdb9a18b310c09416356c1b0694ce"
     },
     {
       "from": "plugin/dist/words.json",

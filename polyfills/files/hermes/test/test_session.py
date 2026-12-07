@@ -161,6 +161,17 @@ class Session(unittest.TestCase):
         self.assertIn("session", self.command("servers"))
         self.assertEqual(self.children, [])
 
+    def test_a_package_diagnostic_keeps_a_personal_servers_approval(self):
+        raw = plugin._portable.Inventory({"shop": self.server})
+        def approve(question, choices):
+            raw.omit(plugin._portable.MANAGED)
+            return self.yes(question, choices)
+        self.ctx.ask_choice = approve
+        with patch.object(plugin._portable, "entries", return_value=raw):
+            self.command("call shop plain")
+            self.assertEqual(self.calls(), ["plain"])
+            self.assertIn(plugin._portable.MANAGED, self.command("servers"))
+
     def test_edits_during_chooser(self):
         for field, value in (("dir", str(self.home)), ("max_mb", 12), ("origins", "https://example.org"),
                              ("connect_timeout_ms", 1000), ("entry", "changed")):

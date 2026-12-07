@@ -69,6 +69,12 @@ class Member(kit.Member):
     def service(self, owner):
         return Service(self, owner)
 
+    def servers(self, config=None):
+        try:
+            return super().servers(config)
+        except _portable.ConfigError as exc:
+            return {}, {"(package servers)": str(exc)}
+
     def interactive(self, kwargs, *, choosing=True):
         return _choice.interactive(self.ctx, _session_key(kwargs), choosing=choosing)
 
@@ -122,7 +128,7 @@ class Service(Runtime):
         try:
             return self.owner.servers(config)
         except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError, KeyError):
-            return {}, {}
+            return {}, {"(package servers)": _portable.warn(_portable.GRANTS)}
 
     def _state(self):
         return self.home / EVENTS.state_folder / self.owner.name

@@ -56,6 +56,15 @@ class SkillsBundles(unittest.TestCase):
     def listing(self, ctx):
         return json.loads(ctx.tools[ctx.member.prefix + "list_skills"]({}, session_id="chat"))["result"]
 
+    def test_the_server_listing_and_choice_explain_an_unreadable_managed_file(self):
+        ctx = self.owner("alpha")
+        portable = ctx.package._runtime._portable
+        inventory = portable.Inventory({}).omit(portable.MANAGED)
+        ctx.declarations = inventory
+        self.assertIn(portable.MANAGED, self.listing(ctx))
+        with patch.object(ctx.member, "interactive", return_value=False):
+            self.assertIn(portable.MANAGED, ctx.commands[ctx.member.command_name](""))
+
     def test_manifest_and_distinct_registrations(self):
         ctx = self.owner("mcp", events=True)
         family = ctx.package.SKILLS

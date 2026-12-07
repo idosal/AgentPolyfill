@@ -4,7 +4,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Bridge, RpcError } from '../../../../tools/hermes/shared/bridge.ts';
 import { App } from '../../codex/src/app.ts';
-import { previewText, questionText, statusText } from '../../codex/src/format.ts';
+import { previewText, questionText } from '../../codex/src/format.ts';
 import { Store } from '../../codex/src/store.ts';
 import { MAX_STUBS, renderStub } from '../../codex/src/stubs.ts';
 import { declarationOf, manifestHash, rootOf } from '../../core/src/skills.ts';
@@ -13,7 +13,7 @@ import { describeError } from '../../core/src/untrusted.ts';
 import { Bundle, type Member } from './bundle.ts';
 import { promptSafe } from './stubs.ts';
 import { VERSION } from './version.ts';
-import { SIGN_IN } from './words.ts';
+import { SIGN_IN, statusText } from './words.ts';
 
 type Json = Record<string, unknown>;
 let app: App;

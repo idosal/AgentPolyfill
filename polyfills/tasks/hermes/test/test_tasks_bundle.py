@@ -54,6 +54,15 @@ class BundledTasks(unittest.TestCase):
                         "env": {"FIXTURE_LOG": str(mcp / "requests")}}}
         self.enterContext(patch.object(ctx.member, "servers", return_value=(table, {})))
 
+    def test_the_server_listing_and_choice_explain_an_unreadable_managed_file(self):
+        ctx = self.owner("alpha")
+        portable = import_module(ctx.module.__package__ + "._portable")
+        inventory = portable.Inventory({}).omit(portable.MANAGED)
+        self.enterContext(patch.object(portable, "entries", return_value=inventory))
+        self.assertIn(portable.MANAGED, self.command(ctx, "servers"))
+        with patch.object(ctx.member, "interactive", return_value=False):
+            self.assertIn(portable.MANAGED, ctx.commands[ctx.member.command_name](""))
+
     def test_manifest_and_reserved_command(self):
         ctx = self.owner("mcp")
         family = ctx.member.family

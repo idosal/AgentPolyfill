@@ -63,6 +63,10 @@ costs, deadlines and app requirements stay with Hermes. Managed plugin settings
 or a same-name managed server also exclude package declarations. Native Python
 plugins have no declarative MCP server entry. Without a compatible registry,
 the plugin serves eligible profile entries.
+If Hermes cannot read the managed `config.yaml`, `/mcp-files servers` explains why
+package servers are unavailable. Bundled copies include the same reason in their
+server listing and `/<plugin>-files` command. A copy whose `mcp/plugin.json`
+cannot confirm its owner shows a session notice.
 
 ## Use
 

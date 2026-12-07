@@ -253,6 +253,9 @@ HTTP origins are supported. An empty or invalid list contributes no tool.
 { "origins": ["https://docs.example.com"], "ask": false, "combine": true }
 ```
 
+If Hermes cannot verify the copy from `mcp/plugin.json`, it leaves the tools
+off and identifies the file in a session notice and the copy's slash command.
+
 The newest participating copy serves the combined origins. Equal versions
 use ascending plugin-name order. For a leader named `weather`, Hermes
 registers `sc_weather_discover_mcp_servers`. Hyphens become underscores.

@@ -46,12 +46,10 @@ def register(ctx):
 
     def grants():
         _servers.check_profile(home)
-        config = _servers.raw_config()
+        config = _portable.profile_config()
         raw = _portable.entries("mcp-tasks", config)
-        entry = ((config.get("plugins") or {}).get("entries") or {}).get("mcp-tasks") or {}
-        stored_settings = entry.get("settings") or {}
-        granted, skip = _servers.server_limits(stored_settings, ctx.get_config)
-        servers, skipped = _servers.read_servers("mcp-tasks", granted, skip=skip, servers=raw)
+        granted, skip, _ = _portable.full_grants(config, "mcp-tasks", ctx.get_config)
+        servers, skipped = _portable.read_servers("mcp-tasks", granted, skip=skip, servers=raw)
         # A configured tool filter belongs to the host and also applies to a second connection.
         for name in list(servers):
             if any(k in raw.get(name, {}) for k in ("tools", "enabled_tools", "disabled_tools", "include_tools", "exclude_tools")):

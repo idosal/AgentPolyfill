@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import plugin
 sys.path.insert(0, str(ROOT.parents[1] / "events/hermes/test"))
-from portable_fixture import check_inventory
+from portable_fixture import check_managed_listing, check_inventory
 
 
 class Portable(unittest.TestCase):
@@ -49,6 +49,7 @@ class Portable(unittest.TestCase):
 
         def exercise(home, root):
             settings["servers"] = ["ticket-board"]
+            check_managed_listing(self, home, lambda: self.command("servers"))
             listing = self.command("servers")
             self.assertIn("ticket-board:", listing)
             self.assertIn("export_orders", listing)

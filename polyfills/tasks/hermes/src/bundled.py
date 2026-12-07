@@ -5,7 +5,7 @@ from queue import Empty, Queue
 from threading import Event, RLock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from . import _bundle_kit as kit, _helper, _servers
+from . import _bundle_kit as kit, _portable, _helper, _servers
 
 
 class TasksFamily(kit.Family):
@@ -123,7 +123,7 @@ class Runtime:
         if self.publication.closed or self.stopped.is_set():
             raise ValueError("This Tasks command is inactive.")
         _servers.check_profile(self.leader.home)
-        profile = _servers.raw_config()
+        profile = _portable.profile_config()
         tables = []
         for member in self.publication.members:
             if not member.available() or not kit.allows_service(member, member.answer()):

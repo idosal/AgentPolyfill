@@ -189,6 +189,14 @@ The owner and its portable server definitions must match
 the installed registrations. Personal servers and plugins without a copy are
 outside bundled scope. The [portable server limits](#which-servers-it-works-with)
 apply, including native Events, name conflicts, managed policies and sign-in.
+The full plugin and bundled copies check the managed `config.yaml` before using
+package servers. If Hermes cannot read it, `list_event_types` names the file
+under `unavailable`. Eligible profile servers keep their existing grants in the
+full plugin. After the file is readable, the next catalog check can list the
+package servers again. The copy also gives the reason in `/<plugin>-events`,
+and writes it once on stderr. If Hermes cannot verify the copy from
+`mcp/plugin.json`, it shows a notice in the session and leaves the tools off.
+
 The copy imports private Hermes modules for server discovery, consent and
 notifications. A Hermes update can change these interfaces and make a picker,
 notice or server unavailable.

@@ -11,7 +11,7 @@ import stat
 from textwrap import dedent
 import threading
 
-from . import _bundle_choice, _servers
+from . import _bundle_choice, _portable, _servers
 
 LIMIT = 65536
 
@@ -106,7 +106,7 @@ def read_object(path):
     return value
 
 
-def settings(folder, ask_default):
+def settings(folder, ask_default, on_error=None):
     try:
         value = read_object(folder / "bundle.json")
         if all(type(value.get(k, False)) is bool for k in ("ask", "combine")):
@@ -115,6 +115,8 @@ def settings(folder, ask_default):
         return ask_default, True
     except (OSError, ValueError, RecursionError):
         pass
+    if on_error:
+        on_error("Hermes could not read the copy's consent and sharing settings in bundle.json, so open that file.")
     return True, False
 
 
@@ -289,7 +291,10 @@ class Member:
         if family.marker_name is not None and marker.get("name") != family.marker_name:
             raise ValueError("Unexpected bundle version marker.")
         self.version = release_rank(marker["version"])
-        self.ask, self.combine = settings(folder, family.ask_default)
+        self.settings_problems = []
+        self.ask, self.combine = settings(folder, family.ask_default, self.settings_problems.append)
+        self.notice = Notice(ctx)
+        self.choice_problem = None
         self.question = threading.Lock()
         self.offer_tool = None
         self.hinted = False
@@ -310,21 +315,28 @@ class Member:
 
     def unavailable_reason(self):
         inactive = f"{self.family.label} for {self.name} is unavailable in this profile."
+        fault = _portable.PACKAGES
         try:
             _servers.check_profile(self.home)
-            if not self.bound() or (self.group is not None and self.group.members.get(self.name) is not self):
+            fault = binding_reason(self.family, self.name)
+            if not self.bound():
+                return LookupProblem(fault)
+            if self.group is not None and self.group.members.get(self.name) is not self:
                 return inactive
             off = self.family.off_switch()
             if off:
                 return f"{self.family.label} is off everywhere. Unset {off} and restart Hermes."
+            fault = _portable.PROFILE
             if self.group is None:
                 if self.family.grant_instruction and not _servers.injection_allowed(_servers.raw_config(), self.ctx.plugin_id):
                     return self.grant_instruction()
                 return f"{self.family.label} for {self.name} is unavailable in Hermes plugin-host isolation."
+            fault = _portable.PACKAGES
             if self.group.blocked(self):
                 return f"The {self.family.full} plugin is handling {self.family.label} in this profile."
             if self.family.grant_instruction is None:
                 return None
+            fault = SESSION
             manager = self.ctx._manager
             if getattr(manager, "_cli_ref", None) is not None:
                 return self.session_instruction()
@@ -333,15 +345,27 @@ class Member:
             if not (manager.has_tui_message_injector or manager.has_gateway_message_injector):
                 return self.session_instruction()
         except Exception:
-            return inactive
+            return LookupProblem(fault)
         return None
 
+    def read_choice(self, default=None):
+        try:
+            answer = self.ctx.state.get(self.family.choice, default)
+        except Exception:
+            self.choice_problem = _portable.warn(choice_reason(self))
+            raise
+        self.choice_problem = None
+        return answer
+
     def available(self):
-        if self.unavailable_reason():
+        reason = self.unavailable_reason()
+        if reason:
+            if isinstance(reason, LookupProblem) and not silenced(self.ctx, self.family):
+                _portable.warn(reason)
             return False
         try:
             # Old coordinators also consult available() for default-on copies.
-            return self.ask or self.ctx.state.get(self.family.choice, True) is True
+            return self.ask or self.read_choice(True) is True
         except Exception:
             return False
 
@@ -362,25 +386,27 @@ class Member:
 
     def answer(self):
         try:
-            return self.ctx.state.get(self.family.choice)
+            return self.read_choice()
         except Exception:
             return None
 
     def servers(self, config=None):
-        from . import _portable
-        config = _servers.raw_config() if config is None else config
+        config = _portable.profile_config() if config is None else config
         owners = _portable.entries(self.family.full, config, owner=(self.key, self.root / "mcp", self.name))
-        entries = config.get("plugins", {}).get("entries", {})
-        stored = entries.get(self.ctx.plugin_id, {}).get("settings", {})
-        granted, skip = _servers.server_limits(stored, self.ctx.get_config)
-        full = entries.get(self.family.full, {})
-        limits = {**full.get("config", {}), **full.get("settings", {})}
-        allowed = _servers.grant(limits.get("servers"))
-        excluded = _servers.names(limits.get("skip", []))
-        if allowed is not None:
-            granted = allowed if granted is None else sorted(set(granted).intersection(allowed))
-        return _servers.read_servers(self.ctx.plugin_id, granted, skip=skip + excluded, standdown=self.standdown,
-                                     servers=owners)
+        try:
+            entries = config.get("plugins", {}).get("entries", {})
+            stored = entries.get(self.ctx.plugin_id, {}).get("settings", {})
+            granted, skip = _servers.server_limits(stored, self.ctx.get_config)
+            full = entries.get(self.family.full, {})
+            limits = {**full.get("config", {}), **full.get("settings", {})}
+            allowed = _servers.grant(limits.get("servers"))
+            excluded = _servers.names(limits.get("skip", []))
+            if allowed is not None:
+                granted = allowed if granted is None else sorted(set(granted).intersection(allowed))
+            return _portable.read_servers(self.ctx.plugin_id, granted, skip=skip + excluded, standdown=self.standdown,
+                                         servers=owners)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise _portable.ConfigError(_portable.warn(_portable.GRANTS)) from None
 
     def interactive(self, kwargs, *, choosing=True):
         return self.choice_ui.interactive(self.ctx, session_key(kwargs), choosing=choosing)
@@ -394,7 +420,23 @@ class Member:
     def slash(self, raw_args, **kwargs):
         if raw_args.strip():
             return f"/{self.command_name} takes no arguments. Type /{self.command_name}."
-        return self.choose(True, kwargs)
+        reason = self.unavailable_reason()
+        if reason:
+            return _portable.warn(reason) if isinstance(reason, LookupProblem) else reason
+        was_on = self.available() and allows_service(self, self.answer())
+        answer = self.choose(True, kwargs)
+        problems = list(self.settings_problems)
+        if self.choice_problem and self.choice_problem != answer:
+            problems.append(self.choice_problem)
+        if self.family.id in ("events", "skills", "tasks", "files") and (was_on or (self.available() and allows_service(self, self.answer()))):
+            try:
+                _, skipped = self.servers()
+                problems.extend(why for label, why in skipped.items() if label.startswith("("))
+            except _portable.ConfigError as exc:
+                problems.append(str(exc))
+            except _portable.READ_ERRORS:
+                problems.append(_portable.warn(_portable.GRANTS))
+        return "\n".join(dict.fromkeys([answer, *problems]))
 
     @property
     def picker_marker(self):
@@ -427,7 +469,10 @@ class Member:
                     return reason
                 if type(reply) is not bool or not self.interactive(kwargs):
                     return f"Open /{self.command_name} in a local session to choose."
-                self.ctx.state.set(self.family.choice, reply)
+                try:
+                    self.ctx.state.set(self.family.choice, reply)
+                except (OSError, RuntimeError, ValueError):
+                    return _portable.warn(choice_reason(self))
                 self.group.refresh()
             return f"{self.family.label} for {self.name} is " + ("on." if reply else "off.")
         except (ImportError, OSError, RuntimeError, ValueError):
@@ -460,9 +505,17 @@ class Member:
 
     def offer_choice(self, kwargs):
         reason = self.unavailable_reason()
-        if reason and reason == self.grant_instruction() and self.interactive(kwargs, choosing=False):
+        if isinstance(reason, LookupProblem):
+            if not silenced(self.ctx, self.family):
+                self.notice.show(reason)
+        elif reason and reason == self.grant_instruction() and self.interactive(kwargs, choosing=False):
             self.show_grant_once(reason)
-        elif not reason and self.offer_tool and self.interactive(kwargs):
+        elif not reason and not silenced(self.ctx, self.family):
+            for problem in self.settings_problems:
+                self.notice.show(problem)
+            if self.choice_problem:
+                self.notice.show(self.choice_problem)
+        if not reason and self.offer_tool and self.interactive(kwargs):
             result = self.choose(False, kwargs)
             if not self.hinted and result.startswith(("Open /", "Could not save")):
                 self.hinted = self.choice_ui.notice(self.ctx, result)
@@ -499,6 +552,63 @@ def session_key(kwargs: dict) -> str:
     return key or str(kwargs.get("session_id") or "")
 
 
+class LookupProblem(str):
+    """An inactive copy can display this reason in the session."""
+
+
+SESSION = "Hermes did not report whether this session accepts messages from plugins, so restart Hermes."
+
+
+def binding_reason(family, owner):
+    return (f"Hermes could not confirm the {family.label} copy for {owner} from mcp/plugin.json, "
+            "so open that plugin's mcp/plugin.json.")
+
+
+def choice_reason(member):
+    return (f"Hermes could not access the saved {member.family.label} choice in state.json for {member.name}, "
+            "so open that plugin's state.json.")
+
+
+class Notice:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.shown = set()
+        self.lock = threading.Lock()
+
+    def show(self, reason):
+        _portable.warn(reason)
+        with self.lock:
+            if reason not in self.shown and _bundle_choice.notice(self.ctx, reason):
+                self.shown.add(reason)
+
+
+def silenced(ctx, family):
+    try:
+        return family.off_switch() or ctx.has_plugin(family.full) or ctx.state.get(family.choice) is False
+    except (AttributeError, OSError, RuntimeError, ValueError):
+        return False
+
+
+def inactive_copy(ctx, family, reason):
+    """Register only an explanation when the native runtime cannot verify its portable copy."""
+    notice = Notice(ctx)
+    if silenced(ctx, family):
+        return
+    _portable.warn(reason)
+
+    def notify(**kwargs):
+        if not kwargs.get("parent_session_id") and not silenced(ctx, family):
+            notice.show(reason)
+
+    # A host that cannot register the explanation still loads the plugin.
+    try:
+        ctx.register_hook("pre_llm_call", notify)
+        ctx.register_command(family.command(ctx.manifest.name), lambda raw_args, **turn: reason,
+                             description=f"Show why {family.label} is unavailable.")
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        pass
+
+
 def join(ctx, family, serve, *, folder=None, standdown=None, member_type=Member, group_type=Group):
     """Join from the package containing this copy of the kit and its version marker."""
     folder = Path(__file__).resolve().parent if folder is None else Path(folder).resolve()
@@ -514,14 +624,18 @@ def join(ctx, family, serve, *, folder=None, standdown=None, member_type=Member,
         return
     isolated = os.environ.get("HERMES_PLUGIN_HOST_PROCESS") == "1"
     group = None if isolated else group_for(ctx, family, group_type)
-    if not isolated and (group is None or ctx._manager.home_path != home):
-        return
+    if not isolated and (group is None or getattr(ctx._manager, "home_path", None) != home):
+        return inactive_copy(ctx, family, _portable.PACKAGES)
     try:
         member = member_type(ctx, group, home, family, folder, serve, standdown)
-        if not member.bound():
-            return
     except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, RecursionError):
-        return
+        return inactive_copy(ctx, family, f"Hermes could not read the {family.label} version in "
+                             f"{family.version_marker}, so open that file in the installed copy.")
+    try:
+        if not member.bound():
+            return inactive_copy(ctx, family, binding_reason(family, name))
+    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, RecursionError):
+        return inactive_copy(ctx, family, binding_reason(family, name))
     member.command = ctx.register_command(member.command_name, member.slash,
                                           description=f"Choose whether to turn on {family.label} for {name}.")
     if isolated:

@@ -12,7 +12,7 @@
     {
       "from": "plugin/__init__.py",
       "to": "__init__.py",
-      "sha256": "2680361f9405baa8b3abb3f3e957fba5e7c71a616c5846f10ffbf05f6506df29"
+      "sha256": "d7f1cbe6b529f212f283ea380ac63eed379845f6e11f1a2be04be55e208df1c7"
     },
     {
       "from": "plugin/_helper.py",
@@ -22,7 +22,7 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "81da8929940a85538c9b9f845898b3a3cf22c3a7fd8da9b8b874134f60557254"
+      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
     },
     {
       "from": "plugin/_servers.py",
@@ -32,7 +32,7 @@
     {
       "from": "plugin/_bundled.py",
       "to": "_bundled.py",
-      "sha256": "6d135dd1cdcdc832b49267fb0d051622b80b2341c3ff1c73940e07bea43233e2"
+      "sha256": "fe0fdc3f2bbd6f870b9fdbe685e182e546d4168f081b0ca79196aee7a55b64c0"
     },
     {
       "from": "plugin/_choice.py",
@@ -42,7 +42,7 @@
     {
       "from": "plugin/_bundle_kit.py",
       "to": "_bundle_kit.py",
-      "sha256": "d44e46ecdcd78228c58a73f16029a81bf2f7345d1955e263bafa4f80ed9d1be3"
+      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
     },
     {
       "from": "plugin/_bundle_choice.py",

@@ -282,9 +282,9 @@ class Runtime:
 
     def wanted(self) -> tuple[dict, dict]:
         """Current profile and portable package servers subject to this plugin's grants."""
-        return _servers.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
+        return _portable.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
                                      skip=_servers.names(self.ctx.get_config("skip", [])),
-                                     servers=_portable.entries(PLUGIN_ID, _servers.raw_config()))
+                                     servers=_portable.entries(PLUGIN_ID, _portable.profile_config()))
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use."""
@@ -323,8 +323,11 @@ class Runtime:
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 servers, skipped = self.wanted()
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable = f"Hermes's config.yaml could not be read ({exc})"
+            except _portable.ConfigError as exc:
+                self.unavailable = str(exc)
+                return None
+            except Exception:  # noqa: BLE001
+                self.unavailable = _portable.warn(_portable.PROFILE)
                 return None
             self.servers = servers
             helper = _helper.Helper(HERE / "dist" / "helper.mjs", node=node, env=_helper.helper_env(),
