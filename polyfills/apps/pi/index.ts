@@ -1,3 +1,4 @@
+import { terminalInput } from './input.ts';
 import { copyToClipboard, getPackageDir, VERSION } from '@earendil-works/pi-coding-agent';
 import type { TextContent, ImageContent } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from '@earendil-works/pi-coding-agent';
@@ -102,7 +103,7 @@ export default function apps(pi: ExtensionAPI) {
         if (signal?.aborted) active.abort();
         try {
             await ctx.ui.custom<void>((tui, _theme, _keys, done) => {
-                const protocol = getCapabilities().images;
+                const {images:protocol, trueColor} = getCapabilities();
                 const maxRows = () => Math.max(4, tui.terminal.rows - 5);
                 let cols = Math.max(20, tui.terminal.columns - 2), height = maxRows();
                 const surface = new AppSurface(protocol, event => { void renderer.then(r => r?.input(event)).catch(() => {}); });
@@ -164,7 +165,7 @@ export default function apps(pi: ExtensionAPI) {
                 const policyConfig = typeof config.config.url === 'string' ? {url:(() => {
                     try { return new URL(config.config.url as string).origin; } catch { return 'https://unresolved.invalid'; }
                 })()} : {command:'stdio'};
-                const renderer = openRenderer({ ...item, config:policyConfig, native:item.native, theme, kittyGraphics:protocol === 'kitty', modes:true, images:ctx.model?.input.includes('image'), isCurrent:valid,
+                const renderer = openRenderer({ ...item, config:policyConfig, native:item.native, theme, trueColor, kittyGraphics:protocol === 'kitty', modes:true, images:ctx.model?.input.includes('image'), isCurrent:valid,
                     hover:tui.mode === 'fullscreen', onRequest: actions.request,
                     onLog: (line: string) => { logs.push(line); if (logs.length > 50) logs.shift(); },
                     audit: (method: string) => {
@@ -172,7 +173,7 @@ export default function apps(pi: ExtensionAPI) {
                             ? method : '(other)';
                         counts.set(key, (counts.get(key) ?? 0) + 1);
                     }, cwd: ctx.cwd, cols, rows: height, signal: active.signal,
-                    confirmOpen: async (csp: Record<string, string[]>, review: {hash:string;clipboard:boolean;warnings:string[]}) => {
+                    confirmOpen: async (csp: Record<string, string[]>, review: {hash:string;clipboard:boolean;warnings:string[]}, reviewSignal:AbortSignal) => {
                         pi.appendEntry('mcp-app-policy', {server:item.server, tool:item.tool, hash:review.hash, csp});
                         const hashes = (key:string) => (process.env[key] ?? '').split(',').map(s => s.trim()).filter(Boolean);
                         const allowed = hashes('PI_MCP_APPS_ALLOW_HASHES');
@@ -180,7 +181,7 @@ export default function apps(pi: ExtensionAPI) {
                             throw Error('This version of the app is blocked by your resource hash policy.');
                         }
                         if (active.signal.aborted) return false;
-                        const accepted = await ctx.ui.confirm('Open MCP App?', reviewMessage(item.server, item.tool, csp, review), {signal:active.signal});
+                        const accepted = await ctx.ui.confirm('Open MCP App?', reviewMessage(item.server, item.tool, csp, review), {signal:reviewSignal});
                         return accepted && !active.signal.aborted && recent === item &&
                             item.session === ctx.sessionManager.getSessionId() && JSON.stringify(snapshot(item.server, ctx)) === item.config;
                     },
@@ -208,17 +209,25 @@ export default function apps(pi: ExtensionAPI) {
                 void renderer.then(r => r ? r.closed.then(finish) : finish(), e => {
                     ctx.ui.notify(displayError(e), 'error'); finish();
                 });
-                async function inspectView(showLogs: boolean) {
+                async function inspectView(section: 'logs' | 'tools' | 'controls') {
                     if (inspecting || !valid()) return;
                     inspecting = true;
                     const was = overlay;
                     was?.setHidden(true);
                     try {
-                        if (showLogs) {
+                        if (section === 'logs') {
                             await ctx.ui.select('App log · most recent first', logs.length ? logs.slice().reverse() : ['No messages yet'], {signal:active.signal});
                             return;
                         }
                         const r = await renderer;
+                        if (section === 'controls') {
+                            const controls = (await r?.controls())?.controls ?? [];
+                            if (!controls.length) { ctx.ui.notify('This app has no focusable controls.', 'info'); return; }
+                            const labels = controls.map((c: {name:string;role:string}, i:number) => (i + 1) + '. ' + c.role + ' · ' + c.name);
+                            const pick = await ctx.ui.select('Focus an app control', labels, {signal:active.signal});
+                            if (pick && valid()) await r?.focus(controls[labels.indexOf(pick)]);
+                            return;
+                        }
                         const catalog = (await r?.viewTools())?.tools ?? [];
                         const names: string[] = catalog.map((tool: {name:string}) => reviewText(tool.name));
                         if (!names.length) { ctx.ui.notify('This view offers no tools.', 'info'); return; }
@@ -243,16 +252,21 @@ export default function apps(pi: ExtensionAPI) {
                             cols = nextCols; height = nextHeight;
                             void renderer.then(r => r?.resize(nextCols, nextHeight, mode)).catch(() => {});
                         }
-                        const hint = tui.mode === 'fullscreen' ? 'Click or drag · Tab to focus · Enter to activate · Ctrl+G app tools · Esc to close'
-                            : 'Tab to focus · Enter to activate · Ctrl+G app tools · Esc to close';
+                        const hint = tui.mode === 'fullscreen' ? 'Click or drag · Ctrl+O controls · Tab to focus · Ctrl+G app tools · Esc to close'
+                            : 'Ctrl+O controls · Tab to focus · Ctrl+G app tools · Esc to close';
                         return [...surface.render(width, height), truncateToWidth(hint, width)];
                     },
                     handleMouse: (event: TuiMouseEvent) => surface.handleMouse(event),
                     handleInput(data: string) {
-                        const key = parseKey(data);
-                        if (key === 'ctrl+g' || key === 'ctrl+l') { void inspectView(key === 'ctrl+l'); return; }
+                        const input = terminalInput(data);
+                        if (!input) return;
+                        if ('text' in input) {
+                            void renderer.then(r => r?.input({kind:'text', text:input.text})).catch(() => {});
+                            return;
+                        }
+                        const key = input.key;
+                        if (key === 'ctrl+g' || key === 'ctrl+l' || key === 'ctrl+o') { void inspectView(key === 'ctrl+l' ? 'logs' : key === 'ctrl+o' ? 'controls' : 'tools'); return; }
                         if (key === 'escape' || key === 'ctrl+c') { active.abort(); finish(); return; }
-                        if (!key) return;
                         const parts = key.split('+');
                         const base = parts.pop() || '+';
                         const mapped = base === 'enter' ? 'return' : base === 'space' ? ' ' : base;

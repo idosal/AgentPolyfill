@@ -30,6 +30,8 @@ pub struct TextLine {
     pub x: f64,
     pub cy: f64,
     pub t: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glyphs: Option<Vec<(String, u8, usize)>>,
     #[serde(default)]
     pub color: Option<String>,
     #[serde(default)]
@@ -71,6 +73,8 @@ pub struct Options {
     pub sextants: bool,
     pub truecolor: bool,
     pub lines: bool,
+    /// Also encode the packed Raster. Styled-row clients consume only lines.
+    pub raster: bool,
     /// Milliseconds, used by the session's pair budget. None uses wall time.
     pub now: Option<f64>,
 }
@@ -88,6 +92,7 @@ impl Default for Options {
             sextants: false,
             truecolor: false,
             lines: false,
+            raster: true,
             now: None,
         }
     }
@@ -110,7 +115,7 @@ pub struct Frame {
 /// Per-view glyph and UI history. Reset to default on scrolling.
 #[derive(Clone, Debug, Default)]
 pub struct Memory {
-    key: Option<(usize, usize, usize, usize, i32)>,
+    key: Option<(usize, usize, usize, usize, i32, bool, bool)>,
     glyphs: Vec<i16>,
     ui: Option<Still>,
 }
@@ -211,12 +216,12 @@ pub fn canvas_is_photo(img: &Image, rect: &Photo,
     dense
 }
 
-fn ui_cell(mut fit: Fit, c: &Candidates, page: i32) -> Cell {
+fn ui_cell(mut fit: Fit, c: &Candidates, colors: UiColors) -> Cell {
     let alt = fit.alt.take();
     let cand = (fit.index >= 0).then(|| &c.list()[fit.index as usize]);
     let mut glyph = fit.glyph.unwrap_or_else(|| cand.map_or(' ', |c| c.ch));
-    let mut fg = terminal(fit.fg, page);
-    let mut bg = terminal(fit.bg, page);
+    let mut fg = colors.background(fit.fg);
+    let mut bg = colors.background(fit.bg);
     if glyph == '▇' || glyph == '▉' {
         glyph = if glyph == '▇' { '▔' } else { '▕' };
         std::mem::swap(&mut fg, &mut bg);
@@ -225,34 +230,37 @@ fn ui_cell(mut fit: Fit, c: &Candidates, page: i32) -> Cell {
         if let Some(comp) = cand.and_then(|c| c.complement) {
             glyph = comp;
             std::mem::swap(&mut fg, &mut bg);
-        } else { fg = quant(fit.fg); }
+        } else { fg = colors.foreground(fit.fg); }
     }
     let mut cell =
         if glyph == ' ' || fg == bg ||
                 (fg >= 0 && bg >= 0 && near(fg, bg, 10)) {
-            Cell::flat(terminal(fit.mean, page))
+            Cell::flat(colors.background(fit.mean))
         } else { Cell::new(glyph, fg, bg) };
     if let Some(alt) = alt {
         cell.alt =
             Some(Box::new(alt.map_or_else(||
-                            Cell::flat(terminal(fit.bg, page)),
-                        |f| ui_cell(*f, c, page))));
+                            Cell::flat(colors.background(fit.bg)),
+                        |f| ui_cell(*f, c, colors))));
     }
     cell
 }
 
 #[allow(clippy::too_many_arguments)]
 fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
-    s: &mut Gather, u: &mut Ui, page: i32, still: Option<&mut Still>)
+    s: &mut Gather, u: &mut Ui, colors: UiColors, still: Option<&mut Still>, stride: usize, same_band: bool)
     -> Cell {
     let Some(still) =
         still else {
             return ui_cell(u.fit(img, x, y, c, -1, 0,
                             c.ch as
-                                i64).unwrap_or_else(|| fit_cell(s, img, x, y, c, false)), c,
-                    page);
+                                i64).unwrap_or_else(|| fit_cell(s, img, x, y, c, false, -1, false)), c,
+                    colors);
         };
-    let base = at * c.cw * c.ch * 3;
+    let base = y * stride + x * 4;
+    if same_band && still.ch[at] != 0 {
+        return Cell::new(char::from_u32(still.ch[at] as u32).unwrap(), still.fg[at], still.bg[at]);
+    }
     let limit =
         if still.ch[at] != 0 { 3.5 * (c.cw * c.ch * 3) as f64 } else { -1.0 };
     let (mut moved, mut pixels) = (0, 0);
@@ -262,7 +270,7 @@ fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
             let i =
                 ((y + yy).min(img.height - 1) * img.width +
                             (x + xx).min(img.width - 1)) * 4;
-            let o = base + (yy * c.cw + xx) * 3;
+            let o = base + yy * stride + xx * 4;
             let delta =
                 (img.data[i] as i32 - still.pixels[o] as i32).abs() +
                         (img.data[i + 1] as i32 - still.pixels[o + 1] as i32).abs()
@@ -280,16 +288,16 @@ fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
     let cell =
         ui_cell(u.fit(img, x, y, c, -1, 0,
                     c.ch as
-                        i64).unwrap_or_else(|| fit_cell(s, img, x, y, c, false)), c,
-            page);
+                        i64).unwrap_or_else(|| fit_cell(s, img, x, y, c, false, -1, false)), c,
+            colors);
     u.prev = 0;
     for yy in 0..c.ch {
         for xx in 0..c.cw {
             let i =
                 ((y + yy).min(img.height - 1) * img.width +
                             (x + xx).min(img.width - 1)) * 4;
-            let o = base + (yy * c.cw + xx) * 3;
-            still.pixels[o..o + 3].copy_from_slice(&img.data[i..i + 3]);
+            let o = base + yy * stride + xx * 4;
+            still.pixels[o..o + 4].copy_from_slice(&img.data[i..i + 4]);
         }
     }
     still.ch[at] = cell.ch as u16;
@@ -320,7 +328,8 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
                         canvas_is_photo(img, p, painter.as_deref_mut())).collect();
     let mut local_painter = Painter::default();
     let painter = painter.unwrap_or(&mut local_painter);
-    let key = (cols, rows, cw, ch, page);
+    let colors = UiColors { page, truecolor: opts.truecolor };
+    let key = (cols, rows, cw, ch, page, opts.truecolor, opts.sextants);
     let mut previous = Vec::new();
     if let Some(m) = memory.as_deref_mut() {
         if m.key == Some(key) && !m.glyphs.is_empty() {
@@ -331,7 +340,7 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
         if m.ui.is_none() {
             m.ui =
                 Some(Still {
-                        pixels: vec![0;cols*rows*cw*ch*3],
+                        pixels: vec![0;cols*rows*cw*ch*4],
                         ch: vec![0;cols*rows],
                         fg: vec![0;cols*rows],
                         bg: vec![0;cols*rows],
@@ -375,11 +384,16 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
     }
     let mut cells = Vec::with_capacity(cols * rows);
     for r in 0..rows {
+        let stride = cols * cw * 4;
+        let band = r * ch * stride..(r + 1) * ch * stride;
+        let same_band = img.width == cols * cw && (r + 1) * ch <= img.height &&
+            memory.as_deref().and_then(|m| m.ui.as_ref()).is_some_and(|ui| {
+                img.data[band.clone()] == ui.pixels[band]
+            });
         for c in 0..cols {
             let (x, y, at) = (c * cw, r * ch, r * cols + c);
             if !opts.half_blocks {
-                cells.push(Cell::flat(terminal(average(img, x, y, cw, ch),
-                            page)));
+                cells.push(Cell::flat(colors.background(average(img, x, y, cw, ch))));
                 continue;
             }
             let photo = !photos.is_empty() && is_photo(c, r, false);
@@ -388,28 +402,13 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
                     previous[at]
                 } else { -2 };
             if photo && opts.truecolor {
-                let fit = fit_cell(&mut s, img, x, y, &candidates, true);
-                let mut index = fit.index;
-                if prev >= 0 && prev != index {
-                    let keep = s.fit(&candidates.list()[prev as usize]);
-                    let best =
-                        if index >= 0 {
-                            s.fit(&candidates.list()[index as usize])
-                        } else { 0.0 };
-                    if index < 0 || keep >= 0.8 * best { index = prev; }
-                }
-                if let Some(m) = memory.as_deref_mut() {
-                    m.glyphs[at] = index;
-                }
-                if index < 0 { cells.push(Cell::flat(fit.mean)); continue; }
-                if index == fit.index {
-                    cells.push(Cell::new(candidates.list()[index as usize].ch, fit.fg, fit.bg));
-                    continue;
-                }
-                let cand = &candidates.list()[index as usize];
-                s.fit(cand);
-                let (fg, bg) = s.colors(cand.nf);
-                cells.push(Cell::new(cand.ch, fg, bg));
+                let fit = fit_cell(&mut s, img, x, y, &candidates, true, prev, opts.sextants);
+                if let Some(m) = memory.as_deref_mut() { m.glyphs[at] = fit.index; }
+                cells.push(if fit.index < 0 {
+                    Cell::flat(fit.mean)
+                } else {
+                    Cell::new(candidates.all[fit.index as usize].ch, fit.fg, fit.bg)
+                });
                 continue;
             }
             if photo {
@@ -438,7 +437,7 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
             }
             let still = memory.as_deref_mut().and_then(|m| m.ui.as_mut());
             cells.push(ui_fit(img, x, y, at, &candidates, &mut s, &mut u,
-                    page, still));
+                    colors, still, stride, same_band));
         }
     }
     // Join short runs of out-of-step thin lines.
@@ -544,9 +543,9 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
                         };
                     cells[at] =
                         fit.map_or_else(||
-                                Cell::flat(terminal(dominant(img, c as usize * cw,
-                                            r as usize * ch, cw, ch), page)),
-                            |f| ui_cell(f, &candidates, page));
+                                Cell::flat(colors.background(dominant(img, c as usize * cw,
+                                            r as usize * ch, cw, ch))),
+                            |f| ui_cell(f, &candidates, colors));
                 }
             }
         }
@@ -608,6 +607,7 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
                 (from.max(0)..to.min(cols as
                                     i64)).all(|c| !marked[row as usize * cols + c as usize])
             };
+    let mut styled_glyphs = std::collections::HashMap::new();
     for line in texts {
         let exact = line.cy / ch as f64;
         let home = exact.floor() as i64;
@@ -617,8 +617,31 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
             (cols as
                         i64).min(line.max_x.map_or(cols as i64,
                     |x| (x / cw as f64).floor() as i64));
-        let mut chars: Vec<char> = line.t.chars().collect();
-        if line.caret.is_some_and(|c| c >= chars.len() as f64) {
+        let mut chars = Vec::new();
+        let mut glyph_at = std::collections::HashMap::new();
+        let mut caret = line.caret;
+        if let Some(glyphs) = line.glyphs.as_ref().filter(|_| opts.lines) {
+            let mut offset: usize = 0;
+            for (glyph, width, units) in glyphs {
+                if line.caret.is_some_and(|c| c >= offset as f64 && c < offset.saturating_add(*units) as f64) {
+                    caret = Some(chars.len() as f64);
+                }
+                // Text and geometry came from the app frame. Only printable glyphs reach styled Text.
+                let safe = if glyph.is_empty() || glyph.chars().any(|c| c.is_control() ||
+                    matches!(c, '\u{061c}'|'\u{200b}'|'\u{200e}'|'\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) { " " } else { glyph };
+                glyph_at.insert(chars.len(), (safe, *width == 2));
+                chars.push(safe.chars().next().unwrap_or(' '));
+                if *width == 2 {
+                    glyph_at.insert(chars.len(), ("", false));
+                    chars.push(' ');
+                }
+                offset = offset.saturating_add(*units);
+            }
+            if line.caret.is_some_and(|c| c >= offset as f64) { caret = Some(chars.len() as f64); }
+        } else {
+            chars.extend(line.t.chars());
+        }
+        if caret.is_some_and(|c| c >= chars.len() as f64) {
             chars.push(' ');
         }
         let end = limit.min(col + chars.len() as i64);
@@ -649,22 +672,29 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
         for c in col.max(0)..placed_end {
             is_text[row as usize * cols + c as usize] = true;
         }
+        let text_color = parse_css_color(line.color.as_deref());
         for (i, glyph) in chars.into_iter().enumerate() {
             if col >= limit { break; }
             if col >= 0 {
                 let bg_pixel =
                     dominant(img, col as usize * cw, row as usize * ch, cw, ch);
-                let bg = terminal(bg_pixel, page);
+                let bg = colors.background(bg_pixel);
                 let fg =
-                    quant(blend(parse_css_color(line.color.as_deref()),
-                            bg_pixel));
+                    colors.foreground(blend(text_color, bg_pixel));
                 let cell = &mut cells[row as usize * cols + col as usize];
+                let at = row as usize * cols + col as usize;
+                if let Some(&(text, wide)) = glyph_at.get(&i) {
+                    let clipped = (wide && col + 1 >= limit) || (text.is_empty() && col == 0);
+                    styled_glyphs.insert(at, if clipped { (" ", false) } else { (text, wide) });
+                } else {
+                    styled_glyphs.remove(&at);
+                }
                 cell.ch = single_width(glyph);
                 cell.fg = fg;
                 cell.bg = bg;
                 cell.flags =
                     u8::from(line.bold) | if line.dim { 4 } else { 0 } |
-                        if line.caret == Some(i as f64) || line.inverse {
+                        if caret == Some(i as f64) || line.inverse {
                             2
                         } else { 0 };
             }
@@ -681,8 +711,8 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
     Frame {
         cols,
         rows,
-        cells: pack_raster(&cells),
-        lines: opts.lines.then(|| to_runs(&cells, cols, rows)),
+        cells: if opts.raster { pack_raster(&cells) } else { String::new() },
+        lines: opts.lines.then(|| to_runs(&cells, cols, rows, &styled_glyphs)),
     }
 }
 
@@ -795,21 +825,31 @@ fn pack_raster(cells: &[Cell]) -> String {
     }
     STANDARD.encode(bytes)
 }
-fn to_runs(cells: &[Cell], cols: usize, rows: usize) -> Vec<Vec<Run>> {
+fn to_runs(cells: &[Cell], cols: usize, rows: usize, glyphs: &std::collections::HashMap<usize, (&str, bool)>) -> Vec<Vec<Run>> {
     let mut lines = Vec::with_capacity(rows);
     for r in 0..rows {
         let mut runs: Vec<Run> = Vec::new();
         let mut previous = None;
-        for cell in &cells[r * cols..(r + 1) * cols] {
+        for col in 0..cols {
+            let at = r * cols + col;
+            let cell = &cells[at];
+            let mut buf = [0; 4];
+            let text = match glyphs.get(&at) {
+                Some(("", _)) if col > 0 && glyphs.get(&(at - 1)).is_some_and(|g| g.1) => continue,
+                Some(("", _)) => " ",
+                Some((_, true)) if glyphs.get(&(at + 1)).is_none_or(|g| !g.0.is_empty()) => " ",
+                Some((s, _)) => s,
+                None => cell.ch.encode_utf8(&mut buf),
+            };
             let fg =
-                if cell.ch == ' ' && cell.flags & 2 == 0 {
+                if text == " " && cell.flags & 2 == 0 {
                     -1
                 } else { cell.fg };
             let style = (fg, cell.bg, cell.flags);
             if previous == Some(style) {
-                runs.last_mut().unwrap().0.push(cell.ch);
+                runs.last_mut().unwrap().0.push_str(text);
             } else {
-                runs.push((cell.ch.to_string(), hex(fg), hex(cell.bg),
+                runs.push((text.to_owned(), hex(fg), hex(cell.bg),
                         cell.flags));
                 previous = Some(style);
             }

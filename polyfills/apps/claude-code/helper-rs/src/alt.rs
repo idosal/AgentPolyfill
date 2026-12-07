@@ -15,6 +15,17 @@ fn control(role: &str) -> bool {
         "combobox" | "slider" | "menuitem" | "searchbox" | "spinbutton")
 }
 
+pub fn controls(tree: &Value) -> Vec<Value> {
+    tree["nodes"].as_array().into_iter().flatten().filter_map(|node| {
+        let role = node["role"]["value"].as_str()?;
+        let enabled = |key: &str| node["properties"].as_array().into_iter().flatten()
+            .any(|p| p["name"] == key && p["value"]["value"] == true);
+        if node["ignored"] == true || !control(role) || !enabled("focusable") || enabled("disabled") { return None; }
+        let name: String = plain_text(node["name"]["value"].as_str().unwrap_or("")).chars().take(120).collect();
+        Some(serde_json::json!({"id":node["backendDOMNodeId"].as_u64()?, "name":name, "role":role}))
+    }).collect()
+}
+
 fn shorten(text: String) -> String {
     if text.encode_utf16().count() <= 300 { return text; }
     let mut out = String::new();

@@ -2,7 +2,7 @@
 
 import type { Elements, EngineInterface, On } from 'claude-code'
 import type { SavedJson, SavedView } from '../types'
-import type { ClientPost, Display, Frame, ImageFrame, Run, UiTool, View, ViewCall } from './state'
+import type { ClientPost, Display, FocusControl, Frame, ImageFrame, Run, UiTool, View, ViewCall } from './state'
 import { discover, helper, send } from './helper'
 import { isLive, modelContext, openings, partialArgs, state, views, withheldCalls } from './state'
 import { plainText } from './consent'
@@ -36,7 +36,7 @@ const REFRESH_DELAY_MS = 80
 const TRAILING_REDRAW_MS = 250
 
 /** The header line and the Client region that draws one view's frames. */
-type ViewElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Client' | 'Image' | 'Raster' | 'Button'>
+type ViewElements = Pick<Elements['terminal'], 'Box' | 'Text' | 'Client' | 'Image' | 'Raster' | 'Button' | 'Input'>
 
 // Run flags from the renderer.
 const BOLD = 1
@@ -116,6 +116,7 @@ export function registerViewHooks(on: On) {
     }
     view.sites.add(e.requestId)
     refreshSoon($, view)
+    if (view.inputPanel && view.status === 'live') return inputPanel($, elements, view, view.inputPanel)
     return pictureBlock(elements, view, 'pane') ?? elements.Text({ dimColor: true, children: ['Starting the app view…'] })
   })
 
@@ -142,6 +143,10 @@ export function registerViewHooks(on: On) {
       view.ack = event.seq
       if (view.status !== 'live') continue
       const { seq: _seq, ...rest } = event
+      if (rest.kind === 'key' && rest.ctrl && rest.key === 'g') {
+        void showControls($, view)
+        continue
+      }
       // Claude Code pins a Client scrolled partly off the top to the top row,
       // so its rows read that many too few: add back what is hidden.
       const hidden = e.element.startsWith('app-pane-') ? 0 : view.hidden ?? 0
@@ -212,6 +217,57 @@ function heldBack(group: View[]): Set<string> {
  */
 function decided(call: ViewCall) {
   return call.allowed !== undefined || call.result !== undefined
+}
+
+async function showControls($: EngineInterface, view: View) {
+  const panel = { kind: 'controls' as const, choices: [] as FocusControl[], filter: '', loading: true }
+  view.inputPanel = panel
+  const gen = view.gen
+  $.ui.invalidate('ui.render')
+  try {
+    const result = await helper($, '/controls', { viewId: view.id, gen })
+    if (!result.ok || !Array.isArray(result.controls)) throw Error('The app controls are unavailable.')
+    panel.choices = result.controls as FocusControl[]
+  } catch {
+    if (view.inputPanel === panel) $.ui.toast('Could not read the app controls.')
+  } finally {
+    panel.loading = false
+    if (views.get(view.id) === view && view.gen === gen && view.inputPanel === panel) $.ui.invalidate('ui.render')
+  }
+}
+
+function inputPanel($: EngineInterface, {Box, Button, Input, Text}: ViewElements, view: View, panel: NonNullable<View['inputPanel']>) {
+  const gen = view.gen
+  const current = () => views.get(view.id) === view && view.gen === gen && view.status === 'live' && view.inputPanel === panel
+  const done = () => {
+    if (!current()) return
+    view.inputPanel = undefined
+    $.ui.invalidate('ui.render')
+  }
+  const cancel = Button({key:'cancel-input-' + view.id, label:'cancel', onPress:done})
+  if (panel.kind === 'insert') {
+    return Box({flexDirection:'column', children:[
+      Input({key:'text-' + view.id, rows:3, autoFocus:true, label:'Text for the focused app field',
+        submitLabel:'insert', onSubmit:value => {
+          if (!current()) return
+          send($, view, '/input', {viewId:view.id, event:{kind:'text', text:value}})
+          done()
+        }}), cancel]})
+  }
+  const matches = panel.choices.filter(c => (c.name + ' ' + c.role).toLowerCase().includes(panel.filter.toLowerCase()))
+  const focus = (control: FocusControl | undefined) => {
+    if (!control || !current()) return
+    void helper($, '/focus-control', {viewId:view.id, gen, control}).then(r => {
+      if (!r.ok && current()) $.ui.toast('That control is no longer available.')
+    }).catch(() => {}).finally(done)
+  }
+  return Box({flexDirection:'column', children:[
+    Input({key:'filter-' + view.id, value:panel.filter, label:'Find a control', autoFocus:true, submitLabel:'focus',
+      onInput:value => { if (current()) { panel.filter = value; $.ui.invalidate('ui.render') } },
+      onSubmit:value => focus(panel.choices.find(c => (c.name + ' ' + c.role).toLowerCase().includes(value.toLowerCase())))}),
+    ...matches.slice(0, 8).map(c => Button({key:'focus-' + view.id + '-' + c.id, label:c.role + ' · ' + c.name,
+      onPress:() => focus(c)})),
+    Text({dimColor:true, children:[panel.loading ? 'Reading controls…' : matches.length > 8 ? 'Type to narrow the list' : matches.length ? '' : 'No matching controls']}), cancel]})
 }
 
 function viewBlock($: EngineInterface, elements: ViewElements, view: View, fullscreen: boolean, held = false) {
@@ -297,6 +353,9 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
         use,
         reopen,
         esc,
+        active && view.status === 'live' ? Button({key:'controls-' + view.id, label:'controls', plain:true, onPress:() => void showControls($, view)}) : null,
+        active && view.status === 'live' ? Button({key:'insert-' + view.id, label:'insert text', plain:true,
+          onPress:() => {view.inputPanel = {kind:'insert'}; $.ui.invalidate('ui.render')}}) : null,
         view.display !== 'inline' && view.status === 'live' ? control('inline', 'back to the chat') : null,
         offers('fullscreen') ? control('fullscreen', 'fullscreen') : null,
         offers('pip') ? control('pip', 'pane') : null,
@@ -317,6 +376,9 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
       ...controls,
     ],
   })
+  if (view.inputPanel && active && view.display !== 'pip' && view.status === 'live') {
+    return Box({flexDirection:'column', children:[header, inputPanel($, elements, view, view.inputPanel)]})
+  }
   if (held) {
     return Box({
       flexDirection: 'column',

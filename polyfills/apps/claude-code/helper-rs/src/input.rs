@@ -233,6 +233,12 @@ impl View {
                 let (x,y,cell_h) = {let s=self.state.lock().unwrap();(s.mouse.0,s.mouse.1,s.cell_h)};
                 self.page.send("Input.dispatchMouseEvent",json!({"type":"mouseWheel","x":x,"y":y,"deltaX":0,"deltaY":num(event,"by",0.0)*3.0*cell_h})).await?;
             }
+            "text" => {
+                if let Some(text) = event["text"].as_str() {
+                    self.page.send("Input.insertText", json!({"text":text})).await?;
+                    self.capture_soon(50);
+                }
+            }
             "key" => {
                 let (key,name,mods)=key_input(event);
                 let scroll = {

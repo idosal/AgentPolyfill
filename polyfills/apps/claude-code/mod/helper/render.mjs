@@ -1,3 +1,6 @@
+import { terminalGlyphs } from './glyphs.mjs';
+const segmenter = new Intl.Segmenter();
+
 // Turns a screenshot of a view plus the text the page lays out into a grid
 // of terminal cells: a Claude Code Raster, one character and two colours
 // per cell.
@@ -22,11 +25,11 @@ const QUADRANTS = [" ", "▘", "▝", "▀", "▖", "▌", "▞", "▛", "▗", 
 
 /**
  * How cells are fitted. UI keeps flat areas calm: a glyph must beat the flat
- * colour clearly, near colours merge and colours snap to steps of 8. Photo
- * cells (inside a WebGL canvas, an image or a video) keep detail: a low bar
- * for glyphs, the fit weighing green over blue as the eye does, colours from
- * the view's palette (see "photo palettes"), and glyphs that hold from frame
- * to frame unless a clearly better one appears, so animation doesn't shimmer.
+ * colour clearly. Truecolor keeps the fitted RGB. The compact Raster rounds
+ * UI channels to multiples of 17 and gives photo cells a per-view palette.
+ * Photo cells use a lower contrast threshold and weight green over blue.
+ * A moving photo keeps its glyph while it explains most of the best fit's
+ * contrast, which keeps near-equivalent shapes from flickering.
  */
 const UI = { minGain: 45, nearTol: 10, step: 17, bgTol: 10, weights: [1, 1, 1], photo: false };
 const PHOTO = { minGain: 3, weights: [0.9, 1.8, 0.3], photo: true };
@@ -70,6 +73,10 @@ function candidates(cw, ch) {
     for (let k = 0; k < 6; k++) if (mask & (1 << k)) nf += sextArea[k];
     all.push({ ch: sextant(mask), complement: sextant(63 - mask), kind: 3, mask, nf });
   }
+  for (const cand of all) {
+    const areas = cand.nf * (cw * ch - cand.nf);
+    cand.inverseAreaProduct = areas ? 1 / areas : 0;
+  }
   const out = { list, all, hx, hy, t1, t2 };
   candidateCache.set(key, out);
   return out;
@@ -99,6 +106,8 @@ function scratchFor(cw, ch) {
       colP: new Float64Array((cw + 1) * 3),
       quad: new Float64Array(12),
       sext: new Float64Array(18),
+      sextSubsets: new Float64Array(48),
+      subsetsReady: false,
       sf: new Float64Array(3),
       T: new Float64Array(3),
       n: 0,
@@ -123,6 +132,7 @@ function gather(img, x0, y0, cw, ch, weights) {
   colP.fill(0);
   quad.fill(0);
   sext.fill(0);
+  s.subsetsReady = false;
   const d = img.data;
   const W = img.width;
   const H = img.height;
@@ -133,6 +143,7 @@ function gather(img, x0, y0, cw, ch, weights) {
     let rr = 0;
     let rg = 0;
     let rb = 0;
+    let leftR = 0, leftG = 0, leftB = 0;
     for (let x = 0; x < cw; x++) {
       const px = x0 + x < W ? x0 + x : W - 1;
       const i = (py * W + px) * 4;
@@ -146,15 +157,15 @@ function gather(img, x0, y0, cw, ch, weights) {
       colP[o] += r;
       colP[o + 1] += g;
       colP[o + 2] += b;
-      const q = qy + (x < hx ? 0 : 3);
-      quad[q] += r;
-      quad[q + 1] += g;
-      quad[q + 2] += b;
-      const e = sy + (x < hx ? 0 : 3);
-      sext[e] += r;
-      sext[e + 1] += g;
-      sext[e + 2] += b;
+      if (x + 1 === hx) {
+        leftR = rr; leftG = rg; leftB = rb;
+      }
     }
+    // Quadrants and sextants share the two halves of each scanline.
+    quad[qy] += leftR; quad[qy + 1] += leftG; quad[qy + 2] += leftB;
+    sext[sy] += leftR; sext[sy + 1] += leftG; sext[sy + 2] += leftB;
+    quad[qy + 3] += rr - leftR; quad[qy + 4] += rg - leftG; quad[qy + 5] += rb - leftB;
+    sext[sy + 3] += rr - leftR; sext[sy + 4] += rg - leftG; sext[sy + 5] += rb - leftB;
     const o = (y + 1) * 3;
     rowP[o] = rowP[o - 3] + rr;
     rowP[o + 1] = rowP[o - 2] + rg;
@@ -173,19 +184,26 @@ function gather(img, x0, y0, cw, ch, weights) {
   return s;
 }
 
-/** Fills s.sf with the fg-side sums of `cand`, and returns its fit J. */
-function fitOf(s, cand) {
-  const { rowP, colP, quad, sext, sf, T, n } = s;
-  const [w0, w1, w2] = s.w;
+/** Fills s.sf with the three foreground channel sums for this shape. */
+function foregroundSum(s, cand) {
+  const { rowP, colP, quad, sextSubsets, sf } = s;
   if (cand.kind === 3) {
-    sf[0] = sf[1] = sf[2] = 0;
-    for (let k = 0; k < 6; k++) {
-      if (cand.mask & (1 << k)) {
-        sf[0] += sext[k * 3];
-        sf[1] += sext[k * 3 + 1];
-        sf[2] += sext[k * 3 + 2];
+    // Each six-bit mask is the sum of two three-bit subsets. Share those
+    // 16 RGB sums across every sextant candidate fitted to this cell.
+    if (!s.subsetsReady) {
+      for (let group = 0; group < 2; group++) {
+        for (let mask = 1; mask < 8; mask++) {
+          const bit = mask & -mask;
+          const pixel = group * 9 + (31 - Math.clz32(bit)) * 3;
+          const rest = group * 24 + (mask ^ bit) * 3;
+          const dest = group * 24 + mask * 3;
+          for (let k = 0; k < 3; k++) sextSubsets[dest + k] = sextSubsets[rest + k] + s.sext[pixel + k];
+        }
       }
+      s.subsetsReady = true;
     }
+    const a = (cand.mask & 7) * 3, b = 24 + (cand.mask >> 3) * 3;
+    for (let k = 0; k < 3; k++) sf[k] = sextSubsets[a + k] + sextSubsets[b + k];
   } else if (cand.kind === 0) {
     sf[0] = sf[1] = sf[2] = 0;
     for (let k = 0; k < 4; k++) {
@@ -201,6 +219,12 @@ function fitOf(s, cand) {
     sf[1] = P[cand.b * 3 + 1] - P[cand.a * 3 + 1];
     sf[2] = P[cand.b * 3 + 2] - P[cand.a * 3 + 2];
   }
+}
+
+function fitOf(s, cand) {
+  foregroundSum(s, cand);
+  const {sf, T, n} = s;
+  const [w0, w1, w2] = s.w;
   const nf = cand.nf;
   const nb = n - nf;
   return (
@@ -214,24 +238,32 @@ function fitCell(img, x0, y0, cw, ch, prm) {
   return fitGathered(gather(img, x0, y0, cw, ch, prm.weights), cw, ch, prm);
 }
 
-function fitGathered(s, cw, ch, prm) {
-  const { list } = candidates(cw, ch);
+function fitGathered(s, cw, ch, prm, previous = -1, sextants = false) {
+  const { list, all } = candidates(cw, ch);
+  // A partition and its complement have the same fit with the colours swapped.
+  const count = sextants ? (all.length + list.length) / 2 : list.length;
   const { T, n, sf } = s;
   const [w0, w1, w2] = s.w;
-  const flat = (w0 * T[0] * T[0] + w1 * T[1] * T[1] + w2 * T[2] * T[2]) / n;
-  let best = -1;
-  let bestJ = flat;
-  for (let k = 0; k < list.length; k++) {
-    const J = fitOf(s, list[k]);
-    if (J > bestJ) {
-      bestJ = J;
-      best = k;
-    }
+  const meanR = T[0] / n, meanG = T[1] / n, meanB = T[2] / n;
+  const mean = pack(meanR, meanG, meanB);
+  // The decrease in mean squared error over a flat cell equals the squared
+  // distance of the foreground sum from nf * mean, divided by nf * nb.
+  let best = -1, bestGain = 0, previousGain = 0;
+  for (let k = 0; k < count; k++) {
+    const cand = all[k];
+    if (cand.kind === 0 && cand.mask > 7) continue; // Complement with swapped colours.
+    foregroundSum(s, cand);
+    const r = sf[0] - meanR * cand.nf;
+    const g = sf[1] - meanG * cand.nf;
+    const b = sf[2] - meanB * cand.nf;
+    const gain = (w0*r*r + w1*g*g + w2*b*b) * cand.inverseAreaProduct;
+    if (gain > bestGain) { bestGain = gain; best = k; }
+    if (k === previous) previousGain = gain;
   }
-  const mean = pack(T[0] / n, T[1] / n, T[2] / n);
-  if (best < 0 || (bestJ - flat) / n < prm.minGain) return { index: -1, fg: mean, bg: mean, mean };
-  const cand = list[best];
-  fitOf(s, cand);
+  if (best < 0 || bestGain < prm.minGain) return {index:-1, fg:mean, bg:mean, mean};
+  if (previous >= 0 && previousGain >= KEEP * bestGain) best = previous;
+  const cand = all[best];
+  foregroundSum(s, cand);
   const nf = cand.nf;
   const nb = n - nf;
   return {
@@ -1079,7 +1111,8 @@ export function canvasIsPhoto(img, rect, painter) {
  * @param {Array<TextLine>} texts lines reported by the page (page pixels)
  * @param {{cols:number, rows:number, cellWidth:number, cellHeight:number,
  *          pageBackground:number, photos?: Array<{x:number,y:number,w:number,h:number}>,
- *          memory?: {key?: string, glyphs?: Int16Array}, halfBlocks?:boolean}} opts
+ *          memory?: {key?: string, glyphs?: Int16Array}, halfBlocks?:boolean,
+ *          truecolor?:boolean, sextants?:boolean, lines?:boolean, raster?:boolean}} opts
  *   `photos`: boxes (page pixels) of WebGL canvases, images and videos, and of
  *   2D canvases (`canvas2d: true`), which are photos only when densely filled
  *   (see canvasIsPhoto).
@@ -1093,7 +1126,9 @@ export function composeFrame(img, texts, opts) {
   const halfBlocks = opts.halfBlocks ?? true;
   const photos = (opts.photos ?? []).filter((p) => !p.canvas2d || canvasIsPhoto(img, p, opts.painter));
   const memory = opts.memory;
-  const key = `${cols}x${rows}x${cw}x${ch}x${pageBackground}`;
+  const truecolor = Boolean(opts.truecolor);
+  const sextants = Boolean(opts.sextants);
+  const key = `${cols}x${rows}x${cw}x${ch}x${pageBackground}:${truecolor}:${sextants}`;
   let previous = null;
   if (memory) {
     if (memory.key === key && memory.glyphs) previous = memory.glyphs;
@@ -1110,26 +1145,36 @@ export function composeFrame(img, texts, opts) {
   // pixels, not the last frame, so a slow drift still gets through.)
   const still = memory
     ? (memory.ui ??= {
-        ref: new Uint8Array(cols * rows * cw * ch * 3),
+        ref: Buffer.alloc(cols * rows * cw * ch * 4),
         ch: new Uint16Array(cols * rows),
         fg: new Int32Array(cols * rows),
         bg: new Int32Array(cols * rows),
       })
     : null;
-  const uiFit = (c, r) => {
+  // Store fitted pixels in screenshot order so one native byte comparison can
+  // confirm that an entire terminal row still matches its reference pixels.
+  const stride = cols * cw * 4;
+  const bandBytes = stride * ch;
+  const pixels = still && img.width === cols * cw
+    ? Buffer.from(img.data.buffer, img.data.byteOffset, img.data.byteLength) : null;
+  const uiFit = (c, r, sameBand) => {
     const x0 = c * cw;
     const y0 = r * ch;
     const at = r * cols + c;
     if (!still) return uiCell(fitUi(img, x0, y0, cw, ch) ?? fitCell(img, x0, y0, cw, ch, UI));
     const ref = still.ref;
-    const base = at * cw * ch * 3;
+    const base = y0 * stride + x0 * 4;
+    if (sameBand && still.ch[at]) {
+      return {ch:String.fromCharCode(still.ch[at]), fg:still.fg[at], bg:still.bg[at], flags:0};
+    }
     const limit = still.ch[at] ? UI_STILL * cw * ch * 3 : -1;
     const d = img.data;
     let moved = 0;
     let pixels = 0;
-    for (let y = 0, o = base; y < ch && moved <= limit && pixels < UI_STILL_PIXELS; y++) {
+    for (let y = 0; y < ch && moved <= limit && pixels < UI_STILL_PIXELS; y++) {
+      let o = base + y * stride;
       const py = y0 + y < img.height ? y0 + y : img.height - 1;
-      for (let x = 0; x < cw; x++, o += 3) {
+      for (let x = 0; x < cw; x++, o += 4) {
         const i = (py * img.width + (x0 + x < img.width ? x0 + x : img.width - 1)) * 4;
         const delta = Math.abs(d[i] - ref[o]) + Math.abs(d[i + 1] - ref[o + 1]) + Math.abs(d[i + 2] - ref[o + 2]);
         moved += delta;
@@ -1140,13 +1185,15 @@ export function composeFrame(img, texts, opts) {
     uiScratch.prev = still.ch[at];
     const cell = uiCell(fitUi(img, x0, y0, cw, ch) ?? fitCell(img, x0, y0, cw, ch, UI));
     uiScratch.prev = 0;
-    for (let y = 0, o = base; y < ch; y++) {
+    for (let y = 0; y < ch; y++) {
+      let o = base + y * stride;
       const py = y0 + y < img.height ? y0 + y : img.height - 1;
-      for (let x = 0; x < cw; x++, o += 3) {
+      for (let x = 0; x < cw; x++, o += 4) {
         const i = (py * img.width + (x0 + x < img.width ? x0 + x : img.width - 1)) * 4;
         ref[o] = d[i];
         ref[o + 1] = d[i + 1];
         ref[o + 2] = d[i + 2];
+        ref[o + 3] = d[i + 3];
       }
     }
     still.ch[at] = cell.ch.charCodeAt(0);
@@ -1154,8 +1201,8 @@ export function composeFrame(img, texts, opts) {
     still.bg[at] = cell.bg;
     return cell;
   };
-  const quant = (c, prm = UI) => (c < 0 ? c : quantize(c, prm.step));
-  const toTerminal = (c, prm = UI) => (near(c, pageBackground, prm.bgTol) ? -1 : quant(c, prm));
+  const quant = c => (truecolor || c < 0 ? c : quantize(c, UI.step));
+  const toTerminal = c => (truecolor ? c === pageBackground : near(c, pageBackground, UI.bgTol)) ? -1 : quant(c);
   const isPhoto = (c, r) => {
     const x = (c + 0.5) * cw;
     const y = (r + 0.5) * ch;
@@ -1209,12 +1256,10 @@ export function composeFrame(img, texts, opts) {
   /** @type {{ch:string, fg:number, bg:number, flags:number, photo?:{gain:number, flat:number}}[]} */
   const cells = new Array(cols * rows);
   const { list, all } = candidates(cw, ch);
-  const sextants = Boolean(opts.sextants);
   const painter = opts.painter ?? {};
   let pal = null;
   // Full colour (`opts.truecolor`, drawn as styled text, not a Raster): photo
   // cells take free colours, with no palette and no pair budget to keep.
-  const truecolor = Boolean(opts.truecolor);
   if (photos.length && !truecolor) {
     pal = painter.palette ??= newPalette();
     for (let i = 0; i < 4096; i++) pal.hist[i] *= PALETTE_DECAY;
@@ -1248,6 +1293,9 @@ export function composeFrame(img, texts, opts) {
   }
   const paletteColor = (j) => latticeColor(pal.centers[j]);
   for (let r = 0; r < rows; r++) {
+    const start = r * bandBytes;
+    const sameBand = pixels && (r + 1) * ch <= img.height &&
+      pixels.compare(still.ref, start, start + bandBytes, start, start + bandBytes) === 0;
     for (let c = 0; c < cols; c++) {
       const x0 = c * cw;
       const y0 = r * ch;
@@ -1259,30 +1307,11 @@ export function composeFrame(img, texts, opts) {
       const prm = photos.length && isPhoto(c, r) ? PHOTO : UI;
       if (prm.photo && truecolor) {
         const s = gather(img, x0, y0, cw, ch, PHOTO.weights);
-        const fit = fitGathered(s, cw, ch, PHOTO);
         const prev = previous && !isFlatPhoto(c, r) ? previous[r * cols + c] : -2;
-        // Glyph hysteresis as in palette cells: keep last frame's shape unless clearly worse.
-        let index = fit.index;
-        if (prev >= 0 && prev !== index) {
-          const keep = fitOf(s, list[prev]);
-          const best = index >= 0 ? fitOf(s, list[index]) : 0;
-          if (index < 0 || keep >= KEEP * best) index = prev;
-        }
-        if (memory) memory.glyphs[r * cols + c] = index;
-        if (index < 0) {
-          cells[r * cols + c] = { ch: " ", fg: -1, bg: fit.mean, flags: 0 };
-          continue;
-        }
-        if (index === fit.index) {
-          cells[r * cols + c] = { ch: list[index].ch, fg: fit.fg, bg: fit.bg, flags: 0 };
-          continue;
-        }
-        const cand = list[index];
-        fitOf(s, cand);
-        const nb = s.n - cand.nf;
-        const fg = pack(s.sf[0] / cand.nf, s.sf[1] / cand.nf, s.sf[2] / cand.nf);
-        const bg = pack((s.T[0] - s.sf[0]) / nb, (s.T[1] - s.sf[1]) / nb, (s.T[2] - s.sf[2]) / nb);
-        cells[r * cols + c] = { ch: cand.ch, fg, bg, flags: 0 };
+        const fit = fitGathered(s, cw, ch, PHOTO, prev, sextants);
+        if (memory) memory.glyphs[r * cols + c] = fit.index;
+        cells[r * cols + c] = { ch:fit.index < 0 ? " " : all[fit.index].ch,
+          fg:fit.index < 0 ? -1 : fit.fg, bg:fit.bg, flags:0 };
         continue;
       }
       if (prm.photo) {
@@ -1309,7 +1338,7 @@ export function composeFrame(img, texts, opts) {
         };
         continue;
       }
-      cells[r * cols + c] = uiFit(c, r);
+      cells[r * cols + c] = uiFit(c, r, sameBand);
     }
   }
 
@@ -1456,8 +1485,22 @@ export function composeFrame(img, texts, opts) {
       cols,
       line.maxX != null ? Math.floor(line.maxX / cw) : cols,
     );
-    const chars = [...line.t];
-    if (line.caret != null && line.caret >= chars.length) chars.push(" ");
+    const styledText = opts.lines && /[^\x20-\x7e]/.test(line.t);
+    const chars = [];
+    let caret = line.caret;
+    if (styledText) {
+      let offset = 0;
+      for (const [glyph, width, units] of terminalGlyphs(line.t, segmenter)) {
+        if (line.caret != null && line.caret >= offset && line.caret < offset + units) caret = chars.length;
+        chars.push(glyph);
+        if (width === 2) chars.push("");
+        offset += units;
+      }
+      if (line.caret != null && line.caret >= offset) caret = chars.length;
+    } else {
+      for (const glyph of line.t) chars.push(glyph);
+    }
+    if (caret != null && caret >= chars.length) chars.push(" ");
     const end = Math.min(limit, col + chars.length);
     const near = exact - home < 0.5 ? home - 1 : home + 1;
     const far = near === home - 1 ? home + 1 : home - 1;
@@ -1480,17 +1523,26 @@ export function composeFrame(img, texts, opts) {
     }
     const placedEnd = Math.min(limit, col + chars.length);
     for (let c = Math.max(0, col); c < placedEnd; c++) isText[row * cols + c] = 1;
+    const textColor = parseCssColor(line.color);
     for (let i = 0; i < chars.length && col < limit; i++, col++) {
       if (col < 0) continue;
       const cell = cells[row * cols + col];
       const bgPixel = dominant(img, col * cw, row * ch, cw, ch);
       const bg = toTerminal(bgPixel);
-      const fg = quant(blend(parseCssColor(line.color), bgPixel));
+      const fg = quant(blend(textColor, bgPixel));
       let flags = 0;
       if (line.bold) flags |= BOLD;
       if (line.dim) flags |= DIM;
-      if (line.caret === i || line.inverse) flags |= INVERSE;
-      cell.ch = singleWidth(chars[i]);
+      if (caret === i || line.inverse) flags |= INVERSE;
+      const glyph = chars[i];
+      cell.ch = singleWidth(glyph.length > 1 ? String.fromCodePoint(glyph.codePointAt(0)) : glyph || " ");
+      if (styledText) {
+        cell.glyph = (glyph === "" && col === 0) || (chars[i + 1] === "" && col + 1 >= limit) ? " " : glyph;
+        cell.wide = chars[i + 1] === "" && col + 1 < limit;
+      } else {
+        delete cell.glyph;
+        delete cell.wide;
+      }
       cell.fg = fg;
       cell.bg = bg;
       cell.flags = flags;
@@ -1610,11 +1662,14 @@ function toRuns(cells, cols, rows) {
     let run = null;
     for (let c = 0; c < cols; c++) {
       const cell = cells[r * cols + c];
-      const fg = cell.ch === " " && !(cell.flags & INVERSE) ? -1 : cell.fg;
+      let glyph = cell.glyph ?? cell.ch;
+      if (glyph === "" && c > 0 && cells[r * cols + c - 1].wide) continue;
+      if (glyph === "" || (cell.wide && cells[r * cols + c + 1]?.glyph !== "")) glyph = " ";
+      const fg = glyph === " " && !(cell.flags & INVERSE) ? -1 : cell.fg;
       if (run && run.fg === fg && run.bg === cell.bg && run.flags === cell.flags) {
-        run.t += cell.ch;
+        run.t += glyph;
       } else {
-        run = { t: cell.ch, fg, bg: cell.bg, flags: cell.flags };
+        run = { t: glyph, fg, bg: cell.bg, flags: cell.flags };
         runs.push(run);
       }
     }

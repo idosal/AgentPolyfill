@@ -57,6 +57,19 @@ const MAX_TITLE_CHARS: usize = 80;
 const EXTRACT_TEXT: &str = include_str!("../js/extract_text.js");
 const CANVAS_TEXT: &str = include_str!("../js/canvas_text.js");
 /// Text read anew for this long after input (see TextCache).
+fn text_query(query: &str, canvas: bool) -> String {
+    let source = include_str!("../../mod/helper/glyphs.mjs").replacen("export function", "function", 1);
+    let lines = if canvas { "value[1]" } else { "value" };
+    format!(r#"(() => {{
+        {source}
+        const value = {query}; let segmenter;
+        for (const line of {lines}) {{
+            if (/[^\x20-\x7e]/.test(line.t)) line.glyphs = terminalGlyphs(line.t, segmenter ??= new Intl.Segmenter());
+        }}
+        return value;
+    }})()"#)
+}
+
 const TEXT_AFTER_INPUT_MS: u64 = 300;
 
 /// The DOM text a cells frame read, kept while the page's DOM counter
@@ -952,7 +965,9 @@ impl View {
         // page's text was last read (a live chart, a 3D scene): its DOM text
         // then stands, and only the canvas's own text and the page's DOM
         // counter are read again, instead of two walks of the DOM.
-        let read_canvas = || async { self.page.app_eval(CANVAS_TEXT).await.unwrap_or_else(|_| json!([-1, []])) };
+        static CANVAS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| text_query(CANVAS_TEXT, true));
+        static DOM: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| text_query(EXTRACT_TEXT, false));
+        let read_canvas = || async { self.page.app_eval(&CANVAS).await.unwrap_or_else(|_| json!([-1, []])) };
         let canvas_before = read_canvas().await;
         let dom_before = canvas_before[0].as_i64().unwrap_or(-1);
         let cached = {
@@ -962,7 +977,7 @@ impl View {
         };
         let before = match &cached {
             Some(c) => Some(join_lines(&c.dom_lines, &canvas_before[1])),
-            None => Some(self.page.app_eval(EXTRACT_TEXT).await?),
+            None => Some(self.page.app_eval(&DOM).await?),
         };
         // Playwright's scale:"css" divides CDP's clip scale by the page's
         // device scale, including a 2x image view switched back to cells.
@@ -983,7 +998,7 @@ impl View {
         let (mut texts, mut photos, dom_after) = match reused {
             Some(found) => found,
             None => {
-                let after = self.page.app_eval(&format!("[{EXTRACT_TEXT}, window.__cliPhotoRects ? window.__cliPhotoRects() : [], window.__cliDom ? window.__cliDom() : -1]")).await?;
+                let after = self.page.app_eval(&format!("[{}, window.__cliPhotoRects ? window.__cliPhotoRects() : [], window.__cliDom ? window.__cliDom() : -1]", DOM.as_str())).await?;
                 (after[0].clone(), after[1].clone(), after[2].as_i64().unwrap_or(-1))
             }
         };
@@ -1516,6 +1531,11 @@ pub async fn route(helper: &Arc<Helper>, path: &str, input: Value) -> Result<Val
 
 async fn route_view(view: &Arc<View>, path: &str, input: &Value) -> Result<Value> {
     match path {
+        "/controls" => return Ok(json!({"ok":true, "controls":crate::alt::controls(&view.page.ax_tree().await?)})),
+        "/focus-control" => {
+            view.page.focus_control(&input["control"]).await?;
+            view.capture_soon(10);
+        }
         "/input" => {
             view.set_shown(true).await;
             {
