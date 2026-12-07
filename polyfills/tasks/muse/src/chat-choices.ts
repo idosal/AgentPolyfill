@@ -39,10 +39,16 @@ function parseChoice(request: InputRequest) {
 
 type Presented = { id: string; key: string; request: InputRequest; choice: NonNullable<ReturnType<typeof parseChoice>> };
 
+export class ChoiceError extends Error {}
+
 /** Scoped to one task and its original publisher connection for the lifetime of the handle. */
 export class ChatChoices {
     private presented?: Presented;
-    private attempted = new Set<string>();
+    private attempted: Set<string>;
+
+    constructor(attempted: string[] = []) { this.attempted = new Set(attempted); }
+
+    get attemptedKeys() { return [...this.attempted]; }
 
     observe(state: TaskState) {
         const requests = state.status === 'input_required' ? state.inputRequests : undefined;
@@ -71,9 +77,9 @@ export class ChatChoices {
     // Called with the task lock held, immediately after re-reading the outstanding requests.
     take(id: unknown, label: unknown) {
         const current = this.presented;
-        if (!current || id !== current.id) throw Error('This question is no longer pending. Check the task.');
+        if (!current || id !== current.id) throw new ChoiceError('This question is no longer pending. Check the task.');
         const option = current.choice.options.find(o => o.label === label);
-        if (!option) throw Error('Select an exact displayed option for this question.');
+        if (!option) throw new ChoiceError('Select an exact displayed option for this question.');
         this.attempted.add(current.key);
         this.presented = undefined;
         return { [current.key]: { action: 'accept', content: { [current.choice.field]: option.value } } };

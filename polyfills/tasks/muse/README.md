@@ -38,6 +38,11 @@ The copy starts automatically and serves the publisher tools listed by its owner
 The copy needs no entries in `sources.json`. Muse applies its usual tool approval to
 `run_task`. Call it once for a job, then use the session handle to check or cancel it.
 
+When a job asks you to choose from a list, Muse can show the publisher’s question
+and options in chat. Choose an option to send its original value to that job.
+The copy checks the question again before sending your answer. If delivery is
+uncertain, check the same handle to see whether the job continued.
+
 Set `"ask": true` in `lib/tasks/bundle.json` to ask before serving, or
 `"combine": false` for a separate tool set and handle store. Combining copies elect the
 newest version, then the first plugin ID for a tie. A unique server uses its declared name.

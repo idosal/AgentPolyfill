@@ -12,6 +12,13 @@ They need Node 22.13 or later with SQLite. Listing jobs connects to the selected
 publisher. It can start its declared local process or contact its declared HTTP server.
 Starting a job sends that server the tool name and arguments.
 
+If a job asks a multiple-choice question, Muse shows the question and its options
+in chat. After you select an option, `reply_to_task_choice` checks the question
+again and sends the value behind your selected label. This answers the publisher’s
+question. Security approvals still go through Muse. Free-text forms and other
+unsupported questions stay pending. If delivery is uncertain, check the same
+handle. The copy records each attempted question before sending its answer.
+
 Approved copies can share one set of tools. A shared copy keeps handles, publisher
 identities, task status and results in `~/.local/share/muse/bundled-tasks/tasks.sqlite`,
 keyed by session. A separate copy uses `plugins/data/<plugin>/mcp-task-monitor/handles/`

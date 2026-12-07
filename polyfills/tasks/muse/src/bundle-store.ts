@@ -5,7 +5,15 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { TaskState } from '../../core/src/protocol.ts';
 
-export type Job = { publisher: string; fingerprint: string; state: TaskState; next: number; expires: number };
+export type Job = {
+    publisher: string;
+    fingerprint: string;
+    state: TaskState;
+    next: number;
+    expires: number;
+    /** Keys consumed before sending an answer. A cancellation sets this to null. */
+    attempted?: string[] | null;
+};
 export class Handles {
     readonly db: DatabaseSync;
     readonly session: string;

@@ -4,10 +4,12 @@ import type { Member, OwnerScope, Tool } from '../../../events/muse/src/bundle-h
 import { fingerprintOf, TasksConnection } from '../../core/src/connection.ts';
 import { TERMINAL, TOOL_NAME, type TaskState } from '../../core/src/protocol.ts';
 import { mergeServerTables, type UpstreamConfig } from '../../core/src/upstream.ts';
+import { ChatChoices, ChoiceError } from './chat-choices.ts';
+import { choiceInstructions, forwardChoice, questionDetails, replyTool } from './chat-reply.ts';
 import { Handles, type Job } from './bundle-store.ts';
 
 type Json = Record<string, unknown>;
-export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task'] as const;
+export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', replyTool.name] as const;
 type Publisher = { owner: string; native: string; source: string; cfg: UpstreamConfig };
 const failure = (message: string) => ({ text: message, isError: true });
 const unknown = () => failure('Unknown or expired handle in this session.');
@@ -46,11 +48,12 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
                 inputSchema: schema({ source, tool: stringField, arguments: { type: 'object', additionalProperties: true } }) },
             { name: 'check_task', description: 'Read the current status and result using the task handle.',
                 annotations: read, inputSchema: handle },
-            { name: 'cancel_task', description: 'Request cancellation of this task when the user asks.', inputSchema: handle }
+            { name: 'cancel_task', description: 'Request cancellation of this task when the user asks.', inputSchema: handle },
+            replyTool
         ] satisfies Tool[];
     }
     const handles = new Handles(base, session);
-    const live = new Map<string, TasksConnection>();
+    const live = new Map<string, { wire: TasksConnection; choices?: ChatChoices }>();
     const busy = new Set<string>();
     let closed = false;
     const permitted = (p: Publisher, view = current()) => !closed && isDeepStrictEqual(view.get(p.owner)?.servers[p.native], p.cfg);
@@ -63,7 +66,8 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         await wire.close();
         throw Error('This publisher does not offer Tasks on a supported revision.');
     }
-    function remember(id: string, job: Job, state: TaskState) {
+    function remember(id: string, job: Job, state: TaskState, choices?: ChatChoices) {
+        choices?.observe(state);
         job.state = state;
         job.expires = Math.min(job.expires, Date.parse(state.createdAt) + (state.ttlMs ?? 3600000));
         if (TERMINAL.has(state.status)) job.expires = Math.min(job.expires, Date.now() + 600000);
@@ -74,7 +78,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         const { status, result, error } = job.state;
         return text({ handle: id, source: p.source, status, retryAfterMs: Math.max(0, job.next - Date.now()),
             ...(result && { result }), ...(error && { error }),
-            ...(status === 'input_required' && { detail: 'The publisher needs input. Check or cancel this task.' }) });
+            ...(status === 'input_required' && questionDetails(live.get(id)?.choices)) });
     }
     async function startOrList(tool: string, args: Json) {
         const p = typeof args.source === 'string' && bySource.get(args.source);
@@ -108,9 +112,10 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             if (outcome.kind === 'result') return text({ source: p.source, status: 'completed', result: outcome.result });
             if (outcome.kind !== 'task') return failure('Unconfirmed task start. Check the publisher before retrying.');
             const job = { publisher: p.native, fingerprint: wire.fingerprint, state: outcome.task, next: 0, expires: Date.now() + 3600000 };
-            remember(id, job, outcome.task);
+            const choices = new ChatChoices();
+            remember(id, job, outcome.task, choices);
+            if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices });
             saved = true;
-            if (!TERMINAL.has(job.state.status)) live.set(id, wire);
             return result(id, p, job);
         } finally {
             if (id && !saved) handles.drop(id);
@@ -124,17 +129,28 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         if (!job) return unknown();
         const p = byNative.get(job.publisher);
         if (!p || !permitted(p) || job.fingerprint !== fingerprintOf(p.cfg)) return unavailable();
+        const reply = tool === replyTool.name;
+        let entry = live.get(id);
+        if (reply && (!entry?.wire.connected || typeof args.question_id !== 'string' ||
+            entry.choices?.display()?.question_id !== args.question_id))
+            return failure('No matching pending question for this handle. Check the task.');
         if (TERMINAL.has(job.state.status)) return result(id, p, job);
         if (busy.has(id)) return failure('A task request is in progress.');
         const cancel = tool === 'cancel_task';
-        if (!cancel && Date.now() < job.next) return result(id, p, job);
+        if (!reply && !cancel && Date.now() < job.next) return result(id, p, job);
         busy.add(id);
         try {
-            let wire = live.get(id);
-            if (!wire?.connected) {
-                wire = await connect(p);
-                live.set(id, wire);
+            if (cancel) {
+                job.attempted = null;
+                if (entry) entry.choices = undefined;
+                handles.save(id, job);
             }
+            if (!entry?.wire.connected) {
+                const wire = await connect(p);
+                entry = { wire, choices: job.attempted === null ? undefined : new ChatChoices(job.attempted) };
+                live.set(id, entry);
+            }
+            const { wire, choices } = entry;
             if (!permitted(p)) return unavailable();
             // Reconnect only to the original publisher. Verify task identity before cancelling as well as polling.
             job.next = Date.now() + Math.max(250, job.state.pollIntervalMs ?? 1000);
@@ -147,40 +163,53 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
                 return failure('The publisher returned a different or invalid task. This handle has expired.');
             }
             if (!permitted(p)) return unavailable();
-            remember(id, job, state);
-            if (TERMINAL.has(state.status)) {
+            remember(id, job, state, choices);
+            if (TERMINAL.has(state.status) || job.expires <= Date.now()) {
                 live.delete(id);
                 await wire.close();
-            } else if (cancel && job.expires > Date.now()) {
+                if (job.expires <= Date.now()) return unknown();
+                return reply ? failure('This question is no longer pending. Check the task.') : result(id, p, job);
+            }
+            if (reply && choices) {
+                return await forwardChoice(choices, args, wire, state.taskId, () => {
+                    // A successor must know this key was attempted even if the process loses the acknowledgement.
+                    job.attempted = choices.attemptedKeys;
+                    job.next = 0;
+                    handles.save(id, job);
+                });
+            }
+            if (cancel) {
                 await wire.cancelTask(state.taskId);
                 return text({ handle: id, cancellationRequested: true });
             }
-            return job.expires > Date.now() ? result(id, p, job) : unknown();
+            return result(id, p, job);
         } finally { busy.delete(id); }
     }
     const timer = setInterval(() => {
         handles.prune();
-        for (const [id, wire] of live) if (!busy.has(id) && !handles.exists(id)) {
+        for (const [id, { wire }] of live) if (!busy.has(id) && !handles.exists(id)) {
             live.delete(id);
             void wire.close();
         }
     }, 30000).unref();
     return {
-        instructions: 'Use list_task_tools to read a publisher’s schemas. Call run_task once and use check_task on its handle. Cancel only when asked.',
+        instructions: 'Use list_task_tools to read a publisher’s schemas. Call run_task once and use check_task on its handle. Cancel only when asked. ' + choiceInstructions +
+            ' Use request_user_input for chat choices. If the buttons cannot show every label exactly, show all options in chat and wait for an exact answer.',
         tools: specs,
         async call(tool: string, args: Json) {
             try {
                 if (tool === 'list_task_tools' || tool === 'run_task') return await startOrList(tool, args);
-                if (tool === 'check_task' || tool === 'cancel_task') return await follow(tool, args);
+                if (tool === 'check_task' || tool === 'cancel_task' || tool === replyTool.name) return await follow(tool, args);
                 return failure('Unknown Tasks tool.');
-            } catch {
+            } catch (err) {
+                if (err instanceof ChoiceError) return failure(err.message);
                 return failure('The request could not be confirmed. If you started a job, check the publisher before retrying.');
             }
         },
         async close() {
             closed = true;
             clearInterval(timer);
-            await Promise.allSettled([...live.values()].map(wire => wire.close()));
+            await Promise.allSettled([...live.values()].map(({ wire }) => wire.close()));
             handles.close();
         }
     };

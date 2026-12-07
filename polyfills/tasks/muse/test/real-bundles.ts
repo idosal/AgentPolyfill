@@ -50,7 +50,7 @@ async function inspect(full: boolean) {
             const events = tools('plugin:' + owner + ':events-copy');
             const active = full ? tools('plugin:mcp-task-monitor:tasks') : copy;
             if (active.includes('run_task') && events.includes('list_event_types')) {
-                assert.deepEqual([...active].sort(), expected);
+                assert.deepEqual([...active].sort(), full ? expected : [...expected, 'reply_to_task_choice'].sort());
                 assert.ok(!events.some(tool => expected.includes(tool)));
                 if (full) assert.deepEqual(copy, []);
                 console.log(`${full ? 'Full Tasks' : 'Bundled Tasks'}: ${active.join(', ')}. Events: ${events.length} tools.` +
@@ -88,8 +88,8 @@ try {
     await inspect(false);
     const { installed } = p.command('plugins', 'install', join(adapter, 'plugin'));
     const market = JSON.parse(readFileSync(join(repo, 'muse-marketplace.json'), 'utf8'));
-    assert.equal(installed.package_sha256, market.plugins.find(x => x.name === 'mcp-task-monitor').integrity.digest);
     p.command('plugins', 'approve', 'mcp-task-monitor');
     await inspect(true);
+    assert.equal(installed.package_sha256, market.plugins.find(x => x.name === 'mcp-task-monitor').integrity.digest);
     console.log('PASS: both native inventories, full package digest, 0 model turns.');
 } finally { p.close(); }

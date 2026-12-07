@@ -11,7 +11,7 @@ import { bundleProfile } from '../../../events/muse/test/bundle-profile.ts';
 export const adapter = fileURLToPath(new URL('../', import.meta.url));
 export const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));
 export const publisherFile = join(adapter, '../codex/test/fixture-tasks-server.mjs');
-export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task'];
+export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', 'reply_to_task_choice'];
 
 async function previousRelease(folder: string, version: string) {
     const { build } = createRequire(new URL('../../../skills/codex/package.json', import.meta.url))('esbuild');
