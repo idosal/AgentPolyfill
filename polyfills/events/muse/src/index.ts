@@ -76,7 +76,7 @@ async function authorize(request: Request, env: HubEnv, secretName: 'READER_KEY'
 }
 
 export default {
-    async fetch(request: Request, env: HubEnv): Promise<Response> {
+    async fetch(request: Request, env: HubEnv, ctx: ExecutionContext): Promise<Response> {
         const url = new URL(request.url);
         const off = env.MCP_EVENTS_OFF === '1';
 
@@ -100,9 +100,10 @@ export default {
             if (env.WAKE_KV) {
                 const signal = await env.WAKE_KV.get('wake_signal');
                 const headers = { 'cache-control': 'no-store' };
-                return signal && HOOK_RE.test(signal)
-                    ? Response.json({ signal }, { headers })
-                    : new Response(null, { status: 204, headers });
+                if (!signal || !HOOK_RE.test(signal)) return new Response(null, { status: 204, headers });
+                const stub = env.HUB.get(env.HUB.idFromName('default'));
+                ctx.waitUntil(stub.markWakeDelivered(signal));
+                return Response.json({ signal }, { headers });
             }
             return env.HUB.get(env.HUB.idFromName('default')).fetch(request, { signal: request.signal });
         }

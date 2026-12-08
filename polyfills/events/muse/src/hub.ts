@@ -20,7 +20,7 @@ import { BATCH_RE, handleMcpRequest, type ToolResult } from './mcp-server.ts';
 
 export interface HubEnv {
     HUB: DurableObjectNamespace<MuseEventsHub>;
-    /** Optional KV namespace for serving GET /wake statelessly without waking the Durable Object. */
+    /** Optional KV namespace for serving idle GET /wake without waking the Durable Object. */
     WAKE_KV?: KVNamespace;
     READER_KEY?: string;
     ADMIN_KEY?: string;
@@ -42,6 +42,7 @@ export interface HubEnv {
     MIN_POLL_MS?: string;
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
+    UNFETCHED_BATCH_TTL_MS?: string;
     HELD_BATCH_TTL_MS?: string;
     MAX_PENDING_EVENTS?: string;
     WEBHOOK_START_TIMEOUT_MS?: string;
@@ -97,7 +98,10 @@ type AttemptState = {
     last: number;
     held?: boolean;
     signals: string[];
-    nextRetryAt: number;
+    offeredAt: number | null;
+    deliveredAt: number | null;
+    nextRetryAt: number | null;
+    batchFrozen: boolean;
 };
 
 type DeliveryStatus = {
@@ -169,7 +173,7 @@ type TraceFields = {
     watch?: Pick<WatchRow, 'server' | 'id'>;
     seq?: number;
     batch?: string;
-    detail?: 'reader' | 'operator' | 'timeout' | 'backlog' | 'terminated' | 'invalid_payload';
+    detail?: 'reader' | 'operator' | 'timeout' | 'backlog' | 'terminated' | 'invalid_payload' | 'wake_kv_put' | 'wake_kv_delete';
 };
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
@@ -267,6 +271,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     readonly #refreshing = new Map<string, Promise<ServerAuth>>();
     readonly #pollClients = new Map<string, { url: string; authHash: string; client: UpstreamMcpClient }>();
     readonly #wakeWaiters = new Map<WakeWaiter, number>();
+    #wakeKvWrites = Promise.resolve();
 
     constructor(ctx: DurableObjectState, env: HubEnv) {
         super(ctx, env);
@@ -381,7 +386,20 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 "UPDATE watches SET refresh_before_ms = ? WHERE status = 'starting' AND mode = 'webhook' AND refresh_before_ms IS NULL RETURNING id",
                 Date.now()
             ).toArray();
-            if (recovered.length || this.#getAttempt()?.held) await this.#scheduleNextAlarm();
+            const attempt = this.#getAttempt();
+            if (attempt && attempt.offeredAt === undefined) {
+                // Legacy offers did not persist pickup. Keep the current signal and freeze its original range.
+                const signal = attempt.signals.at(-1);
+                this.#setAttempt({
+                    ...attempt,
+                    offeredAt: signal ? Number(this.#getMeta('last_wake_ms') ?? Date.now()) : null,
+                    deliveredAt: null,
+                    nextRetryAt: signal && !attempt.held ? null : attempt.nextRetryAt,
+                    batchFrozen: !!signal
+                });
+                if (signal && !attempt.held && canOfferMuseWake(this.env)) this.#syncWakeKv(signal);
+            }
+            if (recovered.length || attempt) await this.#scheduleNextAlarm();
         });
     }
 
@@ -528,6 +546,13 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         );
     }
 
+    #batchEventSequences(from: number): number[] {
+        return this.#sql.exec<{ seq: number }>(
+            "SELECT seq FROM events WHERE kind = 'event' AND seq >= ? ORDER BY seq LIMIT ?",
+            from, MAX_WAKE_EVENTS
+        ).toArray().map((row) => row.seq);
+    }
+
     #appendEvent(watch: WatchRow, occ: Occurrence): number | null {
         if (!occ || occ.name !== watch.event || typeof occ.eventId !== 'string' || !occ.eventId) return null;
         const seen: string[] = JSON.parse(watch.seen_json || '[]');
@@ -566,12 +591,18 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     }
 
     #markBatchWindow(): void {
+        const attempt = this.#getAttempt();
+        if (attempt && !attempt.batchFrozen && !attempt.held) {
+            const last = this.#batchEventSequences(attempt.first).filter((seq) => seq - attempt.first < MAX_BATCH_SPAN).at(-1);
+            if (last !== undefined && last > attempt.last) this.#setAttempt({ ...attempt, last });
+            return;
+        }
         const batchMs = envInt(this.env.BATCH_MS, 250, 10, 60_000);
         const existing = Number(this.#getMeta('batch_due_ms') ?? '0');
         if (!existing) {
             const due = Date.now() + batchMs;
             this.#setMeta('batch_due_ms', String(due));
-            if (this.#wakeDue(Date.now(), this.#getAttempt()) === due) {
+            if (this.#wakeDue(Date.now(), attempt) === due) {
                 // An existing alarm can be awaiting a slow upstream. Keep the batch window independent of it.
                 // The persisted alarm also covers object restarts.
                 this.ctx.waitUntil(this.#offerAfterBatchWindow(due));
@@ -627,9 +658,12 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         if (!canOfferMuseWake(this.env)) return null;
         if (attempt?.held) {
             // nextRetryAt is the final offer deadline, including for holds saved by older versions.
-            return attempt.nextRetryAt + envInt(this.env.HELD_BATCH_TTL_MS, DEFAULT_HELD_BATCH_TTL_MS, 1000, DAY_MS);
+            return attempt.nextRetryAt! + envInt(this.env.HELD_BATCH_TTL_MS, DEFAULT_HELD_BATCH_TTL_MS, 1000, DAY_MS);
         }
         if (!attempt && !this.#pendingCount()) return null;
+        if (attempt && attempt.offeredAt !== null && attempt.deliveredAt === null) {
+            return attempt.offeredAt + envInt(this.env.UNFETCHED_BATCH_TTL_MS, DAY_MS, 1000, RETENTION_DAYS * DAY_MS);
+        }
         if (attempt?.signals.length === MAX_WAKE_OFFERS) return attempt.nextRetryAt;
 
         const due = attempt?.nextRetryAt ?? Number(this.#getMeta('batch_due_ms') ?? '0');
@@ -646,21 +680,22 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         let attempt = this.#getAttempt();
         const due = this.#wakeDue(now, attempt);
         if (due === null || due > now) return;
-        if (attempt?.held) {
+        if (attempt && (attempt.held || (attempt.offeredAt !== null && attempt.deliveredAt === null))) {
             this.#expireAttempt(attempt);
-            return;
+            attempt = null;
+            const nextDue = this.#wakeDue(now, null);
+            if (nextDue === null || nextDue > now) {
+                this.#syncWakeKv(null);
+                return;
+            }
         }
         if (!attempt) {
             // Notices alone never wake Muse. Include notices between events in the same batch.
-            const rows = this.#sql.exec<{ seq: number }>(
-                "SELECT seq FROM events WHERE kind = 'event' AND seq > ? ORDER BY seq LIMIT ?",
-                this.#getThrough(),
-                MAX_WAKE_EVENTS
-            ).toArray();
-            if (!rows.length) return;
-            const first = rows[0]!.seq;
-            const last = rows.filter((row) => row.seq - first < MAX_BATCH_SPAN).at(-1)!.seq;
-            attempt = { first, last, signals: [], nextRetryAt: now };
+            const seqs = this.#batchEventSequences(this.#getThrough() + 1);
+            if (!seqs.length) return;
+            const first = seqs[0]!;
+            const last = seqs.filter((seq) => seq - first < MAX_BATCH_SPAN).at(-1)!;
+            attempt = { first, last, signals: [], offeredAt: null, deliveredAt: null, nextRetryAt: null, batchFrozen: false };
         }
 
         if (attempt.signals.length === MAX_WAKE_OFFERS) {
@@ -677,9 +712,6 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             return;
         }
 
-        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 30_000, 10, 300_000);
-        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 300_000, 10, 3600_000);
-        const wait = Math.min(retryMaxMs, retryBaseMs * 2 ** attempt.signals.length);
         const signal = randomHex(16);
         const batch = this.#batchRef(attempt.first, attempt.last);
         this.#expireWakeWaiters(now);
@@ -687,14 +719,15 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             this.#setAttempt({
                 ...attempt,
                 signals: [...attempt.signals, signal],
-                nextRetryAt: now + wait
+                offeredAt: now,
+                deliveredAt: null,
+                nextRetryAt: null
             });
             if (attempt.signals.length === 0) {
                 this.#setWakes([...this.#getWakes().filter((time) => time > now - HOUR_MS), now]);
             }
             this.#setMeta('last_wake_ms', String(now));
             this.#trace('wake_offer', 'created', { batch });
-            if (this.#wakeWaiters.size) this.#trace('wake_delivered', 'delivered', { batch });
         });
         this.#syncWakeKv(signal);
         for (const finish of this.#wakeWaiters.keys()) finish(signal);
@@ -703,9 +736,10 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     #syncWakeKv(signal: string | null): void {
         const kv = this.env.WAKE_KV;
         if (!kv) return;
-        this.ctx.waitUntil(
-            (signal ? kv.put('wake_signal', signal) : kv.delete('wake_signal')).catch(() => {})
-        );
+        this.#wakeKvWrites = this.#wakeKvWrites
+            .then(() => signal ? kv.put('wake_signal', signal) : kv.delete('wake_signal'))
+            .catch(() => this.#trace('delivery', 'error', { detail: signal ? 'wake_kv_put' : 'wake_kv_delete' }));
+        this.ctx.waitUntil(this.#wakeKvWrites);
     }
 
     #expireWakeWaiters(now: number): void {
@@ -735,7 +769,25 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 abort.addEventListener('abort', cancel, { once: true });
             });
         }
-        return signal ? Response.json({ signal }, { headers }) : new Response(null, { status: 204, headers });
+        if (!signal) return new Response(null, { status: 204, headers });
+        await this.markWakeDelivered(signal);
+        return Response.json({ signal }, { headers });
+    }
+
+    async markWakeDelivered(signal: string): Promise<void> {
+        const attempt = this.#getAttempt();
+        if (!canOfferMuseWake(this.env) || !attempt || attempt.held || attempt.deliveredAt !== null ||
+            attempt.signals.at(-1) !== signal) return;
+
+        const now = Date.now();
+        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, this.env.WAKE_KV ? 90_000 : 30_000, 10, 300_000);
+        const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 300_000, 10, 3600_000);
+        const wait = Math.min(retryMaxMs, retryBaseMs * 2 ** (attempt.signals.length - 1));
+        this.ctx.storage.transactionSync(() => {
+            this.#setAttempt({ ...attempt, batchFrozen: true, deliveredAt: now, nextRetryAt: now + wait });
+            this.#trace('wake_delivered', 'delivered', { batch: this.#batchRef(attempt.first, attempt.last) });
+        });
+        await this.#scheduleNextAlarm();
     }
 
     #finishAttempt(attempt: AttemptState): void {
@@ -746,13 +798,15 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
     #expireAttempt(attempt: AttemptState): void {
         const batch = this.#batchRef(attempt.first, attempt.last);
+        const notice = `Unacknowledged batch ${batch} expired. Its events remain in the inbox for manual review.`;
         this.ctx.storage.transactionSync(() => {
             this.#sql.exec('INSERT INTO expired_batches (last_seq) VALUES (?)', attempt.last);
             this.#finishAttempt(attempt);
             this.#setDeliveryStatus({
                 ...this.#getDeliveryStatus(),
-                lastError: `Unacknowledged batch ${batch} expired. Its events remain in the inbox for manual review.`
+                lastError: notice
             });
+            this.#appendNotice(null, notice);
             this.#trace('delivery', 'expired', { batch });
         });
     }
@@ -1476,7 +1530,9 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             held: !!attempt?.held,
             heldBatch: attempt?.held ? this.#batchRef(attempt.first, attempt.last) : null,
             offers: attempt?.signals.length ?? 0,
-            nextRetryAt: this.#wakeDue(Date.now(), attempt),
+            nextRetryAt: attempt?.offeredAt != null && attempt.deliveredAt === null && !attempt.held
+                ? null
+                : this.#wakeDue(Date.now(), attempt),
             lastAcknowledgedAt: status.lastAcknowledgedAt,
             lastAcknowledgedBy: status.lastAcknowledgedBy,
             lastError: status.lastError,
@@ -1569,6 +1625,9 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 if (autoAck) {
                     this.#acknowledge(attempt, 'reader');
                     await this.#scheduleNextAlarm();
+                } else if (!attempt.batchFrozen) {
+                    // A read can arrive while the KV pickup notification is still in flight.
+                    this.#setAttempt({ ...attempt, batchFrozen: true });
                 }
                 return result;
             }
@@ -2187,13 +2246,18 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
 
     async #handleDeliveryRetry(): Promise<Response> {
         const attempt = this.#getAttempt();
-        if (attempt) {
-            this.#setAttempt({ ...attempt, held: false, signals: [], nextRetryAt: Date.now() });
+        const now = Date.now();
+        const awaitingPickup = attempt && !attempt.held && attempt.offeredAt !== null && attempt.deliveredAt === null;
+        if (attempt && !awaitingPickup) {
+            this.#setAttempt({ ...attempt, held: false, signals: [], offeredAt: null, deliveredAt: null, nextRetryAt: now });
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
-        this.#advanceWakeOffer();
-        const current = this.#getAttempt();
-        this.#syncWakeKv(current && !current.held ? current.signals.at(-1) ?? null : null);
+        if (awaitingPickup && (this.#wakeDue(now, attempt) ?? 0) > now) {
+            this.#syncWakeKv(attempt.signals.at(-1)!);
+        } else {
+            this.#advanceWakeOffer();
+            if (attempt && !awaitingPickup && !this.#getAttempt()?.signals.length) this.#syncWakeKv(null);
+        }
         await this.#scheduleNextAlarm();
         return Response.json({ ok: true, delivery: this.#deliveryHealth() });
     }

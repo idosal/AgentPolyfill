@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -456,10 +456,11 @@ async function awaitWake(origin: string, previous?: string): Promise<string> {
     return signal!;
 }
 
-async function startWorker(vars: Record<string, string>, reuseStorage?: string, reusePort?: number): Promise<{ origin: string; stop: () => Promise<void> }> {
+async function startWorker(vars: Record<string, string>, reuseStorage?: string, reusePort?: number, config?: string): Promise<{ origin: string; stop: () => Promise<void> }> {
     const port = reusePort ?? await freePort();
     const persist = reuseStorage ?? mkdtempSync(join(tmpdir(), 'muse-worker-test-'));
     const args = ['dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', persist, '--log-level', 'error'];
+    if (config) args.push('--config', config);
     for (const [k, v] of Object.entries(vars)) args.push('--var', `${k}:${v}`);
     const child: ChildProcess = spawn(wranglerBin, args, {
         cwd: workerRoot,
@@ -497,6 +498,73 @@ async function startWorker(vars: Record<string, string>, reuseStorage?: string, 
                 await stopped;
             }
             if (!reuseStorage) rmSync(persist, { recursive: true, force: true });
+        }
+    };
+}
+
+async function startWakeKvFixture() {
+    let signal: string | null = null;
+    const writes: string[] = [];
+    let beforeWrite: ((method: string) => void | Promise<void>) | undefined;
+    const server = createServer(async (req, res) => {
+        if (req.method === 'GET') {
+            res.writeHead(signal === null ? 204 : 200).end(signal);
+            return;
+        }
+        const method = req.method!;
+        writes.push(method);
+        try {
+            await beforeWrite?.(method);
+            signal = method === 'PUT' ? await readBody(req) : null;
+            res.writeHead(204).end();
+        } catch {
+            res.writeHead(500).end();
+        }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const dir = mkdtempSync(join(tmpdir(), 'muse-kv-test-'));
+    const config = join(dir, 'wrangler.jsonc');
+    const original = readFileSync(join(workerRoot, 'wrangler.jsonc'), 'utf8');
+    writeFileSync(config, original.replace('"src/index.ts"', '"entry.mjs"'));
+    writeFileSync(join(dir, 'entry.mjs'), `
+        import worker, { MuseEventsHub as Hub } from ${JSON.stringify(join(workerRoot, 'src/index.ts'))};
+        const call = async (method, body) => {
+            const response = await fetch(${JSON.stringify(origin)}, { method, body });
+            if (!response.ok) throw new Error('private KV failure details');
+            return response.status === 204 ? null : response.text();
+        };
+        const WAKE_KV = {
+            get: () => call('GET'),
+            put: (_, value) => call('PUT', value),
+            delete: () => call('DELETE')
+        };
+        export class MuseEventsHub extends Hub {
+            constructor(ctx, env) { super(ctx, { ...env, WAKE_KV }); }
+        }
+        export default {
+            fetch(request, env, ctx) {
+                return worker.fetch(request, {
+                    ...env, WAKE_KV,
+                    get HUB() {
+                        if (request.headers.has('x-test-no-hub')) throw new Error('Accessed HUB');
+                        return env.HUB;
+                    }
+                }, ctx);
+            }
+        };
+    `);
+    return {
+        config,
+        writes,
+        get signal() { return signal; },
+        set signal(value) { signal = value; },
+        set beforeWrite(value: typeof beforeWrite) { beforeWrite = value; },
+        async close() {
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            rmSync(dir, { recursive: true, force: true });
         }
     };
 }
@@ -551,6 +619,22 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
         await upstream?.close();
         await oauthSrv?.close();
     });
+
+    async function fetchDelivery(origin: string) {
+        const response = await fetch(origin + '/admin/servers', { headers: { authorization: 'Bearer ' + adminKey } });
+        assert.equal(response.status, 200);
+        return (await response.json() as {
+            delivery: { batch: string | null; pending: number; held: boolean; offers: number; nextRetryAt: number | null };
+        }).delivery;
+    }
+
+    async function fetchTraces(origin: string) {
+        const response = await fetch(origin + '/admin/traces', { headers: { authorization: 'Bearer ' + adminKey } });
+        assert.equal(response.status, 200);
+        return (await response.json() as {
+            traces: Array<{ hop: string; status: string; detail: string | null; batch: string | null }>;
+        }).traces;
+    }
 
     test('auth separation (READER_KEY vs ADMIN_KEY), origin guard, and tool listing', async () => {
         assert.deepEqual(await (await fetch(`${worker.origin}/healthz`)).json(), { ok: true, off: false });
@@ -797,6 +881,164 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
         assert.deepEqual(JSON.parse(ack.content[0]!.text), { acknowledged: true });
     });
 
+    test('KV offers wait for pickup, coalesce queued events, and serialize and trace KV writes', async (t) => {
+        const source = await startModernUpstream();
+        const kv = await startWakeKvFixture();
+        const deleteGate = gate();
+        let instance: Awaited<ReturnType<typeof startWorker>> | undefined;
+        t.after(async () => {
+            deleteGate.open();
+            await instance?.stop();
+            await kv.close();
+            await source.close();
+        });
+        instance = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ fixture: { url: source.url } }),
+            MUSE_WAKE_SIGNALS: '1', WAKE_GAP_S: '1', BATCH_MS: '25', RETRY_BASE_MS: '250', RETRY_MAX_MS: '300'
+        }, undefined, undefined, kv.config);
+        const { origin } = instance;
+        const tool = (name: string, args: Record<string, unknown>) => callTool(origin, readerKey, name, args);
+        const watched = await tool('watch_event', { server: 'fixture', event: 'deploy.finished', arguments: { env: 'test' } });
+        assert.ok(!watched.isError, watched.content[0]!.text);
+        const idlePoll = () => fetch(origin + '/wake?wait=15', { headers: { 'x-test-no-hub': '1' } });
+        assert.equal((await idlePoll()).status, 204);
+        kv.signal = 'malformed';
+        assert.equal((await idlePoll()).status, 204);
+        kv.signal = null;
+
+        const send = async (eventId: string) => {
+            const response = await source.sendWebhook(0, { eventId });
+            assert.equal(response.status, 200);
+            await response.body?.cancel();
+        };
+        await send('first');
+        await until(() => kv.signal !== null);
+        const first = kv.signal;
+        const initial = await fetchDelivery(origin);
+        await send('second');
+        // With the previous retry policy all four offers would have run by now.
+        await sleep(3500);
+        await send('third');
+        const coalesced = await fetchDelivery(origin);
+        assert.notEqual(coalesced.batch, initial.batch);
+        assert.equal(coalesced.pending, 3);
+        assert.equal(coalesced.held, false);
+        assert.equal(coalesced.offers, 1);
+        assert.equal(coalesced.nextRetryAt, null);
+        assert.equal(kv.signal, first);
+        assert.deepEqual(kv.writes, ['PUT']);
+        assert.equal((await fetchTraces(origin)).filter((trace) => trace.hop === 'wake_delivered').length, 0);
+
+        const pickupTime = Date.now();
+        assert.equal(await getWake(origin), first);
+        assert.equal(await getWake(origin), first);
+        await until(async () => (await fetchTraces(origin)).some((trace) => trace.hop === 'wake_delivered'));
+        const delivered = await fetchDelivery(origin);
+        assert.ok(delivered.nextRetryAt && delivered.nextRetryAt >= pickupTime + 250);
+        assert.equal((await fetchTraces(origin)).filter((trace) => trace.hop === 'wake_delivered').length, 1);
+        await send('after-pickup');
+        await until(() => kv.signal !== first && kv.signal !== null);
+        const retry = kv.signal;
+        assert.equal((await fetchDelivery(origin)).nextRetryAt, null, 'the retry also waits for pickup');
+        assert.equal(await getWake(origin), retry);
+        await until(async () => (await fetchTraces(origin)).filter((trace) => trace.hop === 'wake_delivered').length === 2);
+        const result = await tool('read_batch', { signal: retry });
+        const batch = JSON.parse(result.content[0]!.text);
+        assert.deepEqual(batch.untrustedEvents.map((event: { eventId: string }) => event.eventId), ['first', 'second', 'third']);
+        assert.equal(batch.batch, coalesced.batch);
+
+        kv.beforeWrite = (method) => { if (method === 'DELETE') return deleteGate.promise; };
+        const ack = await tool('ack_batch', { signal: retry });
+        assert.equal(ack.isError, undefined);
+        await until(() => kv.writes.includes('DELETE'));
+        await until(async () => (await fetchTraces(origin)).filter((trace) => trace.hop === 'wake_offer').length === 3);
+        await sleep(75);
+        assert.deepEqual(kv.writes, ['PUT', 'PUT', 'DELETE']);
+        deleteGate.open();
+        await until(() => kv.signal !== retry && kv.signal !== null);
+        assert.deepEqual(kv.writes, ['PUT', 'PUT', 'DELETE', 'PUT']);
+        const next = kv.signal;
+        assert.equal(await getWake(origin), next);
+        const nextRead = await tool('read_batch', { signal: next });
+        assert.deepEqual(JSON.parse(nextRead.content[0]!.text).untrustedEvents.map((event: { eventId: string }) => event.eventId), ['after-pickup']);
+
+        kv.beforeWrite = () => { throw new Error('fixture write failed'); };
+        assert.equal((await tool('ack_batch', { signal: next })).isError, undefined);
+        await send('failed-put');
+        let errors: Awaited<ReturnType<typeof fetchTraces>> = [];
+        await until(async () => {
+            errors = (await fetchTraces(origin)).filter((trace) => trace.hop === 'delivery' && trace.status === 'error');
+            return errors.length === 2;
+        });
+        assert.deepEqual(errors.map((trace) => trace.detail), ['wake_kv_put', 'wake_kv_delete']);
+        assert.doesNotMatch(JSON.stringify(errors), /private KV failure details/);
+
+        kv.beforeWrite = undefined;
+        const recovered = await fetch(origin + '/admin/delivery/retry', {
+            method: 'POST', headers: { authorization: 'Bearer ' + adminKey }
+        });
+        assert.equal(recovered.status, 200);
+        await until(() => kv.signal !== next && kv.signal !== null);
+        assert.equal((await fetchDelivery(origin)).offers, 1);
+        const finalSignal = await getWake(origin);
+        assert.equal((await tool('ack_batch', { signal: finalSignal })).isError, undefined);
+        await until(() => kv.signal === null);
+        assert.equal((await idlePoll()).status, 204);
+    });
+
+    test('an unfetched KV offer expires at its safety TTL and leaves an inbox notice', async (t) => {
+        const source = await startModernUpstream();
+        const kv = await startWakeKvFixture();
+        let instance: Awaited<ReturnType<typeof startWorker>> | undefined;
+        t.after(async () => {
+            await instance?.stop();
+            await kv.close();
+            await source.close();
+        });
+        instance = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ fixture: { url: source.url } }),
+            MUSE_WAKE_SIGNALS: '1', WAKE_GAP_S: '1', BATCH_MS: '25', UNFETCHED_BATCH_TTL_MS: '1500'
+        }, undefined, undefined, kv.config);
+        const { origin } = instance;
+        const tool = (name: string, args: Record<string, unknown> = {}) => callTool(origin, readerKey, name, args);
+        const watched = await tool('watch_event', { server: 'fixture', event: 'deploy.finished', arguments: { env: 'test' } });
+        assert.ok(!watched.isError, watched.content[0]!.text);
+        const offer = async (eventId: string) => {
+            const response = await source.sendWebhook(0, { eventId });
+            assert.equal(response.status, 200);
+            await response.body?.cancel();
+            await until(() => kv.signal !== null);
+        };
+        await offer('abandoned');
+        const active = await fetchDelivery(origin);
+        assert.ok(active.batch);
+        assert.equal(active.pending, 1);
+        assert.equal(active.nextRetryAt, null);
+        await until(() => kv.signal === null);
+        assert.deepEqual(kv.writes, ['PUT', 'DELETE']);
+        assert.equal(await getWake(origin), null);
+        const expired = await fetchDelivery(origin);
+        assert.equal(expired.pending, 0);
+        assert.equal(expired.held, false);
+        const traces = await fetchTraces(origin);
+        assert.ok(traces.some((trace) => trace.status === 'expired' && trace.batch === active.batch));
+        assert.ok(!traces.some((trace) => trace.hop === 'wake_delivered' || trace.status === 'held'));
+        const inbox = await tool('recent_events');
+        const { untrustedEvents } = JSON.parse(inbox.content[0]!.text);
+        assert.ok(untrustedEvents.some((row: { kind?: string; text?: string }) =>
+            row.kind === 'notice' && row.text?.includes(active.batch!)));
+        assert.deepEqual(kv.writes, ['PUT', 'DELETE'], 'the expiry notice alone creates no wake');
+
+        await offer('picked-up');
+        const pickupTime = Date.now();
+        const signal = await getWake(origin);
+        await until(async () => (await fetchDelivery(origin)).nextRetryAt !== null);
+        assert.ok((await fetchDelivery(origin)).nextRetryAt! >= pickupTime + 90_000);
+        assert.equal((await tool('ack_batch', { signal })).isError, undefined);
+    });
+
     test('poll delivery preserves cursors and an unacknowledged batch can be retried or accepted', async () => {
         const watched = await callTool(worker.origin, readerKey, 'watch_event', {
             server: 'mock',
@@ -819,6 +1061,8 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
             data: { count: 1 }
         });
         const initialSignal = await awaitWake(worker.origin);
+        let lastSignal = initialSignal;
+        for (let i = 1; i < 4; i++) lastSignal = await awaitWake(worker.origin, lastSignal);
         const deliveryHealth = async () => {
             const res = await fetch(worker.origin + '/admin/servers', { headers: { authorization: 'Bearer ' + adminKey } });
             assert.equal(res.status, 200);
@@ -913,6 +1157,8 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
             const original = await callTool(first.origin, readerKey, 'read_batch', { signal: oldSignal });
             expiredBatch = JSON.parse(original.content[0]!.text).batch;
             await sendEvent('newer');
+            let lastSignal = oldSignal;
+            for (let i = 1; i < 4; i++) lastSignal = await awaitWake(first.origin, lastSignal);
             await until(async () => (await deliveryHealth(first.origin)).held);
             const held = await deliveryHealth(first.origin);
             assert.equal(held.heldBatch, expiredBatch);
@@ -941,6 +1187,9 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
             assert.match(staleAck.content[0]!.text, /expired before acknowledgment/);
             const inbox = await callTool(resumed.origin, readerKey, 'recent_events');
             assert.match(inbox.content[0]!.text, /unanswered/);
+            const { untrustedEvents } = JSON.parse(inbox.content[0]!.text);
+            assert.ok(untrustedEvents.some((row: { kind?: string; text?: string }) =>
+                row.kind === 'notice' && row.text?.includes(expiredBatch)));
 
             const next = await callTool(resumed.origin, readerKey, 'read_batch', { signal });
             const batch = JSON.parse(next.content[0]!.text);
