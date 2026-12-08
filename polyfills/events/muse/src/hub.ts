@@ -20,6 +20,8 @@ import { BATCH_RE, handleMcpRequest, type ToolResult } from './mcp-server.ts';
 
 export interface HubEnv {
     HUB: DurableObjectNamespace<MuseEventsHub>;
+    /** Optional D1 database for strongly consistent idle GET /wake without waking the Durable Object or KV's 60s cache. */
+    WAKE_DB?: D1Database;
     /** Optional KV namespace for serving idle GET /wake without waking the Durable Object. */
     WAKE_KV?: KVNamespace;
     READER_KEY?: string;
@@ -173,7 +175,7 @@ type TraceFields = {
     watch?: Pick<WatchRow, 'server' | 'id'>;
     seq?: number;
     batch?: string;
-    detail?: 'reader' | 'operator' | 'timeout' | 'backlog' | 'terminated' | 'invalid_payload' | 'wake_kv_put' | 'wake_kv_delete';
+    detail?: 'reader' | 'operator' | 'timeout' | 'backlog' | 'terminated' | 'invalid_payload' | 'wake_db_put' | 'wake_db_delete' | 'wake_kv_put' | 'wake_kv_delete';
 };
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
@@ -271,7 +273,8 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
     readonly #refreshing = new Map<string, Promise<ServerAuth>>();
     readonly #pollClients = new Map<string, { url: string; authHash: string; client: UpstreamMcpClient }>();
     readonly #wakeWaiters = new Map<WakeWaiter, number>();
-    #wakeKvWrites = Promise.resolve();
+    #wakeStoreWrites = Promise.resolve();
+    #wakeDbReady = false;
 
     constructor(ctx: DurableObjectState, env: HubEnv) {
         super(ctx, env);
@@ -397,7 +400,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                     nextRetryAt: signal && !attempt.held ? null : attempt.nextRetryAt,
                     batchFrozen: !!signal
                 });
-                if (signal && !attempt.held && canOfferMuseWake(this.env)) this.#syncWakeKv(signal);
+                if (signal && !attempt.held && canOfferMuseWake(this.env)) this.#syncWakeStore(signal);
             }
             if (recovered.length || attempt) await this.#scheduleNextAlarm();
         });
@@ -685,7 +688,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             attempt = null;
             const nextDue = this.#wakeDue(now, null);
             if (nextDue === null || nextDue > now) {
-                this.#syncWakeKv(null);
+                this.#syncWakeStore(null);
                 return;
             }
         }
@@ -708,7 +711,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
                 });
                 this.#trace('delivery', 'held', { batch });
             });
-            this.#syncWakeKv(null);
+            this.#syncWakeStore(null);
             return;
         }
 
@@ -729,17 +732,40 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             this.#setMeta('last_wake_ms', String(now));
             this.#trace('wake_offer', 'created', { batch });
         });
-        this.#syncWakeKv(signal);
+        this.#syncWakeStore(signal);
         for (const finish of this.#wakeWaiters.keys()) finish(signal);
     }
 
-    #syncWakeKv(signal: string | null): void {
+    #syncWakeStore(signal: string | null): void {
+        const db = this.env.WAKE_DB;
+        if (db) {
+            this.#wakeStoreWrites = this.#wakeStoreWrites
+                .then(async () => {
+                    if (!this.#wakeDbReady) {
+                        await db.prepare('CREATE TABLE IF NOT EXISTS wake_state (id INTEGER PRIMARY KEY CHECK (id = 1), signal TEXT)').run();
+                        this.#wakeDbReady = true;
+                    }
+                    if (signal) {
+                        await db.prepare(
+                            'INSERT INTO wake_state (id, signal) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET signal = excluded.signal'
+                        ).bind(signal).run();
+                    } else {
+                        await db.prepare('DELETE FROM wake_state WHERE id = 1').run();
+                    }
+                })
+                .catch(() => {
+                    this.#wakeDbReady = false;
+                    this.#trace('delivery', 'error', { detail: signal ? 'wake_db_put' : 'wake_db_delete' });
+                });
+            this.ctx.waitUntil(this.#wakeStoreWrites);
+            return;
+        }
         const kv = this.env.WAKE_KV;
         if (!kv) return;
-        this.#wakeKvWrites = this.#wakeKvWrites
+        this.#wakeStoreWrites = this.#wakeStoreWrites
             .then(() => signal ? kv.put('wake_signal', signal) : kv.delete('wake_signal'))
             .catch(() => this.#trace('delivery', 'error', { detail: signal ? 'wake_kv_put' : 'wake_kv_delete' }));
-        this.ctx.waitUntil(this.#wakeKvWrites);
+        this.ctx.waitUntil(this.#wakeStoreWrites);
     }
 
     #expireWakeWaiters(now: number): void {
@@ -780,7 +806,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             attempt.signals.at(-1) !== signal) return;
 
         const now = Date.now();
-        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, this.env.WAKE_KV ? 90_000 : 30_000, 10, 300_000);
+        const retryBaseMs = envInt(this.env.RETRY_BASE_MS, !this.env.WAKE_DB && this.env.WAKE_KV ? 90_000 : 30_000, 10, 300_000);
         const retryMaxMs = envInt(this.env.RETRY_MAX_MS, 300_000, 10, 3600_000);
         const wait = Math.min(retryMaxMs, retryBaseMs * 2 ** (attempt.signals.length - 1));
         this.ctx.storage.transactionSync(() => {
@@ -822,7 +848,7 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
             });
             this.#trace('batch_ack', 'acknowledged', { batch: this.#batchRef(attempt.first, attempt.last), detail: by });
         });
-        this.#syncWakeKv(null);
+        this.#syncWakeStore(null);
     }
 
     // ---- OAuth token refresh & server resolution -----------------------------------
@@ -2253,10 +2279,10 @@ export class MuseEventsHub extends DurableObject<HubEnv> {
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
         if (awaitingPickup && (this.#wakeDue(now, attempt) ?? 0) > now) {
-            this.#syncWakeKv(attempt.signals.at(-1)!);
+            this.#syncWakeStore(attempt.signals.at(-1)!);
         } else {
             this.#advanceWakeOffer();
-            if (attempt && !awaitingPickup && !this.#getAttempt()?.signals.length) this.#syncWakeKv(null);
+            if (attempt && !awaitingPickup && !this.#getAttempt()?.signals.length) this.#syncWakeStore(null);
         }
         await this.#scheduleNextAlarm();
         return Response.json({ ok: true, delivery: this.#deliveryHealth() });

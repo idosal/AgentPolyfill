@@ -24,8 +24,9 @@
     // Floor for poll-mode watches (ms). 60000 keeps Workers Free Durable Objects well under the 13,000 GB-s/day cap.
     "MIN_POLL_MS": "60000"
   },
-  // Optional: bind a KV namespace named WAKE_KV (in a local wrangler.local.jsonc or here) so GET /wake is served
-  // statelessly with zero Durable Object wake-ups while idle:
+  // Optional: bind a D1 database named WAKE_DB (strongly consistent, avoids KV's 60s edge cache) or a KV namespace
+  // named WAKE_KV (in a local wrangler.local.jsonc or here) so idle GET /wake polls make zero Durable Object wake-ups:
+  // "d1_databases": [{ "binding": "WAKE_DB", "database_name": "mcp-events-muse-wake", "database_id": "<your-d1-id>" }],
   // "kv_namespaces": [{ "binding": "WAKE_KV", "id": "<your-kv-namespace-id>" }],
   // Keep request logs off so webhook URLs and bearer headers are never logged.
   "observability": { "enabled": false },

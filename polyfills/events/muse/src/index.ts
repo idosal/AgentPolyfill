@@ -75,6 +75,16 @@ async function authorize(request: Request, env: HubEnv, secretName: 'READER_KEY'
     return null;
 }
 
+async function readWakeDbSignal(db: D1Database): Promise<string | null> {
+    try {
+        const row = await db.prepare('SELECT signal FROM wake_state WHERE id = 1').first<{ signal: string | null }>();
+        return typeof row?.signal === 'string' ? row.signal : null;
+    } catch (err) {
+        if (err instanceof Error && /no such table/i.test(err.message)) return null;
+        throw err;
+    }
+}
+
 export default {
     async fetch(request: Request, env: HubEnv, ctx: ExecutionContext): Promise<Response> {
         const url = new URL(request.url);
@@ -97,8 +107,10 @@ export default {
             if (!/^(?:[0-9]|1[0-9]|20)$/.test(rawWait)) {
                 return json(400, { error: 'wait must be an integer between 0 and 20 seconds.' });
             }
-            if (env.WAKE_KV) {
-                const signal = await env.WAKE_KV.get('wake_signal');
+            if (env.WAKE_DB || env.WAKE_KV) {
+                const signal = env.WAKE_DB
+                    ? await readWakeDbSignal(env.WAKE_DB)
+                    : await env.WAKE_KV!.get('wake_signal');
                 const headers = { 'cache-control': 'no-store' };
                 if (!signal || !HOOK_RE.test(signal)) return new Response(null, { status: 204, headers });
                 const stub = env.HUB.get(env.HUB.idFromName('default'));

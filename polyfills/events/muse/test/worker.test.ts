@@ -569,6 +569,119 @@ async function startWakeKvFixture() {
     };
 }
 
+async function startWakeDbFixture() {
+    let tableReady = false;
+    let signal: string | null = null;
+    const writes: string[] = [];
+    let kvTouched = false;
+    let beforeWrite: ((op: string) => Promise<void> | void) | undefined;
+    const server = createServer(async (req, res) => {
+        const body = await readBody(req);
+        const { op, value } = JSON.parse(body || '{}') as { op: string; value?: string };
+        if (op === 'KV') {
+            kvTouched = true;
+            res.writeHead(204).end();
+            return;
+        }
+        if (op === 'SELECT') {
+            if (!tableReady) {
+                res.writeHead(400).end('D1_ERROR: no such table: wake_state');
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ signal }));
+            return;
+        }
+        if (op === 'CREATE') {
+            try {
+                await beforeWrite?.(op);
+                tableReady = true;
+                res.writeHead(204).end();
+            } catch {
+                res.writeHead(500).end();
+            }
+            return;
+        }
+        writes.push(op);
+        try {
+            await beforeWrite?.(op);
+            signal = op === 'PUT' ? (value ?? null) : null;
+            res.writeHead(204).end();
+        } catch {
+            res.writeHead(500).end();
+        }
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const dir = mkdtempSync(join(tmpdir(), 'muse-d1-test-'));
+    const config = join(dir, 'wrangler.jsonc');
+    const original = readFileSync(join(workerRoot, 'wrangler.jsonc'), 'utf8');
+    writeFileSync(config, original.replace('"src/index.ts"', '"entry.mjs"'));
+    writeFileSync(join(dir, 'entry.mjs'), `
+        import worker, { MuseEventsHub as Hub } from ${JSON.stringify(join(workerRoot, 'src/index.ts'))};
+        const call = async (op, value) => {
+            const response = await fetch(${JSON.stringify(origin)}, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ op, value })
+            });
+            const text = await response.text();
+            if (!response.ok) throw new Error(text || 'private D1 failure details');
+            return text ? JSON.parse(text) : null;
+        };
+        const WAKE_DB = {
+            prepare(sql) {
+                let bound;
+                const stmt = {
+                    bind(value) { bound = value; return stmt; },
+                    async first() {
+                        const row = await call('SELECT');
+                        return row?.signal === null ? null : row;
+                    },
+                    async run() {
+                        if (/CREATE TABLE/i.test(sql)) await call('CREATE');
+                        else if (/DELETE FROM/i.test(sql)) await call('DELETE');
+                        else await call('PUT', bound);
+                        return { success: true };
+                    }
+                };
+                return stmt;
+            }
+        };
+        const WAKE_KV = {
+            get: () => call('KV'),
+            put: () => call('KV'),
+            delete: () => call('KV')
+        };
+        export class MuseEventsHub extends Hub {
+            constructor(ctx, env) { super(ctx, { ...env, WAKE_DB, WAKE_KV }); }
+        }
+        export default {
+            fetch(request, env, ctx) {
+                return worker.fetch(request, {
+                    ...env, WAKE_DB, WAKE_KV,
+                    get HUB() {
+                        if (request.headers.has('x-test-no-hub')) throw new Error('Accessed HUB');
+                        return env.HUB;
+                    }
+                }, ctx);
+            }
+        };
+    `);
+    return {
+        config,
+        writes,
+        get signal() { return signal; },
+        get kvTouched() { return kvTouched; },
+        set beforeWrite(value: typeof beforeWrite) { beforeWrite = value; },
+        async close() {
+            server.closeAllConnections();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+            rmSync(dir, { recursive: true, force: true });
+        }
+    };
+}
+
 async function mcpCall(origin: string, token: string, method: string, params: Record<string, unknown> = {}) {
     const res = await fetch(`${origin}/mcp`, {
         method: 'POST',
@@ -1037,6 +1150,80 @@ describe('Cloudflare Worker Muse MCP Events polyfill', { concurrency: false }, (
         await until(async () => (await fetchDelivery(origin)).nextRetryAt !== null);
         assert.ok((await fetchDelivery(origin)).nextRetryAt! >= pickupTime + 90_000);
         assert.equal((await tool('ack_batch', { signal })).isError, undefined);
+    });
+
+    test('WAKE_DB serves wakes without touching HUB on idle 204, prefers D1 over KV, serializes writes, and traces errors', async (t) => {
+        const source = await startModernUpstream();
+        const db = await startWakeDbFixture();
+        const deleteGate = gate();
+        let instance: Awaited<ReturnType<typeof startWorker>> | undefined;
+        t.after(async () => {
+            deleteGate.open();
+            await instance?.stop();
+            await db.close();
+            await source.close();
+        });
+        instance = await startWorker({
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, MCP_EVENTS_DEV: '1', NO_DEFAULT_DEMO: '1',
+            UPSTREAM_SERVERS: JSON.stringify({ fixture: { url: source.url } }),
+            MUSE_WAKE_SIGNALS: '1', WAKE_GAP_S: '1', BATCH_MS: '25', RETRY_BASE_MS: '250', RETRY_MAX_MS: '300'
+        }, undefined, undefined, db.config);
+        const { origin } = instance;
+        const tool = (name: string, args: Record<string, unknown> = {}) => callTool(origin, readerKey, name, args);
+        const idlePoll = () => fetch(origin + '/wake?wait=15', { headers: { 'x-test-no-hub': '1' } });
+        // Before table creation, idle /wake returns 204 without touching HUB.
+        assert.equal((await idlePoll()).status, 204);
+
+        const watched = await tool('watch_event', { server: 'fixture', event: 'deploy.finished', arguments: { env: 'test' } });
+        assert.ok(!watched.isError, watched.content[0]!.text);
+        const send = async (eventId: string) => {
+            const response = await source.sendWebhook(0, { eventId });
+            assert.equal(response.status, 200);
+            await response.body?.cancel();
+        };
+        await send('first');
+        await until(() => db.signal !== null);
+        const first = db.signal;
+        assert.equal(db.kvTouched, false);
+
+        assert.equal(await getWake(origin), first);
+        await until(async () => (await fetchTraces(origin)).some((trace) => trace.hop === 'wake_delivered'));
+        await send('second');
+
+        db.beforeWrite = (op) => { if (op === 'DELETE') return deleteGate.promise; };
+        assert.equal((await tool('ack_batch', { signal: first })).isError, undefined);
+        await until(() => db.writes.includes('DELETE'));
+        await until(async () => (await fetchTraces(origin)).filter((trace) => trace.hop === 'wake_offer').length === 2);
+        await sleep(75);
+        assert.deepEqual(db.writes, ['PUT', 'DELETE']);
+        deleteGate.open();
+        await until(() => db.signal !== first && db.signal !== null);
+        assert.deepEqual(db.writes, ['PUT', 'DELETE', 'PUT']);
+        const second = db.signal;
+        assert.equal(await getWake(origin), second);
+
+        db.beforeWrite = () => { throw new Error('fixture D1 write failed'); };
+        assert.equal((await tool('ack_batch', { signal: second })).isError, undefined);
+        await send('third');
+        let errors: Awaited<ReturnType<typeof fetchTraces>> = [];
+        await until(async () => {
+            errors = (await fetchTraces(origin)).filter((trace) => trace.hop === 'delivery' && trace.status === 'error');
+            return errors.length === 2;
+        });
+        assert.deepEqual(errors.map((trace) => trace.detail), ['wake_db_put', 'wake_db_delete']);
+        assert.doesNotMatch(JSON.stringify(errors), /private D1 failure details/);
+
+        db.beforeWrite = undefined;
+        const recovered = await fetch(origin + '/admin/delivery/retry', {
+            method: 'POST', headers: { authorization: 'Bearer ' + adminKey }
+        });
+        assert.equal(recovered.status, 200);
+        await until(() => db.signal !== second && db.signal !== null);
+        const third = await getWake(origin);
+        assert.equal((await tool('ack_batch', { signal: third })).isError, undefined);
+        await until(() => db.signal === null);
+        assert.equal((await idlePoll()).status, 204);
+        assert.equal(db.kvTouched, false);
     });
 
     test('poll delivery preserves cursors and an unacknowledged batch can be retried or accepted', async () => {
