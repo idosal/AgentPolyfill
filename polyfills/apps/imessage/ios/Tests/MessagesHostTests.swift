@@ -229,6 +229,8 @@ final class MessagesHostTests: XCTestCase {
         func connect(_ peer: String, _ other: String, _ control: String, _ number: String) throws {
             let cell = try received(peer, control, requireLocked:true)
             cell.coordinate(withNormalizedOffset:CGVector(dx:0.45,dy:0.6)).tap()
+            let allow = messages.buttons["Allow gateway"]
+            if allow.waitForExistence(timeout: 2) { allow.tap() }
             let button = messages.buttons["Connect this conversation"]
             XCTAssertTrue(button.waitForExistence(timeout:15))
             capture("Connection review " + number.suffix(4))
@@ -868,6 +870,8 @@ final class MessagesHostTests: XCTestCase {
         let field = messages.textFields["MCP session link"]
         field.tap()
         field.typeText(url + "\n")
+        let gateway = messages.buttons["Allow gateway"]
+        if gateway.waitForExistence(timeout: 2) { gateway.tap() }
         let open = messages.webViews.buttons["Open app"].firstMatch
         if ProcessInfo.processInfo.environment["MCP_TEST_AGENT_SESSION"] == "1" {
             if open.waitForExistence(timeout: 3) { open.tap() }

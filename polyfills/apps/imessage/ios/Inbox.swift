@@ -217,6 +217,22 @@ struct Inbox: Equatable {
       kSecAttrService as String: "MCP Apps Messages inbox", kSecAttrAccount as String: account,
     ]
   }
+  // One Keychain item per conversation and origin keeps concurrent approvals independent.
+  private static func gatewayApproval(_ origin: String, _ account: String) -> [String: Any] {
+    var item = query(account + "/" + origin)
+    item[kSecAttrService as String] = "MCP Apps Messages gateway approvals"
+    return item
+  }
+  static func approvedGateway(_ origin: String, _ account: String) -> Bool {
+    SecItemCopyMatching(gatewayApproval(origin, account) as CFDictionary, nil) == errSecSuccess
+  }
+  static func approveGateway(_ origin: String, _ account: String) -> Bool {
+    var item = gatewayApproval(origin, account)
+    item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+    item[kSecValueData as String] = Data([1])
+    let status = SecItemAdd(item as CFDictionary, nil)
+    return status == errSecSuccess || status == errSecDuplicateItem
+  }
   static func stored(_ account: String) -> Inbox? {
     var q = query(account)
     q[kSecReturnData as String] = true

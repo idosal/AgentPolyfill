@@ -1,4 +1,71 @@
+#if os(macOS)
+import Foundation
+
+@main struct DirectEnvelopeCheck {
+    static func main() {
+        do { try check() }
+        catch { FileHandle.standardError.write(Data("Card refused\n".utf8)); exit(1) }
+    }
+    static func check() throws {
+        struct Fixture: Decodable {
+            let url: URL, endpoint: URL, key: Data, caption: String
+            let publicEndpoints: [URL], privateEndpoints: [URL]
+        }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: FileHandle.standardInput.readDataToEndOfFile())
+        guard DirectCard.caption(template:fixture.caption, summary:"different") == nil,
+              DirectCard.caption(template:fixture.caption, summary:nil) == fixture.caption,
+              DirectCard.caption(template:nil, summary:fixture.caption) == fixture.caption,
+              DirectCard.caption(template:fixture.caption, summary:fixture.caption) == fixture.caption,
+              fixture.publicEndpoints.allSatisfy(directEndpointAllowed),
+              !fixture.privateEndpoints.contains(where: directEndpointAllowed),
+              case .result(_, let id, let payload) = try DirectCard.parse(fixture.url) else { throw DirectError.invalid }
+        let original = try DirectInvocation(url: payload, key: fixture.key, endpoint: fixture.endpoint,
+                                            id: id, caption: fixture.caption)
+        print(String(decoding: try JSONSerialization.data(withJSONObject: original.result), as: UTF8.self))
+    }
+}
+#else
 extension MessagesHostTests {
+    func testGatewayOriginApproval() throws {
+        continueAfterFailure = false
+        let relay = try XCTUnwrap(URL(string: ProcessInfo.processInfo.environment["MCP_TEST_DIRECT_MAILBOX"]!))
+        let origin = "http://127.0.0.1:" + String(try XCTUnwrap(relay.port))
+        let prompt = messages.staticTexts["Allow this conversation to open apps from " + origin + "?"]
+        let select = messages.buttons["Exercise selection callback 5"]
+        func visits() throws -> Int {
+            let data = try Data(contentsOf: relay.appendingPathComponent("visits"))
+            return try XCTUnwrap(Int(String(decoding:data,as:UTF8.self)))
+        }
+        let baseline = try visits()
+        try openExtension(resetPair:false)
+        select.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout:8))
+        XCTAssertFalse(messages.webViews.firstMatch.exists)
+        XCTAssertEqual(try visits(),baseline)
+        messages.buttons["Decline"].tap()
+        XCTAssertTrue(select.waitForExistence(timeout:8))
+        XCTAssertEqual(try visits(),baseline)
+
+        select.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout:8))
+        messages.buttons["Allow gateway"].tap()
+        let page = messages.webViews.staticTexts["Gateway page loaded"]
+        XCTAssertTrue(page.waitForExistence(timeout:10))
+        XCTAssertGreaterThan(try visits(),baseline)
+        messages.buttons["mcp-return-to-results"].tap()
+        select.tap()
+        XCTAssertTrue(page.waitForExistence(timeout:10))
+        XCTAssertFalse(prompt.exists)
+        messages.buttons["mcp-return-to-results"].tap()
+        messages.buttons["Close simulator extension"].tap()
+        messages.navigationBars.buttons.firstMatch.tap()
+        try openExtension(in:"+1 (555) 564-8583",relaunch:false,resetPair:false)
+        select.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout:8))
+        XCTAssertFalse(messages.webViews.firstMatch.exists)
+        messages.buttons["Decline"].tap()
+    }
+
     func testDirectNativeReply() throws {
         continueAfterFailure=false
         let sender="+1 (888) 555-1212", recipient="+1 (555) 564-8583"
@@ -33,6 +100,10 @@ extension MessagesHostTests {
             }, object: nil)
             if XCTWaiter.wait(for: [ready], timeout: 8) == .completed {
                 commit.tap()
+                if alert.waitForExistence(timeout:1) {
+                    XCTFail("Messages declined the simulator card: " + alert.debugDescription)
+                    return
+                }
                 let sent = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     !commit.exists || !commit.isEnabled || !commit.isHittable
                 }, object: nil)
@@ -84,6 +155,13 @@ extension MessagesHostTests {
         XCTAssertFalse(messages.webViews.firstMatch.exists)
         capture("Forwarded copy locked in other conversation")
         closeSheet()
+        for index in [3,4] {
+            try send("Send simulator reply "+String(index),from:sender,to:recipient)
+            open(captions[index],in:recipient)
+            XCTAssertTrue(messages.staticTexts["This reply could not be verified for this conversation."].waitForExistence(timeout:10))
+            XCTAssertFalse(messages.webViews.firstMatch.exists)
+            closeSheet()
+        }
         for index in [1,2] {
             try send("Send simulator reply "+String(index),from:sender,to:recipient)
             capture("Before tapping received reply "+String(index-1))
@@ -95,3 +173,4 @@ extension MessagesHostTests {
         }
     }
 }
+#endif

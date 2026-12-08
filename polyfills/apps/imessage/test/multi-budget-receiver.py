@@ -13,7 +13,7 @@ import threading
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from receiver import agent_request, verify
+from receiver import agent_request, owner_pairing_link, verify
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--budget", required=True, type=Path, help="Unmodified Budget Allocator server entry")
@@ -29,7 +29,7 @@ names = ["planning", "forecast", "reserve"] if args.queued_preview else ["planni
 recipients = names[-1:] if args.queued_preview else names
 socket_path = str(work / "agent.sock")
 chat = "iMessage;-;+18885551212"  # Apple's built-in simulated agent
-config = {"socket": socket_path, "chatId": chat, "serverNames": names,
+config = {"nativeDelivery":"gateway", "socket": socket_path, "chatId": chat, "serverNames": names,
           "sendblue": {"fromNumber": "+12025550102", "teamId": "ABCDE12345", "bundleId": "test.counter.extension"},
           "mcpServers": {n: {"command": sys.executable, "args": [str(root / "test/trace-server.py"),
                              str(work / (n + ".jsonl")), shutil.which("node"), str(args.budget.resolve()), "--stdio"]}
@@ -58,7 +58,7 @@ with HTTPServer(("127.0.0.1", 0), Release) as barrier, (work / "broker.log").ope
                              "agent-service.mjs", str(work / "service.json")], cwd=root, env=env,
                             stdout=subprocess.PIPE, stderr=log, text=True)
     try:
-        pair = next(line.strip() for line in proc.stdout if line.startswith("http://"))
+        pair = owner_pairing_link(proc,root,work/"service.json")
         parts = urlsplit(pair)
         headers = {"Authorization": "Bearer " + parts.fragment}
 

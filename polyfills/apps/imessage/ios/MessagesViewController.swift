@@ -302,6 +302,42 @@ final class MessagesViewController: MSMessagesAppViewController, WKNavigationDel
         return nil
     }
 
+    // Display only the origin. The path and fragment may contain an access key.
+    private func reviewGateway(_ url: URL) -> Bool {
+        guard let account = inboxAccount, let chat = activeConversation, !chat.remoteParticipantIdentifiers.isEmpty,
+              self.account(for: chat) == account,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let host = parts.encodedHost, !host.isEmpty, !host.contains("%") else {
+            stack.addArrangedSubview(label("Open this link in its conversation."))
+            return false
+        }
+        parts.encodedHost = host.lowercased()
+        parts.path = ""
+        parts.query = nil
+        parts.fragment = nil
+        if parts.scheme == "https" && parts.port == 443 { parts.port = nil }
+        guard let origin = parts.url?.absoluteString else { return false }
+        if sameOrigin(url, Inbox.stored(account)?.origin) || Inbox.approvedGateway(origin, account) { return true }
+
+        stack.addArrangedSubview(label("Allow this conversation to open apps from " + origin + "?"))
+        let allow = UIButton(type: .system)
+        allow.setTitle("Allow gateway", for: .normal)
+        let selected = currentMessage?.url, launch = launchURL
+        allow.addAction(UIAction { [weak self, weak allow] _ in
+            guard let self, let allow, allow.superview === self.stack, let chat = self.activeConversation,
+                  self.account(for: chat) == account, self.inboxAccount == account,
+                  self.currentMessage?.url == selected, self.launchURL == launch else { return }
+            guard Inbox.approveGateway(origin, account) else {
+                self.alert("This gateway approval could not be saved.")
+                return
+            }
+            self.display()
+        }, for: .touchUpInside)
+        stack.addArrangedSubview(allow)
+        stack.addArrangedSubview(button("Decline", #selector(choose)))
+        return false
+    }
+
     private func display() {
         guard isViewLoaded else { return }
         if showingExample && presentationStyle == .expanded { displayExample(); return }
@@ -339,7 +375,7 @@ final class MessagesViewController: MSMessagesAppViewController, WKNavigationDel
                 stack.addArrangedSubview(label("Opening app…"))
                 if selection == nil { openItem(Inbox.Item(id: reply.id, title: ""), inbox) }
             } else if reply.gateway != nil, let account = inboxAccount, Inbox.stored(account) == nil {
-                showConnection(reply, account)
+                if let origin = reply.gateway, reviewGateway(origin) { showConnection(reply, account) }
             } else {
                 stack.addArrangedSubview(label("Pair this conversation with the original server to open this reply."))
                 stack.addArrangedSubview(button("MCP Apps", #selector(choose)))
@@ -369,6 +405,7 @@ final class MessagesViewController: MSMessagesAppViewController, WKNavigationDel
             return
         }
         if let launchURL, presentationStyle != .compact {
+            guard reviewGateway(launchURL) else { return }
             let toolbar = UIStackView()
             toolbar.distribution = .equalSpacing
             let back = button(inbox == nil ? "Apps" : "Results", #selector(choose))
@@ -980,7 +1017,10 @@ extension MessagesViewController {
     private func displayDirectReply() -> Bool {
         guard let url=currentMessage?.url,DirectCard.recognizes(url),let conversation=activeConversation
         else { closeDirect(); return false }
-        let caption=currentMessage?.summaryText ?? "MCP app"
+        let layout = (currentMessage?.layout as? MSMessageLiveLayout)?.alternateLayout
+            ?? currentMessage?.layout as? MSMessageTemplateLayout
+        let cardCaption = DirectCard.caption(template:layout?.caption, summary:currentMessage?.summaryText)
+        let caption = cardCaption ?? "MCP app"
         if presentationStyle == .transcript {
             clear()
             stack.addArrangedSubview(label(caption))
@@ -995,9 +1035,10 @@ extension MessagesViewController {
         if presentationStyle == .compact { requestPresentationStyle(.expanded); return true }
         let peerAccount=directAccount(conversation,currentMessage)
         let account=peerAccount ?? ""
-        if directState?.message==url && directState?.account==account { return true }
+        if let state = directState, state.message == url, state.account == account,
+           let prior = state.caption, let cardCaption, prior.utf8.elementsEqual(cardCaption.utf8) { return true }
         closeDirect()
-        let state=DirectPresentation(message:url,account:account)
+        let state=DirectPresentation(message:url,account:account,caption:cardCaption)
         directState=state
         func show(_ view:UIView) {
             clear()
@@ -1033,10 +1074,10 @@ extension MessagesViewController {
                     } catch { self.alert(error.localizedDescription) }
                 },for:.touchUpInside)
                 stack.addArrangedSubview(connect)
-            case .result(let binding,let payload):
+            case .result(let binding,let id,let payload):
                 let device=try DirectDevice.lookup(account,binding)
                 show(label("Opening app…"))
-                state.open(payload:payload,key:try device.shared(),endpoint:device.source,templates:try DirectCard.templates()) { [weak self,weak state] result in
+                state.open(payload:payload,id:id,key:try device.shared(),endpoint:device.source,templates:try DirectCard.templates()) { [weak self,weak state] result in
                     guard let self,let state,self.directState === state else { return }
                     switch result {
                     case .success(let page): show(page)

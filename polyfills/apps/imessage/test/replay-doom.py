@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from channel_fixture import prepare_channel
 
-from receiver import agent_request, verify
+from receiver import agent_request, owner_pairing_link, verify
 from simulator_keys import keyboard
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -43,7 +43,7 @@ previous = json.loads((archive / "service.json").read_text())
 chat = "iMessage;-;+18885551212"  # Apple's built-in simulated agent.
 assert previous["chatId"] == chat and previous["serverName"] == "doom"
 config = {
-    "socket": str(work / "agent.sock"), "serverName": "doom", "chatId": chat,
+    "nativeDelivery":"gateway", "socket": str(work / "agent.sock"), "serverName": "doom", "chatId": chat,
     "sendblue": previous["sendblue"], "approvedDomains": previous["approvedDomains"],
     "mcpServers": {"doom": {"url": "http://127.0.0.1:1/no-upstream"}},
 }
@@ -64,16 +64,14 @@ cmd = ["node", "--experimental-test-module-mocks", "--import", str(root / "test/
 with (work / "server.log").open("w") as log:
     proc = subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=log, text=True)
     try:
-        pair = next((line.strip() for line in proc.stdout if line.startswith("http://127.0.0.1:")), None)
-        if not pair:
-            raise RuntimeError(f"Saved result could not be loaded. See {work / 'server.log'}")
+        pair = owner_pairing_link(proc,root,work/"service.json")
         def restart(hard):
             global proc
             proc.kill() if hard else proc.terminate()
             proc.wait(timeout=10)
             proc = subprocess.Popen(cmd, cwd=root, env={**env, "REPLAY_NO_UPSTREAM": str(work / "unexpected-upstream")},
                                     stdout=subprocess.PIPE, stderr=log, text=True)
-            restored = next((line.strip() for line in proc.stdout if line.startswith("http://")), None)
+            restored = owner_pairing_link(proc,root,work/"service.json")
             if restored != pair:
                 raise RuntimeError("Broker did not restore the existing pairing")
 

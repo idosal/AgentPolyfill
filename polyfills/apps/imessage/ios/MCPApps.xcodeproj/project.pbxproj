@@ -18,6 +18,7 @@
 		BE22481111B08967A41901A1 /* ReceiverIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE22481111B08967A41901A2 /* ReceiverIdentity.swift */; };
 		DA11441111B08967A41901A1 /* DirectHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11441111B08967A41901A2 /* DirectHost.swift */; };
 		DA11451111B08967A41901A1 /* DirectDevice.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA11451111B08967A41901A2 /* DirectDevice.swift */; };
+		E7FE621111B08967A41901A1 /* DirectEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7FE621111B08967A41901A2 /* DirectEnvelope.swift */; };
 		9E649E567A2C0D82F612AE49 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD6DF0526AF8885D8F41ADF9 /* Foundation.framework */; };
 		A15DE1F8E4F3C57EBA8A4A8A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD6DF0526AF8885D8F41ADF9 /* Foundation.framework */; };
 		EE3B1D741447526D80501DCE /* MessagesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE356E7DC419D4FDBD4B469A /* MessagesViewController.swift */; };
@@ -68,6 +69,7 @@
 		BE22481111B08967A41901A2 /* ReceiverIdentity.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReceiverIdentity.swift; sourceTree = "<group>"; };
 		DA11441111B08967A41901A2 /* DirectHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DirectHost.swift; sourceTree = "<group>"; };
 		DA11451111B08967A41901A2 /* DirectDevice.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DirectDevice.swift; sourceTree = "<group>"; };
+		E7FE621111B08967A41901A2 /* DirectEnvelope.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DirectEnvelope.swift; sourceTree = "<group>"; };
 		38154C8F3D6BE7CE183F296A /* MessagesExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = MessagesExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		977355E3CE41BA610FF33669 /* MCPApps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MCPApps.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AE356E7DC419D4FDBD4B469A /* MessagesViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagesViewController.swift; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 				BE22481111B08967A41901A2 /* ReceiverIdentity.swift */,
 				DA11441111B08967A41901A2 /* DirectHost.swift */,
 				DA11451111B08967A41901A2 /* DirectDevice.swift */,
+				E7FE621111B08967A41901A2 /* DirectEnvelope.swift */,
 		DA11461111B08967A41901A2 /* PrivacyInfo.xcprivacy */,
 		DA11471111B08967A41901A2 /* THIRD_PARTY_LICENSES.txt */,
 			);
@@ -277,6 +280,7 @@
 				BE22481111B08967A41901A1 /* ReceiverIdentity.swift in Sources */,
 				DA11441111B08967A41901A1 /* DirectHost.swift in Sources */,
 				DA11451111B08967A41901A1 /* DirectDevice.swift in Sources */,
+				E7FE621111B08967A41901A1 /* DirectEnvelope.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

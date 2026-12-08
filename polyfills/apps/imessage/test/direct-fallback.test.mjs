@@ -35,7 +35,7 @@ test('a private HTTP MCP result stays in the ordinary native reply path',async t
     await writeFile(cfg,JSON.stringify({socket,chatId,serverName:'private',mcpServers:{private:{url:endpoint,
         direct:true,headers:{Authorization:'Bearer '+privateToken}}},blooio:{teamId:'ABCDE12345',bundleId:'test.counter.extension',channelId:'ch_fixture'}}));
     const child=spawn(process.execPath,[fileURLToPath(new URL('../agent-service.mjs',import.meta.url)),cfg],
-        {env:{...process.env,BLOOIO_API_KEY:'fixture-only',MCP_DIRECT_SIMULATOR:'1'},stdio:['ignore','pipe','inherit']});
+        {env:{...process.env,BLOOIO_API_KEY:'fixture-only'},stdio:['ignore','pipe','inherit']});
     t.after(async()=>{if(child.exitCode===null && child.signalCode===null) {const done=once(child,'exit');child.kill();await done;}});
     const [ready]=await once(createInterface({input:child.stdout}),'line');assert.equal(ready,'Native Messages direct delivery ready.');
     const {tools}=await agentRequest(socket,'/catalog',{});

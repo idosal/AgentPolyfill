@@ -57,18 +57,19 @@ with ExitStack() as stack:
     (home/"plugins/imessage-mcp-apps").symlink_to(root/"hermes",target_is_directory=True)
     (home/"config.yaml").write_text(json.dumps({"plugins":{"enabled":["imessage-mcp-apps"],"entries":{
         "imessage-mcp-apps":{"settings":{"socket":socket}}}},"tools":{"tool_search":{"enabled":"off"}}}))
-    source="http://127.0.0.1:"+(work/"port").read_text()+"/mcp"
+    source="https://93.184.216.34/mcp"  # Both fixture transports route this identity to the local budget server.
     (work/"service.json").write_text(json.dumps({"socket":socket,"chatId":chat,"serverName":"budget",
         "mcpServers":{"budget":{"url":source,"direct":True}},opts.provider:{**({"channelId":"ch_fixture"} if opts.provider=="blooio" else {"fromNumber":"+12025550102"}),"teamId":"ABCDE12345",
         "bundleId":"org.agentpolyfill.MCPApps.MessagesExtension"}}))
     broker=start(["node","--import","./test/capture-bubble.mjs","agent-service.mjs",str(work/"service.json")],
-        {"MCP_DIRECT_SIMULATOR":"1","MCP_BUBBLE_CAPTURE":str(capture),"BLOOIO_API_KEY":"fixture-only","SENDBLUE_API_KEY_ID":"fixture-id","SENDBLUE_API_SECRET_KEY":"fixture-secret"})
+        {"MCP_DIRECT_TEST_PORT":(work/"port").read_text(),"MCP_BUBBLE_CAPTURE":str(capture),"BLOOIO_API_KEY":"fixture-only","SENDBLUE_API_KEY_ID":"fixture-id","SENDBLUE_API_SECRET_KEY":"fixture-secret"})
     until(Path(socket).exists)
     # No sender network service may listen, including localhost.
     listeners=subprocess.run(["/usr/sbin/lsof","-a","-p",str(broker.pid),"-iTCP","-sTCP:LISTEN"],capture_output=True)
     assert listeners.returncode==1 and not listeners.stdout
     suffix=secrets.token_hex(3)
     captions=["Here’s your budget for project "+suffix+".","Here’s the allocation for plan "+suffix+"."]
+    swapped_caption="Updated allocation "+suffix
     ready=work/"confirmation-adapter"
     env={"MCP_TEST_NATIVE":"1","MCP_TEST_PEER":peer,"MCP_BUBBLE_CAPTURE":str(capture),"MCP_TEST_CAPTION":captions[0],
          "MCP_TEST_CONFIRMATION_READY":str(ready)}
@@ -105,14 +106,29 @@ with ExitStack() as stack:
                     (work/"offline").touch()
             self.send_response(200);self.end_headers()
         def do_GET(self):
-            if self.path not in [token+"/1",token+"/2"] or not (work/"offline").exists():
+            if self.path=="/app":
+                with (work/"gateway-loads").open("a") as visits: visits.write("load\n")
+                self.send_response(200);self.send_header("Content-Type","text/html");self.end_headers()
+                self.wfile.write(b"<p>Gateway page loaded</p>");return
+            if self.path==token+"/visits":
+                visits=work/"gateway-loads"
+                count=len(visits.read_text().splitlines()) if visits.exists() else 0
+                self.send_response(200);self.end_headers();self.wfile.write(str(count).encode());return
+            if self.path not in [token+"/"+str(i) for i in range(1,5)] or not (work/"offline").exists():
                 self.send_error(404);return
-            row=card(lines(capture)[int(self.path[-1])])
+            index=int(self.path[-1])
+            cards=[card(record) for record in lines(capture)]
+            row=cards[index if index<=2 else 1].copy()
+            if index==3:
+                # Keep the first result and caption, with the second authentic result's ID.
+                separator="&state=" if row["url"].startswith("data:") else "#"
+                row["url"]=cards[2]["url"].split(separator)[0]+separator+row["url"].split(separator)[1]
+            if index==4: row["caption"]=swapped_caption
             self.send_response(200);self.end_headers()
             self.wfile.write(json.dumps(row).encode())
     server=ThreadingHTTPServer(("127.0.0.1",0),Mail)
     stack.callback(server.server_close)
     (work/"ui.json").write_text(json.dumps({"relay":"http://127.0.0.1:"+str(server.server_port)+token,
-        "provider":opts.provider,"invite":card(invite),"captions":captions}))
+        "provider":opts.provider,"invite":card(invite),"captions":[*captions,captions[0],swapped_caption]}))
     server.timeout=.5
     while not (work/"stop").exists(): server.handle_request()

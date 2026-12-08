@@ -13,6 +13,12 @@ from contextlib import contextmanager
 from recording import recording
 
 
+def owner_pairing_link(proc, root, config):
+    if proc.stdout.readline().strip() != "Messages gateway ready.":
+        raise RuntimeError("Gateway failed to start")
+    return subprocess.check_output(["node","agent-service.mjs",str(config),"--print-pairing-link"], cwd=root, text=True).strip()
+
+
 def agent_request(socket_path, path, data):
     class AgentSocket(http.client.HTTPConnection):
         def connect(self):
@@ -71,6 +77,16 @@ def verify_locked(root,work,udid,pair,replies,case,record,module_cache,configura
             assert text.count(point) == 1
             text = text.replace(point, point + '\n                    URLSession.shared.dataTask(with: URL(string: ' + observer + ' + "/' + event + '")!).resume()')
     if case == "direct-native":
+        # Route only the fixture endpoint's transport to the local server after native validation.
+        direct=project/"DirectHost.swift"
+        port=int(os.environ["MCP_DIRECT_TEST_PORT"])
+        assert 0 < port <= 65535
+        request="var req = URLRequest(url: endpoint)"
+        original=direct.read_text()
+        assert original.count(request)==1
+        direct.write_text(original.replace(request,
+            'var req = URLRequest(url: endpoint.absoluteString == "https://93.184.216.34/mcp" ? '
+            f'URL(string:"http://127.0.0.1:{port}/mcp")! : endpoint)'))
         fixture += "\n" + (root/"test/DirectMailboxFixture.swift").read_text().replace("DIRECT_MAILBOX_URL",os.environ["MCP_TEST_DIRECT_MAILBOX"])
         fixture = fixture.replace("self?.sendFixture(payload)", "self?.deliverDirectFixture(index,payload)")
         tests=project/"Tests/MessagesHostTests.swift"
@@ -133,6 +149,7 @@ def verify_locked(root,work,udid,pair,replies,case,record,module_cache,configura
             with recording(record, udid, work):
                 subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(runfile), *dest,
                     "-collect-test-diagnostics", "never", "-only-testing:MessagesHostTests/MessagesHostTests/" + ("testDirectNativeReply" if case == "direct-native" else "testConnectReceivedReply" if os.environ.get("MCP_TEST_ENROLLMENT") else "testReceivedAgentReply"),
+                    *(["-only-testing:MessagesHostTests/MessagesHostTests/testGatewayOriginApproval"] if case == "direct-native" else []),
                     *(["-only-testing:MessagesHostTests/MessagesHostTests/testCompareStandaloneKeyboard"] if os.environ.get("MCP_STANDALONE_VIEW") else []),
                     *(["-only-testing:MessagesHostTests/MessagesHostTests/testCanvasKeyboardFocus"] if os.environ.get("MCP_TEST_KEYBOARD_FOCUS") else []),
                     "-resultBundlePath", str(work/"receiver.xcresult")], check=True)

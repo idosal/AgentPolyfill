@@ -4,6 +4,11 @@ import { appendFile } from 'node:fs/promises';
 const original = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
+    if (process.env.MCP_DIRECT_TEST_PORT && url.href === 'https://93.184.216.34/mcp') {
+        const port = Number(process.env.MCP_DIRECT_TEST_PORT);
+        assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
+        return original('http://127.0.0.1:'+port+'/mcp',init);
+    }
     if (url.hostname === '127.0.0.1') return original(input, init);
     if (process.env.MCP_ARCADE_TRACE && url.href === 'https://mcp-apps-arcade.idosalomon.workers.dev/mcp') {
         if (init.method === 'POST') {

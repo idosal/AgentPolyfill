@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -56,7 +57,7 @@ test(
                     ...(native && { BLOOIO_API_KEY: 'fixture-only', MCP_BUBBLE_CAPTURE: capture }) } },
             );
             const lines = createInterface({ input: child.stdout });
-            for await (const line of lines) if (line.startsWith('http://')) return new URL(line);
+            for await (const line of lines) if (line === 'Messages gateway ready.') return new URL((await agentRequest(socket,'/owner-pairing-link',{chatId})).url);
             throw Error('Service failed to start');
         }
         const pair = await start();
@@ -238,7 +239,7 @@ for (const routing of ['loopback', 'wildcard proxy']) test(
         await rm(dir, {recursive:true, force:true});
     });
     let pair;
-    for await (const line of createInterface({input:child.stdout})) if (line.startsWith('http://')) { pair = new URL(line); break; }
+    for await (const line of createInterface({input:child.stdout})) if (line === 'Messages gateway ready.') { pair = new URL((await agentRequest(socket,'/owner-pairing-link',{chatId})).url); break; }
     assert.ok(pair);
     const headers = {authorization:'Bearer ' + pair.hash.slice(1)};
     const {tools} = await agentRequest(socket, '/catalog', {});
@@ -379,4 +380,36 @@ test('revocation during a resource read prevents upstream tool dispatch', {timeo
     await writeFile(trace + '.release','');
     await rejected;
     assert.ok(!(await methods()).includes('tools/call'));
+});
+
+test('retained owner pairing is available only through explicit local setup and stays out of startup logs', async t => {
+    const dir = await mkdtemp(join(tmpdir(),'imsg-owner-'));
+    t.after(() => rm(dir,{recursive:true,force:true}));
+    const config = join(dir,'service.json'), chatId = 'iMessage;-;fixture';
+    const script = fileURLToPath(new URL('../agent-service.mjs',import.meta.url));
+    await writeFile(config,JSON.stringify({socket:join(dir,'broker.sock'),chatId,serverName:'fixture',
+        mcpServers:{fixture:{command:'unused'}},resultRetention:{hours:1,keyEnv:'TEST_OWNER_KEY'}}));
+    async function startAndPair() {
+        const broker = spawn(process.execPath,[script,config],{env:{...process.env,TEST_OWNER_KEY:'11'.repeat(32)}});
+        let log = '';
+        for (const stream of [broker.stdout,broker.stderr]) stream.on('data',chunk => { log += chunk; });
+        try {
+            const [ready] = await once(createInterface({input:broker.stdout}),'line');
+            assert.equal(ready,'Messages gateway ready.');
+            const {stdout} = await promisify(execFile)(process.execPath,[script,config,'--print-pairing-link']);
+            const link = new URL(stdout.trim());
+            assert.equal(link.pathname,'/pair');
+            assert.match(link.hash,/^#[A-Za-z0-9_-]{43}$/);
+            const response = await fetch(new URL('/inbox',link),{headers:{authorization:'Bearer '+link.hash.slice(1)}});
+            assert.equal(response.status,200);
+            assert.equal((await fetch(new URL('/owner-pairing-link',link),{method:'POST'})).status,404);
+            return link.href;
+        } finally {
+            const ended=once(broker,'exit');
+            broker.kill();
+            await ended;
+            assert.doesNotMatch(log,/\/pair#|[A-Za-z0-9_-]{43}/);
+        }
+    }
+    assert.equal(await startAndPair(),await startAndPair());
 });

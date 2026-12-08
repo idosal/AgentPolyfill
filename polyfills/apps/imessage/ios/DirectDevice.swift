@@ -4,33 +4,6 @@ import Foundation
 import Security
 import UIKit
 
-extension Data {
-    fileprivate var direct64: String {
-        base64EncodedString().replacingOccurrences(of:"+",with:"-").replacingOccurrences(of:"/",with:"_").replacingOccurrences(of:"=",with:"")
-    }
-    init?(direct64: String) {
-        let base = direct64.replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/")
-        self.init(base64Encoded:base + String(repeating:"=",count:(4-base.count%4)%4))
-        guard self.direct64 == direct64 else { return nil }
-    }
-}
-struct DirectOffer: Decodable {
-    let binding: String, source: URL, challenge: String, until: Double, sender: String
-    func validate() throws {
-        let time = Date().timeIntervalSince1970*1000
-        var secure = source.scheme == "https"
-        #if targetEnvironment(simulator)
-        secure = secure || (source.scheme == "http" && source.host == "127.0.0.1")
-        #endif
-        guard secure, let host=source.host, !host.isEmpty, source.user == nil, source.password == nil,
-              source.query == nil, source.fragment == nil, until > time, until-time <= 11*60*1000,
-              binding.range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil,
-              challenge.range(of:"^[A-Za-z0-9_-]{32}$",options:.regularExpression) != nil,
-              let raw=Data(direct64:sender) else { throw DirectError.invalid }
-        _ = try P256.KeyAgreement.PublicKey(x963Representation:raw)
-    }
-}
-
 struct DirectDevice: Codable {
     let binding: String, source: URL, sender: String, material: Data
     #if targetEnvironment(simulator)
@@ -134,38 +107,7 @@ struct DirectDevice: Codable {
     }
 }
 
-enum DirectCard {
-    case invitation(DirectOffer), result(String, URL)
-    private static let statePrefix="data:?ver=1&mcp="
-    static func recognizes(_ url:URL) -> Bool {
-        return url.absoluteString.hasPrefix(statePrefix) || (url.host=="mcp-apps.invalid" &&
-            (url.path.hasPrefix("/i/") || url.path.hasPrefix("/d/")))
-    }
-    static func parse(_ message:URL) throws -> Self {
-        let text=message.absoluteString
-        guard text.utf8.count<=5000 else { throw DirectError.damagedCard }
-        var url=message
-        if text.hasPrefix(statePrefix) {
-            let fields=text.dropFirst(statePrefix.count).components(separatedBy:"&state=")
-            guard fields.count==2,
-                  fields[0].range(of:"^/(?:i/|d/[0-9a-f]{64}/)[A-Za-z0-9_-]{32}$",options:.regularExpression) != nil,
-                  let normalized=URL(string:"https://mcp-apps.invalid"+fields[0]+"#"+fields[1]) else { throw DirectError.damagedCard }
-            url=normalized
-        }
-        guard let parts=URLComponents(url:url,resolvingAgainstBaseURL:false), parts.scheme=="https",
-              parts.host=="mcp-apps.invalid", parts.user==nil, parts.password==nil, parts.port==nil, parts.query==nil,
-              let fragment=parts.percentEncodedFragment, let bytes=Data(direct64:fragment)
-        else { throw DirectError.damagedCard }
-        let path=parts.percentEncodedPath.components(separatedBy:"/")
-        guard path.last?.range(of:"^[A-Za-z0-9_-]{32}$",options:.regularExpression) != nil else { throw DirectError.damagedCard }
-        if path.count==3 && path[1]=="i" {
-            let offer=try JSONDecoder().decode(DirectOffer.self,from:bytes);try offer.validate()
-            return .invitation(offer)
-        }
-        guard path.count==4 && path[1]=="d",path[2].range(of:"^[a-f0-9]{64}$",options:.regularExpression) != nil,
-              let payload=URL(string:"data:application/vnd.agentpolyfill.direct-v1;base64,"+bytes.base64EncodedString()) else { throw DirectError.damagedCard }
-        return .result(path[2],payload)
-    }
+extension DirectCard {
     static func templates() throws -> DirectTemplates {
         guard let bytes=NSDataAsset(name:"DirectRenderer",bundle:Bundle(for:MessagesViewController.self))?.data,
               bytes.count>4 else { throw DirectError.local }

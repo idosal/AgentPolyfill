@@ -33,8 +33,13 @@ if (!directory.isDirectory() || directory.uid !== process.getuid() || directory.
     throw Error('Use a private socket directory (mode 0700).');
 if (process.argv.length > 3) {
     const [, , , command, source] = process.argv;
+    if (command === '--print-pairing-link' && process.argv.length === 4) {
+        const {url} = await agentRequest(socket,'/owner-pairing-link',{chatId});
+        console.log(url);
+        process.exit(0);
+    }
     if (command !== '--reset-direct-receiver' || !names.includes(source) || process.argv.length !== 5)
-        throw Error('Expected --reset-direct-receiver followed by one configured server name.');
+        throw Error('Expected --print-pairing-link or --reset-direct-receiver SERVER.');
     const result = await agentRequest(socket,'/reset-direct-receiver',{chatId,source});
     if (!result.reset) throw Error('The direct receiver could not be reset. Check the source and pending submissions.');
     console.log('The next eligible reply requires a new device confirmation.');
@@ -222,7 +227,8 @@ async function refresh() {
             let upstream = upstreams.get(source);
             try {
                 if (!upstream) {
-                    upstream = await connectServer({...mcpServers[source], view_origin:roles.view?.origin, directCapture:directMode, directEligible:directMode && !!directEndpoint(mcpServers[source],process.env.MCP_DIRECT_SIMULATOR === '1')});
+                    upstream = await connectServer({...mcpServers[source], view_origin:roles.view?.origin,
+                        directCapture:directMode});
                     if (stopped) { await upstream.close(); throw Error('Service closed.'); }
                     upstreams.set(source, upstream);
                     upstream.onClose(() => {
@@ -278,7 +284,8 @@ async function invoke(input, dispatchTool) {
     pending++;
     const promise = (async () => {
         const {original:approved, source, upstream} = route;
-        const app = await upstream.invoke(approved.name, args, { expectedTool: approved, dispatchTool });
+        const app = await upstream.invoke(approved.name, args, { expectedTool: approved, dispatchTool,
+            directEligible:directMode && !!await directEndpoint(mcpServers[source]) });
         producedApp = !!app.html;
         const result = { content: app.result.content ?? [], isError: !!app.result.isError };
         if (!app.html) {
@@ -289,7 +296,7 @@ async function invoke(input, dispatchTool) {
             const { _meta, ...publicResult } = app.result;
             const label = String(approved.title || approved.name).slice(0,120);
             let invocation;
-            try { invocation = directHost.capture(turn,source,app,label); }
+            try { invocation = await directHost.capture(turn,source,app,label); }
             catch { console.error(JSON.stringify({server:source,status:'direct-capture-unavailable'})); }
             return invocation ? {result,invocation} : {result:publicResult};
         }
@@ -551,6 +558,8 @@ async function deliverRetainedTurn(turn, text, ids, record) {
 async function agent(req, res) {
     if (req.method !== 'POST') return send(res, 405, {});
     const data = await requestBody(req);
+    if (req.url === '/owner-pairing-link' && !directMode && data.chatId === chatId)
+        return send(res,200,{url:roles.host.origin + '/pair#' + secret});
     if (portable && !req.url.startsWith('/portable/')) return send(res, 409, {});
     if (req.url === '/catalog') return send(res, 200, { tools: await refresh(), chatId, nativeReplies: !!deliver });
     if (req.url.startsWith('/portable/')) {
@@ -670,7 +679,7 @@ try {
     await listen(agent, socket);
     await chmod(socket, 0o600);
     if (directMode) console.log('Native Messages direct delivery ready.');
-    else console.log('Pair this conversation in MCP Apps:\n' + roles.host.origin + '/pair#' + secret);
+    else console.log('Messages gateway ready.');
     if (portable) {
         portable.enrollment();
         process.on('SIGHUP', portable.reset);

@@ -110,7 +110,7 @@ test('two servers, one pairing, delayed thumbnail, original received reference a
         child=spawn(process.execPath,['--experimental-test-module-mocks','--import',path('deferred-thumbnail.mjs'),
             path('../agent-service.mjs'),config],{stdio:['ignore','pipe','inherit'],env:{...process.env,TEST_KEY:'f1'.repeat(32),
             TEST_THUMBNAIL_DIR:dir,MCP_BUBBLE_CAPTURE:capture,SENDBLUE_API_KEY_ID:'fixture-id',SENDBLUE_API_SECRET_KEY:'fixture-secret'}});
-        for await (const line of createInterface({input:child.stdout})) if(line.startsWith('http://')) return new URL(line);
+        for await (const line of createInterface({input:child.stdout})) if(line === 'Messages gateway ready.') return new URL((await agentRequest(socket,'/owner-pairing-link',{chatId})).url);
         throw Error('Startup failed');
     }
     const pair=await start(), {tools}=await agentRequest(socket,'/catalog',{});
@@ -198,7 +198,7 @@ test('a paired preview poll admits overflow once and queued snapshots yield to r
     });
     let pair;
     for await (const line of createInterface({input:child.stdout})) {
-        if (line.startsWith('http://')) { pair = new URL(line); break; }
+        if (line === 'Messages gateway ready.') { pair = new URL((await agentRequest(socket,'/owner-pairing-link',{chatId})).url); break; }
     }
     assert.ok(pair);
     const {tools} = await agentRequest(socket,'/catalog',{});

@@ -103,14 +103,14 @@ export async function connectServer(config) {
         const capabilities = {...(caps.tools && {serverTools:watch('tools', ToolListChangedNotificationSchema)}),
             ...(caps.resources && {serverResources:watch('resources', ResourceListChangedNotificationSchema)})};
         return {close, onClose(fn) {client.onclose=fn;}, async modelTools() {return (await tools()).filter(modelVisible);},
-            async invoke(name, args, {expectedTool, requireView=false, dispatchTool = send => send()}={}) {
+            async invoke(name, args, {expectedTool, requireView=false, directEligible=config.directEligible, dispatchTool = send => send()}={}) {
                 if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Expected tool arguments.');
                 const callTool = (name, args) => dispatchTool(() => client.callTool({name,arguments:args}));
                 const tool = (await tools()).find(t => t.name === name && modelVisible(t));
                 if (!tool) throw Error('Tool unavailable.');
                 const uri = resourceUri(tool);
                 if (expectedTool && !isDeepStrictEqual(expectedTool, tool)) throw Error('Tool definition changed before execution.');
-                if ((config.directCapture && (!config.directEligible || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
+                if ((config.directCapture && (!directEligible || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
                     if (requireView) throw Error('Tool has no app resource.');
                     return {result:await callTool(name,args)};
                 }

@@ -1,6 +1,6 @@
 # Receiving an agent’s app reply in Messages
 
-Hermes and Claude Channels can send direct replies from eligible servers marked with `"direct": true`. Direct delivery shows the full server URL, including its path, to the recipient. Mark only servers whose URL grants no access by itself. Unmarked servers use the ordinary channel reply in direct mode. The other agents use the gateway described below. [Direct reply setup](README.md#direct-replies-from-hermes-and-claude-channels)
+Hermes and Claude Channels can send direct replies from eligible servers marked with `"direct": true`. Direct delivery shows the full server URL, including its path, to the recipient. Mark only servers whose URL grants no access by itself. Direct delivery requires every resolved address to be public. An unmarked server or an ineligible address uses the ordinary channel reply. The other agents use the gateway described below. [Direct reply setup](README.md#direct-replies-from-hermes-and-claude-channels)
 
 Use one Mac gateway for a dedicated one-to-one iMessage conversation. When its agent calls an app tool, the gateway keeps the original input, result and MCP connection. The agent sends its final answer with the resulting app card. Tapping the received artwork opens that invocation directly in Messages. A paired live card can display the image an app tool returned. A configured public image can supply publisher artwork. An allowed excerpt can show text from the individual result.
 
@@ -45,7 +45,7 @@ For new Hermes and Claude Channels native replies, tap the first received bubble
    }
    ```
 
-3. Run `node agent-service.mjs service.json`. Its first link pairs the receiver extension. Its separate one-use code enrolls the agent. Enter the code in the dedicated private agent session. Both values are sensitive.
+3. Run `node agent-service.mjs service.json`. To pair the receiver extension, run `node agent-service.mjs service.json --print-pairing-link` in a private terminal. The running service prints a separate one-use code to enroll the agent. Enter the code in the dedicated private agent session. Both values are sensitive.
 4. Run the following in this directory on the gateway Mac to print the connector entry. Merge it into the chosen agent configuration and reload the MCP connection. The command writes to stdout.
 
    ```sh

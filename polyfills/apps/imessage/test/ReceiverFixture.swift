@@ -8,14 +8,18 @@ extension MessagesViewController {
         guard launchURL == nil, Inbox.Reply(currentMessage?.url) == nil else { return }
         if presentationStyle == .compact {
             stack.addArrangedSubview(button("Expand simulator extension", #selector(expand)))
+            if Self.fixtureReplies.contains(where: { $0["sendOnly"] != nil }) { return }
         }
         guard presentationStyle == .expanded || presentationStyle == .compact else { return }
         if presentationStyle == .expanded { stack.addArrangedSubview(button("Close simulator extension", #selector(closeFixture))) }
         for (index, payload) in Self.fixtureReplies.enumerated() {
-            let send = UIButton(type: .system)
-            send.setTitle("Send simulator reply " + String(index), for: .normal)
-            send.addAction(UIAction { [weak self] _ in self?.sendFixture(payload) }, for: .touchUpInside)
-            stack.addArrangedSubview(send)
+            if payload["selectionOnly"] == nil {
+                let send = UIButton(type: .system)
+                send.setTitle("Send simulator reply " + String(index), for: .normal)
+                send.addAction(UIAction { [weak self] _ in self?.sendFixture(payload) }, for: .touchUpInside)
+                stack.addArrangedSubview(send)
+            }
+            if payload["sendOnly"] != nil { continue }
 
             let select = UIButton(type: .system)
             select.setTitle("Exercise selection callback " + String(index), for: .normal)

@@ -3,66 +3,7 @@ import Foundation
 import CryptoKit
 import Compression
 
-private typealias DirectObject = [String: Any]
-private let directMIME = "application/vnd.agentpolyfill.direct-v1"
-private let directPrefix = "data:" + directMIME + ";base64,"
 private let directHTML = "text/html;profile=mcp-app"
-
-enum DirectError: LocalizedError {
-    case invalid, unknownDevice, damagedCard, changed, server, local
-    var errorDescription: String? {
-        switch self {
-        case .unknownDevice: return "Connect this device in the original conversation to open this reply."
-        case .damagedCard: return "Messages could not read this app card."
-        case .invalid: return "This reply could not be verified for this conversation."
-        case .changed: return "The original app or its permissions have changed."
-        case .server: return "The MCP server could not provide the original app."
-        case .local: return "The app could not open on this device."
-        }
-    }
-}
-
-private struct DirectInvocation {
-    let tool: DirectObject, args: DirectObject, result: DirectObject
-    let uri: String, digest: String
-    init(example: DirectObject, html: String) throws {
-        let digest = SHA256.hash(data: Data(html.utf8)).map { String(format: "%02x", $0) }.joined()
-        guard digest == "858b3824beb23fe917da3ecafd0d4fabe0dd98ba38b05a328cf671100d28a619",
-              let tool = example["tool"] as? DirectObject, let args = example["args"] as? DirectObject,
-              let result = example["result"] as? DirectObject else { throw DirectError.local }
-        self.uri = "ui://budget-allocator/mcp-app.html"
-        self.digest = digest
-        self.tool = tool
-        self.args = args
-        self.result = result
-    }
-    init(url: URL, key: Data, endpoint: URL) throws {
-        let text = url.absoluteString
-        guard text.hasPrefix(directPrefix), text.utf8.count <= 5000,
-              let ciphertext = Data(base64Encoded: String(text.dropFirst(directPrefix.count))),
-              key.count == 32 else { throw DirectError.invalid }
-        let bytes: Data
-        do {
-            bytes = try AES.GCM.open(AES.GCM.SealedBox(combined: ciphertext),
-                using: SymmetricKey(data: key), authenticating: Data(directMIME.utf8))
-        } catch { throw DirectError.invalid }
-        guard bytes.count > 4 else { throw DirectError.invalid }
-        let length = bytes.prefix(4).reduce(0) { $0 * 256 + Int($1) }
-        guard (1...65536).contains(length) else { throw DirectError.invalid }
-        var plain = [UInt8](repeating: 0, count: length + 1)
-        let size = bytes.withUnsafeBytes { ptr in
-            compression_decode_buffer(&plain, length + 1, ptr.bindMemory(to: UInt8.self).baseAddress! + 4,
-                bytes.count - 4, nil, COMPRESSION_ZLIB)
-        }
-        guard size == length, let json = try JSONSerialization.jsonObject(with: Data(plain.prefix(length))) as? DirectObject,
-              json["v"] as? Int == 1, json["source"] as? String == endpoint.absoluteString,
-              let uri = json["uri"] as? String, uri.hasPrefix("ui://"),
-              let digest = json["digest"] as? String, digest.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
-              let tool = json["tool"] as? DirectObject, let args = json["args"] as? DirectObject,
-              let result = json["result"] as? DirectObject else { throw DirectError.invalid }
-        self.uri = uri; self.digest = digest; self.tool = tool; self.args = args; self.result = result
-    }
-}
 
 private final class DirectNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -349,17 +290,19 @@ private final class DirectPages {
 }
 
 @MainActor final class DirectPresentation: NSObject, WKNavigationDelegate {
-    let message: URL, account: String
+    let message: URL, account: String, caption: String?
     private var pages: DirectPages?
     private var opening: Task<Void,Never>?
     private var web: WKWebView?
     private let ruleID = UUID().uuidString
-    init(message:URL,account:String) { self.message=message; self.account=account }
-    func open(payload:URL, key:Data?, endpoint:URL, templates:DirectTemplates,
+    init(message:URL,account:String,caption:String? = nil) {
+        self.message=message; self.account=account; self.caption=caption
+    }
+    func open(payload:URL, id:String, key:Data?, endpoint:URL, templates:DirectTemplates,
               report:@escaping (Result<WKWebView,Error>)->Void) {
         render(templates: templates, report: report) {
-            guard let key else { throw DirectError.invalid }
-            let captured = try DirectInvocation(url:payload,key:key,endpoint:endpoint)
+            guard let key, let caption = self.caption, directEndpointAllowed(endpoint) else { throw DirectError.invalid }
+            let captured = try DirectInvocation(url:payload,key:key,endpoint:endpoint,id:id,caption:caption)
             return (captured, try await DirectMCPReader(endpoint:endpoint).read(captured))
         }
     }

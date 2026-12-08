@@ -236,8 +236,8 @@ def invoke_agents():
         "MCP_TEST_PEER":peer, "MCP_TEST_NATIVE":str(int(opts.native_replies)), "MCP_BUBBLE_CAPTURE":str(capture)})
 with subprocess.Popen(["node", *preload, "agent-service.mjs", str(service)], env=daemon_env, cwd=root, stdout=subprocess.PIPE, text=True) as gateway:
     try:
-        gateway.stdout.readline()
-        pair = gateway.stdout.readline().strip()
+        from receiver import owner_pairing_link
+        pair = owner_pairing_link(gateway,root,service)
         assert pair.startswith("http://127.0.0.1:") and "/pair#" in pair
         dest = ["-destination", "id=" + opts.udid, "-parallel-testing-enabled", "NO"]
         if opts.native_replies:

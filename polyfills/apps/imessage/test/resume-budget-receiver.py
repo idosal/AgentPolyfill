@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from urllib.parse import urlsplit
 
-from receiver import verify
+from receiver import owner_pairing_link, verify
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("archive", type=Path, help="private Budget simulator evidence directory")
@@ -71,8 +71,7 @@ env = {**os.environ, "MCP_TEST_RETENTION_KEY":(archive/"recovery.key").read_text
 command = ["node", "--import", str(root/"test/capture-bubble.mjs"), "agent-service.mjs", str(archive/"service.json")]
 with subprocess.Popen(command, env=env, cwd=root, stdout=subprocess.PIPE, text=True) as service:
     try:
-        service.stdout.readline()
-        pair = service.stdout.readline().strip()
+        pair = owner_pairing_link(service,root,archive/"service.json")
         address = urlsplit(pair)
         board = hashlib.sha256(address.fragment.encode()).hexdigest()[:32]
         if address.hostname != "127.0.0.1" or address.path != "/pair" or not address.fragment:

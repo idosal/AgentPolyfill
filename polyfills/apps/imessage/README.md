@@ -10,7 +10,7 @@ For example, this service uses the existing hosted Budget server and Sendblue re
 
 ```json
 {
-  "socket": "/Users/YOU/imessage-mcp-state/agent.sock",
+  "socket": "/absolute/path/to/imessage-mcp-state/agent.sock",
   "chatId": "iMessage;-;+12025550100",
   "serverName": "budget",
   "mcpServers": { "budget": { "url": "https://budget.example/mcp", "direct": true } },
@@ -24,11 +24,11 @@ For example, this service uses the existing hosted Budget server and Sendblue re
 
 Run `node agent-service.mjs service.json` with the provider credentials in the environment. The ready message reads `Native Messages direct delivery ready.`. The agent adapters use the same socket shown above.
 
-The first eligible reply for a conversation and source includes a device invitation. Open it, review the exact MCP endpoint, tap **Connect this device**, then send the prepared confirmation in that same conversation. The invitation expires after ten minutes. The channel checks its usual sender admission and returns the encrypted original result. Subsequent eligible replies open with one tap. The sender must be running to process the first confirmation. Once the encrypted card has arrived, the sender can go offline. The recipient still needs the Messages extension and access to the original MCP server.
+The first eligible reply for a conversation and source includes a device invitation. Open it, review the exact MCP endpoint, tap **Connect this device**, then send the prepared confirmation in that same conversation. The invitation expires after ten minutes. The channel checks its usual sender admission and returns the encrypted original result. The seal authenticates the saved invocation together with the card’s result ID and exact caption. Changing either prevents the app from opening. Subsequent eligible replies open with one tap. The sender must be running to process the first confirmation. Once the encrypted card has arrived, the sender can go offline. The recipient still needs the Messages extension and access to the original MCP server.
 
 If a recipient loses or replaces their device, the operator can run `node agent-service.mjs service.json --reset-direct-receiver budget` while the broker is running. This clears the receiver and outstanding invitations for that server name across its configurations in this conversation. The next eligible reply requires a fresh confirmation. Previously delivered ciphertext can still be read by the device that held its key.
 
-The direct host currently supports anonymous Streamable HTTP over HTTPS, default resource policy, and locally interactive views. It reads the original HTML by URI, verifies its SHA-256 digest, and delivers the saved input and full tool result inside the isolated view. It advertises no upstream tool or resource operations to the app. A changed resource, changed permissions or missing device key prevents opening. The 5,000-character carrier and 64 KiB expanded-result limits apply to the saved invocation. HTML is fetched separately and is limited to 2 MiB. Simulator tests can opt into loopback HTTP with `MCP_DIRECT_SIMULATOR=1`; a physical receiver requires HTTPS.
+The direct host currently supports anonymous Streamable HTTP over HTTPS, default resource policy, and locally interactive views. It reads the original HTML by URI, verifies its SHA-256 digest, and delivers the saved input and full tool result inside the isolated view. It advertises no upstream tool or resource operations to the app. A changed resource, changed permissions or missing device key prevents opening. The 5,000-character carrier and 64 KiB expanded-result limits apply to the saved invocation. HTML is fetched separately and is limited to 2 MiB. The broker resolves each host before direct delivery. An empty lookup, a failed lookup or any non-public address sends the reply through the ordinary channel. The extension also rejects non-public IP literals.
 
 Local commands, credentialed HTTP servers, MCP sessions bound to the sender, oversized captures and unsupported app policies take the ordinary channel reply path. Leave `direct` unset when the app needs further MCP calls, a private network or sender-session state. Sendblue uses inline message state and Apple's template layout for direct cards. The transcript shows the provider caption and optional static artwork before the tap. Replies longer than its 1,024-character caption limit use the ordinary text channel. Set the optional numeric `appStoreId` on the provider after App Store distribution to enable its install link. Direct delivery carries the provider caption and any configured static provider artwork. Gateway-backed snapshots and live preview updates require gateway mode.
 
@@ -69,11 +69,11 @@ node gateway.mjs servers.json budget
 node gateway.mjs servers.json budget get-budget-data '{}'
 ```
 
-In a simulator conversation, tap **+ → MCP Apps → Open MCP Apps**, paste the owner link into **Session link from your Mac**, and tap **Open session** or the keyboard's **Go**. Review the server and external destinations, then tap **Open app**. The view receives direct touch and keyboard input. Follow-up calls use the same MCP connection as the opening tool.
+In a simulator conversation, tap **+ → MCP Apps → Open MCP Apps**, paste the owner link into **Session link from your Mac**, and tap **Open session** or the keyboard's **Go**. Approve the gateway origin. Review the server and external destinations, then tap **Open app**. The view receives direct touch and keyboard input. Follow-up calls use the same MCP connection as the opening tool.
 
 ## Share a view
 
-Tap **Share view** to stage a preview and a session-scoped recipient link in the composer. The person chooses whether to send it. A recipient can open the original tool input and result while the gateway session is active. Forwarding a recipient link grants the next holder the same access. The owner link stays on the sender's device.
+Tap **Share view** to stage a preview and a session-scoped recipient link in the composer. The person chooses whether to send it. When a shared card points to a new gateway, Messages shows its origin and asks for approval before contacting it. Choosing **Allow gateway** remembers that origin for this conversation. After approval, the recipient can open the original tool input and result while the gateway session is active. Choosing **Decline** leaves the page unopened. Forwarding a recipient link grants the next holder the same access. The owner link stays on the sender's device.
 
 The received bubble labels a mirrored thumbnail “Last viewed”. It shows the most recently published picture of the app. Static previews back off to one capture every 12 seconds while open, and touching the app resumes faster checks. Each newly opened WebView starts with the original input and result. Apps can implement shared state through their server. Arbitrary transient DOM state is local to each running WebView.
 
@@ -117,12 +117,6 @@ The `debug`, `shader`, `map` and `raster` cases exercise other existing fixtures
 
 The gateway enrolls the device key that requested the code the recipient sends in the paired conversation. Someone who persuades the recipient to send a code from another device can enroll that device. Direct delivery requires a confirmation authenticated with a key derived from the device’s private key and the sender’s public key.
 
-The direct result seal covers the saved invocation. The card’s result ID and caption sit outside the seal. A carrier that can alter a card could display another authentic result from the same enrollment under a different caption.
-
-Opening a shared gateway view loads the gateway’s page in the extension, even on the first visit to that origin. The extension opens the page without first asking the recipient to approve the origin.
-
-The gateway prints the owner’s pairing link at startup. With result retention enabled, the same key and configuration keep the link valid across restarts. Keep the service’s output private.
-
 ## Agent tool calls in Messages
 
 Pair the **MCP Apps** extension once with a dedicated agent conversation. Each captured app tool invocation adds a row to that conversation's inbox. Hermes and Claude Channels have native adapters. Codex, T3 Code with Codex, Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot have their own routes. [Agent setup and compatibility](AGENT-HOSTS.md) Tap the row to open the original app. Reopening an older row starts a fresh WebView with that invocation's original arguments and result. Follow-up operations use its original MCP connection.
@@ -131,13 +125,13 @@ Pair the **MCP Apps** extension once with a dedicated agent conversation. Each c
 
 ### Pair a gateway conversation
 
-1. Install the extension as above. Create a private directory for the Unix socket and invocation receipts with `mkdir -m 700 ~/imessage-mcp-state`. Upstream credentials belong in trusted local configuration.
+1. Install the extension as above. Create a private directory for the Unix socket and invocation receipts with `mkdir -m 700 imessage-mcp-state`. Upstream credentials belong in trusted local configuration.
 2. Create a service configuration like the following. Use the actual absolute path on your Mac and the exact chat GUID from the configured channel. Run one service for the selected conversation and upstream server.
 
 ```json
 {
   "nativeDelivery": "gateway",
-  "socket": "/Users/YOU/imessage-mcp-state/agent.sock",
+  "socket": "/absolute/path/to/imessage-mcp-state/agent.sock",
   "chatId": "iMessage;-;person@example.com",
   "serverName": "budget",
   "mcpServers": {
@@ -152,7 +146,7 @@ Pair the **MCP Apps** extension once with a dedicated agent conversation. Each c
 
 3. Start `node agent-service.mjs service.json`. For a new native reply from Hermes or Claude Channels, tap the received bubble, review the gateway and external destinations, choose **Connect this conversation**, and send the prepared confirmation in the same DM. Open the reply again after sending. Each device does this once per conversation. The existing channel checks the sender before the confirmation reaches the agent. The extension keeps its signing key in the device Keychain. A copy received in another conversation does not authorize its recipient. If Messages changes its local participant identifiers, confirming again moves this gateway’s local connection to the newly confirmed chat.
 
-   For portable agents, older cards, or a manually added inbox, enter the gateway’s private pairing URL in **Messages → + → MCP Apps → Open MCP Apps**. Check the chat GUID, origin and destinations, then choose **Pair**. Keep the private URL out of chat. **Unpair** removes the local connection. Restarting the gateway rotates its identity unless retention is configured.
+   For portable agents, older cards, or a manually added inbox, run `node agent-service.mjs service.json --print-pairing-link` in a private terminal while the service is running. Enter the URL in **Messages → + → MCP Apps → Open MCP Apps**. Check the chat GUID, origin and destinations, then choose **Pair**. The command reads the link through the owner’s Unix socket. Normal startup logs omit it. Keep the link out of chat. **Unpair** removes the local connection. Restarting the gateway rotates its identity unless retention is configured.
 4. Configure the desired agent below. Expose the upstream through this adapter for the agent session. A tool that the agent already ran through an independent MCP client cannot be recovered with its live connection through an after-tool hook.
 
 For a physical device using gateway mode, set service `endpoints.host`, `endpoints.proxy`, and `endpoints.view` to three distinct HTTPS origins, each with an `origin` and a numeric loopback `port` for its reverse proxy. For example, a host endpoint might be `{"origin":"https://host.example.com","port":4101}`. The original server may use stdio or stateful Streamable HTTP. The service keeps active results for one hour. It records a hash of each adapter invocation ID in private SQLite storage before dispatch, so an ambiguous or retried request with that ID cannot repeat an upstream write. The default configuration keeps the original result in memory.
@@ -260,7 +254,7 @@ plugins:
   entries:
     imessage-mcp-apps:
       settings:
-        socket: /Users/YOU/imessage-mcp-state/agent.sock
+        socket: /absolute/path/to/imessage-mcp-state/agent.sock
 ```
 
 A user message such as “Show my budget” can select `imessage_get-budget-data`. The plugin checks the bound BlueBubbles conversation, actor and tool-call ID. The model gets the public textual result and a notice identifying the app result. In native mode the plugin reuses the BlueBubbles adapter's normal sender admission and routes the final text for that event through the configured native channel. A tool without an app continues to return its ordinary public result.
@@ -271,7 +265,7 @@ Set up Anthropic's official iMessage channel, including Bun and sender admission
 
 ```json
 {
-  "socket": "/Users/YOU/imessage-mcp-state/agent.sock",
+  "socket": "/absolute/path/to/imessage-mcp-state/agent.sock",
   "channel": {
     "command": "/absolute/path/to/bun",
     "args": ["/absolute/path/to/imessage/server.ts"]

@@ -104,7 +104,7 @@ for (const provider of ['blooio','sendblue']) test(provider + ' final reply surv
             {stdio:['ignore','pipe','inherit'],env:{...process.env,KEY:'a1'.repeat(32),BLOOIO_API_KEY:'fixture-only',
                 WEBHOOK:'callback-secret',SENDBLUE_API_KEY_ID:'fixture-id',SENDBLUE_API_SECRET_KEY:'fixture-secret',
                 MCP_BUBBLE_CAPTURE:capture,MCP_TEST_LOST_ACK_CAPTION:unknown}});
-        for await (const line of createInterface({input:child.stdout})) if (/^https?:\/\//.test(line)) return;
+        for await (const line of createInterface({input:child.stdout})) if (line === 'Messages gateway ready.') return;
         throw Error('Broker failed to start');
     }
     const restart = async () => { await stop('SIGKILL'); await start(); };

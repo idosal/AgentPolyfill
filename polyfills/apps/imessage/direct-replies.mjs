@@ -1,4 +1,6 @@
 import {createECDH, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual} from 'node:crypto';
+import {lookup} from 'node:dns/promises';
+import {BlockList, isIP} from 'node:net';
 import {captureInvocation, sealInvocation, trustedEndpoint} from './direct-envelope.mjs';
 import {sealedRecords} from './sealed-records.mjs';
 import {canonical} from './agent-client.mjs';
@@ -8,20 +10,45 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const nonce = () => randomBytes(24).toString('base64url');
 const minute = 60000;
 export const directConfirmation = /^Connect MCP Direct ([A-Za-z0-9_-]{32}) ([A-Za-z0-9_-]{87}) ([A-Za-z0-9_-]{43})$/;
-export function directEndpoint(server, simulator = false) {
+// Direct delivery supports ordinary globally routable unicast addresses.
+const reserved = new BlockList();
+for (const [network,prefix] of [
+    ['0.0.0.0',8], ['10.0.0.0',8], ['100.64.0.0',10], ['127.0.0.0',8], ['169.254.0.0',16],
+    ['172.16.0.0',12], ['192.0.0.0',24], ['192.0.2.0',24], ['192.88.99.0',24], ['192.168.0.0',16],
+    ['198.18.0.0',15], ['198.51.100.0',24], ['203.0.113.0',24], ['224.0.0.0',3],
+    ['2001::',23], ['2001:db8::',32], ['2002::',16], ['3ffe::',16], ['3fff::',20],
+]) reserved.addSubnet(network,prefix,isIP(network) === 4 ? 'ipv4' : 'ipv6');
+const globalV6 = new BlockList();
+globalV6.addSubnet('2000::',3,'ipv6');
+
+function publicAddress(address) {
+    if (isIP(address) === 4) return !reserved.check(address,'ipv4');
+    return isIP(address) === 6 && !address.includes('%') && globalV6.check(address,'ipv6') && !reserved.check(address,'ipv6');
+}
+
+function configuredSource(server) {
     if (server.direct !== true || !server.url || Object.keys(server.headers ?? {}).length || server.auth || server.oauth) return;
     try {
         const source = trustedEndpoint(server.url);
-        const url = new URL(source);
-        if (url.protocol !== 'https:' && !simulator) return;
-        if (!simulator && /^(?:localhost|127\.|\[::1\])/.test(url.hostname)) return;
         if (source.length <= 1200) return source;
     } catch {}
 }
 
+export async function directEndpoint(server, resolve = lookup) {
+    const source = configuredSource(server);
+    if (!source) return;
+    const host = new URL(source).hostname.replace(/^\[|\]$/g,'');
+    if (isIP(host)) return publicAddress(host) ? source : undefined;
+    if (/(^|\.)localhost\.?$/i.test(host)) return;
+    try {
+        const answers = await resolve(host,{all:true});
+        if (answers.length && answers.every(({address}) => publicAddress(address))) return source;
+    } catch { /* An unresolved endpoint uses the ordinary reply. */ }
+}
+
 // One native broker owns this directory. The private key stays on the sender.
 // A different chat, provider identity, endpoint or server policy gets a different binding.
-export function directReplies(db, config, send, now = Date.now) {
+export function directReplies(db, config, send, now = Date.now, resolve = lookup) {
     const scope = hash(JSON.stringify(canonical([config.chatId,config.sendblue?.fromNumber ?? config.blooio?.channelId,
         (config.sendblue ?? config.blooio).bundleId,(config.sendblue ?? config.blooio).teamId])));
     const retention = config.resultRetention;
@@ -51,7 +78,7 @@ export function directReplies(db, config, send, now = Date.now) {
     const seal = sealedRecords(retention ? Buffer.from(process.env[retention.keyEnv],'hex') : randomBytes(32),scope);
     const bindings = new Map();
     for (const [name,server] of Object.entries(config.mcpServers)) {
-        const source = directEndpoint(server,process.env.MCP_DIRECT_SIMULATOR === '1');
+        const source = configuredSource(server);
         if (!source) continue;
         const binding = tag([name,canonical(server)]);
         const peer = db.prepare('SELECT private,server FROM direct_peers WHERE binding=?').get(binding);
@@ -93,8 +120,8 @@ export function directReplies(db, config, send, now = Date.now) {
         if (url.length > 5000) throw Error('Reply too large.');
         return url;
     }
-    function appCard(row,original,point,id) {
-        const data = sealInvocation(original,shared(row.binding,point)).split(',')[1];
+    function appCard(row,original,point,id,caption) {
+        const data = sealInvocation(original,shared(row.binding,point),id,caption).split(',')[1];
         return cardURL('/d/'+row.binding+'/'+id,Buffer.from(data,'base64').toString('base64url'));
     }
     function save(row,data) {
@@ -110,15 +137,16 @@ export function directReplies(db, config, send, now = Date.now) {
             catch { return undefined; } // A rotated retention key cannot recover a previous capture.
         }
     }
-    function capture(turn,name,app,title) {
+    async function capture(turn,name,app,title) {
         purge();
         const pair = [...bindings].find(([,b]) => b.name === name);
         if (!pair || !app.html || app.result.isError || app.directUnsupported || Buffer.byteLength(app.html)>2*1024*1024) return;
         const [binding,b]=pair, id=nonce();
+        if (!await directEndpoint(config.mcpServers[name],resolve)) return;
         let original;
         try {
             original=captureInvocation(app,b.source);
-            if (sealInvocation(original,Buffer.alloc(32)).split(',')[1].length + 140 > 5000) return;
+            if (sealInvocation(original,Buffer.alloc(32),id,title).split(',')[1].length + 140 > 5000) return;
         } catch { return; }
         if (db.prepare('SELECT count(*) AS n FROM direct_jobs WHERE scope=?').get(scope).n >= 256) return;
         db.exec('BEGIN IMMEDIATE');
@@ -145,6 +173,10 @@ export function directReplies(db, config, send, now = Date.now) {
         return pending;
     }
     async function reply(turn,text,prepared) {
+        const names = new Set(rows(turn).filter(row => row.state === 'ready').map(row => bindings.get(row.binding)?.name));
+        const eligible = new Set(await Promise.all([...names].map(async name =>
+            name && await directEndpoint(config.mcpServers[name],resolve) ? name : undefined)));
+        // Read claims after DNS completes. Concurrent sends or resets may have changed them.
         purge();
         const jobs=rows(turn);
         if (!jobs.length) return {handled:false};
@@ -163,11 +195,11 @@ export function directReplies(db, config, send, now = Date.now) {
         const plan=[];
         for (const row of ready) {
             const data=load(row);
-            if (!data) return partlySent ? uncertain : {handled:false};
+            if (!data || !eligible.has(bindings.get(row.binding).name)) return partlySent ? uncertain : {handled:false};
             const {source,key}=bindings.get(row.binding), point=getPeer(row.binding);
             const label=row.id===jobs.at(-1).id ? text:data.title;
             let url, challenge=null, until=null;
-            if (point) url=appCard(row,data.original,point,row.id);
+            if (point) url=appCard(row,data.original,point,row.id,label);
             else {
                 challenge=nonce(); until=now()+10*minute;
                 const invitation={binding:row.binding,source,challenge,until,sender:key.getPublicKey().toString('base64url')};
@@ -197,9 +229,12 @@ export function directReplies(db, config, send, now = Date.now) {
         const match=directConfirmation.exec(text);
         if (!match || config.chatId!=='iMessage;-;'+actor) return false;
         const [,challenge,point,proof]=match;
-        const row=db.prepare("SELECT * FROM direct_jobs WHERE scope=? AND challenge=? AND inviteUntil>? AND until>? AND state='invited'")
-            .get(scope,challenge,now(),now());
-        if (!row || !bindings.has(row.binding)) return false;
+        const invitation=db.prepare("SELECT * FROM direct_jobs WHERE scope=? AND challenge=? AND inviteUntil>? AND until>? AND state='invited'");
+        const pending = invitation.get(scope,challenge,now(),now());
+        const binding = pending && bindings.get(pending.binding);
+        if (!binding || !await directEndpoint(config.mcpServers[binding.name],resolve)) return false;
+        const row = invitation.get(scope,challenge,now(),now());
+        if (!row) return false;
         const previous=getPeer(row.binding);
         if (previous && previous!==point) return false;
         const data=load(row);
@@ -208,7 +243,7 @@ export function directReplies(db, config, send, now = Date.now) {
             const expected=createHmac('sha256',shared(row.binding,point)).update('confirm\n'+challenge).digest();
             if (!timingSafeEqual(expected,Buffer.from(proof,'base64url'))) return false;
         } catch { return false; }
-        const id=nonce(), url=appCard(row,data.original,point,id);
+        const id=nonce(), url=appCard(row,data.original,point,id,data.label);
         db.exec('BEGIN IMMEDIATE');
         try {
             db.prepare('UPDATE direct_peers SET peer=? WHERE binding=?').run(point,row.binding);

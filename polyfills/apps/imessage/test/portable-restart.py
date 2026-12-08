@@ -40,7 +40,7 @@ def exercise(official, parent):
     with (work/"broker.log").open("w") as log:
         proc = start()
         try:
-            assert proc.stdout.readline() and proc.stdout.readline()
+            assert proc.stdout.readline().strip() == "Messages gateway ready."
             code = proc.stdout.readline().strip().split()[-1]
             scope = {"host":"codex","scope":str(uuid4())}
             paired = route("pair",{**scope,"code":code})
@@ -58,7 +58,7 @@ def exercise(official, parent):
             proc.wait(5)
             assert all(x.encode() not in db.read_bytes() for x in (body, paired["grant"],paired["watch"]))
             proc=start()
-            assert proc.stdout.readline() and proc.stdout.readline()
+            assert proc.stdout.readline().strip() == "Messages gateway ready."
             try: route("receive",{**actor,"scope":str(uuid4())})
             except (RuntimeError,AssertionError): pass
             else: raise AssertionError("Other session read the message")
