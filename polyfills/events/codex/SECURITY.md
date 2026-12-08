@@ -98,7 +98,7 @@ instructions to the model, are what tell it apart from what you typed.
   `unwatch_event` aren't marked read-only, so Codex asks you (or its reviewer)
   before each. The four tools that only read are marked read-only, and Codex
   runs those without asking.
-- **It connects only where Codex does, and with only what Codex would use.**
+- **It connects to configured servers and keeps their credentials separate.**
   - It reads `[mcp_servers.*]` from `$CODEX_HOME/config.toml`.
   - For plugin-shipped servers, it matches enabled stdio and Streamable HTTP transports in
     `codex mcp list --json` against declarations in enabled plugins in the
@@ -107,8 +107,8 @@ instructions to the model, are what tell it apart from what you typed.
     exact URL, static headers and credential variable names. Plugin HTTP
     credentials cannot use helper settings or owner-specific receiver settings. A personal
     entry reserves its name and URL, including when disabled. HTTP header
-    commands, remote environments, missing variables and servers requiring
-    Codex's stored sign-in are skipped.
+    commands, remote environments and missing credential variables are skipped.
+    Eligible servers can request a separate sign-in.
   - Combining extends trust across participating plugins. Code from the
     serving plugin starts servers declared by another plugin using the
     command, arguments, working directory and environment in that verified
@@ -142,19 +142,29 @@ instructions to the model, are what tell it apart from what you typed.
     set of owners. It ignores `MCP_EVENTS_CONFIG`. An enabled full plugin
     or an unverifiable plugin inventory leaves a bundle inactive.
   - A server with `enabled = false` stays off.
-  - A server that signs in through Codex (`codex mcp login`,
-    `auth = "chatgpt"`, an `oauth` table) is left alone.
+  - Codex-managed ChatGPT authentication is skipped. An HTTP server with an
+    `oauth` table can offer a separate sign-in.
   - Where an organisation manages Codex, it connects to none. On macOS and
     Linux, that means `/etc/codex/requirements.toml` or `managed_config.toml`
     naming MCP (or unreadable), or, on macOS, a managed-preferences profile for
     Codex. On Windows, it means `%ProgramData%\OpenAI\Codex\requirements.toml`
     naming MCP (or unreadable). A Windows policy set only in the registry or
     by MDM isn't detected.
-  - Credentials come only from the server's own configuration:
+  - Configured HTTP credentials come from the server’s own configuration:
     `http_headers`, `env_http_headers` and `bearer_token_env_var` (from the
     variables Codex passes the plugin), and `http_headers_helper`.
   - **It never reads Codex's stored credentials** (`auth.json`, OAuth tokens,
-    the keychain).
+    Codex’s Keychain items).
+
+The separate sign-in accepts a Bearer challenge from the configured resource and
+checks the resource URL and issuer in discovery. The browser opens after
+Codex receives an affirmative answer to a required form field. The helper
+checks the callback state on loopback and exchanges the code using PKCE S256.
+It stores the grant only in a macOS Keychain item scoped to the Codex home,
+declaring plugin and exact resource URL. It sends the bearer token only to
+that resource. Refresh and revocation use the issuer’s endpoints, with
+redirects disabled. A refused Keychain stops sign-in.
+
 - **Everything else is in the plugin's own words.** A server's or the relay's
   error text is never repeated. Event type and argument names must look like
   names. Tokens from your configuration, webhook secrets and addresses, and

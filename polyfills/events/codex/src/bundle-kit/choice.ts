@@ -6,7 +6,7 @@ import { readSettings } from '../../../core/src/bundle/settings.ts';
 import type { Family } from '../../../core/src/bundle/family.ts';
 import { stateDirectories } from './state.ts';
 
-export type Ask = (message: string) => Promise<Record<string, unknown> | undefined>;
+export type Ask = (message: string, confirm?: string) => Promise<Record<string, unknown> | undefined>;
 type Choice = 'on' | 'off' | 'pending';
 
 export function choiceCommand(entry: string, setting: 'on' | 'off' | 'reset'): string {
@@ -26,8 +26,8 @@ function removeQuestion(path: string): void {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 }
 
-export function choiceForm(message: string, modernForm: boolean) {
-    const choices = [{ const: 'no', title: 'Not now' }, { const: 'on', title: 'Turn on' }];
+export function choiceForm(message: string, modernForm: boolean, confirm = 'Turn on') {
+    const choices = [{ const: 'no', title: 'Not now' }, { const: 'on', title: confirm }];
     const decision = { type: 'string', title: 'Your answer', ...(modernForm ? { oneOf: choices } :
         { enum: choices.map(c => c.const), enumNames: choices.map(c => c.title) }) };
     return {

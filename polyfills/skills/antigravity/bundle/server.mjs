@@ -8383,8 +8383,8 @@ function readSettings(file2, defaults) {
 }
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
-function choiceForm(message, modernForm) {
-  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: "Turn on" }];
+function choiceForm(message, modernForm, confirm = "Turn on") {
+  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: confirm }];
   const decision = { type: "string", title: "Your answer", ...modernForm ? { oneOf: choices2 } : { enum: choices2.map((c) => c.const), enumNames: choices2.map((c) => c.title) } };
   return {
     ...modernForm && { mode: "form" },
@@ -8421,7 +8421,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     o.onClose();
   };
   output.on("error", close);
-  const ask = (call, message) => new Promise((resolve3) => {
+  const ask = (call, message, confirm) => new Promise((resolve3) => {
     const id = randomUUID();
     const finish = (answer) => {
       clearTimeout(timer);
@@ -8434,7 +8434,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     };
     const timer = setTimeout(cancel, 3e4);
     forms.set(id, { call, finish, cancel });
-    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm) });
+    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm, confirm) });
   });
   const handle = async (m) => {
     const method = typeof m.method === "string" ? m.method : void 0;
@@ -8496,7 +8496,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
             void o.sessionStart(meta2).then(update, () => update(false));
             r = { text: "" };
           } else {
-            r = await o.call(name, args, meta2, canAsk ? (message) => ask(m.id, message) : void 0, (text) => {
+            r = await o.call(name, args, meta2, canAsk ? (message, confirm) => ask(m.id, message, confirm) : void 0, (text) => {
               notice = text;
             });
           }
@@ -9796,9 +9796,6 @@ function fileName(name) {
   return name;
 }
 
-// polyfills/skills/core/src/skills.ts
-var import_yaml = __toESM(require_dist(), 1);
-
 // polyfills/skills/core/src/untrusted.ts
 var LocalError2 = class extends Error {
 };
@@ -9852,6 +9849,7 @@ var Redactor2 = class {
 var secrets2 = new Redactor2();
 
 // polyfills/skills/core/src/skills.ts
+var import_yaml = __toESM(require_dist(), 1);
 var SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 var LIMITS = { resources: 512, bytes: 16 * 1024 * 1024 };
 var DIRECTORY_MIME = "inode/directory";

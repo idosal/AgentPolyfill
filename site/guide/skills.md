@@ -332,9 +332,12 @@ with Hugging Face.
 In Codex, a local command, a URL with no credentials and a URL with
 `http_headers` in `~/.codex/config.toml` work. A URL whose token comes from
 `bearer_token_env_var` or `env_http_headers` usually doesn't, because Codex
-starts a plugin's server with a small fixed environment. A server you signed
-in to with `codex mcp login` (OAuth) is out of reach, and servers that come
-with a plugin or from a project's `.codex/config.toml` aren't looked at.
+starts a plugin's server with a small fixed environment. Servers in a project's `.codex/config.toml` are outside the plugin's configuration.
+On macOS, a protected MCP server can offer Codex a separate sign-in.
+Ask Codex to sign in to the named server. Its form shows the server URL and
+the authorization server’s origin before your browser opens. The plugin
+keeps its grant in Keychain for later sessions. Ask Codex to sign out to
+remove it and request revocation. This works for full plugins and bundled copies.
 `list_skills` names each server it left alone, and why. The plugin never reads
 Codex's stored sign-ins.
 
@@ -392,8 +395,8 @@ protocol, no vendor extension.
 
 ### In Codex
 
-- **Servers behind a sign-in, and servers whose token is in an environment
-  variable,** are out of reach ([Which servers work](#which-servers-work)).
+- **Servers restricted to host-managed authentication or missing a required
+  credential variable** are out of reach ([Which servers work](#which-servers-work)).
 - **The first time, you may have to ask.** If Codex's daemon was already
   running, ask once to list the served skills; they're in Codex's list from
   the next turn, and in later sessions from the start.
@@ -508,7 +511,7 @@ hidden characters counted, before the model sees any of it. Everything from a
 server is shown under the server's name as you configured it, never what the
 server calls itself, and a skill's frontmatter grants nothing. X8 isn't met:
 a read from another MCP server while a skill is loaded isn't put to you
-first. The plugin never reads Codex's stored sign-ins and stores no tokens.
+first. The plugin never reads Codex's stored sign-ins. Its separate OAuth grants stay in macOS Keychain.
 See [Codex's SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/codex/SECURITY.md).
 
 ### In Pi

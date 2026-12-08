@@ -59,7 +59,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
     };
     output.on('error', close);
 
-    const ask = (call: unknown, message: string): ReturnType<Ask> => new Promise(resolve => {
+    const ask = (call: unknown, message: string, confirm?: string): ReturnType<Ask> => new Promise(resolve => {
         const id = randomUUID();
         const finish = (answer?: Json) => {
             clearTimeout(timer);
@@ -72,7 +72,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
         };
         const timer = setTimeout(cancel, 30_000);
         forms.set(id, { call, finish, cancel });
-        send({ id, method: 'elicitation/create', params: choiceForm(message, modernForm) });
+        send({ id, method: 'elicitation/create', params: choiceForm(message, modernForm, confirm) });
     });
 
     const handle = async (m: Json) => {
@@ -133,7 +133,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                         void o.sessionStart(meta).then(update, () => update(false));
                         r = { text: '' };
                     } else {
-                        r = await o.call(name, args, meta, canAsk ? message => ask(m.id, message) : undefined, text => { notice = text; });
+                        r = await o.call(name, args, meta, canAsk ? (message, confirm) => ask(m.id, message, confirm) : undefined, text => { notice = text; });
                     }
                 } catch (e) {
                     o.log?.(`tools/call ${name} failed: ${e instanceof Error ? e.message : String(e)}`);

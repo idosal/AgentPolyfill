@@ -5,12 +5,9 @@
 // must not reach further than Codex would:
 //
 //   - a server with `enabled = false` stays off;
-//   - a server that signs in through Codex (`auth = "chatgpt"`, an `oauth` table,
-//     `codex mcp login`) is left alone: Codex keeps that sign-in to itself, and this
-//     helper never reads Codex's stored credentials;
-//   - credentials are taken only where Codex itself takes them from: `http_headers`,
-//     `env_http_headers` and `bearer_token_env_var` (from this helper's environment,
-//     which is what Codex passes it), and `http_headers_helper` (a command of the user's);
+//   - host-managed authentication stays private to Codex. An eligible HTTP resource
+//     may challenge this client and offer its own separately approved sign-in;
+//   - configured headers and header helpers keep their existing precedence;
 //   - where an organisation manages Codex (requirements.toml, managed_config.toml, or a
 //     managed-preferences profile), this helper connects to none: it cannot judge that policy;
 //   - Codex does not expand ${VAR} in config.toml, and neither does this.
@@ -73,7 +70,7 @@ export function defaultManagedFiles(platform: NodeJS.Platform = process.platform
 export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string, plugin = false): UpstreamConfig | { skip: string } | undefined {
     if (v.enabled === false) return { skip: 'it is switched off in Codex (enabled = false)' };
     if (typeof v.environment_id === 'string' && v.environment_id !== 'local' && v.environment_id !== '') return { skip: 'Codex runs it in another environment, which this helper cannot reach' };
-    if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || isTable(v.oauth)) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
+    if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || (isTable(v.oauth) && (typeof v.url !== 'string' || v.command !== undefined))) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
     if (typeof v.command === 'string') {
         const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
         if ([v.command, ...args].some(isSelf)) return undefined;

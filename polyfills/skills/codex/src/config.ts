@@ -110,6 +110,10 @@ export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessE
             leave('Codex runs it in another environment, which this plugin cannot reach');
             continue;
         }
+        if (v.auth || (v.oauth && (!isObject(v.oauth) || typeof v.url !== 'string' || v.command !== undefined))) {
+            leave('its authentication is managed by Codex');
+            continue;
+        }
         const missing = new Set<string>();
         const fromEnv = (variable: unknown): string | undefined => {
             if (typeof variable !== 'string' || !variable) return undefined;

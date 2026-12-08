@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { setTimeout as delay } from 'node:timers/promises';
+import { acquireProfile } from './profile-lock.mjs';
+export { acquireProfile, lockProfile } from './profile-lock.mjs';
+import { patient, guardedFetch, issuerMetadata, authorizedSession as session } from './oauth-session.mjs';
+export { allowedURL, patient, guardedFetch, acceptedTokens, revocationPolicy, newRecord, saveIssuedGrant } from './oauth-session.mjs';
+export const authorizedSession = (profile, store, transport = fetch) => session(profile, store, transport, refreshAuthorization);
 import { createParser } from 'eventsource-parser';
 import { createRequire } from 'node:module';
 const localRequire = createRequire(import.meta.url);
@@ -49,36 +49,6 @@ export function profileOf(config) {
     };
 }
 
-// SQLite holds only a process lock. OS crash recovery releases it. Grant material lives in Keychain.
-export function lockProfile(profile) {
-    const dir = join(homedir(), 'Library', 'Application Support', 'AgentPolyfill', 'Publisher Login');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const st = lstatSync(dir);
-    if (!st.isDirectory() || st.uid !== process.getuid() || st.mode & 0o077)
-        throw Error('Owner login needs a private local application directory.');
-    const file = join(dir, profile.key + '.lock');
-    const db = new DatabaseSync(file);
-    try {
-        chmodSync(file, 0o600);
-        db.exec('BEGIN IMMEDIATE');
-    } catch (error) {
-        db.close();
-        if (error.errcode !== 5) throw error;
-        throw Object.assign(Error('This publisher already has an active login or reader.'), {code:'PROFILE_BUSY'});
-    }
-    return () => db.close();
-}
-
-export async function acquireProfile(profile) {
-    const until = Date.now() + 20000;
-    for (;;) {
-        try { return lockProfile(profile); } catch (error) {
-            if (error.code !== 'PROFILE_BUSY' || Date.now() >= until) throw error;
-            await delay(60);
-        }
-    }
-}
-
 export function keychain(profile, Entry) {
     if (process.platform !== 'darwin') throw Error('Owner login requires macOS Keychain.');
     const item = new (Entry ?? localRequire('@napi-rs/keyring').AsyncEntry)(service, profile.key);
@@ -101,70 +71,6 @@ export function keychain(profile, Entry) {
                 close();
             }
         }
-    };
-}
-
-function allowedURL(input, origin) {
-    const url = new URL(input);
-    if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password || url.href.includes('#'))
-        throw Error('OAuth endpoint is outside the configured origin.');
-    return url;
-}
-
-/**
- * Some publishers refuse a request now and then although the next one works (HTTP 429). A refused
- * request was not acted on, so ask again, for a few seconds at most.
- */
-export function patient(transport = fetch, pause = 500) {
-    if (transport.patient) return transport;
-    const ask = async (input, init) => {
-        for (let tries = 0; ; tries++) {
-            const result = await transport(input instanceof Request ? input.clone() : input, init);
-            const asked = Number(result.headers.get('retry-after')) * 1000 || 0;
-            if (result.status !== 429 || tries === 3 || asked > 10000) return result;
-            await result.body?.cancel();
-            await delay(Math.max(asked, pause * 2 ** tries), undefined, { signal: init?.signal ?? undefined });
-        }
-    };
-    return Object.assign(ask, { patient: true });
-}
-
-export function guardedFetch(origin, method, exact, transport = fetch) {
-    transport = patient(transport);
-    return async (input, init = {}) => {
-        const url = allowedURL(input instanceof Request ? input.url : input, origin);
-        if ((init.method ?? 'GET').toUpperCase() !== method || (exact && url.href !== exact))
-            throw Error('Unexpected OAuth destination or method.');
-        const result = await transport(url, {
-            ...init,
-            redirect: 'error',
-            credentials: 'omit',
-            cache: 'no-store',
-            signal: AbortSignal.timeout(15000)
-        });
-        if (!result.ok && result.status !== 404) {
-            await result.body?.cancel();
-            throw Error('Publisher OAuth endpoint returned HTTP ' + result.status + '.');
-        }
-        const reader = result.body?.getReader();
-        const parts = [];
-        let size = 0;
-        if (reader)
-            try {
-                while (true) {
-                    const { value, done } = await reader.read();
-                    if (done) break;
-                    size += value.length;
-                    if (size > 131072) throw Error('OAuth response exceeded its size limit.');
-                    parts.push(value);
-                }
-            } finally {
-                await reader.cancel();
-            }
-        return new Response(Buffer.concat(parts), {
-            status: result.status,
-            headers: { 'content-type': 'application/json' }
-        });
     };
 }
 
@@ -245,158 +151,6 @@ export async function protectedMetadata(resource, transport = fetch, forEvents =
     return {advertised,challenge};
 }
 export async function discover(profile, transport = fetch) {
-    const issuerOrigin = new URL(profile.issuer).origin;
     const {advertised} = await protectedMetadata(profile.resource,transport,profile.events === true);
-    if (advertised.resource !== profile.resource || !advertised.authorization_servers?.includes(profile.issuer))
-        throw Error('Publisher did not confirm the configured resource and issuer.');
-    if (advertised.scopes_supported && profile.scope.split(' ').filter(Boolean).some((s) => !advertised.scopes_supported.includes(s)))
-        throw Error('Publisher did not advertise the selected scopes.');
-    const meta = await discoverAuthorizationServerMetadata(profile.issuer, {
-        fetchFn: guardedFetch(issuerOrigin, 'GET', undefined, transport)
-    });
-    if (!meta || meta.issuer !== profile.issuer || !meta.code_challenge_methods_supported?.includes('S256'))
-        throw Error('Issuer must confirm its identity and advertise S256.');
-    for (const url of [...(profile.clientId ? [] : [meta.registration_endpoint]), meta.authorization_endpoint, meta.token_endpoint])
-        allowedURL(url, issuerOrigin);
-    return meta;
-}
-
-export function acceptedTokens(profile, tokens) {
-    if (
-        typeof tokens.access_token !== 'string' ||
-        !tokens.access_token ||
-        tokens.token_type?.toLowerCase() !== 'bearer'
-    )
-        throw Error('This connector requires a bearer token.');
-    // No scope asked for, because the publisher names none: what it grants is its default.
-    if (profile.scope && tokens.scope && tokens.scope.split(' ').some((s) => !profile.scope.split(' ').includes(s)))
-        throw Error('Publisher granted scopes beyond the selected set.');
-    const expires = tokens.expires_in;
-    if (expires !== undefined && (!Number.isFinite(expires) || expires <= 0)) throw Error('Invalid token lifetime.');
-    // Keep only the fields required to read or renew. OIDC identity data is unnecessary.
-    return {
-        access: tokens.access_token,
-        refresh: tokens.refresh_token,
-        expiresAt: expires === undefined ? null : Date.now() + expires * 1000
-    };
-}
-
-export function revocationPolicy(meta) {
-    return {
-        endpoint: meta.revocation_endpoint ?? null,
-        methods: meta.revocation_endpoint_auth_methods_supported ?? ['client_secret_basic']
-    };
-}
-
-function grantBinding(profile, meta, client) {
-    return {
-        version: 1,
-        resource: profile.resource,
-        issuer: profile.issuer,
-        scope: profile.scope,
-        tokenEndpoint: meta.token_endpoint,
-        authMethods: meta.token_endpoint_auth_methods_supported,
-        ...(profile.events ? { revocation: revocationPolicy(meta) } : {}),
-        client: {
-            client_id: client.client_id,
-            client_secret: client.client_secret,
-            token_endpoint_auth_method: client.token_endpoint_auth_method
-        }
-    };
-}
-
-export function newRecord(profile, meta, client, tokens) {
-    return { ...grantBinding(profile, meta, client), tokens: acceptedTokens(profile, tokens) };
-}
-
-// The issuer already released these tokens. A rejected response and a cancelled
-// Keychain write both need the same issuer-bound revocation attempt.
-export async function saveIssuedGrant(profile, metadata, client, tokens, store, onUnstored) {
-    try {
-        await store.write(newRecord(profile, metadata, client, tokens));
-    } catch (error) {
-        if (onUnstored) {
-            await onUnstored({
-                ...grantBinding(profile, metadata, client),
-                tokens: {
-                    access: typeof tokens.access_token === 'string' ? tokens.access_token : undefined,
-                    refresh: typeof tokens.refresh_token === 'string' ? tokens.refresh_token : undefined
-                }
-            });
-        }
-        throw error;
-    }
-}
-
-export async function authorizedSession(profile, store, transport = fetch) {
-    let record = await store.read();
-    if (
-        !record ||
-        record.version !== 1 ||
-        record.resource !== profile.resource ||
-        record.issuer !== profile.issuer ||
-        record.scope !== profile.scope
-    )
-        throw Error('Sign in to this publisher first.');
-    const origin = new URL(profile.issuer).origin;
-    const endpoint = allowedURL(record.tokenEndpoint, origin).href;
-    let refreshing;
-    async function renew(stale) {
-        if (record.tokens !== stale) return;
-        if (!stale.refresh) throw Error('The publisher requires a new sign-in.');
-        const guarded = store.serializeRefresh?.bind(store) ?? ((fn) => fn());
-        if (!refreshing)
-            refreshing = guarded(async () => {
-                const saved = await store.read();
-                if (!saved) throw Error('The publisher requires a new sign-in.');
-                if (saved.tokens.access !== stale.access || saved.tokens.refresh !== stale.refresh) {
-                    record = saved;
-                    return;
-                }
-                const tokens = await refreshAuthorization(profile.issuer, {
-                    metadata: {
-                        issuer: profile.issuer,
-                        token_endpoint: endpoint,
-                        token_endpoint_auth_methods_supported: record.authMethods
-                    },
-                    clientInformation: record.client,
-                    refreshToken: stale.refresh,
-                    resource: new URL(profile.resource),
-                    scope: profile.scope || undefined,
-                    fetchFn: guardedFetch(origin, 'POST', endpoint, transport)
-                });
-                const renewed = acceptedTokens(profile, tokens);
-                renewed.refresh ??= stale.refresh;
-                const updated = { ...record, tokens: renewed };
-                await store.write(updated);
-                record = updated;
-            }).finally(() => {
-                refreshing = undefined;
-            });
-        return refreshing;
-    }
-    return {
-        resource: profile.resource,
-        async fetch(input, init = {}) {
-            const uri = input instanceof Request ? input.url : String(input);
-            if (uri !== profile.resource) throw Error('Refusing to send publisher credentials to another resource.');
-            const saved = await store.read();
-            if (!saved) throw Error('The publisher requires a new sign-in.');
-            if (saved.tokens.access !== record.tokens.access || saved.tokens.refresh !== record.tokens.refresh)
-                record = saved;
-            if (record.tokens.expiresAt !== null && record.tokens.expiresAt <= Date.now() + 10000)
-                await renew(record.tokens);
-            const current = record.tokens;
-            function send(token) {
-                const headers = new Headers(init.headers);
-                headers.set('Authorization', 'Bearer ' + token);
-                return transport(input, { ...init, headers, credentials: 'omit', redirect: 'error' });
-            }
-            const result = await send(current.access);
-            if (result.status !== 401 || !current.refresh) return result;
-            await result.body?.cancel();
-            await renew(current);
-            return send(record.tokens.access);
-        }
-    };
+    return issuerMetadata(profile, advertised, transport, discoverAuthorizationServerMetadata);
 }

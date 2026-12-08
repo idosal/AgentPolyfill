@@ -10,6 +10,7 @@
 //
 // It ends when Codex closes its standard input (the session was closed or unloaded).
 
+import * as oauthClient from '../../core/src/oauth-client.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { familyOff } from '../../core/src/bundle/family.ts';
@@ -29,6 +30,8 @@ import { ThreadSession } from './threads.ts';
 import { VERSION } from './version.ts';
 import { codexNotFound, findCodex, queueMessage, THREAD_ID, type Wake } from './waker.ts';
 import type { BundleMember } from './plugin-inventory.ts';
+import { loginTool, loginApproval } from './publisher-form.ts';
+import { publisherSessions } from './publisher-login.ts';
 import { wordsFor } from './words.ts';
 
 export function runtimeEnvironment(owner?: BundleMember, inherited = process.env) {
@@ -50,7 +53,7 @@ export function runtimeEnvironment(owner?: BundleMember, inherited = process.env
 
 export function runtime(owner?: BundleMember, serving?: string, inventory?: ServerTable): ServerOptions {
     const { env, forwarder } = runtimeEnvironment(owner);
-    const { name: serverName, instructions, tools, words, wakeHeader } = wordsFor(owner?.name, forwarder, serving);
+    const { name: serverName, instructions, tools: eventTools, words, wakeHeader } = wordsFor(owner?.name, forwarder, serving);
     configureHost(words);
     const off = familyOff(eventsFamily, env);
     const base = owner ? join(env.MCP_EVENTS_STATE || codexHome(env), eventsFamily.names.choices, owner.id) : env.MCP_EVENTS_STATE || join(codexHome(env), 'mcp-events');
@@ -96,6 +99,8 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         } else secrets.add(...Object.values(cfg.env ?? {}));
     }
     const unavailable: Unavailable[] = Object.entries(table.skipped).map(([name, why]) => ({ name, why }));
+    const logins = publisherSessions(oauthClient, codexHome(env), table.servers, () => owner?.id ?? 'mcp-events', v => secrets.add(v));
+    const tools = logins.size ? [...eventTools, loginTool] : eventTools;
     const connections = new Map<string, EventsConnection>();
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
@@ -142,44 +147,43 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         return out;
     };
 
+    async function look(name: string, watched: Set<string>) {
+        const cfg = table.servers[name]!;
+        const login = logins.get(name);
+        const c = new EventsConnection(name, cfg, { preStandard: preStandard(name), httpSession: login });
+        c.log = log;
+        if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+        try {
+            await c.connect(timeout);
+        } catch {
+            if (c.needsSignIn || login?.notice) unavailable.push({ name, why: login?.notice ?? c.error ?? 'needs sign-in' });
+            log(`${name}: not connected: ${c.error}`);
+            return;
+        }
+        if (!c.declaration) {
+            const why = c.outsideTheSpec;
+            if (why) {
+                unavailable.push({ name, why });
+                log(`${name}: ${why}`);
+            } else remember(c.fingerprint, false);
+            await c.close();
+            return;
+        }
+        try {
+            await c.list();
+            remember(c.fingerprint, true);
+            connections.set(name, c);
+            log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
+        } catch (e) {
+            unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
+            await c.close();
+        }
+    }
     let discovery: Promise<void> | undefined;
-    /** Connects to each configured server once, the first time a tool is called, and keeps those that offer events. */
-    const discover = (): Promise<void> =>
-        (discovery ??= (async () => {
-            const watched = watchedServers();
-            await Promise.all(
-                Object.entries(table.servers).map(async ([name, cfg]) => {
-                    const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
-                    c.log = log;
-                    if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
-                    try {
-                        await c.connect(timeout);
-                    } catch {
-                        if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
-                        log(`${name}: not connected: ${c.error}`);
-                        return;
-                    }
-                    if (!c.declaration) {
-                        const why = c.outsideTheSpec;
-                        if (why) {
-                            unavailable.push({ name, why });
-                            log(`${name}: ${why}`);
-                        } else remember(c.fingerprint, false);
-                        await c.close();
-                        return;
-                    }
-                    try {
-                        await c.list();
-                        remember(c.fingerprint, true);
-                        connections.set(name, c);
-                        log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
-                    } catch (e) {
-                        unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
-                        await c.close();
-                    }
-                })
-            );
-        })());
+    function discover() {
+        const watched = watchedServers();
+        return discovery ??= Promise.all(Object.keys(table.servers).map(name => look(name, watched))).then(() => {});
+    }
 
     // ---- Sessions ----
 
@@ -194,7 +198,10 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
     const sessionFor = (id: string): ThreadSession => {
         let s = sessions.get(id);
         if (!s) {
-            s = new ThreadSession(id, { base, connections, unavailable: () => unavailable, wake, wakeHeader, log, env, connectTimeoutMs: timeout });
+            s = new ThreadSession(id, { base, connections, unavailable: () => [
+                ...unavailable.filter(row => !logins.get(row.name)?.notice),
+                ...[...logins].flatMap(([name, login]) => login.notice ? [{name, why:login.notice}] : [])
+            ], wake, wakeHeader, log, env, connectTimeoutMs: timeout });
             sessions.set(id, s);
             s.start();
         }
@@ -210,7 +217,7 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         tools: () => (off ? [] : tools),
         log,
         onClose: () => void stop(),
-        async call(name, args, meta) {
+        async call(name, args, meta, ask) {
             if (off || !names.has(name)) return { text: `${serverName} has no tool by that name.`, isError: true };
             const thread = threadOf(meta);
             const trigger = (meta['x-codex-turn-metadata'] as { turn_trigger?: unknown } | undefined)?.turn_trigger;
@@ -218,6 +225,21 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             if (!thread) return { text: `${serverName} needs Codex to say which session this call is from (\`_meta.threadId\` on the call), and this call did not. Codex 0.170 or newer says so.`, isError: true };
             // A tool called while the servers are still being looked at waits for them, within reason.
             await Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
+            const label = typeof args.server === 'string' ? args.server : '';
+            const login = logins.get(label);
+            if (name === loginTool.name) {
+                if (!login) return {text:'Choose a configured HTTP server that supports separate sign-in.', isError:true};
+                const result = await login.manage(args.action, loginApproval(meta, ask));
+                if (result.isError || result.unchanged) return result;
+                await Promise.all([...sessions.values()].map(s => s.manager.suspend(label)));
+                await connections.get(label)?.close();
+                connections.delete(label);
+                for (let i = unavailable.length - 1; i >= 0; i--) if (unavailable[i]!.name === label) unavailable.splice(i, 1);
+                await look(label, new Set([label]));
+                if (connections.has(label)) for (const s of sessions.values()) s.manager.resume(label);
+                return result;
+            }
+            if (name === 'watch_event' && login?.notice) return {text:login.notice, isError:true};
             const s = sessionFor(thread);
             if (!s.manager.owner) s.start();
             // Before anything is handed over: whether the app this call came from shows a wake (meta.ts).

@@ -33,7 +33,7 @@ It reads `[mcp_servers.*]` and the declarations of installed, enabled plugins.
 A plugin's local stdio transport must match the host inventory and use a working
 directory inside its cached copy. An HTTP server needs one declaring plugin and a matching
 URL, static headers and credential variable names. Personal entries reserve
-their names and HTTP URLs. Plugin header commands and Codex-held sign-ins are skipped. It leaves alone a server with
+their names and HTTP URLs. Plugin header commands and host-managed authentication are skipped. It leaves alone a server with
 `enabled = false`, or one Codex runs in another environment.
 
 Where a managed Codex policy says anything about MCP servers, the plugin
@@ -45,6 +45,15 @@ managed-preferences file for Codex, and
 It never reads Codex's stored sign-ins (OAuth tokens). Header values from your
 config are sent only to the server they're configured for, and they're
 scrubbed from the log.
+
+The separate sign-in accepts a Bearer challenge from the configured resource and
+checks the resource URL and issuer in discovery. The browser opens after
+Codex receives an affirmative answer to a required form field. The helper
+checks the callback state on loopback and exchanges the code using PKCE S256.
+It stores the grant only in a macOS Keychain item scoped to the Codex home,
+declaring plugin and exact resource URL. It sends the bearer token only to
+that resource. Refresh and revocation use the issuer’s endpoints, with
+redirects disabled. A refused Keychain stops sign-in.
 
 ### What a server can make it do
 

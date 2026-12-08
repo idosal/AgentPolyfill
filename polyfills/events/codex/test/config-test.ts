@@ -44,7 +44,7 @@ http_headers = { "X-Team" = "blue" }
         assert.match(t.skipped.off!, /switched off in Codex/);
     });
 
-    test("a server that signs in through Codex (OAuth, ChatGPT) is left alone: this plugin never uses Codex's sign-in", () => {
+    test("an OAuth table contributes only the resource URL and host-managed ChatGPT auth stays excluded", () => {
         const h = home(`
 [mcp_servers.chatgpt]
 url = "https://a.example/mcp"
@@ -55,9 +55,9 @@ url = "https://b.example/mcp"
 client_id = "abc"
 `);
         const t = readCodexServers(h.env, () => {}, none);
-        assert.deepEqual(Object.keys(t.servers), []);
+        assert.deepEqual(Object.keys(t.servers), ['oauth']);
         assert.match(t.skipped.chatgpt!, /signs in through Codex/);
-        assert.match(t.skipped.oauth!, /signs in through Codex/);
+        assert.deepEqual(t.servers.oauth, {url:'https://b.example/mcp', headers:undefined});
     });
 
     test('a token named by bearer_token_env_var or env_http_headers is used when the helper has that variable, and the server is left out with the reason when it has not', () => {

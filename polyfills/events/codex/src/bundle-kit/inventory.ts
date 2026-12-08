@@ -207,10 +207,10 @@ function matches(declared: Table, transport: Table, root: string, env: NodeJS.Pr
 }
 
 // Codex 0.172.0 reports absent HTTP transport fields as null.
-function httpTransport(d: Table): Table | undefined {
+function httpTransport(d: Table, publisherLogin: boolean): Table | undefined {
     if (typeof d.url !== 'string' || !/^https?:\/\//i.test(d.url) || d.command !== undefined ||
         (d.type !== undefined && d.type !== 'http' && d.type !== 'streamable_http') ||
-        d.headers !== undefined || d.http_headers_helper != null || d.auth || d.oauth ||
+        d.headers !== undefined || d.http_headers_helper != null || d.auth || (d.oauth != null && (!publisherLogin || !table(d.oauth))) ||
         d.enabled === false || (d.environment_id && d.environment_id !== 'local')) return;
     const variable = (value: unknown) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
         && !Object.hasOwn(Object.prototype, value);
@@ -453,12 +453,14 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
             const name = row.name;
             if (Object.hasOwn(personal, name) || !plugins.some(p => p.name !== family.full && Object.hasOwn(p.servers, name))) continue;
             if (row.transport.type === 'streamable_http') {
-                if (!['unknown', 'unsupported', 'bearer_token'].includes(String(row.auth_status))) continue;
+                const publisherLogin = family.id === 'skills' || family.id === 'events';
+                const independent = publisherLogin && ['not_logged_in', 'o_auth'].includes(String(row.auth_status)) && !row.transport.bearer_token_env_var && !row.transport.http_headers && !row.transport.env_http_headers;
+                if (!independent && !['unknown', 'unsupported', 'bearer_token'].includes(String(row.auth_status))) continue;
                 const owners = (all ??= copies()).filter(p => Object.hasOwn(p.servers, name));
                 if (owners.length !== 1 || owners[0]!.name === family.full || (owner && owners[0]!.id !== owner.id)) continue;
                 if (shadowed(name)) continue;
                 const declared = owners[0]!.servers[name];
-                if (!table(declared) || !isDeepStrictEqual(httpTransport(declared), row.transport)) continue;
+                if (!table(declared) || !isDeepStrictEqual(httpTransport(declared, publisherLogin), row.transport)) continue;
                 if (Object.values(personal).some(s => table(s) && s.url === declared.url)) continue;
                 found.set(name, { url: declared.url, http_headers: declared.http_headers,
                     env_http_headers: declared.env_http_headers, bearer_token_env_var: declared.bearer_token_env_var });

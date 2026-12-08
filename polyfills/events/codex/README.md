@@ -41,7 +41,7 @@ To remove it, run `codex plugin remove mcp-events@agent-polyfill`.
 ## Bundle Events in another plugin
 
 On Codex 0.172.0, a plugin can ship Events for its local stdio and Streamable HTTP servers.
-One copy can serve several publishers through its six tools. Each publisher
+One copy can serve several publishers through one set of tools. Each publisher
 has at most one serving copy per thread. Starting a watch uses Codex's normal approval. The bundle adds no skill or slash command.
 
 Copy these five files into one directory anywhere inside the owner plugin.
@@ -79,7 +79,8 @@ folder, update the first argument. Codex resolves it from the plugin root.
       "MCP_EVENTS_PUBLIC_URL", "MCP_EVENTS_RECEIVER_PORT",
       "ALPHA_KIT_EVENTS_PUBLIC_URL", "ALPHA_KIT_EVENTS_RECEIVER_PORT"
     ],
-    "startup_timeout_sec": 30
+    "startup_timeout_sec": 30,
+    "tool_timeout_sec": 600
   }
 }
 ```
@@ -107,7 +108,7 @@ by webhook alone. Your own relay or forwarder, or the public relay you select wi
 `MCP_EVENTS_RELAY=public`, takes precedence. `MCP_EVENTS_RELAY=off` turns the plugin's
 relay off. Whoever runs it can read the payloads it carries.
 
-When a plugin asks first and you have no saved answer, Codex lists the six tools.
+When a plugin asks first and you have no saved answer, Codex lists the Events tools.
 The first call in a turn you start in the TUI or composer requests a Codex form.
 It asks whether to turn on Events for the named plugin and gives the commands
 to change your answer.
@@ -167,7 +168,7 @@ an `MCP_EVENTS_` setting or an owner’s `_EVENTS_PUBLIC_URL` or
 literal variables and variables forwarded to both launchers. A personal
 entry for the same URL takes precedence, even under another name.
 Missing variables, ambiguous HTTP names, header commands, remote
-environments and servers that require Codex's stored sign-in are skipped. Plugin inventory comes from the
+environments and servers restricted to host-managed authentication are skipped. Plugin inventory comes from the
 local CLI. Session-only configuration overrides and remote inventories are
 outside its view. Neither helper uses Codex's stored credentials.
 
@@ -314,7 +315,7 @@ your session, and what happens when something is missing or you say no.
 3. **An MCP server with events in your Codex configuration.** That is, a
    server added with `codex mcp add`, or a `[mcp_servers.<name>]` table in
    `$CODEX_HOME/config.toml`, or a local stdio or Streamable HTTP server shipped by an enabled plugin. A
-   server you sign in to through Codex (`codex mcp login`, OAuth) doesn't work
+   protected HTTP server can offer a separate sign-in on macOS
    ([Servers that need sign-in](#servers-that-need-sign-in)).
 4. **Ask for a watch**, in plain words. Starting and stopping a watch go
    through Codex's approval, like any tool that changes something. In the
@@ -342,7 +343,7 @@ your session, and what happens when something is missing or you say no.
 
 ### What Codex can do with it
 
-The plugin gives Codex six tools. You don't call them yourself: you ask in
+The plugin gives Codex six event tools and a sign-in tool for eligible HTTP servers. You don't call them yourself: you ask in
 plain words.
 
 | You say | Codex uses |
@@ -422,11 +423,23 @@ variable.
 
 ### Servers that need sign-in
 
-It doesn't work with a server you sign in to through Codex (`codex mcp login`,
-OAuth, `auth = "chatgpt"`). Codex keeps that sign-in to itself, and gives a
-plugin no way to send `events/*` over its own connection. The plugin never
-reads Codex's stored credentials. `list_event_types` lists such a server under
-`unavailable`, with the reason.
+The plugin connects to each server separately from Codex. When a server requests
+OAuth authorization and supplies its protected resource metadata, ask Codex to
+sign in to that server. The `publisher_login` tool shows the server name, its
+URL and the authorization server’s origin in a Codex form. Approving opens
+your browser. After you finish there, the plugin reconnects. Dismissing the
+form leaves the server signed out.
+
+This requires macOS Keychain, Node 22.18 or later, and a publisher that supports
+dynamic client registration and PKCE S256. Use a credential-free HTTPS URL, or
+a loopback IP address for a local server. The optional `?login` flag is supported.
+Other query strings can contain credentials that would be exposed in the form.
+The grant belongs to this Codex
+home, the plugin and the exact server URL. A bundled copy uses the plugin that
+declared the server. Later sessions reuse the grant and refresh it when needed.
+If the server refuses it, the plugin removes it and tells you. Ask Codex to sign
+out to delete the grant and request revocation where the publisher supports it.
+Starting a sign-in requires an interactive turn with approvals enabled.
 
 ### Webhook delivery: the relay
 
@@ -512,7 +525,7 @@ differ:
 | How a wake arrives | `$.prompt.submit`, shown as "Prompt from the mcp-events plugin" | `codex queue --thread <id> --message "[mcp-events] …" --resume`, an input message whose first line says it's from the plugin |
 | After 30 wakes in an hour | Not woken again until you send a message | Not woken again for an hour, or until you write and Codex calls one of the plugin's tools in that turn (this needs Codex 0.172's turn metadata) |
 | Servers it reads | Claude Code's configuration scopes, and only servers Claude Code itself uses in the session | Personal servers in `config.toml` and matching stdio and Streamable HTTP servers from enabled plugins |
-| Servers it can't reach | `/mcp` OAuth sign-in, and claude.ai connectors | `codex mcp login`, OAuth, `auth = "chatgpt"`; and tokens in variables that don't reach the helper |
+| Servers it can't reach | `/mcp` OAuth sign-in, and claude.ai connectors | `auth = "chatgpt"`, and tokens in variables that don't reach the helper |
 | Setting up your own relay | `/mcp-events:relay-setup` inside Claude Code, or by hand | By hand, from a clone. The same relay serves both forms |
 | A session you come back to | Watches pick up when Claude Code starts in the project again | A resumed session's watches start at its first call of one of the plugin's tools |
 | One prompt, then exit | `claude -p`: tools work, no wake | `codex exec`: tools work, no wake |
@@ -556,10 +569,6 @@ itself: Codex gives a plugin no way to see what its own MCP client supports.
 The changes both hosts would need are in
 [What hosts would need to change](../../../docs/host-changes.md).
 
-- **No interactive OAuth** ([Servers that need sign-in](#servers-that-need-sign-in)).
-  The change in Codex that would remove this: a way for a plugin to send
-  `events/*`, or any MCP request, over Codex's own, signed-in connection. One
-  way is to expose its client's `send_custom_request` through the app server.
 - **It needs an open session.** Nothing starts Codex when an event arrives and
   no session is open. (`codex queue --resume` would resume a closed session in
   the daemon, but by then no helper is running to receive the event.)
@@ -673,8 +682,8 @@ often as the [wake limit](#limits) allows.
 
 A watch belongs to the Codex session that set it, and another session sees
 none of its watches or events. Starting and stopping a watch go through
-Codex's approval. The plugin never reads Codex's stored credentials, and it
-leaves alone servers that sign in through Codex. Details, what is stored, and
+Codex's approval. The plugin never reads Codex's stored credentials, and its
+separate sign-in stores grants in macOS Keychain. Details, what is stored, and
 how to report a vulnerability are in [`SECURITY.md`](SECURITY.md).
 
 ## Spec and conformance

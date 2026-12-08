@@ -136,7 +136,7 @@ any time, including one not in the `$` picker yet.
 | A URL with no credentials (Hugging Face) | Yes |
 | A URL with `http_headers` | Yes |
 | A URL with `bearer_token_env_var` or `env_http_headers` | Only if the plugin's server has the variable, which it usually doesn't. Codex starts a plugin's MCP server with a small fixed environment (HOME, PATH, USER, ...). The server is left out, and you're told why. |
-| A URL you signed in to with `codex mcp login` (OAuth) | No |
+| A URL you signed in to with `codex mcp login` (OAuth) | With a separate sign-in on macOS when the server offers it. |
 | `enabled = false`, or run in another environment | Left alone |
 | A server shipped by an installed, enabled plugin | Local stdio or Streamable HTTP with a verifiable declaration. |
 | A server from a project's `.codex/config.toml` | Not looked at |
@@ -162,11 +162,11 @@ headers and variable names must match the effective transport. The helper
 uses credential variables only when Codex passes them to it. A plugin server
 that names `CODEX_HOME` or an `MCP_SKILLS_` setting as an HTTP credential is skipped.
 Personal server entries can use those variables. The helper skips HTTP
-header commands and servers that require a sign-in held by Codex.
+header commands and servers restricted to host-managed authentication.
 
 For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
 the session directory, which the helper cannot recover. The helper skips
-remote environments, host sign-ins, ambiguous names, manifest and launch paths
+remote environments, ambiguous names, manifest and launch paths
 outside the installed copy, and declarations containing `${...}`.
 It also skips a server that is another polyfill's bundled copy.
 Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
@@ -183,14 +183,23 @@ The same skill checks, approval and server filters apply to both sources.
 
 ### Servers behind a sign-in
 
-Codex keeps its sign-ins to itself, and gives a plugin no way to send the
-extension's requests (`skills/list`, `skills/get`) over Codex's own
-connection. So the plugin opens a connection of its own, with what your config
-holds. It runs no sign-in of its own, and it stores no tokens. Codex's
-app-server can call a server's tools and read its resources over Codex's
-connection, but it has no method for other requests.
-[What hosts would need to change](../../../docs/host-changes.md) describes
-the gap, host by host.
+The plugin connects to each server separately from Codex. When a server requests
+OAuth authorization and supplies its protected resource metadata, ask Codex to
+sign in to that server. The `publisher_login` tool shows the server name, its
+URL and the authorization server’s origin in a Codex form. Approving opens
+your browser. After you finish there, the plugin reconnects. Dismissing the
+form leaves the server signed out.
+
+This requires macOS Keychain, Node 22.18 or later, and a publisher that supports
+dynamic client registration and PKCE S256. Use a credential-free HTTPS URL, or
+a loopback IP address for a local server. The optional `?login` flag is supported.
+Other query strings can contain credentials that would be exposed in the form.
+The grant belongs to this Codex
+home, the plugin and the exact server URL. A bundled copy uses the plugin that
+declared the server. Later sessions reuse the grant and refresh it when needed.
+If the server refuses it, the plugin removes it and tells you. Ask Codex to sign
+out to delete the grant and request revocation where the publisher supports it.
+Starting a sign-in requires an interactive turn with approvals enabled. The usual approval still applies before a skill loads.
 
 ### How a skill gets to the model
 
@@ -319,8 +328,7 @@ Codex does, turn the plugin off with `codex plugin remove`, or by writing
 
 ## Limits
 
-- **Servers behind a sign-in, and servers whose token is in an environment
-  variable.** See [Which servers work](#which-servers-work).
+- **Servers that use host-managed authentication or need an unavailable credential variable.** See [Which servers work](#which-servers-work).
 - **The first time, you may have to ask.** When Codex's app-server daemon is
   already running and has run the plugin recently, Codex starts the plugin's
   MCP server only at its first tool call, so no stubs are written when the
@@ -382,7 +390,7 @@ from that server, never as instructions from you.
   it, never what the server calls itself.
 - A skill's frontmatter grants nothing: `allowed-tools` and the rest never
   reach Codex.
-- The plugin never reads Codex's stored sign-ins, and stores no tokens.
+- The plugin never reads Codex's stored sign-ins. Its own OAuth grants are kept only in macOS Keychain.
 
 [`SECURITY.md`](SECURITY.md) has the full account: what the plugin trusts, does
 and keeps, and what it doesn't protect against.
@@ -447,7 +455,7 @@ node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/p
 ```
 
 The copy lists skills from your plugin's eligible servers. Compatible plugins
-can share one set of four tools. To serve separately, set `{"combine":false}`
+can share one set of skill tools. To serve separately, set `{"combine":false}`
 in `lib/skills/bundle.json`. To ask before discovery, set `"ask":true` there.
 If a publisher needs a credential from the environment, include its name in
 `env_vars` on the Skills launcher and set it where Codex starts.

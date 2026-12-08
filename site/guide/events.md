@@ -464,6 +464,12 @@ lives in a small helper process the module starts.
 
 ## Which servers it works with
 
+On macOS, a protected MCP server can offer Codex a separate sign-in.
+Ask Codex to sign in to the named server. Its form shows the server URL and
+the authorization server’s origin before your browser opens. The plugin
+keeps its grant in Keychain for later sessions. Ask Codex to sign out to
+remove it and request revocation. This works for full plugins and bundled copies.
+
 In Pi, servers offering Events over stdio or Streamable HTTP work with
 push, poll or webhook delivery. Credentials must be in Pi's configuration;
 Pi's stored sign-ins cannot be used. See [Pi's limits](#limits).

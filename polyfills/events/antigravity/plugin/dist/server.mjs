@@ -1622,7 +1622,7 @@ function hostWords(owner, forwarder, serving = owner) {
     ...owner && { pluginName: owner, relayAlternative: "set up your own MCP Events relay" },
     other: "Codex process",
     scope: "this session's",
-    signIn: "it needs a sign-in this plugin cannot do (it has no access to Codex's own sign-in, `codex mcp login`): give the server a header in its configuration (http_headers, or env_http_headers / bearer_token_env_var with a variable Codex passes to this plugin)",
+    signIn: "it requires authorization and did not offer a supported separate sign-in. Check the server\u2019s configured credentials",
     noPublicUrl: `This event type is delivered by webhook only, so the server needs a public https address to deliver to, and none is set up. There are three ways, for the user to choose between: (1) A relay of their own on their Cloudflare account; it also keeps events while Codex is closed, and nobody else sees them. ${RELAY_SETUP} (2) The public relay, by setting MCP_EVENTS_RELAY=public in the environment Codex starts from: it is run by ${operator}, and event payloads pass through that server and are kept there for up to 24 hours until collected. (3) MCP_EVENTS_PUBLIC_URL, a forwarder of their own that sends /hooks/* to the port in MCP_EVENTS_RECEIVER_PORT. Then start Codex again.` + (owner ? ` A separate forwarder for this plugin uses ${owner.toUpperCase().replaceAll("-", "_")}_EVENTS_PUBLIC_URL and its matching RECEIVER_PORT.` : ""),
     relaySetup: RELAY_SETUP,
     resumeWaking: `Waking starts again once the user next writes to you: when they do, call ${namespace}list_watches once, which tells the plugin they are back.`,
@@ -2138,8 +2138,8 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
-function choiceForm(message, modernForm) {
-  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: "Turn on" }];
+function choiceForm(message, modernForm, confirm = "Turn on") {
+  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: confirm }];
   const decision = { type: "string", title: "Your answer", ...modernForm ? { oneOf: choices2 } : { enum: choices2.map((c) => c.const), enumNames: choices2.map((c) => c.title) } };
   return {
     ...modernForm && { mode: "form" },
@@ -2176,7 +2176,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     o.onClose();
   };
   output.on("error", close);
-  const ask = (call, message) => new Promise((resolve4) => {
+  const ask = (call, message, confirm) => new Promise((resolve4) => {
     const id = randomUUID();
     const finish = (answer2) => {
       clearTimeout(timer);
@@ -2189,7 +2189,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     };
     const timer = setTimeout(cancel, 3e4);
     forms.set(id, { call, finish, cancel });
-    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm) });
+    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm, confirm) });
   });
   const handle = async (m) => {
     const method = typeof m.method === "string" ? m.method : void 0;
@@ -2251,7 +2251,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
             void o.sessionStart(meta2).then(update, () => update(false));
             r = { text: "" };
           } else {
-            r = await o.call(name, args, meta2, canAsk ? (message) => ask(m.id, message) : void 0, (text) => {
+            r = await o.call(name, args, meta2, canAsk ? (message, confirm) => ask(m.id, message, confirm) : void 0, (text) => {
               notice = text;
             });
           }
@@ -27608,6 +27608,7 @@ function fingerprintOf(cfg, grantId) {
 }
 var EventsConnection = class {
   publisherAccess;
+  httpSession;
   name;
   cfg;
   fingerprint;
@@ -27639,6 +27640,7 @@ var EventsConnection = class {
     this.name = name;
     this.cfg = cfg;
     this.publisherAccess = o.publisherAccess;
+    this.httpSession = o.httpSession;
     if (o.publisherAccess && (!isHttp(cfg) || cfg.url !== o.publisherAccess.url || cfg.headersHelper || Object.keys(cfg.headers ?? {}).length))
       throw new LocalError("Use the exact authorized publisher without other credentials.");
     this.fingerprint = fingerprintOf(cfg, o.publisherAccess?.id);
@@ -27693,7 +27695,7 @@ var EventsConnection = class {
    * so webhook delivery is used only on such a connection.
    */
   get authenticated() {
-    return !!this.publisherAccess || isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
+    return !!this.publisherAccess || !!this.httpSession?.active || isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
   }
   /** Whether the server is a local process spoken to over stdio (not Streamable HTTP). */
   get stdio() {
@@ -27770,7 +27772,7 @@ var EventsConnection = class {
       }
       secrets.add(...Object.values(headers));
     }
-    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) }) : new StdioClientTransport({
+    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? this.httpSession?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) }) : new StdioClientTransport({
       command: cfg.command,
       args: cfg.args ?? [],
       // Not this process's whole environment (which holds the plugin's own settings and whatever

@@ -9,6 +9,9 @@
 // A 2026-07-28 `server/discover` is answered "method not found", so a client
 // falls back to `initialize`.
 
+import { loginApproval, loginTool } from '../../../events/codex/src/publisher-form.ts';
+import { choiceForm } from '../../../events/codex/src/bundle-kit/choice.ts';
+import { secrets } from '../../core/src/untrusted.ts';
 import type { Readable, Writable } from 'node:stream';
 import { SKILLS_EXTENSION } from '../../core/src/skills.ts';
 import { describeError } from '../../core/src/untrusted.ts';
@@ -74,12 +77,13 @@ export type ServeOptions = {
 
 export function serve(o: ServeOptions): { done: Promise<void> } {
     const identity = o.app.identity;
-    const tools = toolsFor(identity);
+    const tools = o.app.offersLogin ? [...toolsFor(identity), loginTool] : toolsFor(identity);
     const log = o.log ?? (() => {});
     let clientCaps: Json = {};
     let revision = REVISIONS[0]!;
     let next = 1;
     const waiting = new Map<string, (m: Json) => void>();
+    const loginForms = new Map<string | number, () => void>();
     const cancelled = new Set<string | number>();
     const send = (m: Json) => {
         try {
@@ -146,11 +150,32 @@ export function serve(o: ServeOptions): { done: Promise<void> } {
                 const meta = (params._meta ?? {}) as Json;
                 const turn = (meta['x-codex-turn-metadata'] ?? {}) as Json;
                 const thread = [meta.threadId, turn.thread_id, turn.session_id].find((x): x is string => typeof x === 'string' && x.length <= 200);
-                const answer = await o.app.call(String(params.name ?? ''), params.arguments, { ask, thread });
-                return reply(id, { content: [{ type: 'text', text: answer.text }], ...(answer.isError ? { isError: true } : {}) });
+                const callId = id as string | number;
+                const caps = clientCaps.elicitation as Json | undefined;
+                const approveLogin = thread && caps && typeof caps === 'object' && (!Object.keys(caps).length || caps.form) ?
+                    loginApproval(meta, (message, confirm) => new Promise(resolve => {
+                        if (cancelled.has(callId) || o.input.destroyed) return resolve(undefined);
+                        const formId = 'login-' + next++;
+                        const finish = (m?: Json) => {
+                            clearTimeout(timer);
+                            waiting.delete(formId);
+                            loginForms.delete(callId);
+                            resolve(m?.result as Json | undefined);
+                        };
+                        const cancel = () => {
+                            send({method:'notifications/cancelled', params:{requestId:formId}});
+                            finish();
+                        };
+                        const timer = setTimeout(cancel, o.askTimeoutMs ?? ASK_TIMEOUT_MS);
+                        waiting.set(formId, finish);
+                        loginForms.set(callId, cancel);
+                        send({id:formId, method:'elicitation/create', params:choiceForm(message, revision >= '2025-11-25', confirm)});
+                    })) : undefined;
+                const answer = await o.app.call(String(params.name ?? ''), params.arguments, { ask, thread, approveLogin });
+                return reply(id, { content: [{ type: 'text', text: secrets.scrub(answer.text) }], ...(answer.isError ? { isError: true } : {}) });
             }
             case 'notifications/cancelled':
-                if (typeof params.requestId === 'string' || typeof params.requestId === 'number') cancelled.add(params.requestId);
+                if (typeof params.requestId === 'string' || typeof params.requestId === 'number') { cancelled.add(params.requestId); loginForms.get(params.requestId)?.(); }
                 return;
             default:
                 if (typeof method === 'string' && method.startsWith('notifications/')) return;
@@ -186,8 +211,9 @@ export function serve(o: ServeOptions): { done: Promise<void> } {
                 });
             }
         });
-        o.input.on('end', () => resolve());
-        o.input.on('close', () => resolve());
+        const closed = () => { for (const cancel of loginForms.values()) cancel(); resolve(); };
+        o.input.on('end', closed);
+        o.input.on('close', closed);
     });
     return { done };
 }

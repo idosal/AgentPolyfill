@@ -156,7 +156,7 @@ test('plugin HTTP discovery verifies the URL and credential source and preserves
     x.save();
     const read = (token?: string) => readCodexConfig(x.home, { ...x.env, TOKEN: token }, { managedFiles: [] }).table;
     const result = read('fixture');
-    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'public', 'ticket-tools', 'tickets']);
+    assert.deepEqual(Object.keys(result.servers).sort(), ['oauth', 'personal', 'public', 'ticket-tools', 'tickets']);
     assert.deepEqual(result.servers.tickets, { url, headers: { 'X-Team': 'blue', 'X-Key': 'yes', Authorization: 'Bearer fixture' } });
     assert.equal(read().servers.tickets, undefined);
     appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');

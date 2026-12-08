@@ -4,7 +4,7 @@
   "version": "0.4.4",
   "folder": "lib/events",
   "files": [
-    { "from": "plugin/dist/helper.js", "to": "helper.js", "sha256": "a866c0d290f8864f233d7617bc1390da7a35648a88984a8d4d70c68a2b4ce5b2" },
+    { "from": "plugin/dist/helper.js", "to": "helper.js", "sha256": "e037fe2f3e7992b166790c847722aa14ab4d8a035c0c2fcbf1a277bf97c3f004" },
     { "from": "plugin/dist/package.json", "to": "package.json", "sha256": "3c320c570997f6f2b8a85470a667c6cf080dbf2663abe72d276f4e7fc9a42c46" },
     { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "5d0a0c489df6c05482acb22df6d6a34c9b5faf96edbabf34bb043af9b1447253" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
@@ -43,7 +43,8 @@
           "{ownerEnv}_EVENTS_PUBLIC_URL",
           "{ownerEnv}_EVENTS_RECEIVER_PORT"
         ],
-        "startup_timeout_sec": 30
+        "startup_timeout_sec": 30,
+        "tool_timeout_sec": 600
       }
     },
     "reservedOwners": [

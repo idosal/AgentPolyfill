@@ -12,6 +12,7 @@ import { threadOf } from './meta.ts';
 import { bundlePlan, requiresBundle } from './plugin-inventory.ts';
 import { ServiceClaims, sweepClaims } from './service-claims.ts';
 import { VERSION } from './version.ts';
+import { loginTool } from './publisher-form.ts';
 import { wordsFor } from './words.ts';
 
 if (!isMainThread) {
@@ -101,7 +102,8 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
         return { ...combined(owner, plan.members, plan.rows!, claims), sessionStart };
     }
 
-    const { name, instructions, tools } = wordsFor(owner.name);
+    const { name, instructions, tools: eventTools } = wordsFor(owner.name);
+    const tools = Object.values(owner.servers).some(cfg => cfg && typeof cfg === 'object' && 'url' in cfg) ? [...eventTools, loginTool] : eventTools;
     const checkPermission = plan.pending && eventsBundle.pendingChoice(file, owner.name, entry,
         `${owner.name}'s servers can then notify Codex (for example when a job finishes), and Codex starts a turn in this session when they do.`);
     let active: ServerOptions | undefined;
@@ -133,7 +135,7 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
                     active = runtime(owner, undefined, table);
                 }
             }
-            return bundleResults(tool, [{ plugin: owner.name, ...await active.call(tool, args, meta) }]);
+            return bundleResults(tool, [{ plugin: owner.name, ...await active.call(tool, args, meta, ask) }]);
         }
     };
 }

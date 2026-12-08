@@ -13,11 +13,13 @@
 // On disk: the stubs (~/.agents/skills/mcp-skills-served), and the plugin's store
 // (store.ts) in $CODEX_HOME/mcp-skills. No skill content, no tokens.
 
+import * as oauthClient from '../../core/src/oauth-client.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeError, oneLine, secrets } from '../../core/src/untrusted.ts';
+import { publisherSessions } from '../../../events/codex/src/publisher-login.ts';
 import { App } from './app.ts';
 import { codexHomeOf, readCodexConfig, readSkillRules } from './config.ts';
 import { declaresSkills, serve } from './mcp.ts';
@@ -63,6 +65,7 @@ try {
 }
 const app = new App({
     table: config.table,
+    logins: publisherSessions(oauthClient, codexHome, config.table.servers, () => 'mcp-skills', v => secrets.add(v)),
     store,
     stubRoot,
     skillRules: () => readSkillRules(config.file),

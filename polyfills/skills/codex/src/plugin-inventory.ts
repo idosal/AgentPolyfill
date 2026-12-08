@@ -69,7 +69,7 @@ function localPath(arg: string, root: string, cwd: string): boolean {
 function httpTransport(d: Table): Table | undefined {
     if (typeof d.url !== 'string' || !/^https?:\/\//i.test(d.url) || d.command !== undefined ||
         (d.type !== undefined && d.type !== 'http' && d.type !== 'streamable_http') ||
-        d.headers !== undefined || d.http_headers_helper != null || d.auth || d.oauth ||
+        d.headers !== undefined || d.http_headers_helper != null || d.auth || (d.oauth != null && !table(d.oauth)) ||
         d.enabled === false || (d.environment_id && d.environment_id !== 'local')) return;
     const variable = (value: unknown) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
         && !Object.hasOwn(Object.prototype, value);
@@ -85,7 +85,7 @@ function httpTransport(d: Table): Table | undefined {
 
 export function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Table | undefined {
     const { root, declaration: d } = candidate;
-    if (d.enabled === false || d.auth || d.oauth || (d.environment_id && d.environment_id !== 'local')) return;
+    if (d.enabled === false || d.auth || (d.oauth && !d.url) || (d.environment_id && d.environment_id !== 'local')) return;
     if (d.url !== undefined) return httpTransport(d);
     if (typeof d.command !== 'string' || !d.command || typeof d.cwd !== 'string' || !d.cwd) return;
     const args = d.args ?? [];
@@ -184,7 +184,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
             const matches = httpRows.filter(r => table(r) && r.name === name);
             const [listed] = matches;
             if (matches.length !== 1 || listed.enabled !== true || listed.disabled_reason !== null ||
-                !['unknown', 'unsupported', 'bearer_token'].includes(listed.auth_status) ||
+                (!['unknown', 'unsupported', 'bearer_token'].includes(listed.auth_status) && !(['not_logged_in', 'o_auth'].includes(listed.auth_status) && !expected.bearer_token_env_var && !expected.http_headers && !expected.env_http_headers)) ||
                 !isDeepStrictEqual(listed.transport, expected)) continue;
         } else {
             if (typeof t.cwd !== 'string' || !isAbsolute(t.cwd)) continue;

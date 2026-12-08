@@ -4,13 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { choiceForm, type Ask as BundleAsk } from '../../../events/codex/src/bundle-kit/index.ts';
 import type { Ask, Decision, ToolAnswer } from './app.ts';
-import type { toolsFor } from './mcp.ts';
+import { secrets } from '../../core/src/untrusted.ts';
 import { VERSION } from './version.ts';
 
 type Json = Record<string, unknown>;
 type Id = string | number;
 export type BundleService = {
-    name: string; instructions: string; endAfterList?: boolean; tools: ReturnType<typeof toolsFor> | readonly [];
+    name: string; instructions: string; endAfterList?: boolean; tools: readonly { name: string; inputSchema: object }[];
     call(tool: string, args: Json, meta: Json, bundleAsk: BundleAsk | undefined, skillAsk: Ask): Promise<ToolAnswer & { notice?: string }>;
     close(): void | Promise<void>;
 };
@@ -95,8 +95,8 @@ export async function serveBundle(install: (client: unknown, caps: Json) => Prom
                 return { decision: r.action === 'accept' && choices.includes(value) ? value : 'no' };
             };
             const answer = await active.call(String(params.name), object(params.arguments), object(params._meta),
-                canAsk ? message => form(choiceForm(message, modern), controller.signal, 30_000) : undefined, ask);
-            const content = [{ type: 'text', text: answer.text }];
+                canAsk ? (message, confirm) => form(choiceForm(message, modern, confirm), controller.signal, 30_000) : undefined, ask);
+            const content = [{ type: 'text', text: secrets.scrub(answer.text) }];
             if (answer.notice) content.push({ type: 'text', text: answer.notice });
             if (!controller.signal.aborted) reply({ content, isError: !!answer.isError });
         } finally { calls.delete(id); }

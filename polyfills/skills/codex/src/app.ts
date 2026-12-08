@@ -4,6 +4,7 @@
 // (stubs.ts), and serve the four tools. Loading a skill is put to the person
 // first, unless they approved it before as it is now.
 
+import type { Approval, PublisherLogin } from '../../grok-bot/owner-login/publisher.mjs';
 import { DEFAULT_IDENTITY, type Identity } from '../../core/src/identity.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { declarationOf, manifestHash, rootOf, SkillsHost, type Listed } from '../../core/src/skills.ts';
@@ -22,6 +23,7 @@ export type Asked = { decision: Decision } | { unavailable: string };
 export type Ask = (message: string, choices: Decision[]) => Promise<Asked>;
 export type CallContext = {
     ask: Ask;
+    approveLogin?: Approval;
     /** Codex's thread, from the call's `_meta`: what a load is held for. */
     thread?: string;
     /**
@@ -34,6 +36,7 @@ export type ToolAnswer = { text: string; isError?: boolean };
 
 export type AppOptions = {
     table: ServerTable;
+    logins?: Map<string, PublisherLogin>;
     /** With a stub home, the app chooses the folder named by its identity. */
     stubHome?: string;
     canWriteStubs?: StubWriter;
@@ -51,7 +54,7 @@ export type AppOptions = {
 
 /** A server found not to serve skills is not connected to again for this long: a day. */
 export const RECHECK_MS = 24 * 60 * 60 * 1000;
-const SIGN_IN = 'it needs a sign-in this plugin cannot use (a server you signed in to with codex mcp login is not supported): give it the header in http_headers in config.toml, or leave it to Codex';
+const SIGN_IN = 'it requires authorization and did not offer a supported separate sign-in. Check the server’s configured credentials';
 /** Threads a load is held for at once; the oldest is let go past this. */
 const MAX_THREADS = 32;
 
@@ -102,6 +105,8 @@ export class App {
         }
         this.unavailable.push(...Object.entries(o.table.skipped).map(([name, why]) => ({ name, why })));
     }
+
+    get offersLogin(): boolean { return !!this.#o.logins?.size; }
 
     #host(): SkillsHost {
         return new SkillsHost((label) => {
@@ -162,11 +167,12 @@ export class App {
             this.skipped.push(name);
             return;
         }
-        const c = new Connection(name, cfg, { client: this.#o.client ?? { name: this.identity.clientName, version: VERSION }, signInNote: this.#o.signInNote ?? SIGN_IN });
+        const login = this.#o.logins?.get(name);
+        const c = new Connection(name, cfg, { fetch:login?.fetch, client: this.#o.client ?? { name: this.identity.clientName, version: VERSION }, signInNote: this.#o.signInNote ?? SIGN_IN });
         try {
             await c.connect(this.#o.connectTimeoutMs ?? 10_000);
         } catch {
-            this.unavailable.push({ name, why: c.error ?? 'it could not be connected to' });
+            this.unavailable.push({ name, why: login?.notice ?? c.error ?? 'it could not be connected to' });
             return this.#log(`${name}: not connected: ${c.error}`);
         }
         const d = declarationOf(c);
@@ -195,6 +201,8 @@ export class App {
     /** A connection that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
         const c = this.conns.get(label);
+        const notice = this.#o.logins?.get(label)?.notice;
+        if (notice) throw new LocalError(notice);
         if (!c) throw new LocalError(`no MCP server named ${JSON.stringify(label)} serves skills in this session`);
         if (c.connected) return;
         const again = new Connection(label, c.cfg, c.options);
@@ -318,7 +326,10 @@ export class App {
                     const shown = offered.filter((l) => l.label === name).length;
                     return { name, skills: shown, disabled: only === undefined || only === name ? listed.length - this.offered.filter((l) => l.label === name).length : 0, directoryRead: d.declared && d.directoryRead };
                 }),
-            unavailable: only === undefined ? this.unavailable : this.unavailable.filter((u) => u.name === only),
+            unavailable: [
+                ...this.unavailable.filter(u => !this.#o.logins?.get(u.name)?.notice),
+                ...[...(this.#o.logins ?? [])].flatMap(([name, login]) => login.notice ? [{name, why:login.notice}] : [])
+            ].filter(u => only === undefined || u.name === only),
             without: only === undefined ? this.without : [],
             skipped: only === undefined ? this.skipped : [],
             names,
@@ -342,6 +353,21 @@ export class App {
             await Promise.race([this.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
             if (this.#standingDown) throw new LocalError('Codex serves MCP skills itself now, so this plugin does nothing: use Codex\'s own way of loading them');
             if (name === this.identity.loadSkill || name === this.identity.readSkillFile || name === this.identity.listSkillDirectory) this.#refuseDisabled(text('server'), text(name === this.identity.loadSkill ? 'uri' : 'skill'));
+            if (name === 'publisher_login' && this.#o.logins) {
+                const label = text('server');
+                const login = this.#o.logins.get(label);
+                if (!login) throw new LocalError('Choose a configured HTTP server that supports separate sign-in.');
+                const result = await login.manage(p.action, ctx.approveLogin);
+                if (result.isError || result.unchanged) return result;
+                await this.conns.get(label)?.close();
+                this.conns.delete(label);
+                this.catalog.forget(label);
+                for (const host of this.#threads.values()) host.forget(label);
+                for (let i = this.unavailable.length - 1; i >= 0; i--) if (this.unavailable[i]!.name === label) this.unavailable.splice(i, 1);
+                await this.#look(label);
+                this.#writeStubs();
+                return result;
+            }
             switch (name) {
                 case this.identity.listSkills: {
                     const only = typeof p.server === 'string' && p.server ? p.server : undefined;
@@ -368,6 +394,8 @@ export class App {
                     return { text: `There is no tool named ${JSON.stringify(name)}.`, isError: true };
             }
         } catch (e) {
+            const notice = typeof p.server === 'string' && this.#o.logins?.get(p.server)?.notice;
+            if (notice) return {text:notice, isError:true};
             this.#log(`${name} failed: ${describeError(e)}`);
             return { text: e instanceof LocalError ? capital(e.message) : `That could not be done: ${describeError(e)}.`, isError: true };
         }

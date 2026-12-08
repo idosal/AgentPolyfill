@@ -137,8 +137,8 @@ function removeQuestion(path) {
     if (e.code !== "ENOENT") throw e;
   }
 }
-function choiceForm(message, modernForm) {
-  const choices = [{ const: "no", title: "Not now" }, { const: "on", title: "Turn on" }];
+function choiceForm(message, modernForm, confirm = "Turn on") {
+  const choices = [{ const: "no", title: "Not now" }, { const: "on", title: confirm }];
   const decision = { type: "string", title: "Your answer", ...modernForm ? { oneOf: choices } : { enum: choices.map((c) => c.const), enumNames: choices.map((c) => c.title) } };
   return {
     ...modernForm && { mode: "form" },
@@ -640,8 +640,8 @@ function matches(declared, transport, root, env, launcher = false) {
   if (!Array.isArray(forwarded) || !forwarded.every((key) => typeof key === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && (launcher || env[key] !== void 0) && (!table(declared.env) || !Object.hasOwn(declared.env, key)))) return false;
   return isDeepStrictEqual(declared.args ?? [], transport.args) && isDeepStrictEqual(declared.env ?? {}, transport.env ?? {}) && isDeepStrictEqual(declared.env_vars ?? [], transport.env_vars ?? []);
 }
-function httpTransport(d) {
-  if (typeof d.url !== "string" || !/^https?:\/\//i.test(d.url) || d.command !== void 0 || d.type !== void 0 && d.type !== "http" && d.type !== "streamable_http" || d.headers !== void 0 || d.http_headers_helper != null || d.auth || d.oauth || d.enabled === false || d.environment_id && d.environment_id !== "local") return;
+function httpTransport(d, publisherLogin) {
+  if (typeof d.url !== "string" || !/^https?:\/\//i.test(d.url) || d.command !== void 0 || d.type !== void 0 && d.type !== "http" && d.type !== "streamable_http" || d.headers !== void 0 || d.http_headers_helper != null || d.auth || d.oauth != null && (!publisherLogin || !table(d.oauth)) || d.enabled === false || d.environment_id && d.environment_id !== "local") return;
   const variable = (value) => typeof value === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) && !Object.hasOwn(Object.prototype, value);
   if (d.bearer_token_env_var != null && !variable(d.bearer_token_env_var)) return;
   for (const [headers, valid] of [[d.http_headers, (v) => typeof v === "string"], [d.env_http_headers, variable]]) {
@@ -879,12 +879,14 @@ function createInventory(family2, options2, choices) {
       const name = row.name;
       if (Object.hasOwn(personal, name) || !plugins.some((p) => p.name !== family2.full && Object.hasOwn(p.servers, name))) continue;
       if (row.transport.type === "streamable_http") {
-        if (!["unknown", "unsupported", "bearer_token"].includes(String(row.auth_status))) continue;
+        const publisherLogin = family2.id === "skills" || family2.id === "events";
+        const independent = publisherLogin && ["not_logged_in", "o_auth"].includes(String(row.auth_status)) && !row.transport.bearer_token_env_var && !row.transport.http_headers && !row.transport.env_http_headers;
+        if (!independent && !["unknown", "unsupported", "bearer_token"].includes(String(row.auth_status))) continue;
         const owners = (all ??= copies()).filter((p) => Object.hasOwn(p.servers, name));
         if (owners.length !== 1 || owners[0].name === family2.full || owner && owners[0].id !== owner.id) continue;
         if (shadowed(name)) continue;
         const declared = owners[0].servers[name];
-        if (!table(declared) || !isDeepStrictEqual(httpTransport(declared), row.transport)) continue;
+        if (!table(declared) || !isDeepStrictEqual(httpTransport(declared, publisherLogin), row.transport)) continue;
         if (Object.values(personal).some((s) => table(s) && s.url === declared.url)) continue;
         found.set(name, {
           url: declared.url,

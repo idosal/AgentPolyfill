@@ -7981,8 +7981,14 @@ var Store = class _Store {
   }
 };
 
-// polyfills/skills/core/src/skills.ts
-var import_yaml = __toESM(require_dist(), 1);
+// polyfills/events/core/src/bundle/object.ts
+function plainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype === null || prototype === Object.prototype) return true;
+  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
+  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
+}
 
 // polyfills/skills/core/src/untrusted.ts
 var LocalError = class extends Error {
@@ -8037,6 +8043,7 @@ var Redactor = class {
 var secrets = new Redactor();
 
 // polyfills/skills/core/src/skills.ts
+var import_yaml = __toESM(require_dist(), 1);
 var SKILLS_EXTENSION = "io.modelcontextprotocol/skills";
 var LIMITS = { resources: 512, bytes: 16 * 1024 * 1024 };
 var DIRECTORY_MIME = "inode/directory";
@@ -33635,15 +33642,6 @@ import { join as join6 } from "node:path";
 import { readFileSync as readFileSync5 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { join as join5 } from "node:path";
-
-// polyfills/events/core/src/bundle/object.ts
-function plainObject(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype === null || prototype === Object.prototype) return true;
-  const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
-  return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
-}
 
 // polyfills/events/core/src/bundle/family.ts
 function defineFamily(value) {

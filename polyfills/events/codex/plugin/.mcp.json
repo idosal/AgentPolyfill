@@ -27,7 +27,8 @@
         "MCP_EVENTS_PUBLIC_URL",
         "MCP_EVENTS_RECEIVER_PORT"
       ],
-      "startup_timeout_sec": 30
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 600
     }
   }
 }

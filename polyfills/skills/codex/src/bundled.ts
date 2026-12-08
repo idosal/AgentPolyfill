@@ -1,9 +1,13 @@
 #!/usr/bin/env node
+import * as oauthClient from '../../core/src/oauth-client.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loginTool, loginApproval } from '../../../events/codex/src/publisher-form.ts';
+import { publisherSessions } from '../../../events/codex/src/publisher-login.ts';
+import { secrets } from '../../core/src/untrusted.ts';
 import { threadOf } from '../../../events/codex/src/meta.ts';
 import { DEFAULT_IDENTITY } from '../../core/src/identity.ts';
 import { App } from './app.ts';
@@ -55,7 +59,8 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
     const name = owner.name + '-skills';
     const identity = { ...DEFAULT_IDENTITY, pluginName: name, serverTitle: 'Skills from ' + owner.name,
         clientName: name, skillPrefix: name, stubFolder, serverDescription: 'A participating plugin server named by list_skills.' };
-    const tools = toolsFor(identity);
+    const skills = toolsFor(identity);
+    const tools = members.some(member => Object.values(member.servers).some(cfg => cfg && typeof cfg === 'object' && 'url' in cfg)) ? [...skills, loginTool] : skills;
     const permission = plan.pending && kit.pendingChoice(kit.choiceFile(home, owner.id), owner.name, entry,
         'Codex can then list skills from its servers and ask before loading one.');
     const apps = new Map<string, { app: App; started: Promise<void> }>();
@@ -82,6 +87,7 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
         const sources = Object.keys(table.servers).sort().map(server => [server, sourceOf(server)]);
         const stateFolder = 'group-' + digest(JSON.stringify([allowed.map(m => m.id).sort(), sources]));
         const app = new App({ table, identity: { ...identity, stateFolder }, stateHome: join(home, 'bundled-skills'),
+            logins: publisherSessions(oauthClient, home, table.servers, server => allowed.find(m => m.name === sourceOf(server)!.owner)!.id, v => secrets.add(v)),
             stubRoot, canWriteStubs: () => writer && allowed.length === members.length,
             skillRules: () => readSkillRules(join(home, 'config.toml')),
             connectTimeoutMs: Number(process.env.MCP_SKILLS_CONNECT_TIMEOUT_MS ?? 10_000) });
@@ -129,7 +135,7 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
             for (const id of held) {
                 if (notices.has(id)) { notice += (notice ? '\n' : '') + notices.get(id); notices.delete(id); }
             }
-            return { ...await appFor(held).call(tool, args, { thread, ask: askSkill }), notice };
+            return { ...await appFor(held).call(tool, args, { thread, ask: askSkill, approveLogin:loginApproval(meta, askBundle) }), notice };
         },
         async close() {
             closed = true;

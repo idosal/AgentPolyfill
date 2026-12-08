@@ -18,7 +18,7 @@ function hostWords(owner?: string, forwarder?: string, serving = owner): Partial
         ...(owner && { pluginName: owner, relayAlternative: 'set up your own MCP Events relay' }),
         other: 'Codex process',
         scope: "this session's",
-        signIn: 'it needs a sign-in this plugin cannot do (it has no access to Codex\'s own sign-in, `codex mcp login`): give the server a header in its configuration (http_headers, or env_http_headers / bearer_token_env_var with a variable Codex passes to this plugin)',
+        signIn: 'it requires authorization and did not offer a supported separate sign-in. Check the server’s configured credentials',
         noPublicUrl:
             'This event type is delivered by webhook only, so the server needs a public https address to deliver to, and none is set up. There are three ways, for the user to choose between: ' +
             `(1) A relay of their own on their Cloudflare account; it also keeps events while Codex is closed, and nobody else sees them. ${RELAY_SETUP} ` +
