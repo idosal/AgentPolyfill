@@ -119,6 +119,8 @@ Agentic Resource Discovery (ARD) is a separate draft protocol. Its plugin asks b
 Claude Code 2.1.332+ includes native Skills in beta. [Migrating from the older plugin](site/guide/skills.md#migrate-from-the-retired-plugin).
 The Antigravity App renders MCP Apps natively, and so does OpenCode Desktop 2.5 with its experimental MCP Apps flag. Copilot CLI advertises Skills and its VS Code integration enables Apps. [Copilot compatibility notes](polyfills/events/copilot/README.md#skills-and-apps-in-copilot).
 
+[MCP Apps in iMessage](polyfills/apps/imessage) opens an agent's app reply in Messages. Hermes, Claude Code Channels, Codex, T3 Code, Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot can send these replies.
+
 [T3 Code](docs/t3-code.md) uses the underlying agent’s plugins and has a dedicated Events adapter for Codex threads.
 
 ## Compatibility and security
