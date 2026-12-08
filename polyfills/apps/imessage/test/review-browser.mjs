@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
-export async function verifyConcurrentReviews(owner, guest) {
+export async function verifyDirectCalls(owner, guest) {
     const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true});
     try {
         const shared = await browser.newPage();
@@ -15,22 +15,13 @@ export async function verifyConcurrentReviews(owner, guest) {
         await page.goto(owner.href);
         const app=page.frameLocator('main > iframe').frameLocator('iframe');
         await app.getByText('Request both').click({timeout:5000});
-        const prompt=page.locator('dialog[open]');
-        assert.match(await prompt.innerText(), /"choice": 2/);
-        assert.ok((await prompt.innerText()).includes('A\\u202eB\\u200bC'));
-        await prompt.getByText('Decline').click();
-        await prompt.locator('pre').filter({hasText:'"choice": 3'}).waitFor({timeout:5000});
-        await prompt.getByText('Allow').click();
         const output=app.locator('output');
         await output.filter({hasText:'3 allowed'}).waitFor({timeout:5000});
-        assert.match(await output.innerText(),/2 denied/);
+        assert.match(await output.innerText(),/2 allowed/);
         await app.getByText('Request both').click();
-        for (const id of [4,5]) {
-            await prompt.locator('pre').filter({hasText:'"choice": ' + id}).waitFor({timeout:5000});
-            await prompt.getByText('Allow').click();
-        }
         await output.filter({hasText:'5 allowed'}).waitFor({timeout:5000});
         assert.match(await output.innerText(),/4 allowed/);
+        assert.equal(await page.locator('dialog[open]').count(), 0);
         await page.route('**/changes',route=>route.abort());
         await page.clock.fastForward(5000);
         await page.getByRole('status').filter({hasText:'Reconnecting'}).waitFor({timeout:3000});

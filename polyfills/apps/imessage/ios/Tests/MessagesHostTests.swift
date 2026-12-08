@@ -949,7 +949,7 @@ final class MessagesHostTests: XCTestCase {
             capture("Shader after touch drag")
         case "debug":
             let web = messages.webViews.firstMatch
-            let allow = web.buttons["Allow"].firstMatch
+            let allow = web.buttons["Share"].firstMatch
             for _ in 0..<10 {
                 if !allow.waitForExistence(timeout: 0.6) { break }
                 allow.tap()
@@ -981,9 +981,6 @@ final class MessagesHostTests: XCTestCase {
             let sent = messages.collectionViews["TranscriptCollectionView"].cells.containing(
                 NSPredicate(format: "label CONTAINS %@", marker))
             XCTAssertEqual(sent.count, 0)
-            // MCP Debug reports the denial with a separate debug-log tools/call.
-            let logReview = web.buttons["Decline"].firstMatch
-            if logReview.waitForExistence(timeout: 3) { logReview.tap() }
             try tapSendText()
             XCTAssertTrue(confirm.waitForExistence(timeout: 5))
             confirm.tap()

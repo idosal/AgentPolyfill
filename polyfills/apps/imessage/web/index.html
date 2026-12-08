@@ -3,10 +3,141 @@
 :root{color-scheme:light dark;font:16px -apple-system,system-ui} *{box-sizing:border-box}
 html,body,main,iframe{width:100%;height:100%;margin:0;border:0}iframe{display:block}
 body{display:flex;flex-direction:column}main{min-height:0;display:flex;flex-direction:column}main iframe{flex:1 1 auto;min-height:0}
-#connection{margin:0;padding:10px 12px;font:caption}details{flex:none;max-height:30%;overflow:auto;overflow-wrap:anywhere;padding:0 12px;border-bottom:1px solid GrayText;font:caption}
-details[open]{padding-bottom:10px}summary{min-height:44px;margin:0 -12px;padding:12px}
+#connection{margin:0;padding:10px 12px;font:caption}main details{flex:none;max-height:30%;overflow:auto;overflow-wrap:anywhere;padding:0 12px;border-bottom:1px solid GrayText;font:caption}
+main details[open]{padding-bottom:10px}main summary{min-height:44px;margin:0 -12px;padding:12px}
 #start{padding:18px}h1,h2{font-size:1.15rem}p,pre{overflow-wrap:anywhere;white-space:pre-wrap}
-button{font:inherit;padding:9px 15px;margin:4px}dialog{padding:1em;max-width:90%;max-height:85%;border:1px solid GrayText;border-radius:12px}
+button{font:inherit;padding:9px 15px;margin:4px}
+dialog {
+    --paper: #fff;
+    --ink: #1c1c1e;
+    --secondary: #545458;
+    --info: #005bb5;
+    --rule: #d1d1d6;
+    --fill: color-mix(in srgb, var(--paper) 60%, var(--rule));
+    width: min(36rem, calc(100% - 1.5rem));
+    max-width: none;
+    max-height: calc(100% - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    overflow: auto;
+    padding: 1.5rem;
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+@media (prefers-color-scheme: dark) {
+    dialog {
+        --paper: #1c1c1e;
+        --ink: #f2f2f7;
+        --secondary: #aeaeb2;
+        --info: #66b2ff;
+        --rule: #48484a;
+    }
+}
+dialog h2 {
+    margin: 0;
+    font: 660 1.625rem/1.16 system-ui, sans-serif;
+    letter-spacing: -.032em;
+    text-wrap: balance;
+}
+dialog h2:focus { outline: none; }
+.review-content { margin: 1.15rem 0; }
+.review-content:empty { display: none; }
+.review-content dl { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); }
+.review-content dt, .review-content dd {
+    margin: 0;
+    padding: .65rem 0;
+    border-top: 1px solid var(--rule);
+    white-space: pre-wrap;
+    unicode-bidi: plaintext;
+}
+.review-content dt, .review-content p { color: var(--secondary); }
+.review-content dd { padding-inline-start: .75rem; font-weight: 580; }
+.review-content p { margin: 0; }
+.review-content p + p { margin-top: .5rem; }
+.review-content h3 { margin: 1rem 0 .5rem; font-size: 1rem; }
+.review-footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .4rem .8rem;
+    margin-top: 1.15rem;
+    padding-top: .7rem;
+    border-top: 1px solid var(--rule);
+}
+.review-footer details { min-width: 0; color: var(--secondary); }
+.review-footer summary {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    width: fit-content;
+    min-height: 44px;
+    font-size: .875rem;
+    font-weight: 560;
+    cursor: pointer;
+    list-style: none;
+}
+.review-footer summary::-webkit-details-marker { display: none; }
+.review-footer summary::before {
+    content: "";
+    width: .38rem;
+    height: .38rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(-45deg);
+    margin-inline: 2px;
+}
+.review-footer details[open] { flex-basis: 100%; }
+.review-footer details[open] summary::before { transform: rotate(45deg); }
+.review-footer pre {
+    margin: 0 0 .65rem;
+    padding: .8rem 1rem;
+    border-radius: .4rem;
+    background: var(--fill);
+    color: var(--ink);
+    font: .8125rem/1.55 ui-monospace, monospace;
+    max-height: 14rem;
+    overflow: auto;
+}
+.review-actions { display: flex; align-items: center; gap: .5rem; margin-inline-start: auto; }
+.review-actions button {
+    min-height: 44px;
+    margin: 0;
+    padding: .55rem 1rem;
+    font: 600 .9375rem/1.25 system-ui, sans-serif;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: var(--fill);
+    color: var(--ink);
+    cursor: pointer;
+}
+.review-actions [value="allow"] { background: #0071e3; color: #fff; }
+.review-footer summary:hover { color: var(--ink); }
+.review-actions [value="decline"]:hover { border-color: var(--secondary); }
+.review-actions button:active { transform: translateY(1px); }
+.review-footer :is(button, summary):focus-visible { outline: 2px solid var(--info); outline-offset: 3px; }
+@media (max-width: 38rem) {
+    dialog { padding: 1.25rem; }
+}
+@media (max-width: 27rem) {
+    dialog { padding: 1.125rem; }
+    dialog h2 { font-size: 1.5rem; }
+    .review-footer { display: block; }
+    .review-actions { margin-top: .25rem; }
+    .review-actions button { flex: 1; }
+}
 </style></head><body><p id="connection" role="status" hidden>Connection lost. Reconnecting…</p><main id="surface"><section id="start"><p>Opening session…</p></section></main>
-<dialog><h2></h2><pre></pre><form method="dialog"><button value="decline" autofocus>Decline</button><button value="allow">Allow</button></form></dialog>
+<dialog aria-labelledby="review-title">
+    <h2 id="review-title" tabindex="-1" autofocus></h2>
+    <div class="review-content"></div>
+    <div class="review-footer">
+        <details><summary>Full request</summary><pre></pre></details>
+        <form class="review-actions" method="dialog">
+            <button value="decline">Decline</button>
+            <button value="allow">Share</button>
+        </form>
+    </div>
+</dialog>
 <script src="host.js"></script></body></html>

@@ -1,4 +1,5 @@
-import { approvalJSON, escapeApprovalText } from './approval-text.mjs';
+import { fullRequestJSON, escapeApprovalText } from './approval-text.mjs';
+import { renderApprovalCard } from './approval-card.mjs';
 import { reviewQueue, changePoll } from './availability.mjs';
 import { AppBridge, PostMessageTransport } from '@modelcontextprotocol/ext-apps/app-bridge';
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -25,14 +26,15 @@ window.mcpPreviewBounds = () => {
     const {x,y,width,height} = frame.getBoundingClientRect();
     return [x,y,width,height,innerWidth,reviewGeneration];
 };
-async function review(title, details) {
+async function review(params) {
+    const details = fullRequestJSON(params);
     if (closed || document.hidden || dialog.open || details.length > 16000) return false;
-    dialog.querySelector('h2').textContent = title;
-    dialog.querySelector('pre').textContent = details;
+    renderApprovalCard(dialog, params, details);
     dialog.returnValue = 'decline';
     const result = new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue === 'allow'),{once:true}));
     reviewGeneration++;
     dialog.showModal();
+    dialog.scrollTop = 0;
     return result;
 }
 function fail(err) { surface.textContent = err.message; }
@@ -85,16 +87,14 @@ async function mount(data) {
     const conversation = !data.retained && !data.snapshot && window.webkit?.messageHandlers?.compose;
     bridge = new AppBridge(null,{name:'AgentPolyfill for iMessage',version:'0.1.0'},
         {...capabilities,...(conversation && {message:{text:{}}}),sandbox:{csp},logging:{}},{hostContext:context()});
-    function rpc(method,ask=false) { return async(params={})=>{
+    // Calls and reads on the app's own server run without a review in the view.
+    // A recipient's request still needs the gateway owner's approval at the Mac.
+    function rpc(method,ticketed=false) { return async(params={})=>{
         if (!loaded || closed) throw Error('View unavailable');
-        if (!ask) return api('/rpc',{method,params});
-        const decision = await reviews.run(async () => {
-            const {ticket} = await api('/rpc',{method,params});
-            const allow = await review(escapeApprovalText(data.server)+' · '+method, approvalJSON(params,2));
-            return {ticket,allow};
-        });
+        const reply = await api('/rpc',{method,params});
+        if (!ticketed) return reply;
         if (closed) throw Error('View closed.');
-        return api('/decision',decision);
+        return api('/decision',{ticket:reply.ticket,allow:true});
     }; }
     if (capabilities.serverTools) {
         bridge.oncalltool = rpc('tools/call',true);
@@ -117,7 +117,7 @@ async function mount(data) {
         const details = JSON.stringify(params);
         if (!loaded || closed || new TextEncoder().encode(details).length > 4096 ||
             content?.some(block => block.type !== 'text') ||
-            !await reviews.run(() => review('Share app data with this agent?', approvalJSON(params))) || closed)
+            !await reviews.run(() => review(params)) || closed)
             throw Error('Context update declined.');
         return api('/context', {params});
     };
