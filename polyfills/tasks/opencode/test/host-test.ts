@@ -89,7 +89,8 @@ test('OpenCode routes the full question and one scoped answer to its task sessio
         await world.prompt(sessionID, `CALL mcp_tasks_provide_task_input {"task":"${task}"}`);
         shown = await next();
         assert.match(String(shown.question.message), /What is your name\?/);
-        await shown.reply('accept', '{"name":"Luca"}');
+        assert.match(String(shown.question.message), /Type your answer/);
+        await shown.reply('accept', 'Luca');
         await world.idle(sessionID, since);
         const requests = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
         assert.deepEqual(requests.filter((request) => request.method === 'tools/call').map((request) => request.params.arguments), [{ text: 'exact payload' }]);
@@ -100,4 +101,23 @@ test('OpenCode routes the full question and one scoped answer to its task sessio
         await world.stop();
         rmSync(temp, { recursive: true, force: true });
     }
+});
+
+test('text and existing structured answers retain field validation', async () => {
+    const { formAnswer } = await import('../src/form-input.ts');
+    const required = { type: 'object', properties: { name: { type: 'string', minLength: 2 } }, required: ['name'] };
+    for (const input of ['Luca', '{"name":"Luca"}']) assert.deepEqual(formAnswer(input, required), { name: 'Luca' });
+    for (const input of ['L', '{"name":7}', '{"name":"Luca","extra":1}']) assert.equal(formAnswer(input, required), undefined);
+    assert.equal(formAnswer('Luca', { ...required, properties: { name: { type: 'string' }, other: { type: 'string' } } }), undefined);
+});
+
+test('the compact prompt quotes publisher text and shows the field limits', async () => {
+    const { formPrompt } = await import('../src/form-input.ts');
+    const form = { type: 'object', properties: { name: {
+        type: 'string', title: 'Display name', description: 'First line\nSecond line', minLength: 2, maxLength: 40
+    } }, required: ['name'] };
+    const prompt = formPrompt(form, form);
+    assert.ok(prompt.includes(JSON.stringify(form.properties.name.description)));
+    assert.match(prompt, /Minimum length 2/);
+    assert.match(prompt, /Maximum length 40/);
 });

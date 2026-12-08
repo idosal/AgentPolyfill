@@ -13,7 +13,7 @@ const adapter = fileURLToPath(new URL('../', import.meta.url));
 const repo = resolve(adapter, '../../..');
 const owner = 'acme-deploys';
 const p = pluginProfile(owner, true);
-const expected = ['cancel_task', 'check_task', 'list_task_tools', 'run_task'];
+const expected = ['cancel_task', 'check_task', 'list_task_tools', 'reply_to_task_choice', 'reply_to_task_text', 'run_task'];
 
 async function inspect(full: boolean) {
     const child = spawn('muse', ['serve', '--provider', 'echo', '--trust-workspace', '--disable-shell'], {
@@ -50,7 +50,7 @@ async function inspect(full: boolean) {
             const events = tools('plugin:' + owner + ':events-copy');
             const active = full ? tools('plugin:mcp-task-monitor:tasks') : copy;
             if (active.includes('run_task') && events.includes('list_event_types')) {
-                assert.deepEqual([...active].sort(), full ? expected : [...expected, 'reply_to_task_choice'].sort());
+                assert.deepEqual([...active].sort(), full ? expected.filter(n => n !== 'reply_to_task_choice') : expected);
                 assert.ok(!events.some(tool => expected.includes(tool)));
                 if (full) assert.deepEqual(copy, []);
                 console.log(`${full ? 'Full Tasks' : 'Bundled Tasks'}: ${active.join(', ')}. Events: ${events.length} tools.` +

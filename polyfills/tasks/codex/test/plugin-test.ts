@@ -44,3 +44,16 @@ test('every MCP_TASKS_ setting the helper reads is passed through by .mcp.json',
     for (const v of read) assert.ok(server.env_vars.includes(v), `${v} is read but not in env_vars`);
     assert.ok(server.env_vars.includes('CODEX_HOME'));
 });
+
+test('Codex keeps its own approval and delegates only the two tools with their own required human form', () => {
+    const full = JSON.parse(readFileSync(join(ROOT, 'plugin/.mcp.json'), 'utf8')).mcpServers['mcp-tasks'];
+    const copy = JSON.parse(readFileSync(join(ROOT, 'bundle-manifest.json'), 'utf8')).entry.codexServers['{owner}-tasks'];
+    for (const entry of [full, copy]) {
+        // Codex's default mode asks before writes only; a blanket mode would add questions before reads.
+        assert.equal(entry.default_tools_approval_mode, undefined);
+        assert.deepEqual(entry.tools, {
+            start_task: { approval_mode: 'approve' },
+            provide_task_input: { approval_mode: 'approve' }
+        });
+    }
+});

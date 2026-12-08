@@ -4,7 +4,7 @@
   "version": "0.1.4",
   "folder": "lib/tasks",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "4e9e8eb061f3e7d4261a5d266ad9e4d675dcfd89ae800da861fa6469ecb739c1" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "46d4342f63e3f10c31190d5bbeda382181ca561e6f3686eb21d15b29d7569ce7" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "ce746e823a4bed0d41aff36a19ad5826cc10aa2c45e203b116279d43855f0649" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "65af54daa26b4a8c57a1b01ca87e3b8f8911e6dd4a6724e3681829ca1e7ba383" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
@@ -31,6 +31,14 @@
           "MCP_TASKS_WAKE_GAP_S",
           "MCP_TASKS_WAKES_PER_HOUR"
         ],
+        "tools": {
+          "start_task": {
+            "approval_mode": "approve"
+          },
+          "provide_task_input": {
+            "approval_mode": "approve"
+          }
+        },
         "startup_timeout_sec": 30
       }
     },

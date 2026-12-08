@@ -115,7 +115,7 @@ class GatewayBundles(unittest.TestCase):
             time.sleep(.2)
             status = command("alpha-tasks get " + match[1])
         self.assertIn("/alpha-tasks input", status)
-        self.assertIn("Sent 1", command(f'alpha-tasks input {match[1]} {{"name":"Ada"}}'))
+        self.assertIn("Sent 1", command(f'alpha-tasks input {match[1]} Ada'))
         for _ in range(30):
             result = command("alpha-tasks result " + match[1])
             if "Hello, Ada!" in result:

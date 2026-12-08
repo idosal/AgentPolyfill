@@ -19,8 +19,8 @@ plugin handles them in three parts:
   itself only when it has no fields and approvals are automatic. A form with a
   field is shown to you, or, where nobody can be asked, declined, which starts
   nothing. Codex's reviewer only reviews forms that ask for it in their
-  metadata, which this one doesn't. Anything but "Start it" sends nothing to
-  the server.
+  metadata, which this one doesn't. The plugin may connect to discover the
+  publisher’s tools before the form appears. Only "Start it" sends the tool call.
 - **What the server wrote reaches the model only as a tool result,** when Codex
   calls `get_task_result` or `get_task`, marked as that server's data.
 - **The line that wakes a session isn't a tool result.** It is put into the
@@ -34,15 +34,14 @@ plugin handles them in three parts:
 A result gives Codex no permission it didn't already have. What Codex does
 about it goes through its own approval policy, sandbox and reviewer.
 
-## What you see twice, and what Codex no longer decides
+## Which approval you see
 
-Each start shows two questions:
-
-1. **Codex's own approval** for the plugin's `start_task` tool, with its
-   arguments: the server, the tool and the tool's arguments. Codex shows this
-   under its usual rules: you may have allowed `start_task` always, or a
-   reviewer may approve it.
-2. **The plugin's question**, which Codex shows and only you can answer.
+When you use `start_task`, Codex shows one form with the publisher, tool and
+exact arguments. Only choosing **Start it** sends the call. For
+`provide_task_input`, Codex shows the publisher’s question. Declining sends a
+decline to the publisher without supplying a value. The plugin requests
+Codex’s ordinary tool approval for its other five tools. The bundled copy
+declares the same settings.
 
 What Codex no longer decides for the server's own tool, because Codex never
 sees that call:
@@ -60,11 +59,6 @@ sees that call:
 The plugin does honour `enabled = false`, `enabled_tools` and `disabled_tools`
 for the server, from your `config.toml`: a tool Codex wouldn't offer isn't
 started. It reads no other per-tool rule.
-
-This is the main design judgment in this form. The question is Codex's own
-interface, answered only by a person, and it shows more than Codex's approval
-of the server's tool would: the server, the tool and every argument. But it is
-a question the plugin writes, standing in for one Codex would ask.
 
 ## What the plugin does
 

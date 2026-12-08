@@ -1,3 +1,5 @@
+import { TextInbox } from './text-inbox.ts';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { schema, stringField, text } from '../../../../tools/muse-grok/runtime.ts';
 import type { Member, OwnerScope, Tool } from '../../../events/muse/src/bundle-host.ts';
@@ -5,11 +7,11 @@ import { fingerprintOf, TasksConnection } from '../../core/src/connection.ts';
 import { TERMINAL, TOOL_NAME, type TaskState } from '../../core/src/protocol.ts';
 import { mergeServerTables, type UpstreamConfig } from '../../core/src/upstream.ts';
 import { ChatChoices, ChoiceError } from './chat-choices.ts';
-import { choiceInstructions, forwardChoice, questionDetails, replyTool } from './chat-reply.ts';
+import { choiceInstructions, forwardChoice, questionDetails, replyTool, textReplyTool } from './chat-reply.ts';
 import { Handles, type Job } from './bundle-store.ts';
 
 type Json = Record<string, unknown>;
-export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', replyTool.name] as const;
+export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', replyTool.name, textReplyTool.name] as const;
 type Publisher = { owner: string; native: string; source: string; cfg: UpstreamConfig };
 const failure = (message: string) => ({ text: message, isError: true });
 const unknown = () => failure('Unknown or expired handle in this session.');
@@ -49,11 +51,12 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             { name: 'check_task', description: 'Read the current status and result using the task handle.',
                 annotations: read, inputSchema: handle },
             { name: 'cancel_task', description: 'Request cancellation of this task when the user asks.', inputSchema: handle },
-            replyTool
+            replyTool, textReplyTool
         ] satisfies Tool[];
     }
     const handles = new Handles(base, session);
     const live = new Map<string, { wire: TasksConnection; choices?: ChatChoices }>();
+    const inbox = (p: Publisher) => new TextInbox(join(scopes.find(s => s.owner === p.owner)!.state, 'text-replies'), session);
     const busy = new Set<string>();
     let closed = false;
     const permitted = (p: Publisher, view = current()) => !closed && isDeepStrictEqual(view.get(p.owner)?.servers[p.native], p.cfg);
@@ -67,10 +70,10 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         throw Error('This publisher does not offer Tasks on a supported revision.');
     }
     function remember(id: string, job: Job, state: TaskState, choices?: ChatChoices) {
-        choices?.observe(state);
         job.state = state;
         job.expires = Math.min(job.expires, Date.parse(state.createdAt) + (state.ttlMs ?? 3600000));
         if (TERMINAL.has(state.status)) job.expires = Math.min(job.expires, Date.now() + 600000);
+        choices?.observe(state, job.expires);
         job.next = Date.now() + Math.max(250, state.pollIntervalMs ?? 1000);
         handles.save(id, job);
     }
@@ -112,7 +115,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             if (outcome.kind === 'result') return text({ source: p.source, status: 'completed', result: outcome.result });
             if (outcome.kind !== 'task') return failure('Unconfirmed task start. Check the publisher before retrying.');
             const job = { publisher: p.native, fingerprint: wire.fingerprint, state: outcome.task, next: 0, expires: Date.now() + 3600000 };
-            const choices = new ChatChoices();
+            const choices = new ChatChoices([], inbox(p));
             remember(id, job, outcome.task, choices);
             if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices });
             saved = true;
@@ -129,7 +132,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         if (!job) return unknown();
         const p = byNative.get(job.publisher);
         if (!p || !permitted(p) || job.fingerprint !== fingerprintOf(p.cfg)) return unavailable();
-        const reply = tool === replyTool.name;
+        const reply = tool === replyTool.name || tool === textReplyTool.name;
         let entry = live.get(id);
         if (reply && (!entry?.wire.connected || typeof args.question_id !== 'string' ||
             entry.choices?.display()?.question_id !== args.question_id))
@@ -142,12 +145,12 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         try {
             if (cancel) {
                 job.attempted = null;
-                if (entry) entry.choices = undefined;
+                if (entry) { entry.choices?.clear(); entry.choices = undefined; }
                 handles.save(id, job);
             }
             if (!entry?.wire.connected) {
                 const wire = await connect(p);
-                entry = { wire, choices: job.attempted === null ? undefined : new ChatChoices(job.attempted) };
+                entry = { wire, choices: job.attempted === null ? undefined : new ChatChoices(job.attempted, inbox(p)) };
                 live.set(id, entry);
             }
             const { wire, choices } = entry;
@@ -176,7 +179,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
                     job.attempted = choices.attemptedKeys;
                     job.next = 0;
                     handles.save(id, job);
-                });
+                }, tool === textReplyTool.name);
             }
             if (cancel) {
                 await wire.cancelTask(state.taskId);
@@ -199,7 +202,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         async call(tool: string, args: Json) {
             try {
                 if (tool === 'list_task_tools' || tool === 'run_task') return await startOrList(tool, args);
-                if (tool === 'check_task' || tool === 'cancel_task' || tool === replyTool.name) return await follow(tool, args);
+                if (tool === 'check_task' || tool === 'cancel_task' || tool === replyTool.name || tool === textReplyTool.name) return await follow(tool, args);
                 return failure('Unknown Tasks tool.');
             } catch (err) {
                 if (err instanceof ChoiceError) return failure(err.message);

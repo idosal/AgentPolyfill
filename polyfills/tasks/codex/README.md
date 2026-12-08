@@ -64,7 +64,7 @@ local task state is in `~/.codex/mcp-tasks/`.
 | Install | `Added marketplace agent-polyfill`, then `Added plugin mcp-tasks`. | Nothing is installed. |
 | Node | Nothing. | Codex reports that the `mcp-tasks` MCP server failed to start. Nothing else changes. |
 | A server that offers Tasks | Ask Codex which of your servers can run tasks. `list_task_servers` names them with their tools, and names every other server with the reason it was left alone. | It says none offers the extension. Your servers work in Codex as before. |
-| Codex wants a long tool | First Codex's own approval for the plugin's `start_task` tool, showing the server, the tool and the arguments. Then the plugin's question, in Codex's form: `Start a task on the MCP server "<server>"?`, with the tool, every argument, and "Start it" or "Do not start it". | "Do not start it", closing the form, or Codex declining for you (`codex exec`, the approval policy `never`): nothing is sent to the server. |
+| Codex wants a long tool | Codex displays the plugin’s required start form. It asks `Start a task on the MCP server "<server>"?`, with the tool, every argument, and "Start it" or "Do not start it". | Declining or closing the form leaves the job unstarted. The same applies when Codex declines in an unattended session. |
 | The server answers at once | Codex gets the result straight away, as from any tool. | |
 | The server starts a task | Codex says the task's id (`t-` and six hex digits) and carries on. The plugin follows the task at the pace the server asks for. | |
 | The task finishes | The idle session wakes, at most once a minute about the same task and 30 times an hour in all, with a line from the plugin: `[mcp-tasks] (Sent by the mcp-tasks plugin, not typed by the user.) Task t-628380 on fm has finished (completed); get_task_result t-628380 returns its result.` Codex reads the result and goes on. | If Codex isn't running the session's plugin then, the line comes when it next does ([Limits](#limits)). |
@@ -222,8 +222,9 @@ restart. What doesn't, and what in Codex would close each:
   and honours `enabled_tools` and `disabled_tools`, but no other rule Codex
   may have for that tool. Codex's hooks (`PreToolUse`, `PostToolUse`) on the
   server's tool (`mcp__<server>__…`) never see the call; only `start_task`'s
-  would. You see two questions per start: Codex's approval of `start_task`,
-  which shows the same server, tool and arguments, and then the plugin's.
+  would. Codex displays the plugin’s form once for `start_task` and displays the
+  publisher’s question for `provide_task_input`. Its other five tools keep
+  Codex’s own approval.
   - *Would close it:* Tasks in Codex itself; or a way for a plugin to send a
     request over Codex's own connection, with Codex's approval, and see the
     raw result (changes 1 and 4 in [What hosts would need to

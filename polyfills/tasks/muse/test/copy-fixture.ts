@@ -11,7 +11,7 @@ import { bundleProfile } from '../../../events/muse/test/bundle-profile.ts';
 export const adapter = fileURLToPath(new URL('../', import.meta.url));
 export const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));
 export const publisherFile = join(adapter, '../codex/test/fixture-tasks-server.mjs');
-export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', 'reply_to_task_choice'];
+export const toolNames = ['list_task_tools', 'run_task', 'check_task', 'cancel_task', 'reply_to_task_choice', 'reply_to_task_text'];
 
 async function previousRelease(folder: string, version: string) {
     const { build } = createRequire(new URL('../../../skills/codex/package.json', import.meta.url))('esbuild');
@@ -72,11 +72,11 @@ export function copies(t: TestContext) {
         clients.push(h);
         return h;
     }
-    function say(owner: string, prompt: string) {
+    function say(owner: string, prompt: string, session = p.session) {
         const cap = p.rows.get(owner).plugin.capabilities.hooks.find(c => c.id === 'tasks-copy-prompt');
         const env = p.env(owner);
         const r = spawnSync(process.execPath, cap.command.slice(1).map(a => a === cap.source_relative_path ? cap.source_path : a), {
-            env, encoding: 'utf8', timeout: 15000, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: p.session, prompt })
+            env, encoding: 'utf8', timeout: 15000, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: session, prompt })
         });
         assert.equal(r.status, 0, r.stderr);
         return r.stdout && JSON.parse(r.stdout);

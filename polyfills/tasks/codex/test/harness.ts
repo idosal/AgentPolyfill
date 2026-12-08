@@ -6,7 +6,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -68,7 +68,6 @@ export async function world(o: { fixtureEnv?: Record<string, string>; extraServe
     mkdirSync(codexHome);
     const fixtureLog = join(dir, 'fixture.jsonl');
     const queueLog = join(dir, 'queue.jsonl');
-    chmodSync(FAKE_CODEX, 0o755);
     const env = { FIXTURE_LOG: fixtureLog, FIXTURE_TASK_MS: '400', FIXTURE_POLL_MS: '200', ...(o.fixtureEnv ?? {}) };
     if (o.url) writeFileSync(join(codexHome, 'config.toml'), ['[mcp_servers.fm]', `url = ${toml(o.url)}`, o.extraServerToml ?? '', ''].join('\n'));
     else if (o.http) {

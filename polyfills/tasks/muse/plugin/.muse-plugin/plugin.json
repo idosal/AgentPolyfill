@@ -15,6 +15,14 @@
         ]
       }
     ],
+    "hooks": [
+      {
+        "id": "typed-task-answer",
+        "event": "UserPromptSubmit",
+        "command": ["node", "--disable-warning=ExperimentalWarning", "dist/server.mjs", "--prompt"],
+        "timeoutMs": 5000
+      }
+    ],
     "skills": [
       {
         "id": "mcp-tasks-guide",

@@ -2,8 +2,8 @@
 
 The client side of MCP Tasks (SEP-2663, `io.modelcontextprotocol/tasks`, the
 ext-tasks specification at revision 2026-07-28), shared by the Tasks polyfills.
-Each host's form bundles it into its own plugin folder. Today there is one form:
-[Codex](../codex/README.md).
+Each host adapter bundles the client code it needs. The [Tasks guide](../../../site/guide/tasks.md)
+lists the supported hosts and explains how each one collects approval and task input.
 
 | File | What it is |
 |---|---|

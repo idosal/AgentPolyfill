@@ -73,8 +73,8 @@ cannot confirm its owner shows a session notice.
 1. Run `/mcp-tasks servers`, then `/mcp-tasks start jobs ask {}`. Review the
    server, tool and arguments in Hermes’s chooser. Declining makes no tool call.
 2. When the session wakes, use `/mcp-tasks input TASK` to see the requested
-   fields. Submit e.g. `/mcp-tasks input TASK {"name":"Operations"}` and confirm the
-   exact answer. The command and its arguments may be retained in host history.
+   fields. For one text field, type `/mcp-tasks input TASK Operations` and
+   confirm the answer. For a multi-field form, enter a JSON object. The command and its arguments may be retained in host history.
 3. Use `/mcp-tasks result TASK` for the result. The commands `list`, `get TASK`
    and `cancel TASK` inspect or stop a task. Reopen the original session after a gateway restart to resume polling.
    Running `/mcp-tasks list` also reattaches the session. Recovery also

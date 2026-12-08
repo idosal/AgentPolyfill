@@ -9,7 +9,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from . import _helper, _portable, _servers
 
 USAGE = ('/mcp-tasks servers | list | start SERVER TOOL {"arg":"value"} | '
-         'get ID | result ID | cancel ID | input ID [JSON answer]')
+         'get ID | result ID | cancel ID | input ID [text or JSON object]')
 COMMANDS = {"servers": "list_task_servers", "list": "list_tasks", "start": "start_task",
             "get": "get_task", "result": "get_task_result", "input": "provide_task_input", "cancel": "cancel_task"}
 
@@ -29,7 +29,7 @@ def parse(raw):
     tid, _, answer = rest.strip().partition(" ")
     if not tid or (answer and action != "input"):
         raise ValueError(USAGE)
-    return COMMANDS[action], {"task": tid}, json.loads(answer) if answer else None
+    return COMMANDS[action], {"task": tid}, answer if answer else None
 
 
 def register(ctx):
@@ -138,9 +138,18 @@ def register(ctx):
                 kind = question["kind"]
                 message = question["message"]
                 if kind == "input":
+                    field = question.get("textField")
+                    if isinstance(typed, str):
+                        if typed.lstrip().startswith("{"):
+                            try:
+                                typed = json.loads(typed)
+                            except ValueError:
+                                typed = None
+                        elif field:
+                            typed = {field: typed}
                     if not isinstance(typed, dict):
                         reply.put({"unavailable": message + "\n" + json.dumps(question["schema"]) +
-                                   "\nUse /mcp-tasks input " + args["task"] + " followed by a JSON object."})
+                                   "\nUse /mcp-tasks input " + args["task"] + (" followed by your answer or a JSON object." if field else " followed by a JSON object.")})
                         continue
                     message += "\nYour answer: " + json.dumps(typed, ensure_ascii=True)
                 try:

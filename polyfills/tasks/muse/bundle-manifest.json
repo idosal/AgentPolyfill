@@ -7,12 +7,12 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "4ef17f32d065ca7f287fe4d134d770641f8aeba78a2b45ef665b92f355e6e624"
+      "sha256": "730461e4ae21695d249cec05e97aecd64dfad29c69c765a89e9a08282d24bf88"
     },
     {
       "from": "bundle/tasks-bundle.mjs",
       "to": "tasks-bundle.mjs",
-      "sha256": "3c6e2c823c681921ffb58cdc7ec51e404eff1f6aee2b3ef016381949e1f7b427"
+      "sha256": "cbd2ec69f47e30cb6691a7ee8df79170e8ad27a67e5910b3a6226b863d7c0caa"
     },
     {
       "from": "bundle/tasks-prompt.mjs",

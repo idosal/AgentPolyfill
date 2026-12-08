@@ -46,7 +46,7 @@ OpenCode configuration can load the plugin for every project. Remove the entry t
 Ask OpenCode which MCP servers offer Tasks. When it starts a task, the
 active frontend shows the server, tool and arguments before the approval choice.
 The session gets a follow-up when the task completes or needs input. When a
-task asks for input, answer in the dialog using the displayed JSON fields.
+task asks for input, type your answer directly for a single text field. For other forms, enter a JSON object using the displayed fields.
 
 - Approval or input needs a terminal or a focused Desktop window displaying the exact session. Desktop uses its experimental GUI plugin entry point and native confirm and text dialogs. Switching sessions invalidates a pending answer. A disconnected frontend leaves the question unanswered.
 - The tool shows text and text resources. Binary result blocks are omitted.

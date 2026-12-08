@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Plugin } from '@opencode/plugin';
 import type { AskForm } from '../../core/src/host.ts';
-import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
-import { exact, secrets } from '../../core/src/untrusted.ts';
+import { supportsForm } from '../../core/src/forms.ts';
+import { formPrompt, formAnswer } from './form-input.ts';
+import { secrets } from '../../core/src/untrusted.ts';
 import { Dialog } from './rpc.ts';
 import { ownerDialog } from './tasks-family.ts';
 
@@ -41,7 +42,7 @@ export async function dialogs(ctx: Plugin.Context, owner: string) {
         const input = kind === 'input';
         const requested = original ?? schema;
         if (input && !supportsForm(requested)) return { unavailable: 'OpenCode cannot show this form safely' };
-        if (input) message += '\n\nEnter a JSON object with these fields:\n' + exact(JSON.stringify(schema, null, 2)).text;
+        if (input) message += '\n\n' + formPrompt(schema, requested);
         if (message.length > 7200 || secrets.holds(message)) return { unavailable: 'the complete question cannot be shown' };
         const ticket = randomUUID();
         const title = kind === 'start' ? 'Start MCP task' : 'MCP task input';
@@ -60,9 +61,7 @@ export async function dialogs(ctx: Plugin.Context, owner: string) {
         });
         if (reply.action !== 'accept') return { action: reply.action };
         if (!input) return { action: 'accept', content: { decision: kind === 'start' ? 'start' : 'accept' } };
-        let value: unknown;
-        try { if (reply.value && reply.value.length <= 6000) value = JSON.parse(reply.value); } catch { /* An invalid answer is refused. */ }
-        const content = validateFormAnswer(value, requested);
+        const content = formAnswer(reply.value, requested);
         return content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
     };
     return { ask, async stop() {

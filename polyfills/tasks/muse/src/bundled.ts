@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { defineFamily, museHost, runMuseBundle } from '../../../events/muse/src/bundle-host.ts';
 import { inventory } from '../../../events/muse/src/bundle-kit/inventory.ts';
 import { version } from '../plugin/.muse-plugin/plugin.json';
+import { recordPrompt } from './text-inbox.ts';
 import { taskService, toolNames } from './bundle-service.ts';
 
 const family = defineFamily({
@@ -26,6 +27,13 @@ function view() {
 }
 await runMuseBundle(launcher, {
     ...options, tools: toolNames,
+    async hook(event, input, session, members) {
+        if (event !== 'UserPromptSubmit') return;
+        for (const member of members) {
+            const result = recordPrompt(input, session, join(member.base, 'text-replies'));
+            if (result) return result;
+        }
+    },
     serve(scopes, session) {
         const current = view();
         if (!current?.self.permitted) throw Error('Tasks is unavailable in this session.');

@@ -43,11 +43,11 @@ def parse(command, raw):
         return action, {"server": fields[0], "tool": fields[1], "arguments": args}, None
     if action == "input" and fields:
         task, _, answer = rest.strip().partition(" ")
-        return action, {"task": task}, json.loads(answer) if answer else None
+        return action, {"task": task}, answer if answer else None
     if action in ("get", "result", "cancel") and len(fields) == 1:
         return action, {"task": fields[0]}, None
     raise ValueError(f'/{command} servers | list | start SERVER TOOL {{"arg":"value"}} | '
-                     'get ID | result ID | cancel ID | input ID [JSON answer]')
+                     'get ID | result ID | cancel ID | input ID [text or JSON object]')
 
 
 def thread_id(key):
@@ -229,9 +229,19 @@ class Runtime:
         message = question["message"]
         kind = question["kind"]
         if kind == "input":
+            field = question.get("textField")
+            if isinstance(typed, str):
+                if typed.lstrip().startswith("{"):
+                    try:
+                        typed = json.loads(typed)
+                    except ValueError:
+                        typed = None
+                elif field:
+                    typed = {field: typed}
             if not isinstance(typed, dict):
                 return {"unavailable": f'{message}\n{json.dumps(question["schema"])}\n'
-                        f'Use /{self.command} input {args["task"]} followed by a JSON object.'}
+                        f'Use /{self.command} input {args["task"]} ' +
+                        ('followed by your answer or a JSON object.' if field else 'followed by a JSON object.')}
             message += "\nYour answer: " + json.dumps(typed, ensure_ascii=True)
         try:
             answer = self.leader.ctx.ask_choice(_servers.shown(message, 6000), ["Decline", "Approve"])

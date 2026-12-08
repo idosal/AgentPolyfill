@@ -55,7 +55,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert 'name' in query and 'JSON' in query, query
         command('input ' + task + ' {"name":7}')
         assert not calls('tasks/update')
-        reply = command('input ' + task + ' {"name":"Luca"}')
+        reply = command('input ' + task + ' Luca')
         assert 'Sent 1' in reply, reply
         for _ in range(35):
             final = command('result ' + task)

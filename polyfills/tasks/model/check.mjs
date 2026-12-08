@@ -5,3 +5,8 @@ runChecks(import.meta.dirname, [
   ["control.cfg", "SessionTasks.tla", "SessionIsolation"],
   ["witness.cfg", "SessionTasks.tla", "NoResult"],
 ]);
+
+if (process.argv.slice(2).every(arg => arg === '--trace')) {
+    console.log('Muse typed answers');
+    await import('../muse/model/check.mjs');
+}

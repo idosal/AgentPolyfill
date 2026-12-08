@@ -15,9 +15,14 @@ Starting a job sends that server the tool name and arguments.
 If a job asks a multiple-choice question, Muse shows the question and its options
 in chat. After you select an option, `reply_to_task_choice` checks the question
 again and sends the value behind your selected label. This answers the publisher’s
-question. Security approvals still go through Muse. Free-text forms and other
-unsupported questions stay pending. If delivery is uncertain, check the same
-handle. The copy records each attempted question before sending its answer.
+question. Security approvals still go through Muse.
+
+For one required text field, type the displayed reply prefix followed by your
+answer in the same Muse chat. The prompt hook
+records that text for the question in a private SQLite file. The reply tool
+takes the task and question IDs, reads the typed answer once, and checks it
+against the publisher’s field. Other forms stay pending. If delivery is uncertain,
+check the same handle. The copy records each attempt before sending the answer.
 
 Approved copies can share one set of tools. A shared copy keeps handles, publisher
 identities, task status and results in `~/.local/share/muse/bundled-tasks/tasks.sqlite`,

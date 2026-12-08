@@ -21,6 +21,14 @@ If Muse uses a custom configuration directory, the adapter needs its absolute XD
 
 [Task lifecycle and settings](../../../docs/muse-grok.md#run-a-task) · [Muse plugin servers](https://meta-models.github.io/muse-code-sdk/1.4/guides/plugins/concepts/mcp-servers/)
 
+For a question with one required text field, Muse shows the question and a reply
+prefix. Type that prefix followed by your answer in the same chat. The plugin
+uses the text Muse received when you submitted that message. It checks the
+task, publisher and pending question again before sending the answer.
+Typed answers need Node 22.13 or later with SQLite and the plugin’s enabled
+prompt hook. If Muse asks you to approve the updated plugin, review its
+`UserPromptSubmit` hook so it can receive the answer you type.
+
 ## Bundle Tasks in another plugin
 
 From the AgentPolyfill checkout, run the setup command with your native Muse plugin's path.
@@ -38,6 +46,7 @@ The copy starts automatically and serves the publisher tools listed by its owner
 The copy needs no entries in `sources.json`. Muse applies its usual tool approval to
 `run_task`. Call it once for a job, then use the session handle to check or cancel it.
 
+For a text question, type the displayed reply prefix and your answer.
 When a job asks you to choose from a list, Muse can show the publisher’s question
 and options in chat. Choose an option to send its original value to that job.
 The copy checks the question again before sending your answer. If delivery is

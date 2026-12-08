@@ -7,7 +7,8 @@ the tool and its arguments and asks you to approve each start.
 
 Use `list` to see this session's task IDs, `get ID` to check progress,
 `input ID` to answer a question, `result ID` to read the result, or
-`cancel ID` to stop the task. Return to the same session to use its IDs.
+`cancel ID` to stop the task. For one text field, type the answer after `input ID` and confirm it in Hermes.
+Use a JSON object for a multi-field form. Return to the same session to use its IDs.
 
 Hermes starts a Node helper when you use the command or reopen a session
 with saved tasks. It can start a declared local server process or connect

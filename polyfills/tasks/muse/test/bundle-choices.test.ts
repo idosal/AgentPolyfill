@@ -1,10 +1,26 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { copies } from './copy-fixture.ts';
+import { tmpdir } from 'node:os';
+import { TextInbox } from '../src/text-inbox.ts';
+
+test('the prompt receipt preserves the entire typed string until dispatch', t => {
+    const base = mkdtempSync(join(tmpdir(), 'muse-typed-'));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const inbox = new TextInbox(base, randomUUID());
+    const id = '0123456789ab';
+    const value = 'A\0B\nC 🪴';
+    inbox.offer(id, Date.now() + 60000);
+    assert.ok(inbox.record('answer ' + id + ' ' + value));
+    assert.equal(inbox.take(id), value);
+    assert.equal(inbox.take(id), undefined);
+});
 
 test('bundled task choices bind to the session, current publisher question and exact option, even after a lost acknowledgement', async t => {
     const { install, start, p } = copies(t);
@@ -105,4 +121,40 @@ test('bundled task choices bind to the session, current publisher question and e
     await assert.rejects(resumed.reply(expired), /expired/);
     assert.deepEqual(updates.map(u => u.responses), [expected, expected]);
     assert.notEqual(updates[0].taskId, updates[1].taskId);
+});
+
+test('a text answer comes from a matching Muse prompt and cannot be supplied or replayed by a tool caller', async t => {
+    const { install, start, say, p } = copies(t);
+    await install('garden');
+    p.terminal(true);
+    const h = start('garden');
+    const call = async (name: string, args: object) => {
+        const { result } = await h.request('tools/call', { name, arguments: args });
+        if (result.isError) throw Error(result.content[0].text);
+        return JSON.parse(result.content[0].text);
+    };
+    const { handle } = await call('run_task', { source: 'feed', tool: 'ask', arguments: {} });
+    let question;
+    for (let i = 0; i < 20; i++) {
+        await delay(250);
+        question = await call('check_task', { handle });
+        if (question.status === 'input_required') break;
+    }
+    assert.equal(question.question, 'What is your name?');
+    const { question_id } = question;
+    const reply = (extra = {}) => call('reply_to_task_text', { handle, question_id, ...extra });
+    const updates = () => readFileSync(join(p.data('garden'), 'requests'), 'utf8').trim().split('\n')
+        .map(s => JSON.parse(s)).filter(q => q.method === 'tasks/update');
+    await assert.rejects(reply({ answer: 'Guessed' }));
+    await assert.rejects(reply());
+    say('garden', 'unrelated message');
+    say('garden', question.replyPrefix + 'Other thread', randomUUID());
+    await assert.rejects(reply());
+    assert.deepEqual(updates(), []);
+    say('garden', question.replyPrefix + 'Rowan');
+    say('garden', question.replyPrefix + 'Changed after the first reply');
+    await assert.rejects(reply({ answer: 'Guessed' }));
+    assert.equal((await reply()).answerDelivered, true);
+    await assert.rejects(reply());
+    assert.deepEqual(updates().map(q => q.params.inputResponses), [{ k1: { action: 'accept', content: { name: 'Rowan' } } }]);
 });

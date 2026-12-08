@@ -1,5 +1,6 @@
 import { Bridge } from '../../../../tools/hermes/shared/bridge.ts';
 import { TaskApp, type Identity } from '../../core/src/app.ts';
+import { singleTextField } from '../../core/src/text-field.ts';
 import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import type { FormAnswer } from '../../core/src/host.ts';
 import { mergeServerTables, type ServerTable } from '../../core/src/upstream.ts';
@@ -46,7 +47,7 @@ const bridge = new Bridge(async (method, params) => {
             if (secrets.holds(message) || (kind === 'input' && !supportsForm(requested))) {
                 return { unavailable: 'This question cannot be shown safely.' };
             }
-            const reply = await bridge.request('ask', { id: params.id, kind, message, schema }, 115000) as FormAnswer;
+            const reply = await bridge.request('ask', { id: params.id, kind, message, schema, textField: kind === 'input' ? singleTextField(requested) : undefined }, 115000) as FormAnswer;
             if (kind === 'input' && 'action' in reply && reply.action === 'accept' &&
                 (!validateFormAnswer(reply.content, requested) || secrets.holds(reply.content))) {
                 return { unavailable: 'The answer did not match the form or contained a configured secret.' };
