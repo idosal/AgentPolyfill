@@ -58,5 +58,5 @@ test('Desktop asks only for the session it shows, in a focused window, and a no 
     switchWhileOpen = true;
     await send('a');
     assert.deepEqual(answers.map((x) => x.action), ['decline', 'accept', 'accept', 'cancel']);
-    assert.deepEqual(JSON.parse(JSON.stringify(shown[0])), { title: 'Save files from an MCP server', description: 'Call export_orders on the MCP server "shop"…', confirm: 'Call it and save its files', cancel: 'Do not call it', danger: true } as never);
+    assert.deepEqual(JSON.parse(JSON.stringify(shown[0])), { title: 'Save files from an MCP server', description: 'Call export_orders on the MCP server "shop"…', confirm: 'Approve this file call', cancel: 'Do not call it', danger: true } as never);
 });

@@ -27,7 +27,7 @@ test('only a yes to the last part is a yes', async () => {
         return askPi({ hasUI: true, mode, ui: { select } } as never)(`Call it?\n${'line\n'.repeat(200)}the end`, {}, 'start');
     };
     const more = 'Show the rest';
-    const yes = 'Call it and save its files';
+    const yes = 'Approve this file call';
     const every = [...Array(40).fill(more)];
     await ask('tui', every);
     const count = shown.length;

@@ -121,7 +121,7 @@ function spend(base: string, db: DatabaseSync, session: string) {
 }
 
 export type Asked = { ready: number } | { pending: string } | { unavailable: string };
-type Options = { now?: () => number; drawCode?: () => number };
+type Options = { sending?: boolean; now?: () => number; drawCode?: () => number };
 
 export function askTyped(base: string, session: string | undefined, server: string, tool: string, question: string, bound: string, options: Options = {}): Asked {
     if (!session) return { unavailable: 'Muse did not say which session this call is from' };
@@ -147,7 +147,7 @@ export function askTyped(base: string, session: string | undefined, server: stri
                 const code = draw();
                 if (!Number.isInteger(code) || code < 1_000_000 || code >= 10_000_000) throw Error('Invalid confirmation code');
                 if (!reserve.run(code).changes) continue;
-                const phrase = `save ${server} ${tool} ${code}`;
+                const phrase = `${options.sending ? 'send' : 'save'} ${server} ${tool} ${code}`;
                 db.prepare('INSERT OR REPLACE INTO questions (session,binding,code,phrase,question,issued) VALUES (?, ?, ?, ?, ?, ?)')
                     .run(session, binding, code, phrase, question, now);
                 mkdirSync(permits(base), { recursive: true, mode: 0o700 });

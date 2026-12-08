@@ -24,10 +24,12 @@ test('PDF Tools offers the extension, and its tools are listed', async () => {
     assert.match((await c.call('list_file_servers')).text, /^- pdf: tools: .*\brotate_pdf_pages\b/m);
 });
 
-test('its upload argument is left out of the schema', async () => {
+test('its upload argument accepts a local path', async () => {
     const r = await c.call('describe_file_tool', { server: 'pdf', tool: 'rotate_pdf_pages' });
     const { properties } = JSON.parse(String(r.content[1]!.text)) as { properties: object };
-    assert.ok('pdf_base64' in properties && 'page_numbers' in properties && !('upload' in properties));
+    assert.ok('pdf_base64' in properties && 'page_numbers' in properties && 'upload' in properties);
+    assert.match(JSON.stringify(properties.upload), /"localPath"/);
+    assert.doesNotMatch(JSON.stringify(properties), /"x-mcp-file"/);
 });
 
 test('a rotated PDF is saved, whole, and not in the conversation', async () => {

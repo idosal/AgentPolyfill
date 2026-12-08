@@ -20,10 +20,15 @@ type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
 export type Session = {
     sessionId: string;
     on?: (type: string, handler: (event: unknown) => void) => () => void;
-    rpc?: DiscoveryRpc;
+    rpc?: DiscoveryRpc & { metadata?: { snapshot(): Promise<{ sessionId: string; isRemote: boolean; workingDirectory?: string; executionWorkingDirectory?: string }> } };
     ui?: { elicitation?: Elicit };
     capabilities?: { ui?: { elicitation?: boolean } };
 };
+export async function sessionCwd(session: Session) {
+    const info = await session.rpc?.metadata?.snapshot().catch(() => undefined);
+    if (info?.isRemote === false && info.sessionId === session.sessionId) return info.executionWorkingDirectory ?? info.workingDirectory;
+}
+
 export type Tool = { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> };
 export type Join = (options: { hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> }; tools?: Tool[] }) => Promise<Session>;
 
@@ -36,7 +41,7 @@ export const GUIDELINE =
  * and all its choices from 80 by 20; in a smaller window the list of choices gets shorter first.
  */
 export const PAGE = { columns: 52, rows: 6 };
-const YES = 'Call it and save its files';
+const YES = 'Approve this file call';
 const NO = 'Do not call it';
 const MORE = 'Show the rest';
 
@@ -176,7 +181,7 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
                 const ask = askCopilot(session!, signal);
                 return result(
                     await app.call(tool.name, args ?? {}, {
-                        meta: {},
+                        meta: {}, cwd: await sessionCwd(session!),
                         revision: '2025-11-25',
                         signal,
                         async ask(...params) {

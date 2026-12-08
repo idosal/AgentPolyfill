@@ -9,8 +9,7 @@ and holds here. What is Hermes's:
   command, and a Node helper it starts. The helper starts no process but the local MCP servers
   from the profile or its enabled portable packages that it may use: every one, or only those named in its settings,
   less those in `skip`.
-- **Only a person starts a call.** The plugin offers the model no tool: a call comes from the
-  `/mcp-files` command, typed by you.
+- The command and model tool both require your approval. A model tool uses only the clarify callback bound to the current tool invocation.
 - **Calling the tool is your decision, made in Hermes's chooser.** It shows the server's name
   from your configuration, the tool and every argument, with characters you couldn't see written
   out, in parts that fit the terminal, and only the last part offers to call. "Do not call it" is
@@ -73,3 +72,7 @@ checks group membership, consent, server declarations and grants when the
 request starts, before opening the chooser and after the answer. Losing the
 group retires its helpers and outstanding approvals. The global Files switch,
 an enabled full plugin, or a saved refusal withdraws the affected service.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

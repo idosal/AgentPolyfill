@@ -116,7 +116,7 @@ export default function mcpFiles(pi: ExtensionAPI): void {
                 const { table } = current!;
                 return toPi(
                     await app.call(tool.name, (args ?? {}) as Json, {
-                        ask: askPi(ctx, signal),
+                        cwd: ctx.cwd, ask: askPi(ctx, signal),
                         signal,
                         meta: {},
                         revision: '2025-11-25',

@@ -91,7 +91,7 @@ const bridge: Bridge = new Bridge(async (method, params): Promise<unknown> => {
     }
     const app = appFor(params.config as Record<string, unknown>);
     const result = await app.call(String(params.tool), params.args as Record<string, unknown>, {
-        meta: {},
+        cwd: typeof params.cwd === 'string' ? params.cwd : undefined, meta: {},
         revision: '2025-11-25',
         signal: AbortSignal.timeout(10 * 60 * 1000),
         async ask(message): Promise<Answer> {

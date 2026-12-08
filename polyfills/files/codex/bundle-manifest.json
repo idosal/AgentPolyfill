@@ -7,7 +7,7 @@
     {
       "from": "bundle/helper.js",
       "to": "helper.js",
-      "sha256": "0da0f19f2e4706daf22c42a7a4f4dc5471a0f63834bea48e67c6582033868470"
+      "sha256": "7f0f2f857cd58da559aa0209596bf262c64818903820ab8d4105dc74e970dcfb"
     },
     {
       "from": "bundle/package.json",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "cc77cb2830edca0892d77f8cb1525ec8cb5373402bd84910a4c5dcd7ebcaf39f"
+      "sha256": "678f6b55c644f3e8fd6789b41d685633f9f8f03b09e846a4d6b6702f53777233"
     }
   ],
   "entry": {
@@ -48,6 +48,11 @@
           "MCP_FILES_SKIP",
           "MCP_FILES_CONNECT_TIMEOUT_MS"
         ],
+        "tools": {
+          "call_file_tool": {
+            "approval_mode": "approve"
+          }
+        },
         "startup_timeout_sec": 30
       }
     },

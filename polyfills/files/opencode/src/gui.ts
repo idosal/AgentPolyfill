@@ -21,7 +21,7 @@ export default Plugin.define({
                     let action: 'cancel' | 'accept' | 'decline' = 'cancel';
                     try {
                         if (!question.title || !question.message || !current()) return;
-                        const yes = await ctx.dialogs.confirm({ title: question.title, description: question.message, confirm: 'Call it and save its files', cancel: 'Do not call it', danger: true });
+                        const yes = await ctx.dialogs.confirm({ title: question.title, description: question.message, confirm: 'Approve this file call', cancel: 'Do not call it', danger: true });
                         if (current()) action = yes ? 'accept' : 'decline';
                     } finally {
                         await rpc.reply({ sessionID, ticket, proof: question.proof, action }, options());

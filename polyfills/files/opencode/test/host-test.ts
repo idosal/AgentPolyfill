@@ -3,7 +3,7 @@
 // event stream and answers it through OpenCode's API, as src/tui.ts does.
 
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { writeFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +95,7 @@ test('OpenCode shows the whole call in its own session, calls the tool once, and
         // The question is the session's, and handed out once.
         assert.deepEqual(await dialog('question', { sessionID: other, ticket: q.ticket }), {});
         assert.deepEqual(await dialog('question', { sessionID: session, ticket: q.ticket }), {});
-        assert.equal(q.title, 'Save files from an MCP server');
+        assert.equal(q.title, 'Approve an MCP file call');
         for (const part of ['Call export_orders on the MCP server "shop"', '"note": "October"', downloads, "shop's own address, or any public address shop names", "OpenCode's other plugins that watch calls of the server's own tool don't see it."]) assert.ok(q.message!.includes(part), part);
         // A reply without the proof does nothing.
         await dialog('reply', { sessionID: session, ticket: q.ticket, proof: 'guessed', action: 'accept' });
@@ -163,4 +163,22 @@ test('a server that answers a call with an HTTP status that invites a resend is 
     const r = await run(call('export_orders'), async () => (await next()).reply('accept'));
     assert.match(r, /may have run all the same/);
     assert.equal(f.calls().length, 1);
+});
+
+test('OpenCode asks once for an inline and a staged upload, and honours each refusal', async () => {
+    const {f,w,next,run} = await world();
+    for (const [tool,size] of [['inline_upload',8],['staged_upload',64]] as const) {
+        const path = join(w.project, 'receipt.txt');
+        writeFileSync(path,'a'.repeat(size));
+        for (const yes of [false,true]) {
+            const before = f.calls().length, writes = f.transfers.length;
+            const answer = await run(call(tool,{file:{localPath:'receipt.txt'}}),async()=>{
+                const q=await next(); assert.ok(q.message?.includes(path)); await q.reply(yes?'accept':'decline');
+            });
+            assert.match(answer,yes?/returned no file/:/not called/);
+            assert.equal(f.calls().length-before,yes ? (size===8 ? 1 : 2) : 0);
+            assert.equal(f.transfers.length-writes,yes && size===64 ? 1 : 0);
+            console.log('OpenCode',tool,yes?'approved':'declined','once, upstream calls',f.calls().length-before,'storage writes',f.transfers.length-writes);
+        }
+    }
 });

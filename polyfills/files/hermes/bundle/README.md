@@ -1,5 +1,7 @@
 # Files in this Hermes plugin
 
+This copy can send a regular local file to a plugin tool. Its question shows the full path, size and type. Approval lets the server receive the file inline or name storage for its bytes. The model receives the outcome and any saved download paths.
+
 The plugin that contains this folder includes Files from AgentPolyfill. Its
 Files command lists the plugin's MCP servers, describes their tools, and lets
 you call a tool and save the files it returns.

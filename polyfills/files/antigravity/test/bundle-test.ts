@@ -121,6 +121,10 @@ for (const tie of [false, true]) test('Files combines by ' + (tie ? 'name at equ
     assert.equal(card.decision, 'force_ask');
     assert.match(card.reason, /^Files in beta: call plain/);
     assert.match(await call(f, leader, w.env, w.id, names[2]!, args), /plain on beta\/orders answered/);
+    const path = join(w.home, 'receipt.txt');
+    writeFileSync(path, 'receipt');
+    const upload = { server: 'beta/orders', tool: 'inline_upload', arguments: { file: { localPath: path } } };
+    assert.match(await call(f, leader, w.env, w.id, names[2]!, upload), /inline_upload on beta\/orders answered/);
 });
 
 test('an opted-in question stays quiet unattended and the CLI decline and approval apply to one plugin', async t => {

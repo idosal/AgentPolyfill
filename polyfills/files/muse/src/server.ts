@@ -88,8 +88,9 @@ const closed = serve({
         const server = String(args.server);
         const bound = binding(snapshot, server);
         let ready: number | undefined;
+        let fileBinding = '';
         return app.call(name, args, {
-            ...ctx,
+            ...ctx, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
             serverAllowed: () => session !== undefined && ready !== undefined && consume(base, session, ready, () => {
                 const last = policyNow();
                 if (last.off) return 'off';
@@ -98,7 +99,7 @@ const closed = serve({
             ask: async (message) => {
                 // A secret remembered from an earlier result's download is never shown, nor stored with the question.
                 if (app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };
-                const r = askTyped(base, session, server, String(args.tool), message, bound);
+                const r = askTyped(base, session, server, String(args.tool), message, bound + fileBinding, { sending: !!fileBinding });
                 if ('ready' in r) {
                     ready = r.ready;
                     return { action: 'accept', content: { decision: 'call' } };

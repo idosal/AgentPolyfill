@@ -42,7 +42,7 @@ try {
             const choices = requestedSchema?.properties.decision?.enum;
             if (!Array.isArray(choices) || choices[0] !== 'Do not call it') return { action: 'decline' };
             questions.push(message);
-            if (withdraw && choices.at(-1) === 'Call it and save its files') {
+            if (withdraw && choices.at(-1) === 'Approve this file call') {
                 write(join(beta.rootPath, 'lib/files/bundle.json'), { ask: true });
             }
             return { action: 'accept', content: { decision: accept ? choices.at(-1) : choices[0] } };

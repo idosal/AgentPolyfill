@@ -106,7 +106,7 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], context: Extensi
             const call = async (owner: OwnerScope) => {
                 const scoped = ownerTable(owner, ctx);
                 return appFor(owner, scoped).call(spec.name, args, {
-                    ask: askPi(ctx, lifetime), signal: lifetime, meta: {}, revision: '2025-11-25',
+                    cwd: ctx.cwd, ask: askPi(ctx, lifetime), signal: lifetime, meta: {}, revision: '2025-11-25',
                     toolAllowed(server, tool, listed) {
                         const original = sourceOf(server)!.name;
                         const known = pi.getAllTools().filter(t => t.sourceInfo.path === 'builtin:mcp' && t.exposure !== 'hidden' && t.namespace?.aliases?.includes(original));

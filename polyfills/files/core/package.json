@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The download side of the experimental MCP Files extension (io.modelcontextprotocol/files), shared by the Files polyfills: a connection that declares it, the checks on a download target, the transfer, and how a file is saved.",
+  "description": "Shared client for MCP file uploads and downloads, including local file selection, transfer validation and private download storage.",
   "engines": { "node": ">=20" },
   "scripts": { "typecheck": "tsc --noEmit -p ." },
   "dependencies": { "@modelcontextprotocol/client": "2.4.0" },

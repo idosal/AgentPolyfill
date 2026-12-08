@@ -11,18 +11,23 @@ dialogs.
 > it can change at any time, without notice. When it does, this extension and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Copilot CLI 1.0.105 doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Copilot CLI 1.0.105 doesn't support the extension itself.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+Relative paths start in the local session’s tool working directory when Copilot supplies it.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
 Requires GitHub Copilot CLI 1.0.105 or newer, with experimental mode on: Copilot loads
-extensions only in experimental mode. Copilot runs the extension with its own Node. The
-extension is installed by name, not with AgentPolyfill's other Copilot plugins, because
-the draft can change:
+extensions only in experimental mode. Copilot runs the extension with its own Node.
 
 ```bash
 copilot plugin marketplace add idosal/AgentPolyfill
@@ -53,13 +58,13 @@ from it:
 |---|---|
 | `list_file_servers` | Lists your servers that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
-| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call_file_tool` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 A call goes through Copilot's own prompt for `call_file_tool` first. Then the extension
 asks its own question, in Copilot's form, with the server, the tool, every argument, the
 limits and the folder. It comes in parts that show whole in a terminal of 80 by 18 or more
-(the choices need 80 by 20), and only the last part offers "Call it and save its files". "Do not call it" is selected first. Esc, Ctrl-D,
-or a typed answer other than "Call it and save its files" is a no, and a question left for
+(the choices need 80 by 20), and only the last part offers "Approve this file call". "Do not call it" is selected first. Esc, Ctrl-D,
+or a typed answer other than "Approve this file call" is a no, and a question left for
 ten minutes lapses. In `copilot -p` there is no one to ask, and nothing is called.
 
 To try it without a server of your own, run the test server from the clone and add it to

@@ -25,7 +25,7 @@ const VERSION = '0.1.0';
 export const NAMESPACE = 'mcp_files';
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,120}$/;
 const CLIENT_IDLE_MS = 5 * 60_000;
-export const TITLE = 'Save files from an MCP server';
+export const TITLE = 'Approve an MCP file call';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
     "To get the user a file from an MCP server (an export, a download, a report or document to keep), call list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server's own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server's data.";
@@ -164,7 +164,7 @@ export default Plugin.define({
             log ??= openLog(base);
             const given = settings(env, base, log);
             keepSecret(table, given.downloads);
-            const app = new FilesApp({
+            const app = new FilesApp({ cwd: directory,
                 ...given,
                 table,
                 host: 'OpenCode',

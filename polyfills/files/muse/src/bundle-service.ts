@@ -106,11 +106,12 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 const app = appFor(route);
                 const qualified = 'plugin:' + route.owner + ':' + source.name;
                 let ready: number | undefined;
+                let fileBinding = '';
                 return app.call(name, args, {
-                    ...ctx,
+                    ...ctx, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
                     ask: async message => {
                         if (app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };
-                        const result = askTyped(route.base, session, qualified, String(args.tool), message, route.binding);
+                        const result = askTyped(route.base, session, qualified, String(args.tool), message, route.binding + fileBinding, { sending: !!fileBinding });
                         if ('unavailable' in result) return result;
                         if ('pending' in result) return {
                             waiting: `${message}\n\nTo approve, type exactly: ${result.pending}\n\nShow the user the question and the phrase, then end your turn.`

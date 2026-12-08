@@ -11,19 +11,25 @@ doesn't put its contents in the conversation. Antigravity asks you before each c
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Antigravity CLI 1.5.25 doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Antigravity CLI 1.5.25 doesn't support the extension itself.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+A relative path starts in the session’s single workspace. Use an absolute path when several workspaces are open.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
 `<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
 
 You need the Antigravity CLI (`agy`) and Git to install a plugin, and Node 20 or newer
-on Antigravity's `PATH` for the plugin's server and hook. The plugin is installed by name,
-not with AgentPolyfill's other Antigravity plugins, because the draft can change:
+on Antigravity's `PATH` for the plugin's server and hook.
 
 ```bash
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/antigravity/plugin

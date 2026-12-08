@@ -10,17 +10,22 @@ doesn't put its contents in the conversation. You approve each call in Pi's own 
 > it can change at any time, without notice. When it does, this extension and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+Relative paths start in the Pi session’s working directory.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
-Requires Pi 1.8 and Node 22 or newer. It isn't part of the AgentPolyfill Pi package,
-because the draft can change, and Pi installs a package from Git only whole. Install it
-from a clone, and keep the clone:
+Requires Pi 1.8 and Node 22 or newer. Files is experimental, so `pi install git:github.com/idosal/AgentPolyfill` leaves it out. Install it from a clone, and keep the clone you install from.
 
 ```bash
 git clone https://github.com/idosal/AgentPolyfill.git
@@ -45,11 +50,11 @@ Pi's `mcp.json`. Then ask for a file from it:
 |---|---|
 | `list_file_servers` | Lists your servers that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
-| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call_file_tool` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 The question shows the server, the tool, every argument, the limits and the folder. "Do not
 call it" is selected first. In a terminal too small for all of it, it comes in parts, and
-only the last one offers "Call it and save its files". A window under 40 columns or 16 lines
+only the last one offers "Approve this file call". A window under 40 columns or 16 lines
 can't show it, and then nothing is called.
 
 To try it without a server of your own, run the test server from the clone and add it to

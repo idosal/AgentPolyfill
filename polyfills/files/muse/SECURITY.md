@@ -102,3 +102,7 @@ The phrase includes the declaring plugin’s native server ID. Each owner has a
 separate `files-confirmation.sqlite`, permit directory and downloads folder in
 its own Muse data directory under `mcp-files/`. The approval binds the serving
 and declaring plugins, server table, Files settings, session and complete question.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

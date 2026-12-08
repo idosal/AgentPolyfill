@@ -1,5 +1,7 @@
 # What this is
 
+This copy can send a regular local file to a plugin tool. Its question shows the full path, size and type. Approval lets the server receive the file inline or name storage for its bytes. The model receives the outcome and any saved download paths.
+
 The plugin you installed carries a copy of Files from AgentPolyfill. It lets Codex
 save files returned by this plugin's MCP tools. The file contents stay out of the
 conversation. Files starts without asking unless the publisher chose to ask first.

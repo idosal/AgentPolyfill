@@ -10,17 +10,23 @@ contents in the conversation. You approve each call by typing a short phrase.
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Muse Code 1.4.25 doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Muse Code 1.4.25 doesn't support the extension itself.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+Relative paths start in the workspace where Muse started the Files helper.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
 Requires Muse Code 1.4.25 or newer and Node 22.18 or newer on Muse's `PATH`. The plugin
-is in AgentPolyfill's Muse catalog and install kit, installed only by name, because the
-draft can change. From the root of a clone:
+is available in AgentPolyfill’s Muse catalog and install kit.
 
 ```sh
 muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
@@ -57,11 +63,11 @@ Ask for a file from an eligible connection that offers the extension, on protoco
 |---|---|
 | `list_file_servers` | Lists eligible connections that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
-| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call_file_tool` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 Muse's MCP client can't put a question to you for a plugin, so the first `call_file_tool`
 calls nothing. It returns the question, with the server, the tool, every argument, the
-limits and the folder, and a phrase such as `save shop export_orders 4821936`. The plugin's
+limits and the folder. An upload uses `send SERVER TOOL CODE`. A download uses a phrase such as `save shop export_orders 4821936`. The plugin's
 hook shows you both in Muse's terminal, whatever the model repeats. Type the phrase as
 your next message. The model then makes the same call again, and the tool runs once.
 

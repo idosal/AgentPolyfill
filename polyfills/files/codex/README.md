@@ -11,12 +11,19 @@ the conversation. You approve each call in Codex's own form.
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-This plugin implements the **download** side of the File Uploads and Downloads
+This plugin implements the File Uploads and Downloads
 extension (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Codex doesn't support the extension itself yet. Details are in
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Codex doesn't support the extension itself yet. Details are in
 [Spec and conformance](#spec-and-conformance).
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+Codex starts the helper in the plugin folder and supplies no session directory, so use absolute paths.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
@@ -55,7 +62,7 @@ Start a new Codex session and ask:
 
 > Export the orders from shop as a file.
 
-Approve both questions, and Codex answers with the path of `orders.csv`. Afterwards,
+Approve the Files question, and Codex answers with the path of `orders.csv`. Afterwards,
 `codex mcp remove shop` takes the server out again.
 
 ## How it works
@@ -67,7 +74,7 @@ Approve both questions, and Codex answers with the path of `orders.csv`. Afterwa
 | Install | `Added marketplace agent-polyfill`, then `Added plugin mcp-files`. | Nothing is installed. |
 | Node | Nothing. | Codex reports that the `mcp-files` MCP server failed to start. Nothing else changes. |
 | A server that offers the extension | Ask Codex which of your servers can return files. `list_file_servers` names them with their tools, and names every other server with the reason it was left alone. | It says none offers the extension. Your servers work in Codex as before. |
-| Codex wants a file | First Codex's own approval for the plugin's `call_file_tool`, showing the server, the tool and the arguments. Then the plugin's question, in Codex's form: `Call export_orders on the MCP server "shop", and save the files it returns?`, with every argument, the limits, the folder, and "Call it and save its files" or "Do not call it". | "Do not call it", closing the form, or Codex declining for you (`codex exec`, the approval policy `never`): the tool isn't called. |
+| Codex wants a file | Codex shows the Files question in its form. `Call export_orders on the MCP server "shop", and save the files it returns?`, with every argument, the limits, the folder, and "Approve this file call" or "Do not call it". | "Do not call it", closing the form, or Codex declining for you (`codex exec`, the approval policy `never`): the tool isn't called. |
 | The tool returns a file | Codex gets the tool's result, and the path, size and type of each file that was saved. | Codex is told which file wasn't saved, and why. The tool isn't called again. |
 
 ### The tools
@@ -76,7 +83,7 @@ Approve both questions, and Codex answers with the path of `orders.csv`. Afterwa
 |---|---|
 | `list_file_servers` | Lists your servers that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. Some servers list a tool only to clients that take files, so Codex can't see it otherwise. |
-| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call_file_tool` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 A small skill comes with them. It tells Codex to use `call_file_tool` when you want a
 file, and not to call the server's own tool as well, which would run it twice.
@@ -166,7 +173,7 @@ Set these in the environment Codex starts with.
 | `MCP_FILES_OFF=1` | The plugin does nothing: no tools, no connections. |
 | `MCP_FILES_DIR=<dir>` | Save files here instead of `~/.codex/mcp-files/downloads`. Each call still gets a folder of its own. Choose a folder only you can write to. |
 | `MCP_FILES_MAX_MB=<n>` | The most one result's files may take together (256). |
-| `MCP_FILES_ORIGINS=<origins>` | Fetch files only from these origins, separated by commas (`https://files.example.com`), and from under each MCP server's own address. An origin on this list may also be on a private network, or plain `http` on your own computer, which a server you run yourself may need. |
+| `MCP_FILES_ORIGINS=<origins>` | Limit transfers to these origins, separated by commas (`https://files.example.com`), and from under each MCP server's own address. An origin on this list may also be on a private network, or plain `http` on your own computer, which a server you run yourself may need. |
 | `MCP_FILES_SERVERS=a,b` | Only these servers. |
 | `MCP_FILES_SKIP=a,b` | Never these servers. |
 | `MCP_FILES_CONFIG=<file>` | Use this TOML or JSON file as the only server source. |
@@ -185,23 +192,18 @@ known, `MCP_FILES_OFF=1` turns the plugin off.
 
 ## Limits
 
-- **It receives files, and doesn't send them.** A tool that needs a file from you
-  isn't listed. An argument that takes a file or something else is offered with the
-  something else only.
 - **Codex's approval for the server's tool is replaced by the plugin's question.**
   The plugin calls the tool itself, on its own connection, so Codex's approval of
   that tool (its approval mode, an "always allow" you gave it, a reviewer) doesn't
   decide it, and Codex's hooks on it never see the call. The plugin asks you every
-  time instead. You see two questions per call: Codex's approval of
-  `call_file_tool`, and then the plugin's.
+  time instead. Codex 0.172 lets the plugin handle approval for `call_file_tool`. Its other tools keep Codex’s own approval.
   - *Would close it:* the extension in Codex itself; or a way for a plugin to declare
     an extension on Codex's own connection, and see the raw result (change 4 in
     [What hosts would need to change](../../../docs/host-changes.md)).
 - **No servers you signed in to through Codex.** A local server runs twice.
   - *Would close it:* the same change.
-- **A server can still put a file's contents in its answer.** The plugin doesn't add
-  them to the conversation, and passes on what the tool answers, as Codex would.
-- **The plugin asks before it knows the file.** A server says which file, how large
+- **A server can still put a file's contents in its answer.** For download-only calls, server result text can contain file contents. Calls that send a local file return the plugin’s own receipt.
+- **The plugin asks before the server supplies download targets.** A server says which file, how large
   and from where only once the tool has run. The question shows the limits that
   will apply.
 - **No file from a task.** A long-running tool that answers through the MCP Tasks
@@ -228,7 +230,7 @@ known, `MCP_FILES_OFF=1` turns the plugin off.
 A file, its name and its type are data a server sent. The plugin treats them as
 untrusted, the way Codex treats a tool result. In short:
 
-- Nothing is called without your "Call it and save its files" in Codex's form. The
+- Nothing is called without your "Approve this file call" in Codex's form. The
   form has a required choice, which Codex never answers in your place.
 - A file comes over `https` from a public address, or from under the server's own,
   wherever that is. Any other address on your computer or a private network is refused,
@@ -246,14 +248,13 @@ against.
 ## Spec and conformance
 
 - **Spec:** the File Uploads and Downloads extension, Experimental, at commit
-  `8a859b8`. Every rule it puts on a client that downloads, with ids, is in
+  `8a859b8`. The upload and download client rules are in
   [`../core/docs/client-rules.md`](../core/docs/client-rules.md).
 - **Conformance:** [`docs/conformance.md`](docs/conformance.md) has one row per
   rule, with the test that checks it.
 - **Interop:** [PDF Tools](https://github.com/Open-Document-Alliance/PDF-Tools) at
   commit `c412286`, a server whose side of the extension someone else wrote, with an
-  installed copy of the plugin: its tools are listed, its upload argument is left out, a PDF it returns is saved with a matching
-  size and digest, and its refusals come back as its answer. `npm run interop` runs it on
+  installed copy of the plugin. The suite checks tool listing, the upload schema, PDF downloads and server refusals. `npm run interop` runs it on
   your computer with its own in-memory file store. Its hosted service, which keeps files
   in S3, isn't covered.
 - **Upstream suite:** it has no scenarios for this extension.

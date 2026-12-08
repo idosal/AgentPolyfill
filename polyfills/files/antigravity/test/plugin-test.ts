@@ -3,7 +3,7 @@
 // mcp_config.json, against the fixture server.
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,6 +42,13 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
     /** The PreToolUse hook's answer to a call, as Antigravity would ask for it. */
     const hook = (args: Json, name = EAGER, extra: Json = {}): Json =>
         JSON.parse(execFileSync(process.execPath, [bundle, '--hook'], { cwd: join(root, 'plugin'), env, input: JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId, transcriptPath, ...extra }) }).toString());
+    const hookFile = (args: Json, workspacePaths?: string[]): Promise<Json> => new Promise((resolve, reject) => {
+        const proc = execFile(process.execPath, [bundle, '--hook'], { cwd: join(root, 'plugin'), env }, (err, out) => {
+            if (err) reject(err);
+            else resolve(JSON.parse(out));
+        });
+        proc.stdin!.end(JSON.stringify({ hookEventName: 'PreToolUse', toolCall: {name: EAGER, args}, conversationId, transcriptPath, workspacePaths }));
+    });
     const stop = () => JSON.parse(execFileSync(process.execPath, [bundle, '--hook', 'stop'], { cwd: join(root, 'plugin'), env, input: JSON.stringify({ hookEventName: 'Stop', conversationId }) }).toString());
     // The MCP server, over stdio.
     const child: ChildProcess = spawn(process.execPath, [bundle], { env, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -67,7 +74,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
     const gone = new Promise((r) => child.once('exit', r));
     open.push(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }), () => f.close(), async () => (child.stdin!.end(), child.kill(), await gone));
     const downloads = join(state, 'mcp-files', 'downloads');
-    return { f, home, state, config, saveSettings, hook, stop, call, request, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
+    return { f, home, state, config, saveSettings, hook, hookFile, stop, call, request, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
 }
 const save = (tool = 'export_orders', args: Json = { note: 'October' }) => ({ server: 'shop', tool, arguments: args });
 
@@ -292,4 +299,33 @@ test('plugin file tools retain their host name, filters and one-use approval acr
     w.saveSettings({});
     inventory([]);
     assert.doesNotMatch(await list(), /mcp-files-reports_shop/);
+});
+
+test('the installed hook binds inline and staged files to one card, and a changed file invalidates its ticket', async () => {
+    const w = await world();
+    const path = join(w.home, 'receipt.txt');
+    for (const [tool, size] of [['inline_upload', 8], ['staged_upload', 64]] as const) {
+        writeFileSync(path, 'z'.repeat(size));
+        const args = save(tool, {file: {localPath: 'receipt.txt'}});
+        for (const yes of [false, true]) {
+            const before = w.f.calls().length, writes = w.f.transfers.length;
+            const card = await w.hookFile(args, [w.home]);
+            assert.equal(card.decision, 'force_ask', String(card.reason));
+            for (const item of [path, size + ' bytes', 'text/plain', 'storage', 'shop', tool]) assert.ok(String(card.reason).includes(item), item);
+            if (yes) {
+                const result = await w.call('call_file_tool', {...args, ...(card.overwrite as Json)});
+                assert.match(result.text, /returned no file/);
+            } else {
+                w.stop();
+                assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
+            }
+            assert.equal(w.f.calls().length-before, yes ? size === 8 ? 1 : 2 : 0);
+            assert.equal(w.f.transfers.length-writes, yes && size === 64 ? 1 : 0);
+            console.log('Antigravity hook and helper',tool,yes ? 'approved' : 'declined','upstream calls',w.f.calls().length-before,'storage writes',w.f.transfers.length-writes);
+        }
+        const before = w.f.calls().length, card = await w.hookFile(args, [w.home]);
+        writeFileSync(path, 'changed');
+        assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
+        assert.equal(w.f.calls().length, before);
+    }
 });

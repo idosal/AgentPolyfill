@@ -56,8 +56,10 @@ class Session(unittest.TestCase):
 
         self.enterContext(patch.object(plugin, "Event", Sweep))
         self.hooks = {}
+        self.model_tools = {}
         self.ctx = SimpleNamespace(
             get_config=self.options.get, ask_choice=self.yes,
+            register_tool=lambda **kw: self.model_tools.update({kw["name"]: kw["handler"]}),
             register_command=lambda _, fn, **kw: setattr(self, "command", fn),
             register_hook=lambda name, fn: (self.hooks.setdefault(name, []).append(fn), SimpleNamespace(dispose=lambda: None))[1],
             on_unload=self.addCleanup)
@@ -84,6 +86,22 @@ class Session(unittest.TestCase):
     def yes(self, question, choices):
         self.questions.append(question)
         return choices[-1]
+
+    def test_model_can_discover_paths_without_a_transfer_or_question(self):
+        listed = self.model_tools["list_file_servers"]({})
+        self.assertIn("inline_upload", listed)
+        description = self.model_tools["describe_file_tool"]({"server": "shop", "tool": "inline_upload"})
+        self.assertIn("localPath", description)
+        self.assertNotIn("x-mcp-file", description)
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.calls(), [])
+
+    def test_model_cannot_use_command_chooser_when_no_turn_callback(self):
+        with patch.dict(sys.modules, {"tools.mcp.elicitation_form": SimpleNamespace(current_form_asker=lambda: None)}):
+            answer = self.model_tools["call_file_tool"]({"server": "shop", "tool": "export_orders"})
+        self.assertIn("no user question surface", answer)
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.calls(), [])
 
     def test_saved_file_path_reaches_the_next_turn_once(self):
         def context(sid="original"):

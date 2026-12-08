@@ -1,4 +1,4 @@
-// A connection of this polyfill's own to one MCP server, declaring the Files extension's `download` on
+// A connection of this polyfill's own to one MCP server, declaring the Files extension's `upload` and `download` on
 // every request (K1).
 //
 // Why its own: a server offers a download only in answer to a call that declared it, and no host lets a
@@ -8,7 +8,7 @@
 // The MCP SDK frames each request with the declared capabilities, and answers come through it whole.
 
 import { Client, SdkError, SdkErrorCode, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { Transport } from '@modelcontextprotocol/client';
+import type { JSONRPCResponse, Transport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { MAX_RESPONSE_BYTES, tasksFetch as boundedFetch } from '../../../tasks/core/src/connection.ts';
 import { helperEnvironment, mergeHeaders, runHeadersHelper } from '../../../tasks/core/src/headers-helper.ts';
@@ -39,6 +39,18 @@ function sentOnce(init: RequestInit, body: string): RequestInit {
 
 /** The SDK starts a local server once more to ask which revision it speaks, unless the transport isn't its own class. */
 class LocalTransport extends StdioClientTransport {}
+
+// The pinned SDK does not recognize the draft result discriminator. Only a genuine
+// upload_required response reaches this private channel. Wire errors cannot forge object identity.
+class FilesClient extends Client {
+    readonly uploads = new WeakSet<object>();
+    protected override _onresponse(response: JSONRPCResponse): void {
+        if ('result' in response && response.result.resultType === 'upload_required') {
+            this.uploads.add(response.result);
+            super._onresponse({ jsonrpc: '2.0', id: response.id, error: { code: -32000, message: 'Upload requested', data: response.result } });
+        } else super._onresponse(response);
+    }
+}
 
 /** Where a server's MCP requests go: its configured address, or the one that redirected to while the connection was opened. */
 export type Address = { url: URL; opened: boolean; moved?: boolean };
@@ -85,7 +97,7 @@ export class FilesConnection {
     anonymous = false;
     #clientInfo: { name: string; version: string };
     #env: Record<string, string>;
-    #client?: Client;
+    #client?: FilesClient;
     #transport?: Transport;
     #closed = false;
     #address?: Address;
@@ -113,7 +125,7 @@ export class FilesConnection {
     }
 
     async connect(timeoutMs: number): Promise<void> {
-        const client = new Client({ ...this.#clientInfo }, { capabilities: CLIENT_CAPABILITIES as never, versionNegotiation: { mode: 'auto' }, inputRequired: { autoFulfill: false } });
+        const client = new FilesClient({ ...this.#clientInfo }, { capabilities: CLIENT_CAPABILITIES as never, versionNegotiation: { mode: 'auto' }, inputRequired: { autoFulfill: false } });
         const cfg = this.cfg;
         let timer: NodeJS.Timeout | undefined;
         let local: LocalError | undefined;
@@ -169,11 +181,13 @@ export class FilesConnection {
      * output schema is left out, because a server that hands a file over as a download may leave the
      * bytes out of the structured content the schema describes.
      */
-    async callTool(tool: Tool, args: Json, o: { signal?: AbortSignal; timeoutMs: number }): Promise<Json> {
+    async callTool(tool: Tool, args: Json, o: { signal?: AbortSignal; timeoutMs: number; requestState?: string }): Promise<Json> {
         if (!this.#client) throw new LocalError('not connected to the server');
         try {
-            return (await this.#client.callTool({ name: tool.name, arguments: args }, { signal: o.signal, timeout: o.timeoutMs, toolDefinition: { name: tool.name, inputSchema: tool.inputSchema } as never })) as Json;
+            return (await this.#client.callTool({ name: tool.name, arguments: args, ...(o.requestState === undefined ? {} : { requestState: o.requestState }) }, { signal: o.signal, timeout: o.timeoutMs, toolDefinition: { name: tool.name, inputSchema: tool.inputSchema } as never })) as Json;
         } catch (e) {
+            const payload = (e as { data?: unknown })?.data;
+            if (isObject(payload) && this.#client.uploads.delete(payload)) return payload;
             const code = errorCode(e);
             if (code !== undefined) throw new Refusal(code, e instanceof Error ? e.message : '', (e as { data?: unknown }).data);
             if (e instanceof SdkError && e.code === SdkErrorCode.RequestTimeout) throw new LocalError(`no answer within ${Math.round(o.timeoutMs / 1000)} s`);
@@ -187,10 +201,4 @@ export class FilesConnection {
         // While a connection is being opened the client doesn't have the transport yet, so closing the client alone would leave a local server running.
         await Promise.allSettled([this.#client?.close(), this.#transport?.close()]);
     }
-}
-
-/** Whether a server refused a call because it wanted a capability this client doesn't have: sending files. */
-export function wantsUpload(e: Refusal): boolean {
-    const required = isObject(e.data) ? e.data.requiredCapabilities : undefined;
-    return e.code === -32021 && JSON.stringify(required ?? null).includes('"upload"');
 }

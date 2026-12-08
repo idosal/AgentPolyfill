@@ -1,25 +1,32 @@
 # mcp-files core
 
-The download side of the **experimental** MCP Files extension
-(`io.modelcontextprotocol/files`), shared by the Files polyfills. Each host's form
-bundles it into its own folder: [Codex](../codex/README.md) and [Pi](../pi/README.md).
+The **experimental** MCP Files extension
+(`io.modelcontextprotocol/files`), shared by the Files polyfills. All seven host adapters bundle this client.
 
 | File | What it is |
 |---|---|
 | `src/app.ts` | The plugin's tools: which servers offer the extension, what a tool takes, and calling one with the files it returns saved. |
-| `src/connection.ts` | A connection of the polyfill's own to one server, on revision 2026-07-28, declaring `download` on every request. |
+| `src/connection.ts` | A connection of the polyfill's own to one server, on revision 2026-07-28, declaring `upload` and `download` throughout each logical call. |
 | `src/targets.ts` | What a server says about a file, checked against the extension's rules, and the request it leads to. |
-| `src/addresses.ts` | Which addresses a download may connect to. |
-| `src/download.ts` | The transfer, the checks on size and digest, and the limits. |
+| `src/addresses.ts` | Which socket addresses a transfer may connect to. |
+| `src/download.ts` | Download limits, integrity checks and private storage. |
+| `src/upload.ts` | Local file inspection, approved reads, metadata, inline encoding and out-of-band transfer. |
 | `src/names.ts` | A file's name on disk, made from the server's. |
 | `src/settings.ts` | The settings a person gives, the log, and which values are secret. |
-| `src/schema.ts` | Leaving file arguments out of a tool's schema. |
-| `docs/client-rules.md` | Every rule the extension puts on a client that downloads, with ids. |
+| `src/schema.ts` | Mapping file arguments to local paths, including array items and disjoint alternatives. |
+| `docs/client-rules.md` | The client rules for uploads and downloads. |
 
 How server text is cleaned and shown, how secrets are taken out, and how a server's
 headers are put together come from the Tasks polyfill's [core](../../tasks/core).
 
 Its tests run in the Codex form (`../codex/test/rules-test.ts` and the rest).
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Options a bundled copy passes
 

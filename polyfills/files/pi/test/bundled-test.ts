@@ -184,13 +184,13 @@ test('a peer transfer uses Pi tool visibility, asks each time and writes only to
         assert.deepEqual(r.questions, []);
         ctx.tools = [builtin];
         const scope = join(root, 'mcp-files-pi/bundled', stateKey(root, 'beta'));
-        for (const choice of ['Do not call it', 'Call it and save its files']) {
+        for (const choice of ['Do not call it', 'Approve this file call']) {
             ctx.ui.select = async (title, options) => {
                 assert.match(title, /Call export_orders on the MCP server "shop"/);
                 assert.match(title, /October/);
                 assert.ok(title.includes(join(scope, 'downloads')));
                 assert.ok(title.includes('the Files copy in beta'));
-                assert.deepEqual(options, ['Do not call it', 'Call it and save its files']);
+                assert.deepEqual(options, ['Do not call it', 'Approve this file call']);
                 return choice;
             };
             const result = await transfer();
@@ -208,7 +208,7 @@ test('a peer transfer uses Pi tool visibility, asks each time and writes only to
         assert.ok(!existsSync(join(root, 'mcp-files-pi/bundled', stateKey(root, 'alpha'), 'downloads')));
         ctx.ui.select = async () => {
             writeFileSync(join(root, 'mcp.json'), JSON.stringify({ mcpServers: { shop: { command: 'personal' } } }));
-            return 'Call it and save its files';
+            return 'Approve this file call';
         };
         assert.match((await transfer()).content[0].text, /changed while the question was open/);
         assert.equal(server.calls().length, 1);
@@ -220,7 +220,7 @@ test('a peer transfer uses Pi tool visibility, asks each time and writes only to
             const signal = options!.signal!;
             asked.resolve(signal);
             await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-            return 'Call it and save its files';
+            return 'Approve this file call';
         };
         const pending = transfer();
         const signal = await asked.promise;

@@ -25,7 +25,7 @@ class Member(kit.Member):
         return table, (raw, entry, self.ctx.get_config("servers", None), self.ctx.get_config("skip", None))
 
     def controls(self, show, answer):
-        # The kit offers its first-turn picker directly. Files has no model tool.
+        # The kit offers its first-turn picker directly.
         self.offer_tool = show and answer is None and not self.picker_marker.exists()
 
     def slash(self, raw_args, **turn):
@@ -67,6 +67,16 @@ def serve(publication, members):
 
     publication.files_command, close = _runtime.command_runtime(leader.ctx, configuration, leader.command_name,
                                                                 share_saved_files=True)
+
+    def handler(tool):
+        def run(args, **turn):
+            if publication.closed or not all(member.active_turn(turn) for member in members):
+                return "Files is unavailable in this session."
+            return _runtime.model_call(publication.files_command, tool, args)
+        return run
+
+    for schema in _runtime.MODEL_TOOLS:
+        publication.tool(schema["name"], handler=handler(schema["name"]), schema=schema)
     return close
 
 

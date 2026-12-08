@@ -10,11 +10,18 @@ contents don't go into the conversation. You approve each call in Hermes's own c
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Hermes doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Hermes doesn't support the extension itself.
+
+## Sending files
+
+For example, type `/mcp-files call shop attach {"file":{"localPath":"/work/receipt.pdf"}}`, or ask Hermes to attach that file using `call_file_tool`.
+Relative paths start in the agent’s working directory when Hermes supplies it.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
 
 ## Install
 
@@ -80,11 +87,11 @@ cannot confirm its owner shows a session notice.
 |---|---|
 | `servers` | Lists your named servers that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe SERVER TOOL` | Shows one tool's description and input schema. |
-| `call SERVER TOOL {JSON}` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call SERVER TOOL {JSON}` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 Before a call, Hermes's chooser shows the server, the tool, every argument, the limits and
 the folder. A long question comes in parts that show whole in a terminal of 80 by 24, and
-only the last part offers "Call it and save its files". Advance through each earlier part
+only the last part offers "Approve this file call". Advance through each earlier part
 with "Show the rest". Typing the final yes on an earlier part cancels. "Do not call it"
 is selected first. Closing the chooser or giving any unoffered answer cancels the call.
 
@@ -92,10 +99,7 @@ The entire question lapses after nine minutes. On a Hermes surface with an untim
 the slash-command thread can stay in the chooser until you answer or dismiss it. A late yes
 cannot call the tool. Hermes may keep the command and its arguments in history.
 
-You run the command; the model doesn't. Hermes lets a plugin ask only from a command a
-person runs, so the plugin offers the model no tool. It works where Hermes has a chooser
-for plugin commands: the classic CLI and the terminal UI. After a file saves, the model
-receives its full local path on the next turn in the same chat.
+The model can list servers with `list_file_servers`, inspect local path arguments with `describe_file_tool`, and request a transfer with `call_file_tool`. Hermes shows the question through the callback for the current conversation. If the session has no way to ask, the tool refuses the call. The command remains available wherever Hermes supplies a command chooser.
 
 To try it without a server of your own, run the test server from a clone of the repository,
 add it to `mcp_servers` and name it in the settings above:
@@ -118,7 +122,7 @@ Under `plugins.entries.mcp-files.settings`, beside `servers`:
 |---|---|
 | `dir` | The folder files are saved in. By default, `mcp-files/downloads/` in `HERMES_HOME`. |
 | `max_mb` | The most a call may download, in MB (256 by default). |
-| `origins` | The only origins files may come from, comma-separated. |
+| `origins` | Allowed origins for uploads and downloads, separated by commas. |
 | `connect_timeout_ms` | How long to wait for a server to connect (10000 by default). |
 
 They do what `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS` and

@@ -69,7 +69,7 @@ async function start(host: Context, env: NodeJS.ProcessEnv, owner: RuntimeScope)
         const given = settings(env, identity);
         keepSecret(table, given.downloads);
         const app = new FilesApp({
-            ...given, host: 'OpenCode', table, memory: session.memory,
+            ...given, cwd: ctx.location.directory, host: 'OpenCode', table, memory: session.memory,
             childEnv: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)),
             clientInfo: { name: copyId(owner.id), version: pkg.version },
             ownCheck,
@@ -96,7 +96,7 @@ async function start(host: Context, env: NodeJS.ProcessEnv, owner: RuntimeScope)
                 serverAllowed: () => owner.active(),
                 async ask(message) {
                     if (!id || !owner.active()) return { unavailable: "OpenCode no longer has the server's tool" };
-                    const action = await questions.ask(call.sessionID, 'Save files from an MCP server', secrets.scrub(message), signal);
+                    const action = await questions.ask(call.sessionID, 'Approve an MCP file call', secrets.scrub(message), signal);
                     if (typeof action !== 'string') return action;
                     if (action !== 'accept') return { action };
                     const changed = { unavailable: "OpenCode's server or tool changed while the question was open" };

@@ -1,5 +1,7 @@
 ## Files in this plugin
 
+This copy can send a regular local file to a plugin tool. Its question shows the full path, size and type. Approval lets the server receive the file inline or name storage for its bytes. The model receives the outcome and any saved download paths.
+
 The plugin that contains this folder carries its own copy of Files from AgentPolyfill.
 Muse Code can list its servers’ file tools, describe them, and save the files they return.
 When several plugins carry Files, one approved copy can serve their servers together.

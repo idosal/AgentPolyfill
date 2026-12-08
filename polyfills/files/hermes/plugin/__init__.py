@@ -24,7 +24,7 @@ from . import _helper, _portable, _servers
 
 USAGE = '/mcp-files servers | describe SERVER TOOL | call SERVER TOOL {"arg":"value"}'
 NO = "Do not call it"
-YES = "Call it and save its files"
+YES = "Approve this file call"
 MORE = "Show the rest"
 FILTERS = ("tools", "enabled_tools", "disabled_tools", "include_tools", "exclude_tools")
 COST_SETTINGS = ("tool_costs", "spend_limit", "cost_unit")  # Hermes tools.mcp.costs.CONFIG_KEYS
@@ -116,6 +116,53 @@ def approval_settings(settings):
     return {**settings, "table": {**table, "skipped": skipped}}
 
 
+CALL_SCHEMA = {
+    "name": "call_file_tool",
+    "description": "Call a permitted MCP Files tool. Each file argument takes a localPath. Hermes asks before sending files or saving downloads.",
+    "parameters": {"type": "object", "properties": {"server": {"type": "string"}, "tool": {"type": "string"},
+                   "arguments": {"type": "object"}}, "required": ["server", "tool"]},
+}
+
+
+MODEL_TOOLS = (
+    {"name": "list_file_servers", "description": "List the configured Files servers and their permitted tools.",
+     "parameters": {"type": "object", "properties": {}}},
+    {"name": "describe_file_tool", "description": "Show the tool's arguments, including localPath inputs for files.",
+     "parameters": {"type": "object", "properties": {"server": {"type": "string"}, "tool": {"type": "string"}},
+                    "required": ["server", "tool"]}},
+    CALL_SCHEMA,
+)
+
+
+def model_call(command, tool, args):
+    if tool != "call_file_tool":
+        return command(None, model_tool=tool, model_args=args)
+
+    # This accessor reads a context variable on the dispatching thread. A background
+    # thread or a session with no human input surface has no consent authority.
+    try:
+        try:
+            from tools.mcp.elicitation_form import current_form_asker
+        except ImportError:  # Hermes 0.23.4
+            from tools.mcp_elicitation_form import current_form_asker
+        callback = current_form_asker()
+    except ImportError:
+        callback = None
+    if not callable(callback):
+        return "Hermes has no user question surface for this call. The tool was not called."
+
+    def ask(question, choices):
+        reply = callback([{"qid": "files", "question": question, "choices": choices,
+                           "choices_offered": choices, "multi_select": False}])
+        if isinstance(reply, dict) and reply.get("outcome") == "submitted":
+            answer = (reply.get("answers") or {}).get("files")
+            if answer in choices:
+                return answer
+        return None
+
+    return command(None, model_tool=tool, model_args=args, ask=ask)
+
+
 def register(ctx):
     if os.environ.get("MCP_FILES_OFF") == "1":
         return
@@ -147,8 +194,14 @@ def register(ctx):
 
     command, close = command_runtime(ctx, configuration, share_saved_files=True)
     ctx.register_command("mcp-files", command,
-                         description="Call an MCP server's tool and save the files it returns (experimental)",
+                         description="Send files to an MCP tool and save its downloads with approval (experimental)",
                          args_hint=USAGE)
+    def handler(tool):
+        return lambda args, **turn: model_call(command, tool, args)
+
+    for schema in MODEL_TOOLS:
+        ctx.register_tool(name=schema["name"], toolset="mcp-files", schema=schema,
+                          handler=handler(schema["name"]), emoji="📎")
     ctx.on_unload(close)
 
 
@@ -266,7 +319,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
             for child in children:
                 child.close()
 
-    def command(raw):
+    def command(raw, *, model_tool=None, model_args=None, ask=None):
         key = get_session_env("HERMES_SESSION_KEY", "")
         sid = get_session_env("HERMES_SESSION_ID", "")
         if not key or not sid:
@@ -276,7 +329,14 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
         except ValueError as exc:
             return str(exc)
         try:
-            tool, args = parse(raw, usage)
+            tool, args = parse(raw, usage) if raw is not None else (model_tool, model_args)
+            if not isinstance(args, dict):
+                raise ValueError("Expected an object of tool arguments.")
+            try:
+                from agent.runtime_cwd import resolve_agent_cwd
+                cwd = str(resolve_agent_cwd())
+            except ImportError:
+                cwd = None
             config, revision = configuration()
             child = acquire(key, session)
         except Exception as exc:  # noqa: BLE001
@@ -289,7 +349,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
 
         def call():
             try:
-                result = child.request("call", {"tool": tool, "args": args, "id": rid, "config": config}, timeout=QUESTION_WAIT + 6 * 60)
+                result = child.request("call", {"tool": tool, "args": args, "id": rid, "config": config, "cwd": cwd}, timeout=QUESTION_WAIT + 6 * 60)
                 text = result.get("text", "")
                 with lock:
                     if share_saved_files and tool == "call_file_tool" and sessions.get(key) is session:
@@ -317,7 +377,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
                 if event == "done":
                     return value
                 question, reply = value
-                reply.put(choose(ctx.ask_choice, question.get("pages") or [question.get("message", "")], name))
+                reply.put(choose(ask or ctx.ask_choice, question.get("pages") or [question.get("message", "")], name))
         except Empty:
             return f"Hermes did not finish the {name} request."
         finally:

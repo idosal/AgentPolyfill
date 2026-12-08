@@ -1,4 +1,4 @@
 name: mcp-files
 version: "0.2.0"
-description: Experimental. Call a tool of an MCP server that offers MCP Files, and save the files it returns, with /mcp-files.
+description: Experimental. Send local files to MCP tools and save their downloads with your approval in Hermes.
 author: AgentPolyfill

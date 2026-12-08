@@ -6,14 +6,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { LET_BE, ownArgs, runHook, runStop, stateDir, TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
+import { LET_BE, ownArgs, identify, readHookInput, type HookInput, runStop, stateDir, TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 import type { ToolSpec } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { declaresDownloads, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { CALL, handlers, redeem, SERVER, settingsKey } from './approval.ts';
+import { CALL, filesHook, handlers, redeem, SERVER, settingsKey } from './approval.ts';
 import { readServers } from './config.ts';
 
 const VERSION = '0.1.1';
@@ -65,10 +65,14 @@ if (hook) {
             if (!existsSync(folder)) throw new Error('no tickets');
             return state().base;
         });
-        else await runHook({ server: SERVER, tools: [CALL], gate: () => ({ handlers: handlers(read), dir: state().base }) });
+        else {
+            const input = await readHookInput() as HookInput;
+            const card = identify(input, [CALL], SERVER) ? await filesHook(input, handlers(read), state().base, Date.now(), SERVER) : LET_BE;
+            process.stdout.write(JSON.stringify(card) + '\n');
+        }
     } catch {
         // runHook answers for itself; this is for a failure around it. Another server's call is never stopped.
-        process.stdout.write(`${JSON.stringify(mode ? {} : LET_BE)}\n`);
+        process.stdout.write(`${JSON.stringify(mode ? {} : {decision: 'deny', reason: 'The file call could not be verified.'})}\n`);
     }
     process.exitCode = 0;
 } else {
@@ -122,14 +126,16 @@ if (hook) {
         call: async (name, args, ctx) => {
             const now = read();
             app = appFor(now);
+            let fileBinding = '';
             return app.call(name, ownArgs(args), {
+                prepared: plan => { fileBinding = plan.binding; },
                 ...ctx,
                 // The question was Antigravity's card. The ticket is its answer, and only for exactly this call.
                 ask: async () => {
                     if (name !== CALL) return { unavailable: 'only call_file_tool is asked about' };
                     const same = (a: ReturnType<typeof read>) => JSON.stringify([a.table, settingsKey(a.settings), a.off]);
                     if (same(read()) !== same(now)) return { unavailable: 'the server configuration or plugin settings changed while the call was being made' };
-                    const r = redeem(base, args, now.table, now.settings);
+                    const r = redeem(base, args, now.table, now.settings, fileBinding);
                     return r.ok ? { action: 'accept', content: { decision: 'call' } } : { unavailable: `Antigravity's approval did not reach mcp-files: ${r.why}` };
                 }
             });

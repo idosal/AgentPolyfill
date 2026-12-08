@@ -13,7 +13,7 @@ each is written, are in [`../../core/docs/client-rules.md`](../../core/docs/clie
 - **Met by design:** A2, with no test of its own.
 - **Not used:** D3, a MAY.
 
-**Interop:** with an installed copy of the plugin, `test/interop/pdf-tools-interop.ts` passes against
+The optional `test/interop/pdf-tools-interop.ts` suite exercises an installed copy against
 [PDF Tools](https://github.com/Open-Document-Alliance/PDF-Tools) at commit `c412286`: its own
 MCP server, its side of the extension and its in-memory file store, over HTTP on loopback. Its
 files are `url` targets with a size and a digest. `path` targets, `include` credentials and
@@ -25,6 +25,7 @@ and hasn't been run.
 
 Tests:
 
+- `test/upload-test.ts` covers local file selection, descriptors, multipart requests and invalid targets. The shared flow tests cover metadata rejection, retries, refusals and tools that return downloads after an upload.
 - `test/rules-test.ts`: the shared client's rules one by one, against a local file server.
 - `test/flow-test.ts`: the helper as Codex runs it, against `test/fixture-files-server.mjs`,
   over HTTP and stdio.
@@ -33,12 +34,12 @@ Tests:
 | Rule | Level | How it is met | Test |
 |---|---|---|---|
 | K0 | MUST (derived) | A server is used only on revision 2026-07-28 or later (`offerOf`). | rules "K0…"; flow "K0, K2, K3…" |
-| K1 | MUST | The connection declares `download`, and nothing else, on `server/discover`, `tools/list` and `tools/call`. | flow "a file is saved…" |
+| K1 | MUST | The connection declares `upload` and `download`, on `server/discover`, `tools/list` and `tools/call`. | flow "a file is saved…" |
 | K2 | MUST NOT | A server that doesn't advertise the extension is left alone, and named with the reason. | flow "K0, K2, K3…" |
 | K3 | SHOULD NOT | So is one that advertises any `revision`: this client knows the initial one. | rules "K0…"; flow "K0, K2, K3…" |
 | K4 | MUST | Other settings are ignored. | rules "K0…" |
 | K5 | MUST NOT | `_meta` never reaches Codex. Where a server repeats one in its answer or a file's name, its address, query, signature and header values are taken out too. The answer of a result that lists more files than are read is left out. | rules "K5, X1…"; flow "K5, X1…" |
-| K6 | SHOULD NOT | File arguments are left out of the schema `describe_file_tool` shows, branch by branch. A tool that can't be called without one isn't listed, nor is one whose schema takes a file where it can't be left out, such as under `if`. | rules "K6…"; flow "K6, K7…" |
+| K6 | SHOULD NOT | File arguments are presented as local path handles. Ambiguous and unsupported shapes are refused. | rules “K6”; upload tests |
 | K7 | MUST NOT | A call with a file written by hand in an argument that takes one isn't made. | rules "K7…"; flow "K6, K7…" |
 | D1 | MUST (derived) | One `GET`, with the target's headers. | rules "D1…" |
 | D2 | MUST (derived) | Only `200`: this client sends no range request. | rules "D2…" |

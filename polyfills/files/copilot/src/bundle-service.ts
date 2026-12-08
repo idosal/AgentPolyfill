@@ -10,7 +10,7 @@ import { FilesApp, mergeServerTables, type TargetMemory } from '../../core/src/a
 import { DEFAULT_TOOL_NAMES } from '../../core/src/identity.ts';
 import { keepSecret, settings } from '../../core/src/settings.ts';
 import { files } from './files-family.ts';
-import { askCopilot, result, VERSION, type Session } from './main.ts';
+import { askCopilot, sessionCwd, result, VERSION, type Session } from './main.ts';
 
 export type FilesSession = BundleSession & Session;
 type Invocation = { sessionId: string; signal?: AbortSignal };
@@ -137,7 +137,7 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
             }
             if (tool !== names.list && source?.owner !== owner.owner) continue;
             let approved = false;
-            const answer = await appFor(owner, table).call(tool, args, { meta: {}, revision: '2025-11-25', signal,
+            const answer = await appFor(owner, table).call(tool, args, { meta: {}, revision: '2025-11-25', signal, cwd: await sessionCwd(session),
                 async ask(...params) {
                     const answer = await ask(...params);
                     if ('action' in answer && answer.action === 'accept' && typeof args.server === 'string') {

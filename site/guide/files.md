@@ -1,6 +1,6 @@
 ---
 title: MCP Files (experimental)
-description: Experimental. Save the files your MCP servers’ tools return, outside the conversation.
+description: Send local files to MCP tools and save their downloads with your approval.
 ---
 
 # MCP Files
@@ -12,18 +12,11 @@ When it does, the plugin and the servers that work with it may stop working
 together until both follow.
 :::
 
-Some MCP tools make a file: an export, a report, an edited document. The File
-Uploads and Downloads extension lets a server hand one over by address, so its
-contents don’t pass through the conversation. AgentPolyfill implements the
-**download** side of
-[the draft at commit `8a859b8`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md).
-It doesn’t send files. The server also needs to offer the extension.
+A Files tool can accept a local file, return a download, or do both. Before calling it, the plugin shows the server, tool and arguments. For each upload it shows the full local path, size and type and asks permission to send the bytes to the server or storage it designates. Small files can travel inline. Larger batches use out-of-band storage when the server offers it. The model receives a receipt and the local paths of any downloads. File bytes and storage targets stay out of the conversation. [Pinned draft](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
 
 ## Install
 
-To use Files across your own servers, install it by name. The packages that
-install several AgentPolyfill plugins together leave it out. A plugin can also
-carry [Files for its own servers](./bundled-copies#files).
+A plugin can also carry Files for its own servers. [Bundled Files](./bundled-copies#files)
 
 ### Codex
 
@@ -36,8 +29,8 @@ Requires Codex 0.172+ and Node 20.3+. [Codex setup, settings and limits](https:/
 
 ### Pi
 
-Pi installs a package from Git only whole, so install Files from a clone of the repository,
-which has to stay:
+Files is experimental, so the AgentPolyfill Pi package leaves it out. Install it from a
+clone of the repository, which has to stay:
 
 ```sh
 git clone https://github.com/idosal/AgentPolyfill.git
@@ -89,8 +82,7 @@ Restart Hermes. It works with every server in your `mcp_servers` that offers the
 `plugins.entries.mcp-files.settings.servers` limits it to the ones you name, and `skip` leaves
 some out.
 
-Requires Hermes 0.23.4+ and Node 22+. You run `/mcp-files call shop export_orders {"note":"October"}`
-yourself, and answer in Hermes’s chooser: Hermes lets a plugin ask only from a command a person runs.
+Requires Hermes 0.23.4+ and Node 22+. The model can call a Files tool when Hermes provides a session question. You can also type `/mcp-files call shop export_orders {"note":"October"}` and answer in the chooser.
 [Hermes setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/hermes).
 
 ### Muse Code
@@ -117,7 +109,7 @@ from its directory. [Anthropic’s requirements](https://claude.com/docs/connect
 
 ## Try it
 
-Ask which of your MCP servers can return files. If one can, ask for a file from it:
+Ask which of your MCP servers offers Files. For a tool that accepts an attachment, name the local file you want to send. For example, ask your expenses server to attach `/work/receipt.pdf` to a claim. You can also ask for a download.
 
 > Export the October orders from shop as a file.
 

@@ -1,5 +1,7 @@
 ## What this is
 
+This copy can send a regular local file to a plugin tool. Its question shows the full path, size and type. Approval lets the server receive the file inline or name storage for its bytes. The model receives the outcome and any saved download paths.
+
 This is Files from AgentPolyfill, an [independent open-source project](https://github.com/idosal/AgentPolyfill).
 The plugin carrying this folder can save files returned by its MCP servers. The
 terminal shows the server, tool, arguments and destination before each transfer.

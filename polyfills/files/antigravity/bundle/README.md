@@ -1,5 +1,7 @@
 # Files in this plugin
 
+This copy can send a regular local file to a plugin tool. Its question shows the full path, size and type. Approval lets the server receive the file inline or name storage for its bytes. The model receives the outcome and any saved download paths.
+
 This plugin carries a copy of the experimental MCP Files extension from AgentPolyfill. When one of the plugin's MCP tools returns a file, Antigravity can save it on your computer. Your conversation receives the tool's result and the saved path. File contents stay out of the conversation.
 
 ## What runs on this machine

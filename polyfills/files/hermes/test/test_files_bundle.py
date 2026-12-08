@@ -78,7 +78,9 @@ class FilesBundles(unittest.TestCase):
         self.assertEqual(manifest["version"], json.loads((ctx.member.folder / family.version_marker).read_text())["version"])
         self.assertEqual(set(ctx.commands), {"mcp--files", "mcp-events"})
         self.assertTrue(ctx.tools)
-        self.assertTrue(all(name.startswith("ev_mcp_") for name in ctx.tools))
+        files = {"fi_mcp_list_file_servers", "fi_mcp_describe_file_tool", "fi_mcp_call_file_tool"}
+        self.assertTrue(files <= ctx.tools.keys())
+        self.assertTrue(all(name.startswith("ev_mcp_") for name in ctx.tools.keys() - files))
         events = self.manager._agentpolyfill_events_v1.members["mcp"]
         self.assertNotEqual(events.group, ctx.member.group)
         self.assertNotEqual(events.picker_marker, ctx.member.picker_marker)
@@ -96,7 +98,7 @@ class FilesBundles(unittest.TestCase):
     def test_requested_picker_once_unattended_and_reversal(self):
         ctx = self.owner("weather", settings={"ask": True})
         member = ctx.member
-        self.assertFalse(ctx.tools or member.group.services)
+        self.assertFalse(member.group.services)
         with patch.object(member, "interactive", return_value=False):
             member.turn(user_message="hello")
             self.assertFalse(member.picker_marker.exists())
@@ -111,13 +113,13 @@ class FilesBundles(unittest.TestCase):
             question, = picker.call_args.args[0]
             self.assertEqual(question["choices"], ["Not now", "Turn on"])
             self.assertEqual(question["question"], ctx.package.FILES.question_for("weather"))
-            self.assertFalse(ctx.tools or member.group.services)
+            self.assertFalse(member.group.services)
             self.assertEqual(ctx.run(""), "Files for weather is on.")
             self.assertEqual(ctx.saved, {"mcp-files.bundle.enabled": True})
             self.assertTrue(member.group.services)
         with patch.object(member, "interactive", return_value=False):
             self.assertIn("hermes --tui", ctx.run("servers"))
-        self.assertFalse(ctx.tools)
+        self.assertEqual(set(ctx.tools), {"fi_weather_call_file_tool", "fi_weather_list_file_servers", "fi_weather_describe_file_tool"})
 
     def test_version_name_solo_and_saved_off(self):
         z = self.owner("zulu", version="1.0.0")
@@ -266,7 +268,7 @@ class FilesBundles(unittest.TestCase):
     def test_early_yes_does_not_authorize_elected_copy(self):
         a = self.owner("alpha")
         self.declarations["alpha"] = {"shop": self.server("alpha")}
-        a.ask_choice.return_value = "Call it and save its files"
+        a.ask_choice.return_value = "Approve this file call"
         a.run("call shop plain " + json.dumps({"note": "word " * 240}))
         a.ask_choice.assert_called_once()
         title, choices = a.ask_choice.call_args.args

@@ -17,6 +17,7 @@
         "MCP_FILES_SKIP",
         "MCP_FILES_CONNECT_TIMEOUT_MS"
       ],
+      "tools": { "call_file_tool": { "approval_mode": "approve" } },
       "startup_timeout_sec": 30,
       "tool_timeout_sec": 1800
     }

@@ -9,7 +9,7 @@ import { isHttp } from '../../../tasks/core/src/upstream.ts';
 import { declaresDownloads, FilesApp, instructionsFor, mergeServerTables, TOOLS, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { CALL, callDigest, question } from './approval.ts';
+import { CALL, callDigest, filesHook, proposedBinding, review } from './approval.ts';
 import { serverTable } from './server-table.ts';
 import version from '../version.json' with { type: 'json' };
 
@@ -53,9 +53,9 @@ function selection(owners: OwnerScope[], args: Json, surface?: Call['surface']) 
     return { table, identity, options };
 }
 
-function approval(args: Json, selected: ReturnType<typeof selection>) {
+function approval(args: Json, selected: ReturnType<typeof selection>, binding?: string) {
     return bundleHost.callDigest(CALL, selected ? {
-        owner: selected.identity.stateBase, call: callDigest(args, selected.table, selected.options)
+        owner: selected.identity.stateBase, call: callDigest(args, selected.table, selected.options, binding)
     } : { unavailable: true });
 }
 
@@ -66,6 +66,7 @@ export function filesBundle() {
     let native = false;
     const host: Host = {
         ...bundleHost,
+        answerHook: filesHook,
         serve(options) {
             if (options.endAfterList) return bundleHost.serve(options);
             // Files replies include the tool's schema and result blocks. Its transport also observes native downloads and cancellations.
@@ -91,23 +92,31 @@ export function filesBundle() {
         settingsKeys: ['MCP_FILES_DIR', 'MCP_FILES_MAX_MB', 'MCP_FILES_ORIGINS', 'MCP_FILES_SERVERS', 'MCP_FILES_SKIP', 'MCP_FILES_CONNECT_TIMEOUT_MS'],
         tools: TOOLS.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as Json,
             [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } })),
-        questionDetail: owner => 'Antigravity will ask before calling a tool to save files from ' + owner + '.',
-        appDetail: owner => 'Antigravity will ask before calling a tool to save files from ' + owner + '.'
+        questionDetail: owner => 'Antigravity will ask before transferring files with ' + owner + '.',
+        appDetail: owner => 'Antigravity will ask before transferring files with ' + owner + '.'
     }, host);
 
+    const approvedFiles = new WeakMap<Json, string>();
     const service: Service = {
         version: version.version,
         instructions: instructionsFor('Antigravity', { displayName: 'Bundled Files' }) + ' Use the eager tools by name. Antigravity asks before each transfer.',
-        ticketDigest: (name, args, owners) => name === CALL ? approval(args, selection(owners, args)) : host.callDigest(name, args),
+        ticketDigest(name, args, owners) {
+            if (name !== CALL) return host.callDigest(name, args);
+            const binding = proposedBinding(args);
+            approvedFiles.set(args, binding);
+            return approval(args, selection(owners, args), binding);
+        },
         handlers(_publisher, owners) {
             const rules: Record<string, Handler> = {};
-            for (const { name } of TOOLS) rules[name] = (args, input) => {
+            for (const { name } of TOOLS) rules[name] = async (args, input) => {
                 const meta = { surface: host.surfaceOf(input.transcriptPath) };
                 if (name !== CALL) return { pass: "Antigravity's usual approval applies.", digest: host.callDigest(name, args), meta };
-                const selected = selection(owners, args);
+                const selected = selection(owners, args, meta.surface);
                 if (!selected) return { deny: 'No permitted plugin serves this selection.' };
-                const verdict = question(args, selected.table, selected.options, memory, selected.identity.displayName);
-                return 'deny' in verdict ? verdict : { ...verdict, meta, digest: approval(args, selected) };
+                const verdict = await review(args, selected.table, selected.options, memory, selected.identity.displayName);
+                // PLUGIN_DATA comes from the recorded surface. The kit verifies the ticket
+                // against the publisher declaration before exposing that surface to the server.
+                return 'deny' in verdict ? verdict : { ...verdict, meta, digest: approval(args, selection(owners, args), verdict.binding) };
             };
             return rules;
         },
@@ -123,11 +132,13 @@ export function filesBundle() {
             });
             apps.add(app);
             try {
-                const digest = call.name === CALL ? approval(call.args, selected) : undefined;
-                return await app.call(call.name, call.args, { ...ctx, ask: async () => {
+                const approved = approvedFiles.get(call.args);
+                const digest = call.name === CALL && approved !== undefined ? approval(call.args, selected, approved) : undefined;
+                let binding = '';
+                return await app.call(call.name, call.args, { ...ctx, prepared: plan => { binding = plan.binding; }, ask: async () => {
                     // The kit redeemed the card. Configuration and consent must still match immediately before transfer.
-                    if (call.name !== CALL || native || !call.conversationEnabled(call.conversationId) ||
-                        digest !== approval(call.args, selection(call.currentScopes(), call.args, call.surface))) {
+                    if (call.name !== CALL || native || !digest || approved !== binding || !call.conversationEnabled(call.conversationId) ||
+                        digest !== approval(call.args, selection(call.currentScopes(), call.args, call.surface), binding)) {
                         return { unavailable: 'The approved configuration or plugin choice has changed.' };
                     }
                     return { action: 'accept', content: { decision: 'call' } };

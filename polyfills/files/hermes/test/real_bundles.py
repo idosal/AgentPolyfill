@@ -73,7 +73,7 @@ class BundledGateway(unittest.TestCase):
         decisions.append("Do not call it")
         self.assertIn("not called", command("alpha-files call beta-shop export_orders"))
         self.assertFalse(calls())
-        decisions.append("Call it and save its files")
+        decisions.append("Approve this file call")
         result = command("alpha-files call beta-shop export_orders")
         self.assertIn("orders.csv", result)
         download, = (w.hermes_home / "bundled-files/beta/downloads").rglob("orders.csv")
