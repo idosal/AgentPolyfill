@@ -18,7 +18,9 @@ npx agentpolyfill add events
 | `help` | Show the hosts, polyfills and options. |
 | `version` | Print the package version. |
 
-Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. You see the command for your choices before you confirm. A run with no arguments offers the same guide on first setup and refreshes a configured plugin. For scripts and CI, name the polyfills on the command line. Use `--no-input` to turn off questions.
+Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. Each choice lists the hosts it applies to in your plugin. Files is available for Codex, Copilot CLI, Pi, OpenCode, Hermes, Antigravity and Muse Code. You see the command for your choices before you confirm.
+
+A run with no arguments offers the same guide on first setup and refreshes a configured plugin. For scripts and CI, name the polyfills on the command line. Use `--no-input` to turn off questions.
 
 The npm package reads setup files from its release by default. Use `--from` for a local checkout, `--ref` to pin a tag, branch or commit, and `--no-ref` to clear the plugin's pin.
 

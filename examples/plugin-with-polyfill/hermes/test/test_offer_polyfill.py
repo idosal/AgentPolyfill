@@ -14,6 +14,7 @@ import _offer_polyfill as offer
 
 EVENTS = 'mcp-events'
 SKILLS = 'mcp-skills'
+FILES = 'mcp-files'
 CMD = 'example-with-polyfill-polyfills'
 LIST = ['hermes', 'plugins', 'list', '--json']
 
@@ -173,10 +174,11 @@ class OfferTest(unittest.TestCase):
             if isinstance(self.bad_list, Exception):
                 raise self.bad_list
             return subprocess.CompletedProcess(args, 0, self.bad_list or json.dumps(self.rows), '')
-        self.assertIn(args, [install('events'), install('skills')])
+        packages = {tuple(install(folder)): name for folder, name in [('events', EVENTS), ('skills', SKILLS), ('files', FILES)]}
+        self.assertIn(tuple(args), packages)
         if self.install_fails:
             return subprocess.CompletedProcess(args, 1, 'Security scan flagged this plugin', '')
-        name = EVENTS if args == install('events') else SKILLS
+        name = packages[tuple(args)]
         self.rows.append(row(name))
         if self.activation:
             self.ctx.loaded.add(name)
@@ -266,12 +268,12 @@ class OfferTest(unittest.TestCase):
         self.assertEqual(len(self.ctx.questions), 1)
 
     def test_one_question_for_several_missing_names(self):
-        self.ctx.wants(EVENTS, SKILLS, EVENTS)
+        self.ctx.wants(EVENTS, SKILLS, FILES, EVENTS)
         self.tool()
         question, = self.ctx.questions
-        for name in [EVENTS, SKILLS]:
+        for name in [EVENTS, SKILLS, FILES]:
             self.assertIn(name, question[0])
-        self.assertEqual([c for c in self.calls if c != LIST], [install('events'), install('skills')])
+        self.assertEqual([c for c in self.calls if c != LIST], [install('events'), install('skills'), install('files')])
 
     def test_only_missing_and_known_names_reach_question_or_command(self):
         self.ctx.wants(EVENTS, SKILLS, '../../pwn', 'MCP-EVENTS', 'acme-release', 'mcp-events\n', None)

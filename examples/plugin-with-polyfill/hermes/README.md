@@ -37,6 +37,7 @@ additional Python packages.
 | `mcp-skills` | `skills` |
 | `mcp-server-cards` | `server-cards` |
 | `mcp-tasks` | `tasks` |
+| `mcp-files` | `files` |
 | `ard-discovery` | `ard` |
 
 Hermes has no Apps polyfill in this repository. Other advisory dependencies

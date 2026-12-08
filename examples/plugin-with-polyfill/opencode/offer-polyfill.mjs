@@ -24,6 +24,7 @@ const runFile = promisify(execFile)
 const folders = new Map([
   ['mcp-events', 'events'],
   ['mcp-skills', 'skills'],
+  ['mcp-files-opencode', 'files'],
   ['mcp-server-cards', 'server-cards'],
   ['ard-discovery', 'ard'],
 ])

@@ -24,7 +24,7 @@ and append it to both hook commands, for example
 `node ./offer-polyfill.mjs gate p`. The server command stays the same. Antigravity limits the complete
 tool name to 64 characters. Check your plugin with `agy plugin validate --strict .`.
 
-The available Antigravity plugins are `mcp-events`, `mcp-skills`,
+The available Antigravity plugins are `mcp-events`, `mcp-skills`, `mcp-files`,
 `mcp-server-cards` and `ard-discovery`. Other names are ignored. There is no
 Apps or Tasks plugin for this host in this repository.
 

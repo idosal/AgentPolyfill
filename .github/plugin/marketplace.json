@@ -32,7 +32,7 @@
     },
     {
       "name": "mcp-files",
-      "description": "Experimental. MCP Files, the download side: saves the files your MCP servers' tools return on your computer, outside the conversation, after you approve each call.",
+      "description": "Experimental. MCP Files sends local files to your MCP servers' tools and saves the files they return, outside the conversation. You approve each call.",
       "version": "0.1.1",
       "source": "./polyfills/files/copilot/plugin"
     }

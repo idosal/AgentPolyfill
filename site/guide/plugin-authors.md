@@ -20,8 +20,7 @@ npx agentpolyfill add events
 ```
 
 The polyfills are `events`, `skills`, `tasks`, `apps`, `server-cards`, `ard`
-and `files`. Files is experimental. The command bundles it only when you name
-it (`files` or, for example, `files@pi`). It is never offered or included by default.
+and `files`. The guided setup lists Files for each host that has a copy.
 
 Where the host can carry a copy, the command puts it in your plugin.
 “Can only offer” means the host can offer to install the full polyfill and
@@ -29,7 +28,7 @@ has no copy to bundle.
 
 | Host | Can bundle | Can bundle after its release | Can only offer | Built into the host |
 | --- | --- | --- | --- | --- |
-| [Claude Code](#claude-code) | Events, Server Cards, ARD | Apps | — | Skills (2.1.332 and later), Tasks |
+| [Claude Code](#claude-code) | Events, Server Cards, ARD | Apps | — | Skills (2.1.332 and later), Tasks, [Files for directory connectors (beta)](./files#claude-code) |
 | [Codex](#codex) | Events, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
 | [Copilot CLI](#copilot-cli) | Events, Tasks, Files, Server Cards, ARD | — | — | Skills |
 | [Pi](#pi) | Events, Apps, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
@@ -316,9 +315,10 @@ And for a polyfill your plugin offers:
 ## The offer
 
 Use `--offer` when you want the host to offer the full install. Pi can offer
-Events, Apps, Skills, Tasks and Server Cards. OpenCode can offer Events,
-Skills, Server Cards and ARD. On the other hosts, you can offer any of the
-nonexperimental families in the table above, including Apps on Claude Code
+Events, Apps, Skills, Tasks and Server Cards, which make up the Pi package. Files is
+experimental and left out of that package, so on Pi it can only be bundled. OpenCode can offer Events,
+Files, Skills, Server Cards and ARD. On the other hosts, you can offer any family
+with a plugin for that host, including Apps on Claude Code
 while it awaits release.
 
 The offer asks once for each missing polyfill. Claude Code can also
@@ -368,7 +368,7 @@ it skips. The common ones: a declaration that needs a value only the host can
 fill in, a path outside the plugin's folder, and a name that two plugins
 share. In Codex, the polyfills serve a plugin's local stdio servers that
 declare a `cwd` and its Streamable HTTP servers, except one that needs a
-sign-in Codex holds. The experimental Files polyfill serves plugin-shipped
+sign-in Codex holds. The Files polyfill serves plugin-shipped
 servers too, from 0.1.1 in Codex (HTTP: 0.1.2), Copilot CLI, Antigravity and
 Muse Code and from 0.2.0 in Hermes. Server Cards and ARD do not depend on
 where a server is declared.
@@ -553,7 +553,7 @@ Server Cards and Tasks together, and the question says so.
 - On Install it runs `pi install git:github.com/idosal/AgentPolyfill` and
   reloads the session when it is idle. Otherwise a notice says to run
   `/reload`.
-- If any of the five forms is already installed, it offers nothing. ARD is
+- If any of these forms is already installed, it offers nothing. ARD is
   installed from a clone and cannot be offered.
 - An RPC client can be unattended while Pi reports a dialog; the client has to
   put the question to a person.

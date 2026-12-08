@@ -28,7 +28,7 @@ Copy two files into your plugin and add one hook to its manifest.
 
 Use the names in the [Muse marketplace](../../../muse-marketplace.json).
 Events is `mcp-event-monitor`, Skills is `mcp-skill-reference`, Tasks is
-`mcp-task-monitor`, Server Cards is `mcp-server-cards` and ARD is
+`mcp-task-monitor`, Files is `mcp-files`, Server Cards is `mcp-server-cards` and ARD is
 `ard-discovery`. The catalog has no Apps plugin. The hook needs Node.js
 22.18 or later with its built-in SQLite module, and `muse` on the hook's
 PATH. There is no build step or package to install.

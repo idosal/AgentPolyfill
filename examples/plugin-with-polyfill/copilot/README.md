@@ -19,7 +19,7 @@ supplies. You need no build step.
 | [extensions/offer-polyfill/extension.mjs](extensions/offer-polyfill/extension.mjs) | The extension, copied as it is. |
 | [extensions/offer-polyfill/polyfills.json](extensions/offer-polyfill/polyfills.json) | The names your plugin wants, as a JSON array such as `["mcp-events"]`. Name them here only. |
 
-The Copilot marketplace offers `mcp-events`, `mcp-tasks`, `mcp-server-cards`
+The Copilot marketplace offers `mcp-events`, `mcp-tasks`, `mcp-files`, `mcp-server-cards`
 and `ard-discovery`. Several missing plugins share one question.
 
 ## Try it

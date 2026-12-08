@@ -27,6 +27,7 @@ Node.js 22+ or Bun. Apps needs a Chromium-based browser.
 
 Claude Code 2.1.332 added native Skills support in beta. See the
 [Skills migration instructions](./skills#claude-code) if upgrading.
+Claude supports [Files](./files#claude-code) in beta for connectors from its directory.
 
 ### Codex
 
@@ -41,11 +42,13 @@ codex plugin add mcp-events@agent-polyfill
 codex plugin add mcp-skills@agent-polyfill
 codex plugin add mcp-server-cards@agent-polyfill
 codex plugin add mcp-tasks@agent-polyfill
+codex plugin add mcp-files@agent-polyfill
 codex plugin add ard-discovery@agent-polyfill
 ```
 
 [Files](./files) implements a draft MCP extension that can change without notice.
 It is experimental, and [installed on its own](./files#install) in each host that has it.
+On Codex it requires Codex 0.172+ and Node.js 20.3+.
 
 ### Cursor IDE
 
@@ -66,14 +69,16 @@ With Pi 1.6.0 and Node.js 22+, install Apps, Events, Skills, Server Cards and Ta
 pi install git:github.com/idosal/AgentPolyfill
 ```
 
-Start `pi` to load them. For graphical Apps, run `/mcp-app` for the renderer setup instructions. For ARD or an individual extension, install from a
-clone. Pi loads local extensions in place, so keep the clone. Installing the
-same extension from both sources loads it twice.
+Start `pi` to load them. For graphical Apps, run `/mcp-app` for the renderer setup instructions.
+
+For ARD, Files (Pi 1.8+) or an individual extension, install from a clone. Pi loads local
+extensions in place, so keep the clone and use a single install source for each extension.
 
 ```sh
 git clone https://github.com/idosal/AgentPolyfill.git
 cd AgentPolyfill
 pi install ./polyfills/ard/pi/extension
+pi install ./polyfills/files/pi/extension
 ```
 
 ### OpenCode
@@ -85,6 +90,7 @@ you want, then reopen the project. Each command updates your global
 ```sh
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/events/opencode/plugin'
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/skills/opencode/plugin'
+opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/files/opencode/plugin'
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/server-cards/opencode/plugin'
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'
 ```
@@ -93,7 +99,7 @@ The plugins run in OpenCode’s server, which loads them for the terminal UI and
 for OpenCode Desktop. Events and Skills were also checked in Desktop. Server
 Cards and ARD were not.
 
-For Tasks, use OpenCode 2.4.1+ and [load the plugin from a clone](./tasks#opencode).
+Files requires OpenCode 2.4.1+. For Tasks, use OpenCode 2.4.1+ and [load the plugin from a clone](./tasks#opencode).
 Tasks was checked in the terminal and in OpenCode Desktop 2.4.2.
 
 ### Antigravity
@@ -105,6 +111,7 @@ Tested with App 2.35.1 and CLI 1.5.17.
 ```sh
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/antigravity/plugin
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/antigravity/plugin
+agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/antigravity/plugin
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/antigravity/plugin
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/antigravity/plugin
 ```
@@ -122,11 +129,12 @@ git clone https://github.com/idosal/AgentPolyfill.git
 copilot plugin marketplace add ./AgentPolyfill
 copilot plugin install mcp-events@agent-polyfill
 copilot plugin install mcp-tasks@agent-polyfill
+copilot plugin install mcp-files@agent-polyfill
 copilot plugin install mcp-server-cards@agent-polyfill
 copilot plugin install ard-discovery@agent-polyfill
 ```
 
-Start Copilot with `copilot --experimental` for Events and Tasks. Server Cards and ARD
+Start Copilot with `copilot --experimental` for Events, Files and Tasks. Server Cards and ARD
 run in standard mode and require Node.js 20+.
 
 ### Hermes Agent
@@ -137,11 +145,12 @@ Tested with Hermes Agent v0.23.4.
 ```sh
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 hermes plugins install idosal/AgentPolyfill/polyfills/skills/hermes/plugin --enable
+hermes plugins install idosal/AgentPolyfill/polyfills/files/hermes/plugin --enable
 hermes plugins install idosal/AgentPolyfill/polyfills/server-cards/hermes/plugin --enable
 hermes plugins install idosal/AgentPolyfill/polyfills/ard/hermes/plugin --enable
 ```
 
-Events, Skills, Tasks and Files use eligible servers from your profile’s `mcp_servers`.
+Files requires Node.js 22+. Events, Skills, Tasks and Files use eligible servers from your profile’s `mcp_servers`.
 For these plugins, `settings.servers` limits the servers to those named and
 `settings.skip` excludes named servers. Grant `allow_gateway_injection` if Events
 should wake the session.
@@ -171,8 +180,9 @@ codex mcp add mcp-events-t3 -- node "$PWD/AgentPolyfill/polyfills/events/t3/plug
 Select **Restart agent session** in T3 Code. The [adapter README](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/t3)
 covers thread wake-ups and removal.
 
-For Tasks, choose Pi as the thread’s provider and install the
-[Pi Tasks extension](./tasks#t3-code-with-pi).
+For [Files](./files#pi) or [Tasks](./tasks#t3-code-with-pi), choose Pi as the
+thread’s provider. Tasks comes with the [Pi package](#pi); install Files on its own
+from a clone.
 
 ### Muse Code
 
@@ -256,11 +266,12 @@ The host handles the connection and any required sign-in.
 | [Skills](./skills#try-it) | Load Hugging Face’s local-model skill to choose a quantization for a 7B model. |
 | [Apps](./apps#try-it) | Open a game from the arcade MCP server in the Claude Code terminal. |
 | [Tasks](./tasks#try-it) | Start a task-capable tool, keep working, and read the result when it finishes. |
+| [Files](./files#try-it) | Ask a connected server to export a report and review the call before saving the file. |
 | [ARD](./ard#try-it) | Look up the MCP servers Buildkite publishes through its domain. |
 
 ## Servers behind a sign-in
 
-Events, Skills and Apps plugins that connect to a server independently cannot
+Events, Files, Skills and Apps plugins that connect to a server independently cannot
 reuse OAuth credentials held by the host. Support for configured headers and
 environment variables varies by adapter. See the [connection details](./how-it-works)
 and [security guide](./security). ARD registry searches send your query to the
@@ -289,7 +300,7 @@ it, `/plugin uninstall mcp-skills@agent-polyfill` removes it
 ([Skills](./skills#claude-code)).
 
 In Codex, remove the plugin: `codex plugin remove mcp-events@agent-polyfill`,
-and the same for `mcp-skills`, `mcp-server-cards`, `mcp-tasks` and `ard-discovery`.
+and the same for `mcp-files`, `mcp-skills`, `mcp-server-cards`, `mcp-tasks` and `ard-discovery`.
 
 **Cursor IDE.** To remove the local plugin, move the `mcp-server-cards` folder out of `~/.cursor/plugins/local/` and restart Cursor. Manage any servers you previously installed separately in **Customize → MCPs**.
 
@@ -308,6 +319,7 @@ folder you installed from:
 |---|---|---|
 | Apps | `MCP_APPS_OFF=1` | `pi remove ./polyfills/apps/pi` |
 | Events | `MCP_EVENTS_OFF=1` | `pi remove ./polyfills/events/pi/extension` |
+| Files | `MCP_FILES_OFF=1` | `pi remove ./polyfills/files/pi/extension` |
 | Skills | `MCP_SKILLS_OFF=1` | `pi remove ./polyfills/skills/pi/extension` |
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1` | `pi remove ./polyfills/server-cards/pi/extension` |
 | Tasks | `MCP_TASKS_OFF=1` | `pi remove ./polyfills/tasks/pi/extension` |
@@ -332,6 +344,7 @@ the plugin option `{"off": true}`), or remove the plugin with
 | | Off without uninstalling | Remove |
 |---|---|---|
 | Events | `MCP_EVENTS_OFF=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/events/opencode/plugin'` |
+| Files | `MCP_FILES_OFF=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/files/opencode/plugin'` |
 | Skills | `MCP_SKILLS_OFF=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/skills/opencode/plugin'` |
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/server-cards/opencode/plugin'` |
 | ARD discovery | `ARD_DISCOVERY_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'` |
@@ -361,12 +374,13 @@ OpenCode to remove each one first (`server_cards_remove_mcp_server` or
 
 In Antigravity, disable or uninstall the plugin
 (`agy plugin disable mcp-events`, `agy plugin uninstall mcp-events`, and the
-same for `mcp-skills`, `mcp-server-cards` and `ard-discovery`), or use its
+same for `mcp-files`, `mcp-skills`, `mcp-server-cards` and `ard-discovery`), or use its
 own setting, in the environment Antigravity starts in:
 
 | | Off without uninstalling | Remove |
 |---|---|---|
 | Events | `MCP_EVENTS_OFF=1`, or `{"MCP_EVENTS_OFF": "1"}` in `~/.gemini/agentpolyfill/mcp-events/settings.json` | `agy plugin uninstall mcp-events` |
+| Files | `agy plugin disable mcp-files` | `agy plugin uninstall mcp-files` |
 | Skills | `MCP_SKILLS_DISABLED=1`, or `"off": true` in `~/.gemini/agentpolyfill/mcp-skills/settings.json` | `agy plugin uninstall mcp-skills` |
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1` | `agy plugin uninstall mcp-server-cards` |
 | ARD discovery | `ARD_DISCOVERY_DISABLED=1` | `agy plugin uninstall ard-discovery` |
@@ -386,6 +400,7 @@ disable or uninstall the plugin:
 | | Off without uninstalling | Remove |
 |---|---|---|
 | Events | `MCP_EVENTS_OFF=1`, or `copilot plugin disable mcp-events@agent-polyfill` | `copilot plugin uninstall mcp-events@agent-polyfill` |
+| Files | `MCP_FILES_OFF=1`, or `copilot plugin disable mcp-files@agent-polyfill` | `copilot plugin uninstall mcp-files@agent-polyfill` |
 | Tasks | `MCP_TASKS_OFF=1`, or `copilot plugin disable mcp-tasks@agent-polyfill` | `copilot plugin uninstall mcp-tasks@agent-polyfill` |
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1`, or `copilot plugin disable mcp-server-cards@agent-polyfill` | `copilot plugin uninstall mcp-server-cards@agent-polyfill` |
 | ARD discovery | `ARD_DISCOVERY_DISABLED=1`, or `copilot plugin disable ard-discovery@agent-polyfill` | `copilot plugin uninstall ard-discovery@agent-polyfill` |
@@ -403,6 +418,7 @@ In Hermes, use the host's own switches:
 | | Off without uninstalling |
 |---|---|
 | Events | `hermes plugins disable mcp-events` |
+| Files | `hermes plugins disable mcp-files` |
 | Skills | `hermes plugins disable mcp-skills` |
 | Server Cards | `hermes plugins disable mcp-server-cards` |
 | ARD discovery | `hermes plugins disable ard-discovery` |

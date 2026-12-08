@@ -56,13 +56,12 @@ turn the copy off.
 
 ### Files
 
-Files saves downloads returned by the plugin's tools. Before a call that
-can save a file, the host shows you the server, tool and arguments and asks
-you to approve the transfer. In Muse Code, type the phrase shown for that
-call. An approved call can contact the server and download addresses it
-returns, within the copy's limits. Your conversation gets the result and
-the saved path. The file stays on your computer. Files never uploads,
-opens or runs it.
+Files lets a plugin's tools receive a local file or return a download. Before
+each call, you see the server, tool and arguments, including the path, size and
+type of each file to send. In Muse Code, type the phrase shown to approve the call.
+The tool can then receive the files you approved or return downloads to save.
+Your conversation gets the result and the paths of saved downloads. Files
+leaves downloads on your computer without opening or running them.
 
 ### Server Cards
 

@@ -30,16 +30,18 @@ def run(argv, steps):
                     found = transcript.find(prompt.encode(), offset)
                     if found < 0:
                         break
-                    offset = found + len(prompt.encode())
                     if isinstance(keys, list):
-                        menu = transcript[:found].rsplit(b'Enter confirms.', 1)[-1]
+                        menu = transcript[found:]
                         labels = re.findall(rb'\[ \] ([a-z-]+) \(', menu)
+                        if not all(label.encode() in labels for label in keys):
+                            break
                         cursor, strokes = 0, ''
                         for label in keys:
                             index = labels.index(label.encode())
                             strokes += ('j' if index >= cursor else 'k') * abs(index - cursor) + ' '
                             cursor = index
                         keys = strokes + '\r'
+                    offset = found + len(prompt.encode())
                     os.write(master, keys.encode())
                     steps.pop(0)
             elif child.poll() is not None:

@@ -26,7 +26,7 @@ const root = fileURLToPath(new URL('.', import.meta.url))
 const gemini = join(homedir(), '.gemini')
 const folder = join(gemini, 'agentpolyfill', 'plugin-offers')
 const record = join(folder, 'offered.json')
-const extensions = { 'mcp-events': 'events', 'mcp-skills': 'skills', 'mcp-server-cards': 'server-cards', 'ard-discovery': 'ard' }
+const extensions = { 'mcp-events': 'events', 'mcp-skills': 'skills', 'mcp-files': 'files', 'mcp-server-cards': 'server-cards', 'ard-discovery': 'ard' }
 const url = name => 'https://github.com/idosal/AgentPolyfill/tree/main/polyfills/' + extensions[name] + '/antigravity/plugin'
 const manual = name => 'agy plugin install ' + url(name)
 const nameOK = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]*$/.test(value)

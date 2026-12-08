@@ -30,42 +30,43 @@ const HOSTS = {
     title: 'Claude Code', manifest: '.claude-plugin/plugin.json', source: 'hooks/offer-polyfill.ts', setup: claude,
     check: 'claude plugin validate',
     names: { events: 'mcp-events', apps: 'mcp-apps-cli', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery' },
-    native: { skills: 'Claude Code 2.1.332 and later includes Skills', tasks: 'Claude Code runs server tasks itself' },
+    native: { skills: 'Claude Code 2.1.332 and later includes Skills', tasks: 'Claude Code runs server tasks itself', files: 'Claude supports file transfers in beta for connectors from its directory' },
   },
   // Antigravity needs the root module. Codex and OpenCode can use another path.
   antigravity: {
     title: 'Antigravity', manifest: 'plugin.json', explicit: true, beside: ['hooks.json', 'mcp_config.json'],
     source: 'offer-polyfill.mjs', fixed: true, setup: antigravity, check: 'agy plugin validate --strict',
-    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery' },
+    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery', files: 'mcp-files' },
     native: { apps: 'the Antigravity App renders MCP Apps itself' },
   },
   codex: {
     title: 'Codex', manifest: '.codex-plugin/plugin.json', source: 'offer-polyfill.mjs', setup: codex,
-    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', tasks: 'mcp-tasks', ard: 'ard-discovery' },
+    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', tasks: 'mcp-tasks', ard: 'ard-discovery', files: 'mcp-files' },
   },
   copilot: {
     title: 'Copilot CLI', manifest: 'plugin.json', explicit: true, source: 'extensions/offer-polyfill/extension.mjs', setup: copilot,
-    names: { events: 'mcp-events', tasks: 'mcp-tasks', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery' },
+    names: { events: 'mcp-events', tasks: 'mcp-tasks', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery', files: 'mcp-files' },
     native: { skills: 'Copilot CLI advertises Skills itself' },
   },
   pi: {
     title: 'Pi', manifest: 'package.json', detect: pkg => Object.hasOwn(pkg, 'pi'), source: 'offer-polyfill.ts', setup: pi,
+    // Files is experimental and left out of the Pi package, which is what the offer installs.
     names: { apps: 'apps', events: 'events', skills: 'skills', 'server-cards': 'server-cards', tasks: 'tasks' },
-    aliases: { 'agentpolyfill-pi-apps': 'apps', 'mcp-server-cards-pi': 'server-cards', 'mcp-tasks-pi': 'tasks' },
+    aliases: { 'agentpolyfill-pi-apps': 'apps', 'mcp-server-cards-pi': 'server-cards', 'mcp-tasks-pi': 'tasks', 'mcp-files-pi': 'files' },
   },
   opencode: {
     title: 'OpenCode', manifest: 'package.json', explicit: true, source: 'offer-polyfill.mjs', setup: opencode,
-    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery' },
+    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery', files: 'mcp-files-opencode' },
   },
   muse: {
     title: 'Muse Code', manifest: '.muse-plugin/plugin.json', source: 'hooks/offer-polyfill.mjs', fixed: true, setup: muse,
     check: 'muse plugins validate',
-    names: { events: 'mcp-event-monitor', skills: 'mcp-skill-reference', 'server-cards': 'mcp-server-cards', tasks: 'mcp-task-monitor', ard: 'ard-discovery' },
+    names: { events: 'mcp-event-monitor', skills: 'mcp-skill-reference', 'server-cards': 'mcp-server-cards', tasks: 'mcp-task-monitor', ard: 'ard-discovery', files: 'mcp-files' },
   },
   hermes: {
     title: 'Hermes Agent', manifest: 'plugin.yaml', beside: ['__init__.py'], source: '_offer_polyfill.py', fixed: true,
     owner: 'Hermes', setup: hermes, check: 'hermes plugins validate',
-    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', tasks: 'mcp-tasks', ard: 'ard-discovery' },
+    names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', tasks: 'mcp-tasks', ard: 'ard-discovery', files: 'mcp-files' },
   },
 }
 
@@ -75,9 +76,6 @@ for (const host of Object.values(HOSTS)) {
   for (const [form, name] of Object.entries(host.names)) FORMS.set(form, form).set(name, form)
   for (const [name, form] of Object.entries(host.aliases || {})) FORMS.set(name, form)
 }
-// Files is experimental. It can be bundled by name where a copy exists, and it is never offered.
-const BUNDLE_ONLY = ['files']
-for (const form of BUNDLE_ONLY) FORMS.set(form, form)
 const EXTENSIONS = ['events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files'].filter(form => FORMS.has(form))
 for (const form of FORMS.values()) if (!EXTENSIONS.includes(form)) EXTENSIONS.push(form)
 
@@ -338,7 +336,6 @@ function closest(name) {
 function missing(id, form, names = Object.keys(HOSTS[id].names)) {
   const host = HOSTS[id]
   if (host.native?.[form]) return `${host.title} needs no polyfill for ${form}: ${host.native[form]}.`
-  if (BUNDLE_ONLY.includes(form)) return `${host.title} has no bundled copy of ${form} in this source. ${form[0].toUpperCase() + form.slice(1)} is experimental, so it is bundled where a copy exists and never offered.`
   return `${host.title} has no polyfill for ${form}. It has ${names.join(', ')}.`
 }
 
@@ -346,7 +343,7 @@ function missing(id, form, names = Object.keys(HOSTS[id].names)) {
 async function hostForms(id, source) {
   const names = Object.keys(HOSTS[id].names)
   for (const form of EXTENSIONS) {
-    if (names.includes(form) || BUNDLE_ONLY.includes(form)) continue
+    if (names.includes(form)) continue
     if (await bundleManifest(source, form, id).catch(() => undefined)) names.push(form)
   }
   return names
@@ -827,7 +824,7 @@ async function withTerminal(ask) {
     return keys.shift()
   }
 
-  async function select(question, rows, note) {
+  async function select(question, rows) {
     console.log(question)
     console.log('Move with the arrow keys or j/k. Space selects, a selects all, and Enter confirms.')
     const selected = new Set()
@@ -843,10 +840,6 @@ async function withTerminal(ask) {
         const line = (index === focus ? '> ' : '  ') + (selected.has(index) ? '[x] ' : '[ ] ') + row.label
         console.log(colour && index === focus ? '\x1b[36m' + line + '\x1b[0m' : line)
         height += Math.ceil(line.length / (output.columns || 80))
-      }
-      if (note) {
-        console.log(note)
-        height += Math.ceil(note.length / (output.columns || 80))
       }
       const { text, key } = await next()
       if (key.name === 'return' || key.name === 'enter') return rows.filter((_, index) => selected.has(index))
@@ -929,13 +922,12 @@ async function guided(dir, files, base, unsure, recorded, opts, args) {
     for (const { available } of hosts.values()) for (const form of available.keys()) forms.add(form)
     const rows = []
     for (const form of forms) {
-      if (BUNDLE_ONLY.includes(form)) continue
       const pairs = [...hosts].filter(([id, info]) => opts.offer ? Object.hasOwn(HOSTS[id].names, form) :
         info.available.has(form) || (!opts['no-offer'] && info.offers.includes(form)))
       if (pairs.length) rows.push({ form, pairs, label: form + ' (' + pairs.map(([id]) => HOSTS[id].title).join(', ') + ')' })
     }
     if (!rows.length) throw Error('There are no polyfills to choose for these hosts and options. Nothing was changed.')
-    const chosen = await select("Which polyfills does your plugin's MCP server use?", rows, 'Files is experimental. Add it by name.')
+    const chosen = await select("Which polyfills does your plugin's MCP server use?", rows)
     if (!chosen.length) throw Error(`Name a polyfill to add it, for example:\n\n    ${command('add', ['events', ...located(opts)])}`)
     const replay = chosen.map(({ form, pairs }) => form + '@' + pairs.map(([id]) => id).join(','))
     replay.push(...args)

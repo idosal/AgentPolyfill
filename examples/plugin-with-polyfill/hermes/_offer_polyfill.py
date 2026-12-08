@@ -21,7 +21,7 @@ from contextlib import contextmanager
 
 # Hermes's plugin ids and their directories in this publisher's repository.
 EXTENSIONS = {'mcp-events': 'events', 'mcp-skills': 'skills', 'mcp-server-cards': 'server-cards',
-              'mcp-tasks': 'tasks', 'ard-discovery': 'ard'}
+              'mcp-tasks': 'tasks', 'mcp-files': 'files', 'ard-discovery': 'ard'}
 NAME = re.compile(r'[a-z0-9][a-z0-9-]*')
 PUBLISHER = 'AgentPolyfill (github.com/idosal/AgentPolyfill, an independent community project)'
 CHOICES = ('Not now', 'Install')

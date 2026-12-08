@@ -37,7 +37,8 @@ function world(t) {
   const env = { HOME: home, PATH: bin }
   const cli = join(bin, 'agy')
   write(join(home, 'rows'), [])
-  write(join(home, 'packages'), { [url('events')]: row(home, 'mcp-events'), [url('skills')]: row(home, 'mcp-skills') })
+  write(join(home, 'packages'), { [url('events')]: row(home, 'mcp-events'), [url('skills')]: row(home, 'mcp-skills'),
+    [url('files')]: row(home, 'mcp-files') })
   writeFileSync(cli, `#!/usr/bin/env node
 const fs = require('node:fs'), p = require('node:path')
 const file = name => p.join(process.env.HOME, name)
@@ -190,13 +191,13 @@ test('a workspace copy from another source counts even if the CLI omits it', asy
 })
 
 test('matching is exact; several missing polyfills share one card', async t => {
-  const w = world(t), p = w.plugin('some-plugin', ['mcp-events', 'mcp-skills', 'mcp-events'])
+  const w = world(t), p = w.plugin('some-plugin', ['mcp-events', 'mcp-skills', 'mcp-files', 'mcp-events'])
   w.rows([row(w.home, 'acme-mcp-events')])
   await p.start()
   const card = await p.gate()
-  assert.match(card.reason, /mcp-events.*mcp-skills/)
+  assert.match(card.reason, /mcp-events.*mcp-skills.*mcp-files/)
   p.call(card.overwrite)
-  assert.deepEqual(w.installs().map(args => args[2]), [url('events'), url('skills')])
+  assert.deepEqual(w.installs().map(args => args[2]), [url('events'), url('skills'), url('files')])
 })
 
 test('invalid, unsupported and already installed names never reach the card or an install', async t => {

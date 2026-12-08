@@ -28,7 +28,7 @@ function world(names = ['mcp-events']) {
     async reload() {
       w.reloads++
       for (const [, , , spec] of w.ran) {
-        const id = ({ [target('events')]: 'mcp-events', [target('skills')]: 'mcp-skills',
+        const id = ({ [target('events')]: 'mcp-events', [target('skills')]: 'mcp-skills', [target('files')]: 'mcp-files-opencode',
           [target('server-cards')]: 'mcp-server-cards', [target('ard')]: 'ard-discovery' })[spec]
         w.rows.push(row(id, pkg(spec)))
       }
@@ -149,13 +149,13 @@ test('a plugin whose name only ends like the polyfill is distinct', async () => 
 })
 
 test('one choice installs each missing polyfill once', async () => {
-  const w = world(['mcp-events', 'mcp-skills', 'ard-discovery', 'mcp-server-cards', 'mcp-skills'])
+  const w = world(['mcp-events', 'mcp-skills', 'ard-discovery', 'mcp-server-cards', 'mcp-files-opencode', 'mcp-skills'])
   w.rows.push(row('mcp-events', pkg('elsewhere')))
   await w.offer()
   assert.equal(w.questions.length, 1)
   assert.doesNotMatch(w.question(), /mcp-events/)
-  for (const name of ['mcp-skills', 'ard-discovery', 'mcp-server-cards']) assert.ok(w.question().includes(name))
-  assert.deepEqual(w.specs(), ['skills', 'ard', 'server-cards'].map(f => ['plugin', 'add', target(f)]))
+  for (const name of ['mcp-skills', 'ard-discovery', 'mcp-server-cards', 'mcp-files-opencode']) assert.ok(w.question().includes(name))
+  assert.deepEqual(w.specs(), ['skills', 'ard', 'server-cards', 'files'].map(f => ['plugin', 'add', target(f)]))
 })
 
 test('invalid, unknown, Tasks and Apps names never reach the dialog or a command', async () => {

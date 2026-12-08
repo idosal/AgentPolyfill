@@ -31,7 +31,7 @@ void offerPolyfills(context)
 ```
 
 The array is the only place you name the polyfills your plugin wants.
-It accepts `mcp-events`, `mcp-skills`, `mcp-server-cards` and
+It accepts `mcp-events`, `mcp-skills`, `mcp-files-opencode`, `mcp-server-cards` and
 `ard-discovery`. Tasks needs a clone. Apps has no OpenCode package.
 The module needs no build step or additional dependencies.
 

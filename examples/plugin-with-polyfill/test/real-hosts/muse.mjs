@@ -4,7 +4,7 @@ import { command, owner, repo, short, tools } from './common.mjs';
 import { withRpc } from './rpc.mjs';
 export const takeover = 'files';
 const expected = { ...tools, events: [...tools.events, 'list_events', 'wait_for_event', 'prepare_watch', 'read_notice', 'stop_watch'],
-    tasks: ['cancel_task', 'check_task', 'list_task_tools', 'reply_to_task_choice', 'run_task'], ard: ['ard_copy_discover'] };
+    tasks: ['cancel_task', 'check_task', 'list_task_tools', 'reply_to_task_choice', 'reply_to_task_text', 'run_task'], ard: ['ard_copy_discover'] };
 export function prepare(c) {
     c.validate(() => command(c.bin, ['plugins', 'validate', c.installed]));
     command(c.bin, ['plugins', 'install', c.installed]); command(c.bin, ['plugins', 'approve', owner]);
