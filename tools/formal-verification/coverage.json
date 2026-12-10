@@ -53,6 +53,9 @@
       "opencode": {
         "directory": "opencode/model"
       },
+      "messages": {
+        "directory": "imessage/model"
+      },
       "views": {
         "directory": "claude-code/model"
       },
@@ -71,6 +74,11 @@
         "source": "opencode/tui.tsx",
         "regression": "opencode/test/views.test.mjs",
         "realHostRegression": "opencode/test/terminal.test.mjs"
+      },
+      "imessage": {
+        "suite": "messages",
+        "source": "imessage/direct-replies.mjs",
+        "regression": "imessage/test/direct-replies.test.mjs"
       },
       "claude-code": {
         "suite": ["views", "bundled"],

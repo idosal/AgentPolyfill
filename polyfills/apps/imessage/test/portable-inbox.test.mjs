@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { portableInbox } from '../portable-inbox.mjs';
+
+test('portable admission, pending work and cursor restore together within one configuration', t => {
+    const dir = mkdtempSync(join(tmpdir(), 'portable-inbox-'));
+    const db = new DatabaseSync(join(dir, 'receipts.sqlite'));
+    t.after(() => { db.close(); rmSync(dir, {recursive:true,force:true}); });
+    const config = {socket:join(dir,'agent.sock'),chatId:'fixture'};
+    const store = () => portableInbox(db, config);
+    const first = store();
+    assert.equal(statSync(join(dir,'portable-inbox.key')).mode & 0o777, 0o600);
+    const owner = {scope:'one',epoch:'epoch',grant:'grant',watch:'watch'};
+    first.pair(owner);
+    const item = seq => ({id:'id-' + seq,seq,content:'private',guid:'guid-' + seq,time:Date.now()});
+    for (let seq=1;seq<=66;seq++) assert.equal(first.admit('hash-' + seq,item(seq),60000),true);
+    assert.equal(first.admit('hash-66',item(67),60000),false);
+    first.retire(65);
+    first.admit('expired',item(67),-1);
+    const saved = store().restore();
+    assert.deepEqual(saved.owner,owner);
+    assert.equal(saved.seq,67);
+    assert.deepEqual(saved.pending.map(x=>x.seq),Array.from({length:61},(_,i)=>i+4).concat(66));
+    const moved = portableInbox(db,{...config,chatId:'other'});
+    assert.equal(moved.restore(),undefined);
+    assert.equal(store().restore(),undefined);
+    first.pair(owner);
+    first.reset();
+    assert.equal(store().restore(),undefined);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM portable_pending').get().n,0);
+});

@@ -63,3 +63,50 @@ test('closing a view while its opening review is pending cancels the review and 
         assert.deepEqual(routes, ['/pi/review']);
     } finally { parent.abort(); decision.resolve(false); }
 });
+
+// Opening the first view starts Chrome, which a cold machine can take longer
+// to do than a routine request is given.
+function openingNative() {
+    return {tool:{_meta:{ui:{resourceUri:uri}}}, current:() => true, hasResources:false,
+        resource:async () => ({contents:[{uri}]})};
+}
+function answerAfter(ms, signal) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve(Response.json({ok:true, csp:{}})), ms);
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, {once:true});
+    });
+}
+
+test('an open that outlasts a routine request still opens within the startup limit', {timeout:8000}, async t => {
+    const options = helperOptions(t, ready + 'setInterval(() => {}, 60000);');
+    // Every request's own limit runs out after 20 ms; opening answers after 200 ms.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    t.mock.method(AbortSignal, 'timeout', () => timeout(20));
+    t.mock.method(globalThis, 'fetch', async (url, {signal}) =>
+        new URL(url).pathname === '/open' ? answerAfter(200, signal) : Response.json({ok:true, csp:{}}));
+    let closed;
+    const view = await openRenderer({...options, native:openingNative(), onChild:p => {closed = p;}, confirmOpen:() => true});
+    try {
+        assert.ok(view);
+    } finally {
+        view?.close();
+        await closed;
+    }
+});
+
+test('the startup limit still ends an open that never answers', {timeout:8000}, async t => {
+    const options = helperOptions(t, ready + 'setInterval(() => {}, 60000);');
+    t.mock.timers.enable({apis:['setTimeout']});
+    const opening = Promise.withResolvers();
+    t.mock.method(globalThis, 'fetch', async (url, {signal}) => {
+        if (new URL(url).pathname !== '/open') return Response.json({ok:true, csp:{}});
+        opening.resolve();
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+    });
+    let closed;
+    const view = openRenderer({...options, native:openingNative(), onChild:p => {closed = p;}, confirmOpen:() => true});
+    await opening.promise;
+    t.mock.timers.tick(30000);
+    await assert.rejects(view, /startup timed out/);
+    await closed;
+});

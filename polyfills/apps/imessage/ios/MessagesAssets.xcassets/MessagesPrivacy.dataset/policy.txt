@@ -1,0 +1,13 @@
+AgentPolyfill for Messages privacy policy
+
+The included Budget Allocator example uses sample numbers stored in the extension. Opening it requires no account.
+
+When you open a direct reply, the extension checks that the message belongs to the approved conversation. A device key and connection information are stored in the iOS Keychain. The extension contacts the MCP server you approved to request the original interface. The server receives the requested resource identifier and ordinary connection information such as your IP address. The extension supplies the captured tool input and result to the isolated interface on your device. The direct viewer prevents that interface from making external network requests.
+
+The sender’s agent, its messaging provider and Apple Messages participate in delivery. The agent and its configured services may process the original prompt, tool input and result. The delivery provider receives routing information, the visible caption, any supplied preview and the protected reply payload. A caption or preview is visible message content. Each operator controls its own retention and deletion practices.
+
+If you enter a session link or pair an optional gateway, that gateway delivers and can store session data, tool results and previews. The app connects to the gateway you choose. Approved external services may receive requests while their interface is open. Review the server address and only connect to services you trust.
+
+The extension includes no advertising or analytics SDK. You can remove a gateway connection with Unpair. You can delete individual messages in Messages. To remove copies held by an agent, server, gateway or delivery service, contact its operator. Removing a message from your phone does not erase another participant’s copy.
+
+For product support, visit https://agentpolyfill.com/guide/messages-support. Please leave message contents, private server links and credentials out of public reports.
