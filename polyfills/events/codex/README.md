@@ -258,11 +258,20 @@ upstreams need. For simultaneous direct webhooks, forward each owner's
 potential serving launcher. Use uppercase and replace hyphens with
 underscores. Push and poll need no receiver.
 
-An enabled full `mcp-events` plugin from any marketplace takes precedence.
+When Codex confirms an enabled full `mcp-events` plugin from any marketplace, it takes precedence.
 All bundles then list zero tools and ask nothing. An unverifiable owner or
 plugin list, or `MCP_EVENTS_OFF=1`, also keeps a bundle inactive. Full plugin
 version 0.2.0 or newer can discover plugin servers with its own configuration
 and filters. Start a new session after changing the enabled plugins.
+
+The helper checks local installations with `codex plugin marketplace list --json`
+and `codex plugin list --json --marketplace <name>`. When an account copy can
+affect which plugin serves Events, the helper answers the MCP handshake while
+Codex confirms that installation. If the account lists an enabled full plugin before
+its files arrive, the local copy yields as soon as Codex returns that result.
+A cached folder alone cannot authorize a copy.
+Codex 0.172 refreshes an open thread's tool list after confirmation when
+`features.mcp_tool_list_changed` is enabled.
 
 Codex refuses `codex plugin list` when it cannot load one configured
 marketplace, for example a local one whose folder was deleted. The helper

@@ -24,6 +24,7 @@ async function installation(t: TestContext, owners = ['alpha', 'beta']) {
 const read = name => JSON.parse(readFileSync(process.env.CODEX_HOME+'/'+name));
 const [kind, op, key] = process.argv.slice(2);
 if (kind === 'queue') { appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({args:process.argv.slice(2)})+'\\n'); console.log('Queued message'); }
+else if (kind === 'plugin' && op === 'marketplace') console.log(JSON.stringify({ marketplaces: read('plugins.json').installed.map(p => ({name:p.marketplaceName})) }));
 else if (kind === 'plugin') console.log(JSON.stringify(read('plugins.json')));
 else { const rows = read('rows.json'); console.log(JSON.stringify(op === 'list' ? rows : rows.find(r => r.name === key))); }
 `, { mode: 0o700 });

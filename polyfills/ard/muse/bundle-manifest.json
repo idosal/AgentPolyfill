@@ -12,7 +12,7 @@
     {
       "from": "bundle/ard-bundle.mjs",
       "to": "ard-bundle.mjs",
-      "sha256": "cf30494c761d505ca29358a675045fa309f8638d4615aaadff0adf08160d84df"
+      "sha256": "ba0acf0a28bb44746e72a0635260be2f7ad55deb7ce582818154ef04d83e548e"
     },
     {
       "from": "bundle/ard-prompt.mjs",

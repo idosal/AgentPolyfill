@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { VERSION } from './version.ts';
 import * as oauthClient from '../../core/src/oauth-client.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
@@ -116,7 +117,8 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
             { identity, canWrite: () => writer && !closed });
     }
 
-    if (!permission && !activePlan.follower) await publish();
+    const rows = () => activePlan.loadRows?.();
+    if (!permission && !activePlan.follower) void Promise.resolve(rows()).then(() => publish()).catch(() => {});
     return {
         name, tools: activePlan.follower ? [] : tools, instructions: `Use ${name} to list and load skills from ${members.map(m => m.name).join(', ')}. Each new or changed skill needs approval.`,
         async call(tool, args, meta, askBundle, askSkill) {
@@ -130,6 +132,7 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
                 const reason = await permission(meta, askBundle, text => { notice = text; });
                 if (reason) return { text: reason, isError: true };
             }
+            await rows();
             if (held.size === ids.length) await publish();
             if (closed) return { text: 'This Skills copy is closed.', isError: true };
             for (const id of held) {
@@ -149,11 +152,12 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
 }
 
 try {
+    if (['--choice', '--reset-choice'].includes(process.argv[2] ?? '')) await kit.accountElection(entry, home, env);
     const answer = kit.handleChoiceCommand(entry, home, env, process.argv.slice(2));
     if (answer) console.log(answer);
     else {
         await kit.sweepClaims(home);
-        await serveBundle(install);
+        await serveBundle(install, kit.bundleStreams(entry, home, env, VERSION));
     }
 } catch (error) {
     console.error(error instanceof Error ? error.message : 'Skills could not start.');

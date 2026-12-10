@@ -30,7 +30,7 @@ export type ReadOptions = {
     managedFiles?: string[];
     /** The Codex helper can include installed plugins. Other hosts use just the personal configuration. */
     pluginScope?: Plugin | 'all';
-    inventoryRows?: unknown[];
+    inventoryRows?: unknown[] | 'stdio';
     httpEnv?: NodeJS.ProcessEnv;
 };
 

@@ -67,6 +67,7 @@ const TITLES: Record<Decision, string> = { no: 'Do not load it', show: 'Show me 
 
 export type ServeOptions = {
     app: App;
+    dynamicLogin?: boolean;
     input: Readable;
     output: Writable;
     log?: (line: string) => void;
@@ -75,9 +76,9 @@ export type ServeOptions = {
     askTimeoutMs?: number;
 };
 
-export function serve(o: ServeOptions): { done: Promise<void> } {
+export function serve(o: ServeOptions): { done: Promise<void>; toolsChanged(): void } {
     const identity = o.app.identity;
-    const tools = o.app.offersLogin ? [...toolsFor(identity), loginTool] : toolsFor(identity);
+    const tools = () => o.app.offersLogin ? [...toolsFor(identity), loginTool] : toolsFor(identity);
     const log = o.log ?? (() => {});
     let clientCaps: Json = {};
     let revision = REVISIONS[0]!;
@@ -140,12 +141,12 @@ export function serve(o: ServeOptions): { done: Promise<void> } {
                 const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
                 revision = REVISIONS.includes(asked) ? asked : REVISIONS[0]!;
                 o.onInitialize?.(clientCaps, (params.clientInfo ?? {}) as Json);
-                return reply(id, { protocolVersion: revision, capabilities: { tools: { listChanged: false } }, serverInfo: { name: identity.pluginName, title: identity.serverTitle, version: VERSION }, instructions: instructions(identity) });
+                return reply(id, { protocolVersion: revision, capabilities: { tools: { listChanged: !!o.dynamicLogin } }, serverInfo: { name: identity.pluginName, title: identity.serverTitle, version: VERSION }, instructions: instructions(identity) });
             }
             case 'ping':
                 return reply(id, {});
             case 'tools/list':
-                return reply(id, { tools });
+                return reply(id, { tools: tools() });
             case 'tools/call': {
                 const meta = (params._meta ?? {}) as Json;
                 const turn = (meta['x-codex-turn-metadata'] ?? {}) as Json;
@@ -215,7 +216,7 @@ export function serve(o: ServeOptions): { done: Promise<void> } {
         o.input.on('end', closed);
         o.input.on('close', closed);
     });
-    return { done };
+    return { done, toolsChanged: () => send({ method: 'notifications/tools/list_changed' }) };
 }
 
 /** Whether a client says it serves MCP skills itself (how a host would declare the extension). */

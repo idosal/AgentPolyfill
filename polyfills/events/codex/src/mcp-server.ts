@@ -20,6 +20,7 @@ export type ServerOptions = {
     instructions: string;
     initialize?: (clientName: unknown) => Promise<ServerOptions> | ServerOptions;
     endAfterList?: boolean;
+    onToolsChanged?: (send: () => void) => void;
     sessionStart?: (meta: Json) => Promise<boolean>;
     tools: () => readonly ToolSpec[];
     call: (name: string, args: Json, meta: Json, ask?: Ask, setNotice?: (text: string) => void) => Promise<CallResult>;
@@ -109,7 +110,8 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                 const elicitation = isObject(params.capabilities) && params.capabilities.elicitation;
                 canAsk = isObject(elicitation) && (isObject(elicitation.form) || !Object.keys(elicitation).length);
                 modernForm = version >= '2025-11-25';
-                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!o.sessionStart } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+                o.onToolsChanged?.(() => send({ method: 'notifications/tools/list_changed' }));
+                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
             }
             case 'ping':
                 return reply(m.id, {});

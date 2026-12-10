@@ -51,6 +51,26 @@ async function catalog(h: Helper, thread = newThread()) {
     return (JSON.parse(r.text.slice(r.text.indexOf('\n') + 1)).servers as { server: string }[]).map(s => s.server).sort();
 }
 
+test('a local copy serves its stdio publisher while both whole listings hang and yields to an account-only full plugin', async () => {
+    const x = installation(['alpha-kit']);
+    writeFileSync(x.env.FAKE_CODEX_MODE!, 'cataloghang');
+    const answer = join(x.w.dir, 'account-reply');
+    const start = performance.now();
+    const h = x.start(0, { FAKE_CODEX_ACCOUNT_REPLY: answer });
+    try {
+        assert.deepEqual(await catalog(h), ['alpha-kit']);
+        assert.ok(performance.now() - start < 5000, 'the whole inventory deadline must not delay stdio');
+        assert.equal(existsSync(join(x.w.codexHome, 'plugins/cache/openai-curated-remote')), false);
+        writeFileSync(answer, JSON.stringify({ installed: [{ name: 'mcp-events', marketplaceName: 'openai-curated-remote',
+            installed: true, enabled: true, version: '1.0.0' }] }));
+        await waitFor(async () => {
+            if (h.child.exitCode === 0) return true;
+            const reply = await Promise.race([h.request('tools/list'), h.exited.then(() => undefined)]);
+            return !reply || (reply.result as { tools: unknown[] }).tools.length === 0;
+        }, 5000, 'full plugin takeover');
+    } finally { await h.stop(); }
+});
+
 test('one copied folder serves only effective owner declarations under conflicting settings', async () => {
     const x = installation();
     const h = x.start(0, { MCP_EVENTS_CONFIG: join(x.w.codexHome, 'config.toml'), MCP_EVENTS_SERVERS: 'personal,alpha-kit', MCP_EVENTS_BUNDLE_ID: 'beta-kit', MCP_EVENTS_STATE: x.w.state });

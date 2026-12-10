@@ -99,6 +99,7 @@ async function start() {
   if (/^(true|on|yes)$/i.test(env.ARD_DISCOVERY_DISABLED ?? '')) env.ARD_DISCOVERY_DISABLED = '1'
   const home = env.CODEX_HOME?.trim() || join(env.HOME || homedir(), '.codex')
   const args = process.argv.slice(2)
+  if (['--choice', '--reset-choice'].includes(args[0])) await inventory.accountElection(entry, home, env)
   const message = kit.handleChoiceCommand(entry, home, env, args)
   if (message !== undefined) { console.log(message); return }
   const bundled = args[0] === '--bundled' || kit.requiresBundle(entry) || kit.requiresBundle(process.argv[1])
@@ -106,7 +107,7 @@ async function start() {
   useCodexHost()
   let active: ReturnType<typeof service>
   await serveBundle({
-    input: process.stdin, output: process.stdout, get name() { return active?.name ?? 'bundled-ard' },
+    ...inventory.bundleStreams(entry, home, env, version), get name() { return active?.name ?? 'bundled-ard' },
     title: family.label, version, instructions: () => active?.instructions ?? '', tools: () => active?.tools ?? [],
     onInitialize(client) {
       if (!bundled || client !== 'codex-mcp-client') return

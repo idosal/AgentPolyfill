@@ -92,7 +92,12 @@ export class App {
         this.#stubRoot = o.stubRoot ?? (o.stubHome ? stubRootOf(o.stubHome, this.identity) : undefined);
         this.#known = this.#store.known();
         this.catalog = this.#host();
-        for (const cfg of Object.values(o.table.servers)) {
+        this.protectServers(o.table.servers);
+        this.unavailable.push(...Object.entries(o.table.skipped).map(([name, why]) => ({ name, why })));
+    }
+
+    private protectServers(servers: ServerTable['servers']) {
+        for (const cfg of Object.values(servers)) {
             if (isHttp(cfg)) {
                 secrets.add(...Object.values(cfg.headers ?? {}));
                 try {
@@ -103,7 +108,13 @@ export class App {
                 }
             } else secrets.add(...Object.values(cfg.env ?? {}));
         }
-        this.unavailable.push(...Object.entries(o.table.skipped).map(([name, why]) => ({ name, why })));
+    }
+
+    addServers(servers: ServerTable['servers']) {
+        if (this.#standingDown) return;
+        this.protectServers(servers);
+        Object.assign(this.#o.table.servers, servers);
+        return this.start(Object.keys(servers));
     }
 
     get offersLogin(): boolean { return !!this.#o.logins?.size; }
@@ -130,10 +141,11 @@ export class App {
     }
 
     /** Looks at every configured server once, and writes the stubs. Resolves when all have been looked at. */
-    async start(): Promise<void> {
-        for (const name of Object.keys(this.#o.table.servers)) this.#pending.add(name);
+    async start(names = Object.keys(this.#o.table.servers)): Promise<void> {
+        if (this.#standingDown) return;
+        for (const name of names) this.#pending.add(name);
         await Promise.all(
-            Object.keys(this.#o.table.servers).map(async (name) => {
+            names.map(async (name) => {
                 await this.#look(name);
                 this.#pending.delete(name);
                 this.#scheduleStubs();
@@ -455,6 +467,7 @@ export class App {
     }
 
     async stop(): Promise<void> {
+        this.#standingDown = true;
         clearTimeout(this.#stubTimer);
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }

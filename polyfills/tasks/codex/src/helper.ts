@@ -10,7 +10,7 @@ import { oneLine, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
 import { App, PLUGIN } from './app.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
-import { pluginServers } from './plugin-inventory.ts';
+import { pluginServers, refreshPluginServers } from './plugin-inventory.ts';
 import { serve } from './mcp-server.ts';
 import { threadOf } from './meta.ts';
 import { VERSION } from './version.ts';
@@ -45,11 +45,17 @@ const log = (s: string) => {
 process.on('unhandledRejection', (e) => log(`unexpected failure (${e instanceof Error ? e.message : String(e)})`));
 log(`mcp-tasks ${VERSION} for Codex started${off ? ' (MCP_TASKS_OFF=1: doing nothing)' : ''}`);
 
-const table = off ? { servers: {}, skipped: {} } : readCodexServers(env, log, { pluginServers });
-for (const cfg of Object.values(table.servers)) {
-    if (isHttp(cfg)) secrets.add(...Object.values(cfg.headers ?? {}));
-    else secrets.add(...Object.values(cfg.env ?? {}));
+const sources = (rows: unknown[]) => readCodexServers(env, log, {
+    pluginServers: (home, env, personal) => pluginServers(home, env, personal, rows)
+});
+const table = off ? { servers: {}, skipped: {} } : sources([]);
+function protect(servers: typeof table.servers) {
+    for (const cfg of Object.values(servers)) {
+        if (isHttp(cfg)) secrets.add(...Object.values(cfg.headers ?? {}));
+        else secrets.add(...Object.values(cfg.env ?? {}));
+    }
 }
+protect(table.servers);
 
 const codex = findCodex(env);
 if (!off && !codex) log(`${codexNotFound()}; tasks are followed, but a session can't be woken`);
@@ -67,6 +73,12 @@ const app = new App({
     wakesPerHour: env.MCP_TASKS_WAKES_PER_HOUR !== undefined ? Number(env.MCP_TASKS_WAKES_PER_HOUR) : undefined,
     wake: async (thread, text) => (codex ? queueMessage(codex, thread, text, env) : { ok: false, why: codexNotFound() })
 });
+
+if (!off && !env.MCP_TASKS_CONFIG && !Object.hasOwn(table.skipped, '(all servers)')) void refreshPluginServers(codexHome(env), env, async rows => {
+    const updated = sources(rows);
+    protect(updated.servers);
+    await app.addServers(table, updated.servers);
+}).catch(() => {});
 
 const declaredSeen = new Set<string>();
 const server = serve({

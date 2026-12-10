@@ -38,7 +38,7 @@ const { sep } = require('node:path');
 const owner = require('node:fs').readFileSync(${JSON.stringify(partialOwner)}, 'utf8');
 const args = process.argv.slice(2);
 const output = execFileSync('codex', args, { encoding: 'utf8' });
-if (args.join(' ') === 'plugin list --json' && process.cwd().split(sep).includes(owner)) {
+if (args[0] === 'plugin' && args[1] === 'list' && process.cwd().split(sep).includes(owner)) {
     const plugins = JSON.parse(output);
     plugins.installed = plugins.installed.filter(p => p.name === owner);
     process.stdout.write(JSON.stringify(plugins));
@@ -111,7 +111,12 @@ async function phase(label, full, watches, off = false) {
                 assert.ok(visible.every(name => owners.some(o => ns(o + '-events') === name)));
             }
             else assert.deepEqual(visible, names.map(ns).sort());
-            for (const t of tools) assert.equal(t.tools.length, 6);
+            const base = ['get_event', 'list_event_types', 'list_watches', 'recent_events', 'unwatch_event', 'watch_event'];
+            for (const t of tools) {
+                const offered = t.tools.map(tool => tool.name);
+                assert.deepEqual(offered.filter(n => n !== 'publisher_login').sort(), base);
+                if (offered.includes('publisher_login')) assert.ok(full || combined || t.name === ns(owners[1] + '-events'));
+            }
             if (label === 'exec') {
                 for (const item of body.input) {
                     if (item.type === 'function_call_output') headlessResults.set(item.call_id, JSON.stringify(item.output));
@@ -197,6 +202,7 @@ async function phase(label, full, watches, off = false) {
         const pending = new Map(), calls = [], approvals = [];
         let done = 0, counter = 0, questions = 0;
         const closedThreads = new Set();
+        const readyServers = new Set();
         const send = msg => socket.send(JSON.stringify(msg));
         const rpc = (method, params) => {
             const id = ++counter;
@@ -208,6 +214,7 @@ async function phase(label, full, watches, off = false) {
         };
         socket.onmessage = ({ data }) => {
             const m = JSON.parse(data);
+            if (m.method === 'mcpServer/startupStatus/updated' && m.params.status === 'ready') readyServers.add(m.params.name);
             if (m.method === 'thread/closed') closedThreads.add(m.params.threadId);
             if (m.method === 'hook/completed' && m.params.run.status !== 'completed') error = Error(JSON.stringify(m.params.run));
             if (m.method === 'mcpServer/elicitation/request') {
@@ -243,6 +250,9 @@ async function phase(label, full, watches, off = false) {
             await rpc('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }] });
         }
         const { thread } = await rpc('thread/start', { cwd: dir, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' });
+        // The partial-inventory fixture adds a CLI wrapper to each lookup.
+        // Exercise its election once both optional servers have reached Codex.
+        if (stock || label === 'partial') await until(() => names.every(name => readyServers.has(name)), 'partial inventory helpers');
         await rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'List ticket events and set the requested fixture watches.', text_elements: [] }], turnTrigger: label === 'unattended' ? 'exec' : 'user' });
         await until(() => done === 1, 'the first turn');
         assert.equal(questions, prompt ? 1 : 0);

@@ -23,6 +23,7 @@ import { pruneSessions, writeAtomic } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
+import { refreshRows, supportsListChanged } from './bundle-kit/account.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
 import type { ServerOptions } from './mcp-server.ts';
 import { isThePersons, shownBy, threadOf } from './meta.ts';
@@ -85,22 +86,26 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
 
     // ---- Which servers ----
 
-    const table = off ? { servers: {}, skipped: {} } : inventory ?? readCodexServers(process.env, log, { pluginScope: owner ?? 'all' });
+    const readTable = (rows: unknown[] | 'stdio') => readCodexServers(process.env, log, { pluginScope: owner ?? 'all', inventoryRows: rows });
+    const table = off ? { servers: {}, skipped: {} } : inventory ?? readTable('stdio');
     secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
-    for (const cfg of Object.values(table.servers)) {
-        if (isHttp(cfg)) {
-            secrets.add(...Object.values(cfg.headers ?? {}));
-            try {
-                const u = new URL(cfg.url);
-                secrets.add(u.password, u.username, ...[...u.searchParams.values()]);
-            } catch {
-                // not an address: it will fail to connect
-            }
-        } else secrets.add(...Object.values(cfg.env ?? {}));
+    function protect(servers: ServerTable['servers']) {
+        for (const cfg of Object.values(servers)) {
+            if (isHttp(cfg)) {
+                secrets.add(...Object.values(cfg.headers ?? {}));
+                try {
+                    const u = new URL(cfg.url);
+                    secrets.add(u.password, u.username, ...[...u.searchParams.values()]);
+                } catch {
+                    // not an address: it will fail to connect
+                }
+            } else secrets.add(...Object.values(cfg.env ?? {}));
+        }
     }
+    protect(table.servers);
     const unavailable: Unavailable[] = Object.entries(table.skipped).map(([name, why]) => ({ name, why }));
     const logins = publisherSessions(oauthClient, codexHome(env), table.servers, () => owner?.id ?? 'mcp-events', v => secrets.add(v));
-    const tools = logins.size ? [...eventTools, loginTool] : eventTools;
+    const tools = () => logins.size ? [...eventTools, loginTool] : eventTools;
     const connections = new Map<string, EventsConnection>();
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
@@ -208,17 +213,40 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         return s;
     };
 
-    const names = new Set(tools.map((t) => t.name));
+    let notifyTools: (() => void) | undefined;
+    let localReady: Promise<void> | undefined;
+    if (!off && !owner && !inventory && !env.MCP_EVENTS_CONFIG && !Object.hasOwn(table.skipped, '(all servers)')) {
+        let localDone!: () => void;
+        localReady = new Promise(resolve => { localDone = resolve; });
+        void refreshRows(codexHome(env), env, codex, async rows => {
+            if (stopping) return;
+            const fresh = readTable(rows).servers;
+            const extra = Object.fromEntries(Object.entries(fresh).filter(([name]) => !Object.hasOwn(table.servers, name)));
+            const hadLogin = logins.size > 0;
+            protect(extra);
+            for (const [name, login] of publisherSessions(oauthClient, codexHome(env), extra, () => 'mcp-events', v => secrets.add(v))) logins.set(name, login);
+            Object.assign(table.servers, extra);
+            if (discovery && Object.keys(extra).length) {
+                const watched = watchedServers();
+                discovery = Promise.all([discovery, ...Object.keys(extra).map(name => look(name, watched))]).then(() => {});
+            }
+            localDone();
+            if (!hadLogin && logins.size && await supportsListChanged(env, codex)) notifyTools?.();
+        }).catch(() => {}).finally(localDone);
+    }
     const server: ServerOptions = {
         name: serverName,
         title: owner ? serverName : 'MCP Events',
         version: VERSION,
         instructions: off ? 'mcp-events is installed but turned off (MCP_EVENTS_OFF=1).' : instructions,
-        tools: () => (off ? [] : tools),
+        tools: () => (off ? [] : tools()),
+        ...(localReady && { onToolsChanged: (send: () => void) => { notifyTools = send; } }),
         log,
         onClose: () => void stop(),
         async call(name, args, meta, ask) {
-            if (off || !names.has(name)) return { text: `${serverName} has no tool by that name.`, isError: true };
+            if (localReady && (!Object.keys(table.servers).length ||
+                (typeof args.server === 'string' && !Object.hasOwn(table.servers, args.server)))) await localReady;
+            if (off || !tools().some(t => t.name === name)) return { text: `${serverName} has no tool by that name.`, isError: true };
             const thread = threadOf(meta);
             const trigger = (meta['x-codex-turn-metadata'] as { turn_trigger?: unknown } | undefined)?.turn_trigger;
             log(`${name} from session ${thread?.slice(0, 8) ?? '(none)'} (turn started by ${typeof trigger === 'string' ? oneLine(trigger, 40) : 'unknown'})`);

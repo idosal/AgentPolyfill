@@ -1,6 +1,7 @@
 // The installed copy negotiates its identity at initialize. Publisher choices and task
 // approvals use the same stdio connection, with different deadlines and answer schemas.
 import { randomUUID } from 'node:crypto';
+import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { choiceForm, type Ask } from '../../../events/codex/src/bundle-kit/index.ts';
 import { secrets } from '../../core/src/untrusted.ts';
@@ -26,8 +27,9 @@ function scrub(value: unknown, depth = 0): unknown {
     return Object.fromEntries(Object.entries(value).map(([key, v]) => [secrets.scrub(key), scrub(v, depth + 1)]));
 }
 
-export async function serveBundle(install: (client: unknown) => Service, declaresNative: (caps: unknown) => boolean) {
-    const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+export async function serveBundle(install: (client: unknown) => Service, declaresNative: (caps: unknown) => boolean,
+    { input, output }: { input: Readable; output: Writable } = { input: process.stdin, output: process.stdout }) {
+    const lines = createInterface({ input, crlfDelay: Infinity });
     const calls = new Map<Id, AbortController>();
     const forms = new Map<string, (answer?: Json) => void>();
     let service: Service | undefined;
@@ -35,7 +37,7 @@ export async function serveBundle(install: (client: unknown) => Service, declare
     let canAsk = false;
     let closed = false;
     let native = false;
-    const send = (m: Json) => { if (!closed) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); };
+    const send = (m: Json) => { if (!closed) output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); };
 
     function form(params: Json, signal: AbortSignal, timeout: number): Promise<Json | undefined> {
         if (closed || native || signal.aborted || !canAsk) return Promise.resolve(undefined);
@@ -101,7 +103,7 @@ export async function serveBundle(install: (client: unknown) => Service, declare
 
     const done = new Promise<void>(r => lines.once('close', r));
     for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => lines.close());
-    process.stdout.once('error', () => lines.close());
+    output.once('error', () => lines.close());
     lines.on('line', line => {
         if (line.length > 4 * 1024 * 1024) return;
         let m: Json;
@@ -113,5 +115,5 @@ export async function serveBundle(install: (client: unknown) => Service, declare
     closed = true;
     for (const controller of calls.values()) controller.abort();
     await service?.close();
-    process.stdin.pause();
+    input.pause();
 }

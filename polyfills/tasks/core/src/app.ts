@@ -191,33 +191,34 @@ export class TaskApp {
 
     /** Connects once to each configured server and keeps those that offer Tasks. */
     discover(): Promise<void> {
-        return (this.#discovery ??= (async () => {
-            await Promise.all(
-                Object.entries(this.#o.table.servers).map(async ([name, cfg]) => {
-                    if (this.#o.serverAllowed?.(name, cfg) === false) return;
-                    const c = this.#connect(name, cfg);
-                    try {
-                        await this.#open(c);
-                    } catch {
-                        this.left.push({ name, why: c.error ?? 'it could not be reached' });
-                        return;
-                    }
-                    if (!this.active) return;
-                    if (c.offersTasks) {
-                        this.conns.set(name, c);
-                        try {
-                            this.#tools.set(name, await c.listTools());
-                        } catch (e) {
-                            this.#log(`${name}: tools/list failed (${describeError(e)})`);
-                        }
-                        this.#log(`${name}: offers Tasks (revision ${c.revision})`);
-                        return;
-                    }
-                    this.left.push({ name, why: c.offersOnlyTheEarlierForm ? 'it offers tasks only in the experimental form of the 2025-11-25 specification, not the Tasks extension (SEP-2663)' : (c.revision ?? '') < '2026-07-28' ? `it speaks protocol revision ${oneLine(c.revision ?? 'unknown', 20)}, and the Tasks extension is defined from 2026-07-28 on` : 'it does not offer the Tasks extension' });
-                    await c.close();
-                })
-            );
-        })());
+        return this.#discovery ??= this.discoverServers(this.#o.table.servers);
+    }
+
+    /** Inspect newly confirmed servers without restarting sessions, runners or existing connections. */
+    protected async discoverServers(servers: ServerTable['servers']): Promise<void> {
+        await Promise.all(Object.entries(servers).map(async ([name, cfg]) => {
+            if (this.#o.serverAllowed?.(name, cfg) === false) return;
+            const c = this.#connect(name, cfg);
+            try {
+                await this.#open(c);
+            } catch {
+                this.left.push({ name, why: c.error ?? 'it could not be reached' });
+                return;
+            }
+            if (!this.active) return;
+            if (c.offersTasks) {
+                this.conns.set(name, c);
+                try {
+                    this.#tools.set(name, await c.listTools());
+                } catch (e) {
+                    this.#log(`${name}: tools/list failed (${describeError(e)})`);
+                }
+                this.#log(`${name}: offers Tasks (revision ${c.revision})`);
+                return;
+            }
+            this.left.push({ name, why: c.offersOnlyTheEarlierForm ? 'it offers tasks only in the experimental form of the 2025-11-25 specification, not the Tasks extension (SEP-2663)' : (c.revision ?? '') < '2026-07-28' ? `it speaks protocol revision ${oneLine(c.revision ?? 'unknown', 20)}, and the Tasks extension is defined from 2026-07-28 on` : 'it does not offer the Tasks extension' });
+            await c.close();
+        }));
     }
 
     async #open(c: TasksConnection): Promise<void> {

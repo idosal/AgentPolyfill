@@ -5,7 +5,7 @@
   "folder": "vendor/tasks",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "98842a3f5c1705dcd763d17c074bd1595b9d3dcb705b28b723048c39d00074dc" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "7b09615cb6d8d8c8067b3b9533c51379a6e198c4d9f189dd6ed334294a362397" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "37b79b4d1af2ec630787947e895d761b9cdd20dac3419ac2e6e86c835f2909da" },
     { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "1ecfd425b92795c50abb374718b673f142717bed8072bfd8eab8f108b9629a2a" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "02729b23d3c378464ea91f630c4d388656ac81d137bf1d5e8817b80e8ed8cfab" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "2648aff9ca7485870c421383b5a80ab34eac4afaa053cb31ef29900ea3ec640e" },

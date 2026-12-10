@@ -12,7 +12,7 @@
     {
       "from": "bundle/tasks-bundle.mjs",
       "to": "tasks-bundle.mjs",
-      "sha256": "cbd2ec69f47e30cb6691a7ee8df79170e8ad27a67e5910b3a6226b863d7c0caa"
+      "sha256": "613e929905ae546539bd8176b98c91928d28733e22e8b29dcc1e305ca74cc981"
     },
     {
       "from": "bundle/tasks-prompt.mjs",

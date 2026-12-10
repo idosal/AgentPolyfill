@@ -124,12 +124,15 @@ stopped. Keep `tasks.json` to resume the tasks.
 
 Plugin discovery requires Codex 0.172.0 or later with the CLI on the
 helper's PATH. The inventory format was checked in Codex 0.172.0.
-At startup the helper reads
-`codex plugin list --json` and each enabled plugin's cached
+The helper reads the configured marketplaces with `codex plugin marketplace
+list --json` and asks Codex for installed and enabled plugins by marketplace
+name. Local listings work before Codex has fetched the account catalog. For
+a cached account plugin, the helper waits for Codex to confirm its installation
+in the background before using its servers. It reads each enabled plugin's cached
 `.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
 file. The default is `.mcp.json`. Inline declarations are skipped. The helper
 matches the server key and transport against `codex mcp get <key> --json`.
-For HTTP it also checks the transport and sign-in status in
+For HTTP it also checks the transport and sign-in status in the background with
 `codex mcp list --json`. A personal entry reserves its name, even when disabled.
 A personal copy with the same command, arguments, working directory and
 environment keeps its configured name and permissions. A personal HTTP entry
@@ -156,7 +159,7 @@ marketplace. The helper then lists the plugins of each plugin-cache folder by
 name, within five more seconds, and leaves out the plugins of those Codex
 cannot list. It also leaves out an HTTP server that a plugin cached under a
 refused marketplace declares too. It finds no plugin servers when a listing
-by name gives no answer or the cache has more than 64 folders.
+by name gives no answer or a refused marketplace inventory would require more than 64 named lookups.
 The helper applies the effective `enabled_tools` and `disabled_tools` lists.
 Task approval and server filters apply to both sources. `MCP_TASKS_CONFIG`
 replaces both sources. Project-only and command-line settings are outside

@@ -53,6 +53,7 @@ function install(client: unknown): Service {
     const wait = Boolean(plan.follower || plan.wait);
     async function open(thread: string, held: Set<string>) {
         const allowed = members.filter(m => held.has(m.id));
+        await plan!.loadRows?.();
         const { table, sourceOf } = membersTable(home, env, plan!, allowed);
         const memberIds = new Map(allowed.map(m => [m.name, m.id]));
         const sources = Object.fromEntries(Object.keys(table.servers).map(label => {
@@ -108,11 +109,12 @@ function install(client: unknown): Service {
 }
 
 try {
+    if (args[0] === '--choice' || args[0] === '--reset-choice') await kit.accountElection(entry, home, env);
     const message = kit.handleChoiceCommand(entry, home, env, args);
     if (message !== undefined) console.log(message);
     else {
         await kit.sweepClaims(home);
-        await serveBundle(install, declaresTasks);
+        await serveBundle(install, declaresTasks, kit.bundleStreams(entry, home, env, VERSION));
     }
 } catch (error) {
     console.error(error instanceof Error ? error.message : 'Tasks could not start.');

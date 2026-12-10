@@ -12,7 +12,30 @@ const args = process.argv.slice(2);
 // FAKE_CODEX_INVENTORY.broken lists marketplaces Codex cannot load, as JSON. As in Codex 0.172, one of them
 // fails the whole plugin listing and its own listing by name, and the others still list by name.
 // "*" there stands for a Codex with no --marketplace. FAKE_CODEX_INVENTORY.calls, if it exists, gets each listing.
+if (args.join(' ') === 'plugin marketplace list --json') {
+    const file = process.env.FAKE_CODEX_INVENTORY;
+    if (file && existsSync(file + '.calls')) appendFileSync(file + '.calls', args.join(' ') + '\n');
+    if (file && existsSync(file + '.broken') && JSON.parse(readFileSync(file + '.broken')).length) process.exit(1);
+    let data;
+    try { data = file ? JSON.parse(readFileSync(file + '.plugin')) : { installed: [] }; } catch {}
+    console.log(JSON.stringify(data?.installed ? { marketplaces: [...new Set(data.installed.map(p => p.marketplaceName))].map(name => ({ name })) } : {}));
+    process.exit(0);
+}
+if (['plugin list --json', 'mcp list --json'].includes(args.join(' ')) && mode === 'cataloghang') {
+    await new Promise(resolve => setTimeout(resolve, 30000));
+}
+if (args[0] === 'mcp' && args[1] === 'get') {
+    const file = process.env.FAKE_CODEX_INVENTORY;
+    const row = file && JSON.parse(readFileSync(file + '.mcp')).find(r => r.name === args[2]);
+    if (!row) process.exit(1);
+    console.log(JSON.stringify(row)); process.exit(0);
+}
 const one = args[0] === 'plugin' && args.length === 5 && args[3] === '--marketplace' ? args[4] : undefined;
+if (one === 'openai-curated-remote' && process.env.FAKE_CODEX_ACCOUNT_REPLY) {
+    while (!existsSync(process.env.FAKE_CODEX_ACCOUNT_REPLY)) await new Promise(resolve => setTimeout(resolve, 20));
+    process.stdout.write(readFileSync(process.env.FAKE_CODEX_ACCOUNT_REPLY));
+    process.exit(0);
+}
 if (['plugin', 'mcp'].includes(args[0]) && args.slice(1, 3).join(' ') === 'list --json' && (args.length === 3 || one !== undefined)) {
     const file = process.env.FAKE_CODEX_INVENTORY;
     if (file && existsSync(file + '.calls')) appendFileSync(file + '.calls', args.join(' ') + '\n');

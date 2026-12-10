@@ -2228,7 +2228,8 @@ function serve(o, input = process.stdin, output = process.stdout) {
         const elicitation = isObject2(params.capabilities) && params.capabilities.elicitation;
         canAsk = isObject2(elicitation) && (isObject2(elicitation.form) || !Object.keys(elicitation).length);
         modernForm = version2 >= "2025-11-25";
-        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!o.sessionStart } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+        o.onToolsChanged?.(() => send({ method: "notifications/tools/list_changed" }));
+        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
       }
       case "ping":
         return reply(m.id, {});

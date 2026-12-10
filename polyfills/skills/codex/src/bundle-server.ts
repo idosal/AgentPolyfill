@@ -1,6 +1,7 @@
 // Codex asks two different questions on this connection. Enabling a publisher
 // uses the kit's form. Loading its skill uses the shared Skills app's decision.
 import { randomUUID } from 'node:crypto';
+import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { choiceForm, type Ask as BundleAsk } from '../../../events/codex/src/bundle-kit/index.ts';
 import type { Ask, Decision, ToolAnswer } from './app.ts';
@@ -20,8 +21,9 @@ const object = (v: unknown): Json => record(v) ? v : {};
 const revisions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const titles = { no: 'Do not load it', show: 'Show me its SKILL.md first', load: 'Load it' };
 
-export async function serveBundle(install: (client: unknown, caps: Json) => Promise<BundleService>) {
-    const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+export async function serveBundle(install: (client: unknown, caps: Json) => Promise<BundleService>,
+    { input, output, keepOpenAfterList }: { input: Readable; output: Writable; keepOpenAfterList?: boolean } = { input: process.stdin, output: process.stdout }) {
+    const lines = createInterface({ input, crlfDelay: Infinity });
     const calls = new Map<Id, AbortController>();
     const forms = new Map<string, (answer?: Json) => void>();
     let service: Promise<BundleService> | undefined;
@@ -29,7 +31,7 @@ export async function serveBundle(install: (client: unknown, caps: Json) => Prom
     let canAsk = false;
     let closed = false;
     const send = (message: Json) => {
-        if (!closed) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+        if (!closed) output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
     };
 
     function form(params: Json, signal: AbortSignal, timeout: number): Promise<Json | undefined> {
@@ -73,7 +75,7 @@ export async function serveBundle(install: (client: unknown, caps: Json) => Prom
         if (method === 'tools/list') {
             const active = await service;
             reply({ tools: active?.tools ?? [] });
-            if (active?.endAfterList) lines.close();
+            if (active?.endAfterList && !keepOpenAfterList) lines.close();
             return;
         }
         if (method !== 'tools/call' || !service) return send({ id, error: { code: -32601, message: 'Method not found' } });
@@ -104,7 +106,7 @@ export async function serveBundle(install: (client: unknown, caps: Json) => Prom
 
     const done = new Promise<void>(resolve => lines.once('close', resolve));
     process.once('SIGTERM', () => lines.close());
-    process.stdout.on('error', () => lines.close());
+    output.on('error', () => lines.close());
     lines.on('line', line => {
         if (line.length > 4 * 1024 * 1024) return;
         let m: Json;
@@ -116,5 +118,5 @@ export async function serveBundle(install: (client: unknown, caps: Json) => Prom
     closed = true;
     for (const controller of calls.values()) controller.abort();
     await (await service)?.close();
-    process.stdin.pause();
+    input.pause();
 }

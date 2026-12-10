@@ -19,18 +19,19 @@ if (!isMainThread) {
     const { runOwner } = await import('./combined.ts');
     await runOwner();
 } else {
-    try { main(); }
+    try { await main(); }
     catch (error) {
         console.error((error as Error).message);
         process.exitCode = 1;
     }
 }
 
-function main() {
+async function main() {
     const entry = realpathSync(fileURLToPath(import.meta.url));
     const home = codexHome();
     const args = process.argv.slice(2);
     const [mode] = args;
+    if (mode?.startsWith('--choice') || mode === '--reset-choice') await eventsBundle.accountElection(entry, home, process.env);
     const message = eventsBundle.handleChoiceCommand(entry, home, process.env, args);
     if (message !== undefined) {
         console.log(message);
@@ -52,7 +53,8 @@ function main() {
         name: 'mcp-events', title: 'Events', version: VERSION, instructions: '',
         tools: () => [], call: async () => ({ text: 'Events is inactive.', isError: true }), onClose() {}
     };
-    const connection = serve({ ...idle, initialize: client => client === 'codex-mcp-client' ? forCodex() : idle });
+    const streams = (bundledEntry || mode === '--bundled') ? eventsBundle.bundleStreams(entry, home, process.env, VERSION) : undefined;
+    const connection = serve({ ...idle, initialize: client => client === 'codex-mcp-client' ? forCodex() : idle }, streams?.input, streams?.output);
     for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => {
         connection.close();
         process.stdin.destroy();
@@ -99,7 +101,7 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
     };
     if (!follower && plan.members.length > 1) {
         const { combined } = await import('./combined.ts');
-        return { ...combined(owner, plan.members, plan.rows!, claims), sessionStart };
+        return { ...combined(owner, plan.members, plan.loadRows!, claims), sessionStart };
     }
 
     const { name, instructions, tools: eventTools } = wordsFor(owner.name);
@@ -128,10 +130,11 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
             }
             if (!active) {
                 const { runtime } = await import('./runtime.ts');
+                const rows = await plan.loadRows?.();
                 if (closed) return { text: 'Events is closed.', isError: true };
                 if (!active) {
                     if (owner.defaultEntry) setNotice?.(onNotice(owner.name, entry));
-                    const table = plan.rows && readCodexServers(process.env, undefined, { pluginScope: owner, inventoryRows: plan.rows });
+                    const table = rows && readCodexServers(process.env, undefined, { pluginScope: owner, inventoryRows: rows });
                     active = runtime(owner, undefined, table);
                 }
             }

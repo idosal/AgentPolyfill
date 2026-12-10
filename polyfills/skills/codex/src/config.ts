@@ -32,6 +32,7 @@ import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 export type SkillRule = { path?: string; name?: string; enabled: boolean };
 export type CodexConfig = { table: ServerTable; skillRules: SkillRule[]; file: string };
 export type ConfigOptions = {
+    httpRows?: unknown[];
     /** Managed policy files to look for (for tests; the default is the platform's own places). */
     managedFiles?: string[];
     plugins?: boolean;
@@ -178,7 +179,7 @@ export function readCodexConfig(codexHome: string, env: NodeJS.ProcessEnv = proc
         void e;
     }
     const personal = isObject(doc.mcp_servers) ? doc.mcp_servers : {};
-    const plugins = o.plugins === false ? {} : pluginServers(codexHome, env, personal);
+    const plugins = o.plugins === false ? {} : pluginServers(codexHome, env, personal, o.httpRows);
     const table = parseServers({ ...plugins, ...personal }, dirname(file), env, plugins);
     for (const name of Object.keys(table.servers)) {
         if ((o.only?.length && !o.only.includes(name)) || o.skip?.includes(name)) {

@@ -12,7 +12,7 @@
     {
       "from": "bundle/skills-bundle.mjs",
       "to": "skills-bundle.mjs",
-      "sha256": "6a0cec8e0451b6d593080451a99b971009ef11ed07137c12f05499fc63edff62"
+      "sha256": "bc657f8b7d5864898b7e243045aada9c0a4df789232c674e1cce1f4376adad5d"
     },
     {
       "from": "bundle/skills-prompt.mjs",

@@ -52,7 +52,7 @@
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:31f92374a48d34531e9d48620cda147042e86ed3fbb91993b4e6dc9532f9f0ea"
+        "digest": "sha256:3c6d1b4d3ea79e5ef443283ff615ee5a6c1685f84f0dc7be25f750393e41ca04"
       },
       "availability": {
         "status": "available"

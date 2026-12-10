@@ -95,18 +95,20 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
   }
 }
 
-function start() {
+async function start() {
   const entry = realpathSync(fileURLToPath(import.meta.url))
   const home = process.env.CODEX_HOME?.trim() || join(process.env.HOME || homedir(), '.codex')
   const args = process.argv.slice(2)
+  if (['--choice', '--reset-choice'].includes(args[0])) await kit.accountElection(entry, home, process.env)
   const message = kit.handleChoiceCommand(entry, home, process.env, args)
   if (message !== undefined) return console.log(message)
   useCodexHost()
+  const streams = kit.bundleStreams(entry, home, process.env, version)
   const connection = serve({ ...inactive, initialize: async client => {
     if (client !== 'codex-mcp-client' || !(args[0] === '--bundled' || kit.requiresBundle(entry) || kit.requiresBundle(process.argv[1]))) return inactive
     try { return await bundleOptions(entry, home) }
     catch (error) { console.error('Server Cards:', (error as Error).message); return inactive }
-  } })
+  } }, streams.input, streams.output)
   for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => {
     connection.close()
     process.stdin.destroy()
@@ -114,6 +116,6 @@ function start() {
 }
 
 if (isMain(import.meta.url)) {
-  try { start() }
+  try { await start() }
   catch (error) { console.error((error as Error).message); process.exitCode = 1 }
 }

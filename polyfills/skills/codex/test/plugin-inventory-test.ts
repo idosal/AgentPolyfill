@@ -53,6 +53,13 @@ const [group, op, key, market] = process.argv.slice(2);
 const effective = read('effective.json');
 // broken.json names marketplaces Codex cannot load. One fails the whole plugin listing and its own by name.
 const broken = fs.existsSync(path.join(process.env.CODEX_HOME, 'broken.json')) ? read('broken.json') : [];
+if (group === 'plugin' && op === 'marketplace') {
+    if (broken.length) process.exit(1);
+    console.log(JSON.stringify({ marketplaces: [{ name: 'local' }] })); process.exit(0);
+}
+if (group === 'plugin' && op === 'list' && !process.argv.includes('--marketplace')) {
+    setTimeout(() => {}, 30000); return;
+}
 const named = key === '--marketplace' ? market : undefined;
 if (group === 'plugin' && op === 'list' && broken.length && (!named || broken.includes(named))) process.exit(1);
 // With a file named garbled, a listing by name answers with text that is not JSON.

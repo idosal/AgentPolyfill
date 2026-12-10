@@ -6,7 +6,7 @@ import { afterEach, test } from 'node:test';
 import { build } from 'esbuild';
 import { elect } from '../../core/src/bundle/election.ts';
 import { createBundleKit, defineFamily } from '../src/bundle-kit/index.ts';
-import { cachedServerNames, refusal } from '../src/bundle-kit/inventory.ts';
+import { cachedServerNames, localPluginRows, refusal } from '../src/bundle-kit/inventory.ts';
 import { eventsBundle, eventsFamily } from '../src/events-family.ts';
 import { cleanup, FAKE_CODEX, newThread, ROOT, temp, world } from './harness.ts';
 
@@ -89,6 +89,27 @@ function installation(names = ['alpha']) {
     list();
     return { home, env, entry, settings, marker, list, declarations, cached, broken, calls };
 }
+
+test('a cold account catalog never participates in a local election', () => {
+    const x = installation(['alpha', 'beta']);
+    writeFileSync(x.env.FAKE_CODEX_MODE!, 'cataloghang');
+    x.calls();
+    const start = performance.now();
+    const plan = eventsBundle.bundlePlan(x.entry('events'), x.home, x.env);
+    assert.deepEqual(plan?.members.map(m => m.name), ['alpha', 'beta']);
+    assert.ok(performance.now() - start < 5000);
+    assert.deepEqual(x.calls(), ['plugin marketplace list --json', 'plugin list --json --marketplace local']);
+});
+
+test('malformed local listings cannot authorize a sibling row', () => {
+    const x = installation();
+    const row = { name: 'alpha', marketplaceName: 'local', installed: true, enabled: true };
+    const list = (installed: unknown[]) => localPluginRows({ value: { marketplaces: [{ name: 'local' }] } },
+        () => ({ value: { installed } }), x.home);
+    assert.equal(list([row, null])?.installed, undefined);
+    assert.equal(list([row, { ...row, installed: 'yes' }])?.installed, undefined);
+    assert.deepEqual(list([row, { ...row, marketplaceName: 'other' }])?.installed, [row]);
+});
 
 test('each family finds only its installed helper and stands down for its own full plugin', () => {
     const x = installation();
@@ -240,12 +261,12 @@ test('a marketplace Codex cannot load leaves the copies from the other marketpla
     x.calls();
     assert.deepEqual(members(), ['alpha@local', 'beta@local']);
     assert.deepEqual(served(), ['alpha', 'beta']);
-    assert.deepEqual([...new Set(x.calls().filter(c => c.startsWith('plugin')))], ['plugin list --json']);
+    assert.deepEqual([...new Set(x.calls().filter(c => c.startsWith('plugin')))], ['plugin marketplace list --json', 'plugin list --json --marketplace local']);
 
     x.broken(['gone']);
     assert.deepEqual(stderrOf(() => assert.deepEqual(members(), ['alpha@local', 'beta@local'])), []);
     assert.deepEqual([...new Set(x.calls().filter(c => c.startsWith('plugin')))],
-        ['plugin list --json', 'plugin list --json --marketplace gone', 'plugin list --json --marketplace local']);
+        ['plugin marketplace list --json', 'plugin list --json --marketplace gone', 'plugin list --json --marketplace local']);
     const plan = files.bundlePlan(entry, x.home, x.env)!;
     assert.equal(plan.owner.id, 'alpha@local');
     assert.deepEqual(served(plan.owner), ['alpha']);
@@ -299,13 +320,13 @@ test('a copy stays off and says why when Codex gives no plugins for its marketpl
     writeFileSync(join(x.home, 'inventory.plugin'), 'not json');
     x.calls();
     assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), []);
-    assert.deepEqual([...new Set(x.calls())], ['plugin list --json']);
+    assert.deepEqual([...new Set(x.calls())], ['plugin marketplace list --json']);
     assert.throws(turnOn, { message: /^Codex could not verify this copy\. Check CODEX_HOME/ });
 
     // After a refusal, one listing by name with no answer leaves nothing to stand in.
     x.broken(['gone']);
     assert.deepEqual(stderrOf(() => assert.equal(plan(), undefined)), off('cannot list its plugins'));
-    assert.deepEqual([...new Set(x.calls())], ['plugin list --json', 'plugin list --json --marketplace Stale']);
+    assert.deepEqual([...new Set(x.calls())], ['plugin marketplace list --json', 'plugin list --json --marketplace Stale']);
     assert.throws(turnOn, refused('cannot list its plugins'));
 });
 
@@ -323,7 +344,7 @@ test('only an exit with a failure status is a refusal, and too many marketplaces
     const unlisted = ['Files: Codex cannot list its plugins, so this copy stays off. Run codex plugin list to see why.\n'];
     const unverified = { message: 'Codex could not verify this copy, because it cannot list its plugins. Run codex plugin list to see why.' };
     assert.deepEqual(stderrOf(() => assert.equal(filesKit().bundlePlan(x.entry('files'), x.home, x.env), undefined)), unlisted);
-    assert.deepEqual(x.calls(), ['plugin list --json']);
+    assert.deepEqual(x.calls(), ['plugin marketplace list --json']);
     assert.throws(() => files.handleChoiceCommand(x.entry('files'), x.home, x.env, ['--choice', 'on']), unverified);
 
     // So is a copy whose plugin the listings by name leave out, and one whose files are gone.
@@ -358,7 +379,7 @@ test('after a refusal a copy serves no HTTP server that an unlisted plugin also 
     x.calls();
     assert.deepEqual(served(), ['alpha', 'remote']);
     // The scan made for the plan also answers for its MCP rows.
-    assert.equal(x.calls().filter(call => call === 'plugin list --json').length, 1);
+    assert.equal(x.calls().filter(call => call === 'plugin marketplace list --json').length, 1);
     x.cached('gone', 'other', { remote: { url } });
     assert.deepEqual(served(), ['alpha']);
     x.cached('gone', 'other', { another: { url } });

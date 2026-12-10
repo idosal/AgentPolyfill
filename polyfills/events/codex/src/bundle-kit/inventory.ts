@@ -1,5 +1,7 @@
 // Codex 0.172 reports the effective transport without its origin. Match local
 // transports to declarations in the enabled plugin's installed copy.
+import { localStreams, startupStreams } from './startup.ts';
+import { accountMarketplace, accountRows, checkAccount, hasAccountCache, readMcpRows, readStdioRows, supportsListChanged } from './account.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -22,7 +24,7 @@ const component = (v: unknown): v is string => typeof v === 'string' && /^[a-zA-
 export type Plugin = { name: string; id: string; root: string; servers: Table };
 
 export type BundleMember = Plugin & { copyFolder: string; defaultEntry?: string };
-export type BundlePlan = { owner: BundleMember; members: BundleMember[]; pending?: boolean; follower?: boolean; wait?: boolean; rows?: unknown[] };
+export type BundlePlan = { owner: BundleMember; members: BundleMember[]; pending?: boolean; follower?: boolean; wait?: boolean; rows?: unknown[]; loadRows?: () => Promise<unknown[]> };
 
 function inside(root: string, path: string): boolean {
     const rel = relative(root, path);
@@ -75,37 +77,67 @@ export type PluginRows = {
     empty: string[];
 };
 
-/**
- * The installed rows of `codex plugin list --json`. Codex 0.172 refuses its whole plugin listing when it
- * cannot load one configured marketplace, for example a local one whose folder was deleted. It still
- * lists each of the others by name, so the rows then come from one listing for each folder of the plugin
- * cache. A listing by name that gives no answer leaves nothing to stand in: only a refusal is the same
- * for every copy that asks. `list` runs the listing with extra arguments.
- */
-export function pluginRows(list: (extra: string[]) => Listing, home: string): PluginRows | undefined {
-    const rows = (v: unknown) => table(v) && Array.isArray(v.installed) ? v.installed as unknown[] : undefined;
-    const all = list([]);
-    if (!all.refused) {
-        const installed = rows(all.value);
-        return installed && { installed, refused: false, broken: [], empty: [] };
-    }
+type ListPlugins = (extra: string[]) => Listing;
+const installedRows = (v: unknown) => table(v) && Array.isArray(v.installed) ? v.installed as unknown[] : undefined;
+
+function cacheMarkets(home: string): string[] {
+    return readdirSync(join(home, 'plugins', 'cache'), { withFileTypes: true })
+        .filter(d => d.isDirectory() || d.isSymbolicLink()).map(d => d.name);
+}
+
+function namedRows(list: ListPlugins, names: string[], refused: boolean): PluginRows {
     const none: PluginRows = { refused: true, broken: [], empty: [] };
-    let names: string[];
-    try {
-        names = readdirSync(join(home, 'plugins', 'cache'), { withFileTypes: true })
-            .filter(d => d.isDirectory() || d.isSymbolicLink()).map(d => d.name).sort();
-    } catch { return none; }
-    if (names.length > 64) return none;
     const installed: unknown[] = [], broken: string[] = [], empty: string[] = [];
-    for (const name of names) {
+    if (refused && names.length > 64) return none;
+    for (const name of names.sort()) {
         const answer = list(['--marketplace', name]);
-        const part = rows(answer.value)?.filter(p => table(p) && p.marketplaceName === name);
-        if (!part && !answer.refused) return none;
+        const rows = installedRows(answer.value);
+        if (rows?.some(p => !table(p) || typeof p.marketplaceName !== 'string' || typeof p.name !== 'string' ||
+            typeof p.installed !== 'boolean' || typeof p.enabled !== 'boolean')) return refused ? none : { refused: false, broken: [], empty: [] };
+        const part = rows?.filter(p => table(p) && p.marketplaceName === name);
+        if (!part && !answer.refused) return refused ? none : { refused: false, broken: [], empty: [] };
         if (!part) broken.push(name);
         else if (part.length) installed.push(...part);
         else empty.push(name);
     }
-    return { installed, refused: true, broken, empty };
+    refused ||= broken.length > 0;
+    return { installed, refused, broken, empty: refused ? empty : [] };
+}
+
+/** Codex's configured marketplaces and its named local listings never request the account catalog. */
+export function localPluginRows(markets: Listing, list: ListPlugins, home: string): PluginRows | undefined {
+    const value = markets.value;
+    if (!markets.refused && !(table(value) && Array.isArray(value.marketplaces) &&
+        value.marketplaces.every(m => table(m) && typeof m.name === 'string'))) return;
+    let cached: string[];
+    try { cached = cacheMarkets(home); } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || markets.refused) return { refused: true, broken: [], empty: [] };
+        cached = [];
+    }
+    const configured: string[] = table(value) && Array.isArray(value.marketplaces) ? value.marketplaces.map(m => m.name) : [];
+    const names = [...new Set([...cached, ...configured])].filter(name => name !== accountMarketplace);
+    const valid = names.filter(component);
+    const scan = namedRows(list, valid, !!markets.refused);
+    for (const name of names) if (!component(name)) {
+        scan.broken.push(name);
+        scan.refused = true;
+    }
+    if (!scan.installed && !scan.refused) return;
+    const account = accountRows(home);
+    if (account) scan.installed?.push(...account);
+    else if (cached.includes(accountMarketplace)) scan.broken.push(accountMarketplace);
+    return scan;
+}
+
+/** Legacy callback used by separately built adapters that still request a whole plugin listing. */
+export function pluginRows(list: ListPlugins, home: string): PluginRows | undefined {
+    const all = list([]);
+    if (!all.refused) {
+        const installed = installedRows(all.value);
+        return installed && { installed, refused: false, broken: [], empty: [] };
+    }
+    try { return namedRows(list, cacheMarkets(home), true); }
+    catch { return { refused: true, broken: [], empty: [] }; }
 }
 
 /**
@@ -244,7 +276,7 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         }
     }
 
-    const inventory = (kind: 'plugin' | 'mcp', env: NodeJS.ProcessEnv): unknown => listing([kind, 'list', '--json'], env).value;
+    const mcpRows = (env: NodeJS.ProcessEnv): unknown => listing(['mcp', 'list', '--json'], env).value;
 
     // The entry path identifies an installed copy even when its launcher changes CODEX_HOME.
     function requiresBundle(path: string): boolean {
@@ -266,12 +298,10 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
     const scans = new WeakMap<Table, Scan>();
 
     function installed(home: string, env: NodeJS.ProcessEnv): Scan | undefined {
-        // The listings by name share one more allowance of the same length.
-        let deadline: number | undefined;
-        const list = pluginRows(extra => {
-            const timeout = extra.length ? (deadline ??= Date.now() + 5000) - Date.now() : 5000;
-            return listing(['plugin', 'list', '--json', ...extra], env, timeout);
-        }, home);
+        const markets = listing(['plugin', 'marketplace', 'list', '--json'], env);
+        const deadline = Date.now() + 5000;
+        const list = localPluginRows(markets,
+            extra => listing(['plugin', 'list', '--json', ...extra], env, deadline - Date.now()), home);
         if (!list) return;
         const { installed: all, ...scan } = list;
         if (!all) return scan;
@@ -323,6 +353,58 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         }
     }
 
+    // A pending, separate or disabled copy cannot compete in a shared election. Cached
+    // metadata may rule out a competitor, but only a Codex row can admit one.
+    function accountCanDecide(entry: string, home: string, env: NodeJS.ProcessEnv) {
+        if (familyOff(family, env) || !hasAccountCache(home)) return false;
+        if (within(home, accountMarketplace, [entry, resolve(process.argv[1] ?? entry)]) ||
+            holdsFull(home, accountMarketplace)) return true;
+        const local = bundleSettings(entry);
+        if (!local.combine) return false;
+        const cache = join(home, 'plugins', 'cache');
+        const [market, owner] = relative(cache, entry).split(sep);
+        if (component(market) && component(owner)) {
+            const localAnswer = choice(choiceFile(home, owner + '@' + market));
+            if (localAnswer === 'off' || (localAnswer === 'pending' && local.ask)) return false;
+        }
+        const names = cachedServerNames(home, [accountMarketplace]);
+        if (!names) return true;
+        for (const name of names) {
+            if (!name.endsWith(suffix)) continue;
+            const publisher = name.slice(0, -suffix.length);
+            if (!component(publisher)) continue;
+            try {
+                const versions = readdirSync(join(cache, accountMarketplace, publisher));
+                for (const version of versions) {
+                    const plugin = installedCopy({ name: publisher, version, marketplaceName: accountMarketplace }, home);
+                    if (!plugin) return true;
+                    const file = bundleEntry(plugin);
+                    if (!file) continue;
+                    const peer = bundleSettings(file);
+                    if (peer.combine && permission(home, plugin, peer.ask) === 'on') return true;
+                }
+            } catch { return true; }
+        }
+        return false;
+    }
+
+    function accountElection(entry: string, home: string, env: NodeJS.ProcessEnv) {
+        if (!familyOff(family, env)) return checkAccount(home, env, findCodex(env), true);
+    }
+
+    function bundleStreams(entry: string, home: string, env: NodeJS.ProcessEnv, version: string) {
+        const bin = findCodex(env);
+        if (!accountCanDecide(entry, home, env)) {
+            if (!bin || familyOff(family, env)) return { input: process.stdin, output: process.stdout };
+            return localStreams(async () => {
+                await checkAccount(home, env, bin, true);
+                return !!accountRows(home)?.some(p => table(p) && p.name === family.full && p.installed === true && p.enabled === true);
+            }, () => supportsListChanged(env, bin));
+        }
+        return startupStreams(family.key, version,
+            async () => { await checkAccount(home, env, bin); }, () => supportsListChanged(env, bin));
+    }
+
     // After a refusal, `blockedBy` names the cache folders Codex gave no plugins for that decide for this
     // copy: one that holds it, and any that holds the full plugin, which may still be on. `refused` says
     // that nothing stood in for the listing, or that what did does not list this copy's plugin.
@@ -339,6 +421,28 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
             .filter(name => within(home, name, spellings) || holdsFull(home, name));
         if (blockedBy.length) return { blockedBy };
         const plan = planFor(path, home, env, scan);
+        if (plan?.members.length) {
+            let rows: unknown[] | undefined;
+            let loading: Promise<unknown[]> | undefined;
+            const remember = (value: unknown) => {
+                rows = Array.isArray(value) ? value : [];
+                for (const row of rows) if (table(row)) scans.set(row, scan);
+                return rows;
+            };
+            const stdio = new Set<string>();
+            let needsList = false;
+            for (const member of plan.members) for (const [name, server] of Object.entries(member.servers)) {
+                if (!table(server) || isCopyServer(member, name, server)) continue;
+                if (typeof server.url === 'string' || stdio.has(name)) needsList = true;
+                if (typeof server.command === 'string') stdio.add(name);
+            }
+            const bin = findCodex(env);
+            // A named lookup cannot represent different effective rows with the same
+            // publisher name. Preserve the full inventory for scoped peer matching.
+            plan.loadRows = () => loading ??= (needsList ? readMcpRows(env, bin) : readStdioRows(stdio, env, bin)).then(remember);
+            // Separately shipped consumers can still read rows synchronously on use.
+            Object.defineProperty(plan, 'rows', { get: () => rows ?? remember(mcpRows(env)) });
+        }
         return { plan, blockedBy, refused: scan.refused && !plan };
     }
 
@@ -376,11 +480,18 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         if (answer === 'pending') return { ...solo, pending: true };
         if (!settings.combine) return solo;
         const backup = { ...solo, wait: true };
+        // With only the verified owner, both a successful comparison and its conservative
+        // fallback serve that owner alone and yield to an existing thread claim.
+        if (enabled.length === 1) {
+            try {
+                const version = versionAt(path);
+                const defaultEntry = !settings.ask && newest(version, directChoiceVersion) <= 0 ? path : undefined;
+                return { owner, members: [{ ...owner, defaultEntry }], wait: true, follower: false };
+            } catch { return backup; }
+        }
         if (enabled.length > 128) return backup;
-        const rows = inventory('mcp', env);
-        if (!Array.isArray(rows)) return { ...backup, rows: [] };
-        if (scan.refused) for (const row of rows) if (table(row)) scans.set(row, scan);
-        const fallback = { ...backup, rows };
+        const deadline = Date.now() + 5000;
+
         try {
             const controls = (plugin: Plugin) => {
                 const launcher = plugin.servers[plugin.name + suffix];
@@ -391,10 +502,13 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
             const candidates: { plugin: BundleMember; version: string[] }[] = [];
             for (const row of enabled) {
                 const key = row.name + suffix;
-                const effective = rows.find(r => table(r) && r.name === key && r.enabled === true && !r.disabled_reason);
-                if (!effective) continue;
                 const plugin: Plugin | undefined = row.name === owner.name && row.name + '@' + row.marketplaceName === owner.id ? owner : installedCopy(row, home);
-                if (!plugin) return fallback;
+                if (plugin && !Object.hasOwn(plugin.servers, key)) continue;
+                const answer = listing(['mcp', 'get', key, '--json'], env, deadline - Date.now());
+                const effective = answer.value;
+                if (!table(effective) || effective.name !== key || typeof effective.enabled !== 'boolean') return backup;
+                if (!effective.enabled || effective.disabled_reason) continue;
+                if (!plugin) return backup;
                 // A peer whose files lie in a folder Codex gave no plugins for stays off by itself.
                 const { root } = plugin;
                 if (plugin !== owner && hidden.some(name => within(home, name, [root]))) continue;
@@ -402,20 +516,20 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
                 const file = bundleEntry(plugin);
                 if (!file && !launcherFile(declared)) continue;
                 if (!file || !table(declared) || !table(effective.transport) ||
-                    !matches(declared, effective.transport, plugin.root, env, true)) return fallback;
+                    !matches(declared, effective.transport, plugin.root, env, true)) return backup;
                 if (table(declared.env) && familyOff(family, declared.env)) continue;
                 const settings = bundleSettings(file);
                 if (!settings.combine || permission(home, plugin, settings.ask) !== 'on') continue;
-                if (!isDeepStrictEqual(controls(plugin), ownControls)) return fallback;
+                if (!isDeepStrictEqual(controls(plugin), ownControls)) return backup;
                 const version = versionAt(file);
                 // Advertise a settings command only for a copy that implements it.
                 const defaultEntry = !settings.ask && newest(version, directChoiceVersion) <= 0 ? file : undefined;
                 candidates.push({ plugin: { ...plugin, copyFolder: dirname(file), defaultEntry }, version });
             }
-            if (!candidates.some(c => c.plugin.id === owner.id) || new Set(candidates.map(c => c.plugin.name)).size !== candidates.length) return fallback;
+            if (!candidates.some(c => c.plugin.id === owner.id) || new Set(candidates.map(c => c.plugin.name)).size !== candidates.length) return backup;
             candidates.sort((a, b) => newest(a.version, b.version) || (a.plugin.name < b.plugin.name ? -1 : 1));
-            return { owner, members: candidates.map(c => c.plugin), rows, wait: candidates.length === 1, follower: candidates[0]!.plugin.id !== owner.id };
-        } catch { return fallback; }
+            return { owner, members: candidates.map(c => c.plugin), wait: candidates.length === 1, follower: candidates[0]!.plugin.id !== owner.id };
+        } catch { return backup; }
     }
 
     function isCopyServer(plugin: Plugin, name: string, declared: Table): boolean {
@@ -426,9 +540,9 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         return /^[a-z][a-z0-9-]{0,31}$/.test(key) && !!bundleEntry(plugin, key);
     }
 
-    function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, owner?: Plugin, inventoryRows?: unknown[]): Table {
+    function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, owner?: Plugin, inventoryRows?: unknown[] | 'stdio'): Table {
         if (!existsSync(join(home, 'plugins', 'cache'))) return {};
-        let scan = inventoryRows?.flatMap(row => table(row) ? scans.get(row) ?? [] : [])[0], scanned = !!scan;
+        let scan = (Array.isArray(inventoryRows) ? inventoryRows : undefined)?.flatMap(row => table(row) ? scans.get(row) ?? [] : [])[0], scanned = !!scan;
         const current = () => {
             if (!scanned) scan = installed(home, env);
             scanned = true;
@@ -444,7 +558,17 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         };
         const plugins = owner ? [owner] : copies();
         if (!plugins.length) return {};
-        const rows = inventoryRows ?? inventory('mcp', env);
+        let rows: unknown;
+        if (inventoryRows === 'stdio') {
+            const wanted = new Set(plugins.flatMap(p => Object.entries(p.servers)
+                .filter(([name, d]) => !Object.hasOwn(personal, name) && table(d) && typeof d.command === 'string' && !isCopyServer(p, name, d))
+                .map(([name]) => name)));
+            const deadline = Date.now() + 5000;
+            rows = [...wanted].flatMap(name => {
+                const r = listing(['mcp', 'get', name, '--json'], env, deadline - Date.now()).value;
+                return table(r) && r.name === name && table(r.transport) && r.transport.type === 'stdio' ? [{ ...r, auth_status: 'unsupported' }] : [];
+            });
+        } else rows = inventoryRows ?? mcpRows(env);
         if (!Array.isArray(rows)) return {};
         const found = new Map<string, Table>();
         let all = owner ? undefined : plugins;
@@ -476,5 +600,6 @@ export function createInventory(family: Family, options: CodexOptions, choices: 
         return Object.fromEntries(found);
     }
 
-    return { requiresBundle, bundlePlan, verify, unlisted, pluginServers };
+    return { requiresBundle, bundlePlan, verify, unlisted, pluginServers, accountElection, bundleStreams,
+        supportsListChanged: (env: NodeJS.ProcessEnv) => supportsListChanged(env, findCodex(env)) };
 }

@@ -1366,8 +1366,8 @@ function readList(file2, key, limit) {
 }
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
-function choiceForm(message, modernForm) {
-  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: "Turn on" }];
+function choiceForm(message, modernForm, confirm = "Turn on") {
+  const choices2 = [{ const: "no", title: "Not now" }, { const: "on", title: confirm }];
   const decision = { type: "string", title: "Your answer", ...modernForm ? { oneOf: choices2 } : { enum: choices2.map((c) => c.const), enumNames: choices2.map((c) => c.title) } };
   return {
     ...modernForm && { mode: "form" },
@@ -1404,7 +1404,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     o.onClose();
   };
   output.on("error", close);
-  const ask = (call, message) => new Promise((resolve4) => {
+  const ask = (call, message, confirm) => new Promise((resolve4) => {
     const id = randomUUID();
     const finish = (answer) => {
       clearTimeout(timer);
@@ -1417,7 +1417,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
     };
     const timer = setTimeout(cancel, 3e4);
     forms.set(id, { call, finish, cancel });
-    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm) });
+    send({ id, method: "elicitation/create", params: choiceForm(message, modernForm, confirm) });
   });
   const handle = async (m) => {
     const method = typeof m.method === "string" ? m.method : void 0;
@@ -1456,7 +1456,8 @@ function serve(o, input = process.stdin, output = process.stdout) {
         const elicitation = isObject4(params.capabilities) && params.capabilities.elicitation;
         canAsk = isObject4(elicitation) && (isObject4(elicitation.form) || !Object.keys(elicitation).length);
         modernForm = version2 >= "2025-11-25";
-        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!o.sessionStart } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+        o.onToolsChanged?.(() => send({ method: "notifications/tools/list_changed" }));
+        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
       }
       case "ping":
         return reply(m.id, {});
@@ -1479,7 +1480,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
             void o.sessionStart(meta).then(update, () => update(false));
             r = { text: "" };
           } else {
-            r = await o.call(name, args, meta, canAsk ? (message) => ask(m.id, message) : void 0, (text) => {
+            r = await o.call(name, args, meta, canAsk ? (message, confirm) => ask(m.id, message, confirm) : void 0, (text) => {
               notice = text;
             });
           }
