@@ -43,6 +43,7 @@ A message from the app goes to the session as your prompt, a link opens in your 
 
 - The app opens in the side panel, not under the call. When a dialog is open, keys stay with the dialog.
 - OpenCode has no place for context an app gives the model, so those requests are refused.
+- An app sees its tool's name but not its input schema, because OpenCode doesn't give plugins the server's tool list.
 - OpenCode doesn't tell a plugin where a server runs, so every app is treated as remote and can't reach your local network.
 
 ## Checks

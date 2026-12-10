@@ -88,7 +88,10 @@ export function viewConnection({client, sessionID, item, location, signal, curre
     const live = () => !signal.aborted && current();
     const options = requestSignal => ({signal:requestSignal ?? signal});
     return {
-        tool:{name:item.tool, _meta:{ui:{resourceUri:item.resourceUri}}},
+        // The app gets this as its tool's definition, and apps built on the SDK
+        // refuse one without an input schema. OpenCode doesn't give plugins the
+        // server's tool list, so the schema is an open one.
+        tool:{name:item.tool, inputSchema:{type:'object'}, _meta:{ui:{resourceUri:item.resourceUri}}},
         result:item.result,
         hasResources:true,
         current:live,

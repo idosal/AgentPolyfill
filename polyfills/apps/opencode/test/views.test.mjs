@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ToolSchema } from '../../claude-code/mod/helper/node_modules/@modelcontextprotocol/sdk/dist/esm/types.js';
 import { appResults, appRequests, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, toolName, viewConnection } from '../views.mjs';
 
 const app = (extra = {}) => ({mcpApp:{server:'board', resourceUri:'ui://board/main', content:[{type:'text', text:'Board at 0'}],
@@ -87,7 +88,9 @@ test('a view reads and calls only through OpenCode, bound to its session, server
     const item = appResults([assistant('m', [tool('t', 'board_show_board', {status:'completed', input:{}, content:[], metadata:app()})])])[0];
     const native = viewConnection({client, sessionID:'ses_1', item, location, signal:abort.signal, current:() => current});
 
-    assert.deepEqual(native.tool, {name:'show_board', _meta:{ui:{resourceUri:'ui://board/main'}}});
+    assert.deepEqual(native.tool, {name:'show_board', inputSchema:{type:'object'}, _meta:{ui:{resourceUri:'ui://board/main'}}});
+    // The app gets it as its tool's definition: SDK-built apps refuse one that isn't a valid tool.
+    assert.ok(ToolSchema.safeParse(native.tool).success);
     assert.equal(native.result, item.result);
     assert.deepEqual(await native.resource('resources/read', {uri:'ui://board/main'}), {contents:[
         {uri:'ui://board/main', text:'<p>hi</p>', mimeType:'text/html;profile=mcp-app', _meta:{ui:{csp:{}}}}]});
