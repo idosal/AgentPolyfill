@@ -5,6 +5,7 @@
   const range = document.createRange();
   const walker = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_TEXT);
   const skip = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "OPTION", "TITLE"]);
+  let segmenter;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     if (!el || skip.has(el.tagName)) continue;
@@ -20,23 +21,22 @@
     // As drawn: CSS text-transform changes case, not layout (one character
     // stays one character for these).
     const transform = cs.textTransform;
-    const shown = (i) =>
-      transform === "uppercase"
-        ? text[i].toUpperCase()
-        : transform === "lowercase"
-          ? text[i].toLowerCase()
-          : transform === "capitalize" && (i === 0 || /\s/.test(text[i - 1]))
-            ? text[i].toUpperCase()
-            : text[i];
-    let line = null;
-    for (let i = 0; i < text.length; i++) {
+    const unicode = /[^\x20-\x7e]/.test(text);
+    const segments = unicode ? (segmenter ??= new Intl.Segmenter()).segment(text) : text;
+    let line = null, start = 0;
+    for (const part of segments) {
+      const i = start;
+      const glyph = typeof part === "string" ? part : part.segment;
+      start += glyph.length;
       range.setStart(node, i);
-      range.setEnd(node, i + 1);
+      range.setEnd(node, start);
       const rect = range.getClientRects()[0];
       if (!rect || rect.width === 0 || rect.height === 0) continue;
       if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
-      const shownChar = shown(i);
-      const ch = /\s/.test(text[i]) ? " " : shownChar.length === 1 ? shownChar : text[i];
+      let ch = glyph;
+      if (/^\s+$/u.test(glyph)) ch = " ";
+      else if (transform === "uppercase" || (transform === "capitalize" && (i === 0 || /\s/.test(text[i - 1])))) ch = glyph.toUpperCase();
+      else if (transform === "lowercase") ch = glyph.toLowerCase();
       const cy = rect.top + rect.height / 2;
       if (line && Math.abs(cy - line.cy) < rect.height / 2 && rect.left >= line.right - 1) {
         line.t += ch;

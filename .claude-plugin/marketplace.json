@@ -21,8 +21,8 @@
       "description": "Unofficial MCP Apps client for the Claude Code terminal: app UIs render inline, with clicks and keys forwarded to the app",
       "source": {
         "source": "archive",
-        "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.6/mcp-apps-cli-0.1.6.zip",
-        "sha256": "5eb157328728d30710aef275c073a649e8713839cb41d63c8a78c5b8f6c0ce78"
+        "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.7/mcp-apps-cli-0.1.7.zip",
+        "sha256": "2a6804c420c3e326dbb5977bfd1d9b3de8ac4463697d032407f4cdd37ac9cdbd"
       }
     },
     {

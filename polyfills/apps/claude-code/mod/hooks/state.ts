@@ -26,7 +26,10 @@ export type ImageFrame = {
 
 export type UiTool = { resourceUri: string; visibility?: string[] }
 
+export type FocusControl = { id: number; name: string; role: string }
 export type View = {
+  inputPanel?: { kind: 'insert' } | { kind: 'controls'; choices: FocusControl[]; filter: string; loading: boolean }
+
   id: string
   /**
    * This open's generation: a nonce of its own, sent with its /open and every

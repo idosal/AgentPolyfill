@@ -13,10 +13,10 @@ cells otherwise.
 Install the Apps-only release using Pi's package manager and restart Pi:
 
 ```sh
-pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.0
+pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1
 ```
 
-The tagged Git package installs the renderer dependencies alongside the extension. It requires a Node build of Pi listed under Compatibility and a local Chrome or Chromium browser. If you already use the full AgentPolyfill bundle, follow the bundle setup below.
+The tagged Git package includes the browser driver and prebuilt Rust cell workers for macOS and Linux on arm64 and x64, and Windows on x64. Pi selects its worker automatically. It requires a Node build of Pi listed under Compatibility and a local Chrome or Chromium browser. If you already use the full AgentPolyfill bundle, follow the bundle setup below.
 
 **Full bundle or source checkout.** Install the repository with `pi install git:github.com/idosal/AgentPolyfill`, or use
 `pi install /absolute/path/to/AgentPolyfill` for a local clone. Run `/mcp-app`
@@ -30,6 +30,33 @@ npm ci --omit=dev --ignore-scripts --prefix polyfills/apps/claude-code/mod/helpe
 
 Install Chrome or set `MCP_APPS_CLI_CHROME` to a Chromium executable.
 Set `MCP_APPS_OFF=1` before launching Pi to disable the adapter.
+
+### Native rendering
+
+The Git install above selects the matching Rust worker. To install from a platform archive, download the file for your OS and CPU from the [release](https://github.com/idosal/AgentPolyfill/releases/tag/pi-mcp-apps-v0.1.1), extract it, run `pi install /absolute/path/to/package`, then restart Pi. The package contains the browser driver and uses your local Chrome or Chromium. Pi keeps its original MCP connection and handles approvals. The worker receives screenshot pixels, text and layout for one view.
+
+For a source checkout, install the worker from the repository root with Rust and Cargo on your path.
+
+```sh
+node polyfills/apps/pi/build-cell-worker.mjs
+```
+
+This installs the worker for both Pi and the OpenCode counter. The viewer selects the local binary automatically and uses JavaScript if it is missing. If the worker exits, returns an invalid frame or takes over five seconds to reply, JavaScript renders that same frame and handles the rest of the view. Set `MCP_APPS_CLI_DEBUG=1` to log the first native frame and any fallback, or `MCP_APPS_CLI_CELL_ENGINE=js` to select JavaScript explicitly. The experimental `MCP_APPS_CLI_SNAP=1` setting also uses JavaScript. Pi uses its own color capability for cell output and passes fresh full-image PNGs from Chromium directly to Kitty or iTerm2.
+
+To build a portable archive locally, install the locked build dependencies in `polyfills/events/pi` and `polyfills/apps/claude-code/mod/helper`, then run the following from the repository root.
+
+```sh
+node polyfills/apps/pi/build-cell-worker.mjs
+node polyfills/apps/pi/package/pack-native.mjs polyfills/apps/pi/dist
+node polyfills/apps/pi/test/verify-native-package.mjs polyfills/apps/pi/dist/*.tgz
+```
+
+On macOS and Linux, the live archive check opens the counter in Chromium, tests permissions in OpenCode, and drives a Pi terminal session with the extracted plugin. It requires Python 3, local loopback access and Chrome or Chromium.
+
+```sh
+npm ci --prefix tools/opencode
+node polyfills/apps/pi/test/verify-native-package.mjs polyfills/apps/pi/dist/*.tgz --live
+```
 
 ### Walkthroughs
 
@@ -48,14 +75,14 @@ approvals. Once the satellite appears, dragging rotates it and scrolling zooms i
 The clock walkthrough shows both opening prompts and keyboard navigation.
 Refreshing the clock asks for a separate tool approval and displays a new server timestamp.
 
-<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi.jpg">
-    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
   </picture>
 </a>
 
-[Watch the 18-second clock walkthrough](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4).
+[Watch the 18-second clock walkthrough](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.mp4).
 
 ### Play Arcade
 
@@ -76,8 +103,8 @@ character cells, launch `PI_IMAGE_PROTOCOL=none pi`.
 
 | Kitty graphics | Character cells |
 | --- | --- |
-| <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
-| [Play the 18-second Kitty recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4) |
+| <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
+| [Play the 18-second Kitty recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.mp4) |
 
 ## Compatibility
 
@@ -103,7 +130,7 @@ The specification makes the restrictive default mandatory
 and recommends warning users about external access. [MCP Apps host behavior](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx#host-behavior)
 and [security requirements](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx#4-content-security-policy-enforcement).
 
-Use `/mcp-app` while an authorized MCP tool is running or after it completes. Pi asks before reading its app and again before sharing the input and result. The reviewed app can request chat messages, model context, external links, downloads, clipboard text and same-server tool calls. Each action has a separate approval. Use Ctrl+G to list and call tools the app offers. Ctrl+L shows its recent log messages inside the view.
+Use `/mcp-app` while an authorized MCP tool is running or after it completes. Pi asks before reading its app and again before sharing the input and result. The reviewed app can request chat messages, model context, external links, downloads, clipboard text and same-server tool calls. Each action has a separate approval. Use Ctrl+O to find a control by its accessible name. Selecting it moves focus. Enter or Space activates it. Paste into a focused text field to insert multiline text. Use Ctrl+G to list and call tools the app offers. Ctrl+L shows its recent log messages inside the view.
 
 Model-visible tool calls require the agent to open the viewer with `open_mcp_app` so Pi can apply its normal tool permissions. App-only tools use explicit approval on the original connection. Print, JSON and RPC modes have no interactive viewer. Camera, microphone and geolocation are unavailable. The [coverage report](COMPLIANCE.md#limits-and-exceptions) describes these limits and the difference between the stable spec and optional SDK features.
 
@@ -120,14 +147,15 @@ exercises the restrictive default, drag-to-orbit, wheel zoom and Esc.
 The clock recording uses Pi 1.6.1 and the unmodified upstream vanilla clock
 example. Pi displayed the original server timestamp, asked for approval when
 the app requested a refresh, then displayed the updated time. Both recordings
-used a scripted local model to select tools.
+used a scripted local model to select tools. The clock video replays the two
+recorded tool results through the upstream app and Pi’s current cell renderer.
 
-The Arcade recordings used the hosted Arcade Server 1.0.0 and two real
-fullscreen Pi 1.6.1 sessions in Kitty 0.50.0 on macOS. A scripted local model
-selected the MCP tools. Terminal input started E1M1, walked and turned the
-player, fired the pistol and toggled the Hangar automap. One session emitted
-Kitty graphics and the other emitted ANSI-colored characters on a 136 × 48
-grid. The recorded gameplay uses the game served by Arcade.
+The Arcade footage comes from a fullscreen Pi 1.6.1 session in Kitty 0.50.0
+on macOS using the hosted Arcade Server 1.0.0. A scripted local model selected
+the tools. Terminal input started E1M1, moved the player, fired the pistol and
+toggled the Hangar automap. For the character-cell recording, we replayed the
+game area from the Kitty capture through Pi’s native worker and recorded the
+ANSI output. Both clips show the same sequence of inputs.
 
 For a repeatable frame-rate comparison, we replayed the same 34 DOOM frames
 at 31.25 frames per second in a 104 × 38 Kitty window. We held an arrow key

@@ -30,7 +30,10 @@ const models = [
         'wait-for-publisher': 'NoFailureWhileUp', 'report-waiting': 'NoRepeat', 'notify-early': 'NoFalseAlarm',
         'baseline-on-resave': 'NoSilentLoss' }],
     ['WatchConfirmation', ['OneUseAtNamedEndpoint'], {
-        'ignore-endpoint': 'OneUseAtNamedEndpoint', 'keep-confirmation': 'OneUseAtNamedEndpoint' }]
+        'ignore-endpoint': 'OneUseAtNamedEndpoint', 'keep-confirmation': 'OneUseAtNamedEndpoint' }],
+    ['WorkerWakeDelivery', ['NoSecondRun', 'NoFalseDelivery'], {
+        'retry-unclear': 'NoSecondRun', 'ignore-read': 'NoSecondRun', 'restart-resend': 'NoSecondRun',
+        'late-read': 'NoSecondRun' }]
 ];
 const cwd = mkdtempSync(join(tmpdir(), 'host-kit-models-'));
 try {
@@ -49,6 +52,9 @@ try {
     checkModel(cwd, 'TaskChoice', 'choice-witness.cfg', 'NeverAnswered');
     writeFileSync(join(cwd, 'recovery-witness.cfg'), 'INIT Init\nNEXT Next\nCONSTANT Fault = "none"\nINVARIANT NeverReportsPaused\nCHECK_DEADLOCK FALSE\n');
     checkModel(cwd, 'CloudRoutineCheck', 'recovery-witness.cfg', 'NeverReportsPaused');
+    writeFileSync(join(cwd, 'worker-wake-witness.cfg'), 'INIT Init\nNEXT Next\nCONSTANT Fault = "none"\nINVARIANT NeverRecoversAlone\nCHECK_DEADLOCK FALSE\n');
+    checkModel(cwd, 'WorkerWakeDelivery', 'worker-wake-witness.cfg', 'NeverRecoversAlone');
+    console.log('WorkerWakeDelivery / witness — an unclear batch reaches one run after the wait without the operator');
     writeFileSync(join(cwd, 'EventsGrant.tla'), readFileSync(new URL('EventsGrant.tla', import.meta.url)));
     const grantConfig = readFileSync(new URL('EventsGrant.cfg', import.meta.url), 'utf8');
     for (const [name, contents, expected] of [

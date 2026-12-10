@@ -248,7 +248,7 @@ async fn read_body<S: AsyncRead + Unpin>(stream: &mut S, mut body: Vec<u8>, leng
 async fn route(helper: &Arc<Helper>, path: &str, input: Value) -> Option<Result<Value>> {
     let views = [
         "/open", "/input", "/shown", "/activity", "/resize", "/reply", "/theme", "/args", "/result", "/cancel", "/inline-png",
-        "/refresh", "/close", "/locate", "/mode",
+        "/refresh", "/close", "/locate", "/mode", "/controls", "/focus-control",
     ];
     if matches!(path, "/open" | "/prewarm" | "/discover") {
         if let Some(server) = input["server"].as_str().filter(|s| s.starts_with("plugin:")) {

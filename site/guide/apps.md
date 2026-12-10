@@ -29,7 +29,7 @@ For Apps across your servers in the interactive Node builds of Pi 1.6.0,
 then restart Pi:
 
 ```sh
-pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.0
+pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1
 ```
 
 If you already use the full Pi package, run `/mcp-app` for the renderer setup

@@ -166,3 +166,84 @@ pictures a second, and CPU of the helper and its Chrome. Environment:
 
 The numbers are for comparing before and after a change on one machine, not
 across machines.
+
+### Styled rows
+
+From the repository root, run `node polyfills/apps/pi/test/bench-rows.mjs` after installing Pi’s dependencies. It replays the same eight fitted frames for a clock, a heatmap selection and a moving scene. The reported bytes include the initial full grid. The timings include row comparison, serialization, parsing and Pi’s ANSI row rendering. The live helper driver reports its actual stdout bytes per frame and supports `HOVER=1 HOPS=1` for input-to-frame timing.
+
+### Cell fitting and fidelity
+
+![Source pixels and the previous and current fitted cells for a gray ramp, a turning edge and a chart trace](cell-fidelity.png)
+
+The panels reconstruct the colors and block masks returned by the renderer. The ramp contains 64 adjacent gray values (48–111). The old truecolor UI path produced five shades. The current path reproduces all 64. The middle row changes direction between consecutive frames. The last row exercises 2×3 block glyphs on a terminal that supports them.
+
+The following timings use a 90×30 grid and eight precomputed RGBA frames per workload. The heatmap moves the selected tile and updates its label. The animation changes every frame. Each process ran 24 warm-up frames and 80 timed frames. Values are the medians of three runs on one Apple Silicon machine with Node 22.23.1 and release-mode Rust 1.100.0.
+
+| Workload | JavaScript before, median / p95 | JavaScript after, median / p95 | Rust before, median / p95 | Rust after, median / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Heatmap selection | 2.02 / 2.22 ms | 0.45 / 0.64 ms | 1.06 / 1.14 ms | 0.28 / 0.31 ms |
+| Dense animation, basic blocks | 5.94 / 6.65 ms | 4.39 / 4.63 ms | 2.47 / 2.62 ms | 1.95 / 2.04 ms |
+| Dense animation, 2×3 blocks enabled | 5.87 / 6.13 ms¹ | 5.74 / 5.98 ms | 2.47 / 2.60 ms¹ | 2.23 / 2.33 ms |
+| Dense animation, compact Raster during motion | 7.82 / 13.82 ms | 7.37 / 13.35 ms | 2.98 / 5.53 ms | 2.54 / 5.10 ms |
+
+¹ The previous truecolor fitter ignored the 2×3 setting.
+
+This measures fitting decoded pixels and composing the frame. In truecolor mode, JavaScript emits styled rows as used by Pi and the OpenCode counter, while Rust emits styled rows and the packed Raster. The last measurement exercises the palette and packed Raster that Claude Code uses during sustained motion. Capture, PNG decoding, helper transport, host layout and terminal presentation are outside the timed region. The unchanged-row optimization costs one additional byte per source pixel in a view's UI reference (about 338 KiB at this size).
+
+The benchmark also serializes each styled-row update outside the timed section. Including the opening frame, exact colors increased the heatmap's average helper payload from 2,771 to 3,254 bytes per frame. The dense 2×3 replay went from 80,329 to 80,133 bytes per frame.
+
+Run both implementations on identical input from the repository root.
+
+```sh
+frames=$(mktemp -d)
+FRAME_DIR="$frames" node polyfills/apps/claude-code/bench/cell-fidelity.mjs
+cargo run --locked --release --manifest-path polyfills/apps/claude-code/helper-rs/Cargo.toml \
+  -p mcp-apps-render --example cell_fidelity -- "$frames"
+```
+
+The Hangar demo also provides a real image for a color-error measurement. On an 808×480 crop of the recorded Kitty frame, basic blocks produced RGB RMSE **10.97** (27.33 dB PSNR). With 2×3 blocks, RMSE was **10.65** (27.58 dB). This compares emitted glyph geometry and RGB against the source at 8×16 pixels per cell. Terminal font rasterization is outside this measurement.
+
+```sh
+magick docs/media/demos/apps-pi-arcade-kitty.jpg -crop 808x480+232+104 +repage -depth 8 PNG32:"$frames/hangar.png"
+node polyfills/apps/claude-code/bench/photo-error.mjs "$frames/hangar.png"
+```
+
+
+### Pi and OpenCode cell workers
+
+The worker benchmark starts with a compressed PNG and DOM geometry. It times decoding, fitting, worker messaging, the helper frame’s JSON serialization and parsing, and Pi’s ANSI row generation. It checks the final ANSI rows against JavaScript for all eight distinct frames in each sequence. Browser capture, terminal presentation and OpenCode’s panel layout are outside these timings.
+
+| Workload | Previous JS, median / p95 | JS with row patches, median / p95 | Rust with row patches, median / p95 |
+| --- | ---: | ---: | ---: |
+| Small counter, 36×8 | 0.54 / 0.59 ms | 0.56 / 0.62 ms | 0.09 / 0.13 ms |
+| Heatmap selection, 90×30 | 1.44 / 1.64 ms | 1.33 / 1.55 ms | 0.48 / 0.59 ms |
+| Dense animation with 2×3 blocks, 90×30 | 9.80 / 10.27 ms | 10.02 / 10.92 ms | 5.21 / 8.45 ms |
+
+Values are the medians of three runs on one Apple Silicon machine, alternating worker order, with 24 warm-up frames and 80 measured frames per run. The counter has a synthetic static button and a changing label. In the dense replay the Rust worker round trip took 3.92 ms at the median. Median first frames for repeated launches ranged from 4–9 ms with Rust and 60–77 ms with JavaScript. The first launch observed immediately after installing the native binary took 382 ms.
+
+From the repository root, with Pi’s dependencies and ImageMagick installed, export the frames using the cell-fitting command above and run:
+
+```sh
+node polyfills/apps/pi/build-cell-worker.mjs
+node polyfills/apps/pi/test/bench-cell-workers.mjs "$frames"
+REVERSE=1 node polyfills/apps/pi/test/bench-cell-workers.mjs "$frames"
+```
+
+### Large grids and dropped captures
+
+At 240×80 cells, the dense animation exercises the worker’s maximum grid. Pi now counts single-column block glyphs directly. A row containing other text, including CJK, emoji or combining marks, still goes through Pi’s grapheme-width routine.
+
+| Dense animation, Rust worker | Previous Pi row rendering | With the single-column width check |
+| --- | ---: | ---: |
+| PNG to ANSI rows, median | 109.04 ms | 39.39 ms |
+| PNG to ANSI rows, p95 | 114.38 ms | 44.31 ms |
+| Worker round trip, median | 21.60 ms | 21.51 ms |
+
+Each value is the median of three runs on the same Apple Silicon machine with 24 warm-up and 80 measured frames per run. The input is a 1920×1280 PNG from the dense replay. Timing ends when Pi has built its ANSI rows, before the terminal paints them.
+
+The separate parity replay opens eight successive views with changing content, dimensions and scroll offsets. Across 3,072 frames the Rust and JavaScript workers produced identical decoded styled rows, including after 104 deliberately discarded captures. The macOS CI job runs both replays and checks frame equality on each relevant change. Timings are printed for comparison.
+
+```sh
+node polyfills/apps/pi/test/bench-cell-workers.mjs "$frames" --max-grid
+node polyfills/apps/pi/test/bench-cell-workers.mjs "$frames" --soak
+```

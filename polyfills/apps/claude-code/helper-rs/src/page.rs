@@ -408,6 +408,14 @@ impl Page {
         self.browser.send("Accessibility.getFullAXTree", json!({"frameId":context.frame}), Some(&context.session)).await
     }
 
+    pub async fn focus_control(&self, control: &Value) -> Result<()> {
+        let context = self.app_context().ok_or_else(|| anyhow!("no app frame"))?;
+        let tree = self.browser.send("Accessibility.getFullAXTree", json!({"frameId":context.frame}), Some(&context.session)).await?;
+        if !crate::alt::controls(&tree).contains(control) { bail!("That control is no longer available."); }
+        self.browser.send("DOM.focus", json!({"backendNodeId":control["id"]}), Some(&context.session)).await?;
+        Ok(())
+    }
+
     pub async fn answer(&self, session: &str, context: i64, call: &Value, answer: Result<Value>) {
         let (ok, value) = match answer { Ok(v) => (true,v), Err(e) => (false,json!(e.to_string())) };
         let expression = format!("window.__cliHost.__answer({}, {ok}, {value})", call["id"]);

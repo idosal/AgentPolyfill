@@ -1,7 +1,7 @@
 {
   "extension": "apps",
   "host": "pi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "vendor/apps",
   "files": [
     {
@@ -12,17 +12,17 @@
     {
       "from": "bundle/bundled.js",
       "to": "bundled.js",
-      "sha256": "067aefe39aa132b4d6c816d363b6f76527506b29765331eb33e572500ca7569f"
+      "sha256": "ec60bfb601a657a7e486f27af58e8c19bf79a459f59136f0a62fc979617dee3e"
     },
     {
       "from": "bundle/renderer/helper.mjs",
       "to": "renderer/helper.mjs",
-      "sha256": "3a3b6e60ffdf639ba94e6e4dc5d891c7c0ea7fb886136979c3f90964ab09d0f8"
+      "sha256": "d4a9041a5f71c8ef37a067c32a670a8614ae71d45b6c1f54639edf37b8ad5008"
     },
     {
       "from": "bundle/renderer/cell-frame.mjs",
       "to": "renderer/cell-frame.mjs",
-      "sha256": "e95f9593a4d945b508447d7d311e11d0d873a07f118d4a0f2644398358c8c096"
+      "sha256": "347c63cebfb2caf0114b27d42593c511e5a8c5aaae531b0393d14107af990d32"
     },
     {
       "from": "bundle/renderer/strips-worker.mjs",
@@ -92,7 +92,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "6ed993ad959d917bd2f234b751bbcc4b22128ead795f2e7536acef90feb527ce"
+      "sha256": "37559b7a1b7b7409d1be1972e3396e5bb5bfcc6673a88b2ac607ec25e4cad1ad"
     }
   ],
   "entry": {

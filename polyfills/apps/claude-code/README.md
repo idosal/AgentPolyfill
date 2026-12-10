@@ -5,14 +5,14 @@ MCP Apps in the Claude Code terminal. When Claude calls a tool that ships an
 interface appears inline, under the tool call, and you can click, drag and
 type into it. Existing MCP servers work unmodified.
 
-<a href="https://agentpolyfill.com/media/apps.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/site/public/media/apps.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/apps.jpg">
-    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
   </picture>
 </a>
 
-[Watch DOOM, a live chart and a 3D model in Claude Code (19 s)](https://agentpolyfill.com/media/apps.mp4)
+[Watch DOOM, a live chart and a 3D model in Claude Code (19 s)](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/site/public/media/apps.mp4)
 
 - **Real pixels** in terminals that show images: iTerm2 3.5+, kitty and
   Ghostty.
@@ -120,6 +120,8 @@ appears under the call, sized to fit.
 
 - Click into the view to use it. **Esc** gives the keyboard back. **ctrl+]**,
   or **esc** in the view's header, sends the app an Escape.
+- **Ctrl+G** opens a searchable list of the app’s controls. Selecting a control moves focus. Press Enter or Space to activate it.
+- To paste into a focused app field, choose **insert text** in the active view’s header, paste the text and submit it.
 - A view taller than its box scrolls with PgUp/PgDn.
 - The header moves the view: **fullscreen**, **pane** (beside the chat, still
   running) or **back to the chat**.
@@ -248,12 +250,12 @@ Or remove it with `claude plugin uninstall mcp-apps-cli@agent-polyfill`.
     config file;
   - every server, under a managed MCP policy.
 - **Clicks and keys** reach a view only in the fullscreen layout. There's no
-  mouse wheel over inline views (use PgUp/PgDn), and a paste goes to the
-  prompt.
+  mouse wheel over inline views (use PgUp/PgDn), and a direct paste goes to the
+  prompt. Use the view’s **insert text** field to direct a paste to the app.
 - **Memory:** Chrome takes about 260 MB while views are open, plus 120–350 MB
   per live view. At most 3 views stay live, and a view you scrolled away from
   and never used sleeps after 10 minutes.
-- **Cells** are one character each, so wide characters show as `?`.
+- **Text rendering.** Styled rows preserve wide characters, emoji and combining marks. The compact Raster used during motion has one fixed-width glyph per cell and substitutes unsupported characters.
 
 [What hosts would need to change](../../../docs/host-changes.md) covers what
 Apps needs from a host.

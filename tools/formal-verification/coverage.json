@@ -50,6 +50,9 @@
   },
   "apps": {
     "suites": {
+      "opencode": {
+        "directory": "opencode/model"
+      },
       "views": {
         "directory": "claude-code/model"
       },
@@ -63,6 +66,12 @@
       }
     },
     "forms": {
+      "opencode": {
+        "suite": "opencode",
+        "source": "opencode/sessions.mjs",
+        "regression": "opencode/counter.test.mjs",
+        "realHostRegression": "opencode/host.test.ts"
+      },
       "claude-code": {
         "suite": ["views", "bundled"],
         "source": ["claude-code/mod/hooks/register.tsx", "claude-code/src/hooks/apps-bundled.tsx"],
