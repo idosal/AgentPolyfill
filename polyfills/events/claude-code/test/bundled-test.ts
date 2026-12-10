@@ -54,7 +54,8 @@ test('full discovery uses enabled, unambiguous plugin declarations alongside per
     const env = { HOME: w.dir, CLAUDE_PROJECT_DIR: w.project, ANTHROPIC_API_KEY: 'private' };
     const table = discoverServers(env, undefined, { plugins });
     assert.deepEqual(Object.keys(table.servers).sort(), ['personal', 'plugin:ships:feed', 'plugin:ships:remote', 'plugin:weather:feed', 'plugin:weather:remote']);
-    assert.equal((table.servers['plugin:weather:feed'] as {command:string}).command, join(w.dir, 'weather@one/run'));
+    // Claude Code substitutes the root into the declared string, separators and all.
+    assert.equal((table.servers['plugin:weather:feed'] as {command:string}).command, join(w.dir, 'weather@one') + '/run');
     assert.equal((table.servers['plugin:weather:remote'] as {headers:Record<string,string>}).headers.authorization, '');
     assert.deepEqual(Object.keys(discoverServers({ ...env, MCP_EVENTS_SOURCES: 'user' }, undefined, { plugins }).servers), ['personal']);
     assert.deepEqual(Object.keys(discoverServers({ ...env, MCP_EVENTS_CONFIG: w.config }, undefined, { plugins }).servers), ['tickets']);

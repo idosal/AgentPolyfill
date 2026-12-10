@@ -79,7 +79,7 @@ async function session(home: string, owner: string, {
                         proc.on('close', code => code === 0 ? resolve({ exitCode: code, stdout: Buffer.concat(output).toString() }) : reject(Error(Buffer.concat(errors).toString())));
                     });
                 }
-                if (argv[0] === '/bin/mkdir') {
+                if (argv[0] === '/bin/mkdir' || argv[0] === 'cmd.exe') {
                     const result = spawnSync(argv[0], argv.slice(1), { cwd: init!.cwd });
                     return { exitCode: result.status, stdout: '' };
                 }
@@ -151,7 +151,8 @@ test('both copies serve their own tools and commands under the shared observer',
     await Promise.all([both.settled(), both.command('events', '')]);
     assert.equal(both.registered.length, 7);
     assert.deepEqual(both.commands.sort(), ['weather-cards', 'weather-events']);
-    assert.deepEqual(await both.cardCall(), { weather: join(both.data, 'mcp-server-cards/weather') });
+    // The kit joins with / as Claude Code's hook runtime does.
+    assert.deepEqual(await both.cardCall(), { weather: both.data + '/mcp-server-cards/weather' });
     for (const [family, folder] of [['mcp-server-cards', cards], ['mcp-events', events]] as const) {
         const marker = both.store.get(`${family}/bundle/weather/loaded/${process.pid}/session`) as {folder: string};
         assert.equal(marker.folder, join(root, folder));
