@@ -42,7 +42,8 @@ def kit_files():
     paths.extend(observer / name for name in ("build-observer.sh", "build-companion.sh", "Companion.swift", "Companion.plist", "main.swift", "SavedPublisherScreen.swift"))
     model = Path("tools/muse-grok/model")
     paths.extend(model / name for name in ("README.md", "check.mjs", "everystate.mjs", "lost-ack.json", "RoutineDelivery.tla", "GrokPublicSkillRead.tla", "SkillApproval.tla", "EventsGrant.tla", "EventsGrant.cfg",
-                                         "WatchConfirmation.tla", "CloudRoutineCheck.tla", "AttachedMonitor.tla", "AttachedMonitor.cfg", "TaskHandles.tla", "TaskChoice.tla", "DiscoveryHandoff.tla", "RememberPublisher.tla", "SavedPublisherRecovery.tla", "NativeSkillRead.tla"))
+                                         "WatchConfirmation.tla", "CloudRoutineCheck.tla", "AttachedMonitor.tla", "AttachedMonitor.cfg", "TaskHandles.tla", "TaskChoice.tla", "DiscoveryHandoff.tla", "RememberPublisher.tla", "SavedPublisherRecovery.tla", "NativeSkillRead.tla",
+                                         "WorkerWakeDelivery.tla"))
     for feature in ("server-cards", "ard", "skills", "events", "tasks", "files"):
         shared = feature in ("server-cards", "ard")
         plugin = Path("polyfills") / feature / ("codex" if shared else "muse") / "plugin"
