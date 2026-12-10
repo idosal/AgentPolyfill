@@ -67,8 +67,8 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
             const view = await openRenderer({
                 native: viewConnection({client: ctx.client, sessionID: chosen.sessionID, item, location, signal: abort.signal, current: valid}),
                 nodeExecutable: 'node', userAgent: 'OpenCode (AgentPolyfill)', server: item.server,
-                // The renderer lets a local server's app reach this machine. OpenCode does not say where
-                // a server runs, so every app is treated as remote.
+                // The renderer lets a local server's app reach this machine. Every app is treated
+                // as remote here, so none can.
                 config: {url: 'https://opencode.invalid'},
                 tool: item.tool, input: item.input, result: item.result, cwd: process.cwd(),
                 cols: cols(), rows: rows(), theme: ctx.themeMode, modes: true, signal: abort.signal, isCurrent: valid,
