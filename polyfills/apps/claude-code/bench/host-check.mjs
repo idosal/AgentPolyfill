@@ -556,15 +556,20 @@ for (const [toolName, mode, clicks] of [["nested", "cells", 1], ["busy", "cells"
   let landed = 0;
   if (ready) {
     // Two pages down. The helper starts scrolling once it knows the page height.
-    for (let n = 0, want = 8; want <= 16 && n < 12; n++) {
+    for (let n = 0; n < 12 && (h.tops.get(viewId) ?? 0) < 16; n++) {
+      const before = h.tops.get(viewId) ?? 0;
       await post(socket, "/input", { viewId, event: { kind: "key", key: "pagedown" } });
-      if (await until(() => (h.tops.get(viewId) ?? 0) >= want, 1500)) want += 8;
+      await until(() => (h.tops.get(viewId) ?? 0) > before, 1500);
     }
     if (toolName === "nested") await until(() => Date.now() - (h.lastFrame.get(viewId) ?? 0) > 400, 5000);
     const { rowHeights } = await post(socket, "/ping", {});
     const top = h.tops.get(viewId) ?? 0;
-    const row = Math.floor(350 / rowHeights[0]) - top; // The iframe spans y=300..500.
-    if (top > 0 && row >= 0 && row < 10) {
+    // The iframe spans y=300..500. A delayed frame can report another page
+    // of scroll. Click the middle of the rows still visible inside the button.
+    const first = Math.max(0, Math.ceil(300 / rowHeights[0]) - top);
+    const end = Math.min(10, Math.floor(500 / rowHeights[0]) - top);
+    if (top > 0 && first < end) {
+      const row = Math.floor((first + end) / 2);
       for (let i = 0; i < clicks; i++) {
         await post(socket, "/input", { viewId, event: { kind: "pointer", type: "down", x: 20, y: row, button: "left" } });
         await post(socket, "/input", { viewId, event: { kind: "pointer", type: "up", x: 20, y: row, button: "left" } });

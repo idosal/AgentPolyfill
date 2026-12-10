@@ -147,6 +147,20 @@ test("a short slanted mark alone in its cell keeps a block shape", () => {
   assert.equal(cells(render(img, 3, 1)).filter((c) => isBraille(c.ch)).length, 0);
 });
 
+test("an unchanged chart cell joins and leaves a growing sparkline", () => {
+  const line = stroke(page(32, 16, [30, 30, 30]), [[0, 3], [8, 12], [16, 3], [24, 12], [32, 3]], 1.5, [220, 220, 220]);
+  const mark = fill({...line, data:line.data.slice()}, 8, 0, 24, 16, [30, 30, 30]);
+  for (const truecolor of [false, true]) {
+    const options = {truecolor, lines:true};
+    const memory = {};
+    for (const image of [line, mark, mark, line, mark]) {
+      const expected = render(image, 4, 1, [], options);
+      assert.equal(rows(expected)[0], image === line ? "⠢⠔⠢⠔" : "━   ");
+      assert.deepEqual(render(image, 4, 1, [], {...options, memory}), expected);
+    }
+  }
+});
+
 test("a track's rounded end takes the track's shape", () => {
   // A 4 px track with a round cap ending part way into the last cell: alone,
   // that cell fits a thinner bar (▆▆▆▆▆▔, ▂▂▂▂▂▁).

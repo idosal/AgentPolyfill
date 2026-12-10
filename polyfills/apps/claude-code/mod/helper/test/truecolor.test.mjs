@@ -57,6 +57,17 @@ test("bright moving edges follow a turn and disappear when the cell becomes flat
   }
 });
 
+test("a truecolor tile updates on a one-channel step and on return to the page background", () => {
+  const memory = {};
+  const opts = grid(3, 1, {lines:true, truecolor:true, pageBackground:0x303030});
+  for (const green of [48, 49, 50, 49, 48]) {
+    const img = fill(page(24, 16, [48, 48, 48]), 8, 0, 8, 16, [48, green, 48]);
+    const frame = composeFrame(img, [], {...opts, memory});
+    const colors = frame.lines[0].flatMap(([text,,bg]) => Array.from(text, () => bg));
+    assert.deepEqual(colors, ["", green === 48 ? "" : "#30" + green.toString(16) + "30", ""]);
+  }
+});
+
 test("truecolor photo cells draw all six subcells when the terminal supports sextants", () => {
   const memory = {};
   const cols = 64, height = 17;

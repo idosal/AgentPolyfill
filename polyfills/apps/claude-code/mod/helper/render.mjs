@@ -1149,6 +1149,7 @@ export function composeFrame(img, texts, opts) {
         ch: new Uint16Array(cols * rows),
         fg: new Int32Array(cols * rows),
         bg: new Int32Array(cols * rows),
+        blockAlternatives: new Map(),
       })
     : null;
   // Store fitted pixels in screenshot order so one native byte comparison can
@@ -1171,6 +1172,9 @@ export function composeFrame(img, texts, opts) {
     const d = img.data;
     let moved = 0;
     let pixels = 0;
+    // A tile can change by one RGB level everywhere. The edge-noise
+    // threshold would otherwise hold its old colour until a later frame.
+    let wholeTileChanged = truecolor && still.ch[at] === 32;
     for (let y = 0; y < ch && moved <= limit && pixels < UI_STILL_PIXELS; y++) {
       let o = base + y * stride;
       const py = y0 + y < img.height ? y0 + y : img.height - 1;
@@ -1178,10 +1182,11 @@ export function composeFrame(img, texts, opts) {
         const i = (py * img.width + (x0 + x < img.width ? x0 + x : img.width - 1)) * 4;
         const delta = Math.abs(d[i] - ref[o]) + Math.abs(d[i + 1] - ref[o + 1]) + Math.abs(d[i + 2] - ref[o + 2]);
         moved += delta;
+        if (delta === 0) wholeTileChanged = false;
         if (delta >= UI_STILL_DELTA) pixels++;
       }
     }
-    if (moved <= limit && pixels < UI_STILL_PIXELS) return { ch: String.fromCharCode(still.ch[at]), fg: still.fg[at], bg: still.bg[at], flags: 0 };
+    if (!wholeTileChanged && moved <= limit && pixels < UI_STILL_PIXELS) return { ch: String.fromCharCode(still.ch[at]), fg: still.fg[at], bg: still.bg[at], flags: 0 };
     uiScratch.prev = still.ch[at];
     const cell = uiCell(fitUi(img, x0, y0, cw, ch) ?? fitCell(img, x0, y0, cw, ch, UI));
     uiScratch.prev = 0;
@@ -1199,6 +1204,8 @@ export function composeFrame(img, texts, opts) {
     still.ch[at] = cell.ch.charCodeAt(0);
     still.fg[at] = cell.fg;
     still.bg[at] = cell.bg;
+    if (cell.alt) still.blockAlternatives.set(at, cell.alt);
+    else if (still.blockAlternatives.size) still.blockAlternatives.delete(at);
     return cell;
   };
   const quant = c => (truecolor || c < 0 ? c : quantize(c, UI.step));
@@ -1390,13 +1397,10 @@ export function composeFrame(img, texts, opts) {
     }
   }
   for (const at of lone) {
-    const back = cells[at].alt ?? { ch: " ", fg: -1, bg: cells[at].bg, flags: 0 };
-    cells[at] = back;
-    if (still) {
-      still.ch[at] = back.ch.charCodeAt(0);
-      still.fg[at] = back.fg;
-      still.bg[at] = back.bg;
-    }
+    // Neighbours can change while these pixels stay still. Keep the cached
+    // dot pattern and its block alternative available for the next frame.
+    const block = cells[at].alt ?? still?.blockAlternatives.get(at);
+    cells[at] = block ? {...block} : { ch: " ", fg: -1, bg: cells[at].bg, flags: 0 };
   }
 
   // Clear the whole box each line of text covers first: glyphs are taller

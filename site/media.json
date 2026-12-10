@@ -1,5 +1,5 @@
 {
-  "store": "https://raw.githubusercontent.com/idosal/AgentPolyfill/04579359f2fe279ad55c19c534d2887a72e5f762/",
+  "store": "https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/",
   "launch": {
     "file": "launch.mp4",
     "poster": "launch-poster.jpg",
@@ -48,13 +48,13 @@
       "name": "apps",
       "file": "apps.mp4",
       "poster": "apps.jpg",
-      "posterAt": 18.6,
-      "master": "apps-real.mp4",
+      "posterAt": 9.3,
+      "master": "apps-terminal-redraws.mp4",
       "width": 1280,
       "height": 720,
       "seconds": 19.03,
-      "bytes": 928803,
-      "sha256": "7c22f8db7eda0e90a8e1cdb86714af9a09f9a4907f22dfe949e8ec35d9ebfa65",
+      "bytes": 1360103,
+      "sha256": "0e74c1057bcfd830418e47d14c196b6027e375f15b39040b2dbb4ef6bc46d3db",
       "webp": [
         640,
         960,

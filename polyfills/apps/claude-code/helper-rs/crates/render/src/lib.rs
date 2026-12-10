@@ -126,6 +126,7 @@ struct Still {
     ch: Vec<u16>,
     fg: Vec<i32>,
     bg: Vec<i32>,
+    block_alternatives: HashMap<usize, (char, i32, i32)>,
 }
 
 /// Per-view palette, canvas classification, and ordered painter pair slots.
@@ -264,6 +265,8 @@ fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
     let limit =
         if still.ch[at] != 0 { 3.5 * (c.cw * c.ch * 3) as f64 } else { -1.0 };
     let (mut moved, mut pixels) = (0, 0);
+    // A full-tile truecolor update can fall below the edge-noise threshold.
+    let mut whole_tile_changed = colors.truecolor && still.ch[at] == u16::from(b' ');
     for yy in 0..c.ch {
         if moved as f64 > limit || pixels >= 4 { break; }
         for xx in 0..c.cw {
@@ -277,10 +280,11 @@ fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
                     +
                     (img.data[i + 2] as i32 - still.pixels[o + 2] as i32).abs();
             moved += delta;
+            if delta == 0 { whole_tile_changed = false; }
             if delta >= 30 { pixels += 1; }
         }
     }
-    if moved as f64 <= limit && pixels < 4 {
+    if !whole_tile_changed && moved as f64 <= limit && pixels < 4 {
         return Cell::new(char::from_u32(still.ch[at] as u32).unwrap(),
                 still.fg[at], still.bg[at]);
     }
@@ -303,6 +307,11 @@ fn ui_fit(img: &Image, x: usize, y: usize, at: usize, c: &Candidates,
     still.ch[at] = cell.ch as u16;
     still.fg[at] = cell.fg;
     still.bg[at] = cell.bg;
+    if let Some(block) = &cell.alt {
+        still.block_alternatives.insert(at, (block.ch, block.fg, block.bg));
+    } else if !still.block_alternatives.is_empty() {
+        still.block_alternatives.remove(&at);
+    }
     cell
 }
 
@@ -344,6 +353,7 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
                         ch: vec![0;cols*rows],
                         fg: vec![0;cols*rows],
                         bg: vec![0;cols*rows],
+                        block_alternatives: HashMap::new(),
                     });
         }
     }
@@ -493,16 +503,16 @@ pub fn compose_frame(img: &Image, texts: &[TextLine], opts: &Options,
         }
     }
     for at in lone {
-        let back =
-            cells[at].alt.take().map(|c|
-                        *c).unwrap_or_else(|| Cell::flat(cells[at].bg));
-        if let Some(still) = memory.as_deref_mut().and_then(|m| m.ui.as_mut())
-            {
-            still.ch[at] = back.ch as u16;
-            still.fg[at] = back.fg;
-            still.bg[at] = back.bg;
-        }
-        cells[at] = back;
+        // Keep the raw fit in history. On the next frame a neighbouring
+        // segment can join or leave this cell without changing its pixels.
+        cells[at] = if let Some(block) = cells[at].alt.take() {
+            *block
+        } else if let Some(&(ch, fg, bg)) = memory.as_deref().and_then(|m| m.ui.as_ref())
+            .and_then(|still| still.block_alternatives.get(&at)) {
+            Cell::new(ch, fg, bg)
+        } else {
+            Cell::flat(cells[at].bg)
+        };
     }
     // Clear all glyph boxes before placing any text.
     let box_of =
