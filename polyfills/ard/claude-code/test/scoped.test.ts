@@ -73,6 +73,21 @@ test('the union validates each member and retains the first three distinct searc
   assert.deepEqual(calls, [registry + '/search', 'http://[::1]:3210/r/search?version=1', third + 'search'])
 })
 
+test('the lookup description says it reads the agent directory and names the listed sites', () => {
+  const [discover] = scopedTools({ hostName, origins }, unused)
+  assert.match(discover.description, /^Read the agent directory \(Agentic Resource Discovery/)
+  assert.ok(discover.description.includes(`Listed sites: ${publisher}, ${peer}. `))
+  const many = Array.from({ length: 10 }, (_, i) => `https://s${i}.example`)
+  assert.ok(scopedTools({ hostName, origins: many }, unused)[0].description.includes('https://s7.example and 2 more. '))
+})
+
+test('the search description says it searches for MCP servers and names the registries', () => {
+  const [, search] = scopedTools({ hostName, origins, registries: [registry, other] }, unused)
+  assert.match(search.description, /^Search this plugin's registries for MCP servers/)
+  assert.ok(search.description.includes(`Registries: ${registry}, ${other}. `))
+  assert.match(search.description, /Claude Code asks the person before the exact query is sent/)
+})
+
 test('registration follows both lists independently and Muse offers discovery only', () => {
   const names = (origins?: unknown, registries?: unknown, host = hostName) =>
     scopedTools({ origins, registries, hostName: host }, unused).map(t => t.name)

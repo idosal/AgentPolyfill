@@ -22,6 +22,16 @@ test('the copy registers no tool for an absent, malformed, empty or oversized de
   }
 })
 
+test('the tool description names the listed sites, so a question about one reaches it', () => {
+  const [tool] = scopedTools({ ...config, origins: ['https://a.example', 'http://127.0.0.1:8123'] })
+  assert.match(tool.description, /Listed sites: https:\/\/a\.example, http:\/\/127\.0\.0\.1:8123\. /)
+  assert.match(tool.description, /rather than fetching those documents yourself/)
+  const many = Array.from({ length: 10 }, (_, i) => `https://s${i}.example`)
+  const [wide] = scopedTools({ ...config, origins: many })
+  assert.match(wide.description, /https:\/\/s7\.example and 2 more\. /)
+  assert.doesNotMatch(wide.description, /s8\.example/)
+})
+
 test('the only tool serves the declared scope and reports the host command as text', async () => {
   const calls: string[] = []
   const card = { $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json', name: 'example/docs',

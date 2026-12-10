@@ -185,7 +185,8 @@ In `lib/ard/bundle.json`, `origins` enables `ard_copy_discover` and
 `registries` enables `ard_copy_search`. The copy always asks before starting
 and the host asks again for each search. Enabled plugins can share their
 lists. Set `"combine": false` to serve this plugin separately. The copy
-stays off in the IDE, which has no plugin hooks. The installed
+stays off in the IDE, which has no plugin hooks, and in unattended CLI
+sessions, which include editors connected through `agy acp`. The installed
 [README](bundle/README.md) describes the App and CLI controls.
 
 If the copy cannot verify its installed launcher, it offers no tools. Its stderr, settings command and session-start hook identify the failed check. Run `agy plugin list --json` to inspect the plugin entry.

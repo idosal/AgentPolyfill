@@ -7,7 +7,7 @@
     {
       "from": "src/hooks/cards-bundled.ts",
       "to": "hooks/cards-bundled.ts",
-      "sha256": "8483aca143b1d07fd9d22efc41234659ab0114be15d1fcebf5ecc135aa342926"
+      "sha256": "3234bb1c75f5e6c1c0adc405c00c5a23618b64ba549cb71cc68cd9cf0565107f"
     },
     {
       "from": "src/hooks/family.ts",
@@ -57,7 +57,7 @@
     {
       "from": "bundle/dist/describe.js",
       "to": "dist/describe.js",
-      "sha256": "2e6b772df31a3e2fc93609b3030686850dbcc7aa771d774cbc09371537f02f6a"
+      "sha256": "473d0b103fae82177259586c85b05f66f1470cbb855ed5f835c1428a69cdd756"
     },
     {
       "from": "bundle/dist/package.json",

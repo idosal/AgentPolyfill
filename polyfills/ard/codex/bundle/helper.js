@@ -3146,19 +3146,27 @@ function scopedTools(options2, fetchImpl = globalThis.fetch) {
   const tools = [];
   if (describe) tools.push({
     name: "ard_copy_discover",
-    description: `Look up the MCP Server Cards a listed domain publishes through ARD and show them in ${hostName}.`,
+    description: discoverDescription(originValues(options2.origins), hostName),
     inputSchema: { type: "object", properties: { domain: { type: "string" } }, required: ["domain"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: true },
     run: (args) => describe(typeof args.domain === "string" ? args.domain : "")
   });
   if (registries.length && hostName !== "Muse" && hostName !== "Muse Code") tools.push({
     name: "ard_copy_search",
-    description: `Ask for approval in ${hostName} before sending the exact query to this plugin's registries. Referrals are shown as text.`,
+    description: searchDescription(registries, hostName),
     inputSchema: { type: "object", properties: { query: { type: "string", maxLength: 300 } }, required: ["query"], additionalProperties: false },
     annotations: hostName === "Codex" || hostName === "Antigravity" ? { readOnlyHint: true, openWorldHint: true } : { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     run: (args, approve) => runScopedSearch(args, registries, fetchImpl, approve)
   });
   return tools;
+}
+var NAMED = 8;
+var named = (values) => values.slice(0, NAMED).join(", ") + (values.length > NAMED ? ` and ${values.length - NAMED} more` : "");
+function discoverDescription(origins, hostName) {
+  return `Read the agent directory (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) of a listed site and show the MCP servers it lists, with the commands to add them to ${hostName}. Listed sites: ${named(origins)}. Use this when asked to check one of these sites' agent directory or ARD listing, rather than fetching it yourself.`;
+}
+function searchDescription(registries, hostName) {
+  return `Search this plugin's registries for MCP servers that match what the person needs. ${hostName} asks the person before the exact query is sent. Registries: ${named(registries)}. Use this when asked to search one of these registries or a listed directory's registry, rather than querying it yourself. Referrals are shown as text.`;
 }
 
 // polyfills/ard/codex/src/scoped/tools.ts

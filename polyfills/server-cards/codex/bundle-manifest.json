@@ -4,7 +4,7 @@
   "version": "0.1.4",
   "folder": "lib/server-cards",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "e5b5016984f919211ffabe5c9d56b5ace969f7a32cc502ba9e14cb9f8c37cdb7" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "1aa5263078b28f7b78b4445d1dc6b1c909fdf95c97d6299c0458e56cb80ac47a" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "b3e1f9438ac63bb52790a9c274b384e4a0c5955e0645d2e4e5a11d605a051025" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

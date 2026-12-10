@@ -1068,8 +1068,8 @@ async function answerHook(input, handlers, dir, now = Date.now(), server) {
       return { decision: "deny", reason: "This plugin isn't supported in the Antigravity IDE, which documents no plugin hooks; use the Antigravity App or the CLI." };
     const conversationId2 = typeof input.conversationId === "string" ? input.conversationId : "";
     const args = ownArgs(found.args);
-    const named = server ? { ...input, toolCall: { name: `mcp_${server}_${found.tool}`, args } } : input;
-    const v = await handlers[found.tool](args, named);
+    const named2 = server ? { ...input, toolCall: { name: `mcp_${server}_${found.tool}`, args } } : input;
+    const v = await handlers[found.tool](args, named2);
     if ("deny" in v) return { decision: "deny", reason: v.deny };
     const ticket = issueTicket(dir, { tool: found.tool, digest: v.digest, conversationId: conversationId2, ...v.meta ? { meta: v.meta } : {} }, now);
     const withTicket = { ...args, [TICKET_ARG]: ticket };
@@ -3313,19 +3313,27 @@ function scopedTools(options, fetchImpl = globalThis.fetch) {
   const tools = [];
   if (describe) tools.push({
     name: "ard_copy_discover",
-    description: `Look up the MCP Server Cards a listed domain publishes through ARD and show them in ${hostName2}.`,
+    description: discoverDescription(originValues(options.origins), hostName2),
     inputSchema: { type: "object", properties: { domain: { type: "string" } }, required: ["domain"], additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: true },
     run: (args) => describe(typeof args.domain === "string" ? args.domain : "")
   });
   if (registries.length && hostName2 !== "Muse" && hostName2 !== "Muse Code") tools.push({
     name: "ard_copy_search",
-    description: `Ask for approval in ${hostName2} before sending the exact query to this plugin's registries. Referrals are shown as text.`,
+    description: searchDescription(registries, hostName2),
     inputSchema: { type: "object", properties: { query: { type: "string", maxLength: 300 } }, required: ["query"], additionalProperties: false },
     annotations: hostName2 === "Codex" || hostName2 === "Antigravity" ? { readOnlyHint: true, openWorldHint: true } : { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     run: (args, approve) => runScopedSearch(args, registries, fetchImpl, approve)
   });
   return tools;
+}
+var NAMED = 8;
+var named = (values) => values.slice(0, NAMED).join(", ") + (values.length > NAMED ? ` and ${values.length - NAMED} more` : "");
+function discoverDescription(origins, hostName2) {
+  return `Read the agent directory (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) of a listed site and show the MCP servers it lists, with the commands to add them to ${hostName2}. Listed sites: ${named(origins)}. Use this when asked to check one of these sites' agent directory or ARD listing, rather than fetching it yourself.`;
+}
+function searchDescription(registries, hostName2) {
+  return `Search this plugin's registries for MCP servers that match what the person needs. ${hostName2} asks the person before the exact query is sent. Registries: ${named(registries)}. Use this when asked to search one of these registries or a listed directory's registry, rather than querying it yourself. Referrals are shown as text.`;
 }
 
 // polyfills/ard/codex/src/scoped/tools.ts
@@ -3349,6 +3357,7 @@ var discover2 = "ard_copy_discover";
 var search2 = "ard_copy_search";
 var hostName = "Antigravity";
 var detail = "ARD can read documents on the origins this plugin lists. Each search asks before sending your words to the listed registries.";
+var instructions = `Reads the agent directory of the sites this plugin lists (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) and shows the MCP servers it names, and searches this plugin's ARD registries for MCP servers. Each search asks before sending your words to the registries. Use it when asked to check one of those sites' agent directory or ARD listing, or to search its registry.`;
 function scopeFor(folders) {
   return mergeScopes(folders.map((folder) => {
     const file2 = join14(folder, "bundle.json");
@@ -3377,7 +3386,7 @@ function ardService() {
   const checked = /* @__PURE__ */ new WeakMap();
   return {
     version,
-    instructions: detail,
+    instructions,
     handlers(_publisher, owners) {
       return {
         [discover2]: (args, input) => ({

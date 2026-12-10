@@ -34,6 +34,10 @@ class MergedOrigins {
 
 export const mergeOrigins = (lists: readonly unknown[]) => new MergedOrigins(lists)
 
+/** The origins a copy may read, from one bundle.json list or a merged scope. */
+export const listedOrigins = (origins: unknown): readonly string[] =>
+  origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins)
+
 export type ScopedOptions = {
   origins: unknown
   hostName: string
@@ -86,7 +90,7 @@ const scopedGet = (origin: string, fetchImpl: typeof fetch): Fetch => async (url
 
 /** Build a describe handler for one list or a merged scope. An empty scope has no handler. */
 export function createScopedDescribe({ origins, hostName, addCommand }: ScopedOptions, fetchImpl: typeof fetch = globalThis.fetch) {
-  const allowed = new Set(origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins))
+  const allowed = new Set(listedOrigins(origins))
   if (!allowed.size || typeof fetchImpl !== 'function') return undefined
   return async (domain: string): Promise<{ discovery: Discovery; text: string } | { error: string }> => {
     const target = parseTarget(domain)

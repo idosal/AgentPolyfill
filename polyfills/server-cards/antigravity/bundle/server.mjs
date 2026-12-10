@@ -2845,6 +2845,7 @@ var MergedOrigins = class {
   }
 };
 var mergeOrigins = (lists) => new MergedOrigins(lists);
+var listedOrigins = (origins) => origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins);
 var noCache = {
   get: async () => void 0,
   keys: async () => [],
@@ -2889,7 +2890,7 @@ var scopedGet = (origin, fetchImpl) => async (url, init) => {
   return { ok: true, status: res.status, headers, text: text + decoder.decode() };
 };
 function createScopedDescribe({ origins, hostName, addCommand: addCommand2 }, fetchImpl = globalThis.fetch) {
-  const allowed = new Set(origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins));
+  const allowed = new Set(listedOrigins(origins));
   if (!allowed.size || typeof fetchImpl !== "function") return void 0;
   return async (domain) => {
     const target = parseTarget(domain);

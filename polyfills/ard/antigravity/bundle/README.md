@@ -5,7 +5,8 @@ show you the MCP servers listed by a domain or a registry the plugin author
 named. Antigravity asks before turning the copy on. The interactive CLI offers
 an approval card. The App's session-start hook offers a command once. Display
 of the card and notice is unconfirmed in a live session. The copy stays off
-in unattended CLI sessions and in the IDE, which has no plugin hooks.
+in unattended CLI sessions, which include editors connected through `agy acp`,
+and in the IDE, which has no plugin hooks.
 
 ## What it does on this machine
 

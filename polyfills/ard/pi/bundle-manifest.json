@@ -5,7 +5,7 @@
   "folder": "vendor/ard",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "40c347f37d855e79c042114558c8559fd8ab812aa48b5d8170393c7de3b887ff" },
-    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "e67f09db056e35fdf666af6e9a776e34b39af8df18ff0fb135441ddedff738d3" },
+    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "d1f92db64754800b9d54bbf21a689401a39f3448260280fdd28e03169efe2e2d" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "478977074ad286107be36d2571caf55a6ae775a09bd2b9769283a52d7a3d7332" },
     { "from": "bundle/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "1ece761e4aa9810b98530e0b405a6f2f10fd817b45d8a6dd88e0f62c2d4edf4b" }

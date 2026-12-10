@@ -8,6 +8,7 @@ import { test, type TestContext } from 'node:test'
 import { localWeb } from '../../../server-cards/antigravity/test/harness'
 // @ts-expect-error Shared with the standalone real-host script.
 import { ardClient, choice, client, discover, hooks, json, owner, search, setup, write } from './bundle-fixture.mjs'
+import { ardService } from '../src/bundle-tools'
 
 function rig(t: TestContext) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'ard-copy-')))
@@ -78,6 +79,13 @@ for (const turnOn of [false, true]) test('startup card remembers ' + (turnOn ? '
     assert.deepEqual(next.hook('SessionStart'), {})
     assert.deepEqual(await next.tools(), turnOn ? [discover] : [])
   } finally { await next.close() }
+})
+
+test('the server tells the model it reads listed sites\' agent directories and searches the registries', () => {
+  const { instructions } = ardService()
+  assert.match(instructions, /agent directory/)
+  assert.match(instructions, /\/\.well-known\/ard\.json/)
+  assert.match(instructions, /search this plugin's ARD registries|searches this plugin's ARD registries/)
 })
 
 test('the App offers once, the IDE and unattended CLI stay off, and empty or invalid lists offer nothing', async t => {

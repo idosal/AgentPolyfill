@@ -1655,6 +1655,7 @@ var MergedOrigins = class {
   }
 };
 var mergeOrigins = (lists) => new MergedOrigins(lists);
+var listedOrigins = (origins) => origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins);
 var noCache = {
   get: async () => void 0,
   keys: async () => [],
@@ -1699,7 +1700,7 @@ var scopedGet = (origin, fetchImpl) => async (url, init) => {
   return { ok: true, status: res.status, headers, text: text + decoder.decode() };
 };
 function createScopedDescribe({ origins, hostName, addCommand: addCommand2 }, fetchImpl = globalThis.fetch) {
-  const allowed = new Set(origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins));
+  const allowed = new Set(listedOrigins(origins));
   if (!allowed.size || typeof fetchImpl !== "function") return void 0;
   return async (domain) => {
     const target = parseTarget(domain);
@@ -1742,7 +1743,7 @@ function scopedTools(options, fetchImpl) {
   if (!describe) return [];
   return [{
     name: "cards_discover_mcp_servers",
-    description: `Describe the checked MCP Server Cards on a domain this plugin lists and show the commands to add them to ${options.hostName}.`,
+    description: scopedDescription(listedOrigins(options.origins), options.hostName),
     inputSchema: {
       type: "object",
       properties: { domain: { type: "string", description: "A listed domain or a page URL on it." } },
@@ -1755,6 +1756,11 @@ function scopedTools(options, fetchImpl) {
       return "text" in result ? { text: result.text } : { text: result.error, isError: true };
     }
   }];
+}
+var NAMED = 8;
+function scopedDescription(origins, hostName) {
+  const more = origins.length > NAMED ? ` and ${origins.length - NAMED} more` : "";
+  return `Find the MCP servers that a listed site publishes in its server catalog (/.well-known/ai-catalog.json) and Server Cards, check them, and show the commands to add them to ${hostName}. Listed sites: ${origins.slice(0, NAMED).join(", ")}${more}. Use this when asked which MCP servers one of these sites or its catalog advertises, or how to add them, rather than fetching those documents yourself. It does not call or open those servers.`;
 }
 
 // polyfills/server-cards/pi/src/host.ts

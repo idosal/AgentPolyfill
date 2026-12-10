@@ -11,6 +11,10 @@ export const discover = 'ard_copy_discover'
 export const search = 'ard_copy_search'
 const hostName = 'Antigravity'
 export const detail = 'ARD can read documents on the origins this plugin lists. Each search asks before sending your words to the listed registries.'
+/** What the model reads to choose a server, so a request about a listed site's agent directory or registry reaches these tools. */
+export const instructions = 'Reads the agent directory of the sites this plugin lists (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) ' +
+  'and shows the MCP servers it names, and searches this plugin\'s ARD registries for MCP servers. Each search asks before sending your words to the registries. ' +
+  'Use it when asked to check one of those sites\' agent directory or ARD listing, or to search its registry.'
 
 function scopeFor(folders: string[]) {
   return mergeScopes(folders.map(folder => {
@@ -41,7 +45,7 @@ export function ardService(): Service {
   // Bind the final fetch plan to that same redemption if a list changes again.
   const checked = new WeakMap<Record<string, unknown>, string>()
   return {
-    version, instructions: detail,
+    version, instructions,
     handlers(_publisher, owners) {
       return {
         [discover]: (args, input) => ({ pass: 'Read the listed origin.', digest: bundleHost.callDigest(discover, args),

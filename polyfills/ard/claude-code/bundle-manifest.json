@@ -57,7 +57,7 @@
     {
       "from": "bundle/dist/scoped.js",
       "to": "dist/scoped.js",
-      "sha256": "ad8639c66c392bfe684b65169316c94e6b5df840e7fa4627f10c93b8f3dfaa57"
+      "sha256": "8587076d73e09080c152fff9e68a986abdd721d7a908129a1e5f26e5d573b3d8"
     },
     {
       "from": "bundle/dist/package.json",
