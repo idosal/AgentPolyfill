@@ -64,12 +64,14 @@ export async function openRenderer({ helper = defaultHelper, nodeExecutable = pr
         lines.close();
     });
     const viewId = randomUUID();
-    async function post(route, body) {
+    // Each request has 20 seconds, except opening the view: it starts Chrome,
+    // which can take longer on a cold machine, and the startup timer bounds it.
+    async function post(route, body, { startup = false } = {}) {
         signal.throwIfAborted();
         const { url, token } = await ready.promise;
         const response = await fetch(url + route, {
             method: 'POST', headers: { 'content-type': 'application/json', 'x-mcp-apps-cli-token': token },
-            body: JSON.stringify({ viewId, ...body }), signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+            body: JSON.stringify({ viewId, ...body }), signal: startup ? signal : AbortSignal.any([signal, AbortSignal.timeout(20000)])
         });
         const answer = await response.json();
         if (!response.ok || !answer.ok) throw new Error(answer.error ?? 'Renderer request failed');
@@ -133,7 +135,7 @@ export async function openRenderer({ helper = defaultHelper, nodeExecutable = pr
         await post('/open', { server, toolName: tool, toolInput: input, toolResult: openingResult,
             serverTools: Boolean(allowTool), resources: native.hasResources, actions: Boolean(onRequest), clipboard: Boolean(onRequest && clipboard),
             changes:native.changes, prompts:native.hasPrompts,
-            rowPatches:true, fullscreen: Boolean(modes), pip: Boolean(modes), kittyGraphics, images, hover, theme, mode: onImage ? 'image' : 'cells', cols, maxRows: rows, userAgent });
+            rowPatches:true, fullscreen: Boolean(modes), pip: Boolean(modes), kittyGraphics, images, hover, theme, mode: onImage ? 'image' : 'cells', cols, maxRows: rows, userAgent }, { startup: true });
         signal.throwIfAborted();
         // Preserve the order of a physical gesture across separate HTTP requests.
         let queued = Promise.resolve();
