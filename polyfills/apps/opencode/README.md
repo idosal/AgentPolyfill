@@ -1,29 +1,63 @@
-# MCP Apps counter for OpenCode (experimental)
+# MCP Apps in the OpenCode terminal (experimental)
 
-Open a counter beside an OpenCode conversation and increment it from the terminal. The counter is a local MCP server bundled with this experiment. Its opening tool returns the initial count and declares a UI resource. Its increment tool is visible only to the app. The panel uses the same MCP connection for both calls.
+OpenCode 2.5 shows MCP Apps in its desktop app when its experimental MCP Apps flag is on. The terminal shows only the call's text. This plugin draws the app in the session's side panel in the terminal, for any MCP server configured in OpenCode.
 
-## Try it from the checkout
+OpenCode keeps each app's view and result with the session. It reads the app and runs the app's tool calls over its own connection to the server, with its sign-in and permission rules, so servers that need you to sign in work too. The plugin never connects to a server itself. It draws nothing in the desktop app.
 
-Use OpenCode 2.4.1, Node 22.18 or later, and a local Chromium installation supported by the shared renderer. From the repository root, install the renderer dependencies.
+## Requirements
+
+- OpenCode 2.5 or later, with MCP Apps turned on. Add this to `opencode.json`, or start OpenCode with `OPENCODE_FLAGS=mcp_apps`:
+
+  ```json
+  { "experimental": { "mcp_apps": true } }
+  ```
+
+  OpenCode records an app only for calls made while the flag is on. If it's off, `/mcp-app` tells you how to turn it on.
+- Node 22.18 or later as `node` on your `PATH`, and Chrome or Chromium. The shared renderer runs in Node, draws the app in a local browser and turns it into colored terminal cells. Set `MCP_APPS_CLI_CHROME` to choose a browser executable.
+
+## Install
+
+**From a platform archive.** The [terminal Apps archives](https://github.com/idosal/AgentPolyfill/releases?q=pi-mcp-apps) contain this plugin, the renderer and its browser driver. Extract one and add the absolute path of its `package/polyfills/apps/opencode` directory to `plugins` in `opencode.json`.
+
+**From a checkout.** Install the renderer's dependencies from the repository root, then add the absolute path of this directory to `plugins` in `opencode.json`. Keep the checkout, because the plugin loads the renderer from it.
 
 ```sh
 npm ci --prefix polyfills/apps/claude-code/mod/helper --omit=dev --ignore-scripts
 ```
 
-For native cell rendering, run `node polyfills/apps/pi/build-cell-worker.mjs` from the checkout with Rust and Cargo installed. The counter uses the same worker as Pi. The JavaScript renderer takes over if the worker is missing or fails. Set `MCP_APPS_CLI_CELL_ENGINE=js` to choose JavaScript explicitly.
+For native cell rendering, also run `node polyfills/apps/pi/build-cell-worker.mjs` with Rust and Cargo installed. The plugin uses JavaScript if the worker is missing or fails. Set `MCP_APPS_CLI_CELL_ENGINE=js` to choose JavaScript.
 
-The [platform packages](https://github.com/idosal/AgentPolyfill/releases/tag/pi-mcp-apps-v0.1.1) include the worker and browser driver. With that package, extract it and add the absolute path to its `package/polyfills/apps/opencode` directory to OpenCode’s plugin list.
+## Use it
 
-For a source install, add the absolute path of this directory to the `plugins` array in your project’s `opencode.json`. Keep this directory in the checkout so it can load the shared renderer.
+1. Ask for something a tool with an app can do. When the call returns an app in the session on screen, OpenCode shows a notice.
+2. Run `/mcp-app`. If the session has several apps, choose one. The latest is first.
+3. A dialog shows what the app gets and every external address it may reach. Confirm to open the app in the side panel.
 
-1. Ask OpenCode to call `show_app_counter`.
-2. Confirm opening the panel in that session. The app starts at **0**. You can reopen the latest counter with `/mcp-app`.
-3. Focus **Increment** with Tab if needed, press Enter, and approve the increment. The app shows **1**. Opening a new counter starts it at zero and invalidates the preceding panel’s receipt.
+While the panel has focus, keys go to the app: Tab moves between controls, Enter presses, and text is typed into the focused field. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode.
 
-OpenCode manages panel focus and presentation. The server rechecks the receipt after its permission check. The counter lives in memory until replacement, session deletion or server exit. Stock OpenCode 2.4.1 exposes MCP server configuration to plugins. Rendering results from arbitrary MCP servers configured in OpenCode would also require their tool metadata and access to the originating MCP connection.
+Before each tool call from the app, you see the server, the tool and its arguments. OpenCode then runs it under its permission rules, so a rule set to `ask` asks again. OpenCode runs only the tools the server makes available to its app and refuses the rest. It reads the server's `ui://` resources for the app without asking, and any other resource only as its permission rules allow the model's own reads.
 
-Run the protocol and session regressions with `node --test polyfills/apps/opencode/counter.test.mjs` and the bounded models with `node tools/formal-verification/run.mjs apps` from the repository root.
+A message from the app goes to the session as your prompt, a link opens in your browser, text goes to the terminal's clipboard, and a file goes to your Downloads folder. Each asks you first.
 
-With Chromium available, `node --test polyfills/apps/opencode/browser.test.mjs` also checks the rendered count before and after keyboard activation.
+## Limits
 
-For the OpenCode server and its native permission dialog, run `npm ci --prefix tools/opencode` and then `node --test polyfills/apps/opencode/host.test.ts`. This uses the pinned OpenCode CLI with a throwaway home and a local scripted model.
+- The app opens in the side panel, not under the call. When a dialog is open, keys stay with the dialog.
+- Clicks and the mouse wheel don't reach the app. Use the keyboard.
+- OpenCode has no place for context an app gives the model, so those requests are refused.
+- OpenCode doesn't tell a plugin where a server runs, so every app is treated as remote and can't reach your local network.
+
+## Checks
+
+From the repository root:
+
+```sh
+npm ci --prefix tools/opencode
+npm ci --prefix polyfills/apps/opencode
+node --test polyfills/apps/opencode/test/views.test.mjs
+node --test polyfills/apps/opencode/test/host.test.ts polyfills/apps/opencode/test/browser.test.ts
+node --test polyfills/apps/opencode/test/terminal.test.mjs
+```
+
+The host test runs the plugin's connection against OpenCode 2.5 with a scripted model and a local MCP server, with MCP Apps on and off. The browser test renders that server's app through OpenCode. The terminal test drives OpenCode's own terminal with Python 3 on macOS or Linux: it opens the app, presses its buttons, approves and declines calls, and checks the message shown when MCP Apps are off.
+
+The [bounded model](model/TerminalView.tla) checks that an approved call goes out only for the app still in the panel, in the session it came from. Run it with `node tools/formal-verification/run.mjs apps`.

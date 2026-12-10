@@ -1,6 +1,7 @@
 # The Apps polyfill for Pi checks the committed copy and renderer notices,
 # typechecks the extension and tests it in pinned Pi with a local browser
-# on Linux and macOS.
+# on Linux and macOS. The OpenCode form shares its renderer and is tested in a
+# real OpenCode 2.5 terminal.
 
 name: "mcp-apps (Pi): tests"
 
@@ -71,6 +72,8 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: tools/opencode
+      - run: npm ci
+        working-directory: polyfills/apps/opencode
       - name: Build and test the optional native cell worker
         run: |
           node build-cell-worker.mjs
@@ -84,8 +87,11 @@ jobs:
           node ../claude-code/bench/cell-fidelity.mjs
           node test/bench-cell-workers.mjs "$FRAME_DIR" --soak
           node test/bench-cell-workers.mjs "$FRAME_DIR" --max-grid
-      - name: OpenCode counter and shared browser renderer
-        run: node --test ../opencode/*.test.mjs ../opencode/host.test.ts
+      - name: OpenCode form in a real OpenCode terminal
+        working-directory: polyfills/apps/opencode
+        run: |
+          npm run typecheck
+          node --test test/*.test.mjs test/*.test.ts
       - run: npm run typecheck
       - run: npm test
 

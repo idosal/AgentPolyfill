@@ -30,16 +30,13 @@ try {
   copyFileSync(nativeCellBinary, worker);
   copyFileSync(join(pi, 'renderer.mjs'), join(target, 'pi/renderer.mjs'));
   copyFileSync(join(apps, 'claude-code/mod/helper/row-frames.mjs'), join(renderer, 'row-frames.mjs'));
+  // The OpenCode form runs inside OpenCode, which provides its plugin and UI
+  // packages, and shares the renderer and host actions with Pi.
+  copyFileSync(join(pi, 'actions.mjs'), join(target, 'pi/actions.mjs'));
   mkdirSync(join(target, 'opencode'));
-  for (const file of ['package.json','server.ts','tui.tsx','rpc.ts','native.mjs','sessions.mjs','README.md']) {
+  for (const file of ['package.json','server.ts','tui.tsx','views.mjs','README.md']) {
     copyFileSync(join(apps, 'opencode', file), join(target, 'opencode', file));
   }
-  await build({entryPoints:[join(apps, 'opencode/counter.mjs')], outfile:join(target, 'opencode/counter.mjs'),
-    bundle:true, minify:true, target:'node22', platform:'node', format:'esm', tsconfig:join(pi, 'tsconfig.json'),
-    banner:{js:'import {createRequire} from "node:module"; const require = createRequire(import.meta.url);'}});
-  const notices = resolve(apps, '../../tools/bundle-notices.mjs');
-  execFileSync(process.execPath, [notices, join(apps, 'opencode'), '--plugin', 'opencode', '--entry', 'counter.mjs',
-    '--out', join(target, 'opencode/THIRD_PARTY_LICENSES.txt'), '--esbuild-from', resolve(apps, '../events/pi')]);
   copyFileSync(join(pi, 'package/README.md'), join(root, 'README.md'));
   copyFileSync(resolve(apps, '../../LICENSE'), join(root, 'LICENSE'));
   copyFileSync(join(apps, 'claude-code/THIRD_PARTY_LICENSES.txt'), join(root, 'HELPER_LICENSES.txt'));

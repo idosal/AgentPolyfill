@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "The OpenCode the OpenCode forms' tests run against (pinned), a scripted stand-in for a model, and a harness that starts both in a throwaway home.",
+  "description": "The OpenCode the OpenCode forms' tests run against (pinned, plus 2.5 for the Apps form), a scripted stand-in for a model, and a harness that starts both in a throwaway home.",
   "dependencies": {
-    "@opencode/cli": "2.4.1"
+    "@opencode/cli": "2.4.1",
+    "opencode-2.5": "npm:@opencode/cli@2.5.1"
   },
   "license": "Apache-2.0"
 }
