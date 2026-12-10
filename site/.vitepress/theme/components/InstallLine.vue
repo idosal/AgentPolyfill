@@ -37,7 +37,17 @@ const hosts = [
   { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks.' },
 ]
 
+// Two ways in, in the order the tagline gives them: bundle the polyfills into
+// a plugin (one command for every host), or install them in an agent (a
+// command for each host).
+const modes = [
+  { id: 'bundle', name: 'Bundle it' },
+  { id: 'install', name: 'Install it' },
+]
+const bundleCommand = 'npx agentpolyfill add'
+
 const { frontmatter } = useData()
+const mode = ref(modes[0].id)
 const selected = ref(hosts[0].id)
 const host = computed(() => hosts.find(entry => entry.id === selected.value) ?? hosts[0])
 
@@ -82,6 +92,26 @@ function pick(id: string) {
     fit()
     document.getElementById(`install-tab-${id}`)?.focus()
   })
+}
+
+// The host tabs are measured while their panel shows, so fit again on the way in.
+function pickMode(id: string) {
+  mode.value = id
+  nextTick(() => {
+    fit()
+    document.getElementById(`install-mode-${id}`)?.focus()
+  })
+}
+
+function onModeKey(event: KeyboardEvent, index: number) {
+  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+  if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault()
+    pickMode(modes[event.key === 'Home' ? 0 : modes.length - 1].id)
+  } else if (step) {
+    event.preventDefault()
+    pickMode(modes[(index + step + modes.length) % modes.length].id)
+  }
 }
 
 function onTabKey(event: KeyboardEvent, index: number) {
@@ -136,6 +166,19 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="frontmatter.layout === 'home'" class="ap-install">
+    <div class="modes" role="tablist" aria-label="Use AgentPolyfill">
+      <button
+        v-for="(entry, index) in modes" :id="`install-mode-${entry.id}`" :key="entry.id"
+        type="button" role="tab" class="mode" :aria-selected="entry.id === mode"
+        :aria-controls="`install-mode-${entry.id}-panel`" :tabindex="entry.id === mode ? 0 : -1"
+        @click="pickMode(entry.id)" @keydown="onModeKey($event, index)"
+      >{{ entry.name }}</button>
+    </div>
+    <div v-show="mode === 'bundle'" id="install-mode-bundle-panel" role="tabpanel" aria-labelledby="install-mode-bundle">
+      <CopyCommand :command="bundleCommand" label="Set your plugin up with AgentPolyfill" :wrap="false" />
+      <p class="note">Run it in your plugin's folder with Node.js 18 or later. It asks which polyfills and hosts to set up. <a href="/guide/plugin-authors">Guide for plugin authors</a> · <a href="/guide/plugin-authors#set-your-plugin-up">What each host can carry</a></p>
+    </div>
+    <div v-show="mode === 'install'" id="install-mode-install-panel" role="tabpanel" aria-labelledby="install-mode-install">
     <div ref="row" class="host-row">
       <div class="tabs" role="tablist" aria-label="Install for">
         <button
@@ -167,10 +210,40 @@ onBeforeUnmount(() => {
       <CopyCommand v-if="host.command" :command="host.command" :label="host.label" :wrap="false" />
       <p class="note">{{ host.note }} <a :href="`/guide/getting-started#${host.id}`">{{ host.name }} setup</a> · <a href="/guide/introduction#the-polyfills">Compare all {{ hosts.length }} hosts</a></p>
     </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
+.modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 14px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+}
+.mode {
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  color: var(--vp-c-text-2);
+  transition: color 0.2s, background-color 0.2s;
+}
+.mode:hover {
+  color: var(--vp-c-text-1);
+}
+.mode[aria-selected='true'] {
+  color: var(--vp-c-text-1);
+  background: var(--vp-c-default-soft);
+}
+.mode:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 1px;
+}
 .host-row {
   position: relative;
   display: flex;

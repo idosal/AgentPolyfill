@@ -1,7 +1,7 @@
 {
   "name": "agentpolyfill",
   "version": "0.1.0",
-  "description": "Bundle MCP polyfills in a plugin or offer to install them on its hosts.",
+  "description": "Bundle polyfills for agentic protocols (MCP extensions and ARD) into a plugin, or offer to install them on its hosts.",
   "keywords": [
     "mcp",
     "model-context-protocol",
