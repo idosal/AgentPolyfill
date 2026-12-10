@@ -582,6 +582,7 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     type DeliveryHealth = {
         pending: number;
         held: boolean;
+        retrying: boolean;
         lastWakeAt: string | null;
         wakesLastHour: number;
         wakesLastDay: number;
@@ -959,6 +960,58 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
             await until(() => wake.calls.length === 2, 3500);
         } finally {
             finishResponse();
+            await wake.close();
+        }
+    });
+
+    test('a batch read before its wake request fails counts as delivered and is not sent again', async () => {
+        const wake = await startWakeFixture({ RETRY_BASE_MS: '200', RETRY_MAX_MS: '400' });
+        let finishResponse = () => {};
+        try {
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'read-then-fail' });
+            for (const [index, status] of [503, 401].entries()) {
+                wake.receiver.waitForResponse = new Promise<void>((resolve) => { finishResponse = resolve; });
+                wake.receiver.setNextStatuses([{ status }]);
+                await send({ eventId: `read-then-${status}`, data: {} });
+                await until(() => wake.calls.length === index + 1);
+                const batch = wake.calls[index]!.body.batch;
+                const page = await wake.read(batch);
+                assert.deepEqual(page.untrustedEvents.map((event) => event.eventId), [`read-then-${status}`]);
+                finishResponse();
+                await until(async () => (await wake.health()).wakesLastDay === index + 1);
+                const health = await wake.health();
+                assert.equal(health.pending, 0);
+                assert.equal(health.held, false);
+                assert.equal(health.retrying, false);
+                await sleep(700);
+                assert.equal(wake.calls.length, index + 1, `HTTP ${status} after a read must not send the batch again`);
+                assert.deepEqual(await wake.read(batch), page);
+            }
+        } finally {
+            finishResponse();
+            await wake.close();
+        }
+    });
+
+    test('a batch read while its wake waits to retry is not sent again', async () => {
+        const wake = await startWakeFixture({ RETRY_BASE_MS: '1500', RETRY_MAX_MS: '3000' });
+        try {
+            wake.receiver.setNextStatuses([{ status: 503 }]);
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'read-in-backoff' });
+            await send({ eventId: 'late-reader', data: {} });
+            await until(() => wake.calls.length === 1);
+            await until(async () => (await wake.health()).retrying);
+            const batch = wake.calls[0]!.body.batch;
+            assert.deepEqual((await wake.read(batch)).untrustedEvents.map((event) => event.eventId), ['late-reader']);
+            await until(async () => (await wake.health()).wakesLastDay === 1, 5000);
+            assert.equal((await wake.health()).pending, 0);
+            assert.equal(wake.calls.length, 1, 'the retry must not send a batch the routine already read');
+
+            await send({ eventId: 'next', data: {} });
+            await until(() => wake.calls.length === 2);
+            assert.notEqual(wake.calls[1]!.body.batch, batch);
+            assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['next']);
+        } finally {
             await wake.close();
         }
     });

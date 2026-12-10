@@ -736,8 +736,34 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
+    // Advance past a delivered batch. An unread batch holds later events for the routine's first read.
+    #markDelivered(batch: string, last: number, at: number, unread: boolean): void {
+        this.ctx.storage.transactionSync(() => {
+            if (unread) this.#setMeta('inflight_wake', JSON.stringify({ batch, sentAt: at }));
+            else this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
+            this.#setThrough(last);
+            this.#recordWake(at);
+            this.#setAttempt(null);
+            if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+            this.#setDeliveryStatus({ lastWakeAt: new Date(at).toISOString(), lastError: null });
+        });
+    }
+
+    // A routine that has read its batch is already running, so the batch counts as delivered
+    // even when the wake request failed, timed out or was interrupted. Sending it again would
+    // start a second run for the same events.
+    #settleReadAttempt(): boolean {
+        const attempt = this.#getAttempt();
+        if (!attempt?.read) return false;
+        const batch = this.#batchRef(attempt.first, attempt.last);
+        this.#markDelivered(batch, attempt.last, Date.now(), false);
+        this.#trace('wake_delivery', 'read_settled', { batch });
+        return true;
+    }
+
     async #flushWakeOnce(): Promise<void> {
         const now = Date.now();
+        if (this.#settleReadAttempt()) return;
         const existingAttempt = this.#getAttempt();
         if (existingAttempt?.held) return;
         if (existingAttempt?.nextRetryAt && existingAttempt.nextRetryAt > now) return;
@@ -814,25 +840,17 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             });
         } catch {
             this.#trace('routine_post', 'request_failed', { batch, detail: `latency_ms=${Date.now() - startedAt}` });
-            scheduleRetry('Routine request failed.', null);
+            if (!this.#settleReadAttempt()) scheduleRetry('Routine request failed.', null);
             return;
         }
         this.#trace('routine_post', String(response.status), { batch, detail: `latency_ms=${Date.now() - startedAt}` });
         void response.body?.cancel().catch(() => {});
 
         if (response.status === 200) {
-            const sentAt = Date.now();
-            this.ctx.storage.transactionSync(() => {
-                if (this.#getAttempt()?.read) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
-                else this.#setMeta('inflight_wake', JSON.stringify({ batch, sentAt }));
-                this.#setThrough(last);
-                this.#recordWake(sentAt);
-                this.#setAttempt(null);
-                if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
-                this.#setDeliveryStatus({ lastWakeAt: new Date(sentAt).toISOString(), lastError: null });
-            });
+            this.#markDelivered(batch, last, Date.now(), !this.#getAttempt()?.read);
             return;
         }
+        if (this.#settleReadAttempt()) return;
 
         const retryable = response.status === 408 || response.status === 429 || (response.status >= 500 && response.status < 600);
         const msg = `Routine returned HTTP ${response.status}`;
