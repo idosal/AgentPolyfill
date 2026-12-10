@@ -16,6 +16,10 @@ your exact query and the registry endpoints that will receive it. Only
 “Send the search” sends the query. Results, card links and referrals appear
 as text. The copy never follows a referral or a redirect.
 
+When a session starts, a hook runs `server.mjs --session-context`. While the
+copy is on or can still ask, it tells Copilot's model which origins and
+registries the two tools cover. Once the copy is off, it adds nothing.
+
 The newest enabled copy can serve the lists of several participating
 plugins. Plugin name breaks a version tie. Each plugin can list 64 origins
 and three registries. A combined search uses up to three distinct endpoints.

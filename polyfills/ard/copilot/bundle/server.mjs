@@ -925,6 +925,19 @@ function readInstalled(command) {
   return reply.result.plugins;
 }
 
+// polyfills/events/copilot/src/bundle-kit/session-context.ts
+function guidesSession(family, home, member2) {
+  return !!member2 && (member2.permitted || member2.ask && choice(family, home, member2.key) === void 0);
+}
+function printSessionContext(guidance) {
+  let text;
+  try {
+    text = guidance();
+  } catch {
+  }
+  process.stdout.write(JSON.stringify(text ? { additionalContext: text } : {}) + "\n");
+}
+
 // polyfills/server-cards/codex/src/host.ts
 import { appendFileSync, realpathSync as realpathSync3 } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -2730,6 +2743,28 @@ var addCommand = (plan) => {
   ].join(" ");
 };
 var toolsFor = (owners) => scopedTools2({ hostName: "Copilot", addCommand, ...scopes(owners) });
+var NAMED2 = 8;
+var named2 = (values) => values.slice(0, NAMED2).join(", ") + (values.length > NAMED2 ? ` and ${values.length - NAMED2} more` : "");
+function ardGuidance(origins, registries) {
+  const steps = [];
+  if (origins.length) {
+    steps.push('To check the agent directory (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) of ' + named2(origins) + ", use the ard_copy_discover tool.");
+  }
+  if (registries.length) {
+    steps.push(`To search ${registries.length === 1 ? "the registry" : "the registries"} ${named2(registries)}, use the ard_copy_search tool.`);
+  }
+  if (steps.length) return steps.join(" ") + " Don't fetch them with web_fetch, curl or a browser.";
+}
+function sessionContext() {
+  printSessionContext(() => {
+    const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
+    const home = copilotHome();
+    const self = members(home, folder).find((m) => m.folder === folder);
+    if (!guidesSession(ard, home, self)) return;
+    const { origins, registries } = scopes([self]);
+    return ardGuidance(originValues(origins), registries);
+  });
+}
 async function openCopy(self, available, home, listing) {
   if (!self.permitted) return;
   const session = JSON.stringify([process.ppid, process.env.COPILOT_AGENT_SESSION_ID]);
@@ -2820,7 +2855,8 @@ async function start() {
     if (self) return openCopy(self, current, home, listing);
   });
 }
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === "--session-context") sessionContext();
+else if (isMain(import.meta.url)) {
   try {
     await start();
   } catch (e) {
@@ -2833,5 +2869,6 @@ if (isMain(import.meta.url)) {
   }
 }
 export {
-  ard
+  ard,
+  ardGuidance
 };

@@ -1956,11 +1956,18 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
     if (!ctx.files.entry(file).next) throw Error('Missing bundle hook: ' + hook.file)
     record.hook = hook
   } else if (Object.hasOwn(entry, 'copilotServers')) {
-    shape(entry, ['copilotServers'])
+    shape(entry, ['copilotServers'], ['copilotHooks'])
     if (ctx.id !== 'copilot') throw Error('copilotServers requires Copilot CLI.')
     const { file, prefix } = copilotServerLocation(ctx, edits)
     for (const [key, server] of Object.entries(object(render(entry.copilotServers), 'copilotServers'))) {
       jsonEdit(ctx, edits, file, [...prefix, key], server, 'add')
+    }
+    if (Object.hasOwn(entry, 'copilotHooks')) {
+      const hooks = object(render(entry.copilotHooks), 'copilotHooks')
+      const location = copilotHookLocation(ctx, edits)
+      for (const [event, actions] of Object.entries(hooks)) {
+        jsonEdit(ctx, edits, location.file, [...location.prefix, safeKey(event)], array(actions, 'copilotHooks.' + event), 'append', previousLists)
+      }
     }
   } else if (Object.hasOwn(entry, 'codexServers')) {
     shape(entry, ['codexServers'], ['reservedOwners'])
@@ -3368,6 +3375,31 @@ function copilotServerLocation(ctx, edits) {
     jsonEdit(ctx, edits, 'plugin.json', ['mcpServers'], './.mcp.json')
   }
   return { file, prefix: !doc.text || Object.hasOwn(config, 'mcpServers') ? ['mcpServers'] : [] }
+}
+
+/**
+ * Copilot reads one hooks source: the hooks key of plugin.json, as a file or an inline map of events,
+ * else hooks.json, else hooks/hooks.json. Copilot actions sit beside any others in that source.
+ */
+function copilotHookLocation(ctx, edits) {
+  const declared = ctx.manifest.value.hooks
+  if (declared !== undefined && typeof declared !== 'string') {
+    object(declared, 'hooks')
+    return { file: 'plugin.json', prefix: ['hooks'] }
+  }
+  const conventional = declared === undefined ? ['hooks.json', 'hooks/hooks.json'].find(name => ctx.files.entry(destination(ctx, name)).next) : undefined
+  const file = bundlePath(declared ?? conventional ?? 'hooks.json', 'Copilot hooks file')
+  // Claude Code skips a Copilot event in a shared file. Codex is not known to.
+  if (file === 'hooks/hooks.json' && ctx.files.entry(pluginPath(ctx.dir, HOSTS.codex.manifest)).next) {
+    throw Error('Copilot and Codex both read hooks/hooks.json. Give Copilot a hooks file of its own: name it in "hooks" in plugin.json and move any hooks Copilot should keep into it, then run the same command again. Nothing was changed.')
+  }
+  // As with the server list, a file setup creates is named in the manifest while any copy uses it.
+  if ((declared === undefined && !conventional) || (file === 'hooks.json' && declared === './hooks.json')) {
+    jsonEdit(ctx, edits, 'plugin.json', ['hooks'], './hooks.json')
+    const doc = ctx.files.json(destination(ctx, file), {})
+    if (doc.text === undefined || doc.value.version === 1) jsonEdit(ctx, edits, file, ['version'], 1)
+  }
+  return { file, prefix: ['hooks'] }
 }
 
 async function copilot(ctx) {

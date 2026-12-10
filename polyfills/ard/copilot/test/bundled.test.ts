@@ -83,7 +83,15 @@ process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\
     const choose = (answer: string) => execFileSync(process.execPath, [join(folder, 'choice.mjs'), answer], { env, encoding: 'utf8' })
     return { folder, row, set, launch, choose }
   }
-  return { home, owner, terminal, rows, listing }
+  // Run the plugin's sessionStart hook as Copilot does: its command, with the plugin root in its environment.
+  const context = (o: { row: Row }, extra: Record<string, string> = {}) => {
+    const [hook, ...others] = json(join(o.row.rootPath, 'hooks.json')).hooks.sessionStart
+    assert.equal(others.length, 0)
+    const vars = Object.fromEntries(Object.entries(hook.env as Record<string, string>).map(([k, v]) => [k, v.replace('${PLUGIN_ROOT}', o.row.rootPath)]))
+    const [shell, args] = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', hook.powershell]] : ['bash', ['-c', hook.bash]]
+    return JSON.parse(execFileSync(shell, args, { env: { ...env, ...vars, ...extra }, encoding: 'utf8' }))
+  }
+  return { home, owner, terminal, rows, listing, context }
 }
 
 test('manifest, tools, marker, commands and state use the ARD namespace', () => {
@@ -91,7 +99,10 @@ test('manifest, tools, marker, commands and state use the ARD namespace', () => 
   assert.deepEqual([m.extension, m.host, m.folder], ['ard', 'copilot', 'lib/ard'])
   assert.deepEqual(m.entry, { copilotServers: { '{owner}-ard': {
     type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--bundled'], tools: ['*'],
-  } } })
+  } }, copilotHooks: { sessionStart: [{ type: 'command',
+    bash: 'node "$AGENTPOLYFILL_ARD_COPY/server.mjs" --session-context',
+    powershell: "node (Join-Path $env:AGENTPOLYFILL_ARD_COPY 'server.mjs') --session-context",
+    env: { AGENTPOLYFILL_ARD_COPY: '${PLUGIN_ROOT}/{folder}' }, timeoutSec: 15 }] } })
   assert.deepEqual(m.settings, { ask: true, fixed: ['ask'], lists: {
     origins: { max: 64, kind: 'origin' }, registries: { max: 3, kind: 'url' },
   }, requiredAny: ['origins', 'registries'] })
@@ -256,4 +267,40 @@ test('a failed installed plugin lookup explains why the tool list is empty', asy
   const client = owner.launch()
   assert.deepEqual(await listed(client), [])
   assert.match(client.stderr(), /plugins\.list.*copilot plugin list/)
+})
+
+const guidance = 'To check the agent directory (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) of ' + origin +
+  ', use the ard_copy_discover tool. To search the registry ' + registry + ", use the ard_copy_search tool. Don't fetch them with web_fetch, curl or a browser."
+
+test('the sessionStart hook names the tools while the copy serves or can still ask', async t => {
+  const f = fixture(t), a = f.owner('alpha', { origins: [origin], registries: [registry] })
+  const on = { additionalContext: guidance }
+  assert.deepEqual(f.context(a), on, 'can ask')
+  a.choose('on')
+  assert.deepEqual(f.context(a), on, 'on')
+  for (const value of ['1', 'yes']) assert.deepEqual(f.context(a, { ARD_DISCOVERY_DISABLED: value }), {}, 'global off')
+  write(f.listing, [...f.rows, { name: 'ard-discovery', enabled: true }])
+  assert.deepEqual(f.context(a), {}, 'full plugin enabled')
+  write(f.listing, f.rows)
+  a.choose('off')
+  assert.deepEqual(f.context(a), {}, 'saved off')
+  a.choose('reset')
+  assert.deepEqual(f.context(a), on, 'can ask again')
+  write(f.listing, { unexpected: true })
+  assert.deepEqual(f.context(a), {}, 'failed lookup')
+})
+
+test('the sessionStart hook speaks only for its own copy and only of the tools it has', async t => {
+  const f = fixture(t), a = f.owner('alpha', { registries: [registry] }), b = f.owner('beta', { origins: [] })
+  a.choose('on')
+  b.choose('on')
+  assert.deepEqual(f.context(a), { additionalContext: 'To search the registry ' + registry +
+    ", use the ard_copy_search tool. Don't fetch them with web_fetch, curl or a browser." })
+  assert.deepEqual(f.context(b), {})
+  const { ardGuidance } = await import(new URL('../../bundle/server.mjs', import.meta.url).href)
+  const sites = Array.from({ length: 10 }, (_, n) => 'https://s' + n + '.example')
+  assert.match(ardGuidance(sites, []), /of https:\/\/s0\.example, .*https:\/\/s7\.example and 2 more, use the ard_copy_discover tool\./)
+  assert.doesNotMatch(ardGuidance(sites, []), /ard_copy_search/)
+  assert.match(ardGuidance([], [registry, registry + '/two']), /To search the registries .* use the ard_copy_search tool\./)
+  assert.equal(ardGuidance([], []), undefined)
 })

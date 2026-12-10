@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline'
 import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const EXAMPLES = dirname(HERE)
@@ -3312,7 +3312,13 @@ test('every repository bundle composes and restores the complete owner plugin', 
 })
 
 function copilotServer(form) {
-  return { copilotServers: { ['{owner}-' + form]: { type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--bundled'], tools: ['*'] } } }
+  return { copilotServers: { ['{owner}-' + form]: { type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--bundled'], tools: ['*'] } },
+    copilotHooks: { sessionStart: [copilotHook('{folder}')] } }
+}
+
+/** The sessionStart action a server copy's entry declares, as setup writes it for the copy in folder. */
+function copilotHook(folder) {
+  return { type: 'command', bash: 'node "$COPY/server.mjs" --session-context', env: { COPY: '${PLUGIN_ROOT}/' + folder }, timeoutSec: 15 }
 }
 
 function writeClaudeFamily(source, key, { as = key, hooks = 'registerHooks', plugins = 'sessionPlugins', legacy = false } = {}) {
@@ -3469,7 +3475,12 @@ test('Copilot registers both servers in the declaration it actually reads', () =
     for (const key of ['alpha', 'beta']) ok(p.run(...args, key))
     if (!files['.mcp.json'] && !files['.github/mcp.json'] && !files['plugin.json'].mcpServers) {
       assert.equal(p.json('plugin.json').mcpServers, './.mcp.json')
-    } else if (!inline) assert.deepEqual(p.json('plugin.json'), files['plugin.json'])
+    } else if (!inline) {
+      // The copies' session hooks go in a hooks file of their own.
+      const { hooks, ...rest } = p.json('plugin.json')
+      assert.equal(hooks, './hooks.json')
+      assert.deepEqual(rest, files['plugin.json'])
+    }
     for (const key of ['alpha', 'beta']) {
       assert.deepEqual(servers()[manifest.name + '-' + key], { type: 'local', command: 'node',
         args: ['${PLUGIN_ROOT}/lib/' + key + '/server.mjs', '--bundled'], tools: ['*'] })
@@ -3480,6 +3491,57 @@ test('Copilot registers both servers in the declaration it actually reads', () =
     ok(p.run(...args, '--remove', 'all'))
     assert.deepEqual(bundleTree(p.dir), initial)
   }
+})
+
+test('Copilot adds each copy’s session hook to the one hooks source it reads, beside the author’s hooks', () => {
+  const args = ['--from', extraFamilies('copilot', true), '--host', 'copilot']
+  const own = { type: 'command', bash: 'echo mine', timeoutSec: 5 }
+  const file = (events, extra = {}) => ({ version: 1, ...extra, hooks: events })
+  for (const [files, where, prefix] of [
+    [{ 'plugin.json': manifest }, 'hooks.json', ['hooks']],
+    [{ 'plugin.json': manifest, 'hooks.json': file({ sessionStart: [own] }), 'hooks/hooks.json': file({ agentStop: [own] }) }, 'hooks.json', ['hooks']],
+    [{ 'plugin.json': manifest, 'hooks/hooks.json': '{\r\n  "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": "echo claude" }] }] }\r\n}\r\n' }, 'hooks/hooks.json', ['hooks']],
+    [{ 'plugin.json': { ...manifest, hooks: './config/copilot.json' }, 'config/copilot.json': file({ agentStop: [own] }), 'hooks.json': file({}) }, 'config/copilot.json', ['hooks']],
+    [{ 'plugin.json': { ...manifest, hooks: { sessionStart: [own] } }, 'hooks.json': file({}) }, 'plugin.json', ['hooks']],
+    [{ 'plugin.json': { ...manifest, hooks: './hooks.json' }, 'hooks.json': file({ sessionStart: [own] }) }, 'hooks.json', ['hooks']],
+  ]) {
+    const p = plugin(files)
+    const initial = bundleTree(p.dir)
+    const actions = () => existsSync(join(p.dir, where)) ? prefix.reduce((node, key) => node?.[key], p.json(where))?.sessionStart : undefined
+    const theirs = actions() ?? []
+    for (const key of ['alpha', 'beta']) ok(p.run(...args, key))
+    assert.deepEqual(actions(), [...theirs, copilotHook('lib/alpha'), copilotHook('lib/beta')], where)
+    if (Object.keys(files).length === 1) {
+      assert.equal(p.json('plugin.json').hooks, './hooks.json')
+      assert.deepEqual(Object.keys(p.json('hooks.json')), ['version', 'hooks'])
+    } else if (where !== 'plugin.json') {
+      const { mcpServers, ...rest } = p.json('plugin.json')
+      assert.equal(mcpServers, './.mcp.json')
+      assert.deepEqual(rest, files['plugin.json'])
+    }
+    checkedAgain(p, args)
+    ok(p.run(...args, '--remove', 'alpha'))
+    assert.deepEqual(actions(), [...theirs, copilotHook('lib/beta')])
+    ok(p.run(...args, 'alpha'))
+    checkedAgain(p, args)
+    ok(p.run(...args, '--remove', 'all'))
+    assert.deepEqual(bundleTree(p.dir), initial)
+  }
+  const shared = plugin({ 'plugin.json': manifest, [codex]: manifest, 'hooks/hooks.json': file({}) })
+  fails(shared, [...args, 'alpha'], /Copilot and Codex both read hooks\/hooks\.json[\s\S]*Nothing was changed\./)
+})
+
+test('Copilot CLI finds the session hooks of the bundled ARD and Server Cards copies', { skip: !onPath('copilot') && 'no copilot command on PATH' }, () => {
+  const p = plugin(ownerFiles.copilot)
+  ok(p.run('--host', 'copilot', '--from', REPO, 'ard', 'server-cards', '--origin', 'https://docs.example'))
+  const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'hooks.discover', params: {} })
+  const ran = hostRun(process.execPath, [copilotRuntime, '--plugin-dir', p.dir, '--headless', '--no-auto-update', '--no-auto-login',
+    '--disable-client-telemetry', '--stdio'], p.dir, 'Content-Length: ' + Buffer.byteLength(request) + '\r\n\r\n' + request)
+  const { result } = JSON.parse(ok(ran).slice(ran.stdout.indexOf('\r\n\r\n') + 4))
+  assert.deepEqual(result.errors, [])
+  const found = result.hooks.filter(hook => hook.hookType === 'sessionStart' && hook.origin === 'plugin')
+  assert.equal(found.length, 2, JSON.stringify(result))
+  assert.ok(found.every(hook => hook.enabled && hook.definitionFileUri === pathToFileURL(join(p.dir, 'hooks.json')).href), JSON.stringify(found))
 })
 
 test('Antigravity counts the full name of each tool in the manifest', () => {

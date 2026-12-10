@@ -295,6 +295,10 @@ node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/p
 ```
 
 Setup registers `<plugin>-cards` and copies the files into `lib/server-cards/`.
+It also adds a `sessionStart` hook that runs `server.mjs --session-context`.
+Copilot shows the model plugin tool names without their descriptions, so while
+the copy serves or can still ask, the hook names the listed origins and the
+`cards_discover_mcp_servers` tool.
 That folder's `bundle.json` accepts up to 64 origins and defaults to
 `"ask": false` and `"combine": true`. Empty or invalid lists contribute no
 origins. Among recognized copies, the newest serves the union, with plugin name

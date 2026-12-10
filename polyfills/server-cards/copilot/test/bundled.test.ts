@@ -1,9 +1,9 @@
 // The shipped MCP entry and the Cards service after the host kit has identified its members.
 import assert from 'node:assert/strict'
-import { cpSync, readdirSync, statSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { cpSync, readdirSync, statSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { test, type TestContext } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { startServer } from './harness'
@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { declaredServers } from '../../../events/copilot/src/bundle-kit/servers.ts'
 
 const adapter = fileURLToPath(new URL('../..', import.meta.url))
-const { cards, cardTools, openCopy } = await import(new URL('../../bundle/server.mjs', import.meta.url).href)
+const { cards, cardsGuidance, cardTools, openCopy } = await import(new URL('../../bundle/server.mjs', import.meta.url).href)
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 const ctx = { protocol: '2025-11-25', canElicit: false, meta: {}, elicit: () => assert.fail('unexpected question') }
 const origin = 'https://docs.example'
@@ -34,7 +34,10 @@ test('the installed entry, choice command, release and state names are specific 
   assert.equal(manifest.folder, 'lib/server-cards')
   assert.deepEqual(manifest.entry, { copilotServers: { '{owner}-cards': {
     type: 'local', command: 'node', args: ['${PLUGIN_ROOT}/{folder}/server.mjs', '--bundled'], tools: ['*'],
-  } } })
+  } }, copilotHooks: { sessionStart: [{ type: 'command',
+    bash: 'node "$AGENTPOLYFILL_CARDS_COPY/server.mjs" --session-context',
+    powershell: "node (Join-Path $env:AGENTPOLYFILL_CARDS_COPY 'server.mjs') --session-context",
+    env: { AGENTPOLYFILL_CARDS_COPY: '${PLUGIN_ROOT}/{folder}' }, timeoutSec: 15 }] } })
   assert.deepEqual(manifest.settings, { ask: false, lists: { origins: { max: 64, kind: 'origin' } }, required: ['origins'] })
   assert.deepEqual(json(join(adapter, 'bundle/release.json')), { extension: cards.marker, host: 'copilot', version: manifest.version })
   assert.equal(cards.askDefault, false)
@@ -245,4 +248,63 @@ test('the MCP server sends the installed plugin lookup failure with an empty too
   assert.equal(notices.length, 1)
   assert.match(notices[0].params.data, /plugins\.list.*copilot plugin list/)
   assert.equal(result.stderr.trim(), notices[0].params.data)
+})
+
+// A plugin set up by the setup command, listed by a stand-in for Copilot's headless plugin inventory.
+function setUp(t: TestContext) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'cards-hook-')))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const rootPath = join(home, 'alpha'), folder = join(rootPath, cards.names.copy)
+  const rows = join(home, 'rows.json'), cli = join(home, 'copilot')
+  const row = { name: 'alpha', marketplace: 'local', version: '1.0.0', rootPath, enabled: true }
+  writeFileSync(cli, `#!${process.execPath}
+const fs = require('node:fs')
+const request = JSON.parse(fs.readFileSync(0, 'utf8').split('\\r\\n\\r\\n')[1])
+if (request.method !== 'plugins.list') throw Error('Expected plugins.list')
+const body = JSON.stringify({ id: request.id, result: { plugins: JSON.parse(fs.readFileSync(process.env.TEST_ROWS)) } })
+process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body)
+`, { mode: 0o700 })
+  const env = { HOME: home, COPILOT_HOME: home, COPILOT_CLI_PATH: cli, PATH: home + delimiter + process.env.PATH, TEST_ROWS: rows,
+    ...(process.platform === 'win32' && { NODE_OPTIONS: '--require=' + JSON.stringify(join(adapter, '../../events/copilot/test/fake-sdk/installed.cjs')) }) }
+  const list = (plugins: unknown) => writeFileSync(rows, JSON.stringify(plugins))
+  list([row])
+  mkdirSync(rootPath)
+  writeFileSync(join(rootPath, 'plugin.json'), JSON.stringify({ name: row.name, version: row.version, description: 'Alpha' }))
+  execFileSync(process.execPath, [join(adapter, '../../../examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', join(adapter, '../../..'),
+    '--plugin', rootPath, '--host', 'copilot', 'server-cards', '--origin', origin], { env })
+  const choose = (answer: string) => execFileSync(process.execPath, [join(folder, 'choice.mjs'), answer], { env, encoding: 'utf8' })
+  // Run the plugin's sessionStart hook as Copilot does: its command, with the plugin root in its environment.
+  const context = (extra: Record<string, string> = {}) => {
+    const [hook, ...others] = json(join(rootPath, 'hooks.json')).hooks.sessionStart
+    assert.equal(others.length, 0)
+    const vars = Object.fromEntries(Object.entries(hook.env as Record<string, string>).map(([k, v]) => [k, v.replace('${PLUGIN_ROOT}', rootPath)]))
+    const [shell, args] = process.platform === 'win32' ? ['powershell', ['-NoProfile', '-Command', hook.powershell]] : ['bash', ['-c', hook.bash]]
+    return JSON.parse(execFileSync(shell, args, { env: { ...env, ...vars, ...extra }, encoding: 'utf8' }))
+  }
+  return { row, folder, list, choose, context }
+}
+
+test('the sessionStart hook names the tool while the copy serves or can still ask', t => {
+  const p = setUp(t)
+  const on = { additionalContext: 'To find the MCP servers in the server catalog (/.well-known/ai-catalog.json) and Server Cards of ' + origin + ', ' +
+    "or how to add them, use the cards_discover_mcp_servers tool. Don't fetch them with web_fetch, curl or a browser." }
+  assert.deepEqual(p.context(), on, 'on by default')
+  writeFileSync(join(p.folder, 'bundle.json'), JSON.stringify({ ask: true, origins: [origin] }))
+  assert.deepEqual(p.context(), on, 'can ask')
+  p.choose('on')
+  assert.deepEqual(p.context(), on, 'on')
+  for (const value of ['1', 'yes']) assert.deepEqual(p.context({ MCP_SERVER_CARDS_DISABLED: value }), {}, 'global off')
+  p.list([p.row, { name: 'mcp-server-cards', enabled: true }])
+  assert.deepEqual(p.context(), {}, 'full plugin enabled')
+  p.list([p.row])
+  p.choose('off')
+  assert.deepEqual(p.context(), {}, 'saved off')
+  p.list({ unexpected: true })
+  assert.deepEqual(p.context(), {}, 'failed lookup')
+})
+
+test('the guidance names the first eight sites and leaves out a copy with none', () => {
+  const sites = Array.from({ length: 10 }, (_, n) => 'https://s' + n + '.example')
+  assert.match(cardsGuidance(sites), /Server Cards of https:\/\/s0\.example, .*https:\/\/s7\.example and 2 more, or how /)
+  assert.equal(cardsGuidance([]), undefined)
 })

@@ -160,7 +160,11 @@ node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/p
 ```
 
 The [bundle manifest](bundle-manifest.json) installs a plain MCP server named
-`<owner>-ard` and its files under `lib/ard`. The copy needs Node 22.13 or newer
+`<owner>-ard` and its files under `lib/ard`. It also adds a `sessionStart` hook
+that runs `server.mjs --session-context`. Copilot shows the model plugin tool
+names without their descriptions, so while the copy serves or can still ask,
+the hook names the origins and registries that `ard_copy_discover` and
+`ard_copy_search` cover. The copy needs Node 22.13 or newer
 with SQLite. Copilot asks once per plugin before enabling the copy. An
 unattended session or a client without form elicitation leaves an unanswered
 copy off and receives a once-only notice. Run `node choice.mjs on` from the

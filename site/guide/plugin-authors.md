@@ -468,7 +468,20 @@ servers are available through the serving copy.
 Experimental mode already runs server tasks itself. The Tasks copy offers
 no tools unless the person starts Copilot with `MCP_TASKS_FALLBACK=1`.
 
-Server Cards and ARD each register an MCP server in `plugin.json`.
+Server Cards and ARD each register an MCP server in `plugin.json` and add a
+`sessionStart` hook. Copilot shows the model a plugin's tool names without
+their descriptions and leaves out a plugin server's instructions, so the hook
+tells the model which sites and registries the copy's tools cover. It adds
+nothing while the copy is off: turned off for this plugin or for every
+plugin, or replaced by the enabled full plugin.
+
+Copilot reads hooks from one place: the file or map named by `hooks` in
+`plugin.json`, else `hooks.json`, else `hooks/hooks.json`. The command adds
+the hook there, after your own. A plugin with no hooks gets a `hooks.json`,
+named in `plugin.json`. Codex also reads `hooks/hooks.json`, so in a plugin
+with a Codex manifest the command stops without changes when Copilot would
+read that file. Name a separate hooks file for Copilot in `plugin.json`,
+move any hooks Copilot should keep into it, and run the command again.
 
 ### Publish it in a marketplace
 

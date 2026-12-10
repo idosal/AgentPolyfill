@@ -14,6 +14,10 @@ listed origin. It refuses redirects. It shows the command you can run to add a
 compatible server to Copilot. Looking up a card never runs that command, reads
 your MCP server configuration, or saves a card to disk.
 
+When a session starts, a hook runs `server.mjs --session-context`. While the
+copy is on or can still ask, it tells Copilot's model which origins the tool
+covers. Once the copy is off, it adds nothing.
+
 The copy starts by default. With `"ask": true`, an interactive Copilot session
 offers “Not now” and “Turn on” when it lists the tools. It remembers your
 selection for this plugin. If Copilot cannot show the form, the copy stays

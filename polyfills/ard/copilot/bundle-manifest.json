@@ -7,7 +7,7 @@
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "bc791ae45887acfb59520c2ca09926255e663c0c5dc3bceb1711fff1be254fdd"
+      "sha256": "711113f04d7e76fe58354ceb1c7f117a4a490b68413b75ce921eacfbd0022656"
     },
     {
       "from": "bundle/choice.mjs",
@@ -32,7 +32,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "0ac9864385941d36fe8453fa30589137e8033d4d1ecefb7273546af577bb4d26"
+      "sha256": "1177ef72452dfe5ac5b767519c1517169dab13871cb5d04e93499959985cc563"
     }
   ],
   "entry": {
@@ -48,6 +48,19 @@
           "*"
         ]
       }
+    },
+    "copilotHooks": {
+      "sessionStart": [
+        {
+          "type": "command",
+          "bash": "node \"$AGENTPOLYFILL_ARD_COPY/server.mjs\" --session-context",
+          "powershell": "node (Join-Path $env:AGENTPOLYFILL_ARD_COPY 'server.mjs') --session-context",
+          "env": {
+            "AGENTPOLYFILL_ARD_COPY": "${PLUGIN_ROOT}/{folder}"
+          },
+          "timeoutSec": 15
+        }
+      ]
     }
   },
   "settings": {

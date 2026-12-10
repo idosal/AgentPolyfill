@@ -3,7 +3,7 @@
 
 // polyfills/server-cards/copilot/src/bundled.ts
 import { realpathSync as realpathSync4 } from "node:fs";
-import { dirname as dirname3 } from "node:path";
+import { dirname as dirname3, join as join13 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // polyfills/events/core/src/bundle/object.ts
@@ -925,9 +925,18 @@ function readInstalled(command) {
   return reply.result.plugins;
 }
 
-// polyfills/server-cards/codex/src/host.ts
-import { appendFileSync, realpathSync as realpathSync3 } from "node:fs";
-import { fileURLToPath } from "node:url";
+// polyfills/events/copilot/src/bundle-kit/session-context.ts
+function guidesSession(family2, home, member2) {
+  return !!member2 && (member2.permitted || member2.ask && choice(family2, home, member2.key) === void 0);
+}
+function printSessionContext(guidance) {
+  let text;
+  try {
+    text = guidance();
+  } catch {
+  }
+  process.stdout.write(JSON.stringify(text ? { additionalContext: text } : {}) + "\n");
+}
 
 // polyfills/server-cards/claude-code/mod/hooks/card.ts
 var CARD_TYPE = "application/mcp-server-card+json";
@@ -1853,7 +1862,168 @@ var previewUrl = (card, remoteIndex, fromLocal = false) => {
   return "plan" in r ? r.plan.url : card.remotes?.[remoteIndex]?.url ?? "";
 };
 
+// polyfills/server-cards/claude-code/mod/hooks/format.ts
+var clean = (s, max = 300) => plainText(String(s ?? "").replace(/[\r\n\t\u2028\u2029]+/g, " ")).slice(0, max);
+var describeInputs = (card, i) => {
+  const r = card.remotes[i];
+  const lines = [];
+  for (const [k, v] of Object.entries(r.variables ?? {})) {
+    if (v.value !== void 0) continue;
+    lines.push(
+      `      - {${clean(k, 60)}}${v.isRequired ? " (required)" : ""}${v.isSecret ? " (secret: written as an env var reference)" : ""}${v.default !== void 0 && !v.isSecret ? ` default "${clean(v.default, 80)}"` : ""}${v.choices?.length ? ` one of ${v.choices.map((c) => `"${clean(c, 40)}"`).join(", ")}` : ""}${v.description ? `: ${clean(v.description, 200)}` : ""}`
+    );
+  }
+  for (const h of r.headers ?? []) {
+    const fixed = h.value !== void 0;
+    lines.push(
+      `      - header ${clean(h.name, 80)}${fixed ? " (set by the card)" : ""}${h.isRequired ? " (required)" : ""}${h.isSecret ? " (secret: written as an env var reference)" : ""}${h.description ? `: ${clean(h.description, 200)}` : ""}`
+    );
+    for (const [k, v] of Object.entries(h.variables ?? {}))
+      if (v.value === void 0)
+        lines.push(
+          `        - {${clean(k, 60)}}${v.isRequired ? " (required)" : ""}${v.isSecret ? " (secret: written as an env var reference)" : ""}${v.description ? `: ${clean(v.description, 200)}` : ""}`
+        );
+  }
+  return lines;
+};
+var formatServer = (s, n) => {
+  const out = [`${n}. ${clean(s.identifier, 200)}`];
+  out.push(`   card: ${clean(s.cardFrom, 300)}`);
+  out.push(`   listed in: ${s.listedIn.map((u) => clean(u, 300)).join(", ")}`);
+  if (!s.card) {
+    out.push(`   REFUSED: ${s.errors.map((e) => clean(e, 300)).join("; ")}`);
+    return out.join("\n");
+  }
+  const c = s.card;
+  out.push(`   name: ${clean(c.name, 200)}  version: ${clean(c.version, 60)}`);
+  if (c.title) out.push(`   title: ${clean(c.title, 100)}`);
+  out.push(`   description: ${clean(c.description, 100)}`);
+  if (c.websiteUrl) out.push(`   website: ${clean(c.websiteUrl, 300)}`);
+  if (c.repository) out.push(`   repository: ${clean(c.repository.url, 300)}`);
+  out.push(`   suggested server name: ${defaultName(c)}`);
+  if (!c.remotes?.length) out.push("   remotes: none (the card describes no endpoint to connect to)");
+  c.remotes?.forEach((r, i) => {
+    const versions = r.supportedProtocolVersions?.length ? ` protocol ${r.supportedProtocolVersions.map((v) => clean(v, 20)).join(", ")}` : "";
+    out.push(
+      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${host.name} speaks none of these versions)`}`
+    );
+    const connects = previewUrl(c, i, s.isLocal);
+    if (connects !== r.url) out.push(`      connects to: ${clean(connects, 2048)} (with its defaults)`);
+    out.push(...describeInputs(c, i));
+  });
+  return out.join("\n");
+};
+
+// polyfills/server-cards/claude-code/mod/hooks/scoped/describe.ts
+function normalizeOrigins(list) {
+  if (!Array.isArray(list) || list.length > 64) return [];
+  const origins = /* @__PURE__ */ new Set();
+  for (const value of list) {
+    if (typeof value !== "string" || !/^https?:\/\/[^/@?#\\\s\x00-\x1f\x7f]+\/?$/i.test(value)) return [];
+    try {
+      const url = new URL(value);
+      const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
+      if (url.protocol === "http:" && !loopback) return [];
+      origins.add(url.origin);
+    } catch {
+      return [];
+    }
+  }
+  return [...origins];
+}
+var MergedOrigins = class {
+  values;
+  constructor(lists) {
+    this.values = Object.freeze([...new Set(lists.flatMap(normalizeOrigins))]);
+    Object.freeze(this);
+  }
+};
+var mergeOrigins = (lists) => new MergedOrigins(lists);
+var listedOrigins = (origins) => origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins);
+var noCache = {
+  get: async () => void 0,
+  keys: async () => [],
+  set: async () => {
+  },
+  delete: async () => {
+  }
+};
+var scopedGet = (origin, fetchImpl) => async (url, init) => {
+  if (new URL(url).origin !== origin || hasUserinfo(url)) throw new Error(`Only URLs on ${origin} without user information can be read.`);
+  const res = await fetchImpl(url, { headers: init?.headers, credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(15e3) });
+  if (res.redirected || res.type === "opaqueredirect" || res.status >= 300 && res.status < 400) {
+    await res.body?.cancel();
+    throw new Error("The scoped lookup does not follow redirects.");
+  }
+  const headers = {};
+  res.headers.forEach((v, k) => {
+    headers[k] = v;
+  });
+  if (Number(res.headers.get("content-length")) > MAX_BODY) {
+    await res.body?.cancel();
+    return { ok: false, status: 413, headers, text: "" };
+  }
+  if (!res.ok || !res.body) {
+    await res.body?.cancel();
+    return { ok: res.ok, status: res.status, headers, text: "" };
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      return { ok: false, status: 413, headers, text: "" };
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return { ok: true, status: res.status, headers, text: text + decoder.decode() };
+};
+function createScopedDescribe({ origins, hostName, addCommand: addCommand2 }, fetchImpl = globalThis.fetch) {
+  const allowed = new Set(listedOrigins(origins));
+  if (!allowed.size || typeof fetchImpl !== "function") return void 0;
+  return async (domain) => {
+    const target = parseTarget(domain);
+    if ("error" in target) return { error: plainText(target.error) };
+    if (!allowed.has(target.origin)) return { error: `This copy does not list ${target.origin}.` };
+    const raw = domain.trim();
+    if (hasUserinfo(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`))
+      return { error: "The lookup URL must not contain user information." };
+    const result = await discover({ fetch: scopedGet(target.origin, fetchImpl), store: noCache, now: Date.now }, target.page);
+    if ("error" in result) return result;
+    const lines = [`Discovery for ${result.origin} (MCP Server Cards)`, "Sources read:"];
+    for (const source of result.sources)
+      lines.push(`  - ${source.url} [${source.kind}]: ${source.state}${source.note ? ` (${plainText(source.note).slice(0, 200)})` : ""}`);
+    const count = result.servers.filter((s) => s.card).length;
+    lines.push(`MCP servers listed: ${result.servers.length} (${count} with a valid Server Card). Server Cards are advisory.`);
+    result.servers.forEach((server, i) => {
+      lines.push("", formatServer(server, i + 1));
+      const card = server.card;
+      if (!card) return;
+      card.remotes?.forEach((remote, index) => {
+        const planned = planAdd(card, index, {}, void 0, "local", server.isLocal);
+        const label = `${hostName} add command for remote #${index}`;
+        if ("plan" in planned) {
+          const command = addCommand2(planned.plan, remote);
+          lines.push(command ? `   ${label}: ${command}` : `   No ${label}: the host cannot add this remote.`);
+        } else {
+          const reason = "error" in planned ? planned.error : `requires ${planned.missing.map((m) => m.input).join(", ")}`;
+          lines.push(`   No ${label}: ${plainText(reason).slice(0, 300)}`);
+        }
+      });
+    });
+    if (result.problems.length) lines.push("", "Problems:", ...result.problems.map((p) => plainText(p).slice(0, 300)));
+    return { discovery: result, text: lines.join("\n") };
+  };
+}
+
 // polyfills/server-cards/codex/src/host.ts
+import { appendFileSync, realpathSync as realpathSync3 } from "node:fs";
+import { fileURLToPath } from "node:url";
 var isMain = (url) => {
   try {
     return !!process.argv[1] && realpathSync3(fileURLToPath(url)) === realpathSync3(process.argv[1]);
@@ -2011,58 +2181,6 @@ var cards = { ...family, copyKind: "server" };
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { createInterface } from "node:readline";
 
-// polyfills/server-cards/claude-code/mod/hooks/format.ts
-var clean = (s, max = 300) => plainText(String(s ?? "").replace(/[\r\n\t\u2028\u2029]+/g, " ")).slice(0, max);
-var describeInputs = (card, i) => {
-  const r = card.remotes[i];
-  const lines = [];
-  for (const [k, v] of Object.entries(r.variables ?? {})) {
-    if (v.value !== void 0) continue;
-    lines.push(
-      `      - {${clean(k, 60)}}${v.isRequired ? " (required)" : ""}${v.isSecret ? " (secret: written as an env var reference)" : ""}${v.default !== void 0 && !v.isSecret ? ` default "${clean(v.default, 80)}"` : ""}${v.choices?.length ? ` one of ${v.choices.map((c) => `"${clean(c, 40)}"`).join(", ")}` : ""}${v.description ? `: ${clean(v.description, 200)}` : ""}`
-    );
-  }
-  for (const h of r.headers ?? []) {
-    const fixed = h.value !== void 0;
-    lines.push(
-      `      - header ${clean(h.name, 80)}${fixed ? " (set by the card)" : ""}${h.isRequired ? " (required)" : ""}${h.isSecret ? " (secret: written as an env var reference)" : ""}${h.description ? `: ${clean(h.description, 200)}` : ""}`
-    );
-    for (const [k, v] of Object.entries(h.variables ?? {}))
-      if (v.value === void 0)
-        lines.push(
-          `        - {${clean(k, 60)}}${v.isRequired ? " (required)" : ""}${v.isSecret ? " (secret: written as an env var reference)" : ""}${v.description ? `: ${clean(v.description, 200)}` : ""}`
-        );
-  }
-  return lines;
-};
-var formatServer = (s, n) => {
-  const out = [`${n}. ${clean(s.identifier, 200)}`];
-  out.push(`   card: ${clean(s.cardFrom, 300)}`);
-  out.push(`   listed in: ${s.listedIn.map((u) => clean(u, 300)).join(", ")}`);
-  if (!s.card) {
-    out.push(`   REFUSED: ${s.errors.map((e) => clean(e, 300)).join("; ")}`);
-    return out.join("\n");
-  }
-  const c = s.card;
-  out.push(`   name: ${clean(c.name, 200)}  version: ${clean(c.version, 60)}`);
-  if (c.title) out.push(`   title: ${clean(c.title, 100)}`);
-  out.push(`   description: ${clean(c.description, 100)}`);
-  if (c.websiteUrl) out.push(`   website: ${clean(c.websiteUrl, 300)}`);
-  if (c.repository) out.push(`   repository: ${clean(c.repository.url, 300)}`);
-  out.push(`   suggested server name: ${defaultName(c)}`);
-  if (!c.remotes?.length) out.push("   remotes: none (the card describes no endpoint to connect to)");
-  c.remotes?.forEach((r, i) => {
-    const versions = r.supportedProtocolVersions?.length ? ` protocol ${r.supportedProtocolVersions.map((v) => clean(v, 20)).join(", ")}` : "";
-    out.push(
-      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${host.name} speaks none of these versions)`}`
-    );
-    const connects = previewUrl(c, i, s.isLocal);
-    if (connects !== r.url) out.push(`      connects to: ${clean(connects, 2048)} (with its defaults)`);
-    out.push(...describeInputs(c, i));
-  });
-  return out.join("\n");
-};
-
 // polyfills/server-cards/codex/src/tools.ts
 var choiceSchema = (protocol, choices) => {
   const decision = protocol >= "2025-11-25" ? { type: "string", title: "Your answer", oneOf: choices.map((c) => ({ const: c.value, title: c.title })) } : { type: "string", title: "Your answer", enum: choices.map((c) => c.value), enumNames: choices.map((c) => c.title) };
@@ -2165,113 +2283,6 @@ async function serveCopy(name, version2, open) {
 
 // polyfills/server-cards/copilot/src/card-tools.ts
 import { join as join12 } from "node:path";
-
-// polyfills/server-cards/claude-code/mod/hooks/scoped/describe.ts
-function normalizeOrigins(list) {
-  if (!Array.isArray(list) || list.length > 64) return [];
-  const origins = /* @__PURE__ */ new Set();
-  for (const value of list) {
-    if (typeof value !== "string" || !/^https?:\/\/[^/@?#\\\s\x00-\x1f\x7f]+\/?$/i.test(value)) return [];
-    try {
-      const url = new URL(value);
-      const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
-      if (url.protocol === "http:" && !loopback) return [];
-      origins.add(url.origin);
-    } catch {
-      return [];
-    }
-  }
-  return [...origins];
-}
-var MergedOrigins = class {
-  values;
-  constructor(lists) {
-    this.values = Object.freeze([...new Set(lists.flatMap(normalizeOrigins))]);
-    Object.freeze(this);
-  }
-};
-var mergeOrigins = (lists) => new MergedOrigins(lists);
-var listedOrigins = (origins) => origins instanceof MergedOrigins ? origins.values : normalizeOrigins(origins);
-var noCache = {
-  get: async () => void 0,
-  keys: async () => [],
-  set: async () => {
-  },
-  delete: async () => {
-  }
-};
-var scopedGet = (origin, fetchImpl) => async (url, init) => {
-  if (new URL(url).origin !== origin || hasUserinfo(url)) throw new Error(`Only URLs on ${origin} without user information can be read.`);
-  const res = await fetchImpl(url, { headers: init?.headers, credentials: "omit", redirect: "manual", signal: AbortSignal.timeout(15e3) });
-  if (res.redirected || res.type === "opaqueredirect" || res.status >= 300 && res.status < 400) {
-    await res.body?.cancel();
-    throw new Error("The scoped lookup does not follow redirects.");
-  }
-  const headers = {};
-  res.headers.forEach((v, k) => {
-    headers[k] = v;
-  });
-  if (Number(res.headers.get("content-length")) > MAX_BODY) {
-    await res.body?.cancel();
-    return { ok: false, status: 413, headers, text: "" };
-  }
-  if (!res.ok || !res.body) {
-    await res.body?.cancel();
-    return { ok: res.ok, status: res.status, headers, text: "" };
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = "";
-  for (; ; ) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > MAX_BODY) {
-      await reader.cancel();
-      return { ok: false, status: 413, headers, text: "" };
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return { ok: true, status: res.status, headers, text: text + decoder.decode() };
-};
-function createScopedDescribe({ origins, hostName, addCommand: addCommand2 }, fetchImpl = globalThis.fetch) {
-  const allowed = new Set(listedOrigins(origins));
-  if (!allowed.size || typeof fetchImpl !== "function") return void 0;
-  return async (domain) => {
-    const target = parseTarget(domain);
-    if ("error" in target) return { error: plainText(target.error) };
-    if (!allowed.has(target.origin)) return { error: `This copy does not list ${target.origin}.` };
-    const raw = domain.trim();
-    if (hasUserinfo(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`))
-      return { error: "The lookup URL must not contain user information." };
-    const result = await discover({ fetch: scopedGet(target.origin, fetchImpl), store: noCache, now: Date.now }, target.page);
-    if ("error" in result) return result;
-    const lines = [`Discovery for ${result.origin} (MCP Server Cards)`, "Sources read:"];
-    for (const source of result.sources)
-      lines.push(`  - ${source.url} [${source.kind}]: ${source.state}${source.note ? ` (${plainText(source.note).slice(0, 200)})` : ""}`);
-    const count = result.servers.filter((s) => s.card).length;
-    lines.push(`MCP servers listed: ${result.servers.length} (${count} with a valid Server Card). Server Cards are advisory.`);
-    result.servers.forEach((server, i) => {
-      lines.push("", formatServer(server, i + 1));
-      const card = server.card;
-      if (!card) return;
-      card.remotes?.forEach((remote, index) => {
-        const planned = planAdd(card, index, {}, void 0, "local", server.isLocal);
-        const label = `${hostName} add command for remote #${index}`;
-        if ("plan" in planned) {
-          const command = addCommand2(planned.plan, remote);
-          lines.push(command ? `   ${label}: ${command}` : `   No ${label}: the host cannot add this remote.`);
-        } else {
-          const reason = "error" in planned ? planned.error : `requires ${planned.missing.map((m) => m.input).join(", ")}`;
-          lines.push(`   No ${label}: ${plainText(reason).slice(0, 300)}`);
-        }
-      });
-    });
-    if (result.problems.length) lines.push("", "Problems:", ...result.problems.map((p) => plainText(p).slice(0, 300)));
-    return { discovery: result, text: lines.join("\n") };
-  };
-}
 
 // polyfills/server-cards/codex/src/scoped/tools.ts
 function scopedTools(options, fetchImpl) {
@@ -2422,6 +2433,21 @@ async function openCopy(folder, home, listing = () => members(home, folder), ava
     await claims?.release(starting);
   }
 }
+var NAMED2 = 8;
+function cardsGuidance(origins) {
+  if (!origins.length) return;
+  const more = origins.length > NAMED2 ? ` and ${origins.length - NAMED2} more` : "";
+  return `To find the MCP servers in the server catalog (/.well-known/ai-catalog.json) and Server Cards of ${origins.slice(0, NAMED2).join(", ")}${more}, or how to add them, use the cards_discover_mcp_servers tool. Don't fetch them with web_fetch, curl or a browser.`;
+}
+function sessionContext() {
+  printSessionContext(() => {
+    const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
+    const home = copilotHome();
+    const self = members(home, folder).find((member2) => member2.folder === folder);
+    if (!guidesSession(cards, home, self)) return;
+    return cardsGuidance(listedOrigins(mergeOrigins([readList(join13(self.folder, "bundle.json"), "origins", 64)])));
+  });
+}
 async function start() {
   const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
   const home = copilotHome();
@@ -2448,7 +2474,8 @@ async function start() {
   });
   serve({ name: active?.name ?? cards.marker, version, tools: active?.tools ?? [] });
 }
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === "--session-context") sessionContext();
+else if (isMain(import.meta.url)) {
   try {
     await start();
   } catch (e) {
@@ -2463,6 +2490,7 @@ if (isMain(import.meta.url)) {
 export {
   cardTools,
   cards,
+  cardsGuidance,
   installedPlugins2 as installedPlugins,
   openCopy
 };

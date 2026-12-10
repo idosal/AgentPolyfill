@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { allocate, askServerOwner, copilotHome, installedPlugins, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
 import { choice } from '../../../events/copilot/src/bundle-kit/choice.ts'
 import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
+import { guidesSession, printSessionContext } from '../../../events/copilot/src/bundle-kit/session-context.ts'
 import { familyOff } from '../../../events/core/src/bundle/family.ts'
 import { readList } from '../../../events/core/src/bundle/settings.ts'
 import { isMain } from '../../../server-cards/codex/src/host'
@@ -11,6 +12,7 @@ import { serve, type Tool } from '../../../server-cards/codex/src/mcp'
 import { copilotCandidates, SAFE_NAME } from '../../../server-cards/copilot/src/copilot'
 import { useCopilotHost } from '../../../server-cards/copilot/src/host'
 import { mergeScopes, prepareScopedSearch, scopedTools, type ScopedOptions } from '../../codex/src/scoped/tools'
+import { originValues } from '../../claude-code/mod/hooks/scoped/lists'
 import { version } from '../package.json'
 import { ard } from './ard-family'
 import { serveCopy } from './bundle-server'
@@ -48,6 +50,35 @@ const addCommand: ScopedOptions['addCommand'] = plan => {
 }
 
 const toolsFor = (owners: Member[]) => scopedTools({ hostName: 'Copilot', addCommand, ...scopes(owners) })
+
+const NAMED = 8
+const named = (values: readonly string[]) =>
+  values.slice(0, NAMED).join(', ') + (values.length > NAMED ? ` and ${values.length - NAMED} more` : '')
+
+/** Copilot shows the model tool names only, so the session-start guidance names the sites and registries itself. */
+export function ardGuidance(origins: readonly string[], registries: readonly string[]) {
+  const steps = []
+  if (origins.length) {
+    steps.push('To check the agent directory (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) of ' +
+      named(origins) + ', use the ard_copy_discover tool.')
+  }
+  if (registries.length) {
+    steps.push(`To search ${registries.length === 1 ? 'the registry' : 'the registries'} ${named(registries)}, use the ard_copy_search tool.`)
+  }
+  if (steps.length) return steps.join(' ') + " Don't fetch them with web_fetch, curl or a browser."
+}
+
+/** The plugin's sessionStart hook: guidance while the copy serves this session or can still ask to. */
+function sessionContext() {
+  printSessionContext(() => {
+    const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
+    const home = copilotHome()
+    const self = members(home, folder).find(m => m.folder === folder)
+    if (!guidesSession(ard, home, self)) return
+    const { origins, registries } = scopes([self])
+    return ardGuidance(originValues(origins), registries)
+  })
+}
 
 async function openCopy(self: Member, available: Member[], home: string, listing: () => Member[]) {
   if (!self.permitted) return
@@ -132,7 +163,8 @@ async function start() {
   })
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === '--session-context') sessionContext()
+else if (isMain(import.meta.url)) {
   try { await start() }
   catch (e) {
     const why = (e instanceof LookupFailure ? e : pluginListFailure()).message

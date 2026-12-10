@@ -1,9 +1,12 @@
 import { realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allocate, askServerOwner, copilotHome, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
 import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
+import { guidesSession, printSessionContext } from '../../../events/copilot/src/bundle-kit/session-context.ts'
+import { readList } from '../../../events/core/src/bundle/settings.ts'
 import { familyOff } from '../../../events/core/src/bundle/family.ts'
+import { listedOrigins, mergeOrigins } from '../../claude-code/mod/hooks/scoped/describe'
 import { isMain } from '../../codex/src/host'
 import { serve, type Tool } from '../../codex/src/mcp'
 import { version } from '../package.json'
@@ -80,6 +83,27 @@ export async function openCopy(folder: string, home: string, listing = () => mem
   } finally { await claims?.release(starting) }
 }
 
+const NAMED = 8
+
+/** Copilot shows the model tool names only, so the session-start guidance names the sites itself. */
+export function cardsGuidance(origins: readonly string[]) {
+  if (!origins.length) return
+  const more = origins.length > NAMED ? ` and ${origins.length - NAMED} more` : ''
+  return `To find the MCP servers in the server catalog (/.well-known/ai-catalog.json) and Server Cards of ${origins.slice(0, NAMED).join(', ')}${more}, ` +
+    "or how to add them, use the cards_discover_mcp_servers tool. Don't fetch them with web_fetch, curl or a browser."
+}
+
+/** The plugin's sessionStart hook: guidance while the copy serves this session or can still ask to. */
+function sessionContext() {
+  printSessionContext(() => {
+    const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
+    const home = copilotHome()
+    const self = members(home, folder).find(member => member.folder === folder)
+    if (!guidesSession(cards, home, self)) return
+    return cardsGuidance(listedOrigins(mergeOrigins([readList(join(self.folder, 'bundle.json'), 'origins', 64)])))
+  })
+}
+
 async function start() {
   const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
   const home = copilotHome()
@@ -99,7 +123,8 @@ async function start() {
   serve({ name: active?.name ?? cards.marker, version, tools: active?.tools ?? [] })
 }
 
-if (isMain(import.meta.url)) {
+if (isMain(import.meta.url) && process.argv[2] === '--session-context') sessionContext()
+else if (isMain(import.meta.url)) {
   try { await start() }
   catch (e) {
     const why = (e instanceof LookupFailure ? e : pluginListFailure()).message
