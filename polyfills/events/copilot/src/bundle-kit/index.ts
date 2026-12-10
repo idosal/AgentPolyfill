@@ -101,7 +101,8 @@ async function serve<S extends BundleSession>(options: BundleOptions<S>, home: s
             return reason ? failed(name, reason) : answer;
         } finally { active.delete(result); }
     });
-    const session = await options.joinSession({ tools });
+    const additionalContext = options.context?.(leader.owner, owned.map(m => m.owner));
+    const session = await options.joinSession(additionalContext ? { tools, hooks: { onSessionStart: async () => ({ additionalContext }) } } : { tools });
     const listing = async (startup = false) => {
         try {
             const members = inventory(family, startup ? await startupRows(session) : await installedRows(session.rpc), home, leader.folder);

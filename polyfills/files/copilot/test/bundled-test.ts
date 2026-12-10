@@ -204,6 +204,25 @@ test('long and punctuated names have bounded distinct tool names and description
     for (const name of Object.values(files.names)) assert.ok(!Object.values(eventsFamily.names).includes(name) && name !== files.full);
 });
 
+test('the list and call tools tell the model to get a file through Files, not the server\'s own tool', () => {
+    const [list, describe, call] = bundledTools('ticket-kit', ['ticket-kit'], async () => '');
+    for (const tool of [list!, call!]) {
+        assert.ok(tool.description.includes(`call ${list!.name} before any tool of that server`), tool.description);
+        assert.ok(tool.description.includes(`use ${call!.name} and not the server's own tool`), tool.description);
+    }
+    assert.doesNotMatch(describe!.description, /server's own tool/);
+});
+
+test('a running copy tells the model at session start to get files through the Files tools', async t => {
+    const r = rig(t);
+    const { service } = r.launch(r.alpha);
+    const joined = await service.joined;
+    assert.deepEqual(joined.hooks, ['onSessionStart']);
+    const started = await service.hook('onSessionStart') as { additionalContext?: string };
+    assert.ok(started.additionalContext?.includes(`call ${r.alpha.name}_files_list_file_servers before any tool of that server`), JSON.stringify(started));
+    assert.ok(started.additionalContext?.includes(`use ${r.alpha.name}_files_call_file_tool and not the server's own tool`), JSON.stringify(started));
+});
+
 test('the Files server list explains an unavailable Copilot server inventory', async t => {
     const r = rig(t);
     write(r.rows, [r.alpha]);

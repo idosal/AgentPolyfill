@@ -29,12 +29,23 @@ function namesFor(leader: string) {
     return { list: prefix + DEFAULT_TOOL_NAMES.list, describe: prefix + DEFAULT_TOOL_NAMES.describe, call: prefix + DEFAULT_TOOL_NAMES.call };
 }
 
+/** What keeps the model from calling the server's own tool as well, at session start and in the tool descriptions. */
+export function filesGuideline(leader: string, owners: string[]) {
+    const names = namesFor(leader);
+    return `To get the user a file from one of ${owners.join(', ')}'s MCP servers (an export, a download, a report or ` +
+        `document to keep), call ${names.list} before any tool of that server. If it names the server, use ${names.call} and not ` +
+        "the server's own tool: each call runs the tool, so calling both runs it twice.";
+}
+
 export function bundledTools(leader: string, owners: string[], dispatch: Dispatch) {
     // Copilot requires tool definitions before it returns the session or its server inventory.
     const definitions = new FilesApp({ identity: { toolNames: namesFor(leader) }, table: emptyTable(), downloads: '',
         host: 'Copilot', clientInfo: { name: shortOwner(leader) + '_files', version: VERSION }, ownCheck }).tools();
+    const names = namesFor(leader);
+    const steer = ' ' + filesGuideline(leader, owners);
     return definitions.map(tool => ({
-        name: tool.name, description: 'Files for ' + owners.join(', ') + '. ' + tool.description,
+        name: tool.name,
+        description: 'Files for ' + owners.join(', ') + '. ' + tool.description + (tool.name === names.list || tool.name === names.call ? steer : ''),
         parameters: tool.inputSchema,
         handler: (args: Json, invocation?: Invocation) => dispatch(tool.name, { args: args ?? {}, invocation })
     }));
