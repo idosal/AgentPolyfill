@@ -19,7 +19,9 @@ Watch the opt-in fallback ask for approval, collect the requested field and conf
 ## Native Tasks and fallback
 
 Stock Copilot CLI 1.0.115 and 1.0.116 started and polled a SEP-2663 task
-in experimental mode. Stock 1.0.116 in default mode
+in experimental mode. Stock 1.0.121 in experimental mode also shows the
+task's question in the terminal, sends the answer and returns the result.
+Stock 1.0.116 in default mode
 returned ordinary tool content. Native form handling and visible idle wake
 depend on the client. Try the native tool first. This extension joins without
 registering tools or opening connections by default. Only in a profile where

@@ -465,8 +465,10 @@ it as **failed** from then on. The copy is working while the serving
 extension is running. When several plugins carry the same family, the
 extension of a copy that isn't serving exits and is shown the same way. Its
 servers are available through the serving copy.
-Experimental mode already runs server tasks itself. The Tasks copy offers
-no tools unless the person starts Copilot with `MCP_TASKS_FALLBACK=1`.
+Experimental mode already runs server tasks itself: Copilot calls the
+server's tool, shows any question the task asks and returns its result. The
+Tasks copy offers no tools unless the person starts Copilot with
+`MCP_TASKS_FALLBACK=1`.
 
 Server Cards and ARD each register an MCP server in `plugin.json` and add a
 `sessionStart` hook. Copilot shows the model a plugin's tool names without
