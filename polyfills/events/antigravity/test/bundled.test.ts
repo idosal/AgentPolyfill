@@ -591,7 +591,9 @@ test('combined publishers take their relay from their own copy and never inherit
     assert.equal(view.env.MCP_EVENTS_PLUGIN_RELAY_FOR, 'inherited');
 });
 
-test('a serving copy confirms each publisher and delivers its webhook-only watch through its own relay', async t => {
+test('a serving copy confirms each publisher and delivers its webhook-only watch through its own relay', {
+    skip: !existsSync(join(adapter, '../claude-code/mod/relay/node_modules/wrangler')) && 'requires the local relay test dependencies'
+}, async t => {
     const w = rig(t), id = randomUUID();
     // The shared Workers harness writes state beside its sources. Run it in the fixture home.
     const source = join(adapter, '../claude-code/mod/relay'), local = join(w.dir, 'relay');

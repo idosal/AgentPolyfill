@@ -69,6 +69,10 @@ jobs:
       - if: matrix.form != 'events'
         run: npm ci
         working-directory: polyfills/events/core
+      # The Events relay test runs the relay in the local Workers runtime.
+      - if: matrix.form == 'events'
+        run: npm ci --no-audit --no-fund
+        working-directory: polyfills/events/claude-code/mod/relay
       - run: npm run typecheck
       - name: Check the committed copy
         run: npm run check
