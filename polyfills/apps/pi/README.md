@@ -75,14 +75,14 @@ approvals. Once the satellite appears, dragging rotates it and scrolling zooms i
 The clock walkthrough shows both opening prompts and keyboard navigation.
 Refreshing the clock asks for a separate tool approval and displays a new server timestamp.
 
-<a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi.jpg">
-    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.gif" alt="Watch the clock open with its original timestamp, request permission to refresh and display the new time">
   </picture>
 </a>
 
-[Watch the 18-second clock walkthrough](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi.mp4).
+[Watch the 18-second clock walkthrough](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi.mp4).
 
 ### Play Arcade
 
@@ -103,8 +103,8 @@ character cells, launch `PI_IMAGE_PROTOCOL=none pi`.
 
 | Kitty graphics | Character cells |
 | --- | --- |
-| <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
-| [Play the 18-second Kitty recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-cells.mp4) |
+| <a href="https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-kitty.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps-pi-arcade-kitty.gif" alt="Pi in Kitty playing the Hangar level in full color"></picture></a> | <a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.mp4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../../../docs/media/demos/apps-pi-arcade-cells.jpg"><img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.gif" alt="Pi playing the same level using colored terminal characters"></picture></a> |
+| [Play the 18-second Kitty recording](https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/apps-pi-arcade-kitty.mp4) | [Play the 18-second cell recording](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps-pi-arcade-cells.mp4) |
 
 ## Compatibility
 
@@ -147,14 +147,15 @@ exercises the restrictive default, drag-to-orbit, wheel zoom and Esc.
 The clock recording uses Pi 1.6.1 and the unmodified upstream vanilla clock
 example. Pi displayed the original server timestamp, asked for approval when
 the app requested a refresh, then displayed the updated time. Both recordings
-used a scripted local model to select tools.
+used a scripted local model to select tools. The clock video replays the two
+recorded tool results through the upstream app and Pi’s current cell renderer.
 
-The Arcade recordings used the hosted Arcade Server 1.0.0 and two real
-fullscreen Pi 1.6.1 sessions in Kitty 0.50.0 on macOS. A scripted local model
-selected the MCP tools. Terminal input started E1M1, walked and turned the
-player, fired the pistol and toggled the Hangar automap. One session emitted
-Kitty graphics and the other emitted ANSI-colored characters on a 136 × 48
-grid. The recorded gameplay uses the game served by Arcade.
+The Arcade footage comes from a fullscreen Pi 1.6.1 session in Kitty 0.50.0
+on macOS using the hosted Arcade Server 1.0.0. A scripted local model selected
+the tools. Terminal input started E1M1, moved the player, fired the pistol and
+toggled the Hangar automap. For the character-cell recording, we replayed the
+game area from the Kitty capture through Pi’s native worker and recorded the
+ANSI output. Both clips show the same sequence of inputs.
 
 For a repeatable frame-rate comparison, we replayed the same 34 DOOM frames
 at 31.25 frames per second in a 104 × 38 Kitty window. We held an arrow key

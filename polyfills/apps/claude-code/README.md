@@ -5,14 +5,14 @@ MCP Apps in the Claude Code terminal. When Claude calls a tool that ships an
 interface appears inline, under the tool call, and you can click, drag and
 type into it. Existing MCP servers work unmodified.
 
-<a href="https://agentpolyfill.com/media/apps.mp4">
+<a href="https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/site/public/media/apps.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/apps.jpg">
-    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/docs/media/demos/apps.gif" alt="Claude Code runs DOOM, plots CPU usage and rotates a 3D model in the terminal.">
   </picture>
 </a>
 
-[Watch DOOM, a live chart and a 3D model in Claude Code (19 s)](https://agentpolyfill.com/media/apps.mp4)
+[Watch DOOM, a live chart and a 3D model in Claude Code (19 s)](https://github.com/idosal/AgentPolyfill/blob/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/site/public/media/apps.mp4)
 
 - **Real pixels** in terminals that show images: iTerm2 3.5+, kitty and
   Ghostty.
