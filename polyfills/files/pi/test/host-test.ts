@@ -154,9 +154,9 @@ test('MCP_FILES_OFF=1 registers nothing', async () => {
 });
 
 test('Pi asks once for an inline and a staged upload, and honours each refusal', async () => {
-    const {f,pi,dir} = await world({pi:{rules:[...rules, {when:'^upload (.+)$',call:{name:'call_file_tool',args:{server:'shop',tool:'$1',arguments:{file:{localPath:'receipt.txt'}}}}}]}});
+    const {f,pi,dir} = await world({pi:{rules:[...rules, {when:'^upload (.+)$',call:{name:'call_file_tool',args:{server:'shop',tool:'$1',arguments:{file:{localPath:'brief||draft||.txt'}}}}}]}});
     for (const [tool, size] of [['inline_upload',8],['staged_upload',64]] as const) {
-        const path = join(dir,'receipt.txt');
+        const path = join(dir,'brief||draft||.txt');
         writeFileSync(path,'a'.repeat(size));
         for (const yes of [false,true]) {
             pi.answer = q => yes ? q.options?.at(-1) : q.options?.[0];

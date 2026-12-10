@@ -16,12 +16,23 @@ export function marksFiles(schema: unknown, depth = 0): boolean {
 /** Whether arguments hold something shaped like a file (the extension's `FileInput`) where the schema takes one, or doesn't say what it takes. */
 export function holdsFile(schema: Json, args: Json): boolean {
     if (!marksFiles(schema)) return false;
-    const { properties: given, $defs, definitions, ...rest } = schema;
-    const properties = isObject(given) ? given : {};
-    // A mark under `allOf` and the like can be about any argument.
-    const anywhere = marksFiles(rest) || JSON.stringify(rest).includes('"$ref"');
-    const takesOne = (name: string) => anywhere || !Object.hasOwn(properties, name) || marksFiles(properties[name]) || JSON.stringify(properties[name]).includes('"$ref"');
-    return Object.entries(args).some(([name, v]) => takesOne(name) && isFile(v));
+    function contains(node: unknown, value: unknown): boolean {
+        if (!isObject(node)) return isFile(value);
+        if (!marksFiles(node) && !JSON.stringify(node).includes('"$ref"')) return false;
+        if (Object.hasOwn(node, MARK)) return isFile(value);
+        const { properties, items, $defs, definitions, anyOf, oneOf, ...rest } = node;
+        if (marksFiles(rest) || JSON.stringify(rest).includes('"$ref"')) return isFile(value);
+        const alternatives = anyOf ?? oneOf;
+        if (Array.isArray(alternatives)) {
+            const branch = alternatives.filter(s => isObject(s) && (s.type === 'integer' ? 'number' : s.type) === kind(value));
+            return branch.length === 1 ? contains(branch[0], value) : isFile(value);
+        }
+        if (Array.isArray(value) && items) return value.some(v => contains(items, v));
+        if (isObject(properties) && isObject(value)) return Object.entries(value).some(([k,v]) =>
+            Object.hasOwn(properties,k) ? contains(properties[k], v) : isFile(v));
+        return isFile(value);
+    }
+    return contains(schema, args);
 }
 function isFile(v: unknown, depth = 0): boolean {
     if (depth > 64 || typeof v !== 'object' || v === null) return false;

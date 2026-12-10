@@ -1,6 +1,8 @@
 import type { Member } from '../../../events/muse/src/bundle-host.ts';
-import { confirmFromPrompt, openQuestion } from './confirm.ts';
+import { ASK_AGAIN, confirmFromPrompt, showQuestion } from './confirm.ts';
 import { withSettings } from './muse.ts';
+
+import { displayQuestion } from './question-display.ts';
 
 type Json = Record<string, unknown>;
 
@@ -12,6 +14,7 @@ export async function fileHook(event: string, input: Json, session: string, memb
             for (const member of members) {
                 const enabled = withSettings(process.env, member.base).MCP_FILES_OFF !== '1';
                 const question = confirmFromPrompt(member.base, session, input.prompt, enabled);
+                if (question === ASK_AGAIN) return { decision: 'block', reason: ASK_AGAIN };
                 if (question) approved = `Files for ${member.owner}: you approved this call: ${question.split('\n')[0]}`;
             }
         } catch {
@@ -22,16 +25,10 @@ export async function fileHook(event: string, input: Json, session: string, memb
             hookSpecificOutput: { hookEventName: event, additionalContext: 'Call call_file_tool again with exactly the same arguments.' }
         };
     }
-    if (event === 'PostToolUse' && typeof input.tool_response === 'string') {
+    if (event === 'PostToolUse') {
         for (const member of members) {
             if (withSettings(process.env, member.base).MCP_FILES_OFF === '1') continue;
-            const question = openQuestion(member.base, session);
-            if (!question) continue;
-            const message = `${question.question}\n\nTo approve, type exactly: ${question.phrase}`;
-            if (input.tool_response.includes(message)) return {
-                systemMessage: message,
-                hookSpecificOutput: { hookEventName: event, additionalContext: 'Show the question and the exact phrase to type, then end your turn.' }
-            };
+            if (showQuestion(member.base, session, input.tool_response, displayQuestion)) return;
         }
     }
 }

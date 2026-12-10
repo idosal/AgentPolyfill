@@ -12,6 +12,7 @@ Hermes handles servers with a tool filter or cost settings itself.
 import json
 import math
 import os
+import string
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -77,13 +78,34 @@ def parse(raw, usage=USAGE):
     raise ValueError(usage)
 
 
+def session_directory():
+    try:
+        from agent.runtime_cwd import scoped_session_cwd
+    except ImportError:
+        return None
+    raw = scoped_session_cwd()
+    if not raw or raw.startswith(("//", "\\\\", "\\/","/\\")) or not os.path.isabs(raw):
+        return None
+    # The Files core validates the spelling before it inspects a relative file.
+    if os.name == "nt" and (len(raw) < 3 or raw[1] != ":"):
+        return None
+    return raw if os.name == "nt" or os.path.isdir(raw) else None
+
+
 def choose(ask, parts, display="mcp-files"):
     """The person's answer to a question in ``parts``: only the last part offers to call."""
     for index, part in enumerate(parts):
         last = index == len(parts) - 1
         title = f"{display} (part {index + 1} of {len(parts)})\n" if len(parts) > 1 else ""
         try:
-            choice = ask(_servers.shown(title + part, 2000), [NO, YES if last else MORE])
+            literal = title + part
+            if "```" in literal:
+                # Discord uses a fixed triple delimiter. Escape punctuation on these pages
+                # so the person's text, including every backtick, remains visible.
+                rendered = "".join("\\" + c if c in string.punctuation else c for c in literal)
+            else:
+                rendered = "```\n" + literal + "\n```"
+            choice = ask(_servers.shown(rendered, 2000), [NO, YES if last else MORE])
         except Exception:  # noqa: BLE001
             choice = None
         if last and choice == YES:
@@ -116,16 +138,28 @@ def approval_settings(settings):
     return {**settings, "table": {**table, "skipped": skipped}}
 
 
+# Hermes keeps a hook's context in the turn's message, so the first turn carries it for the session.
+GUIDANCE = ("To get the user a file from an MCP server (an export, a download, a report or document to keep), list the "
+            "Files servers before any tool of that server. If the list names the server, use the Files call tool and not "
+            "the server's own tool: each call runs the tool, so calling both runs it twice. Do not use the Files call "
+            "tool to answer a question from a server's data.")
+
+
 CALL_SCHEMA = {
     "name": "call_file_tool",
-    "description": "Call a permitted MCP Files tool. Each file argument takes a localPath. Hermes asks before sending files or saving downloads.",
+    "description": ("Call a permitted MCP Files tool. Each file argument takes a localPath. Hermes asks before sending files "
+                    "or saving downloads. If the Files server list names the server, use this and not the server's own tool: "
+                    "each call runs the tool, so calling both runs it twice. Do not use it to answer a question from a "
+                    "server's data."),
     "parameters": {"type": "object", "properties": {"server": {"type": "string"}, "tool": {"type": "string"},
                    "arguments": {"type": "object"}}, "required": ["server", "tool"]},
 }
 
 
 MODEL_TOOLS = (
-    {"name": "list_file_servers", "description": "List the configured Files servers and their permitted tools.",
+    {"name": "list_file_servers", "description": (
+        "List the configured Files servers and their permitted tools. To get the user a file from an MCP server "
+        "(an export, a download, a report or document to keep), call this before any tool of that server."),
      "parameters": {"type": "object", "properties": {}}},
     {"name": "describe_file_tool", "description": "Show the tool's arguments, including localPath inputs for files.",
      "parameters": {"type": "object", "properties": {"server": {"type": "string"}, "tool": {"type": "string"}},
@@ -217,16 +251,18 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
     # Each command's question queue, and the servers it was started with.
     requests = {}
 
-    def next_turn(session_id=None, parent_session_id=None, **kwargs):
+    def next_turn(session_id=None, parent_session_id=None, is_first_turn=False, **kwargs):
         if parent_session_id:
             return
+        parts = [GUIDANCE] if is_first_turn is True else []
         key = get_session_env("HERMES_SESSION_KEY", "")
         with lock:
             session = sessions.get(key)
             if session and session.sid == session_id and session.file_receipts:
-                context = "\n\n".join(session.file_receipts)
+                parts += session.file_receipts
                 session.file_receipts.clear()
-                return {"context": context}
+        if parts:
+            return {"context": "\n\n".join(parts)}
 
     def host(method, params):
         if method != "ask":
@@ -332,11 +368,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
             tool, args = parse(raw, usage) if raw is not None else (model_tool, model_args)
             if not isinstance(args, dict):
                 raise ValueError("Expected an object of tool arguments.")
-            try:
-                from agent.runtime_cwd import resolve_agent_cwd
-                cwd = str(resolve_agent_cwd())
-            except ImportError:
-                cwd = None
+            cwd = session_directory()
             config, revision = configuration()
             child = acquire(key, session)
         except Exception as exc:  # noqa: BLE001

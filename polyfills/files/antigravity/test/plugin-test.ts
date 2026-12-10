@@ -83,8 +83,8 @@ test("Antigravity's card shows the call in its first two lines, and the ticket i
     const a = w.hook(save());
     assert.equal(a.decision, 'force_ask');
     const lines = String(a.reason).split('\n');
-    assert.equal(lines[0], 'mcp-files: call export_orders on the MCP server "shop" and save the files it returns?');
-    assert.equal(lines[1], 'Arguments: {"note":"October"}');
+    assert.equal(lines[0], '`mcp-files: call export_orders on the MCP server "shop" and save the files it returns?`');
+    assert.equal(lines[1], '`Arguments: {"note":"October"}`');
     assert.match(String(a.reason), new RegExp(`saved in a new folder in ${w.downloads.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     const ticket = (a.overwrite as Json).agentpolyfill_ticket;
     assert.match(String(ticket), /^[0-9a-f]{32}$/);
@@ -108,7 +108,7 @@ test('a call through call_mcp_tool is asked about the same way, and its ticket g
     for (const asText of [false, true]) {
         const a = w.hook({ ServerName: 'mcp-files_files', ToolName: 'call_file_tool', Arguments: asText ? JSON.stringify(save()) : save() }, 'call_mcp_tool');
         assert.equal(a.decision, 'force_ask');
-        assert.equal(String(a.reason).split('\n')[1], 'Arguments: {"note":"October"}');
+        assert.equal(String(a.reason).split('\n')[1], '`Arguments: {"note":"October"}`');
         const inner = (a.overwrite as { Arguments: Json | string }).Arguments;
         const args = (typeof inner === 'string' ? JSON.parse(inner) : inner) as Json;
         assert.equal(typeof inner === 'string', asText);
@@ -242,9 +242,9 @@ test('the bundle is what the sources build to, at the version they say', () => {
     execFileSync(process.execPath, [join(root, 'build.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
 
-test('native downloads keep the transport stood down across later requests and settings changes', async () => {
+test('native uploads and downloads keep the transport stood down across later requests and settings changes', async () => {
     const w = await world();
-    const capabilities = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const capabilities = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     const list = async (caps: Json) => ((await w.request('tools/list', { _meta: { 'io.modelcontextprotocol/clientCapabilities': caps } })).result as { tools: unknown[] }).tools;
     assert.deepEqual(await list(capabilities), []);
     assert.deepEqual(await list({}), []);
@@ -328,4 +328,27 @@ test('the installed hook binds inline and staged files to one card, and a change
         assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
         assert.equal(w.f.calls().length, before);
     }
+});
+
+test('the card preserves an unmarked localPath verbatim and rejects a marked parent traversal', async () => {
+    const w = await world();
+    const args = save('export_orders', {destination:{localPath:'exports/new.csv'}});
+    const card = await w.hookFile(args, [w.home]);
+    assert.equal(card.decision, 'force_ask', String(card.reason));
+    assert.match(String(card.reason), /"localPath":"exports\/new.csv"/);
+    const file = await w.hookFile(save('inline_upload', {file:{localPath:'alias/../receipt.txt'}}), [w.home]);
+    assert.equal(file.decision,'deny');
+    assert.match(String(file.reason), /parent|\.\./);
+});
+
+test('the first two approval-card lines preserve Markdown names and arguments as literal text', async () => {
+    const w = await world();
+    const note = 'brief||draft|| [x](receipt) **October**';
+    const card = w.hook(save('export_orders', {note}));
+    const [title, details] = String(card.reason).split('\n');
+    assert.ok(title.startsWith('`') && title.endsWith('`'));
+    assert.equal(details, '`Arguments: ' + JSON.stringify({note}) + '`');
+    const ticks = {note: 'publication ``` [draft](hidden)'};
+    const next = w.hook(save('export_orders', ticks));
+    assert.equal(String(next.reason).split('\n')[1], '```` Arguments: ' + JSON.stringify(ticks) + ' ````');
 });

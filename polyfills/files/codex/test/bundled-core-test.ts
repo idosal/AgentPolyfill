@@ -27,7 +27,7 @@ test('the default tools and instructions cover files and preserve the default fi
     assert.match(readFileSync(join(base, 'mcp-files.log'), 'utf8'), / one line\n$/);
     assert.equal((await app.call('other', {}, accept)).text, 'mcp-files has no tool by that name.');
     assert.equal(new FilesApp({ ...options, ...given, off: true }).instructions(), 'mcp-files is installed but turned off (MCP_FILES_OFF=1).');
-    app.declared({ extensions: { [FILES_EXTENSION]: { download: {} } } }, 'initialize');
+    app.declared({ extensions: { [FILES_EXTENSION]: { download: {}, upload: {} } } }, 'initialize');
     assert.equal(app.instructions(), 'mcp-files stands down: Codex takes files from MCP servers itself (initialize).');
     await app.stop();
 });
@@ -76,7 +76,7 @@ test('a copy names its tools and approval, saves and logs under its state base, 
     assert.deepEqual(readdirSync(full), ['mcp-files.log']);
     assert.equal(readFileSync(join(full, 'mcp-files.log'), 'utf8'), 'full polyfill\n');
     assert.equal(new FilesApp({ ...options, identity, off: true }).instructions(), 'the Files copy in catalog is installed but turned off (MCP_FILES_OFF=1).');
-    app.declared({ extensions: { [FILES_EXTENSION]: { download: {} } } }, 'initialize');
+    app.declared({ extensions: { [FILES_EXTENSION]: { download: {}, upload: {} } } }, 'initialize');
     assert.match(app.instructions(), /^the Files copy in catalog stands down:/);
 });
 

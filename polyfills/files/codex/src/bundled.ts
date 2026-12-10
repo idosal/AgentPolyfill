@@ -7,12 +7,13 @@ import { threadOf } from '../../../events/codex/src/meta.ts';
 import { codexHome } from '../../../tasks/codex/src/codex-config.ts';
 import { helperEnvironment } from '../../../tasks/core/src/headers-helper.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
+import type { ToolAnswer } from '../../../tasks/core/src/host.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
-import { FilesApp, TOOLS, declaresDownloads, instructionsFor, mergeServerTables, type TargetMemory } from '../../core/src/app.ts';
+import { FilesApp, TOOLS, declaresDownloads, declaresNativeFiles, instructionsFor, mergeServerTables, type CallContext, type TargetMemory } from '../../core/src/app.ts';
 import { DEFAULT_TOOL_NAMES as names } from '../../core/src/identity.ts';
 import { keepSecret, settings } from '../../core/src/settings.ts';
-import { kit, memberEnvironment, memberTable } from './bundle-inventory.ts';
-import { serveBundle, type BundleServer } from './bundle-transport.ts';
+import { kit, memberEnvironment, memberInventory, memberTable } from './bundle-inventory.ts';
+import { serveBundle } from './bundle-transport.ts';
 import { VERSION } from './version.ts';
 
 const entry = realpathSync(fileURLToPath(import.meta.url));
@@ -20,10 +21,10 @@ const env = process.env;
 const home = codexHome(env);
 const refused = (text: string) => ({ text, isError: true });
 
-function group(plan: BundlePlan, members: BundleMember[], memory: TargetMemory) {
+function group(plan: BundlePlan, members: BundleMember[], memory: TargetMemory, inventory: Awaited<ReturnType<typeof memberInventory>>) {
     const inputs = members.map(member => {
         const scoped = memberEnvironment(env, plan.owner, member);
-        return { member, scoped, owner: member.name, table: memberTable(env, scoped, member, plan.rows) };
+        return { member, scoped, owner: member.name, table: memberTable(env, scoped, member, inventory) };
     });
     const { table, sourceOf } = mergeServerTables(inputs);
     // Keep the merged names in the approval form while storing each transfer under its declaring plugin.
@@ -40,7 +41,7 @@ function group(plan: BundlePlan, members: BundleMember[], memory: TargetMemory) 
             ownCheck: server => `Codex's own approval for ${server}'s tools doesn't apply to it: this question takes its place.`,
             scrub: text => secrets.scrub(text) }));
     }
-    const call: BundleServer['call'] = async (name, args, ctx) => {
+    const call = async (name: string, args: Record<string, unknown>, ctx: CallContext): Promise<ToolAnswer> => {
         if (name === names.list) {
             const results = await Promise.all([...apps].map(async ([owner, app]) => {
                 const answer = await app.call(name, args, ctx);
@@ -57,12 +58,15 @@ function group(plan: BundlePlan, members: BundleMember[], memory: TargetMemory) 
 
 async function main() {
     const args = process.argv.slice(2);
+    if (args[0] === '--choice' || args[0] === '--reset-choice') await kit.accountElection(entry, home, env);
     const message = kit.handleChoiceCommand(entry, home, env, args);
     if (message !== undefined) { process.stdout.write(message + '\n'); return; }
     const bundled = args[0] === '--bundled' || kit.requiresBundle(entry) || kit.requiresBundle(process.argv[1]!);
     await kit.sweepClaims(home).catch(() => {});
+    let nativeDownloads = false;
     let initialized = false, native = false, closed = false;
     let plan: BundlePlan | undefined;
+    let loading: ReturnType<typeof memberInventory> | undefined;
     let claims: InstanceType<typeof kit.ServiceClaims> | undefined;
     let gate: ReturnType<typeof kit.pendingChoice> | undefined;
     const groups = new Map<string, ReturnType<typeof group>>();
@@ -79,7 +83,7 @@ async function main() {
     });
     await serveBundle({
         get name() { return plan ? plan.owner.name + '-files' : 'bundled-files'; },
-        title: 'Files', version: VERSION, input: process.stdin, output: process.stdout,
+        title: 'Files', version: VERSION, ...kit.bundleStreams(entry, home, env, VERSION),
         log: line => process.stderr.write(secrets.scrub(line) + '\n'), scrub: t => secrets.scrub(t),
         onInitialize(client) {
             if (initialized) return;
@@ -93,7 +97,8 @@ async function main() {
                 'Codex can then ask you to call a tool on this plugin’s servers and save the files it returns.');
         },
         onDeclared(caps, where) {
-            if (!declaresDownloads(caps)) return;
+            nativeDownloads ||= declaresDownloads(caps);
+            if (!declaresNativeFiles(caps)) return;
             native = true;
             for (const g of groups.values()) for (const app of g.apps.values()) app.declared(caps, where);
         },
@@ -105,6 +110,7 @@ async function main() {
             if (!thread) return refused('Files needs the Codex thread ID on this call.');
             const members = plan.follower ? [plan.owner] : plan.members;
             const held = await claims.acquire(thread, members.map(m => m.id), !!(plan.follower || plan.wait));
+            if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
             if (!held.size) return claims.elsewhere(thread, plan.owner.id);
             const notices: string[] = [];
             if (gate) {
@@ -114,11 +120,13 @@ async function main() {
             if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
             const permitted = members.filter(m => held.has(m.id));
             const key = JSON.stringify([thread, ...permitted.map(m => m.id)]);
+            const inventory = await (loading ??= memberInventory(plan));
+            if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
             let serving = groups.get(key);
             if (!serving) {
                 const memory = memories.get(thread) ?? { targets: [] };
                 memories.set(thread, memory);
-                serving = group(plan, permitted, memory);
+                serving = group(plan, permitted, memory, inventory);
                 groups.set(key, serving);
             }
             for (const m of permitted) {
@@ -127,7 +135,7 @@ async function main() {
                     notified.add(m.id);
                 }
             }
-            const result = await serving.call(name, args, ctx);
+            const result = await serving.call(name, args, {...ctx, nativeDownloads});
             return notices.length ? { ...result, content: [...(result.content ?? []), { type: 'text', text: notices.join('\n') }] } : result;
         }
     });

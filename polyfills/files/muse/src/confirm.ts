@@ -93,8 +93,14 @@ function transaction<T>(base: string, run: (db: DatabaseSync) => T): T {
         if (version === 0 || version === 1) {
             db.exec('CREATE TABLE permit_generation (id INTEGER PRIMARY KEY, generation TEXT NOT NULL); PRAGMA user_version=2');
             renewGeneration(base, db);
-        } else if (version !== 2) throw Error('Unknown confirmation database version');
+        } else if (version !== 2 && version !== 3) throw Error('Unknown confirmation database version');
 
+        if (version !== 3) {
+            // Earlier codes appeared in model-visible replies. Retire every outstanding code,
+            // preserve the never-reuse history, and securely delete the old raw questions.
+            for (const row of db.prepare('SELECT session FROM questions').all()) spend(base, db, String(row.session));
+            db.exec("ALTER TABLE questions ADD COLUMN shown INTEGER NOT NULL DEFAULT 0; ALTER TABLE questions ADD COLUMN display_ref TEXT NOT NULL DEFAULT ''; PRAGMA user_version=3");
+        }
         const result = run(db);
         db.exec('COMMIT');
         return result;
@@ -103,7 +109,7 @@ function transaction<T>(base: string, run: (db: DatabaseSync) => T): T {
     }
 }
 
-type Question = { session: string; binding: string; code: number; phrase: string; question: string; issued: number; approved: number };
+type Question = { session: string; binding: string; code: number; phrase: string; question: string; issued: number; shown: number; display_ref: string; approved: number };
 const read = (db: DatabaseSync, session: string) => db.prepare('SELECT * FROM questions WHERE session=?').get(session) as Question | undefined;
 const fresh = (q: Question, now: number) => now >= q.issued && now - q.issued <= CONFIRM_TTL_MS;
 
@@ -120,7 +126,7 @@ function spend(base: string, db: DatabaseSync, session: string) {
     return claimed;
 }
 
-export type Asked = { ready: number } | { pending: string } | { unavailable: string };
+export type Asked = { ready: number } | { pending: string; reference: string } | { unavailable: string };
 type Options = { sending?: boolean; now?: () => number; drawCode?: () => number };
 
 export function askTyped(base: string, session: string | undefined, server: string, tool: string, question: string, bound: string, options: Options = {}): Asked {
@@ -139,7 +145,10 @@ export function askTyped(base: string, session: string | undefined, server: stri
             const previous = read(db, session);
             const now = (options.now ?? Date.now)();
             if (previous?.binding === binding && fresh(previous, now) && permitted(base, previous)) {
-                return previous.approved ? { ready: previous.code } : { pending: previous.phrase };
+                if (previous.approved) return { ready: previous.code };
+                const reference = randomUUID();
+                db.prepare('UPDATE questions SET display_ref=?, shown=0 WHERE session=?').run(reference, session);
+                return { pending: previous.phrase, reference };
             }
             const reserve = db.prepare('INSERT INTO issued_codes VALUES (?) ON CONFLICT DO NOTHING');
             const draw = options.drawCode ?? (() => randomInt(1_000_000, 10_000_000));
@@ -148,11 +157,12 @@ export function askTyped(base: string, session: string | undefined, server: stri
                 if (!Number.isInteger(code) || code < 1_000_000 || code >= 10_000_000) throw Error('Invalid confirmation code');
                 if (!reserve.run(code).changes) continue;
                 const phrase = `${options.sending ? 'send' : 'save'} ${server} ${tool} ${code}`;
-                db.prepare('INSERT OR REPLACE INTO questions (session,binding,code,phrase,question,issued) VALUES (?, ?, ?, ?, ?, ?)')
-                    .run(session, binding, code, phrase, question, now);
+                const reference = randomUUID();
+                db.prepare('INSERT OR REPLACE INTO questions (session,binding,code,phrase,question,issued,display_ref) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                    .run(session, binding, code, phrase, digest(question), now, reference);
                 mkdirSync(permits(base), { recursive: true, mode: 0o700 });
                 writeFileSync(permit(base, session), String(code), { mode: 0o600, flush: true });
-                return { pending: phrase };
+                return { pending: phrase, reference };
             }
             if (previous) spend(base, db, session);
             return { unavailable: 'could not allocate a fresh confirmation code' };
@@ -198,7 +208,7 @@ function clear(db: DatabaseSync, base: string) {
 export function consume(base: string, session: string, code: number, policy: () => 'current' | 'changed' | 'off', clock = Date.now): boolean {
     return transaction(base, db => {
         const q = read(db, session);
-        if (!q?.approved || q.code !== code) return false;
+        if (!q?.approved || !q.shown || q.code !== code) return false;
         const status = policy();
         if (status === 'off') { clear(db, base); return false; }
         if (!generationMatches(base, db)) return false;
@@ -208,6 +218,8 @@ export function consume(base: string, session: string, code: number, policy: () 
         return allowed && claimed && generationMatches(base, db);
     });
 }
+
+export const ASK_AGAIN = 'Muse could not confirm that the full Files question was shown. Please ask again.';
 
 export function confirmFromPrompt(base: string, session: string, prompt: string, enabled = true, clock = Date.now): string | undefined {
     try {
@@ -219,13 +231,14 @@ export function confirmFromPrompt(base: string, session: string, prompt: string,
                 return;
             }
             if (prompt.trim().replace(/\s+/g, ' ') !== q.phrase) {
-                if (q.approved) spend(base, db, session);
+                if (q.approved || /^(?:no|cancel|decline|decline this file call)[.!]?$/i.test(prompt.trim())) spend(base, db, session);
                 return;
             }
+            if (!q.shown) { spend(base, db, session); return ASK_AGAIN; }
             if (q.approved) return;
             const instance = liveInstance(db);
             db.prepare('UPDATE questions SET approved=1, approved_instance=? WHERE session=?').run(instance, session);
-            return q.question;
+            return q.phrase.split(' ').slice(1, 3).join(' / ');
         });
     } catch {
         // No SQLite lock or free data blocks are needed to withdraw an existing permit.
@@ -236,7 +249,48 @@ export function confirmFromPrompt(base: string, session: string, prompt: string,
 export function openQuestion(base: string, session: string, clock = Date.now) {
     return transaction(base, db => {
         const q = read(db, session);
-        if (q && !q.approved && generationMatches(base, db) && fresh(q, clock()) && permitted(base, q)) return { question: q.question, phrase: q.phrase };
+        if (q && !q.approved && generationMatches(base, db) && fresh(q, clock()) && permitted(base, q)) return { questionHash: q.question, phrase: q.phrase, reference: q.display_ref };
+    });
+}
+
+export function displayRequest(question: string, reference: string) {
+    return ['Review the Files confirmation in Muse. If the full question and phrase do not appear, ask again.',
+        'Files question ' + reference, question, 'End Files question ' + reference].join('\n');
+}
+
+/** Deliver exactly this pending question and record the successful trusted output together. */
+export function showQuestion(base: string, session: string, response: unknown, deliver: (question: string, phrase: string) => void, clock = Date.now) {
+    return transaction(base, db => {
+        const q = read(db, session);
+        if (!q || q.approved || !generationMatches(base, db) || !fresh(q, clock()) || !permitted(base, q)) return false;
+        const begin = 'Files question ' + q.display_ref + '\n';
+        const end = '\nEnd Files question ' + q.display_ref;
+        const extract = (v: unknown, depth = 0): string | undefined => {
+            if (depth > 4) return;
+            if (typeof v === 'string') {
+                const at = v.indexOf(begin);
+                const stop = v.indexOf(end, at + begin.length);
+                if (at >= 0 && stop >= 0) {
+                    const text = v.slice(at + begin.length, stop);
+                    if (digest(text) === q.question) return text;
+                }
+                try { return extract(JSON.parse(v), depth + 1); } catch { return; }
+            }
+            if (Array.isArray(v)) {
+                for (const child of v) {
+                    const text = extract(child, depth + 1);
+                    if (text !== undefined) return text;
+                }
+            } else if (v && typeof v === 'object') {
+                const block = v as Record<string, unknown>;
+                return extract(block.type === 'text' ? block.text : block.content, depth + 1);
+            }
+        };
+        const text = extract(response);
+        if (text === undefined) return false;
+        deliver(text, q.phrase);
+        db.prepare('UPDATE questions SET shown=1 WHERE session=? AND code=?').run(session, q.code);
+        return true;
     });
 }
 

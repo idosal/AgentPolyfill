@@ -3,7 +3,7 @@
 // call again. Nothing else in a message counts.
 
 import { readFileSync } from 'node:fs';
-import { confirmFromPrompt } from './confirm.ts';
+import { ASK_AGAIN, confirmFromPrompt } from './confirm.ts';
 import { enabled, sessionOf, stateDir, withSettings } from './muse.ts';
 
 function main(): void {
@@ -14,6 +14,10 @@ function main(): void {
     const env = withSettings(process.env, base);
     const question = confirmFromPrompt(base, session, input.prompt, env.MCP_FILES_OFF !== '1' && enabled(env));
     if (!question) return;
+    if (question === ASK_AGAIN) {
+        process.stdout.write(JSON.stringify({decision:'block', reason:ASK_AGAIN}));
+        return;
+    }
     process.stdout.write(
         JSON.stringify({
             systemMessage: `mcp-files: you approved this call: ${question.split('\n')[0]}`,

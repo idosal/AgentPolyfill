@@ -119,7 +119,7 @@ for (const tie of [false, true]) test('Files combines by ' + (tie ? 'name at equ
     const args = { server: 'beta/orders', tool: 'plain' };
     const card = gate(leader, w.env, w.id, names[2]!, args);
     assert.equal(card.decision, 'force_ask');
-    assert.match(card.reason, /^Files in beta: call plain/);
+    assert.match(card.reason, /^`Files in beta: call plain/);
     assert.match(await call(f, leader, w.env, w.id, names[2]!, args), /plain on beta\/orders answered/);
     const path = join(w.home, 'receipt.txt');
     writeFileSync(path, 'receipt');
@@ -199,7 +199,7 @@ test('transfer tickets belong to their serving owner and bind the call, declarat
     assert.equal(gate(a, w.env, w.id, transfer, args).decision, 'deny');
     assert.equal(upstream.calls().length, 1);
     assert.ok(!existsSync(join(w.home, 'other')));
-    await alpha.request('ping', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {} } } } } });
+    await alpha.request('ping', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } } } });
     assert.deepEqual(await alpha.tools(), []);
 });
 

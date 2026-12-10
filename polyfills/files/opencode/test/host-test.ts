@@ -168,11 +168,11 @@ test('a server that answers a call with an HTTP status that invites a resend is 
 test('OpenCode asks once for an inline and a staged upload, and honours each refusal', async () => {
     const {f,w,next,run} = await world();
     for (const [tool,size] of [['inline_upload',8],['staged_upload',64]] as const) {
-        const path = join(w.project, 'receipt.txt');
+        const path = join(w.project, 'brief||draft||.txt');
         writeFileSync(path,'a'.repeat(size));
         for (const yes of [false,true]) {
             const before = f.calls().length, writes = f.transfers.length;
-            const answer = await run(call(tool,{file:{localPath:'receipt.txt'}}),async()=>{
+            const answer = await run(call(tool,{file:{localPath:'brief||draft||.txt'}}),async()=>{
                 const q=await next(); assert.ok(q.message?.includes(path)); await q.reply(yes?'accept':'decline');
             });
             assert.match(answer,yes?/returned no file/:/not called/);

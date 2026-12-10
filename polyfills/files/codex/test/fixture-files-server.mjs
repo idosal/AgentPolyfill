@@ -35,10 +35,10 @@ const EXT = 'io.modelcontextprotocol/files';
 export const ORDERS = 'id,total\n1,42\n2,17\n';
 const digest = (s) => ({ algorithm: 'sha-256', value: createHash('sha256').update(s).digest('base64url') });
 const text = { type: 'string' };
-const file = { type: 'object', 'x-mcp-file': {}, properties: { id: text, mimeType: text, size: { type: 'integer' } }, required: ['id', 'mimeType', 'size'] };
+const file = { type: 'object', 'x-mcp-file': {}, properties: { data: {type:'string', 'x-mcp-header':'file-data'}, id: text, mimeType: text, size: { type: 'integer' } }, required: ['id', 'mimeType', 'size'] };
 const tool = (name, properties = {}, required = []) => ({ name, description: `fixture: ${name}`, inputSchema: { type: 'object', properties, required } });
 const TOOLS = [tool('export_orders', { at: text, note: text }), tool('export_all'), tool('leak'), tool('leak_name'), tool('leak_later'), tool('many'), tool('heavy'), tool('attach', { file }, ['file']), tool('convert', { source: { anyOf: [file, text] } }), tool('slow'), tool('plain'), tool('broken'), tool('needs_upload'), tool('hidden_export'),
-    ...['inline_upload', 'staged_upload', 'reject_metadata', 'repeat_upload', 'invalid_retry', 'missing_targets', 'upload_and_export'].map(name => tool(name, { file, note: text }, ['file']))];
+    ...['inline_upload', 'staged_upload', 'reject_metadata', 'repeat_upload', 'invalid_retry', 'retry_rejection', 'missing_targets', 'upload_and_export'].map(name => tool(name, { file, note: text }, ['file']))];
 
 /** The answer to one request. `o.origin` is where the fixture serves files. */
 async function answer(m, o) {
@@ -99,7 +99,7 @@ async function answer(m, o) {
     if (name === 'slow') return (await o.release, said('Done.', [{ ...base, path: '/downloads/orders', credentials: 'omit' }]));
     if (name === 'broken') return err(-32602, 'The month is missing.‮');
     if (name === 'needs_upload') return err(-32021, 'Missing required client capability', { requiredCapabilities: { extensions: { [EXT]: { upload: {} } } } });
-    if (['inline_upload','staged_upload','reject_metadata','repeat_upload','invalid_retry', 'missing_targets','upload_and_export'].includes(name)) {
+    if (['inline_upload','staged_upload','reject_metadata','repeat_upload','invalid_retry', 'retry_rejection', 'missing_targets','upload_and_export'].includes(name)) {
         const f = args.file;
         if (name === 'missing_targets') return said('Completed from metadata alone.');
         if (!f || name === 'reject_metadata') return ok({ isError: true, content: [] });
@@ -109,10 +109,11 @@ async function answer(m, o) {
             if (!row || !same(row) || row.expires <= Date.now() || name === 'invalid_retry') return err(-32602, 'Invalid state');
             if (!row.received || row.received.length !== f.size || (f.digest && digest(row.received).value !== f.digest.value)) return ok({ isError: true, content: [] });
             o.staged.delete(params.requestState);
+            if (name === 'retry_rejection') return ok({isError:true,content:[]});
             if (name === 'repeat_upload') return { jsonrpc:'2.0', id, result: row.response };
         } else if (f.size > 0 && f.data === undefined) {
             if (!declared.upload || !o.settings?.upload || !o.staged || name === 'inline_upload') return ok({ isError:true, content:[] });
-            const state = randomUUID(), token = 'staging-secret-' + randomUUID(), expires = Date.now() + 60000;
+            const state = args.note === 'short staging state' ? 'file' : randomUUID(), token = 'staging-secret-' + randomUUID(), expires = Date.now() + 60000;
             const response = { resultType:'upload_required', requestState: state, uploads:[{ fileId:f.id, path:'/stage/' + token, credentials:'omit', headers: { 'Content-Type': f.mimeType }, expiresAt:new Date(expires).toISOString() }] };
             o.staged.set(state, { name, args:structuredClone(args), principal:o.headers?.authorization, token, size:f.size, expires, response });
             const timer = setTimeout(() => o.staged.delete(state), 60000); timer.unref();
@@ -142,7 +143,7 @@ export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }
     const transfers = [];
     let origin = '';
     const server = createServer(async (req, res) => {
-        const headers = { authorization: req.headers.authorization, 'x-file-token': req.headers['x-file-token'], 'x-quoted': req.headers['x-quoted'], 'mcp-name': req.headers['mcp-name'] };
+        const headers = { hasFileHeader: 'mcp-param-file-data' in req.headers, authorization: req.headers.authorization, 'x-file-token': req.headers['x-file-token'], 'x-quoted': req.headers['x-quoted'], 'mcp-name': req.headers['mcp-name'] };
         if (req.method === 'PUT' && req.url.startsWith('/mcp/stage/')) {
             const row = [...staged.values()].find(r => '/mcp/stage/' + r.token === req.url && r.expires > Date.now());
             if (!row || row.writing || Number(req.headers['content-length']) !== row.size) return void res.writeHead(403).end();

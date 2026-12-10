@@ -127,5 +127,9 @@ server of your own, run the [test server in the repository](https://github.com/i
 
 The digest shows that it is the file the server described, not that it is safe to open.
 
+Before asking, Files reads each regular file locally and records its SHA-256 digest. It checks the approved bytes against that digest before sending them. A local inspection error can reveal whether a path exists, its kind or a size bound, even when the host cannot show a question. UNC paths, share URLs and paths with a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path.
+
+A separately approved call without a local file can return publisher text containing an earlier file’s contents or a storage credential that has left the session’s bounded redaction history.
+
 The plugin makes a separate connection to each server that offers the extension. That
 connection cannot reuse a sign-in you made in your host.

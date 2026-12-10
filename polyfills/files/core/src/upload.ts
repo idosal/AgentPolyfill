@@ -1,13 +1,14 @@
 // The model supplies paths. Only this module opens them and constructs wire file arguments.
 import { createHash, randomBytes } from 'node:crypto';
-import { constants, lstatSync, realpathSync, type BigIntStats } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { Agent as HttpAgent, request as httpRequest } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, posix, win32 } from 'node:path';
 import { LocalError } from '../../../tasks/core/src/untrusted.ts';
 import { lookupOnly, refuseLiteral } from './addresses.ts';
 import type { Limits } from './download.ts';
+import { checkWindowsDrive } from './windows-drive.ts';
 import { bindFiles } from './schema.ts';
 import { readUploadTarget, requestFor, type Origin, type Request, type UploadTarget } from './targets.ts';
 
@@ -15,23 +16,67 @@ type Json = Record<string, unknown>;
 export const MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
 const TYPES: Record<string, string> = { txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', tsv: 'text/tab-separated-values', html: 'text/html', json: 'application/json', xml: 'application/xml', pdf: 'application/pdf', zip: 'application/zip', gz: 'application/gzip', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
 
-type File = { path: string; revision: string; at: string[]; digest: boolean; input: Json & { id: string; name: string; mimeType: string; size: number }; bytes?: Buffer };
+type File = { path: string; revision: string; contentHash: string; at: string[]; digest: boolean; input: Json & { id: string; name: string; mimeType: string; size: number }; bytes?: Buffer };
 function revision(stat: BigIntStats) {
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('-');
 }
 
+/** Classify both the supplied spelling and its base before resolving anything on disk. */
+export function localAbsolute(path: string, cwd?: string, platform = process.platform) {
+    const paths = platform === 'win32' ? win32 : posix;
+    const check = (value: string) => {
+        if (/^[\\/]{2}/.test(value) || /^[a-z][a-z\d+.-]+:[\\/]{2}/i.test(value)) throw new LocalError('Use a local drive. A network path or device namespace cannot be inspected');
+        if (platform === 'win32' && win32.parse(value).root && !/^[a-z]:[\\/]/i.test(value))
+            throw new LocalError('Use an absolute local drive path or a path relative to the session directory');
+        const segments = value.split(platform === 'win32' ? /[\\/]/ : '/');
+        if (segments.includes('..') || (platform === 'win32' && segments.some(s => s !== '.' && /[. ]$/.test(s))))
+            throw new LocalError('Use a path without a .. parent segment');
+    };
+    check(path);
+    if (paths.isAbsolute(path)) return paths.normalize(path);
+    if (!cwd) throw new LocalError('Use an absolute local file path in this session');
+    check(cwd);
+    if (!paths.isAbsolute(cwd)) throw new LocalError('Use an absolute local file path in this session');
+    return paths.resolve(cwd, path);
+}
+
 export function inspectFile(path: string, cwd?: string) {
-    if (!isAbsolute(path) && (!cwd || !isAbsolute(cwd))) throw new LocalError('Use an absolute local file path in this session');
-    const absolute = resolve(cwd ?? '/', path);
+    const absolute = localAbsolute(path, cwd);
     try {
+        if (process.platform === 'win32') checkWindowsDrive(absolute);
         const canonical = join(realpathSync(dirname(absolute)), basename(absolute));
+        localAbsolute(canonical);
         const stat = lstatSync(canonical, { bigint: true });
         if (!stat.isFile()) throw new LocalError('Only regular files can be sent. A directory, symbolic link or special file cannot be sent');
         return { path: canonical, revision: revision(stat), size: Number(stat.size) };
     } catch (e) {
         if (e instanceof LocalError) throw e;
-        throw new LocalError('The local file could not be inspected');
+        throw new LocalError('The local file could not be inspected. Use an absolute local file path in this session');
     }
+}
+
+const openFlags = constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+
+function checkRevision(stat: BigIntStats, expected: string) {
+    if (!stat.isFile() || revision(stat) !== expected) throw new LocalError('The file changed while approval was pending');
+}
+
+/** Read only the validated byte count, through one descriptor, before issuing a question. */
+function hashFile(file: ReturnType<typeof inspectFile>) {
+    const fd = openSync(file.path, openFlags);
+    try {
+        checkRevision(fstatSync(fd, {bigint:true}), file.revision);
+        const hash = createHash('sha256');
+        const buffer = Buffer.alloc(Math.min(file.size, 64 * 1024));
+        for (let pos = 0; pos < file.size;) {
+            const n = readSync(fd, buffer, 0, Math.min(buffer.length, file.size - pos), pos);
+            if (!n) throw new LocalError('The file changed while it was being read');
+            hash.update(buffer.subarray(0, n));
+            pos += n;
+        }
+        checkRevision(fstatSync(fd, {bigint:true}), file.revision);
+        return hash.digest('base64url');
+    } finally { closeSync(fd); }
 }
 
 export function prepare(schema: Json, given: Json, cwd: string | undefined, offer: { upload: boolean; maxInlineBytes: number }, limits: Limits) {
@@ -51,13 +96,13 @@ export function prepare(schema: Json, given: Json, cwd: string | undefined, offe
         total += file.size;
         if (files.length >= limits.files || total > Math.min(limits.bytes, MAX_UPLOAD_BYTES)) throw new LocalError('The files exceed the upload count or total byte limit');
         const input = { id: 'file-' + (files.length + 1), name, size: file.size, mimeType };
-        files.push({ ...file, input, digest: slot.digest, at });
+        files.push({ ...file, contentHash: hashFile(file), input, digest: slot.digest, at });
         return input;
     });
     const inline = total === 0 || total <= offer.maxInlineBytes;
     if (!inline && !offer.upload) throw new LocalError('The files exceed the server’s maxInlineBytes and it does not advertise out-of-band upload');
     const summary = files.map(f => ({ argument: f.at, path: f.path, size: f.input.size + ' bytes', type: f.input.mimeType }));
-    const binding = files.length ? createHash('sha256').update(JSON.stringify(files.map(f => [f.at, f.path, f.revision]))).digest('hex') : '';
+    const binding = files.length ? createHash('sha256').update(JSON.stringify(files.map(f => [f.at, f.path, f.revision, f.contentHash]))).digest('hex') : '';
     return { files, args, inline, summary, binding };
 }
 
@@ -66,11 +111,12 @@ export type Prepared = ReturnType<typeof prepare>;
 /** Reopen the regular file without following its final component; read a bounded, immutable copy. */
 export async function loadFiles(plan: Prepared, signal: AbortSignal) {
     for (const file of plan.files) {
-        const handle = await open(file.path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW).catch(() => { throw new LocalError('The approved file could not be opened'); });
+        if (process.platform === 'win32') checkWindowsDrive(file.path);
+        const handle = await open(file.path, openFlags).catch(() => { throw new LocalError('The approved file could not be opened'); });
         try {
             const verify = async () => {
                 const stat = await handle.stat({ bigint: true });
-                if (!stat.isFile() || revision(stat) !== file.revision) throw new LocalError('The file changed while approval was pending');
+                checkRevision(stat, file.revision);
             };
             await verify();
             const bytes = Buffer.alloc(file.input.size);
@@ -82,7 +128,9 @@ export async function loadFiles(plan: Prepared, signal: AbortSignal) {
                 offset += bytesRead;
             }
             await verify();
-            if (file.digest) file.input.digest = { algorithm: 'sha-256', value: createHash('sha256').update(bytes).digest('base64url') };
+            const hash = createHash('sha256').update(bytes).digest('base64url');
+            if (hash !== file.contentHash) throw new LocalError('The file changed while approval was pending');
+            if (file.digest) file.input.digest = { algorithm: 'sha-256', value: hash };
             if (bytes.length && plan.inline) file.input.data = bytes.toString('base64');
             else if (bytes.length) file.bytes = bytes;
         } finally { await handle.close(); }

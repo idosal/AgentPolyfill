@@ -13,7 +13,7 @@ import { pluginServers } from './plugin-inventory.ts';
 import { isHttp, type ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { readCodexServers, type ReadOptions as TasksReadOptions } from '../../../tasks/codex/src/codex-config.ts';
 
-type ReadOptions = Omit<TasksReadOptions, 'pluginServers' | 'pluginSettings'>;
+type ReadOptions = Pick<TasksReadOptions, 'managedFiles' | 'systemFiles'> & { httpRows?: unknown[] };
 
 /** This plugin's own MCP server, if someone listed it in config.toml by hand: connecting to it would loop. */
 const SELF = /(?:mcp-files[^\\/]*(?:[\\/][^\\/]+){0,3}[\\/]dist[\\/]helper\.js|[\\/]files[\\/]codex[\\/](?:plugin[\\/]dist[\\/]helper\.js|src[\\/]helper\.ts))$/;
@@ -22,7 +22,7 @@ export function codexServers(env: NodeJS.ProcessEnv, log: (s: string) => void = 
     const named = { ...env, MCP_TASKS_CONFIG: env.MCP_FILES_CONFIG, MCP_TASKS_SERVERS: env.MCP_FILES_SERVERS, MCP_TASKS_SKIP: env.MCP_FILES_SKIP };
     // The shared reader also sees three Files settings under their Tasks aliases.
     const pluginSettings = /^(?:MCP_FILES_|CODEX_HOME$|MCP_TASKS_(?:CONFIG|SERVERS|SKIP)$)/i;
-    const { servers, skipped } = readCodexServers(named, log, { ...o, pluginServers, pluginSettings });
+    const { servers, skipped } = readCodexServers(named, log, { ...o, pluginServers: (home, env, personal) => pluginServers(home, env, personal, o.httpRows), pluginSettings });
     const out: ServerTable = { servers: {}, skipped };
     for (const [name, why] of Object.entries(skipped)) {
         if (why === 'excluded by MCP_TASKS_SERVERS / MCP_TASKS_SKIP') out.skipped[name] = 'excluded by MCP_FILES_SERVERS / MCP_FILES_SKIP';

@@ -87,6 +87,18 @@ class Session(unittest.TestCase):
         self.questions.append(question)
         return choices[-1]
 
+    def test_gateway_question_renders_literal_markdown(self):
+        page = "brief||draft|| **part** [file](name)"
+        plugin.choose(self.yes, [page])
+        self.assertEqual(self.questions, ["```\n" + page + "\n```"])
+        plugin.choose(self.yes, ["``` ||note||"])
+        self.assertEqual(self.questions[-1], r"\`\`\` \|\|note\|\|")
+
+    def test_relative_path_requires_the_declared_session_directory(self):
+        for raw, expected in [(str(self.home), str(self.home)), ("", None), (str(self.home / "remote"), None)]:
+            with patch.dict(sys.modules, {"agent.runtime_cwd": SimpleNamespace(scoped_session_cwd=lambda: raw)}):
+                self.assertEqual(plugin.session_directory(), expected)
+
     def test_model_can_discover_paths_without_a_transfer_or_question(self):
         listed = self.model_tools["list_file_servers"]({})
         self.assertIn("inline_upload", listed)
@@ -95,6 +107,19 @@ class Session(unittest.TestCase):
         self.assertNotIn("x-mcp-file", description)
         self.assertEqual(self.questions, [])
         self.assertEqual(self.calls(), [])
+
+    def test_model_is_told_not_to_call_the_servers_own_tool_as_well(self):
+        descriptions = {schema["name"]: schema["description"] for schema in plugin.MODEL_TOOLS}
+        self.assertIn("before any tool of that server", descriptions["list_file_servers"])
+        self.assertIn("calling both runs it twice", descriptions["call_file_tool"])
+
+        def context(**turn):
+            return [reply["context"] for hook in self.hooks["pre_llm_call"] if (reply := hook(**turn))]
+
+        guidance, = context(session_id="original", parent_session_id="", is_first_turn=True)
+        self.assertIn("calling both runs it twice", guidance)
+        self.assertEqual(context(session_id="original", parent_session_id="", is_first_turn=False), [])
+        self.assertEqual(context(session_id="child", parent_session_id="original", is_first_turn=True), [])
 
     def test_model_cannot_use_command_chooser_when_no_turn_callback(self):
         with patch.dict(sys.modules, {"tools.mcp.elicitation_form": SimpleNamespace(current_form_asker=lambda: None)}):

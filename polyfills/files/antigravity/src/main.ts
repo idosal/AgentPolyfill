@@ -10,10 +10,10 @@ import { LET_BE, ownArgs, identify, readHookInput, type HookInput, runStop, stat
 import type { ToolSpec } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
-import { declaresDownloads, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, declaresNativeFiles, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { CALL, filesHook, handlers, redeem, SERVER, settingsKey } from './approval.ts';
+import { FILE_BINDING, CALL, filesHook, handlers, redeem, SERVER, settingsKey } from './approval.ts';
 import { readServers } from './config.ts';
 
 const VERSION = '0.1.1';
@@ -115,9 +115,9 @@ if (hook) {
         version: VERSION,
         instructions: () => `${app.instructions()} Antigravity asks the user before a call of call_file_tool, through the plugin's hook. Never supply agentpolyfill_ticket yourself.`,
         // The ticket the hook adds is part of the call's arguments, so Antigravity keeps it.
-        tools: () => app.tools().map((t): ToolSpec => (t.name === CALL ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...(t.inputSchema.properties as object), [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } } : t)),
+        tools: () => app.tools().map((t): ToolSpec => (t.name === CALL ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...(t.inputSchema.properties as object), [FILE_BINDING]: { type: "string", description: "Set by the approval hook." }, [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } } : t)),
         onDeclared: (caps, where) => {
-            if (!native && declaresDownloads(caps)) {
+            if (declaresDownloads(caps) && (!native || declaresNativeFiles(caps))) {
                 native = { caps, where };
                 for (const client of apps) client.declared(caps, where);
             }

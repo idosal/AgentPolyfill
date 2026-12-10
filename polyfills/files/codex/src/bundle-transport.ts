@@ -34,27 +34,48 @@ function bundleQuestion(caps: Json, revision: string, signal: AbortSignal, waiti
 }
 
 export type BundleServer = Omit<ServeOptions, 'call'> & {
+    keepOpenAfterList?: boolean;
     onInitialize(client: unknown): void;
     call(name: string, args: Json, ctx: Parameters<ServeOptions['call']>[2], askChoice?: Ask): ReturnType<ServeOptions['call']>;
 };
 
+// During an account election the kit handles client requests itself and replays
+// the presence of an extension. Files also needs its download and upload fields.
+function observeStartupDeclarations(declared: ServeOptions['onDeclared']) {
+    const copy = new PassThrough();
+    const lines = createInterface({ input: copy, crlfDelay: Infinity });
+    lines.on('line', line => {
+        if (line.length > 4 * 1024 * 1024) return;
+        let m;
+        try { m = JSON.parse(line); } catch { return; }
+        if (typeof m?.method !== 'string') return;
+        if (m.method === 'initialize' && object(m.params?.capabilities)) declared(m.params.capabilities, m.method);
+        const caps = m.params?._meta?.['io.modelcontextprotocol/clientCapabilities'];
+        if (object(caps)) declared(caps, m.method);
+    });
+    const capture = (chunk: Buffer | string) => copy.write(chunk);
+    process.stdin.on('data', capture);
+    return () => { process.stdin.off('data', capture); copy.end(); };
+}
+
 export async function serveBundle(o: BundleServer) {
     const input = new PassThrough();
     const forms = new Map<string, (reply: Json) => void>();
-    const inFlight = new Set<string | number>();
-    const incomingCalls: (string | number)[] = [];
+    let finishStartup = o.keepOpenAfterList ? observeStartupDeclarations(o.onDeclared) : undefined;
 
     let capabilities: Json | undefined;
     const closed = serve({
         ...o, input, get name() { return o.name; },
+        tools() {
+            finishStartup?.();
+            finishStartup = undefined;
+            return o.tools();
+        },
         async call(name, args, ctx) {
-            const id = incomingCalls.shift()!;
-            inFlight.add(id);
             const signal = ctx.signal!;
             const ask = bundleQuestion(capabilities ?? {}, ctx.revision, signal, forms,
                 m => o.output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'));
-            try { return await o.call(name, args, ctx, ask); }
-            finally { inFlight.delete(id); }
+            return o.call(name, args, ctx, ask);
         }
     });
     const lines = createInterface({ input: o.input, crlfDelay: Infinity });
@@ -67,16 +88,10 @@ export async function serveBundle(o: BundleServer) {
         } else if (message?.method === undefined && forms.has(message?.id)) {
             forms.get(message.id)!(message);
             return;
-        } else if (message?.method === 'tools/call' && (typeof message.id === 'number' || typeof message.id === 'string')) {
-            incomingCalls.push(message.id);
         }
         input.write(line + '\n');
     });
-    lines.once('close', () => {
-        for (const requestId of inFlight) {
-            input.write(JSON.stringify({ method: 'notifications/cancelled', params: { requestId } }) + '\n');
-        }
-        input.end();
-    });
+    lines.once('close', () => input.end());
     await closed;
+    finishStartup?.();
 }

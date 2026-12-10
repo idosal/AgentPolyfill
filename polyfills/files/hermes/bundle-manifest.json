@@ -17,7 +17,7 @@
     {
       "from": "plugin/__init__.py",
       "to": "_runtime.py",
-      "sha256": "dff8e32f1882f4469c25f344710cb128e31683be9754412e949e74255c960ec9"
+      "sha256": "b71ba4b47390807c59ecfc9cf4f5ace272a41f91e3014eeaceaeab75871eaf25"
     },
     {
       "from": "plugin/_family.py",
@@ -52,7 +52,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "065e87a81cd24fe28f39cd5d2cf655f914b13785ff864fd7906dd2c2dd440834"
+      "sha256": "68466d83c6ee51502b4ca45b7fc41b4ff346cf3aef86e51a7598de637ff9b1be"
     },
     {
       "from": "bundle/version.json",

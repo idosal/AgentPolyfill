@@ -6,10 +6,10 @@ import { TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 import type { CallContext } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import { isHttp } from '../../../tasks/core/src/upstream.ts';
-import { declaresDownloads, FilesApp, instructionsFor, mergeServerTables, TOOLS, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, declaresNativeFiles, FilesApp, instructionsFor, mergeServerTables, TOOLS, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { CALL, callDigest, filesHook, proposedBinding, review } from './approval.ts';
+import { CALL, callDigest, filesHook, FILE_BINDING, fileBinding, review, workspace } from './approval.ts';
 import { serverTable } from './server-table.ts';
 import version from '../version.json' with { type: 'json' };
 
@@ -63,6 +63,7 @@ export function filesBundle() {
     const requests = new AsyncLocalStorage<CallContext>();
     const memory: TargetMemory = { targets: [] };
     const apps = new Set<FilesApp>();
+    let nativeDownloads = false;
     let native = false;
     const host: Host = {
         ...bundleHost,
@@ -76,7 +77,8 @@ export function filesBundle() {
                 call: (name, args, ctx) => native ? Promise.resolve({ text: 'Antigravity takes file downloads itself.', isError: true }) :
                     requests.run(ctx, () => options.call(name, args)),
                 onDeclared(caps, where) {
-                    if (declaresDownloads(caps)) {
+                    nativeDownloads ||= declaresDownloads(caps);
+                    if (declaresNativeFiles(caps)) {
                         native = true;
                         for (const app of apps) app.declared(caps, where);
                     }
@@ -91,7 +93,7 @@ export function filesBundle() {
         family, serverKey: 'fi', flag, pluginServers: true, pluginsSwitch: 'MCP_FILES_PLUGINS',
         settingsKeys: ['MCP_FILES_DIR', 'MCP_FILES_MAX_MB', 'MCP_FILES_ORIGINS', 'MCP_FILES_SERVERS', 'MCP_FILES_SKIP', 'MCP_FILES_CONNECT_TIMEOUT_MS'],
         tools: TOOLS.map(tool => ({ ...tool, inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties as Json,
-            [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } })),
+            [FILE_BINDING]: { type: "string", description: "Set by the approval hook." }, [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } })),
         questionDetail: owner => 'Antigravity will ask before transferring files with ' + owner + '.',
         appDetail: owner => 'Antigravity will ask before transferring files with ' + owner + '.'
     }, host);
@@ -102,7 +104,7 @@ export function filesBundle() {
         instructions: instructionsFor('Antigravity', { displayName: 'Bundled Files' }) + ' Use the eager tools by name. Antigravity asks before each transfer.',
         ticketDigest(name, args, owners) {
             if (name !== CALL) return host.callDigest(name, args);
-            const binding = proposedBinding(args);
+            const binding = fileBinding(args);
             approvedFiles.set(args, binding);
             return approval(args, selection(owners, args), binding);
         },
@@ -113,10 +115,10 @@ export function filesBundle() {
                 if (name !== CALL) return { pass: "Antigravity's usual approval applies.", digest: host.callDigest(name, args), meta };
                 const selected = selection(owners, args, meta.surface);
                 if (!selected) return { deny: 'No permitted plugin serves this selection.' };
-                const verdict = await review(args, selected.table, selected.options, memory, selected.identity.displayName);
+                const verdict = await review(args, selected.table, selected.options, memory, selected.identity.displayName, workspace(input));
                 // PLUGIN_DATA comes from the recorded surface. The kit verifies the ticket
                 // against the publisher declaration before exposing that surface to the server.
-                return 'deny' in verdict ? verdict : { ...verdict, meta, digest: approval(args, selection(owners, args), verdict.binding) };
+                return 'deny' in verdict ? verdict : { ...verdict, meta, digest: approval(verdict.args, selection(owners, verdict.args), verdict.binding) };
             };
             return rules;
         },
@@ -135,7 +137,7 @@ export function filesBundle() {
                 const approved = approvedFiles.get(call.args);
                 const digest = call.name === CALL && approved !== undefined ? approval(call.args, selected, approved) : undefined;
                 let binding = '';
-                return await app.call(call.name, call.args, { ...ctx, prepared: plan => { binding = plan.binding; }, ask: async () => {
+                return await app.call(call.name, call.args, { ...ctx, nativeDownloads, prepared: plan => { binding = plan.binding; }, ask: async () => {
                     // The kit redeemed the card. Configuration and consent must still match immediately before transfer.
                     if (call.name !== CALL || native || !digest || approved !== binding || !call.conversationEnabled(call.conversationId) ||
                         digest !== approval(call.args, selection(call.currentScopes(), call.args, call.surface), binding)) {

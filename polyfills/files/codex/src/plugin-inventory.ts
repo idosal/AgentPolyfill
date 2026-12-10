@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { cachedServerNames, pluginRows, refusal, type Listing } from '../../../events/codex/src/bundle-kit/inventory.ts';
+import { refreshRows } from '../../../events/codex/src/bundle-kit/account.ts';
+import { cachedServerNames, localPluginRows, refusal, type Listing } from '../../../events/codex/src/bundle-kit/inventory.ts';
 
 type Table = Record<string, unknown>;
 const table = (v: unknown): v is Table => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -120,7 +121,14 @@ export function personalCopy(personal: Table, expected: Table, home: string): bo
     });
 }
 
-export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table): Table {
+// Resolve catalog and HTTP authorization in the background. Each read of the table still
+// checks the current local marketplace, effective transport and per-server tool policy.
+export async function refreshPluginServers(home: string, env: NodeJS.ProcessEnv, refresh: (rows: unknown[]) => void | Promise<void>) {
+    const command = codexCommand(env);
+    await refreshRows(home, env, command && { command: command[0]!, args: command.slice(1) }, refresh);
+}
+
+export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, knownHttpRows?: unknown[]): Table {
     if (!existsSync(join(home, 'plugins', 'cache'))) return {};
     const bin = codexCommand(env);
     if (!bin) return {};
@@ -131,7 +139,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
         const timeout = until - Date.now();
         if (timeout <= 0) return {};
         try {
-            return { value: JSON.parse(execFileSync(command!, [...prefix, ...args, '--json'], {
+            return { value: JSON.parse(execFileSync(command!, [...prefix, ...args], {
                 cwd: root, env: { ...env, CODEX_HOME: root }, timeout, killSignal: 'SIGKILL',
                 encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true
             })) };
@@ -139,14 +147,14 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
             return { refused: refusal(e) };
         }
     }
-    const inventory = (args: string[]): unknown => run(args).value;
+    const inventory = (args: string[]): unknown => run([...args, '--json']).value;
     // Plugins from a marketplace Codex cannot list are left out. The others are served. The listings by
     // name have five seconds of their own, which leaves the window for the servers as long as it was.
-    let named: number | undefined;
-    const list = pluginRows(extra => extra.length
-        ? run(['plugin', 'list', ...extra], (named ??= Date.now()) + 5000) : run(['plugin', 'list']), root);
+    const markets = run(['plugin', 'marketplace', 'list', '--json']);
+    const named = Date.now();
+    const list = localPluginRows(markets, extra => run(['plugin', 'list', '--json', ...extra], named + 5000), root);
     if (!list?.installed) return {};
-    if (named !== undefined) deadline += Date.now() - named;
+    deadline += Date.now() - named;
     // A copy in a marketplace Codex refused to list may declare the same HTTP server.
     let elsewhere: { names?: Set<string> } | undefined;
     const shadowed = (name: string) => {
@@ -166,13 +174,14 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
             candidates.set(name, unique ? { declaration, root: plugin.root } : null);
         }
     }
-    let httpRows: unknown;
+    let httpRows: unknown = knownHttpRows;
     const found = new Map<string, Table>();
     for (const [name, candidate] of candidates) {
         if (!candidate) continue;
+        if (candidate.declaration.url !== undefined && knownHttpRows?.length === 0) continue;
         const expected = transportFor(candidate, env);
         if (!expected || personalCopy(personal, expected, root)) continue;
-        if (expected.type === 'streamable_http' && shadowed(name)) continue;
+        if ((expected.type === 'streamable_http' || list.broken.includes('openai-curated-remote')) && shadowed(name)) continue;
         const row = inventory(['mcp', 'get', name]);
         if (!table(row) || row.name !== name || row.enabled !== true || row.disabled_reason !== null || !table(row.transport)) continue;
         const t = row.transport;

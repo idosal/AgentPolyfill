@@ -23,7 +23,7 @@ File arguments use a local path, for example `{"file":{"localPath":"/work/receip
 Codex starts the helper in the plugin folder and supplies no session directory, so use absolute paths.
 The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
 
-Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. Before asking, the plugin checks the argument’s accepted types and size limit, then reads the file locally to compute its SHA-256 digest. It shows the full resolved path and checks the digest again before sending. UNC paths, share URLs and paths containing a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops. An inspection error can reveal local path existence, kind or a size bound before a question appears. A separately approved file-free call can return earlier file contents or a credential that has left the session’s bounded redaction history.
 
 ## Install
 
@@ -123,13 +123,17 @@ file, and the plugin never deletes one, also when you cancel the call after it w
 
 Plugin discovery requires Codex 0.172.0 or later with the CLI on the
 helper's PATH. The inventory format was checked in Codex 0.172.0.
-At startup the helper reads
-`codex plugin list --json` and each enabled plugin's cached
-`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+At startup the helper runs `codex plugin marketplace list --json` and lists
+the plugins in each local marketplace by name. For each plugin that Codex
+reports as installed and enabled, it reads the cached `.codex-plugin/plugin.json`.
+Its relative `mcpServers` path selects the JSON
 file. The default is `.mcp.json`. Inline declarations are skipped. The helper
 matches the server key and transport against `codex mcp get <key> --json`.
-For HTTP it also checks the transport and sign-in status in
-`codex mcp list --json`. A personal entry reserves its name, even when disabled.
+Personal entries and verified local stdio publishers are available while the
+helper checks the account marketplace and HTTP sign-in status in the background.
+HTTP publishers must also match the transport in `codex mcp list --json`.
+Newly confirmed publishers join the running session. A pending transfer keeps
+its original connection and approval question. A personal entry reserves its name, even when disabled.
 A personal copy with the same command, arguments, working directory and
 environment keeps its configured name and permissions. A personal HTTP entry
 reserves its URL even under a different name or when disabled.
@@ -150,12 +154,10 @@ It also skips a server that is another polyfill's bundled copy.
 Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
 to the helper and distinct from names in the server's `env` table. Entries
 that Codex cannot verify within the five-second discovery window are skipped.
-Codex refuses the plugin listing when it cannot load one configured
-marketplace. The helper then lists the plugins of each plugin-cache folder by
-name, within five more seconds, and leaves out the plugins of those Codex
-cannot list. It also leaves out an HTTP server that a plugin cached under a
-refused marketplace declares too. It finds no plugin servers when a listing
-by name gives no answer or the cache has more than 64 folders.
+If Codex refuses a marketplace, the helper can use plugins verified in another
+marketplace. It leaves out HTTP names also declared in a refused marketplace
+and names that could belong to an unconfirmed account publisher. A cached
+plugin supplies no tools until its marketplace confirms the installation.
 The helper applies the effective `enabled_tools` and `disabled_tools` lists.
 File tool approval and server filters apply to both sources. `MCP_FILES_CONFIG`
 replaces both sources. Project-only and command-line settings are outside
@@ -181,10 +183,9 @@ Set these in the environment Codex starts with.
 
 ### When Codex takes files itself
 
-The plugin stands down: it offers no tools and opens no connection. It knows by what
+The plugin stands down when Codex advertises both uploads and downloads. It checks what
 Codex declares to every MCP server it starts, the plugin's own included: at
-`initialize`, on `server/discover`, or on a request. A Codex that only *sends* files
-leaves receiving them to the plugin.
+`initialize`, on `server/discover`, or on a request. A host advertising just one direction can still use the plugin for the other.
 
 How a Codex that supports the extension will declare it isn't known. If it does so
 only to servers that advertise the extension, the plugin won't see it. Until that's

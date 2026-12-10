@@ -353,15 +353,15 @@ test('stand-down: a call the person has approved is finished', async () => {
     const c = await codex(httpServer(f.url));
     const call = c.fetch('slow');
     await waitFor(() => f.calls().length === 1, 'the call');
-    await c.request('server/discover', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {} } } } } });
+    await c.request('server/discover', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } } } });
     assert.deepEqual(await c.tools(), []);
     go();
     assert.equal((await call).saved.length, 1);
 });
 
-test('stand-down: Codex that takes downloads itself gets nothing from the plugin', async () => {
+test('stand-down: Codex that sends and takes files itself gets nothing from the plugin', async () => {
     const f = await fixture();
-    const own = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const own = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     const atStart = new FakeCodex(httpServer(f.url));
     open.push(atStart);
     assert.match(String((await atStart.initialize({ elicitation: {}, ...own })).instructions), /stands down/);
@@ -405,6 +405,7 @@ test('one decision covers a local file, its storage and the retry; declining sen
         assert.equal(answer.saved.length, 1, answer.text);
         assert.equal(readFileSync(answer.saved[0]!, 'utf8'), ORDERS);
         assert.equal(f.calls().length, inline ? 1 : 2);
+        assert.ok(f.log.every(row => !row.headers?.hasFileHeader), 'file data belongs in the body only');
         assert.doesNotMatch(c.raw + c.log(), /private upload fixture|cHJpdmF0ZSB1cGxvYWQgZml4dHVyZQ==|staging-secret/);
     }
 });
@@ -418,6 +419,7 @@ test('server metadata refusal, invalid retry state and a repeated upload request
     for (const [tool, expected, calls, writes] of [
         ['reject_metadata', /rejected the file call/, 1, 0],
         ['missing_targets', /without requesting the files/, 1, 0],
+        ['retry_rejection', /called twice.*storage accepted/i, 2, 1],
         ['invalid_retry', /outcome is unknown/, 2, 1],
         ['repeat_upload', /second upload/, 2, 1]
     ] as const) {
@@ -443,4 +445,54 @@ test('successive uploads can show the same independently determined media type',
     }
     assert.equal(c.asked.length, 2);
     assert.equal(f.transfers.length, 2);
+});
+
+test('a host with native downloads alone can still approve a staged upload', async () => {
+    const f = await fixture({settings:{upload:{}, maxInlineBytes:0}});
+    const c = new FakeCodex(httpServer(f.url));
+    open.push(c);
+    await c.initialize({elicitation:{}, extensions:{'io.modelcontextprotocol/files':{download:{}}}});
+    assert.equal((await c.tools()).length, 3);
+    const nativeDownload = await c.fetch('export_orders', {});
+    assert.ok(nativeDownload.isError);
+    assert.equal(f.calls().length, 0);
+    const path = join(c.home, 'receipt.txt');
+    (await import('node:fs')).writeFileSync(path, 'receipt');
+    c.respond = choose('call');
+    const result = await c.fetch('staged_upload', {file:{localPath:path}});
+    assert.ok(!result.isError, result.text);
+    assert.equal(c.asked.length,1);
+    assert.equal(f.transfers.length,1);
+});
+
+test('a Codex elicitation presents filenames and free text literally on Markdown surfaces', async () => {
+    const f = await fixture();
+    const c = await codex(httpServer(f.url));
+    await c.fetch('export_orders', {note:'||draft|| **October** ```'});
+    const question = String(c.asked[0]?.message);
+    const fence = question.split('\n')[0];
+    assert.match(fence, /^`{4,}$/);
+    assert.ok(question.endsWith('\n'+fence));
+    assert.ok(question.includes('||draft|| **October** ```'));
+});
+
+test('ordinary short staging state cannot suppress the next question with a file argument', async () => {
+    const f = await fixture({settings:{upload:{}, maxInlineBytes:0}});
+    const c = await codex(httpServer(f.url));
+    const path = join(c.home, 'receipt.txt');
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(path, 'fixture bytes');
+    const args = {file:{localPath:path}, note:'short staging state'};
+    c.respond = choose('call');
+    await c.fetch('staged_upload', args);
+    assert.equal(f.transfers.length, 1);
+    c.respond = () => ({action:'decline'});
+    const later = await c.fetch('staged_upload', args);
+    assert.match(later.text, /chose not to call/);
+    assert.equal(c.asked.length, 2);
+    const exact = await c.fetch('staged_upload', {...args, note:'file'});
+    assert.match(exact.text, /secret/);
+    assert.equal(c.asked.length, 2);
+    assert.equal(f.calls().length, 2);
+    assert.equal(f.transfers.length, 1);
 });

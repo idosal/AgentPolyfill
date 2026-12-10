@@ -1,10 +1,10 @@
 import type { Member, OwnerScope, Registration } from '../../../events/muse/src/bundle-host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
-import { declaresDownloads, FilesApp, instructionsFor, mergeServerTables, TOOLS, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, declaresNativeFiles, FilesApp, instructionsFor, mergeServerTables, TOOLS, type TargetMemory } from '../../core/src/app.ts';
 import { DEFAULT_TOOL_NAMES } from '../../core/src/identity.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { askTyped, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
+import { displayRequest, askTyped, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
 import { withSettings } from './muse.ts';
 
 const unavailable = () => ({ isError: true, text: 'Files cannot use that tool or server in this session.' });
@@ -24,6 +24,7 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
             try { sweep(base); } catch { log('could not sweep expired file questions'); }
         }
     }, CONFIRM_TTL_MS).unref();
+    let nativeDownloads = false;
     let native = false;
 
     // The startup claims cap this session's scope. Muse can withdraw approvals or change definitions during a call.
@@ -82,10 +83,11 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
         const closed = serve({
             ...registration,
             instructions: () => native ? displayName + ' stands down because Muse handles file downloads.' : instructionsFor('Muse', { displayName }) +
-                ' Show the whole question and phrase from call_file_tool and end your turn. Repeat the same call only after the user types the phrase.',
+                ' Muse displays the question and phrase. End your turn. Repeat the same call only after the user types the phrase.',
             tools: () => !native && refresh().routes.length ? TOOLS : [],
             onDeclared: (caps, where) => {
-                if (!declaresDownloads(caps)) return;
+                nativeDownloads ||= declaresDownloads(caps);
+                if (!declaresNativeFiles(caps)) return;
                 native = true;
                 for (const app of apps) app.declared(caps, where);
             },
@@ -95,7 +97,7 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 if (!view.routes.length) return unavailable();
                 if (name === DEFAULT_TOOL_NAMES.list) {
                     const lists = await Promise.all(view.routes.map(async route => {
-                        const result = await appFor(route).call(name, args, ctx);
+                        const result = await appFor(route).call(name, args, {...ctx, nativeDownloads});
                         return [route.owner, result.text, ...Object.values(route.skipped)].join('\n');
                     }));
                     return { text: lists.join('\n\n') };
@@ -108,13 +110,13 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 let ready: number | undefined;
                 let fileBinding = '';
                 return app.call(name, args, {
-                    ...ctx, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
+                    ...ctx, nativeDownloads, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
                     ask: async message => {
                         if (app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };
                         const result = askTyped(route.base, session, qualified, String(args.tool), message, route.binding + fileBinding, { sending: !!fileBinding });
                         if ('unavailable' in result) return result;
                         if ('pending' in result) return {
-                            waiting: `${message}\n\nTo approve, type exactly: ${result.pending}\n\nShow the user the question and the phrase, then end your turn.`
+                            waiting: displayRequest(message, result.reference)
                         };
                         ready = result.ready;
                         return { action: 'accept', content: { decision: 'call' } };

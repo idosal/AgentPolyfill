@@ -14,6 +14,18 @@ export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const HELPER = join(ROOT, 'src', 'helper.ts');
 export const FIXTURE = join(ROOT, 'test', 'fixture-files-server.mjs');
 
+/** Install the scripted inventory CLI into the test's isolated PATH. */
+export function installFixtureCli(home: string) {
+    const script = readFileSync(join(ROOT, 'test', 'fixture-codex.cjs'), 'utf8');
+    if (process.platform === 'win32') {
+        const path = join(home, 'node_modules/@openai/codex/bin/codex.js');
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, script);
+    } else {
+        writeFileSync(join(home, 'codex'), '#!' + process.execPath + '\n' + script, { mode: 0o700 });
+    }
+}
+
 const made: string[] = [];
 const running: ChildProcess[] = [];
 export const temp = (): string => {

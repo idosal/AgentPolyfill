@@ -81,6 +81,7 @@ export type Answer = Awaited<ReturnType<TasksContext['ask']>> | { waiting: strin
 
 export type CallContext = Omit<TasksContext, 'toolAllowed' | 'ask'> & {
     cwd?: string;
+    nativeDownloads?: boolean;
     prepared?: (plan: Prepared) => void;
     ask: (...params: Parameters<TasksContext['ask']>) => Promise<Answer>;
     /** Whether the host lets the model use a server's tool now. `listed` are the names of all the tools the server lists. */
@@ -118,12 +119,14 @@ export type AppOptions = AppPaths & {
     memory?: TargetMemory;
 };
 
-/** Whether a client's capabilities say it takes downloads itself. */
-export function declaresDownloads(caps: unknown): boolean {
-    const extensions = isObject(caps) ? caps.extensions : undefined;
-    const files = isObject(extensions) ? extensions[FILES_EXTENSION] : undefined;
-    return isObject(files) && files.download !== undefined && files.download !== null;
+function nativeFiles(caps: unknown) {
+    const extensions = isObject(caps) && caps.extensions;
+    const files = isObject(extensions) && extensions[FILES_EXTENSION];
+    return isObject(files) ? files : {};
 }
+
+export const declaresDownloads = (caps: unknown) => isObject(nativeFiles(caps).download);
+export const declaresNativeFiles = (caps: unknown) => declaresDownloads(caps) && isObject(nativeFiles(caps).upload);
 
 type Hide = (text: string) => string;
 /** A value with what must not be shown taken out of its texts, keys and numbers included. */
@@ -172,6 +175,7 @@ export class FilesApp {
     readonly #memory: TargetMemory;
     /** Why the plugin stands down, if it does: the host says it takes downloads itself. */
     standDown?: string;
+    #nativeDownloads = false;
 
     constructor(o: AppOptions) {
         const identity = o.identity;
@@ -199,9 +203,10 @@ export class FilesApp {
         return this.standDown ? `${this.#name} stands down: ${this.standDown}.` : instructionsFor(this.#o.host, { displayName: this.#name, toolNames: this.#names });
     }
 
-    /** What the host declared to this plugin's own server. If it takes downloads itself, the plugin does nothing. */
+    /** What the host declared to this plugin's own server. A host that implements both directions owns Files. */
     declared(caps: unknown, where: string): void {
-        if (this.standDown || !declaresDownloads(caps)) return;
+        this.#nativeDownloads ||= declaresDownloads(caps);
+        if (this.standDown || !declaresNativeFiles(caps)) return;
         this.standDown = `${this.#o.host} takes files from MCP servers itself (${oneLine(where, 40)})`;
         this.#log(`standing down: ${this.standDown}`);
         void this.finish();
@@ -258,22 +263,23 @@ export class FilesApp {
 
     /** Whether the host may use a server's tool at all: by its configuration, and by what it says of the tool in this session. */
     #allowed(c: FilesConnection, tool: string, listed: Tool[], ctx: CallContext): boolean {
+        if ((this.#nativeDownloads || ctx.nativeDownloads) && !marksFiles(listed.find(t => t.name === tool)?.inputSchema)) return false;
         return toolAllowed(c.cfg, tool) && (ctx.toolAllowed?.(c.name, tool, listed.map((t) => t.name)) ?? true);
     }
 
     /** Text for the host, without this computer's secrets or what a target held. A saved file's folder isn't either. */
-    #scrubber(pinned: readonly string[] = []): Hide {
+    #scrubber(pinned: readonly string[] = [], exactValues = true): Hide {
         // Replace a whole address before a shorter credential it contains.
         const targets = [...new Set([...pinned, ...this.#memory.targets])].sort((a, b) => b.length - a.length);
         return (text) => {
-            const clean = hideTargets(text, targets);
+            const clean = hideTargets(text, targets, exactValues);
             return this.#o.scrub?.(clean) ?? clean;
         };
     }
 
     /** Whether a form must refuse to show this value in its approval question. */
     holdsSecret(value: unknown): boolean {
-        return holdsSecret(value, this.#scrubber());
+        return holdsSecret(value, this.#scrubber(), this.#scrubber([], false));
     }
 
     async call(name: string, args: Json, ctx: CallContext): Promise<ToolAnswer> {
@@ -364,19 +370,23 @@ export class FilesApp {
         let plan: Prepared;
         try { plan = prepare(tool.inputSchema, args, ctx.cwd ?? this.#o.cwd, offer, limits); }
         catch (e) { return no(e instanceof LocalError ? e.message + '.' : 'Could not prepare the local files.'); }
+        if ((this.#nativeDownloads || ctx.nativeDownloads) && !plan.files.length) return no('Use the host’s native file tools for a call without an upload.');
         ctx.prepared?.(plan);
         // The person is shown exactly what is sent: every character they couldn't see is written out, and nothing is cut.
         const shown = exactly(JSON.stringify(args, null, 2));
         const hideArgs = this.#scrubber(pinned);
-        if (holdsSecret([args, shown.text], hideArgs)) return no('The arguments hold one of the secrets from your configuration or an earlier download.');
-        if (holdsSecret([c.name, tool.name], hideArgs)) return no('The name of the server or the tool holds a secret, so the question could not show it.');
+        // A public argument name can equal an ordinary short form value such as "file".
+        const hideLabel = this.#scrubber(pinned, false);
+        if (holdsSecret([args, shown.text], hideArgs, hideLabel)) return no('The arguments hold one of the secrets from your configuration or an earlier download.');
+        if (holdsSecret([c.name, tool.name], hideLabel)) return no('The name of the server or the tool holds a secret, so the question could not show it.');
         if (shown.text.length > MAX_SHOWN_ARGS) return no(`The arguments are too long to show the user in full (${shown.text.length} characters as shown; at most ${MAX_SHOWN_ARGS}).`);
 
         // A local server has no address of its own.
         const own = isHttp(c.cfg) ? [`${c.name}'s own address`] : [];
         const where = this.#o.allowed ? `only from ${[...this.#o.allowed, ...own].join(' or ') || 'nowhere, as MCP_FILES_ORIGINS lists no address'}` : `from ${[...own, `any public address ${c.name} names`].join(', or ')}`;
         const fileDetails = exactly(JSON.stringify(plan.summary, null, 2)).text;
-        if (plan.files.length && (holdsSecret(plan.summary, hideArgs) || hideArgs(fileDetails) !== fileDetails || shown.text.length + fileDetails.length > MAX_SHOWN_ARGS)) return no('The full file details cannot be shown safely.');
+        const hiddenFile = plan.summary.some(({argument, ...metadata}) => holdsSecret(argument, hideLabel) || holdsSecret(metadata, hideArgs, hideLabel));
+        if (plan.files.length && (hiddenFile || hideArgs(fileDetails) !== fileDetails || shown.text.length + fileDetails.length > MAX_SHOWN_ARGS)) return no('The full file details cannot be shown safely.');
         const message = [
             plan.files.length
                 ? `Call ${tool.name} on the MCP server "${c.name}", send the files below and save any files it returns?`
@@ -441,8 +451,9 @@ export class FilesApp {
             try {
                 result = await c.callTool(tool, plan.args, { ...options, requestState });
             } catch {
-                return { text: 'The retry has no usable result. The outcome is unknown. The call was not repeated.', isError: true };
+                return { text: 'The tool was called twice and storage accepted the files. The retry has no usable result. The outcome is unknown.', isError: true };
             }
+            if (result.isError) return { text: 'The tool was called twice and storage accepted the files. The server rejected the retry.', isError: true };
             if (result.resultType === 'upload_required') {
                 remember(result);
                 return { text: 'The server requested a second upload. The call failed. No second transfer or retry was made.', isError: true };

@@ -7,7 +7,7 @@
     {
       "from": "bundle/helper.js",
       "to": "helper.js",
-      "sha256": "7f0f2f857cd58da559aa0209596bf262c64818903820ab8d4105dc74e970dcfb"
+      "sha256": "ed825c243f7c4dd83aa3d12ae1e4b8a17141cb09c4ed53cb21394dbf24d2f673"
     },
     {
       "from": "bundle/package.json",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "678f6b55c644f3e8fd6789b41d685633f9f8f03b09e846a4d6b6702f53777233"
+      "sha256": "d36e47fd7b27a5600e898002af64ddce56bd2280da67717f41cfa9f878f048b5"
     }
   ],
   "entry": {

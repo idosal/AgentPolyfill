@@ -272,7 +272,7 @@ class FilesBundles(unittest.TestCase):
         a.run("call shop plain " + json.dumps({"note": "word " * 240}))
         a.ask_choice.assert_called_once()
         title, choices = a.ask_choice.call_args.args
-        self.assertTrue(title.startswith("alpha-files (part 1"))
+        self.assertTrue(title.startswith("```\nalpha-files (part 1"))
         self.assertEqual(choices, ["Do not call it", "Show the rest"])
         self.assertFalse(self.calls("alpha"))
 

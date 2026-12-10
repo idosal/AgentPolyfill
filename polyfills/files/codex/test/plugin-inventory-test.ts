@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, copyFileSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { pluginServers } from '../src/plugin-inventory.ts';
 import { codexServers } from '../src/codex-servers.ts';
-import { choose, FakeCodex, FIXTURE, temp } from './harness.ts';
+import { choose, FakeCodex, FIXTURE, installFixtureCli, temp } from './harness.ts';
 
 
 type Table = Record<string, unknown>;
@@ -48,30 +48,7 @@ function installation() {
     effective.hostDisabled!.enabled = false;
     (effective.mismatch!.transport as Table).args = ['other'];
     const env = { HOME: home, CODEX_HOME: home, PATH: home, SHARED: 'yes', UNLISTED: 'private' };
-    const script = `const fs = require('node:fs'), path = require('node:path');
-const read = name => JSON.parse(fs.readFileSync(path.join(process.env.CODEX_HOME, name)));
-const [group, op, key, market] = process.argv.slice(2);
-const effective = read('effective.json');
-// broken.json names marketplaces Codex cannot load. One fails the whole plugin listing and its own by name.
-const broken = fs.existsSync(path.join(process.env.CODEX_HOME, 'broken.json')) ? read('broken.json') : [];
-const named = key === '--marketplace' ? market : undefined;
-if (group === 'plugin' && op === 'list' && broken.length && (!named || broken.includes(named))) process.exit(1);
-// With a file named garbled, a listing by name answers with text that is not JSON.
-if (group === 'plugin' && op === 'list' && named && fs.existsSync(path.join(process.env.CODEX_HOME, 'garbled'))) { process.stdout.write('not json'); process.exit(0); }
-const listed = () => named ? { installed: read('installed.json').installed.filter(p => p.marketplaceName === named) } : read('installed.json');
-const value = group === 'plugin' && op === 'list' ? listed() :
-    group === 'mcp' && op === 'list' ? Object.values(effective).map(r => ({ name: r.name, enabled: r.enabled, disabled_reason: r.disabled_reason,
-        transport: r.transport, auth_status: r.status ?? 'unknown' })) :
-    group === 'mcp' && op === 'get' && effective[key] ? Object.fromEntries(Object.entries(effective[key]).filter(([key]) => key !== 'status')) : null;
-if (!value) process.exit(1);
-process.stdout.write(JSON.stringify(value));`;
-    if (process.platform === 'win32') {
-        const launcher = join(home, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-        mkdirSync(dirname(launcher), { recursive: true });
-        writeFileSync(launcher, script);
-    } else {
-        writeFileSync(join(home, 'codex'), '#!' + process.execPath + '\n' + script, { mode: 0o700 });
-    }
+    installFixtureCli(home);
     const save = () => { put(join(home, 'installed.json'), { installed: rows }); put(join(home, 'effective.json'), effective); };
     save();
     writeFileSync(join(home, 'config.toml'), '[mcp_servers.personal]\ncommand = "personal"\n[mcp_servers.blocked]\ncommand = "off"\nenabled = false\n');
@@ -166,13 +143,13 @@ test('plugin HTTP discovery verifies the URL and credential source and preserves
     x.add('peer', { sharedName: { url } });
     x.add('off-peer', { offHTTP: { url } }, { enabled: false, installed: true });
     for (const name of ['public', 'held', 'oauth', 'sharedName', 'disabledHTTP', 'offHTTP']) x.effective[name]!.transport = plain;
-    x.effective.held!.status = 'bearer_token';
-    x.effective.oauth!.status = 'o_auth';
+    x.effective.held!.auth_status = 'bearer_token';
+    x.effective.oauth!.auth_status = 'o_auth';
     x.effective.disabledHTTP!.enabled = false;
     x.effective.tickets!.transport = transport;
     x.effective.tickets!.enabled_tools = ['list'];
     x.effective.tickets!.disabled_tools = ['erase'];
-    x.effective.tickets!.status = 'bearer_token';
+    x.effective.tickets!.auth_status = 'bearer_token';
     x.effective.mismatchURL!.transport = { ...transport, url: url + '/other' };
     x.effective.mismatchHeader!.transport = { ...transport, http_headers: { 'X-Team': 'red' } };
     x.effective.mismatchVariable!.transport = { ...transport, env_http_headers: { 'X-Key': 'TOKEN' } };
@@ -243,4 +220,15 @@ test('after a refusal an HTTP server that an unlisted plugin also declares is le
     assert.ok(names().includes('ticket-tools'));
     writeFileSync(join(x.home, 'garbled'), '');
     assert.deepEqual(names(), []);
+});
+
+test('the offline stdio pass leaves HTTP lookups to background discovery', () => {
+    const x = installation();
+    const table = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [], httpRows: [] });
+    assert.ok(table.servers['ticket-tools']);
+    assert.equal(table.servers.http, undefined);
+    const commands = readFileSync(join(x.home, 'commands.log'), 'utf8').split('\n');
+    assert.ok(commands.includes('mcp get ticket-tools --json'));
+    assert.ok(!commands.includes('mcp get http --json'));
+    assert.ok(!commands.includes('mcp list --json'));
 });

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 
-test('all includes the Files once, including when requested explicitly', () => {
+test('all includes the five standard plugins and unions explicit Files requests once', () => {
     const home = mkdtempSync(join(tmpdir(), 'muse-install-'));
     try {
         const shim = join(home, 'muse');
@@ -24,7 +24,8 @@ test('all includes the Files once, including when requested explicitly', () => {
             writeFileSync(log, '');
             execFileSync(process.execPath, [join(root, 'tools/muse-grok/install-muse.mjs'), ...args, '--approve'], { env, stdio: 'pipe' });
             const calls: string[][] = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
-            const expected = ['mcp-server-cards', 'ard-discovery', 'mcp-skill-reference', 'mcp-event-monitor', 'mcp-task-monitor', 'mcp-files'];
+            const expected = ['mcp-server-cards', 'ard-discovery', 'mcp-skill-reference', 'mcp-event-monitor', 'mcp-task-monitor'];
+            if (args.includes('files')) expected.push('mcp-files');
             assert.equal(calls.filter(a => a[1] === 'install').length, expected.length);
             assert.deepEqual(calls.filter(a => a[1] === 'approve').map(a => a[2]).sort(), expected.sort());
         }

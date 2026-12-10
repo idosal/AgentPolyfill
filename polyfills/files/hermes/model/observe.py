@@ -57,7 +57,7 @@ def observe(pages, answers, change=None, lapse=False, field="grant"):
     def ask(text, options):
         index = len(shown) + 1
         title = f"mcp-files (part {index} of {len(pages)})\n" if len(pages) > 1 else ""
-        assert text == title + pages[index - 1], text
+        assert text == "```\n" + title + pages[index - 1] + "\n```", text
         assert options == [NO, YES if index == len(pages) else MORE], options
         shown.append(index)
         step("Show", index, page=index, shown=list(shown), offersYes=YES in options)

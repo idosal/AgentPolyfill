@@ -20,6 +20,18 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 export type Tool = { name: string; description?: string; inputSchema: Json };
 
+// Strip SDK parameter-header declarations before listTools scans or caches a file schema.
+function bodyOnlyFileSchemas(value: unknown, insideFile = false): unknown {
+    if (Array.isArray(value)) return value.map(child => bodyOnlyFileSchemas(child, insideFile));
+    if (!isObject(value)) return value;
+    const marked = insideFile || Object.hasOwn(value, 'x-mcp-file');
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !(marked && key === 'x-mcp-header')).map(([key, child]) => {
+        if (['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'].includes(key) && isObject(child))
+            return [key, Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, bodyOnlyFileSchemas(schema, marked)]))];
+        return [key, bodyOnlyFileSchemas(child, marked)];
+    }));
+}
+
 /** What a server answered when it refused a call: its code, and its own words, which are its data. */
 export class Refusal extends Error {
     readonly code: number;
@@ -45,6 +57,11 @@ class LocalTransport extends StdioClientTransport {}
 class FilesClient extends Client {
     readonly uploads = new WeakSet<object>();
     protected override _onresponse(response: JSONRPCResponse): void {
+        if ('result' in response && Array.isArray(response.result.tools)) {
+            for (const tool of response.result.tools) {
+                if (isObject(tool) && tool.inputSchema) tool.inputSchema = bodyOnlyFileSchemas(tool.inputSchema);
+            }
+        }
         if ('result' in response && response.result.resultType === 'upload_required') {
             this.uploads.add(response.result);
             super._onresponse({ jsonrpc: '2.0', id: response.id, error: { code: -32000, message: 'Upload requested', data: response.result } });

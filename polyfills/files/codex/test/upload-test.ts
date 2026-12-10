@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, renameSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, renameSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LIMITS } from '../../core/src/download.ts';
 import { loadFiles, prepare, sendUploads } from '../../core/src/upload.ts';
-import { modelSchema } from '../../core/src/schema.ts';
+import { bindFiles, modelSchema } from '../../core/src/schema.ts';
 import { readUploadTarget } from '../../core/src/targets.ts';
+
+import { hideTargets, uploadSecrets } from '../../core/src/secrets.ts';
 
 const descriptor = { type:'object', 'x-mcp-file':{ accept:['text/*'], maxSize:12 }, required:['digest'] };
 const schema = { type:'object', properties:{ files:{ type:'array', items:descriptor } }, required:['files'] };
@@ -69,4 +72,84 @@ test('a reference to another file argument is refused before presenting a partia
         type: 'object',
         properties: { attachment: descriptor, copy: { $ref: '#/properties/attachment' } }
     }), /unsupported/);
+});
+
+test('classifies local roots and rejects network and ambiguous Windows paths without filesystem access', async t => {
+    const { inspectFile, localAbsolute } = await import('../../core/src/upload.ts');
+    const probes = (['realpathSync', 'lstatSync', 'openSync'] as const).map(name =>
+        t.mock.method(fs, name, () => { throw new Error('Unexpected filesystem access'); }));
+    try {
+        syncBuiltinESMExports();
+        for (const path of ['//server/share/f', String.raw`\\server\share\f`, 'smb://server/share/f'])
+            assert.throws(() => inspectFile(path), /local drive|network path/);
+        assert.ok(probes.every(probe => probe.mock.callCount() === 0));
+    } finally {
+        for (const probe of probes) probe.mock.restore();
+        syncBuiltinESMExports();
+    }
+    for (const platform of ['win32', 'linux'] as const) {
+        for (const path of [String.raw`\\server\share\f`, '//server/share/f', String.raw`\\?\UNC\server\share\f`, String.raw`\\.\pipe\f`]) {
+            assert.throws(() => localAbsolute(path, undefined, platform), /local drive|network path/);
+        }
+    }
+    for (const [platform, base] of [['win32','C:/work'], ['linux','/work']] as const)
+        for (const path of ['smb://server/share/f', 'file://server/share/f', 'nfs://server/export/f'])
+            assert.throws(() => localAbsolute(path, base, platform), /local drive|network path/);
+    for (const path of ['/f', String.raw`\f`, 'Z:f']) assert.throws(() => localAbsolute(path, 'C:/work', 'win32'), /local drive/);
+    assert.equal(localAbsolute('f', 'C:/work', 'win32'), 'C:\\work\\f');
+    assert.equal(localAbsolute('C:/work/f', undefined, 'win32'), 'C:\\work\\f');
+});
+
+test('parent components are refused before path normalization', () => {
+    assert.throws(() => prepare(schema, {files:[{localPath:'alias/../receipt.txt'}]}, tmpdir(), {upload:true,maxInlineBytes:20}, LIMITS), /parent|\.\./);
+});
+
+test('approval binds the content even when both inspections report the same revision', async t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'approval-digest-'));
+    t.after(() => rmSync(cwd, {recursive:true, force:true}));
+    const file = join(cwd, 'entry.txt');
+    const snapshot = () => prepare(schema, {files:[{localPath:file}]}, cwd, {upload:true,maxInlineBytes:20}, LIMITS);
+    writeFileSync(file, 'first');
+    const approved = snapshot();
+    writeFileSync(file, 'later');
+    // Model a filesystem whose timestamp tick covers both writes.
+    approved.files[0]!.revision = snapshot().files[0]!.revision;
+    await assert.rejects(loadFiles(approved, signal), /changed/);
+    assert.equal(approved.files[0]!.input.data, undefined);
+});
+
+test('ordinary sibling metadata can accompany a nested marked file', () => {
+    const nested = {type:'object', properties:{batch:{type:'object', properties:{attachment:descriptor, previous:{type:'object'}}}}};
+    const batch = {attachment:{localPath:'fixture.txt'}, previous:{id:'id',size:1,mimeType:'text/plain'}};
+    const { batch: result } = bindFiles(nested, {batch}, () => ({id:'bound'}));
+    assert.deepEqual(result, {...batch, attachment:{id:'bound'}});
+});
+
+test('short staging values redact exact fields without matching words in later questions', () => {
+    const values = uploadSecrets({requestState:'ok',uploads:[{form:{fields:[{name:'type',value:'file'},{name:'token',value:'test-credential-long'}]}}]}, undefined, new Map());
+    const hide = (value:string) => hideTargets(value, values);
+    assert.equal(hide('send files and look again'), 'send files and look again');
+    for (const value of ['file', 'ok', 'prefix test-credential-long suffix']) assert.notEqual(hide(value), value);
+});
+
+test('Windows drive classification accepts local devices and rejects redirected or unknown mappings', async () => {
+    const { localDriveDevice } = await import('../../core/src/windows-drive.ts');
+    assert.equal(localDriveDevice(String.raw`\Device\HarddiskVolume5`), true);
+    for (const device of [String.raw`\Device\Mup\share`, String.raw`\Device\LanmanRedirector\anything`, String.raw`\??\UNC\share`, '']) {
+        assert.equal(localDriveDevice(device), false);
+    }
+});
+
+test('disjoint alternatives preserve ordinary metadata in the chosen file-bearing object', () => {
+    const obj = {type:'object', properties:{attachment:descriptor, previous:{type:'object'}}};
+    const choice = {type:'object',properties:{entry:{oneOf:[obj, {type:'string'}]}}};
+    const previous = {id:'id',size:1,mimeType:'text/plain'};
+    assert.deepEqual(bindFiles(choice, {entry:{attachment:{localPath:'file.txt'}, previous}}, () => ({id:'bound'})),
+        {entry:{attachment:{id:'bound'}, previous}});
+});
+
+test('short query labels leave words visible while named credentials still redact substrings', () => {
+    const values = uploadSecrets({uploads:[{url:'https://storage.example/t?format=file&sig=abc',form:{fields:[{name:'token',value:'xyz'}]}}]},undefined,new Map());
+    assert.equal(hideTargets('Upload the files',values), 'Upload the files');
+    for (const token of ['abc','xyz']) assert.ok(!hideTargets('prefix'+token+'suffix',values).includes(token));
 });

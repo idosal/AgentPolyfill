@@ -21,7 +21,7 @@ File arguments use a local path, for example `{"file":{"localPath":"/work/receip
 Relative paths start in the workspace where Muse started the Files helper.
 The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
 
-Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. The plugin checks the argument’s accepted types and size limit before asking. It resolves parent directories and shows the resulting path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. Before asking, the plugin checks the argument’s accepted types and size limit, then reads the file locally to compute its SHA-256 digest. It shows the full resolved path and checks the digest again before sending. UNC paths, share URLs and paths containing a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops. An inspection error can reveal local path existence, kind or a size bound before a question appears. A separately approved file-free call can return earlier file contents or a credential that has left the session’s bounded redaction history.
 
 ## Install
 
@@ -68,13 +68,13 @@ Ask for a file from an eligible connection that offers the extension, on protoco
 Muse's MCP client can't put a question to you for a plugin, so the first `call_file_tool`
 calls nothing. It returns the question, with the server, the tool, every argument, the
 limits and the folder. An upload uses `send SERVER TOOL CODE`. A download uses a phrase such as `save shop export_orders 4821936`. The plugin's
-hook shows you both in Muse's terminal, whatever the model repeats. Type the phrase as
+display hook shows the full question and phrase in Muse. Only the hook receives the phrase. If the confirmation does not appear, ask again. Type the phrase as
 your next message. The model then makes the same call again, and the tool runs once.
 
 Type the phrase as a whole message. Leading and trailing whitespace and repeated
-whitespace between words are ignored. Other text leaves an unanswered question open.
+whitespace between words are ignored. An explicit decline clears the pending question.
 After you approve, a different message delivered to the hook takes your yes back.
-Asking the same unanswered question again returns the same phrase.
+Asking again shows the current question through the display hook.
 
 A yes covers one call in this session, with the displayed arguments, server entry and
 download settings. The 15 minutes start when the question is issued. The final check

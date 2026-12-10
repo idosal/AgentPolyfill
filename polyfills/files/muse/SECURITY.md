@@ -3,10 +3,10 @@
 ## Consent
 
 Muse Code starts the MCP server over stdio and delivers events to the plugin's two
-approved hooks. The first call returns the exact question and a phrase. The
-`PostToolUse` hook displays both when the completed call returned that question and phrase. Only a `UserPromptSubmit`
+approved hooks. The first call returns the question and a display reference. Only the display hook emits the approval phrase. The
+`PostToolUse` hook checks the reference and question digest and records a successful write of the whole question and phrase. Only a `UserPromptSubmit`
 event for the session can approve it. The whole prompt must equal the phrase after
-trimming and collapsing whitespace. Other text leaves a pending question open and
+trimming and collapsing whitespace. An explicit decline clears a pending question. Other text
 withdraws an approved one. Repeating an approved phrase grants no additional use.
 
 A yes covers the SHA-256 digest of the displayed question, the selected upstream entry
@@ -41,10 +41,9 @@ checks registered PIDs with signal 0 in the approval transaction. A missing PID
 an approval as given under a live server. A startup database error withdraws the
 profile's permits and prevents that startup from serving calls.
 
-An open row contains the session, question and arguments, phrase, issue time,
+An open row contains the session, question digest, display reference, display status, phrase, issue time,
 binding digest, approval state and, for a yes given while a server was alive, its
-instance ID. Upgrading the previous database discards approvals of unknown origin
-and retains unanswered questions and issued codes. Spending, revocation and purge delete
+instance ID. Upgrading retires all earlier phrases and retains the history of issued codes. Spending, revocation and purge delete
 the row. Each running server sweeps expired rows every 15 minutes. An unsuccessful
 write can leave an unusable row until replacement, cleanup or restart.
 

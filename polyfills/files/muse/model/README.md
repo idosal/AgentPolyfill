@@ -4,7 +4,7 @@ A successful `Consume` represents one committed consent handoff. The session mus
 have approved its current question, the code prepared for dispatch must still identify
 it, the policy digest must still match, and the permit must still be live. The deadline
 includes the instant 15 minutes after issue. A different prompt after approval revokes
-it. Before approval, unrelated text leaves the question open. A prompt delivered
+it. Before approval, an explicit decline clears the question. The trusted display must present the current question before a phrase can approve it. A prompt delivered
 while off can only withdraw consent. A server observation of off clears all
 outstanding questions. Startup clears approvals given under an earlier live instance
 and preserves unanswered questions and approvals given with no live instance.
@@ -36,7 +36,7 @@ intervene. A sweep can remove an expired row while retaining the code history.
 | `CurrentUnrevokedYes` | Skip approval, keep a withdrawn approval, consume after expiry, ignore the independent permit, ignore purge |
 | `SameBinding`, `SameQuestion` | Ignore the final binding or dispatch using a different question's code |
 | `SingleUse` | Keep approval after dispatch |
-| `OnlyCurrentPhraseApproves` | Accept other text or an expired phrase |
+| `OnlyCurrentPhraseApproves` | Skip display, accept other text or an expired phrase |
 | `PreviouslyUnusedCode` | Reissue a reserved code |
 | `SweepPreservesFresh` | Sweep a fresh question |
 | `NoEarlierInstanceApproval` | Keep an approval stamped with the previous instance across startup |

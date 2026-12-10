@@ -4,15 +4,16 @@
 // permissions), with a one-use ticket for exactly the call it shows (../../../server-cards/antigravity/src/gate.ts).
 // The server calls the tool only with that ticket, and only if nothing the question showed has changed.
 
+import { literalLine } from '../../core/src/markup.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, rmSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { answerHook, identify, digestOf, ownArgs, redeemTicket, surfaceOf, TICKET_ARG, TICKET_TTL_MS, type Handler, type HookInput, type Ticket, type Verdict } from '../../../server-cards/antigravity/src/gate.ts';
 import { LocalError, secrets } from '../../../tasks/core/src/untrusted.ts';
 import { isHttp, toolAllowed, type ServerTable } from '../../../tasks/core/src/upstream.ts';
 import type { AppOptions } from '../../core/src/app.ts';
 import { FilesConnection } from '../../core/src/connection.ts';
-import { inspectFile, prepare, type Prepared } from '../../core/src/upload.ts';
+import { prepare, type Prepared } from '../../core/src/upload.ts';
 import { LIMITS, mb } from '../../core/src/download.ts';
 import { hideTargets, holdsSecret, type TargetMemory } from '../../core/src/secrets.ts';
 import { exactly } from '../../core/src/names.ts';
@@ -34,26 +35,27 @@ export type Settings = Pick<AppOptions, 'downloads' | 'allowed' | 'limits'>;
 /** The settings as plain values, the same each time they are the same: what is compared, and what a ticket is for. */
 export const settingsKey = (s: Settings) => ({ downloads: s.downloads, allowed: s.allowed ? [...s.allowed].sort() : null, limits: s.limits ?? LIMITS });
 
-// Tickets cross processes. Bind every localPath handle to the same file revision
-// in both processes, and check that the live tool schema assigned exactly these handles.
-function fileHandles(value: unknown, at: string[] = []): { at: string[]; path: string; revision: string }[] {
-    if (typeof value !== 'object' || value === null) return [];
-    const entries = Object.entries(value);
-    if (entries.length === 1 && entries[0]![0] === 'localPath' && typeof entries[0]![1] === 'string')
-        return [{ at, ...inspectFile(entries[0]![1]) }];
-    return entries.flatMap(([key, child]) => fileHandles(child, [...at, key]));
+export const FILE_BINDING = 'agentpolyfill_files_binding';
+export const fileBinding = (args: Json) => typeof args[FILE_BINDING] === 'string' ? args[FILE_BINDING] : '';
+
+function mayContainHandle(value: unknown): boolean {
+    return !!value && typeof value === 'object' && (Object.hasOwn(value, 'localPath') || Object.values(value).some(mayContainHandle));
 }
-export function proposedBinding(args: Json) {
-    const handles = fileHandles(args.arguments);
-    return handles.length ? createHash('sha256').update(JSON.stringify(handles.map(f => [f.at, f.path, f.revision]))).digest('hex') : '';
+
+export function workspace(input: HookInput) {
+    const roots = input.workspacePaths;
+    return Array.isArray(roots) && roots.length === 1 && typeof roots[0] === 'string' ? roots[0] : undefined;
 }
 
 /** What the ticket is for: the call, the server as it is configured (its tool lists included), and where and how much is saved. */
-export function callDigest(args: Json, table: ServerTable, s: Settings, binding = proposedBinding(args)): string {
+export function callDigest(args: Json, table: ServerTable, s: Settings, binding = ''): string {
     const own = ownArgs(args);
     const server = typeof own.server === 'string' ? own.server : '';
     return digestOf({ tool: CALL, args: own, server: Object.hasOwn(table.servers, server) ? table.servers[server] : null, ...settingsKey(s), binding });
 }
+
+// The card exposes two lines. Keep each line in its own literal span so markup
+// cannot hide text or consume a line. Spell an embedded delimiter as a Unicode escape.
 
 /** The question, or why the call can't be put to the person whole. */
 export function question(args: Json, table: ServerTable, s: Settings, memory?: TargetMemory, displayName = 'mcp-files', summary: Prepared['summary'] = []): { ask: string } | { deny: string } {
@@ -73,7 +75,7 @@ export function question(args: Json, table: ServerTable, s: Settings, memory?: T
     const shown = exactly(JSON.stringify(given));
     if (holdsSecret(shown.text, hide)) return hidden();
     const detail = summary.length ? ' Send ' + exactly(JSON.stringify(summary)).text + '. The server may name storage to receive the bytes.' : '';
-    if (shown.text.length + detail.length > MAX_ARGS) return no(`The arguments are too long for Antigravity's approval card to show whole (${shown.text.length} characters as shown; at most ${MAX_ARGS}).`);
+    if (literalLine(shown.text + detail).length > MAX_ARGS) return no(`The arguments are too long for Antigravity's approval card to show whole (${shown.text.length} characters as shown; at most ${MAX_ARGS}).`);
     const limits = s.limits ?? LIMITS;
     const own = isHttp(cfg) ? [`${server}'s own address`] : [];
     const where = s.allowed ? `only from ${[...s.allowed, ...own].join(' or ') || 'nowhere, as MCP_FILES_ORIGINS lists no address'}` : `from ${[...own, `any public address ${server} names`].join(', or ')}`;
@@ -84,27 +86,33 @@ export function question(args: Json, table: ServerTable, s: Settings, memory?: T
         `Up to ${limits.files} files and ${mb(limits.bytes)} are downloaded ${where}. They are saved in a new folder in ${s.downloads}, and nothing opens or runs them.`,
         ...(anonymous ? [`It is called without a sign-in, also if you signed in to ${server} in Antigravity.`] : []),
         `${displayName} calls this tool itself, on a connection of its own, so Antigravity's own approval of ${server}'s tools doesn't apply to it: this question takes its place.`
-    ].join('\n');
+    ].map(literalLine).join('\n');
     return holdsSecret(ask, hide) ? hidden() : { ask };
 }
 
-export async function review(args: Json, table: ServerTable, settings: Settings, memory?: TargetMemory, display?: string) {
+export async function review(args: Json, table: ServerTable, settings: Settings, memory?: TargetMemory, display?: string, cwd?: string) {
     const initial = question(args, table, settings, memory, display);
     if ('deny' in initial) return initial;
     let connection: FilesConnection | undefined;
     try {
-        const binding = proposedBinding(args);
-        if (!binding) return { ...initial, binding };
+        if (!mayContainHandle(args.arguments)) return { ...initial, binding: '', args };
         const server = String(args.server), tool = String(args.tool);
         connection = new FilesConnection(server, table.servers[server]!, { name: 'files-approval', version: '1' });
         await connection.connect(10000);
         const offer = connection.offer;
         const definition = (await connection.listTools()).find(t => t.name === tool);
         if (!offer.offered || !definition) return { deny: 'The file tool is unavailable.' };
-        const plan = prepare(definition.inputSchema, args.arguments as Json, undefined, offer, settings.limits ?? LIMITS);
-        if (plan.binding !== binding) return { deny: 'The file arguments could not be bound to the displayed files.' };
-        const card = question(args, table, settings, memory, display, plan.summary);
-        return 'deny' in card ? card : { ...card, binding };
+        const plan = prepare(definition.inputSchema, args.arguments as Json, cwd, offer, settings.limits ?? LIMITS);
+        // Replace only the positions the publisher marked. Every other argument travels verbatim.
+        const approved = structuredClone(args);
+        for (const file of plan.files) {
+            let handle = approved.arguments as Json;
+            for (const key of file.at) handle = handle[key] as Json;
+            handle.localPath = file.path;
+        }
+        if (plan.binding) approved[FILE_BINDING] = plan.binding;
+        const card = question(approved, table, settings, memory, display, plan.summary);
+        return 'deny' in card ? card : { ...card, binding: plan.binding, args: approved };
     } catch (error) {
         const reason = error instanceof LocalError ? error.message : 'The file paths or tool schema could not be verified';
         return { deny: `${reason}. The tool was not called.` };
@@ -114,13 +122,13 @@ export async function review(args: Json, table: ServerTable, settings: Settings,
 
 /** The PreToolUse hook's answer for this plugin's tools. Only a call is asked about; the others pass to Antigravity's usual approval. */
 export const handlers = (read: () => { off: boolean; table: ServerTable; settings: Settings; memory?: TargetMemory }): Record<string, Handler> => ({
-    [CALL]: async (args, input): Promise<Verdict> => {
+    [CALL]: async (args, input): Promise<Verdict & { args?: Json }> => {
         const { off, table, settings, memory } = read();
         if (off) return { deny: 'mcp-files is turned off (MCP_FILES_OFF=1). The tool was not called.' };
         if (typeof input.conversationId !== 'string' || !UUID.test(input.conversationId)) return { deny: 'mcp-files needs Antigravity to say which conversation this call is from, and it did not. The tool was not called.' };
-        const q = await review(args, table, settings, memory);
+        const q = await review(args, table, settings, memory, undefined, workspace(input));
         if ('deny' in q) return q;
-        return { ask: q.ask, digest: callDigest(args, table, settings, q.binding), meta: { surface: surfaceOf(input.transcriptPath) } };
+        return { ask: q.ask, args: q.args, digest: callDigest(q.args, table, settings, q.binding), meta: { surface: surfaceOf(input.transcriptPath) } };
     }
 });
 
@@ -129,35 +137,25 @@ export const handlers = (read: () => { off: boolean; table: ServerTable; setting
  * may run in the plugin directory and cannot infer this base itself. */
 export async function filesHook(input: HookInput, rules: Record<string, Handler>, dir: string, now: number, server: string) {
     const call = identify(input, [CALL], server);
-    const roots = input?.workspacePaths;
-    if (!call || !Array.isArray(roots) || roots.length !== 1 || typeof roots[0] !== 'string' || !isAbsolute(roots[0]))
-        return answerHook(input, rules, dir, now, server);
-    const cwd = roots[0];
-    let changed = false;
-    const absolute = (value: unknown): unknown => {
-        if (Array.isArray(value)) return value.map(absolute);
-        if (!value || typeof value !== 'object') return value;
-        const entries = Object.entries(value);
-        if (entries.length === 1 && entries[0]![0] === 'localPath') {
-            const path = entries[0]![1];
-            if (typeof path === 'string' && path && !isAbsolute(path)) {
-                changed = true;
-                return { localPath: resolve(cwd, path) };
-            }
-        }
-        return Object.fromEntries(entries.map(([key, child]) => [key, absolute(child)]));
-    };
-    const args = { ...call.args, arguments: absolute(call.args.arguments) };
-    if (!changed) return answerHook(input, rules, dir, now, server);
-    const toolCall = { name: 'mcp_' + server + '_' + CALL, args };
-    const card = await answerHook({ ...input, toolCall }, rules, dir, now, server);
-    if (card.decision !== 'force_ask') return card;
-    const overwrite = { ...args, ...card.overwrite as Json };
-    return { ...card, overwrite: call.lazy ? { Arguments: call.lazy.asText ? JSON.stringify(overwrite) : overwrite } : overwrite };
+    if (!call || !rules[CALL]) return answerHook(input, rules, dir, now, server);
+    let approved: Json | undefined;
+    const card = await answerHook(input, { ...rules, [CALL]: async (args, event) => {
+        // Only the hook sets this field, and the ticket authenticates its contents.
+        if (Object.hasOwn(args, FILE_BINDING)) return { deny: 'Leave the file approval binding to the plugin.' };
+        const verdict = await rules[CALL]!(args, event) as Verdict & {args?: Json};
+        approved = verdict.args;
+        return verdict;
+    } }, dir, now, server);
+    if (card.decision !== 'force_ask' || !approved) return card;
+    const original = card.overwrite as Json;
+    if (!call.lazy) return {...card, overwrite: {...approved, ...original}};
+    const inner = (call.lazy.asText ? JSON.parse(String(original.Arguments)) : original.Arguments) as Json;
+    const overwrite = {...approved, [TICKET_ARG]: inner[TICKET_ARG]};
+    return {...card, overwrite: {Arguments: call.lazy.asText ? JSON.stringify(overwrite) : overwrite}};
 }
 
 /** Takes the ticket a call carries: it must be the one the hook issued for exactly this call, unused and fresh. */
-export function redeem(base: string, args: Json, table: ServerTable, s: Settings, binding = proposedBinding(args)): { ok: true } | { ok: false; why: string } {
+export function redeem(base: string, args: Json, table: ServerTable, s: Settings, binding = ''): { ok: true } | { ok: false; why: string } {
     // The hook runs for the tool by its own name and through call_mcp_tool (plugin/hooks.json): no ticket means it didn't run.
     if (typeof args[TICKET_ARG] !== 'string') return { ok: false, why: "the plugin's PreToolUse hook didn't run for this call (is the plugin's hook turned off?)" };
     const r = claimTicket(base, args[TICKET_ARG], callDigest(args, table, s, binding));

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { createBundleKit, defineFamily, type BundleMember } from '../../../events/codex/src/bundle-kit/index.ts';
+import { createBundleKit, defineFamily, type BundleMember, type BundlePlan } from '../../../events/codex/src/bundle-kit/index.ts';
 import { parseServer, readCodexServers } from '../../../tasks/codex/src/codex-config.ts';
 import { helperEnvironment } from '../../../tasks/core/src/headers-helper.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
@@ -35,8 +35,22 @@ export function memberEnvironment(env: NodeJS.ProcessEnv, owner: BundleMember, m
     return { ...Object.fromEntries(shared.map(key => [key, env[key]])), ...peer.env };
 }
 
+/** Only an all-stdio plan with distinct names gets its rows from individual mcp get commands. */
+export async function memberInventory(plan: BundlePlan) {
+    const rows = await plan.loadRows?.() ?? [];
+    const names = plan.members.flatMap(member => Object.keys(member.servers));
+    const named = new Map<string, Json>();
+    const stdioOnly = plan.members.every(member => Object.values(member.servers).every(
+        server => object(server) && typeof server.command === 'string' && server.url === undefined
+    ));
+    if (stdioOnly && new Set(names).size === names.length) {
+        for (const row of rows) if (object(row) && typeof row.name === 'string') named.set(row.name, row);
+    }
+    return { rows, named };
+}
+
 /** The kit establishes ownership. Files additionally needs the effective tool allow/deny lists from mcp get. */
-export function memberTable(hostEnv: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv, member: BundleMember, rows?: unknown[]): ServerTable {
+export function memberTable(hostEnv: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv, member: BundleMember, inventory: Awaited<ReturnType<typeof memberInventory>>): ServerTable {
     const out: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
     const command = codexCommand(hostEnv);
     if (!command) return out;
@@ -51,7 +65,7 @@ export function memberTable(hostEnv: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv, 
             // An empty placeholder lets it verify a peer's literal without passing that literal to the inventory CLI.
             const inventoryEnv = { ...hostEnv };
             for (const key of Object.keys(env)) if (env[key] !== undefined && inventoryEnv[key] === undefined) inventoryEnv[key] = '';
-            const found = kit.pluginServers(root, inventoryEnv, personal, member, rows);
+            const found = kit.pluginServers(root, inventoryEnv, personal, member, inventory.rows);
             for (const name of Object.keys(found)) {
                 const declaration = member.servers[name];
                 if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:@-]{0,63}$/.test(name) || Object.hasOwn(Object.prototype, name) || !object(declaration)) continue;
@@ -64,7 +78,7 @@ export function memberTable(hostEnv: NodeJS.ProcessEnv, env: NodeJS.ProcessEnv, 
                 const timeout = deadline - Date.now();
                 if (timeout <= 0) break;
                 try {
-                    const row = JSON.parse(execFileSync(command[0]!, [...command.slice(1), 'mcp', 'get', name, '--json'], {
+                    const row = inventory.named.get(name) ?? JSON.parse(execFileSync(command[0]!, [...command.slice(1), 'mcp', 'get', name, '--json'], {
                         env: hostEnv, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 4 * 1024 * 1024, timeout, killSignal: 'SIGKILL', windowsHide: true
                     }));
                     if (row.name !== name || row.enabled !== true || row.disabled_reason !== null || !object(row.transport)) continue;

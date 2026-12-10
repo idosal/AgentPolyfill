@@ -10,8 +10,13 @@ Codex shows you the server, tool, arguments and destination before each transfer
 ## What it does on this machine
 
 Codex starts a Node helper. It reads Codex's configuration to respect server
-reservations and organisation policy. It runs `codex plugin list`, `codex mcp list`
-and `codex mcp get` to check the installed plugin, its servers and their tool rules.
+reservations and organisation policy. It lists local marketplaces and checks each
+one by name for installed and enabled plugins. It uses `codex mcp get` to check
+each server's launcher and tool rules. HTTP servers and publishers that share a
+server name also require the effective inventory from `codex mcp list`.
+If the account installation can affect which copy serves, tools become available
+after Codex confirms it. If the full Files plugin is confirmed later, this copy
+withdraws its tools and cancels any unanswered setup or transfer question.
 It may run a local process-status command to check which copy serves a session.
 
 Listing file servers can start the plugin's declared local servers and connect

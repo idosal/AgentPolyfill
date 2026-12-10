@@ -54,10 +54,12 @@ async function fixture(t) {
         p.save();
         return folder;
     }
+    const leaders = new WeakMap();
     function connect(owner, extra = {}) {
         const caps = p.rows.get(owner).plugin.capabilities;
         const cap = caps.mcp_servers.find(c => c.id === 'files-copy');
         const h = new Helper({ ...p.env(owner), ...extra }, cap.source_path, cap.command.slice(2));
+        leaders.set(h, owner);
         clients.push(h);
         return h;
     }
@@ -79,7 +81,12 @@ async function fixture(t) {
     }
     const state = owner => join(p.data(owner), 'mcp-files');
     const say = (owner, prompt) => hook(owner, 'prompt', { prompt });
-    const call = (h, name, args = {}) => h.call(name, args, p.session);
+    const call = async (h, name, args = {}) => {
+        const result = await h.call(name, args, p.session);
+        const owner = leaders.get(h);
+        const display = name === 'call_file_tool' && result.text.includes('Files question ') ? hook(owner, 'question', {tool_name:callTool(owner),tool_response:result.text}) : undefined;
+        return {...result, display: display?.systemMessage ?? ''};
+    };
     return { p, upstream, install, connect, listed, hook, say, state, call };
 }
 
@@ -180,25 +187,25 @@ test('a combined transfer uses the declaring owner’s database and consumes onl
     const leader = connect('alpha');
     const transfer = owner => call(leader, 'call_file_tool', { server: owner + '/feed', tool: 'export_orders' });
     const a = await transfer('alpha'), b = await transfer('beta');
-    const phrase = phraseOf(b.text);
+    const phrase = phraseOf(b.display);
     assert.match(phrase, /^save plugin:beta:feed export_orders \d{7}$/);
-    assert.match(phraseOf(a.text), /^save plugin:alpha:feed export_orders \d{7}$/);
+    assert.match(phraseOf(a.display), /^save plugin:alpha:feed export_orders \d{7}$/);
     assert.ok([state('alpha'), state('beta')].every(base => existsSync(join(base, 'files-confirmation.sqlite'))));
     assert.equal(hook('alpha', 'question', { tool_name: callTool('beta'), tool_response: b.text }), '');
     assert.equal(hook('alpha', 'question', { tool_name: 'mcp__plugin_mcp_files_files__call_file_tool', tool_response: b.text }), '');
-    assert.ok(hook('alpha', 'question', { tool_name: callTool('alpha'), tool_response: b.text }).systemMessage.endsWith(phrase));
+    assert.equal(phraseOf(hook('alpha', 'question', { tool_name: callTool('alpha'), tool_response: b.text }).systemMessage), phrase);
     assert.equal(say('beta', phrase), '');
-    assert.equal(phraseOf((await transfer('beta')).text), phrase);
+    assert.equal(phraseOf((await transfer('beta')).display), phrase);
     assert.equal(upstream.calls().length, 0);
     assert.match(say('alpha', phrase).systemMessage, /Files for beta/);
-    assert.equal(phraseOf((await transfer('alpha')).text), phraseOf(a.text));
+    assert.equal(phraseOf((await transfer('alpha')).display), phraseOf(a.display));
     const receipt = await transfer('beta');
     const path = /^- saved: "(.+orders\.csv)"/m.exec(receipt.text)?.[1];
     assert.ok(path?.startsWith(state('beta') + '/downloads/'), receipt.text);
     assert.equal(readFileSync(path, 'utf8'), ORDERS);
-    assert.ok(phraseOf((await transfer('beta')).text));
+    assert.ok(phraseOf((await transfer('beta')).display));
     assert.equal(upstream.calls().length, 1);
-    say('alpha', phraseOf(a.text));
+    say('alpha', phraseOf(a.display));
     p.approvals['plugin:alpha:mcp_server:feed'].enabled = false;
     p.save();
     assert.equal((await transfer('alpha')).isError, true);
@@ -206,38 +213,38 @@ test('a combined transfer uses the declaring owner’s database and consumes onl
 });
 
 test('two independent copies cannot confirm each other’s transfer to identically named servers', async t => {
-    const { upstream, install, connect, say, call } = await fixture(t);
+    const { upstream, install, connect, say, hook, call } = await fixture(t);
     install('alpha', { combine: false });
     install('beta', { combine: false });
     const a = connect('alpha'), b = connect('beta');
     const args = { server: 'feed', tool: 'export_orders' };
-    const first = phraseOf((await call(a, 'call_file_tool', args)).text);
-    const second = phraseOf((await call(b, 'call_file_tool', args)).text);
+    const first = phraseOf((await call(a, 'call_file_tool', args)).display);
+    const second = phraseOf((await call(b, 'call_file_tool', args)).display);
     assert.match(first, /^save plugin:alpha:feed export_orders \d{7}$/);
     assert.match(second, /^save plugin:beta:feed export_orders \d{7}$/);
     assert.equal(say('beta', first), '');
-    assert.equal(phraseOf((await call(b, 'call_file_tool', args)).text), second);
+    assert.equal(phraseOf((await call(b, 'call_file_tool', args)).display), second);
     assert.equal(upstream.calls().length, 0);
     assert.ok(say('alpha', first).systemMessage);
     assert.match((await call(a, 'call_file_tool', args)).text, /- saved:/);
-    assert.equal(phraseOf((await call(b, 'call_file_tool', args)).text), second);
+    assert.equal(phraseOf((await call(b, 'call_file_tool', args)).display), second);
     assert.equal(upstream.calls().length, 1);
 });
 
 test('an unreadable inventory retires a typed yes, and a native Files client sees no replacement tools', async t => {
-    const { p, install, connect, say, call, upstream } = await fixture(t);
+    const { p, install, connect, say, hook, call, upstream } = await fixture(t);
     install('alpha');
     const h = connect('alpha');
     const args = { server: 'feed', tool: 'export_orders' };
-    const first = phraseOf((await call(h, 'call_file_tool', args)).text);
+    const first = phraseOf((await call(h, 'call_file_tool', args)).display);
     assert.ok(say('alpha', first).systemMessage);
     writeFileSync(join(p.env('alpha').HOME, '.config/muse/settings.json'), '{');
     assert.deepEqual((await h.request('tools/list')).result.tools, []);
     p.save();
-    const next = phraseOf((await call(h, 'call_file_tool', args)).text);
+    const next = phraseOf((await call(h, 'call_file_tool', args)).display);
     assert.ok(next && next !== first);
     assert.equal(upstream.calls().length, 0);
-    const caps = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const caps = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     const declarations = { _meta: { 'io.modelcontextprotocol/clientCapabilities': caps } };
     assert.deepEqual((await h.request('tools/list', declarations)).result.tools, []);
     assert.equal((await call(h, 'call_file_tool', args)).isError, true);
