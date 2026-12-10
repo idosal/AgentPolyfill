@@ -147,6 +147,12 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
                         }
                     },
                     {
+                        name: 'board.mention',
+                        description: 'Fired when a board message mentions the agent',
+                        delivery: ['webhook'],
+                        inputSchema: { type: 'object' }
+                    },
+                    {
                         name: 'demo.button',
                         description: 'Button press',
                         delivery: ['poll'],
@@ -159,7 +165,7 @@ async function startModernUpstream(): Promise<MockModernUpstream> {
             const p = msg.params as { name: string; arguments: Record<string, unknown>; delivery: { url: string; secret: string } };
             assert.equal(req.headers['mcp-name'], p.name);
             const expectedHeader = unsubHeaderVersion === 1 ? 'mcp-param-env' : 'mcp-param-environment';
-            assert.equal(req.headers[expectedHeader], String(p.arguments.env));
+            assert.equal(req.headers[expectedHeader], p.arguments.env === undefined ? undefined : String(p.arguments.env));
             const challenge = 'chal_' + randomBytes(8).toString('hex');
             const body = JSON.stringify({ type: 'verification', challenge });
             const ts = Math.floor(Date.now() / 1000);
@@ -438,17 +444,30 @@ async function startMockOAuthServer() {
 
 type MockRoutine = {
     url: string;
-    calls: Array<{ auth: string | undefined; body: { source: string; batch: string } }>;
+    calls: Array<{ auth: string | undefined; body: {
+        source: string;
+        batch: string;
+        eventCount: number;
+        hasNotices: boolean;
+        payloadFree: boolean;
+        watches: Array<{ server: string; event: string; count: number }>;
+    } }>;
     setNextStatuses: (statuses: Array<{ status: number; retryAfter?: string }>) => void;
+    waitForResponse?: Promise<void>;
     close: () => Promise<void>;
 };
 
 async function startMockRoutine(): Promise<MockRoutine> {
     const calls: MockRoutine['calls'] = [];
     let queue: Array<{ status: number; retryAfter?: string }> = [];
+    const state: Omit<MockRoutine, 'url' | 'close'> = {
+        calls,
+        setNextStatuses: (statuses) => { queue = [...statuses]; }
+    };
     const srv = createServer(async (req, res) => {
         const raw = await readBody(req);
         calls.push({ auth: req.headers.authorization, body: JSON.parse(raw) });
+        await state.waitForResponse;
         const next = queue.shift();
         if (next) {
             const headers: Record<string, string> = {};
@@ -461,12 +480,10 @@ async function startMockRoutine(): Promise<MockRoutine> {
     srv.listen(0, '127.0.0.1');
     await once(srv, 'listening');
     const port = (srv.address() as { port: number }).port;
-    return {
+    return Object.assign(state, {
         url: `http://127.0.0.1:${port}/routine`,
-        calls,
-        setNextStatuses: (s) => { queue = [...s]; },
         close: () => new Promise<void>((resolve) => srv.close(() => resolve()))
-    };
+    });
 }
 
 async function startWorker(vars: Record<string, string>, options: { port?: number; persist?: string } = {}) {
@@ -562,9 +579,67 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     let worker: { origin: string; stop: () => Promise<void> };
     const adminHeaders = { authorization: 'Bearer ' + adminKey };
     const readerHeaders = { authorization: 'Bearer ' + readerKey };
+    type DeliveryHealth = {
+        pending: number;
+        held: boolean;
+        lastWakeAt: string | null;
+        wakesLastHour: number;
+        wakesLastDay: number;
+        nextWakeAt: string | null;
+    };
     const listWatches = async (origin = worker.origin) => JSON.parse(
         (await callTool(origin, readerKey, 'list_watches')).content[0]!.text
-    ) as { watches: Array<{ id: string; status: string; events: number; error?: string }>; delivery: { pending: number } };
+    ) as { watches: Array<{ id: string; status: string; events: number; error?: string }>; delivery: DeliveryHealth };
+
+    async function startWakeFixture(overrides: Record<string, string> = {}, persist?: string) {
+        const receiver = await startMockRoutine();
+        const vars = {
+            READER_KEY: readerKey, ADMIN_KEY: adminKey, NO_DEFAULT_DEMO: '1', MCP_EVENTS_DEV: '1',
+            GROK_ROUTINE_URL: receiver.url, GROK_ROUTINE_KEY: routineKey,
+            UPSTREAM_SERVERS: JSON.stringify({ mock: { url: upstream.url }, board: { url: upstream.url } }),
+            BATCH_MS: '40', WAKE_GAP_S: '1', INFLIGHT_HOLD_MS: '8000', ...overrides
+        };
+        const port = await freePort();
+        const start = () => startWorker(vars, { port, persist });
+        let local = await start().catch(async (error) => {
+            await receiver.close();
+            throw error;
+        });
+        return {
+            origin: local.origin,
+            calls: receiver.calls,
+            receiver,
+            stop: () => local.stop(),
+            restart: async () => { local = await start(); },
+            close: async () => {
+                await local.stop();
+                await receiver.close();
+            },
+            health: async () => (await listWatches(local.origin)).delivery,
+            watch: async (server: string, event: string, args: Record<string, unknown>, note?: string) => {
+                const index = upstream.subscriptions.length;
+                const result = await callTool(local.origin, readerKey, 'watch_event', { server, event, arguments: args, note });
+                assert.ok(!result.isError, result.content[0]!.text);
+                return async (payload: Record<string, unknown>) => {
+                    assert.equal((await upstream.sendWebhook(index, payload)).status, 200);
+                };
+            },
+            read: async (batch: string, offset = 0) => {
+                const result = await callTool(local.origin, readerKey, 'read_batch', { batch, offset });
+                assert.ok(!result.isError, result.content[0]!.text);
+                return JSON.parse(result.content[0]!.text) as {
+                    untrustedEvents: Array<{
+                        id: string;
+                        eventId: string;
+                        timestamp: string;
+                        data: Record<string, unknown>;
+                        coalescedCount?: number;
+                    }>;
+                    nextOffset: number | null;
+                };
+            }
+        };
+    }
 
     before(async () => {
         upstream = await startModernUpstream();
@@ -753,11 +828,180 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
 
         assert.equal((await upstream.sendWebhook(subIndex, { name: 'deploy.finished', eventId: 'after-notices' })).status, 200);
         await until(() => routine.calls.length === before + 1);
-        const delivered = await callTool(worker.origin, readerKey, 'read_batch', { batch: routine.calls.at(-1)!.body.batch });
+        const { batch: batchRef, ...routing } = routine.calls.at(-1)!.body;
+        assert.deepEqual(routing, {
+            source: 'mcp-events', eventCount: 1, hasNotices: true, payloadFree: false,
+            watches: [{ server: 'mock', event: 'deploy.finished', count: 1 }]
+        });
+        const delivered = await callTool(worker.origin, readerKey, 'read_batch', { batch: batchRef });
         const batch = JSON.parse(delivered.content[0]!.text) as { untrustedEvents: Array<{ eventId: string }>; notices: unknown[] };
         assert.deepEqual(batch.untrustedEvents.map((e) => e.eventId), ['after-notices']);
         assert.ok(batch.notices.length > 0);
         await callTool(worker.origin, readerKey, 'unwatch_event', { watch: watchId });
+    });
+
+    test('an unread wake holds later webhooks until expiry, then wakes without another arrival', async () => {
+        const wake = await startWakeFixture({ INFLIGHT_HOLD_MS: '2400' });
+        try {
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'hold' }, 'private watch note');
+            await send({ name: 'untrusted-wire-name', eventId: 'first', data: { version: 1 } });
+            await until(async () => (await wake.health()).lastWakeAt !== null);
+            const first = wake.calls[0]!.body;
+            assert.deepEqual(first, {
+                source: 'mcp-events', batch: first.batch, eventCount: 1, hasNotices: false, payloadFree: true,
+                watches: [{ server: 'mock', event: 'deploy.finished', count: 1 }]
+            });
+
+            await send({ eventId: 'second', data: {} });
+            const held = await wake.health();
+            assert.equal(held.pending, 1);
+            assert.equal(held.nextWakeAt, new Date(Date.parse(held.lastWakeAt!) + 2400).toISOString());
+            await sleep(1150);
+            assert.equal(wake.calls.length, 1, 'the minimum gap alone cannot release an unread wake');
+            await until(() => wake.calls.length === 2);
+            assert.deepEqual((await wake.read(first.batch)).untrustedEvents.map((event) => event.eventId), ['first']);
+            assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['second']);
+        } finally {
+            await wake.close();
+        }
+    });
+
+    test('first page drains arrivals, coalesces only doorbells, and preserves pages across restarts', async () => {
+        const persist = mkdtempSync(join(tmpdir(), 'grok-worker-batches-'));
+        const wake = await startWakeFixture({ BATCH_MS: '500' }, persist);
+        try {
+            const hint = await wake.watch('mock', 'deploy.finished', { env: 'inbox' }, 'private watch note');
+            const mention = await wake.watch('board', 'board.mention', {});
+            const message = 'untrusted text'.repeat(2200);
+            await hint({ eventId: 'hint-1', data: {} });
+            await hint({ eventId: 'hint-2', data: { version: 1 } });
+            await mention({ eventId: 'mention-1', data: { messageId: 'one', threadId: 'a', message } });
+            await until(async () => (await wake.health()).lastWakeAt !== null);
+            const { batch, ...routing } = wake.calls[0]!.body;
+            assert.deepEqual(routing, {
+                source: 'mcp-events', eventCount: 3, hasNotices: false, payloadFree: false,
+                watches: [{ server: 'mock', event: 'deploy.finished', count: 2 }, { server: 'board', event: 'board.mention', count: 1 }]
+            });
+
+            const timestamp = '2026-01-01T00:00:00.000Z';
+            await hint({ eventId: 'hint-3', timestamp, data: { version: 1 } });
+            await hint({ eventId: 'meaningful', data: { version: 1, target: 'task' } });
+            await mention({ eventId: 'mention-2', data: { messageId: 'two', threadId: 'b', message } });
+            assert.equal((await wake.health()).pending, 3);
+            const page1 = await wake.read(batch);
+            assert.deepEqual(page1.untrustedEvents.map((event) => event.eventId), ['mention-1', 'hint-3', 'meaningful']);
+            assert.equal(page1.nextOffset, 3);
+            assert.equal(page1.untrustedEvents[1]?.id, 'e4');
+            assert.equal(page1.untrustedEvents[1]?.timestamp, timestamp);
+            assert.equal(page1.untrustedEvents[1]?.coalescedCount, 3);
+            assert.equal(page1.untrustedEvents[2]?.coalescedCount, undefined);
+            assert.equal((await wake.health()).pending, 0);
+            assert.equal(wake.calls.length, 1);
+
+            await hint({ eventId: 'later', data: {} });
+            await wake.stop();
+            await wake.restart();
+            assert.deepEqual(await wake.read(batch), page1);
+            const page2 = await wake.read(batch, page1.nextOffset!);
+            assert.deepEqual(page2.untrustedEvents.map((event) => event.data.messageId), ['two']);
+            assert.equal(page2.nextOffset, null);
+            await until(() => wake.calls.length === 2);
+            assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['later']);
+        } finally {
+            await wake.close();
+            rmSync(persist, { recursive: true, force: true });
+        }
+    });
+
+    test('piggybacking leaves overflow for another wake at the event-count and sequence-span limits', async () => {
+        const wake = await startWakeFixture();
+        try {
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'overflow' });
+            await send({ eventId: 'initial', data: { value: 0 } });
+            await until(async () => (await wake.health()).lastWakeAt !== null);
+            for (let index = 1; index <= 20; index++) {
+                await send({ eventId: `overflow-${index}`, data: { value: index } });
+            }
+            const maxEvents = await wake.read(wake.calls[0]!.body.batch);
+            assert.deepEqual(maxEvents.untrustedEvents.map((event) => event.data.value), Array.from({ length: 20 }, (_, i) => i));
+            assert.equal((await wake.health()).pending, 1);
+            await until(async () => (await wake.health()).wakesLastDay === 2);
+
+            for (let index = 0; index < 50; index++) await send({ type: 'gap' });
+            await send({ eventId: 'beyond-span', data: { value: 21 } });
+            const maxSpan = await wake.read(wake.calls[1]!.body.batch);
+            assert.deepEqual(maxSpan.untrustedEvents.map((event) => event.data.value), [20]);
+            assert.equal((await wake.health()).pending, 1);
+            await until(() => wake.calls.length === 3);
+            assert.deepEqual((await wake.read(wake.calls[2]!.body.batch)).untrustedEvents.map((event) => event.data.value), [21]);
+        } finally {
+            await wake.close();
+        }
+    });
+
+    test('a first page read before POST completion prevents a new unread hold', async () => {
+        const wake = await startWakeFixture();
+        let finishResponse = () => {};
+        wake.receiver.waitForResponse = new Promise<void>((resolve) => { finishResponse = resolve; });
+        try {
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'early-read' });
+            await send({ eventId: 'early-read', data: {} });
+            await until(() => wake.calls.length === 1);
+            const batch = wake.calls[0]!.body.batch;
+            assert.equal((await wake.health()).lastWakeAt, null);
+            const page = await wake.read(batch);
+            await send({ eventId: 'later', data: {} });
+            finishResponse();
+            await until(async () => (await wake.health()).lastWakeAt !== null);
+            const status = await wake.health();
+            assert.equal(status.nextWakeAt, new Date(Date.parse(status.lastWakeAt!) + 1000).toISOString());
+            assert.deepEqual(await wake.read(batch), page);
+            await until(() => wake.calls.length === 2, 3500);
+        } finally {
+            finishResponse();
+            await wake.close();
+        }
+    });
+
+    test('daily wake cap blocks even after the hourly window and releases at rolling 24-hour expiry', async () => {
+        const persist = mkdtempSync(join(tmpdir(), 'grok-worker-wake-budget-'));
+        const wake = await startWakeFixture({ WAKES_PER_DAY: '1' }, persist);
+        try {
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'budget' });
+            await send({ eventId: 'first', data: {} });
+            await until(async () => (await wake.health()).wakesLastDay === 1);
+            await wake.read(wake.calls[0]!.body.batch);
+            assert.equal((await wake.health()).nextWakeAt, null);
+            await send({ eventId: 'second', data: {} });
+            const day = 24 * 3600_000;
+            const capped = await wake.health();
+            assert.equal(capped.wakesLastHour, 1);
+            assert.equal(capped.wakesLastDay, 1);
+            assert.equal(capped.nextWakeAt, new Date(Date.parse(capped.lastWakeAt!) + day).toISOString());
+
+            await wake.stop();
+            const expiresAt = Date.now() + 5000;
+            editLocalHub(persist, (db) => db.prepare("UPDATE meta SET value = ? WHERE key = 'wakes'").run(JSON.stringify([expiresAt - day])));
+            await wake.restart();
+            const retry = await fetch(`${wake.origin}/admin/delivery/retry`, { method: 'POST', headers: adminHeaders });
+            assert.equal(retry.status, 200);
+            assert.equal(wake.calls.length, 1);
+            const status = await wake.health();
+            assert.equal(status.wakesLastHour, 0);
+            assert.equal(status.wakesLastDay, 1);
+            assert.equal(status.nextWakeAt, new Date(expiresAt).toISOString());
+            const admin = await fetch(`${wake.origin}/admin/servers`, { headers: adminHeaders });
+            assert.equal(admin.status, 200);
+            const { delivery } = await admin.json() as { delivery: DeliveryHealth };
+            assert.deepEqual(delivery, status);
+            await until(async () => (await wake.health()).pending === 0);
+            assert.equal(wake.calls.length, 2);
+            assert.equal((await wake.health()).wakesLastDay, 1);
+            assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['second']);
+        } finally {
+            await wake.close();
+            rmSync(persist, { recursive: true, force: true });
+        }
     });
 
     test('poll delivery honors supplied cursor, clears null cursor, stops on Forbidden, and recovers from 401 held batch via /admin/delivery/*', async () => {

@@ -37,6 +37,8 @@ export interface HubEnv {
     BATCH_MS?: string;
     WAKE_GAP_S?: string;
     WAKES_PER_HOUR?: string;
+    WAKES_PER_DAY?: string;
+    INFLIGHT_HOLD_MS?: string;
     MIN_POLL_MS?: string;
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
@@ -88,7 +90,9 @@ type AttemptState = {
     held?: boolean;
     retryAttempt?: number;
     nextRetryAt?: number;
+    read?: boolean;
 };
+type InflightWake = { batch: string; sentAt: number };
 
 type DeliveryStatus = {
     lastWakeAt: string | null;
@@ -262,6 +266,29 @@ function formatEventRow(row: EventRow) {
     };
 }
 
+function isPayloadFree(dataJson: string | null): boolean {
+    // Event payloads are serialized with JSON.stringify when stored.
+    return dataJson === '{}' || dataJson === '{"version":1}';
+}
+
+function coalesceBatchEvents(rows: EventRow[]) {
+    const events = new Map<string | number, { row: EventRow; count: number }>();
+    for (const row of rows) {
+        if (row.kind !== 'event') continue;
+        const key = isPayloadFree(row.data_json)
+            ? JSON.stringify([row.watch_id, row.server, row.event_name])
+            : row.seq;
+        const count = (events.get(key)?.count ?? 0) + 1;
+        // Keep representatives in sequence order, at the position of their newest event.
+        events.delete(key);
+        events.set(key, { row, count });
+    }
+    return Array.from(events.values(), ({ row, count }) => ({
+        ...formatEventRow(row),
+        ...(count > 1 ? { coalescedCount: count } : {})
+    }));
+}
+
 export class GrokEventsHub extends DurableObject<HubEnv> {
     readonly #sql: SqlStorage;
     readonly #refreshing = new Map<string, Promise<ServerAuth>>();
@@ -311,6 +338,12 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 received_at TEXT NOT NULL,
                 data_json TEXT,
                 text TEXT
+            );
+            CREATE TABLE IF NOT EXISTS batch_extensions (
+                first_seq INTEGER NOT NULL,
+                original_last_seq INTEGER NOT NULL,
+                last_seq INTEGER NOT NULL,
+                PRIMARY KEY (first_seq, original_last_seq)
             );
             CREATE TABLE IF NOT EXISTS seen_deliveries (
                 hook_id TEXT NOT NULL,
@@ -468,17 +501,29 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         else this.#setMeta('attempt', JSON.stringify(attempt));
     }
 
-    #getWakes(): number[] {
+    #getInflightWake(): InflightWake | null {
+        const raw = this.#getMeta('inflight_wake');
+        return raw ? JSON.parse(raw) as InflightWake : null;
+    }
+
+    #inflightUntil(wake: InflightWake | null): number {
+        const holdMs = envInt(this.env.INFLIGHT_HOLD_MS, 90_000, 100, 600_000);
+        return wake ? wake.sentAt + holdMs : 0;
+    }
+
+    #getWakes(now: number): number[] {
         try {
             const parsed = JSON.parse(this.#getMeta('wakes') ?? '[]');
-            return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number') : [];
+            return Array.isArray(parsed)
+                ? parsed.filter((x): x is number => typeof x === 'number' && x > now - DAY_MS)
+                : [];
         } catch {
             return [];
         }
     }
 
-    #setWakes(wakes: number[]): void {
-        this.#setMeta('wakes', JSON.stringify(wakes));
+    #recordWake(now: number): void {
+        this.#setMeta('wakes', JSON.stringify([...this.#getWakes(now), now]));
     }
 
     #getDeliveryStatus(): DeliveryStatus {
@@ -569,18 +614,25 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
-    #wakeRateDue(wakes: number[]): number {
+    #wakeRateDue(now: number, wakes: number[]): number {
         const gapMs = envInt(this.env.WAKE_GAP_S, 10, 1, 86400) * 1000;
-        const cap = envInt(this.env.WAKES_PER_HOUR, 60, 1, 3600);
-        return Math.max((wakes.at(-1) ?? 0) + gapMs, wakes.length >= cap ? wakes[0]! + HOUR_MS : 0);
+        const hourlyCap = envInt(this.env.WAKES_PER_HOUR, 60, 1, 3600);
+        const dailyCap = envInt(this.env.WAKES_PER_DAY, 0, 0, Number.MAX_SAFE_INTEGER);
+        const hourWake = wakes.at(-hourlyCap);
+        const dayWake = dailyCap > 0 ? wakes.at(-dailyCap) : undefined;
+        return Math.max(
+            (wakes.at(-1) ?? 0) + gapMs,
+            hourWake !== undefined && hourWake > now - HOUR_MS ? hourWake + HOUR_MS : 0,
+            dayWake !== undefined ? dayWake + DAY_MS : 0
+        );
     }
 
-    #nextWakeAt(now: number): number | null {
-        if (!this.#routineTarget()) return null;
+    #nextWakeAt(now: number, wakes = this.#getWakes(now)): number | null {
+        if (this.env.MCP_EVENTS_OFF === '1' || !this.#routineTarget()) return null;
         const attempt = this.#getAttempt();
         if (attempt?.held || (!attempt && this.#pendingCount() === 0)) return null;
         const due = attempt ? attempt.nextRetryAt ?? 0 : Number(this.#getMeta('batch_due_ms') ?? '0');
-        return Math.max(due, this.#wakeRateDue(this.#getWakes().filter((t) => t > now - HOUR_MS)));
+        return Math.max(now, due, this.#wakeRateDue(now, wakes), this.#inflightUntil(this.#getInflightWake()));
     }
 
     async #scheduleNextAlarm(): Promise<void> {
@@ -592,7 +644,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const candidates: number[] = [];
 
         // 1. Wake flush or retry (park cleanly when routine credentials are not configured so alarms never spin)
-        const wakeAt = this.#nextWakeAt(now);
+        const wakeAt = this.#flushing ? null : this.#nextWakeAt(now);
         if (wakeAt !== null) candidates.push(Math.max(now + 10, wakeAt));
 
         // 2. Active poll watches
@@ -633,6 +685,47 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
+    #boundedBatchEnd(first: number, start: number, eventSlots: number): number | null {
+        const rows = this.#sql.exec<Pick<EventRow, 'seq' | 'kind'>>(
+            'SELECT seq, kind FROM events WHERE seq >= ? AND seq < ? ORDER BY seq ASC',
+            start, first + MAX_BATCH_SPAN
+        ).toArray();
+        let last = null;
+        for (const row of rows) {
+            if (row.kind === 'event' && eventSlots-- === 0) break;
+            last = row.seq;
+        }
+        return last;
+    }
+
+    #wakeRoutingHints(first: number, last: number) {
+        const rows = this.#sql.exec<{
+            kind: EventRow['kind']; data_json: string | null; server: string | null; event: string | null;
+        }>(`
+            SELECT e.kind, e.data_json, w.server, w.event FROM events e
+            LEFT JOIN watches w ON e.watch_id = w.id
+            WHERE e.seq BETWEEN ? AND ? ORDER BY e.seq
+        `, first, last).toArray();
+        const watches = new Map<string, { server: string; event: string; count: number }>();
+        let eventCount = 0;
+        let hasNotices = false;
+        let payloadFree = true;
+        for (const { kind, data_json, server, event } of rows) {
+            if (kind === 'notice') {
+                hasNotices = true;
+                continue;
+            }
+            eventCount++;
+            payloadFree &&= isPayloadFree(data_json);
+            if (server === null || event === null) continue;
+            const key = JSON.stringify([server, event]);
+            const entry = watches.get(key);
+            if (entry) entry.count++;
+            else watches.set(key, { server, event, count: 1 });
+        }
+        return { eventCount, hasNotices, payloadFree: !hasNotices && payloadFree, watches: [...watches.values()] };
+    }
+
     async #flushWake(): Promise<void> {
         if (this.#flushing) return;
         this.#flushing = true;
@@ -655,9 +748,6 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const batchDue = Number(this.#getMeta('batch_due_ms') ?? '0');
         if (!existingAttempt && batchDue > now) return;
 
-        const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-        if (now < this.#wakeRateDue(wakes)) return;
-
         const target = this.#routineTarget();
         if (!target) {
             this.#setDeliveryStatus({
@@ -666,6 +756,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             });
             return;
         }
+        if (now < this.#wakeRateDue(now, this.#getWakes(now)) || now < this.#inflightUntil(this.#getInflightWake())) return;
 
         let first: number;
         let last: number;
@@ -680,27 +771,17 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             if (!firstEvent) return;
             // Anchor the bounded batch around an event even if many older notices accumulated.
             const start = Math.max(through + 1, firstEvent.seq - MAX_WAKE_EVENTS);
-            const rows = this.#sql.exec<{ seq: number; kind: string }>(
-                'SELECT seq, kind FROM events WHERE seq >= ? AND seq < ? ORDER BY seq ASC',
-                start, start + MAX_BATCH_SPAN
-            ).toArray();
-            if (!rows.length) return;
-            first = rows[0]!.seq;
-            last = first;
-            let eventCount = 0;
-            for (const row of rows) {
-                if (row.kind === 'event') {
-                    if (eventCount === MAX_WAKE_EVENTS) break;
-                    eventCount++;
-                }
-                last = row.seq;
-            }
+            first = this.#sql.exec<{ seq: number }>(
+                'SELECT seq FROM events WHERE seq BETWEEN ? AND ? ORDER BY seq LIMIT 1', start, firstEvent.seq
+            ).toArray()[0]!.seq;
+            last = this.#boundedBatchEnd(first, first, MAX_WAKE_EVENTS)!;
         }
 
         const attempt: AttemptState = {
             first,
             last,
-            retryAttempt: existingAttempt?.retryAttempt ?? 0
+            retryAttempt: existingAttempt?.retryAttempt ?? 0,
+            read: existingAttempt?.read
         };
         this.#setAttempt(attempt);
         const batch = this.#batchRef(first, last);
@@ -712,7 +793,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             const nextCount = (attempt.retryAttempt ?? 0) + 1;
             const backoff = Math.min(retryMaxMs, retryBaseMs * Math.pow(2, Math.min(nextCount - 1, 10)));
             const waitMs = retryAfterMs !== null ? Math.max(retryAfterMs, 10) : backoff;
-            this.#setAttempt({ first, last, retryAttempt: nextCount, nextRetryAt: Date.now() + waitMs });
+            this.#setAttempt({ ...attempt, read: this.#getAttempt()?.read, retryAttempt: nextCount, nextRetryAt: Date.now() + waitMs });
             this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: errorMsg });
             this.#trace('wake_delivery', 'retry', { batch, detail: `delay_ms=${waitMs}` });
         };
@@ -729,7 +810,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     authorization: 'Bearer ' + target.key,
                     'content-type': 'application/json'
                 },
-                body: JSON.stringify({ source: 'mcp-events', batch })
+                body: JSON.stringify({ source: 'mcp-events', batch, ...this.#wakeRoutingHints(first, last) })
             });
         } catch {
             this.#trace('routine_post', 'request_failed', { batch, detail: `latency_ms=${Date.now() - startedAt}` });
@@ -740,12 +821,16 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         void response.body?.cancel().catch(() => {});
 
         if (response.status === 200) {
-            this.#setThrough(last);
-            wakes.push(Date.now());
-            this.#setWakes(wakes);
-            this.#setAttempt(null);
-            if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
-            this.#setDeliveryStatus({ lastWakeAt: new Date().toISOString(), lastError: null });
+            const sentAt = Date.now();
+            this.ctx.storage.transactionSync(() => {
+                if (this.#getAttempt()?.read) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
+                else this.#setMeta('inflight_wake', JSON.stringify({ batch, sentAt }));
+                this.#setThrough(last);
+                this.#recordWake(sentAt);
+                this.#setAttempt(null);
+                if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+                this.#setDeliveryStatus({ lastWakeAt: new Date(sentAt).toISOString(), lastError: null });
+            });
             return;
         }
 
@@ -754,7 +839,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (retryable) {
             scheduleRetry(msg, parseRetryAfter(response.headers.get('retry-after')));
         } else {
-            this.#setAttempt({ first, last, held: true, retryAttempt: attempt.retryAttempt });
+            this.#setAttempt({ ...attempt, read: this.#getAttempt()?.read, held: true });
             this.#trace('wake_delivery', 'held', { batch, detail: `http_status=${response.status}` });
             this.#setDeliveryStatus({
                 ...this.#getDeliveryStatus(),
@@ -1255,6 +1340,10 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         const keepFloor = Math.max(0, through - MIN_RETAINED_EVENTS);
         if (keepFloor > 0) {
             this.#sql.exec('DELETE FROM events WHERE seq <= ? AND received_at < ?', keepFloor, cutoffIso);
+            this.#sql.exec(`
+                DELETE FROM batch_extensions
+                WHERE first_seq <= ? AND NOT EXISTS (SELECT 1 FROM events WHERE seq = first_seq)
+            `, keepFloor);
         }
         const replayCutoff = Math.floor(now / 1000) - REPLAY_TTL_S;
         this.#sql.exec('DELETE FROM seen_deliveries WHERE signed_at < ?', replayCutoff);
@@ -1453,6 +1542,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     // ---- MCP Tool Implementations --------------------------------------------------
 
     #deliveryHealth() {
+        const now = Date.now();
+        const wakes = this.#getWakes(now);
+        const nextWakeAt = this.#nextWakeAt(now, wakes);
         const attempt = this.#getAttempt();
         const status = this.#getDeliveryStatus();
         const totalEvents = this.#sql.exec<{ c: number }>('SELECT COUNT(*) AS c FROM events').toArray()[0]?.c ?? 0;
@@ -1465,6 +1557,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             retrying: !!attempt && !attempt.held && (attempt.retryAttempt ?? 0) > 0,
             retryAttempt: attempt?.retryAttempt ?? 0,
             nextRetryAt: attempt?.nextRetryAt ? new Date(attempt.nextRetryAt).toISOString() : null,
+            wakesLastHour: wakes.filter((t) => t > now - HOUR_MS).length,
+            wakesLastDay: wakes.length,
+            nextWakeAt: nextWakeAt === null ? null : new Date(nextWakeAt).toISOString(),
             lastWakeAt: status.lastWakeAt,
             lastError: status.lastError,
             storedEvents: totalEvents
@@ -1487,14 +1582,21 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 };
                 if (!match || match[1] !== this.#getInbox()) return unavailable();
                 const first = Number(match[2]);
-                const last = Number(match[3]);
+                const originalLast = Number(match[3]);
                 const through = this.#getThrough();
                 const attempt = this.#getAttempt();
-                const allowed = last <= through || (attempt?.first === first && attempt.last === last);
-                if (!allowed || last < first || last - first + 1 > MAX_BATCH_SPAN) {
+                const readingAttempt = attempt?.first === first && attempt.last === originalLast;
+                if ((!readingAttempt && originalLast > through) || originalLast < first || originalLast - first + 1 > MAX_BATCH_SPAN) {
                     return unavailable();
                 }
 
+                const inflight = this.#getInflightWake();
+                const releasesHold = inflight?.batch === batch && Date.now() < this.#inflightUntil(inflight);
+                if (releasesHold && offset !== 0) return unavailable();
+
+                const last = this.#sql.exec<{ last_seq: number }>(
+                    'SELECT last_seq FROM batch_extensions WHERE first_seq = ? AND original_last_seq = ?', first, originalLast
+                ).toArray()[0]?.last_seq ?? originalLast;
                 const rows = this.#sql.exec<EventRow>(
                     'SELECT * FROM events WHERE seq >= ? AND seq <= ? ORDER BY seq ASC LIMIT ?',
                     first,
@@ -1504,7 +1606,33 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 if (!rows.length || rows[0]!.seq !== first || rows.at(-1)!.seq !== last) {
                     return unavailable();
                 }
-                const events = rows.filter((r) => r.kind === 'event').map(formatEventRow);
+
+                if (releasesHold) {
+                    const eventCount = rows.filter((r) => r.kind === 'event').length;
+                    const drainedLast = this.#boundedBatchEnd(first, through + 1, MAX_WAKE_EVENTS - eventCount);
+                    if (drainedLast !== null) {
+                        rows.push(...this.#sql.exec<EventRow>(
+                            'SELECT * FROM events WHERE seq > ? AND seq <= ? ORDER BY seq ASC', through, drainedLast
+                        ).toArray());
+                    }
+                    this.ctx.storage.transactionSync(() => {
+                        if (drainedLast !== null) {
+                            this.#sql.exec(
+                                'INSERT INTO batch_extensions (first_seq, original_last_seq, last_seq) VALUES (?, ?, ?)',
+                                first, originalLast, drainedLast
+                            );
+                            this.#setThrough(drainedLast);
+                        }
+                        if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+                        this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
+                    });
+                    await this.#scheduleNextAlarm();
+                } else if (readingAttempt && !attempt.read && offset === 0) {
+                    // A routine can start reading before its POST returns HTTP 200.
+                    this.#setAttempt({ ...attempt, read: true });
+                }
+
+                const events = coalesceBatchEvents(rows);
                 const notices = rows.filter((r) => r.kind === 'notice').map(formatEventRow);
                 if (events.length === 0) {
                     if (offset !== 0 || notices.length === 0) return unavailable();
@@ -2130,7 +2258,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (this.#flushing) return Response.json({ error: 'A wake request is in progress.' }, { status: 409 });
         const attempt = this.#getAttempt();
         if (attempt) {
-            this.#setAttempt({ first: attempt.first, last: attempt.last, held: false, retryAttempt: 0, nextRetryAt: Date.now() });
+            this.#setAttempt({ ...attempt, held: false, retryAttempt: 0, nextRetryAt: Date.now() });
             this.#trace('wake_delivery', 'admin_retry', { batch: this.#batchRef(attempt.first, attempt.last) });
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
@@ -2158,9 +2286,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
         this.#setThrough(attempt.last);
         const now = Date.now();
-        const wakes = this.#getWakes().filter((t) => t > now - HOUR_MS);
-        wakes.push(now);
-        this.#setWakes(wakes);
+        this.#recordWake(now);
         this.#setAttempt(null);
         if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
         this.#setDeliveryStatus({ lastWakeAt: new Date(now).toISOString(), lastError: null });
