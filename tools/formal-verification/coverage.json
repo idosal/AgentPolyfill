@@ -64,9 +64,9 @@
     "forms": {
       "opencode": {
         "suite": "opencode",
-        "source": "opencode/sessions.mjs",
-        "regression": "opencode/counter.test.mjs",
-        "realHostRegression": "opencode/host.test.ts"
+        "source": "opencode/tui.tsx",
+        "regression": "opencode/test/views.test.mjs",
+        "realHostRegression": "opencode/test/terminal.test.mjs"
       },
       "claude-code": {
         "suite": "views",

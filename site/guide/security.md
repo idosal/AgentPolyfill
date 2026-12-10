@@ -43,7 +43,7 @@ not protect against, in each host:
 | Events | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/claude-code/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/hermes/SECURITY.md) |
 | Skills | no polyfill: built into Claude Code, in beta from 2.1.332 | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/antigravity/SECURITY.md) | no polyfill: built into Copilot CLI | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/hermes/SECURITY.md) |
 | Server Cards | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/claude-code/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/hermes/SECURITY.md) |
-| Apps | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/claude-code/SECURITY.md) | not available | [COMPLIANCE.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/pi/COMPLIANCE.md) | not available | no form; the App shows MCP Apps itself | no polyfill: built into VS Code's Copilot harness; none in the terminal | not yet |
+| Apps | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/claude-code/SECURITY.md) | not available | [COMPLIANCE.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/pi/COMPLIANCE.md) | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/apps/opencode/README.md) (terminal) | no form; the App shows MCP Apps itself | no polyfill: built into VS Code's Copilot harness; none in the terminal | not yet |
 | Tasks | no polyfill: built into Claude Code for eligible profiles | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/pi/SECURITY.md) | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/opencode/README.md) | not available | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/copilot/README.md) | [README](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/tasks/hermes/README.md) |
 | ARD | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/claude-code/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/hermes/SECURITY.md) |
 | Files (experimental) | not available | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/codex/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/pi/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/opencode/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/antigravity/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/copilot/SECURITY.md) | [SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/files/hermes/SECURITY.md) |
@@ -261,7 +261,17 @@ resource (checked for Events and Skills).
   ard_search", and nothing on screen names the referred registry: reject a
   prompt you can't read. ARD was not checked in the TUI or in OpenCode Desktop.
   Adding uses the Server Cards code, under the same actions.
-- **Apps:** no OpenCode form is built.
+- **Apps** (experimental, the terminal only, OpenCode 2.5 with
+  `experimental.mcp_apps`): the plugin opens no connection to a server.
+  OpenCode reads the app and runs its tool calls over its own connection and
+  sign-in. Before an app opens, a dialog names the server, the call and every
+  external address the app may reach. Each tool call from the app shows its
+  server, tool and arguments first, then goes through OpenCode's permission
+  rules, and OpenCode runs only the tools the server makes available to its
+  app. Messages, links, copies and downloads each ask first, and context for
+  the model is refused. The app runs in a local Chromium and can't reach your
+  local network. Checked in the OpenCode 2.5.1 terminal. The plugin draws
+  nothing in OpenCode Desktop, which shows apps itself.
 
 Events and Skills connect only to servers in your OpenCode configuration,
 with what it holds. They open their own connections and never read
@@ -480,7 +490,8 @@ notes apply. Two things differ:
     and model-checked with TLC to small, stated bounds. TLC checks the model,
     not the code, and says nothing past its bounds.
   - Apps: a TLA+ model of which server a view's app comes from and what it may
-    make happen, checked with TLC within stated bounds; what TLC reports is
+    make happen, and one of when the OpenCode terminal sends an app's approved
+    call, checked with TLC within stated bounds; what TLC reports is
     exhaustive within them and says nothing past them.
 
 Each `SECURITY.md` says what was considered, not that nothing is left.

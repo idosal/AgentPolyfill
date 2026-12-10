@@ -6,7 +6,9 @@
 // its HTTP API.
 //
 // OpenCode comes from OPENCODE_BIN, or from `npm ci` in this folder, which
-// installs the pinned @opencode/cli.
+// installs the pinned @opencode/cli. A form that needs a later OpenCode asks
+// for that release (`release: '2.5'`), installed here under an npm alias, or
+// from OPENCODE_2_5_BIN.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -20,10 +22,16 @@ export const KIT = fileURLToPath(new URL('.', import.meta.url));
 export const REPO = join(KIT, '..', '..');
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export function openCodeBin(): string {
-    if (process.env.OPENCODE_BIN) return process.env.OPENCODE_BIN;
-    const exe = process.platform === 'win32' ? 'opencode.exe' : 'opencode.exe';
-    const p = join(KIT, 'node_modules', '@opencode', 'cli', 'bin', exe);
+/** The OpenCode releases this kit installs: the pinned one, and 2.5 for forms that need it. */
+export type Release = 'pinned' | '2.5';
+
+export function openCodeBin(release: Release = 'pinned'): string {
+    const override = release === 'pinned' ? process.env.OPENCODE_BIN : process.env.OPENCODE_2_5_BIN;
+    if (override) return override;
+    const exe = 'opencode.exe';
+    const p = release === 'pinned'
+        ? join(KIT, 'node_modules', '@opencode', 'cli', 'bin', exe)
+        : join(KIT, 'node_modules', 'opencode-2.5', 'bin', exe);
     if (!existsSync(p)) throw new Error(`no OpenCode: run npm ci in ${KIT}, or set OPENCODE_BIN`);
     return p;
 }
@@ -90,6 +98,10 @@ export type WorldOptions = {
     configIn?: 'project' | 'global';
     mcp?: Record<string, McpConfig>;
     permissions?: Rule[];
+    /** OpenCode's `experimental` configuration, such as `{ mcp_apps: true }`. */
+    experimental?: Record<string, unknown>;
+    /** Which installed OpenCode runs this world (default: the pinned one). */
+    release?: Release;
     /** More environment for OpenCode (and so for the plugins). */
     env?: Record<string, string>;
     /**
@@ -141,7 +153,8 @@ export class World {
             ...(live ? {} : { model: 'scripted/scripted' }),
             plugins: this.#o.plugins,
             ...(this.#o.mcp ? { mcp: this.#o.mcp } : {}),
-            ...(this.#o.permissions ? { permissions: this.#o.permissions } : {})
+            ...(this.#o.permissions ? { permissions: this.#o.permissions } : {}),
+            ...(this.#o.experimental ? { experimental: this.#o.experimental } : {})
         };
         const dir = this.#o.configIn === 'global' ? join(this.home, '.config', 'opencode') : this.project;
         mkdirSync(dir, { recursive: true });
@@ -175,7 +188,7 @@ export class World {
         this.writeConfig();
         const port = await freePort();
         this.url = `http://127.0.0.1:${port}`;
-        this.#procs.push(await startProcess(openCodeBin(), ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'], { env: this.env, cwd: this.project, log: join(this.logs, 'opencode.log'), ready: /server listening/ }));
+        this.#procs.push(await startProcess(openCodeBin(this.#o.release), ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'], { env: this.env, cwd: this.project, log: join(this.logs, 'opencode.log'), ready: /server listening/ }));
         return this;
     }
 
@@ -263,7 +276,7 @@ export class World {
         if (oc) await stopProcess(oc);
         const port = await freePort();
         this.url = `http://127.0.0.1:${port}`;
-        this.#procs.push(await startProcess(openCodeBin(), ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'], { env: this.env, cwd: this.project, log: join(this.logs, 'opencode.log'), ready: /server listening/ }));
+        this.#procs.push(await startProcess(openCodeBin(this.#o.release), ['serve', '--hostname', '127.0.0.1', '--port', String(port), '--print-logs'], { env: this.env, cwd: this.project, log: join(this.logs, 'opencode.log'), ready: /server listening/ }));
     }
 
     async stop(o: { keep?: boolean } = {}): Promise<void> {
