@@ -1,11 +1,11 @@
 ---
-description: How a plugin whose MCP server uses an extension brings the polyfill for it along, host by host. One command bundles the polyfill where it can be bundled and offers the install elsewhere. What the plugin author adds, and what the person who installs the plugin sees.
+description: How a plugin whose server uses an agentic protocol brings the polyfill for it along, host by host. One command bundles the polyfill where it can be bundled and offers the install elsewhere. What the plugin author adds, and what the person who installs the plugin sees.
 ---
 
 # For plugin authors
 
-Your plugin's MCP server uses an extension, such as MCP Events or MCP Apps,
-in a host that has not shipped it. Your plugin can bring the polyfill with it,
+Your plugin's server uses an agentic protocol, such as MCP Events, MCP Apps
+or ARD, in a host that has not shipped it. Your plugin can bring the polyfill with it,
 so the people who install your plugin don't have to find the polyfill first.
 
 Extensions are optional, so the polyfill stays optional too. Your plugin

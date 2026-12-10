@@ -5,8 +5,9 @@ aside: false
 
 # About AgentPolyfill
 
-AgentPolyfill is an independent open-source project that implements agent
-protocol extensions as host plugins.
+AgentPolyfill is an independent open-source project that brings the latest
+agentic protocols to the agents people already use. You can bundle it into your
+own plugin or install it in your agent.
 
 - [Source and releases](https://github.com/idosal/AgentPolyfill)
 - [Report a bug or request a feature](https://github.com/idosal/AgentPolyfill/issues)

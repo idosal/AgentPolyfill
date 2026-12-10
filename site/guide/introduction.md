@@ -1,12 +1,16 @@
 ---
-description: MCP extensions available for each agent host, including built-in support and links to the plugins.
+description: The agentic protocols AgentPolyfill brings to each agent host, including built-in support and links to the plugins.
 ---
 
 # Introduction
 
-An MCP extension defines behavior for both a server and a client. AgentPolyfill
-implements the client side in a host plugin. A server that implements the
-extension can work with that host without changing its code.
+An agentic protocol, such as an MCP extension or Agentic Resource Discovery
+(ARD), defines what a server or site offers and what the agent does with it.
+AgentPolyfill implements the agent's side as a plugin for each host, so a server
+or site that uses the protocol works in that host without changing its code.
+You can bundle these polyfills into your own plugin, so the people who install
+it get the protocols in whichever of these hosts they use, or install them in
+your own agent.
 
 ## The polyfills
 
