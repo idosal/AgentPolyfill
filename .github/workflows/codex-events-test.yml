@@ -85,8 +85,9 @@ jobs:
           curl -fsSL https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz | tar -xJ -C "$RUNNER_TEMP"
           # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
           cp -R plugin "$RUNNER_TEMP/installed"
+          # The helper offers its tools only to a client that identifies itself as Codex.
           printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"0"}}}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             | CODEX_HOME="$RUNNER_TEMP/codex-home" MCP_EVENTS_STATE="$RUNNER_TEMP/state" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" "$RUNNER_TEMP/installed/dist/helper.js" > "$RUNNER_TEMP/out.jsonl"
           cat "$RUNNER_TEMP/out.jsonl"
