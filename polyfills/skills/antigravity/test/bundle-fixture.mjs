@@ -44,7 +44,8 @@ export function attended(env) {
 
 export function lifecycle(row, env, event, conversationId) {
     const group = json(join(row.path, 'hooks.json'))[row.name + '-skills'];
-    const result = spawnSync(group[event][0].command, { shell: true, cwd: row.path, env, encoding: 'utf8',
+    // exec keeps the hook a direct child of this process, as the servers are, whichever shell /bin/sh is.
+    const result = spawnSync('exec ' + group[event][0].command, { shell: true, cwd: row.path, env, encoding: 'utf8',
         input: JSON.stringify({ conversationId, workspacePaths: [row.path],
             transcriptPath: join(env.HOME, '.gemini/antigravity-cli/brain', conversationId, 'transcript.jsonl') }), timeout: 15000 });
     assert.equal(result.status, 0, result.stderr);

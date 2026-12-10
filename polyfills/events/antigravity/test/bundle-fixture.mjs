@@ -62,7 +62,8 @@ export function hook(root, env, event, input) {
     const entry = entries.find(e => !e.matcher || new RegExp('^(?:' + e.matcher + ')$').test(input.toolCall?.name));
     assert.ok(entry, event);
     const command = entry.hooks?.[0]?.command ?? entry.command;
-    const r = spawnSync(command, { shell: true, cwd: root, env, timeout: 15000, input: JSON.stringify({ ...input, hookEventName: event }), encoding: 'utf8' });
+    // exec keeps the hook a direct child of this process, as the servers are, whichever shell /bin/sh is.
+    const r = spawnSync('exec ' + command, { shell: true, cwd: root, env, timeout: 15000, input: JSON.stringify({ ...input, hookEventName: event }), encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
 }

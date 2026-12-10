@@ -23,7 +23,8 @@ export function hooks(row, env, surface = 'app') {
     const rule = group[event].find(rule => !rule.matcher || new RegExp('^(?:' + rule.matcher + ')$').test(input.toolCall?.name))
     assert.ok(rule, event)
     const command = rule.hooks?.[0]?.command ?? rule.command
-    return JSON.parse(execFileSync('/bin/sh', ['-c', command], { cwd: row.path, env, timeout: 15000,
+    // exec keeps the hook a direct child of this process, as the servers are, whichever shell /bin/sh is.
+    return JSON.parse(execFileSync('/bin/sh', ['-c', 'exec ' + command], { cwd: row.path, env, timeout: 15000,
       input: JSON.stringify({ ...context, ...input, hookEventName: event }), encoding: 'utf8' }))
   }
   return { hook, gate: (name, args = {}) => hook('PreToolUse', { toolCall: { name: 'mcp_' + row.name + '_ar_' + name, args } }) }
