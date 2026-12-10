@@ -1,0 +1,4 @@
+name: imessage-mcp-apps
+version: "0.1.0"
+description: Open an MCP tool's original interactive result in a paired iMessage conversation.
+author: AgentPolyfill

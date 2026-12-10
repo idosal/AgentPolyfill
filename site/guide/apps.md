@@ -21,6 +21,17 @@ Apps (`io.modelcontextprotocol/ui`) as published in `specification/2026-01-26`
   caption="DOOM, a system monitor and a 3D model in the Claude Code terminal."
 />
 
+## Messages
+
+The MCP Apps extension for iMessage opens an agent's app reply inside
+Messages. A gateway on your Mac keeps the original tool input, result and MCP
+connection, and the reply arrives as a card. Tap it to open the server's own
+app. Hermes and Claude Code Channels can also send direct replies from hosted
+servers, which the recipient opens without reaching your Mac. Codex, T3 Code,
+Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot use the gateway.
+The extension is built from source in Xcode and is not yet on the App Store.
+[Setup, agents and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/imessage).
+
 ## Pi
 
 In the interactive Node builds of Pi 1.6.0, 1.6.1 or 1.7.0, with Chrome or

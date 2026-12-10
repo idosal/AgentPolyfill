@@ -1,0 +1,74 @@
+# MCP Apps in Messages (polyfills/apps/imessage): the broker's Node tests and the
+# release package's allowlist, on any change in its folder or in what it packages
+# from the Pi Apps form. They run on macOS, where the broker and its Messages
+# channels run. The extension's simulator and device checks need Xcode 26, a
+# signing team and an iPhone, and run by hand (DIRECT-RELEASE.md).
+
+name: "Messages MCP Apps: tests"
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "polyfills/apps/imessage/**"
+      - "polyfills/apps/pi/policy.mjs"
+      - "polyfills/apps/pi/sandbox.mjs"
+      - "polyfills/apps/pi/native.mjs"
+      - "tools/hermes/fake_model.py"
+      - ".github/workflows/messages-apps-test.yml"
+  # Pull requests from forks; a branch of this repository is checked by its
+  # pushes (see the job's `if`), so each change runs once.
+  pull_request:
+    paths:
+      - "polyfills/apps/imessage/**"
+      - "polyfills/apps/pi/policy.mjs"
+      - "polyfills/apps/pi/sandbox.mjs"
+      - "polyfills/apps/pi/native.mjs"
+      - "tools/hermes/fake_model.py"
+      - ".github/workflows/messages-apps-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: messages-apps-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: polyfills/apps/imessage
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Host bundle
+        run: npm run build
+      # The extension embeds the built web host and its license notices. Both must
+      # match a fresh build; the renderer is compared after inflating, since deflate
+      # output can differ between zlib versions.
+      - name: Embedded renderer is current
+        run: |
+          git diff --exit-code -- ios/THIRD_PARTY_LICENSES.txt
+          asset=ios/MessagesAssets.xcassets/DirectRenderer.dataset/renderer.bin
+          git show "HEAD:./$asset" > "$RUNNER_TEMP/renderer.bin"
+          node -e '
+            const {readFileSync} = require("node:fs"), {inflateRawSync} = require("node:zlib");
+            const open = path => inflateRawSync(readFileSync(path).subarray(4));
+            if (!open(process.argv[1]).equals(open(process.argv[2]))) {
+              console.error("renderer.bin is stale: run npm run build and commit the asset.");
+              process.exit(1);
+            }' "$RUNNER_TEMP/renderer.bin" "$asset"
+      - name: Broker tests
+        run: node --test "test/*.test.mjs"
+      # Every file the direct release lists must exist, and nothing outside the allowlist ships.
+      - name: Release package
+        run: |
+          python3 test/package-direct-release.py "$RUNNER_TEMP/agentpolyfill-messages.zip"
+          ! unzip -l "$RUNNER_TEMP/agentpolyfill-messages.zip" | grep -E '/(evidence|spikes)/'
