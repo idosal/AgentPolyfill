@@ -92,18 +92,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: Start plugin/dist/helper.js on Node 20, list its tools and call one
+      - name: Start a copy of the plugin on Node 20, list its tools and call one
         run: |
           curl -fsSL -o "$RUNNER_TEMP/node20.tar.xz" https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz
           echo "$NODE20_SHA256  $RUNNER_TEMP/node20.tar.xz" | sha256sum -c -
           tar -xJf "$RUNNER_TEMP/node20.tar.xz" -C "$RUNNER_TEMP"
+          # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
+          cp -R plugin "$RUNNER_TEMP/installed"
           mkdir -p "$RUNNER_TEMP/codex-home"
           { printf '%s\n' \
               '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}},"clientInfo":{"name":"ci","version":"0"}}}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
               '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_task_servers","arguments":{},"_meta":{"threadId":"01a21395-0000-4000-8000-000000000000"}}}'
             sleep 5; } \
-            | CODEX_HOME="$RUNNER_TEMP/codex-home" MCP_TASKS_STATE="$RUNNER_TEMP/state" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" plugin/dist/helper.js > "$RUNNER_TEMP/out.jsonl"
+            | CODEX_HOME="$RUNNER_TEMP/codex-home" MCP_TASKS_STATE="$RUNNER_TEMP/state" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" "$RUNNER_TEMP/installed/dist/helper.js" > "$RUNNER_TEMP/out.jsonl"
           cat "$RUNNER_TEMP/out.jsonl"
           grep -q '"protocolVersion":"2025-06-18"' "$RUNNER_TEMP/out.jsonl"
           grep -q '"name":"start_task"' "$RUNNER_TEMP/out.jsonl"

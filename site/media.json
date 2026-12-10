@@ -1,5 +1,5 @@
 {
-  "release": "https://github.com/idosal/AgentPolyfill/releases/download/site-media/",
+  "store": "https://raw.githubusercontent.com/idosal/AgentPolyfill/b76a5b0e5aec5d25dfa7f8f1a5ae088f23579324/",
   "launch": {
     "file": "launch.mp4",
     "poster": "launch-poster.jpg",
@@ -48,13 +48,13 @@
       "name": "apps",
       "file": "apps.mp4",
       "poster": "apps.jpg",
-      "posterAt": 18.6,
-      "master": "apps-real.mp4",
+      "posterAt": 9.3,
+      "master": "apps-terminal-redraws.mp4",
       "width": 1280,
       "height": 720,
       "seconds": 19.03,
-      "bytes": 928803,
-      "sha256": "7c22f8db7eda0e90a8e1cdb86714af9a09f9a4907f22dfe949e8ec35d9ebfa65",
+      "bytes": 1360103,
+      "sha256": "0e74c1057bcfd830418e47d14c196b6027e375f15b39040b2dbb4ef6bc46d3db",
       "webp": [
         640,
         960,
@@ -116,11 +116,49 @@
   "copy": [
     {
       "file": "cursor-server-cards.mp4",
-      "from": "docs/media/demos/cursor-server-cards.mp4"
+      "from": "docs/media/demos/cursor-server-cards.mp4",
+      "sha256": "799050694043368a9d20c2edeb9c73272b07b023e9e8475b992b50276ef03681"
     },
     {
       "file": "events-deploys.mp4",
-      "from": "polyfills/events/claude-code/docs/media/demo.mp4"
+      "from": "polyfills/events/claude-code/docs/media/demo.mp4",
+      "sha256": "25e761e2e5c3cfeee8986052d19cb67c9d357eb4cc66311291f3fc8fba122f9f"
+    },
+    {
+      "file": "tasks-codex.mp4",
+      "from": "docs/media/demos/tasks-codex.mp4",
+      "sha256": "26ab60b6431582c3967c47aa236ca5061f5860800ba1814dc8b6faf2b5ad4738"
+    },
+    {
+      "file": "tasks-codex.jpg",
+      "from": "docs/media/demos/tasks-codex.jpg"
+    },
+    {
+      "file": "grok-tasks-badge.mp4",
+      "from": "docs/media/demos/muse-grok/grok-tasks-badge.mp4",
+      "sha256": "5f831867a5d61c271e2abcdc8e3d1e872275dbfad0984aa093df801c041d4002"
+    },
+    {
+      "file": "grok-tasks-badge.jpg",
+      "from": "docs/media/demos/muse-grok/grok-tasks-badge.jpg"
+    },
+    {
+      "file": "grok-tasks-report.mp4",
+      "from": "docs/media/demos/muse-grok/grok-tasks-report.mp4",
+      "sha256": "924ae21459d98f174d5d2254d5ef39042731c3df659298e82ecea55f143bbcc5"
+    },
+    {
+      "file": "grok-tasks-report.jpg",
+      "from": "docs/media/demos/muse-grok/grok-tasks-report.jpg"
+    },
+    {
+      "file": "grok-skills-in-chat.mp4",
+      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.mp4",
+      "sha256": "43c4e5c185d3bcc070db783a5bab393d8b25d02b5c36b618bd8474a4ae40a78d"
+    },
+    {
+      "file": "grok-skills-in-chat.jpg",
+      "from": "docs/media/demos/muse-grok/grok-skills-in-chat.jpg"
     }
   ],
   "derived": [

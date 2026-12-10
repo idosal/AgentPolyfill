@@ -8,12 +8,15 @@
 // `ps` counts CPU time in steps of 10 ms.
 
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { cpSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FIXTURE, ROOT, sleep, startHelper, startMonitor, startPlugin, waitFor, world } from './harness.ts';
+import { FIXTURE, MOD, sleep, startHelper, startMonitor, startPlugin, temp, waitFor, world } from './harness.ts';
 
 const runtime = process.env.PERF_RUNTIME?.split(' ').filter(Boolean);
-const command = runtime ? [...runtime, join(ROOT, 'mod', 'dist', 'helper.js')] : undefined;
+// The bundle in a folder of its own, as it is installed: here, the package.json above would say that it is an ES module.
+const installed = runtime ? temp('mcp-events-perf-') : '';
+if (runtime) cpSync(join(MOD, 'dist'), installed, { recursive: true });
+const command = runtime ? [...runtime, join(installed, 'helper.js')] : undefined;
 const label = runtime ? runtime[0]! : `node ${process.version} (source)`;
 const say = (what: string, value: string) => console.log(`${what.padEnd(58)} ${value}`);
 

@@ -1,0 +1,144 @@
+# The experimental Files polyfill for Codex (polyfills/files/codex), with the shared client it bundles
+# (polyfills/files/core) and what it uses of the Tasks polyfill, on any change in those:
+# - the helper's tests (the client rules one by one, consent, what reaches Codex, stand-down, the
+#   committed bundle and its notices), with a typecheck, on Linux and macOS;
+# - the interop run against PDF Tools, a server whose side of the extension someone else wrote, at a
+#   pinned commit, installed from its own lock file;
+# - the bundled helper started on Node 20;
+# - Codex itself installing the plugin into a throwaway CODEX_HOME and seeing its MCP server.
+
+name: "mcp-files for Codex: tests"
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "polyfills/files/**"
+      - "polyfills/tasks/core/**"
+      - "polyfills/tasks/codex/src/**"
+      - ".agents/plugins/marketplace.json"
+      - "tools/bundle-notices.mjs"
+      - ".github/workflows/codex-files-test.yml"
+  # Pull requests from forks; a branch of this repository is checked by its
+  # pushes (see each job's `if`), so each change runs once.
+  pull_request:
+    paths:
+      - "polyfills/files/**"
+      - "polyfills/tasks/core/**"
+      - "polyfills/tasks/codex/src/**"
+      - ".agents/plugins/marketplace.json"
+      - "tools/bundle-notices.mjs"
+      - ".github/workflows/codex-files-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-files-test-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The Codex release the plugin was tested live with.
+  CODEX_VERSION: 0.172.0
+  # Node 20's tarball, checked against the hash nodejs.org publishes for it (SHASUMS256.txt).
+  NODE20_SHA256: 4543670b589593f8fa5f106111fd5139081da42bb165a9239f05195e405f240a
+
+defaults:
+  run:
+    working-directory: polyfills/files/codex
+
+jobs:
+  helper:
+    name: helper (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: The client, and what it uses of the Tasks polyfill
+        working-directory: polyfills
+        run: for d in tasks/core tasks/codex files/core files/codex; do npm ci --prefix "$d" --no-audit --no-fund; done
+      - run: npm run typecheck
+      - name: Third-party notices for the bundle are up to date
+        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --check
+      - run: npm test
+
+  interop:
+    name: interop with PDF Tools
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: Open-Document-Alliance/PDF-Tools
+          ref: c4122861bed364dc0055972eb6bebf1fd522fa56
+          path: pdf-tools
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: The client, and what it uses of the Tasks polyfill
+        working-directory: polyfills
+        run: for d in tasks/core tasks/codex files/core files/codex; do npm ci --prefix "$d" --no-audit --no-fund; done
+      - name: PDF Tools' own dependencies, without their install scripts
+        working-directory: pdf-tools
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: npm run interop
+        env:
+          MCP_FILES_PDF_TOOLS: ${{ github.workspace }}/pdf-tools
+
+  node20:
+    name: the bundle on Node 20
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Start a copy of the plugin on Node 20, list its tools and call one
+        run: |
+          # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
+          cp -R plugin "$RUNNER_TEMP/installed"
+          curl -fsSL -o "$RUNNER_TEMP/node20.tar.xz" https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz
+          echo "$NODE20_SHA256  $RUNNER_TEMP/node20.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/node20.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/codex-home"
+          { printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}},"clientInfo":{"name":"ci","version":"0"}}}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+              '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_file_servers","arguments":{}}}'
+            sleep 5; } \
+            | CODEX_HOME="$RUNNER_TEMP/codex-home" "$RUNNER_TEMP/node-v20.18.0-linux-x64/bin/node" "$RUNNER_TEMP/installed/dist/helper.js" > "$RUNNER_TEMP/out.jsonl"
+          cat "$RUNNER_TEMP/out.jsonl"
+          grep -q '"protocolVersion":"2025-06-18"' "$RUNNER_TEMP/out.jsonl"
+          grep -q '"name":"call_file_tool"' "$RUNNER_TEMP/out.jsonl"
+          grep -q 'None of your MCP servers offers the Files extension' "$RUNNER_TEMP/out.jsonl"
+
+  codex:
+    name: codex plugin add, from the AgentPolyfill marketplace
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      # Codex at the tested version. npm installs it with no lockfile of ours: its own dependencies
+      # are whatever that release names.
+      - name: Codex
+        run: npm install -g --no-audit --no-fund "@openai/codex@$CODEX_VERSION"
+      - name: Install the plugin into a throwaway CODEX_HOME, and see its server
+        env:
+          CODEX_HOME: ${{ runner.temp }}/codex-home
+        run: |
+          mkdir -p "$CODEX_HOME"
+          codex plugin marketplace add "$GITHUB_WORKSPACE"
+          codex plugin add mcp-files@agent-polyfill
+          codex mcp list | tee "$RUNNER_TEMP/mcp.txt"
+          grep -q 'mcp-files' "$RUNNER_TEMP/mcp.txt"
+          grep -q 'dist/helper.js' "$RUNNER_TEMP/mcp.txt"

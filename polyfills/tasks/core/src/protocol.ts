@@ -75,7 +75,7 @@ export function readTask(r: unknown): TaskState | { invalid: string } {
     };
     if (status === 'input_required') {
         if (!isObject(r.inputRequests)) return { invalid: 'an input_required task carries no inputRequests' };
-        const requests: Record<string, InputRequest> = {};
+        const requests: Record<string, InputRequest> = Object.create(null);
         for (const [key, v] of Object.entries(r.inputRequests)) {
             if (!isObject(v) || typeof v.method !== 'string') return { invalid: 'an entry of inputRequests is not a request' };
             if (key.length > 256) return { invalid: 'an inputRequests key is too long' };

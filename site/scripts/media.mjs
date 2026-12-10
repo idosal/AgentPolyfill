@@ -2,16 +2,22 @@
 // Puts every video and poster the site shows into public/media/, as listed in
 // ../media.json.
 //
+// The videos are not on main: adding the marketplace clones main, so a video
+// there is downloaded by everyone who installs a polyfill. They are on the
+// repository's media branch, at the paths media.json gives, and "store" in
+// media.json is the commit of that branch a build downloads them from. Each
+// download is checked against the SHA-256 recorded beside it. Posters are
+// small and stay on main.
+//
 // Two kinds of video:
 //   - "launch" and "cuts": the launch video and one cut per polyfill, rendered
-//     outside the repository. They
-//     stay out of git. Each is recorded in media.json with its SHA-256; a build
-//     uses the local file, or downloads it from the release named in
-//     media.json ("release" + file name) and checks it. Their posters are
-//     committed.
-//   - "copy" and "derived": recordings already in the repository (paths
-//     relative to its root), copied unchanged, with a poster frame each
-//     (committed).
+//     outside the repository. A build uses the file in public/media/ if it is
+//     there (just encoded, or downloaded before), and otherwise downloads
+//     site/public/media/<file> from the store. Their posters are committed.
+//   - "copy" and "derived": other recordings and stills, by their path from
+//     the repository's root. A file that is in the checkout is copied; one
+//     that is not, which has a "sha256", is downloaded from the same path in
+//     the store. A derived poster is a frame of one of them (committed).
 //
 //   node scripts/media.mjs              before every build (npm run build does it)
 //   node scripts/media.mjs --optional   the same, but a missing launch video or
@@ -32,10 +38,12 @@
 //                                       is changed in media.json: a JPEG (for
 //                                       link previews) and WebP at each width in
 //                                       "webp" (public/media/p/, what pages show)
-//   node scripts/media.mjs release      prints the commands that upload the
-//                                       launch video and the cuts as release
-//                                       assets, for builds on other machines
-//   node scripts/media.mjs derive       rebuilds the derived files (needs ffmpeg)
+//   node scripts/media.mjs store        prints the commands that put the
+//                                       launch video and the cuts on the media
+//                                       branch, and how to record its commit
+//   node scripts/media.mjs derive       rebuilds the derived files (needs
+//                                       ffmpeg; run the plain command first,
+//                                       which downloads what they are made of)
 
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -79,17 +87,12 @@ else if (command === 'cut') {
   encodeVideo(cut, rest[1], 'cut')
 } else if (command === 'small') encodeSmall(manifest.launch, rest[0])
 else if (command === 'posters') for (const video of posted()) poster(video)
-else if (command === 'release') printRelease()
+else if (command === 'store') printStore()
 else if (command === 'derive') for (const item of manifest.derived) deriveOne(item)
 else await prepare({ optional: command === '--optional' || process.env.SITE_MEDIA === 'optional' })
 
 async function prepare({ optional }) {
-  for (const { file, from } of manifest.copy) {
-    const source = join(root, from)
-    const target = join(out, file)
-    if (!existsSync(source)) fail(`${from} is missing; media.json lists it`)
-    if (!existsSync(target) || statSync(target).size !== statSync(source).size) copyFileSync(source, target)
-  }
+  for (const item of manifest.copy) await copyOne(item, optional)
   for (const item of manifest.derived) {
     if (existsSync(join(out, item.file))) continue
     if (!hasFfmpeg()) fail(`public/media/${item.file} is missing, and making it needs ffmpeg`)
@@ -98,8 +101,54 @@ async function prepare({ optional }) {
   for (const { video, label } of rendered()) await ensure(video, label, optional)
 }
 
-// A rendered video: the local file, or the release asset, checked against the
-// SHA-256 in media.json.
+// A copied file: from the checkout if it is there, and otherwise from the same
+// path in the store, checked against the SHA-256 in media.json.
+async function copyOne({ file, from, sha256: expected }, optional) {
+  const source = join(root, from)
+  const target = join(out, file)
+  if (existsSync(source)) {
+    if (!existsSync(target) || statSync(target).size !== statSync(source).size) copyFileSync(source, target)
+    return
+  }
+  if (!expected) fail(`${from} is not in the checkout, and media.json gives no sha256 to download it by`)
+  if (existsSync(target) && sha256(target) === expected) return
+  try {
+    await download(from, target, expected)
+  } catch (error) {
+    const message = `public/media/${file} is missing and the download of ${from} failed (${error.message})`
+    if (optional) console.warn(`media: ${message}`)
+    else fail(message)
+  }
+}
+
+// A file in the store (a path from the repository's root, at the commit
+// media.json names), written to target once its SHA-256 matches. A request
+// that fails, or takes more than two minutes, is tried three times; a file
+// with the wrong hash is not.
+async function download(path, target, expected) {
+  const url = new URL(path, manifest.store).href
+  console.log(`media: downloading ${url}`)
+  let bytes
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(120_000) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      bytes = Buffer.from(await response.arrayBuffer())
+      break
+    } catch (error) {
+      if (attempt === 3) throw error
+      await new Promise((done) => setTimeout(done, attempt * 2000))
+    }
+  }
+  const actual = createHash('sha256').update(bytes).digest('hex')
+  if (actual !== expected) throw new Error(`SHA-256 ${actual} is not the one in media.json`)
+  writeFileSync(`${target}.part`, bytes)
+  renameSync(`${target}.part`, target)
+  console.log(`media: ${basename(target)}, ${mb(bytes.length)}, checked`)
+}
+
+// A rendered video: the local file, or the one in the store, checked against
+// the SHA-256 in media.json.
 async function ensure(video, label, optional) {
   const target = join(out, video.file)
   if (video.poster && !existsSync(join(out, video.poster))) fail(`public/media/${video.poster}, the poster of ${label}, is missing`)
@@ -112,19 +161,10 @@ async function ensure(video, label, optional) {
     }
     return
   }
-  const url = new URL(video.file, manifest.release).href
   try {
-    console.log(`media: downloading ${url}`)
-    const response = await fetch(url, { redirect: 'follow' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const bytes = Buffer.from(await response.arrayBuffer())
-    const actual = createHash('sha256').update(bytes).digest('hex')
-    if (actual !== video.sha256) throw new Error(`SHA-256 ${actual} is not the one in media.json`)
-    writeFileSync(`${target}.part`, bytes)
-    renameSync(`${target}.part`, target)
-    console.log(`media: ${video.file}, ${mb(bytes.length)}, checked`)
+    await download(`site/public/media/${video.file}`, target, video.sha256)
   } catch (error) {
-    const message = `${label}, public/media/${video.file}, is missing and the download failed (${error.message}). Encode it with node scripts/media.mjs (see its header), or upload the release asset.`
+    const message = `${label}, public/media/${video.file}, is missing and the download failed (${error.message}). Encode it with node scripts/media.mjs (see its header), or put it on the media branch (node scripts/media.mjs store).`
     if (optional) console.warn(`media: ${message}`)
     else fail(message)
   }
@@ -170,7 +210,7 @@ function encodeVideo(video, input, kind) {
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   console.log(`media: ${video.file}, ${video.width}x${video.height}, ${video.seconds} s, ${mb(video.bytes)}, from ${video.master}`)
   console.log(`media: poster ${video.poster} at ${video.posterAt} s (change posterAt in media.json, then node scripts/media.mjs posters)`)
-  console.log('media: media.json updated. For builds on other machines: node scripts/media.mjs release')
+  console.log(`media: media.json updated. Put public/media/${video.file} on the media branch (node scripts/media.mjs store) and commit media.json.`)
 }
 
 // The launch video at 720p for small screens: the same cut, about a third of
@@ -216,11 +256,20 @@ function poster(video) {
   rmSync(frame, { force: true })
 }
 
-function printRelease() {
-  const tag = new URL(manifest.release).pathname.split('/').filter(Boolean).at(-1)
+// The media branch is checked out beside the repository, the videos are
+// committed to it, and its new commit goes in "store" in media.json. The
+// commands start at the repository's root, wherever they are pasted.
+function printStore() {
   const files = rendered().map(({ video }) => `site/public/media/${video.file}`)
-  console.log(`gh release create ${tag} --repo idosal/AgentPolyfill --prerelease --title "Site media" --notes "Videos for agentpolyfill.com, checked by SHA-256 in site/media.json" || true`)
-  console.log(`gh release upload ${tag} ${files.join(' ')} --repo idosal/AgentPolyfill --clobber`)
+  console.log('cd "$(git rev-parse --show-toplevel)"')
+  console.log('git fetch origin media')
+  console.log('git worktree add ../agentpolyfill-media media')
+  console.log(`cp ${files.join(' ')} ../agentpolyfill-media/site/public/media/`)
+  console.log('git -C ../agentpolyfill-media add site/public/media')
+  console.log('git -C ../agentpolyfill-media commit -m "Site videos"')
+  console.log('git -C ../agentpolyfill-media push origin media')
+  console.log('git -C ../agentpolyfill-media rev-parse HEAD')
+  console.log(`# Put that commit in "store" in site/media.json, in place of the one in ${manifest.store}`)
 }
 
 function hasFfmpeg() {
@@ -232,8 +281,17 @@ function hasFfmpeg() {
   }
 }
 
+// What a derived file is made of: the file in the checkout, or the copy of it
+// a build downloaded into public/media/.
+function sourceOf(from) {
+  if (existsSync(join(root, from))) return join(root, from)
+  const copied = manifest.copy.find((item) => item.from === from)
+  if (copied && existsSync(join(out, copied.file))) return join(out, copied.file)
+  fail(`${from} is not here; run node scripts/media.mjs first, which downloads it`)
+}
+
 function deriveOne(item) {
-  const source = join(root, item.from)
+  const source = sourceOf(item.from)
   const target = join(out, item.file)
   if (item.kind === 'poster') {
     // At the recording's own size, so the poster is as sharp as the video.

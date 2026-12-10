@@ -42,6 +42,24 @@ status or version the spec gives itself (for example "SEP-3415, Final" or
 "ARD v0.91"), or a pinned commit of its text. When the spec changes, the
 polyfill either moves to the new revision or says it hasn't.
 
+### When the extension is a draft
+
+An extension can be implemented before it is settled, such as one at MCP's
+Experimental stage, in an `experimental-ext-` repository under
+`modelcontextprotocol`. It may change without notice, or end. So its polyfill
+also:
+
+- says "experimental" in its README's title, its manifest and wherever this
+  repository lists it;
+- names the commit it implements, and uses only servers on the revision it
+  knows, where the extension lets a server say which it speaks;
+- is installed by name, and is in no bundle that installs several polyfills;
+- moves when the draft moves, and is withdrawn if it ends.
+
+Example: `mcp-files` (Codex, Pi, OpenCode, Copilot CLI, Antigravity, Hermes and Muse Code) implements the download side of the File Uploads and
+Downloads extension at a named commit, and leaves a server that advertises
+another `revision` alone.
+
 ## 3. Tested against the spec and against someone else's server
 
 - One test for each rule the spec puts on a client: each MUST and SHOULD that
@@ -50,6 +68,8 @@ polyfill either moves to the new revision or says it hasn't.
   write.
 - The upstream MCP conformance suite, where it has client scenarios for the
   extension.
+
+Each family and host adapter registers its bounded Everystate coverage. Identify the modeled behavior, its implementation and a host regression. A shared model can cover adapters that implement the same behavior. [Formal verification](../tools/formal-verification/README.md)
 
 ## 4. It stands down
 

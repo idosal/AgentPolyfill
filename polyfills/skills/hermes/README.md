@@ -8,7 +8,7 @@ them.
 <a href="https://agentpolyfill.com/media/skills.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/skills.jpg">
-    <img src="../../../docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
   </picture>
 </a>
 
@@ -29,16 +29,17 @@ as they are; details are in [Spec and conformance](#spec-and-conformance).
 hermes plugins install idosal/AgentPolyfill/polyfills/skills/hermes/plugin --enable
 ```
 
-Then name the servers whose skills you want, in `~/.hermes/config.yaml` (or
-your profile's), in the plugin's own settings. It uses no server you don't
-name there:
+It uses every server in Hermes's `mcp_servers` that serves skills. To limit
+it to some, name them in `~/.hermes/config.yaml` (or your profile's), in the
+plugin's own settings; to leave some out, list them in `skip`:
 
 ```yaml
 plugins:
   entries:
     mcp-skills:
       settings:
-        servers: [huggingface]
+        servers: [huggingface]   # optional: only these
+        skip: [archive]          # optional: never these
 ```
 
 `settings` is where Hermes keeps a plugin's settings (the plugin reads it
@@ -72,7 +73,7 @@ mcp_servers:
     url: https://huggingface.co/mcp
 ```
 
-and add `huggingface` to `settings.servers` above. Start `hermes`. The plugin looks at
+and, if you set `settings.servers` above, add `huggingface` to it. Start `hermes`. The plugin looks at
 the server during your first turn; from your next session, its skills are in
 Hermes's skill list as `mcp-skills:huggingface-<name>`, each marked with its
 server. Ask:
@@ -159,8 +160,8 @@ implementation of the spec's rules for every host.
 As for the [Events form](../../events/hermes/README.md#which-servers-it-works-with):
 local commands and URLs with or without `headers` work; a value that takes
 `${VAR}` from Hermes's `.env`, `auth: oauth`, client certificates, per-user
-identity headers and SSE don't; servers not in `settings.servers` or switched
-off are left alone. `list_skills` names each one it left alone, and why.
+identity headers and SSE don't; servers switched off, in `settings.skip`, or
+not in `settings.servers` where you set it are left alone. `list_skills` names each one it left alone, and why.
 
 The configuration is read again at every turn and tool call. When the
 servers the plugin may use change (one named or removed, its entry edited),

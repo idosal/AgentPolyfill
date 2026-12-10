@@ -33,8 +33,9 @@ import { chromium } from "playwright-core";
 import { kindOf, parentCommandWords, placesHere, resolveServer } from "./servers.mjs";
 import { tooBroad } from "./csp.mjs";
 import { markDownloaded, privateFolder as checkedFolder } from "./platform.mjs";
-import { altFromTree, plainText } from "./alt.mjs";
-import { crc32, encodeStrips } from "./strips.mjs";
+import { focusableControls, altFromTree, plainText } from "./alt.mjs";
+import { encodeStrips } from "./strips.mjs";
+import { inlineImagePng } from "./inline-image.mjs";
 import { genOf, pageHeld, sameOpen } from "./generations.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -376,22 +377,6 @@ const cwd = args.cwd ?? process.cwd();
 
 const emit = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
-// ---------------------------------------------------------------- png stamps
-
-// Claude Code sends an Image's picture to the terminal when the source it is
-// given changes. In iTerm2 the first drawing of an Image only clears its cells,
-// and a picture shows once a swap brings new bytes. So every PNG carries a
-// counter in a text chunk: the same pixels sent again are new bytes.
-/** The PNG with a tEXt chunk holding `n` after its header chunk. */
-function stampPng(png, n) {
-  const body = Buffer.concat([Buffer.from("tEXt"), Buffer.from(`mcp-apps-cli\0${n}`, "latin1")]);
-  const chunk = Buffer.alloc(body.length + 8);
-  chunk.writeUInt32BE(body.length - 4, 0);
-  body.copy(chunk, 4);
-  chunk.writeUInt32BE(crc32(body), body.length + 4);
-  const afterHeader = 8 + 25; // signature, then IHDR: length, type, 13 bytes, CRC
-  return Buffer.concat([png.subarray(0, afterHeader), chunk, png.subarray(afterHeader)]);
-}
 const log = (...parts) => process.stderr.write(`[mcp-apps-cli] ${parts.join(" ")}\n`);
 
 // ---------------------------------------------------------------- browser
@@ -1204,6 +1189,7 @@ async function openViewNow(options) {
     mode,
     visibility: entry.visibility,
     piImages:args.pi && options.images === true,
+    rowPatches: args.pi && options.rowPatches === true,
     inlineKitty: args.pi && options.kittyGraphics === true,
     context,
     page,
@@ -1630,6 +1616,7 @@ const EXTRACT_TEXT = () => {
   const range = document.createRange();
   const walker = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_TEXT);
   const skip = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "OPTION", "TITLE"]);
+  let segmenter;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     if (!el || skip.has(el.tagName)) continue;
@@ -1645,23 +1632,22 @@ const EXTRACT_TEXT = () => {
     // As drawn: CSS text-transform changes case, not layout (one character
     // stays one character for these).
     const transform = cs.textTransform;
-    const shown = (i) =>
-      transform === "uppercase"
-        ? text[i].toUpperCase()
-        : transform === "lowercase"
-          ? text[i].toLowerCase()
-          : transform === "capitalize" && (i === 0 || /\s/.test(text[i - 1]))
-            ? text[i].toUpperCase()
-            : text[i];
-    let line = null;
-    for (let i = 0; i < text.length; i++) {
+    const unicode = /[^\x20-\x7e]/.test(text);
+    const segments = unicode ? (segmenter ??= new Intl.Segmenter()).segment(text) : text;
+    let line = null, start = 0;
+    for (const part of segments) {
+      const i = start;
+      const glyph = typeof part === "string" ? part : part.segment;
+      start += glyph.length;
       range.setStart(node, i);
-      range.setEnd(node, i + 1);
+      range.setEnd(node, start);
       const rect = range.getClientRects()[0];
       if (!rect || rect.width === 0 || rect.height === 0) continue;
       if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
-      const shownChar = shown(i);
-      const ch = /\s/.test(text[i]) ? " " : shownChar.length === 1 ? shownChar : text[i];
+      let ch = glyph;
+      if (/^\s+$/u.test(glyph)) ch = " ";
+      else if (transform === "uppercase" || (transform === "capitalize" && (i === 0 || /\s/.test(text[i - 1])))) ch = glyph.toUpperCase();
+      else if (transform === "lowercase") ch = glyph.toLowerCase();
       const cy = rect.top + rect.height / 2;
       if (line && Math.abs(cy - line.cy) < rect.height / 2 && rect.left >= line.right - 1) {
         line.t += ch;
@@ -1908,13 +1894,9 @@ function sendImage(view, all = false) {
     queueStrips(view, all);
     return true;
   }
-  emit({
-    type: "frame",
-    viewId: view.id,
-    gen: view.gen,
-    v: view.version,
-    image: { ...placed, png: stampPng(png, view.stamps).toString("base64") },
-  });
+  const data = inlineImagePng(png, view.stamps, view.inlineImageVersion === view.version);
+  view.inlineImageVersion = view.version;
+  emit({ type: "frame", viewId: view.id, gen: view.gen, v: view.version, image: { ...placed, png: data } });
   return true;
 }
 
@@ -2196,10 +2178,10 @@ function imageDir() {
  * third of the time). Fast, larger PNGs where the terminal reads a file;
  * smaller ones where the bytes go through the terminal.
  */
-function shoot(view, clip, scale) {
-  return inTurn(view, () => shootNow(view, clip, scale));
+function shoot(view, clip, scale, encoded = false) {
+  return inTurn(view, () => shootNow(view, clip, scale, encoded));
 }
-async function shootNow(view, clip, scale) {
+async function shootNow(view, clip, scale, encoded) {
   // A view bigger than its own box (shrunk, or taller than its window) is
   // drawn only within the viewport: make sure Chrome hasn't shortened it.
   const wanted = wantedViewport(view);
@@ -2218,7 +2200,7 @@ async function shootNow(view, clip, scale) {
     // shrunk app was grey, and of any view as tall as its box (DOOM's status bar).
     captureBeyondViewport: true,
   });
-  return Buffer.from(data, "base64");
+  return encoded ? data : Buffer.from(data, "base64");
 }
 
 // The longest a view goes without a capture (see POLL_MS).
@@ -2387,20 +2369,27 @@ async function capture(view) {
       // Strips (below) need each row to be whole pixels: just over 1x then.
       // At most the view's own cap: lowered when its strips grew too big.
       let scale = Math.min(moving ? (inlineStrips(view) ? Math.ceil(view.cellH) / view.cellH : 1) : 2, view.maxScale ?? 2);
-      let png = await shoot(view, clip, scale);
+      const encoded = args.pi && !IMAGE_FILES && !STRIPS_ON;
+      let png = await shoot(view, clip, scale, encoded);
+      let bytes = Buffer.byteLength(png, "base64");
       // A picture that goes to the terminal whole, too big for it: taken again
       // smaller (1x, then MIN_SCALE). Bands (iTerm2) are cut from it here,
       // whatever its size; queueStrips keeps their sum in bounds.
-      while (png.length > MAX_IMAGE_BYTES && !inlineStrips(view) && scale > MIN_SCALE) {
+      while (bytes > MAX_IMAGE_BYTES && !inlineStrips(view) && scale > MIN_SCALE) {
         scale = scale > 1 ? 1 : MIN_SCALE;
-        png = await shoot(view, clip, scale);
+        png = await shoot(view, clip, scale, encoded);
+        bytes = Buffer.byteLength(png, "base64");
       }
       if (stale()) {
         view.again = true;
         return;
       }
-      const hash = createHash("sha1").update(png).update(`${top}/${scale}`).digest("hex");
-      if (hash === view.hash && rows === view.rows) return;
+      // Chrome supplies canonical base64. Compare it directly when Pi consumes
+      // the whole image, keeping one reference to the last PNG for redraws.
+      const hash = encoded ? png : createHash("sha1").update(png).digest("hex");
+      if (hash === view.hash && rows === view.rows && top === view.lastImageTop && scale === view.lastScale) return;
+      view.lastImageTop = top;
+      view.lastImageBytes = bytes;
       view.hash = hash;
       view.rows = rows;
       view.version++;
@@ -2523,6 +2512,9 @@ async function capture(view) {
     const request = { png, texts, photos, top, cols, rows, cellWidth: CELL_WIDTH, cellHeight: view.cellH,
       pageBackground: view.background, sextants: (args.pi || styled) && SEXTANTS, truecolor: styled,
       lines: styled || Boolean(process.env.MCP_APPS_CLI_LINES) };
+    // Both fitters diff before sending rows back to the helper. A discarded
+    // capture never advances the host's base.
+    if (view.rowPatches) request.rowPatch = {base:view.rowVersion ?? null, version:view.version + 1};
     const deliver = frame => {
       if (!current()) return;
       if (motion) frame.motion = true;
@@ -2531,12 +2523,13 @@ async function capture(view) {
       view.version++;
       const totalRows = Math.ceil(heightPx / view.cellH);
       if (totalRows > rows) frame.scroll = { top: Math.round(top / view.cellH), rows, total: totalRows };
+      if (view.rowPatches) view.rowVersion = view.version;
       emit({ type: "frame", viewId: view.id, gen: view.gen, v: view.version, frame });
       if (process.env.MCP_APPS_CLI_DEBUG && view.version % 10 === 0) log(`view ${view.id}: frame ${view.version}`);
     };
     if (args.pi && !view.cellWorkerFailed) {
       view.pendingCells = Promise.resolve().then(() => {
-        view.cellWorker ??= createCellWorker();
+        view.cellWorker ??= createCellWorker({rowPatches:view.rowPatches, onFallback:error => log("native cell worker:", error.message)});
         return view.cellWorker.paint(request);
       }).then(deliver).catch(error => {
         if (views.get(view.id) !== view) return;
@@ -2580,7 +2573,7 @@ async function capture(view) {
       clearTimeout(view.soon);
       // Compact moving PNGs fit the Kitty graphics transport at the file-mode
       // cadence. Retain the inline bandwidth budget for large pictures and iTerm.
-      const fastKitty = view.inlineKitty && view.lastScale <= 1 && view.lastImage?.png.length <= 160 * 1024;
+      const fastKitty = view.inlineKitty && view.lastScale <= 1 && view.lastImageBytes <= 160 * 1024;
       const pace = view.mode !== "image" ? ANIMATION_MS : (IMAGE_FILES || fastKitty) ? IMAGE_FILE_PACE_MS : IMAGE_ANIMATION_MS;
       // Counted from when this capture started: a capture's own time is part
       // of the pace, not added to it.
@@ -2742,6 +2735,8 @@ function input(view, event) {
       setTimeout(() => void capture(view), 50);
       setTimeout(() => void capture(view), 250);
       return;
+    } else if (event.kind === "text" && typeof event.text === "string") {
+      await keyboard.insertText(event.text);
     } else if (event.kind === "key") {
       if (process.env.MCP_APPS_CLI_DEBUG) log(`key ${JSON.stringify(event.key)}${event.ctrl ? " +ctrl" : ""}${event.shift ? " +shift" : ""}${event.meta ? " +meta" : ""}`);
       const window = view.maxRows * view.cellH;
@@ -2964,6 +2959,21 @@ function describeSoon(view, ms) {
  * What the view shows, as text: its page's title (any view, for its header)
  * and, for a picture, its alt from the accessibility tree.
  */
+async function appTree(view) {
+  if (!view?.frame || view.frame.isDetached()) throw Error("The app frame has closed.");
+  // Chromium can place the sandboxed app in its own renderer process.
+  view.accessibilitySession ??= view.page.context().newCDPSession(view.frame).catch(() => undefined);
+  const ownSession = await view.accessibilitySession;
+  view.cdp ??= await view.page.context().newCDPSession(view.page);
+  const cdp = ownSession ?? view.cdp;
+  const {frameTree} = await cdp.send("Page.getFrameTree");
+  const find = tree => tree.frame.url === view.frame.url() ? tree.frame :
+    tree.childFrames?.map(find).find(Boolean);
+  const app = find(frameTree);
+  if (!app) throw Error("The app frame has closed.");
+  return {cdp, tree:await cdp.send("Accessibility.getFullAXTree", {frameId:app.id})};
+}
+
 async function describe(view) {
   if (!views.has(view.id) || !view.frame || view.offscreen || view.paused) return;
   const title = plainText(await view.frame.evaluate(() => document.title).catch(() => "")).slice(0, MAX_TITLE_CHARS);
@@ -2972,10 +2982,7 @@ async function describe(view) {
   let text = "";
   if (view.mode === "image") {
     try {
-      view.cdp ??= await view.page.context().newCDPSession(view.page);
-      const { frameTree } = await view.cdp.send("Page.getFrameTree");
-      const app = (args.pi ? (frameTree.childFrames ?? []).flatMap(proxy => proxy.childFrames ?? []) : (frameTree.childFrames ?? [])).find((child) => child.frame.url.startsWith(`${view.origins.view}/view/`));
-      if (app) text = altFromTree(await view.cdp.send("Accessibility.getFullAXTree", { frameId: app.frame.id }));
+      text = altFromTree((await appTree(view)).tree);
     } catch {}
   }
   if (!views.has(view.id)) return;
@@ -3061,6 +3068,16 @@ const routes = {
   "/pi/change": async ({viewId, kind}) => {
     if (!args.pi) return {ok:false};
     await views.get(viewId)?.page.evaluate(k => window.__serverChange(k), kind);
+    return {ok:true};
+  },
+  "/controls": async ({viewId}) => ({ok:true, controls:focusableControls((await appTree(views.get(viewId))).tree)}),
+  "/focus-control": async ({viewId, control}) => {
+    const view = views.get(viewId);
+    const {cdp, tree} = await appTree(view);
+    const live = focusableControls(tree).find(c => c.id === control?.id && c.role === control.role && c.name === control.name);
+    if (!live) throw Error("That control is no longer available.");
+    await cdp.send("DOM.focus", {backendNodeId: live.id});
+    void capture(view);
     return {ok:true};
   },
   "/pi/view-tools": async ({viewId}) => {
@@ -3232,7 +3249,14 @@ if (!TCP) {
     fs.unlinkSync(socketPath);
   } catch {}
 }
+const listenFailed = error => {
+  const endpoint = TCP ? "127.0.0.1" : "the local socket";
+  emit({type:"fatal", text:`The MCP Apps renderer could not listen on ${endpoint} (${error.code ?? "socket error"}).`});
+  process.exitCode = 1;
+};
+server.once("error", listenFailed);
 const ready = () => {
+  server.off("error", listenFailed);
   if (!TCP) fs.chmodSync(socketPath, 0o600);
   const where = TCP ? { url: `http://127.0.0.1:${server.address().port}`, token: TOKEN } : { socket: socketPath, token: TOKEN };
   emit({

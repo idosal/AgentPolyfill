@@ -11,6 +11,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import media from '../../../media.json'
 
+// File name → the first 12 hex digits of its SHA-256 (config.mts).
+declare const __MEDIA_VERSIONS__: Record<string, string>
+const versioned = (path: string) => {
+  const v = __MEDIA_VERSIONS__[path.replace(/^\/media\//, '')]
+  return v ? `${path}?v=${v}` : path
+}
+
 const props = withDefaults(
   defineProps<{
     cut?: string
@@ -28,8 +35,8 @@ const props = withDefaults(
   { loop: true, autoplay: true },
 )
 
-// A cut keeps its file name when it is rendered again, so its hash goes in
-// the URL: a browser that kept the old one fetches the new one.
+// A cut or a recording keeps its file name when it is made again, so its hash
+// goes in the URL: a browser that kept the old one fetches the new one.
 const source = computed(() => {
   const cut = props.cut ? media.cuts.find((c) => c.name === props.cut) : undefined
   if (props.cut && !cut) throw new Error(`Recording: no cut named ${props.cut} in media.json`)
@@ -45,7 +52,7 @@ const source = computed(() => {
       height: cut.height,
     }
   }
-  return { src: props.src!, poster: withBase(props.poster!), srcset: '', width: props.width!, height: props.height! }
+  return { src: versioned(props.src!), poster: withBase(versioned(props.poster!)), srcset: '', width: props.width!, height: props.height! }
 })
 // A cut's poster is a lazy <img> with srcset over the video (WebP, sized to the
 // slot, fetched only near the viewport), hidden once the video plays; a

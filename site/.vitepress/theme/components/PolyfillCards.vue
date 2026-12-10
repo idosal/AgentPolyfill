@@ -3,18 +3,16 @@ import Recording from './Recording.vue'
 import home from '../../../home.json'
 
 // Home page cards are shared with the Markdown export.
-// group="beyond" shows the polyfills for drafts outside MCP.
-const props = defineProps<{ group?: 'mcp' | 'beyond' }>()
-const polyfills = props.group === 'beyond' ? home.beyond : home.polyfills
+const polyfills = [...home.polyfills, ...home.beyond]
 </script>
 
 <template>
   <div class="ap-cards" :class="{ single: polyfills.length === 1 }">
     <article v-for="p in polyfills" :key="p.name" class="card">
-      <Recording :cut="p.cut" :alt="p.alt" :autoplay="false" />
+      <Recording v-bind="p.recording" :cut="p.cut" :alt="p.alt" :autoplay="false" />
       <div class="body">
         <h3><a :href="p.link">{{ p.name }}</a></h3>
-        <p class="spec"><span class="whole">{{ p.spec }}</span> · <span class="whole">{{ p.hosts.join(', ') }}</span></p>
+        <p class="spec"><span class="whole">{{ p.spec }}</span> · <template v-for="(host, index) in p.hosts" :key="host"><span class="whole">{{ host }}</span>{{ index < p.hosts.length - 1 ? ', ' : '' }}</template></p>
         <p class="line">{{ p.line }}</p>
         <p v-if="p.note" class="note">{{ p.note }}</p>
         <a class="more" :href="p.link" :aria-label="`The ${p.name} guide`">Guide <svg class="arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" /></svg></a>

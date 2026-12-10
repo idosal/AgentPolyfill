@@ -1,0 +1,12 @@
+{
+  "name": "mcp-files-pi",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Experimental. Saves the files your MCP servers' tools return, outside the conversation.",
+  "license": "Apache-2.0",
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  }
+}

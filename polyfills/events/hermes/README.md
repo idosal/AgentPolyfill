@@ -7,7 +7,7 @@ typing.
 <a href="https://agentpolyfill.com/media/events.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/events.jpg">
-    <img src="../../../docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
   </picture>
 </a>
 
@@ -31,18 +31,18 @@ Hermes’s native webhook subscriptions. Details are in
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 ```
 
-Then name the servers you want it to watch, and let it start a turn when an
-event arrives. It uses no server you don't name, and Hermes lets no plugin
-start a turn until you allow it. In `~/.hermes/config.yaml` (or your
-profile's):
+It works with every server in Hermes's `mcp_servers` that offers events. Let
+it start a turn when an event arrives: Hermes lets no plugin start a turn
+until you allow it. In `~/.hermes/config.yaml` (or your profile's):
 
 ```yaml
 plugins:
   entries:
     mcp-events:
-      settings:
-        servers: [feeds]              # the MCP servers it may connect to, by name
       allow_gateway_injection: true   # an event may start a turn in its session
+      settings:                       # optional
+        servers: [feeds]              # only these MCP servers
+        skip: [archive]               # never these
 ```
 
 `settings` is where Hermes keeps a plugin's settings (the plugin reads it
@@ -65,7 +65,7 @@ To remove it, run `hermes plugins remove mcp-events`. Its state is in
 ## Try it
 
 A demo server with events is hosted for anyone to try, with no sign-in. Add
-it to `config.yaml` (and to `settings.servers` above):
+it to `config.yaml` (and to `settings.servers` above, if you set one):
 
 ```yaml
 mcp_servers:
@@ -96,8 +96,8 @@ To stop: "Stop watching the demo button."
    is missing, its tools still answer, and say what's missing.
 2. **Node.** Without it, the tools answer that Node 20 or newer is needed, and
    nothing else happens.
-3. **A server with events** in Hermes's `mcp_servers`, named in
-   `settings.servers`, and not switched off. A server you sign in to through
+3. **A server with events** in Hermes's `mcp_servers`, not switched off, not
+   in `settings.skip`, and, if you set `settings.servers`, named there. A server you sign in to through
    Hermes (`auth: oauth`) doesn't work ([Limits](#limits)).
 4. **Ask for a watch**, in plain words. Starting and stopping a watch go
    through Hermes's own approval, like a dangerous command: Hermes asks you
@@ -155,7 +155,7 @@ Hermes gateway ◄── ctx.inject_message ── mcp-events plugin (Python: pl
 | `events: true` | Left to Hermes, which delivers its events by webhook. The plugin doesn't connect to it. |
 | `auth: oauth` (signed in with `hermes mcp login`) | No: the plugin can't use Hermes's sign-in |
 | A client certificate (`client_cert`), a per-user identity header, or the legacy SSE transport | No |
-| `enabled: false`, or not in `settings.servers` | Left alone |
+| `enabled: false`, in `settings.skip`, or not in `settings.servers` where you set it | Left alone |
 
 `list_event_types` names every server it left alone, and why. The
 configuration is read again at every turn and tool call. When the servers the

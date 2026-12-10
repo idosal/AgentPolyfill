@@ -32,6 +32,26 @@ async def greet(ctx: Context):
 
 
 @mcp.tool(task=True)
+async def export_report(ctx: Context):
+    """Prepare a sample report and let its reader choose the file format."""
+    key = "export-preference"
+    if key not in (ctx.input_responses or {}):
+        field = {"type": "string", "oneOf": [
+            {"const": "pdf", "title": "Portable document (PDF)"},
+            {"const": "csv", "title": "Spreadsheet (CSV)"},
+        ]}
+        form = mcp_types.ElicitRequestFormParams(
+            message="Which file format would you like for your report?",
+            requested_schema={"type": "object", "properties": {"format": field}, "required": ["format"]},
+        )
+        return mcp_types.InputRequiredResult(input_requests={key: mcp_types.ElicitRequest(params=form)})
+    response = ctx.input_responses[key]
+    if response.action != "accept" or (response.content or {}).get("format") not in {"pdf", "csv"}:
+        return "No report prepared."
+    return f"Report ready in {response.content['format']} format."
+
+
+@mcp.tool(task=True)
 async def summarize_with_your_model(ctx: Context):
     """Asks the client to run its model (sampling) during the task."""
     if not ctx.input_responses:

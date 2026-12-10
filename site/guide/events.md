@@ -34,6 +34,12 @@ The forms fill these gaps:
   a plugin holding a Copilot extension, so it needs experimental mode.
 - **Hermes:** The plugin delivers webhook, push and poll events to the watching
   session. Servers configured with `events: true` use Hermes’s native webhook delivery.
+- **Muse Code:** a plugin that waits for one event, wakes the terminal for an
+  alert, or collects recurring notices for your next message.
+  [In Muse Code](#in-muse-code).
+- **Grok Bot:** a watcher on your own machine sends alerts to a webhook-only
+  Grok routine. Nothing is installed on the Bot’s computer.
+  [In Grok Bot](#in-grok-bot).
 
 <Recording
   cut="events"
@@ -50,7 +56,7 @@ The forms fill these gaps:
 ```
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-events@agent-polyfill
 ```
 
@@ -76,9 +82,21 @@ copilot plugin install mcp-events@agent-polyfill
 hermes plugins install idosal/AgentPolyfill/polyfills/events/hermes/plugin --enable
 ```
 
+```bash [Muse Code]
+# From the root of a clone
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-event-monitor@agent-polyfill
+muse plugins approve mcp-event-monitor
+```
+
+```bash [Grok Bot]
+# From the root of a clone, on the machine that runs the watcher
+node polyfills/events/grok-bot/dist/watch.mjs init
+```
+
 :::
 
-For webhook delivery, see [relay setup](#webhook-delivery-the-relay). The Pi command installs Events, Skills and Server Cards together.
+For webhook delivery, see [relay setup](#webhook-delivery-the-relay). The Pi command installs Apps, Events, Skills, Server Cards and Tasks together. Grok Bot also needs a routine; see [In Grok Bot](#in-grok-bot).
 
 See [Getting started](./getting-started) for host prerequisites and configuration.
 
@@ -122,8 +140,6 @@ mcp_servers:
 plugins:
   entries:
     mcp-events:
-      settings:
-        servers: [feeds]
       allow_gateway_injection: true
 ```
 
@@ -344,6 +360,68 @@ a gateway restart. Checked in Hermes v0.23.4: the hosted button demo by poll,
 and a watch and a wake through Hermes's shared gateway, which the TUI and
 Desktop attach to.
 
+### In Muse Code
+
+Approve the plugin, including its prompt hook, and open a new trusted session.
+By default it watches the public AgentPolyfill feed. Ask "Watch the publicFeed
+source for the next hn.story and tell me when it arrives." With no selection file, recurring discovery checks every eligible Muse user
+connection. A named selection enables only those connections. An empty selection
+enables none. Discovery skips names replaced or disabled by the project and stops
+if the project settings are unreadable or Muse omits the plugin data directory.
+
+```sh
+node tools/muse-grok/select-muse-sources.mjs events tickets # only tickets
+node tools/muse-grok/select-muse-sources.mjs events --clear # none
+node tools/muse-grok/select-muse-sources.mjs events --auto  # remove the selection file
+```
+
+For a recurring or private watch, Muse shows the server, event type and
+filters with a short confirmation phrase. Type that phrase to start the
+watch. The plugin can:
+
+- **Wait for one event,** up to 30 seconds, in the current turn.
+- **Wake the terminal for one alert,** through Muse’s own `monitor` tool. Keep
+  the terminal open. A session started with `--disable-shell` can’t attach
+  the monitor.
+- **Collect recurring notices,** which arrive with your next message.
+
+The wake carries no publisher text; Muse reads the event with the plugin’s
+inbox tool. The short wait and the terminal alert need an event type that
+can be polled with empty arguments.
+
+Muse Code 1.4.25 supports short waits, recurring prompt-hook delivery and private
+terminal alerts. Delivery of a private ticket to the conversation after a terminal
+wake is unverified.
+[Private watch recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-events-wake.mp4)
+· [Muse Events setup and private publishers](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#watch-an-event).
+
+### In Grok Bot
+
+Grok Bot gets events from a watcher you run on your own machine. Create a
+webhook-only routine for your Bot, and give it an instruction such as “Report
+each source, watch and ticket ID in the webhook as a short message here.”
+After `init`, copy the routine’s **POST to** URL and **key** into
+`~/.grok-events/routine.json`, choose your source and watch in `config.json`,
+then try one alert:
+
+```bash
+node polyfills/events/grok-bot/dist/watch.mjs once
+```
+
+For continued alerts, run `follow` instead of `once`, or
+`node polyfills/events/grok-bot/dist/watch.mjs login enable` to start it at
+login on a Mac. The webhook carries the source, watch and event or ticket
+identifiers, and a short title only if you opt in; other event fields stay on
+your machine. A send whose outcome is uncertain is held for you to review.
+Treat the routine URL and key as credentials.
+[Grok Events SECURITY.md](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/grok-bot/SECURITY.md).
+
+Checked in a signed-in Grok Bot: the Bot posted two separate ticket alerts
+from the packaged watcher, one before and one after a restart, with one
+publisher login. The tickets came from a local test publisher.
+[Routine alerts recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-events.mp4)
+· [Grok Events setup](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/grok-bot).
+
 ## What Claude can do with it
 
 The mod gives Claude six tools. You do not call them yourself; you ask in
@@ -410,8 +488,9 @@ header, written out or from `${VAR}`. Copilot's sign-in can't be used, and
 neither can a variable Copilot strips from extensions. See
 [Copilot's limits](#limits).
 
-In Hermes, local commands and URLs with or without headers work, if named
-in `plugins.entries.mcp-events.settings.servers`. The helper opens its own
+In Hermes, local commands and URLs with or without headers work: every
+server in `mcp_servers`, or only those named in
+`plugins.entries.mcp-events.settings.servers`, less `settings.skip`. The helper opens its own
 connection. Servers with `events: true`, `auth: oauth`, disabled entries,
 and entries that take `${VAR}` from Hermes's `.env` are left alone. Client
 certificates, per-user identity headers and legacy SSE aren't supported.

@@ -11,6 +11,8 @@ host are welcome.
   [listed in the community directory](#listing-a-polyfill-in-the-community-directory)
   instead.
 
+For each new polyfill or host adapter, add its formal verification coverage and run the family suite. [Everystate instructions and coverage](tools/formal-verification/README.md)
+
 ## Adding a polyfill
 
 ### 1. Meet the contract
@@ -40,7 +42,7 @@ polyfills/<extension>/
 ```
 
 - `<extension>` is the extension's short name: `apps`, `events`, `skills`,
-  `server-cards`, `ard`.
+  `server-cards`, `tasks`, `files`, `ard`.
 - `core/` holds what doesn't depend on the host: the protocol, the spec's
   client rules and the tests for each rule. A polyfill for a single host can
   start without it.
@@ -89,11 +91,12 @@ is a complete example of one adapter. Inside an adapter's folder:
 - **A marketplace plugin's name** is unique in this repository. The same
   name is used in the marketplace entries, in release tags and in the
   workflow files. Existing polyfill and plugin names: `mcp-events`,
-  `mcp-apps-cli`, `mcp-skills`, `mcp-server-cards`, `ard-discovery`,
+  `mcp-apps-cli`, `mcp-skills`, `mcp-server-cards`, `mcp-tasks`, `mcp-files`, `ard-discovery`,
   `agent-polyfill`, `polyfill-author`.
-- **No large files in git.** Nothing over about 1 MB, unless the plugin or its
-  tests can't work without it. Attach videos and other large media to a
-  release instead, and link them from the README.
+- **No large files on `main`.** Nothing over about 1 MB, unless the plugin or
+  its tests can't work without it. Adding the marketplace clones `main`, so
+  everyone who installs a polyfill downloads each file in it. Recordings (GIF
+  and MP4) go on the `media` branch instead; see [Recordings](#recordings).
 - **Licences.** The repository is Apache-2.0 ([LICENSE](LICENSE)), and so is
   every contribution. Don't add another copy of the licence. Do keep the
   notices of third-party code the polyfill ships (a
@@ -122,7 +125,11 @@ It states:
     the two-step form: `/plugin marketplace add idosal/AgentPolyfill`, then
     `/plugin install <plugin>@agent-polyfill`.
   - In Codex:
-    `codex plugin marketplace add idosal/AgentPolyfill && codex plugin add <plugin>@agent-polyfill`.
+    `codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add <plugin>@agent-polyfill`.
+    The two `--sparse` paths are the Codex catalog and the polyfills. Keep
+    them: without them Codex 0.172 clones every branch of the repository with
+    its whole history. From a clone, pass the path alone, since `--sparse`
+    works only with a Git source.
   - In Pi: lead with `pi install git:github.com/idosal/AgentPolyfill`, which
     installs Apps, Events, Skills, Server Cards and Tasks together. For one form alone,
     clone `https://github.com/idosal/AgentPolyfill.git`, enter `AgentPolyfill`,
@@ -341,6 +348,41 @@ claude plugin validate polyfills/<extension>/<host>/<plugin subfolder>
 Run the polyfill's tests, and run it once in the real host against a
 server you didn't write. Say in the pull request what you ran and what you
 saw.
+
+## Recordings
+
+Demo recordings (GIF and MP4) are kept on the
+[`media` branch](https://github.com/idosal/AgentPolyfill/tree/media), not on
+`main`, and CI fails if one is added to `main`. The exception is the videos the
+host kit packs, in `docs/media/demos/muse-grok/`. On the `media` branch a
+recording has the path a README would give it on `main`, for example
+`docs/media/demos/<name>.gif`.
+
+- **Embed a GIF** by its raw address:
+  `https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/<name>.gif`.
+- **Link a video** by its page on the branch:
+  `https://github.com/idosal/AgentPolyfill/blob/media/docs/media/demos/<name>.mp4`.
+- **A still** (JPEG, PNG or WebP) stays on `main`, beside the page that shows
+  it.
+
+To add or replace a recording, commit it to the `media` branch: open a pull
+request against `media` from a branch that starts at `media` (not at `main`),
+or, with push access, from a clone:
+
+```bash
+git fetch origin media
+git worktree add ../agentpolyfill-media media
+cp <name>.gif ../agentpolyfill-media/docs/media/demos/
+git -C ../agentpolyfill-media add docs/media
+git -C ../agentpolyfill-media commit -m "Add the <name> recording"
+git -C ../agentpolyfill-media push origin media
+```
+
+The website downloads its videos from one commit of that branch and checks
+each against a SHA-256. Both are recorded in `site/media.json`: `store` names
+the commit, and each video has its `sha256`. After changing a video the site
+shows, set both in the same pull request to `main`
+(`site/scripts/media.mjs` describes each step in its header).
 
 ## Bringing a polyfill to another host
 

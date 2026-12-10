@@ -18,15 +18,25 @@ pub(crate) fn quantize(c: i32) -> i32 {
     let q = |v: i32| (js_round(v as f64 / 17.0) * 17.0).min(255.0) as i32;
     (q((c >> 16) & 255) << 16) | (q((c >> 8) & 255) << 8) | q(c & 255)
 }
-pub(crate) fn quant(c: i32) -> i32 { if c < 0 { c } else { quantize(c) } }
 pub(crate) fn near(a: i32, b: i32, tol: i32) -> bool {
     if a < 0 || b < 0 { return a == b; }
     [16, 8,
                     0].into_iter().all(|s|
             (((a >> s) & 255) - ((b >> s) & 255)).abs() <= tol)
 }
-pub(crate) fn terminal(c: i32, page: i32) -> i32 {
-    if near(c, page, 10) { -1 } else { quant(c) }
+#[derive(Clone, Copy)]
+pub(crate) struct UiColors {
+    pub page: i32,
+    pub truecolor: bool,
+}
+impl UiColors {
+    pub fn foreground(self, c: i32) -> i32 {
+        if self.truecolor || c < 0 { c } else { quantize(c) }
+    }
+    pub fn background(self, c: i32) -> i32 {
+        let default = if self.truecolor { c == self.page } else { near(c, self.page, 10) };
+        if default { -1 } else { self.foreground(c) }
+    }
 }
 pub(crate) fn hex(c: i32) -> String {
     if c < 0 { String::new() } else { format!("#{c:06x}") }

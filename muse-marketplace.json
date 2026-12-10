@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "source": "local",
+  "plugins": [
+    {
+      "name": "ard-discovery",
+      "version": "0.1.1",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/ard/codex/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:bc34052dbfb9a7d62e7274d020f20732783ed9d25087e34c458ffa51a0df287a"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-server-cards",
+      "version": "0.1.1",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/server-cards/codex/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:fde0f6adc01c800bed6620b66740c9d27c2e9e50a3632e28a2f216d7768601dd"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-skill-reference",
+      "version": "0.4.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/skills/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:288f2e4f9f176faae65d7d43e0cb66153928598a936553c982996136130d52f3"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-event-monitor",
+      "version": "0.2.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/events/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:095f77979d8b88d4d865305d5240e74c2a601ab3ea9fcb9ca3a8ce9246fd6069"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-task-monitor",
+      "version": "0.1.3",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/tasks/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:eb65a913ea387cfba748a3774480ef397b4b5cbfda19fa2fbbe8a2d275813b58"
+      },
+      "availability": {
+        "status": "available"
+      }
+    },
+    {
+      "name": "mcp-files",
+      "version": "0.1.0",
+      "install": {
+        "transport": "local-path",
+        "source": "polyfills/files/muse/plugin"
+      },
+      "integrity": {
+        "digest": "sha256:df43dbd9afd5a6b9a9e5a9288b8dc3f8751d9ee4b71f6079fa033fbc84154bae"
+      },
+      "availability": {
+        "status": "available"
+      }
+    }
+  ]
+}

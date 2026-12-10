@@ -145,8 +145,13 @@ export async function handleMcpRequest(
     opts: {
         off: boolean;
         callTool: (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+        /** Another tool surface, such as the hosted multi-tenant hub's. Defaults to this Worker's. */
+        tools?: readonly ToolDefinition[];
+        instructions?: string;
+        serverName?: string;
     }
 ): Promise<Response> {
+    const tools = opts.tools ?? TOOLS;
     let msg: Record<string, unknown>;
     try {
         const parsed = JSON.parse(raw);
@@ -176,8 +181,8 @@ export async function handleMcpRequest(
         return jsonRpcOk(id, {
             protocolVersion: requestedVersion,
             capabilities: { tools: {} },
-            serverInfo: { name: 'mcp-events-grok-bot', version: '0.1.0' },
-            instructions: opts.off ? STAND_DOWN_INSTRUCTIONS : HUB_INSTRUCTIONS
+            serverInfo: { name: opts.serverName ?? 'mcp-events-grok-bot', version: '0.1.0' },
+            instructions: opts.off ? STAND_DOWN_INSTRUCTIONS : opts.instructions ?? HUB_INSTRUCTIONS
         });
     }
 
@@ -186,7 +191,7 @@ export async function handleMcpRequest(
     }
 
     if (method === 'tools/list') {
-        return jsonRpcOk(id, { tools: opts.off ? [] : TOOLS });
+        return jsonRpcOk(id, { tools: opts.off ? [] : tools });
     }
 
     if (method === 'tools/call') {
@@ -201,7 +206,7 @@ export async function handleMcpRequest(
         const args = typeof params.arguments === 'object' && params.arguments !== null && !Array.isArray(params.arguments)
             ? (params.arguments as Record<string, unknown>)
             : {};
-        if (!TOOLS.some((t) => t.name === name)) {
+        if (!tools.some((t) => t.name === name)) {
             return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
         }
         const result = await opts.callTool(name, args);

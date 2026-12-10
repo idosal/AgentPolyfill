@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { defineConfig } from 'vitepress'
 
 const repo = 'https://github.com/idosal/AgentPolyfill'
@@ -11,8 +11,18 @@ const ogVersion = createHash('sha256')
   .digest('hex')
   .slice(0, 12)
 const ogImage = `${site}/og.jpg?v=${ogVersion}`
+// A recording from the repository keeps its file name when it is recorded
+// again, so Recording.vue puts its hash in the URL, as it does for the cuts: a
+// browser, or the video Worker's cache in a data centre, that kept the old one
+// fetches the new one. scripts/media.mjs copies these files in before a build.
+const mediaDir = new URL('../public/media/', import.meta.url)
+const mediaVersions = Object.fromEntries(
+  readdirSync(mediaDir)
+    .filter((file) => /\.(mp4|jpg)$/.test(file))
+    .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
+)
 const description =
-  'Plugins for MCP Events, Skills, Server Cards and Apps, with optional Agentic Resource Discovery.'
+  'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery.'
 
 export default defineConfig({
   lang: 'en',
@@ -32,7 +42,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill: polyfills for agent protocols. Bring more of MCP to the clients you already use. Plugins add Apps, Skills, Events, Server Cards and ARD to Claude Code and Codex.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Run the latest agent protocols and extensions in the clients you already use, before they support them. An MCP App runs alongside the headline.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],
@@ -46,7 +56,10 @@ export default defineConfig({
 
   // The community directory lives at the repository's root
   // (../community/polyfills.json); let the dev server read it.
-  vite: { server: { fs: { allow: ['..'] } } },
+  vite: {
+    server: { fs: { allow: ['..'] } },
+    define: { __MEDIA_VERSIONS__: JSON.stringify(mediaVersions) },
+  },
 
   // Each page's Markdown copy, written by scripts/agents.mjs after the build.
   transformHead({ pageData, assets }) {
@@ -74,22 +87,15 @@ export default defineConfig({
       { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security)' },
       {
         text: 'Polyfills',
-        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|a2a|tasks)',
+        activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
         items: [
-          {
-            text: 'MCP extensions',
-            items: [
-              { text: 'Events', link: '/guide/events' },
-              { text: 'Skills', link: '/guide/skills' },
-              { text: 'Server Cards', link: '/guide/server-cards' },
-              { text: 'Apps', link: '/guide/apps' },
-              { text: 'Tasks', link: '/guide/tasks' },
-            ],
-          },
-          {
-            text: 'Beyond MCP',
-            items: [{ text: 'A2A delegation', link: '/guide/a2a' }, { text: 'ARD discovery', link: '/guide/ard' }],
-          },
+          { text: 'Events', link: '/guide/events' },
+          { text: 'Skills', link: '/guide/skills' },
+          { text: 'Server Cards', link: '/guide/server-cards' },
+          { text: 'Apps', link: '/guide/apps' },
+          { text: 'Tasks', link: '/guide/tasks' },
+          { text: 'ARD discovery', link: '/guide/ard' },
+          { text: 'Files (experimental)', link: '/guide/files' },
         ],
       },
       {
@@ -122,11 +128,9 @@ export default defineConfig({
             { text: 'Server Cards', link: '/guide/server-cards' },
             { text: 'Apps', link: '/guide/apps' },
             { text: 'Tasks', link: '/guide/tasks' },
+            { text: 'ARD discovery', link: '/guide/ard' },
+            { text: 'Files (experimental)', link: '/guide/files' },
           ],
-        },
-        {
-          text: 'Beyond MCP',
-          items: [{ text: 'A2A delegation', link: '/guide/a2a' }, { text: 'ARD discovery', link: '/guide/ard' }],
         },
         {
           text: 'Build',

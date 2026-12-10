@@ -41,7 +41,7 @@ extension, which these hosts don't support natively yet:
 ```
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-server-cards@agent-polyfill
 ```
 
@@ -73,9 +73,21 @@ copilot plugin install mcp-server-cards@agent-polyfill
 hermes plugins install idosal/AgentPolyfill/polyfills/server-cards/hermes/plugin --enable
 ```
 
+```bash [Muse Code]
+# From the root of a clone
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-server-cards@agent-polyfill
+muse plugins approve mcp-server-cards
+```
+
+```bash [Grok Bot]
+# From the root of a clone; nothing is installed in Grok
+node polyfills/server-cards/grok-bot/skills/server-card-connector/scripts/card-to-connector.mjs neon.com
+```
+
 :::
 
-After installation, start a new session and ask for a domain’s MCP servers. The Pi command installs Events, Skills and Server Cards together.
+After installation, start a new session and ask for a domain’s MCP servers. The Pi command installs Apps, Events, Skills, Server Cards and Tasks together.
 
 See [Getting started](./getting-started) for host prerequisites and configuration.
 
@@ -91,6 +103,8 @@ Nothing to set up. Start your host:
 - **Antigravity:** the App or `agy`.
 - **Copilot CLI:** `copilot`.
 - **Hermes:** `hermes`.
+- **Muse Code:** a new trusted Muse session.
+- **Grok Bot:** ask the private team discovery skill if installed, or run the terminal helper above.
 
 Ask:
 
@@ -115,6 +129,11 @@ Then add **Neon Docs** (no sign-in):
   session to connect it. `hermes mcp remove neon-docs`, then `/reload-mcp`,
   removes it again. If the result calls for OAuth, use
   `hermes mcp login <name>` before reloading.
+- **Muse Code:** Muse shows a quoted `muse mcp add` command. Review it and
+  run it yourself. `muse mcp remove <name>` removes it again.
+- **Grok Bot:** enter the printed name and URL in **Connect apps → Add a
+  custom connector**, or send the reviewed draft described in
+  [In Grok Bot](#in-grok-bot).
 
 For one behind a sign-in, ask about
 buildkite.com; once it's added, the host asks you to sign in (in Claude Code,
@@ -276,6 +295,43 @@ you to run `hermes mcp login <name>` before reloading; the plugin never signs in
 recorded in `added.json`. If you edited it, use Hermes's own remove command.
 Removal leaves environment variables and OAuth tokens alone; `/reload-mcp`
 disconnects the server.
+
+### In Muse Code
+
+Ask which MCP servers a domain publishes and pick one. Muse shows the
+endpoint, headers and a quoted `muse mcp add` command. The plugin never adds
+a server itself: you review the command and run it. It refuses a name Muse
+already has, and SSE remotes. A secret becomes an
+environment-variable reference, such as `--bearer-token-env-var VAR`; supply
+the value through Muse. The card isn’t compared with the live server (S-3).
+
+Checked in Muse Code 1.4.25: Buildkite’s card read and its endpoint shown.
+Check what access a server grants against the publisher’s own documentation.
+[Card lookup recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-cards.mp4)
+· [Muse conformance notes](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/muse/docs/conformance.md).
+
+### In Grok Bot
+
+The private team discovery skill instructs Grok to offer matching servers
+and listed public values as chat choices. You can stop at the choice. The standalone
+terminal helper also reads the catalog and prints the suggested name,
+remote URL, header names and OAuth settings. Use `--server <identifier>`
+to pick an entry in the terminal. To install the connector:
+
+- **By hand.** Open **Connect apps → Add a custom connector** and enter the
+  details. Enter any secret directly in that form.
+- **From a draft.** Add `--draft-for BOT_UUID` to the helper command. It prints
+  a proposed message and a link that opens it in that Bot. Review the
+  endpoint and choose Send. Sending asks the Bot to install an account-wide
+  connector.
+  The helper won’t draft a card that needs headers, OAuth or a secret in the
+  URL.
+
+Preparing details or a draft installs nothing. A connector installed from a
+reviewed draft was verified in a signed-in Bot with a receipt from the new
+endpoint. The recording shows only the helper preparing a draft locally.
+[Local draft example](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-server-card-draft.mp4)
+· [Grok setup](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#set-up-grok-bot).
 
 ### A domain that redirects
 
@@ -628,3 +684,5 @@ Server Cards client scenarios.
 On GitHub, in [`polyfills/server-cards/claude-code`](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/claude-code):
 the full [`README.md`](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/server-cards/claude-code/README.md),
 with one row for each client rule and the test that covers it, and interoperability notes.
+Muse Code and Grok Bot are covered in the
+[Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md).

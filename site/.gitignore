@@ -3,4 +3,9 @@ node_modules/
 .vitepress/dist/
 .wrangler/
 # Copied, encoded or downloaded by scripts/media.mjs at build time (see media.json).
+# No video is committed here: they are on the media branch.
 public/media/*.mp4
+public/media/tasks-codex.jpg
+public/media/grok-tasks-badge.jpg
+public/media/grok-tasks-report.jpg
+public/media/grok-skills-in-chat.jpg

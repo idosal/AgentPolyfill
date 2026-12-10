@@ -204,7 +204,10 @@ class SkillsInHermes(unittest.TestCase):
     def test_a_long_server_name_is_asked_about_too(self):
         # Hermes shortens a tool name past 64 characters (mcp__<55>_<8 hex>): the read is still put to the user.
         long_name = "other-server-with-a-name-long-enough-to-clamp"
-        from tools.mcp_tool_schema import mcp_prefixed_tool_name  # Hermes's own naming
+        try:
+            from tools.mcp.schema import mcp_prefixed_tool_name
+        except ImportError:
+            from tools.mcp_tool_schema import mcp_prefixed_tool_name  # Hermes 0.23.4
         tool = mcp_prefixed_tool_name(long_name, "read_resource")
         self.assertNotIn("read_resource", tool, "the name is shortened")
         self.assertEqual(tool, load_plugin().hermes_tool_name(long_name, "read_resource"), "the plugin names it as Hermes does")

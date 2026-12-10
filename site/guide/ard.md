@@ -1,5 +1,5 @@
 ---
-description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, a draft outside MCP) for MCP servers. Install, search approval and limits are listed per host. It's installed separately.
+description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install, search approval and limits are listed per host. It's installed separately.
 ---
 
 # ARD discovery
@@ -40,8 +40,8 @@ install it by name.
 In Pi, name the registry or set `ARD_DISCOVERY_REGISTRY`. Every search asks
 in a Pi dialog, showing the exact query and endpoint; without a UI it is
 refused. For the same reason, ARD is left out of
-`pi install git:github.com/idosal/AgentPolyfill`, which installs Events,
-Skills and Server Cards together. Install ARD separately from a clone.
+`pi install git:github.com/idosal/AgentPolyfill`, which installs Apps,
+Events, Skills, Server Cards and Tasks together. Install ARD separately from a clone.
 
 In OpenCode, name the registry or set `ARD_DISCOVERY_REGISTRY`; with neither,
 nothing is sent. Every search is put to OpenCode's permission rules and asked
@@ -67,6 +67,8 @@ the exact endpoint and query. Session and always cover only that exact query
 to that endpoint; different words ask again. A referral needs a separate
 call and approval; a decline or an unanswerable approval sends no query.
 
+In Muse Code and Grok Bot there is no registry search, so no query is sent.
+
 :::
 
 It implements ARD v0.91 at commit `f073b1ea9b`: §5.1 (domain discovery), §5.3
@@ -81,7 +83,7 @@ It implements ARD v0.91 at commit `f073b1ea9b`: §5.1 (domain discovery), §5.3
 ```
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add ard-discovery@agent-polyfill
 ```
 
@@ -107,6 +109,18 @@ copilot plugin install ard-discovery@agent-polyfill
 
 ```bash [Hermes]
 hermes plugins install idosal/AgentPolyfill/polyfills/ard/hermes/plugin --enable
+```
+
+```bash [Muse Code]
+# From the root of a clone
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install ard-discovery@agent-polyfill
+muse plugins approve ard-discovery
+```
+
+```bash [Grok Bot]
+# From the root of a clone; nothing is installed in Grok
+node polyfills/server-cards/grok-bot/skills/server-card-connector/scripts/card-to-connector.mjs buildkite.com --ard
 ```
 
 :::
@@ -139,6 +153,11 @@ Then ask to add it:
   first question is "Use ARD to discover the MCP servers neon.com publishes."
   Checked in Hermes v0.23.4: discovery of buildkite.com's `ard.json` and card.
   Search and adding are checked by the form's tests only.
+- **Muse Code:** review the `muse mcp add` command Muse shows, and run it
+  yourself.
+- **Grok Bot:** the helper above prints the connector details; enter them in
+  **Connect apps** or send a reviewed draft, as in
+  [Server Cards](./server-cards#in-grok-bot).
 
 To try search, start the demo registry from a clone of the repository (it is a
 demo, not a real registry: it reads the live catalogs of ten publishers and
@@ -289,6 +308,30 @@ Adding needs a separate approval through `ard_add_mcp_server`, using the
 `mcp_servers` in `config.yaml`; `/reload-mcp` connects the server. The
 `ard_remove_mcp_server` tool removes only unchanged entries this plugin added,
 with another approval. Neither operation removes secrets or token files.
+
+### In Muse Code
+
+Domain lookup only. The plugin reads a domain’s `ard.json`, its `rel="ard"`
+links and the AI Catalog, checks each card, and shows a quoted `muse mcp add`
+command for the one you pick. You review the command and run it yourself.
+There is no registry search: `ard_search` isn’t offered, and nothing is sent
+to a registry. Adding follows the [Server Cards rules in Muse](./server-cards#in-muse-code).
+
+Checked in Muse Code 1.4.25: buildkite.com’s directory read, with one
+Buildkite server and its connection options reported.
+[Directory lookup recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-ard.mp4)
+· [Muse conformance notes](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/muse/docs/conformance.md).
+
+### In Grok Bot
+
+The Server Cards team skill also handles ARD domain lookups and offers the
+same chat choices. In the terminal, add `--ard` to the helper to read the
+domain’s ARD directory and links. This adapter supports domain lookup only. The helper prepares connector details or a draft message;
+installing the connector is a separate step in Grok, as described in
+[Server Cards](./server-cards#in-grok-bot). The recording uses a local
+directory fixture.
+[Local directory example](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-ard-draft.mp4)
+· [Grok setup](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#set-up-grok-bot).
 
 ## Settings
 

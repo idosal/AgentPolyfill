@@ -33400,7 +33400,7 @@ var Connection = class {
   async #open(mode, headers, timeoutMs) {
     const client = new Client({ ...this.options.client }, { capabilities: {}, versionNegotiation: { mode } });
     const cfg = this.cfg;
-    const transport = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch()) }) : new StdioClientTransport({
+    const transport = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) }) : new StdioClientTransport({
       command: cfg.command,
       args: cfg.args ?? [],
       // Not this process's whole environment: the small set the MCP SDK passes by

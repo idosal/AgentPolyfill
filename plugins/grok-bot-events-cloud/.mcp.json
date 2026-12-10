@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "agentpolyfill-events-cloud": {
+      "type": "http",
+      "url": "https://agentpolyfill-events-cloud.idosalomon.workers.dev/mcp"
+    }
+  }
+}

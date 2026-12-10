@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const file = join(site, '..', 'community', 'polyfills.json')
-const ours = ['mcp-events', 'mcp-apps-cli', 'mcp-skills', 'mcp-server-cards', 'ard-discovery', 'agent-polyfill', 'polyfill-author']
+const ours = ['mcp-events', 'mcp-apps-cli', 'mcp-skills', 'mcp-server-cards', 'mcp-files', 'ard-discovery', 'agent-polyfill', 'polyfill-author']
 
 let list
 try {

@@ -7,7 +7,7 @@ version, and checks each file against the server's published manifest.
 <a href="https://agentpolyfill.com/media/skills.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/skills.jpg">
-    <img src="../../../docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/skills.gif" alt="Codex lists skills from Hugging Face and asks permission to load one before recommending a model quantization.">
   </picture>
 </a>
 
@@ -306,4 +306,5 @@ against public servers.
 
 [Apache-2.0](../../../LICENSE). Bundled dependencies and their licences are
 listed in [plugin/THIRD_PARTY_LICENSES.txt](plugin/THIRD_PARTY_LICENSES.txt).
-This community plugin is not affiliated with Google or the MCP project.
+AgentPolyfill is an independent community project with no affiliation to the
+maintainers of supported protocols or the vendors of supported hosts.

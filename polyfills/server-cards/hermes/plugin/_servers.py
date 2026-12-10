@@ -7,9 +7,8 @@ uses, so it never reaches further than Hermes would, and further than the user g
 - only servers in ``mcp_servers`` of the profile's ``config.yaml``, as written there, read with
   ``hermes_cli.config.read_raw_config`` (``hermes_cli.config`` is on Hermes's published plugin
   API, ``hermes_cli/data/plugin_api.json``; no plugin call lists the MCP servers);
-- only servers the user named in the plugin's own settings,
-  ``plugins.entries.<plugin>.settings.servers``, which the plugin reads with ``ctx.get_config``
-  (Hermes's documented place for a plugin's settings);
+- if the plugin has a ``servers`` list, only servers it names; a ``skip`` list excludes names.
+  Files and Tasks apply both the raw plugin settings and the values returned by ``ctx.get_config``;
 - a value that takes ``${VAR}`` from Hermes's ``.env`` is never filled in: ``.env`` is where
   Hermes keeps secrets, and the plugin doesn't read them. Such a server is left alone, with the
   reason;
@@ -40,8 +39,8 @@ _FALSE = {"0", "false", "no", "off"}
 
 def boolish(value: Any, default: bool) -> bool:
     """A yes/no setting as Hermes reads one (``true``, ``"on"``, ``1`` …)."""
-    if isinstance(value, bool):
-        return value
+    if isinstance(value, (bool, int, float)):
+        return bool(value)
     if isinstance(value, str):
         v = value.strip().lower()
         if v in _TRUE:
@@ -86,6 +85,26 @@ def names(value: Any) -> list[str]:
     return [str(v) for v in value if isinstance(v, (str, int))] if isinstance(value, list) else []
 
 
+def grant(value: Any) -> Optional[list[str]]:
+    """``settings.servers`` as a limit: ``None`` where it isn't set, so every server in ``mcp_servers`` is used;
+    otherwise only the servers it names (none, for an empty list or anything that isn't a list)."""
+    return None if value is None else names(value)
+
+
+def server_limits(settings: dict, get_config: Callable) -> tuple[Optional[list[str]], list[str]]:
+    """Intersect the file and Hermes grants that exist. A skip in either view excludes the server."""
+    stored = grant(settings.get("servers"))
+    loaded = grant(get_config("servers", None))
+    if stored is None:
+        allowed = loaded
+    elif loaded is None:
+        allowed = stored
+    else:
+        allowed = sorted(set(stored).intersection(loaded))
+    skip = sorted(set(names(settings.get("skip"))).union(names(get_config("skip", None))))
+    return allowed, skip
+
+
 def raw_config() -> dict:
     """The profile's config.yaml as written: no defaults, no ``${VAR}`` filled in (public
     ``hermes_cli.config.read_raw_config``)."""
@@ -126,11 +145,37 @@ def injection_allowed(config: dict, plugin_id: str) -> bool:
     return isinstance(entry, dict) and entry.get("allow_gateway_injection") is True
 
 
+def _enabled(cfg: dict) -> bool:
+    try:
+        try:
+            from tools.mcp.common import mcp_server_enabled
+        except ImportError:
+            from tools.mcp_tool_common import mcp_server_enabled  # Hermes 0.23.4
+    except ImportError:
+        # Unknown explicit flags cannot grant a connection without Hermes's reader.
+        return boolish(cfg.get("enabled"), cfg.get("enabled") is None) and not boolish(
+            cfg.get("disabled"), cfg.get("disabled") is not None)
+    return mcp_server_enabled(cfg)
+
+
+def _stdio_refusal(name: str, cfg: dict) -> Optional[str]:
+    try:
+        try:
+            from tools.mcp.config import _filter_suspicious_mcp_servers
+        except ImportError:
+            from tools.mcp_tool_config import _filter_suspicious_mcp_servers  # Hermes 0.23.4
+        if name in _filter_suspicious_mcp_servers({name: cfg}):
+            return None
+        return "Hermes rejected this server in its pre-spawn validation"
+    except Exception:
+        return "Hermes's pre-spawn validation is unavailable for this local server"
+
+
 def parse_server(name: str, cfg: Any) -> dict | str:
     """One ``mcp_servers`` entry as the polyfill's client takes it, or why it is left out."""
     if not isinstance(cfg, dict):
         return "its configuration is not a mapping"
-    if not boolish(cfg.get("enabled"), True) or boolish(cfg.get("disabled"), False):
+    if not _enabled(cfg):
         return "it is switched off in Hermes (enabled: false)"
     auth = cfg.get("auth")
     if (isinstance(auth, str) and auth.strip().lower() == "oauth") or isinstance(cfg.get("oauth"), dict):
@@ -139,18 +184,21 @@ def parse_server(name: str, cfg: Any) -> dict | str:
     if cfg.get("client_cert") or cfg.get("client_key"):
         return "it needs a client certificate (mTLS), which this plugin's own connection does not present"
     if isinstance(cfg.get("command"), str) and cfg["command"].strip():
-        args = [str(a) for a in cfg.get("args") or [] if isinstance(a, (str, int, float))]
+        args = cfg.get("args") or []
+        if not isinstance(args, list) or not all(type(a) in (str, int, float) for a in args):
+            return "its local server arguments are not a list of strings or numbers"
+        args = [str(a) for a in args]
         out: dict[str, Any] = {"command": str(cfg["command"]), "args": args}
         env = _strings(cfg.get("env"))
         if env:
             out["env"] = env
         if isinstance(cfg.get("cwd"), str) and cfg["cwd"].strip():
             out["cwd"] = cfg["cwd"]
-        unresolved = sorted({m.group(0) for v in [out["command"], *args, *env.values()] for m in _UNRESOLVED.finditer(v)})
+        unresolved = sorted({m.group(0) for v in [out["command"], *args, *env.values(), str(out.get("cwd", ""))] for m in _UNRESOLVED.finditer(v)})
         if unresolved:
             return (f"its command or env takes {', '.join(unresolved)} from Hermes's .env, where Hermes keeps secrets, "
                     "and this plugin doesn't read them; Hermes's own connection still works")
-        return out
+        return _stdio_refusal(name, cfg) or out
     if isinstance(cfg.get("url"), str) and cfg["url"].strip():
         url = str(cfg["url"]).strip()
         transport = str(cfg.get("transport") or "").strip().lower()
@@ -174,18 +222,21 @@ def parse_server(name: str, cfg: Any) -> dict | str:
     return "its transport is not supported (only stdio and streamable HTTP are)"
 
 
-def read_servers(plugin_id: str, granted: list[str], *,
+def read_servers(plugin_id: str, granted: Optional[list[str]], *,
+                 skip: Optional[list[str]] = None,
                  standdown: Optional[Callable[[str, dict], Optional[str]]] = None,
                  servers: Optional[dict] = None) -> tuple[dict, dict]:
     """``(servers, skipped)``: the servers this plugin may connect to, and why each other one is left out.
 
-    ``granted`` is ``settings.servers`` (``ctx.get_config("servers")``). ``servers`` is for tests;
+    ``granted`` is ``settings.servers`` (``grant(ctx.get_config("servers"))``): ``None`` means every server, a list
+    only those. ``skip`` is ``settings.skip``: servers never used. ``servers`` is for tests;
     by default it is ``mcp_servers`` of the profile's config.yaml as written. Servers that portable
     plugin packages or a managed overlay bring are not in it, and are not used."""
     if servers is None:
         raw = raw_config().get("mcp_servers")
         servers = raw if isinstance(raw, dict) else {}
-    allowed = set(granted)
+    allowed = None if granted is None else set(granted)
+    never = set(skip or [])
     out: dict[str, dict] = {}
     skipped: dict[str, str] = {}
     for name, cfg in (servers or {}).items():
@@ -196,9 +247,11 @@ def read_servers(plugin_id: str, granted: list[str], *,
             if why:
                 skipped[name] = why
                 continue
-        if name not in allowed:
-            skipped[name] = (f"it is not named for this plugin: add it to plugins.entries.{plugin_id}.settings.servers "
-                             "in Hermes's config.yaml")
+        if name in never:
+            skipped[name] = f"plugins.entries.{plugin_id}.settings.skip excludes it"
+            continue
+        if allowed is not None and name not in allowed:
+            skipped[name] = f"plugins.entries.{plugin_id}.settings.servers limits which servers this plugin can use"
             continue
         parsed = parse_server(name, cfg)
         if isinstance(parsed, str):

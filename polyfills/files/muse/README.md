@@ -1,0 +1,151 @@
+# mcp-files for Muse Code (experimental)
+
+Some MCP tools make a file: an export, a report, an edited document. With this plugin,
+the file is saved on your computer and Muse is told where. The plugin doesn't put its
+contents in the conversation. You approve each call by typing a short phrase.
+
+> [!WARNING]
+> **The extension this implements is a draft.** MCP calls its stage
+> [Experimental](https://modelcontextprotocol.io/extensions/overview#extension-lifecycle):
+> it can change at any time, without notice. When it does, this plugin and the
+> servers that work with it may stop working together until both follow.
+
+It implements the **download** side of the File Uploads and Downloads extension
+(`io.modelcontextprotocol/files`), as written in
+[`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
+doesn't send files. Muse Code 1.4.25 doesn't support the extension itself.
+
+## Install
+
+Requires Muse Code 1.4.25 or newer and Node 22.18 or newer on Muse's `PATH`. The plugin
+is in AgentPolyfill's Muse catalog and install kit, installed only by name, because the
+draft can change. From the root of a clone:
+
+```sh
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-files@agent-polyfill
+muse plugins approve mcp-files
+```
+
+`approve` enables the hooks that show the question and record your typed phrase.
+Start a new trusted session afterwards.
+
+With no selection file, the plugin checks every eligible Muse user connection. A named selection limits discovery to those names. An empty
+selection disables discovery. If Muse omits the plugin data directory, the plugin
+uses no connections.
+
+```sh
+node tools/muse-grok/select-muse-sources.mjs files shop    # only shop
+node tools/muse-grok/select-muse-sources.mjs files --clear # none
+node tools/muse-grok/select-muse-sources.mjs files --auto  # remove the selection file
+```
+
+The install kit supports `node tools/muse-grok/install-muse.mjs files --approve`.
+
+To remove it, run `muse plugins remove mcp-files --delete-data`, which also deletes saved
+files kept in the plugin's folder.
+
+## Use
+
+Ask for a file from an eligible connection that offers the extension, on protocol revision
+2026-07-28:
+
+> Export the October orders from shop as a file.
+
+| Tool | What it does |
+|---|---|
+| `list_file_servers` | Lists eligible user connections that offer the extension, with their tools, and the others with why each was left alone. |
+| `describe_file_tool` | Shows one tool's description and input schema. |
+| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+
+Muse's MCP client can't put a question to you for a plugin, so the first `call_file_tool`
+calls nothing. It returns the question, with the server, the tool, every argument, the
+limits and the folder, and a phrase such as `save shop export_orders 4821936`. The plugin's
+hook shows you both in Muse's terminal, whatever the model repeats. Type the phrase as
+your next message. The model then makes the same call again, and the tool runs once.
+
+Type the phrase as a whole message. Leading and trailing whitespace and repeated
+whitespace between words are ignored. Other text leaves an unanswered question open.
+After you approve, a different message delivered to the hook takes your yes back.
+Asking the same unanswered question again returns the same phrase.
+
+A yes covers one call in this session, with the displayed arguments, server entry and
+download settings. The 15 minutes start when the question is issued. The final check
+includes the instant exactly 15 minutes later. Each new question gets seven random
+digits. The plugin keeps a record of issued numbers across all sessions in this data
+folder. Muse's own approval for `call_file_tool` also applies.
+
+To try it without a server of your own, run the test server from the clone and add it to
+Muse:
+
+```sh
+node polyfills/files/codex/test/fixture-files-server.mjs --http 8931
+muse mcp add shop --user --url http://127.0.0.1:8931/mcp
+```
+
+## Settings
+
+Muse gives a plugin none of your environment. Settings go in `settings.json` in the
+plugin's folder (`muse/plugins/data/mcp-files/` in your data folder, normally
+`~/.local/share`), as strings:
+
+```json
+{ "MCP_FILES_MAX_MB": "50", "MCP_FILES_ORIGINS": "https://files.example.com" }
+```
+
+`MCP_FILES_OFF`, `MCP_FILES_DIR`, `MCP_FILES_MAX_MB`, `MCP_FILES_ORIGINS`, `MCP_FILES_SKIP`
+and `MCP_FILES_CONNECT_TIMEOUT_MS` do what they do [in Codex](../codex/README.md#settings).
+A `settings.json` that can't be read turns the plugin off. Saved files go to `downloads/`
+in the plugin's folder unless `MCP_FILES_DIR` says otherwise.
+
+The plugin reads the settings and selected server table on each call and again before
+using a yes. A change to the server entry, skip list, origins, size limit, destination or
+connection timeout requires fresh consent. Changes observed in the selected-server table
+also retire this session's question. A server that sees either off switch clears
+outstanding questions across all sessions. On startup, the server keeps unanswered
+questions and approvals typed while no registered plugin server was alive. This lets
+the next `muse exec --session-id` run use a phrase typed between runs in the same
+session. An approval typed while a plugin server was alive expires at the next
+server startup in the same plugin data folder.
+While off, a delivered prompt withdraws that session's question, including a previously
+typed yes. If a prompt hook cannot write to the database, the session needs a new phrase.
+
+## Servers and limits
+
+- **A server runs twice.** The plugin opens a connection of its own to each eligible
+  server that offers MCP Files, because Muse's doesn't declare it. A local server is
+  started a second time, with the MCP SDK's default environment (`PATH`, `HOME`, `USER`
+  and a few others) and its own `env`.
+- **Discovery uses Muse user settings.** The plugin skips user connections that a
+  project replaces or disables, Muse-managed sign-ins, and entries requiring environment
+  substitution. Unreadable project settings or an enterprise policy disable discovery.
+  The plugin never reads Muse's stored sign-ins.
+- **Muse's approval of the server's own tools doesn't apply.** A call this plugin makes
+  goes through its own phrase instead.
+- The limits on files, arguments and what a server can put in its answer are
+  [the same as in Codex](../codex/README.md#limits).
+- The packaged-process tests exercise the current server and hooks over Muse's stdio
+  interfaces. Interactive use of this revision, hosted models and Windows are unverified.
+
+[`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
+[`docs/conformance.md`](docs/conformance.md) has the checks.
+
+## Development
+
+```bash
+for d in tasks/core files/core files/muse; do npm ci --prefix polyfills/$d; done
+cd polyfills/files/muse
+npm run typecheck
+npm run build       # plugin/dist (committed)
+npm test
+node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/server.ts --entry src/prompt-hook.ts --entry src/question-hook.ts --bundle dist/server.mjs
+```
+
+The shared client is [`../core`](../core). The connection reader is the Events plugin's
+[`muse-config.ts`](../../events/muse/src/muse-config.ts).
+
+## Licence
+
+Apache-2.0. The bundle includes third-party code under its own licences:
+[`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt).

@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -474,7 +475,7 @@ def remove_directory(host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("host", choices=HOSTS)
+    parser.add_argument("host", choices=(*HOSTS, "grok-bot"))
     parser.add_argument("--name", help="Local MCP server name for this agent")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--remove", action="store_true", help="Disconnect an agent, or remove an empty directory")
@@ -485,6 +486,26 @@ def main():
     auth.add_argument("--serve-credentials", metavar="EXECUTABLE", help="Use this A2A Serve pairing helper")
     args = parser.parse_args()
     try:
+        if args.host == "grok-bot":
+            if not args.url or args.remove or args.tasks:
+                parser.error("Use install grok-bot --url URL on the Bot computer. Remove the connector in Connect apps.")
+            origin(args.url)
+            name = args.name or "a2a-agent"
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{0,47}", name):
+                parser.error("Choose a short lowercase connector name starting with a letter.")
+            url = args.url.rstrip("/")
+            key = hashlib.sha256(url.encode()).hexdigest()
+            state = Path.home() / ".local/state/agentpolyfill-a2a/grok-bot" / name / key
+            print("Add this account-wide Command connector in Connect apps. Before delegating, open "
+                  "Settings → Permissions → Always ask and add this rule using the connector's display name:\n"
+                  f"Always ask me before {name} calls delegate, reply_to_agent, or cancel_delegation. "
+                  "Show the message or answer and wait for my approval each time.\n"
+                  "On the first delegation, expand Details and check the destination and message before choosing Allow. "
+                  "To uninstall, remove the connector and its rule.", file=sys.stderr)
+            print(json.dumps({"name": name, "command": sys.executable, "args": [
+                "-m", "agentpolyfill_a2a.server", "--grok-bot", "--url", url, "--state-dir", str(state),
+                *credential_args(args.serve_credentials, args.bearer_file)]}, indent=2))
+            return
         if (args.url and not args.name) or (args.name and not args.url and not args.remove):
             parser.error("Use a host alone to install, or supply --name with --url or --remove.")
         if (args.bearer_file or args.serve_credentials) and not args.url:

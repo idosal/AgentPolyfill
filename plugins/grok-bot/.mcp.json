@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "agentpolyfill-skills": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "skills"
+      ]
+    },
+    "agentpolyfill-tasks": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "tasks"
+      ],
+      "env": {
+        "TASKS_PUBLISHER": "${TASKS_PUBLISHER}",
+        "TASKS_TOOL": "${TASKS_TOOL}",
+        "TASKS_CHAT_CHOICES": "${TASKS_CHAT_CHOICES}"
+      }
+    },
+    "agentpolyfill-discovery": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/agentpolyfill-grok.mjs",
+        "discovery"
+      ]
+    }
+  }
+}

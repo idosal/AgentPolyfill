@@ -433,7 +433,9 @@ export class WatchManager {
 
     notice(text: string, watch?: string): void {
         try {
-            this.spool.append({ kind: 'notice', text, watch });
+            const server = watch && this.watches.find(w => w.id === watch)?.server;
+            const grant = server && this.connections.get(server)?.publisherAccess;
+            this.spool.append({ kind: 'notice', text, watch, ...(grant && {server, publisherGrant:grant.id}) });
         } catch {
             this.#log('a notice could not be written to the session\'s event store');
         }
@@ -480,6 +482,8 @@ export class WatchManager {
     async #deliver(w: Watch, o: Occurrence, cursor: string | null | undefined | typeof KEEP): Promise<void> {
         if (!o || typeof o.eventId !== 'string' || o.eventId.length > 512) return;
         // Nothing is taken from a server the host has withdrawn from this session (and so nothing is acknowledged).
+        const access = this.connections.get(w.server)?.publisherAccess;
+        access?.check();
         if (this.#withdrawn.has(w.server)) throw new LocalError('its server is not available in this session');
         // A session that no longer runs this project's watches takes nothing (and so acknowledges nothing).
         if (!this.#stillOwner()) throw new LocalError('another session runs this project\'s watches now');
@@ -505,7 +509,7 @@ export class WatchManager {
             const meta = (o as { _meta?: unknown })._meta;
             // Written down first, and only then marked seen: if the write throws, the delivery is retried.
             // The event's name is the watch's own (the server's copy of it is not repeated).
-            this.spool.append({ kind: 'event', watch: w.id, server: w.server, event: w.event, eventId: secrets.scrub(o.eventId), timestamp: isoDate(o.timestamp), data, ...(typeof meta === 'object' && meta !== null && !Array.isArray(meta) ? { meta: secrets.scrubDeep(meta as Json) } : {}), note: w.note });
+            this.spool.append({ kind: 'event', ...(access && {publisherGrant: access.id}), watch: w.id, server: w.server, event: w.event, eventId: secrets.scrub(o.eventId), timestamp: isoDate(o.timestamp), data, ...(typeof meta === 'object' && meta !== null && !Array.isArray(meta) ? { meta: secrets.scrubDeep(meta as Json) } : {}), note: w.note });
             w.seen.push(o.eventId);
             if (w.seen.length > SEEN_LIMIT) w.seen.splice(0, w.seen.length - SEEN_LIMIT);
             w.events++;

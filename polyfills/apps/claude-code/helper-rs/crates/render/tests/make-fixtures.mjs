@@ -9,6 +9,9 @@ import * as pixels from '../../../../mod/helper/test/pixels.mjs';
 import * as sceneHelpers from '../../../../mod/helper/test/scene.mjs';
 import { canvasIsPhoto, parseCssColor } from '../../../../mod/helper/render.mjs';
 
+import { terminalGlyphs } from '../../../../mod/helper/glyphs.mjs';
+
+const segmenter = new Intl.Segmenter();
 const dir = new URL('./fixtures/', import.meta.url);
 mkdirSync(dir, { recursive: true });
 function unicode() {
@@ -45,7 +48,7 @@ async function capture(name,body) {
   const render=(img,texts,opts)=>{
     const {memory,painter,...options}=opts;options.now ??= clock;clock=options.now+100;
     const expected=oracle.composeFrame(img,texts,{...options,memory,painter});
-    frames.push({label,image:saveImage(img),texts:JSON.parse(JSON.stringify(texts)),options,memory:id(memories,memory,'m'),painter:id(painters,painter,'p'),expected});return expected;
+    frames.push({label,image:saveImage(img),texts:texts.map(line => /[^\x20-\x7e]/.test(line.t) ? {...line, glyphs:terminalGlyphs(line.t, segmenter)} : line),options,memory:id(memories,memory,'m'),painter:id(painters,painter,'p'),expected});return expected;
   };
   await body(render,(name,fn)=>{label=name;fn();},oracle);
   writeFileSync(new URL(`${name}.json`,dir),JSON.stringify({name,frames}));
@@ -64,7 +67,7 @@ await capture('edges',(render,test)=>{
     const img=page(192,96,[22,22,22]);
     const texts=[
       {x:-4,cy:8,t:'ab界🙂e\u0301\u200d\u{e0100}\t\u007f Z',color:'rgba(244.5, 20.5, 80.5, 0.4)',bold:true,dim:true},
-      {x:4,cy:24,t:'caret',color:'color(srgb 0.17 0.8 1 / 0.7)',caret:5},
+      {x:4,cy:24,t:'界👩‍💻e\u0301Z',color:'color(srgb 0.17 0.8 1 / 0.7)',caret:5},
       {x:4,cy:40,t:' inverse ',color:'#fed8',inverse:true,dim:true,bold:true,maxX:140},
       {x:3.9,cy:56,t:'spaces   end',color:'#abc',caret:2},
       {x:0,cy:-0.1,t:'offscreen',color:'red'},

@@ -7,7 +7,7 @@ You choose the registry, and Codex shows you a form before every search.
 <a href="https://agentpolyfill.com/media/ard.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/ard.jpg">
-    <img src="../../../docs/media/demos/ard.gif" alt="Claude Code finds Buildkite’s MCP server by domain, then asks permission to search a local ARD registry.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/ard.gif" alt="Claude Code finds Buildkite’s MCP server by domain, then asks permission to search a local ARD registry.">
   </picture>
 </a>
 
@@ -52,7 +52,7 @@ in [Spec and conformance](#spec-and-conformance).
 In a terminal:
 
 ```bash
-codex plugin marketplace add idosal/AgentPolyfill && codex plugin add ard-discovery@agent-polyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add ard-discovery@agent-polyfill
 ```
 
 With the marketplace already added, `codex plugin add ard-discovery@agent-polyfill`

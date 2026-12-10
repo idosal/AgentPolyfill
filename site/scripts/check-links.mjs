@@ -6,8 +6,8 @@
 //                                                page and asset must answer 200
 //
 // Links to other sites are listed, not fetched (GitHub links answer 404 while the
-// repository is private). With SITE_MEDIA=optional (CI), the launch video and the
-// cuts, which are not in git (see media.json), are listed if missing, not failed.
+// repository is private). With SITE_MEDIA=optional, the videos a build
+// downloads (see media.json) are listed if missing, not failed.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -21,8 +21,11 @@ const linkPattern = /\s(?:href|src|poster)="([^"]+)"/g
 const external = new Set()
 const problems = []
 const media = JSON.parse(readFileSync(join(site, 'media.json'), 'utf8'))
-// Every rendered video, the launch video's phone-size copy included.
-const rendered = new Set([media.launch, media.launch.small, ...media.cuts].filter(Boolean).map((video) => `/media/${video.file}`))
+// Every video a build downloads: the rendered ones, the launch video's
+// phone-size copy included, and the copied ones that are not in the checkout.
+const rendered = new Set(
+  [media.launch, media.launch.small, ...media.cuts, ...media.copy.filter((item) => item.sha256)].filter(Boolean).map((video) => `/media/${video.file}`),
+)
 const optionalMedia = process.env.SITE_MEDIA === 'optional'
 const skippedMedia = new Set()
 

@@ -1,0 +1,93 @@
+name: Host kit interoperability
+on:
+  push:
+    paths: &paths
+      - 'polyfills/ard/**'
+      - 'polyfills/events/**'
+      - 'polyfills/server-cards/**'
+      - 'polyfills/skills/**'
+      - 'polyfills/tasks/**'
+      - 'polyfills/files/muse/plugin/**'
+      - 'muse-marketplace.json'
+      - 'LICENSE'
+      - 'SECURITY.md'
+      - 'tools/muse-grok/**'
+      - 'tools/formal-verification/**'
+      - 'docs/muse-grok.md'
+      - 'docs/media/demos/muse-grok/**'
+      - '.github/workflows/host-kit-test.yml'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  safety-models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Check the host models and negative controls with pinned Everystate
+        run: |
+          npm ci --prefix tools/formal-verification --ignore-scripts
+          node tools/muse-grok/model/check.mjs
+          node tools/muse-grok/skill-trace.mjs
+  watch-authorization:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Verify publisher login and watch authorization across both hosts
+        run: |
+          npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
+          npm ci --prefix polyfills/events/core
+          npm ci --prefix polyfills/events/codex
+          node --test tools/muse-grok/protected-events.test.mjs
+  packaged-transports:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Install locked dependencies
+        run: |
+          for dir in skills/codex skills/core tasks/core events/core events/codex events/muse server-cards/codex; do
+            npm ci --prefix "polyfills/$dir"
+          done
+          npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
+      - name: Typecheck the shared runtime and verify the bundled routine
+        run: |
+          polyfills/skills/codex/node_modules/.bin/tsc -p tools/muse-grok
+          node tools/muse-grok/build.mjs routine --check
+      - name: Install the independent Tasks publisher
+        run: |
+          python3 -m venv "$RUNNER_TEMP/fastmcp"
+          "$RUNNER_TEMP/fastmcp/bin/pip" install --quiet --require-hashes -r polyfills/tasks/codex/test/interop/requirements.txt
+      - name: Exercise both packaged transports with FastMCP
+        run: |
+          "$RUNNER_TEMP/fastmcp/bin/python" polyfills/tasks/codex/test/interop/fastmcp_server.py 48763 > "$RUNNER_TEMP/fastmcp.log" 2>&1 &
+          publisher=$!
+          trap 'kill "$publisher" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            kill -0 "$publisher" || { cat "$RUNNER_TEMP/fastmcp.log"; exit 1; }
+            if curl -s -o /dev/null --max-time 1 http://127.0.0.1:48763/mcp; then break; fi
+            sleep 1
+          done
+          python3 tools/muse-grok/package.py --kit "$RUNNER_TEMP/transport-kit.zip"
+          unzip -q "$RUNNER_TEMP/transport-kit.zip" -d "$RUNNER_TEMP/transport"
+          MUSE_GROK_TEST_KIT="$RUNNER_TEMP/transport/agentpolyfill-hosts" MUSE_GROK_FASTMCP_URL=http://127.0.0.1:48763/mcp node --test tools/muse-grok/integration.test.mjs
+      - name: Verify the reproducible install kit, packaged models and watcher
+        run: |
+          python3 tools/muse-grok/package.py --kit "$RUNNER_TEMP/kit.zip"
+          python3 tools/muse-grok/package.py --kit "$RUNNER_TEMP/rebuilt.zip"
+          cmp "$RUNNER_TEMP/kit.zip" "$RUNNER_TEMP/rebuilt.zip"
+          unzip -q "$RUNNER_TEMP/kit.zip" -d "$RUNNER_TEMP/extracted"
+          npm ci --prefix "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/formal-verification" --ignore-scripts
+          node "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/muse-grok/model/check.mjs"
+          python3 "$RUNNER_TEMP/extracted/agentpolyfill-hosts/tools/muse-grok/package.py" "$RUNNER_TEMP/team.zip"
+          unzip -t "$RUNNER_TEMP/team.zip"
+          GROK_TEST_CLI="$RUNNER_TEMP/extracted/agentpolyfill-hosts/polyfills/events/grok-bot/dist/watch.mjs" node --test polyfills/events/grok-bot/test/cli.test.mjs

@@ -135,11 +135,7 @@ extension.
 
 ### The formal model
 
-`model/AppsViews.tla` and `model/AppsConsent.tla`, checked with TLC 1.7.4
-(`node model/check.mjs`; CI runs it too, `mcp-apps-cli-test.yml`, job
-`model`). TLC explores every state reachable within each configuration's
-bounds; what it reports for a configuration is exhaustive within them and
-says nothing past them.
+Everystate checks `model/AppsViews.tla` and `model/AppsConsent.tla` to the bounds of each configuration. From the repository root, install the checker with `npm ci --prefix tools/formal-verification --ignore-scripts` and run `node tools/formal-verification/run.mjs apps`. CI runs the same suite. The measurements below were taken with TLC 1.7.4.
 
 What is modelled: Claude Code's verdict on each server (which can change at
 any time), the mod's verdicts (0.1.2's, kept 5 s, and 0.1.3's, asked for each

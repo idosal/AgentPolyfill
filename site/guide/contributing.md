@@ -80,8 +80,9 @@ import from outside it. Installation differs by host:
 
 One plugin folder can carry both `.claude-plugin/plugin.json` and
 `.codex-plugin/plugin.json`. The plugin's name is unique in the repository, and
-an extension keeps one name in every host. No large files in git: nothing over
-about 1 MB unless the plugin or its tests cannot work without it. The repository
+an extension keeps one name in every host. No large files on `main`: nothing over
+about 1 MB unless the plugin or its tests cannot work without it, and recordings
+(GIF and MP4) go on the `media` branch. The repository
 is Apache-2.0, and so is every contribution; keep the notices of third-party
 code the polyfill ships in a `THIRD_PARTY_LICENSES.txt` in its folder.
 
@@ -105,9 +106,9 @@ For someone who has never seen the repository:
 Install instructions depend on the host:
 
 - **Claude Code:** `/plugin install <plugin> --marketplace idosal/AgentPolyfill`.
-- **Codex:** `codex plugin marketplace add idosal/AgentPolyfill && codex plugin add <plugin>@agent-polyfill`.
+- **Codex:** `codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills && codex plugin add <plugin>@agent-polyfill`.
 - **Pi:** lead with `pi install git:github.com/idosal/AgentPolyfill`, which
-  installs Events, Skills and Server Cards together. Keep the clone path,
+  installs Apps, Events, Skills, Server Cards and Tasks together. Keep the clone path,
   `pi install ./polyfills/<extension>/pi/extension`, as the alternative for
   one form. ARD is installed separately from a clone because its search
   sends your request's words to a registry after asking each time, the same

@@ -1,5 +1,5 @@
 ---
-description: mcp-skills adds the client side of the MCP Skills extension (SEP-2640) to Codex, Pi, OpenCode, Antigravity and Hermes Agent. Skills your MCP servers serve are listed, approved once, loaded, and checked against the server's digests. Install and limits are listed per host. Claude Code lists skills from MCP servers itself, in beta, and Copilot CLI has Skills over MCP built in.
+description: mcp-skills adds the client side of the MCP Skills extension (SEP-2640) to Codex, Pi, OpenCode, Antigravity and Hermes Agent. Skills your MCP servers serve are listed, approved once, loaded, and checked against the server's digests. Install and limits are listed per host. Muse Code has its own plugin, and Grok Bot support is experimental. Claude Code lists skills from MCP servers itself, in beta, and Copilot CLI has Skills over MCP built in.
 ---
 
 # Skills
@@ -14,7 +14,10 @@ the MCP **Skills** extension, `io.modelcontextprotocol/skills`
 Final). The Codex, Pi, OpenCode, Antigravity and Hermes forms below supply MCP Skills support those
 hosts haven't shipped natively yet (for Codex, openai/codex#48000). Claude Code
 has its own, in beta: see [Claude Code](#claude-code). Copilot CLI has Skills
-over MCP built in: see [Copilot CLI](#copilot-cli).
+over MCP built in: see [Copilot CLI](#copilot-cli). Muse Code has a separate
+plugin that adds publisher skills to its own skill list
+([In Muse Code](#in-muse-code)), and Grok Bot support is experimental
+([In Grok Bot](#in-grok-bot)).
 
 <Recording
   cut="skills"
@@ -68,7 +71,7 @@ Copilot was not checked. A polyfill would be a second client
 ::: code-group
 
 ```bash [Codex]
-codex plugin marketplace add idosal/AgentPolyfill
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
 codex plugin add mcp-skills@agent-polyfill
 ```
 
@@ -88,9 +91,16 @@ agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/s
 hermes plugins install idosal/AgentPolyfill/polyfills/skills/hermes/plugin --enable
 ```
 
+```bash [Muse Code]
+# From the root of a clone
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-skill-reference@agent-polyfill
+muse plugins approve mcp-skill-reference
+```
+
 :::
 
-Install the plugin for the host where you want the served skills to appear. The Pi command installs Events, Skills and Server Cards together.
+Install the plugin for the host where you want the served skills to appear. The Pi command installs Apps, Events, Skills, Server Cards and Tasks together. Grok Bot has no install command; see [In Grok Bot](#in-grok-bot).
 
 See [Getting started](./getting-started) for host prerequisites and configuration.
 
@@ -124,11 +134,10 @@ agy mcp add huggingface https://huggingface.co/mcp
 mcp_servers:
   huggingface:
     url: https://huggingface.co/mcp
-plugins:
-  entries:
-    mcp-skills:
-      settings:
-        servers: [huggingface]
+```
+
+```bash [Muse Code]
+muse mcp add huggingface --url https://huggingface.co/mcp
 ```
 
 :::
@@ -150,6 +159,8 @@ the served skills, from the next turn. Start your host in the same folder:
   the next session as `mcp-skills:huggingface-<name>`. `list_skills` and
   `load_skill` reach them at once. You can ask "Use the Hugging Face
   local-models skill" with the question below.
+- **Muse Code:** a new trusted Muse session. The served skills are in Muse’s
+  own skill list.
 
 Ask something one of its skills covers:
 
@@ -255,6 +266,67 @@ in Hermes's source); that isn't tested. Hermes's generic resource tool cannot re
 in place of `load_skill`. Turn one off with `skills.disabled`, using its
 `mcp-skills:` name.
 
+### In Muse Code
+
+At the start of each session, the plugin checks your enabled Muse user
+connections for the Skills extension and adds their skills to Muse’s own
+skill list, up to 100 entries. Ask your question normally. Muse opens the
+skill it chooses with its built-in reader. Before any file is fetched from
+the publisher, a Mac dialog names the publisher, file and size. Accepting reads that file once and
+checks it against the publisher’s digest. Declining reads nothing.
+
+Connections over Streamable HTTP, and local stdio servers that allow a second
+process, work with ordinary user settings. Muse-managed OAuth, credentials in
+environment variables, project-only and plugin-provided servers, and
+enterprise-managed profiles are outside the tested path. After an upgrade, run
+`node tools/muse-grok/select-muse-sources.mjs skills --auto` once to follow
+all supported connections. Checked in Muse Code 1.4.25: Hugging Face’s 20
+skills in Muse’s list, and an answer from a guide read after one approval.
+[Skill selection and approval recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-skills.mp4)
+· [Muse Skills setup](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#publishers-and-skill-approval).
+
+### In Grok Bot
+
+Experimental. We haven’t found a public Grok interface that lets a plugin
+read skills over a connection Grok signed in to. Instead, a reader runs on
+the owner’s Mac:
+
+1. Build and open the **AgentPolyfill Connected Guides** app, which runs the
+   reader. It needs Node.js 22.18+ and a public HTTPS address that forwards to
+   the reader.
+2. Save the general `agentpolyfill-connected-guides` skill in Grok once, and
+   add the reader as a custom remote connector with the key the app gives you.
+3. To approve public guides in Grok, set **Read public skill → Needs approval**
+   in the connector's tool permissions, then check the matching box in the companion.
+4. Add publishers in **Connect apps** as usual. When Grok picks an eligible public
+   guide, its approval card can show the publisher and files under **Details**.
+   Protected publishers using the reader's own login still ask on the Mac.
+
+In Grok Bot 1.4.0, the test publisher offered two guides. Choosing **Not now**
+prevented any file read. Choosing **Allow** on the retry let Grok read only the
+camera guide.
+
+<Recording
+  src="/media/grok-skills-in-chat.mp4"
+  poster="/media/grok-skills-in-chat.jpg"
+  :width="648"
+  :height="544"
+  :autoplay="false"
+  :loop="false"
+  alt="Grok picks Northline Workshop’s camera returns guide and asks permission to read it in chat."
+  caption="The recording shows the live denial, then the saved one-time approval and Grok’s answer."
+/>
+
+Checked in Grok Bot 1.3.0: Grok chose a new public publisher’s guide on the
+first question. The first approval expired; on the retry, one approved read
+returned the guide’s answer. In another trial, Grok missed a newly connected
+public publisher on the first question. A protected publisher connected only
+through Grok’s **Connect apps** login still fails in a fresh chat, because
+the reader can’t use Grok’s sign-in. Giving the reader its own login worked
+with Hugging Face.
+[Public publisher, approved on retry](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/grok-skills-public-retry.mp4)
+· [Grok Skills setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/grok-bot).
+
 ## Which servers work
 
 In Codex, a local command, a URL with no credentials and a URL with
@@ -285,7 +357,7 @@ logs or shows those values. A header can be added with
 that need Antigravity's own sign-in are skipped. It never opens
 `~/.gemini/antigravity/mcp_oauth_tokens.json`.
 
-In Hermes, only servers named in the plugin's `settings.servers` are used.
+In Hermes, every server in `mcp_servers` is used, or only those named in the plugin's `settings.servers`, less `settings.skip`.
 Local commands and URLs with headers in `config.yaml` work. `auth: oauth`,
 entries that take `${VAR}` from `.env`, client certificates, per-user identity
 headers and legacy SSE don't. Disabled servers are left alone. `list_skills`
@@ -570,8 +642,8 @@ turns the plugin off; so does `agy plugin disable mcp-skills`. It cannot
 detect native Skills support: Antigravity tells plugins nothing about its
 MCP client's extensions. See the [Antigravity settings](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/skills/antigravity/README.md#settings-and-stand-down).
 
-In Hermes, `plugins.entries.mcp-skills.settings.servers` lists the servers
-the plugin may use. `skills.disabled` turns off individual served skills.
+In Hermes, `plugins.entries.mcp-skills.settings.servers` limits the plugin
+to the servers it names, and `settings.skip` leaves some out. `skills.disabled` turns off individual served skills.
 `hermes plugins disable mcp-skills` turns off the form. Hermes v0.23.4 has
 no native MCP Skills support to detect; disable it when that ships.
 
@@ -584,5 +656,7 @@ conformance table:
 [OpenCode](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/opencode),
 [Antigravity](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/antigravity) and
 [Hermes](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/hermes).
+Muse Code and Grok Bot are covered in the
+[Muse Code and Grok Bot guide](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md).
 [What hosts would need to change](./how-it-works) says what each host would
 need to offer for these forms to work with every server.

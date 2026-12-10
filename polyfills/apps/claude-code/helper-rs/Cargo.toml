@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace]
-members = ["crates/render", "crates/pictures"]
+members = ["crates/render", "crates/pictures", "crates/cell-worker"]
 
 [dependencies]
 anyhow = "1.0.104"

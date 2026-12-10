@@ -18,6 +18,6 @@ protocol extensions as host plugins.
 AgentPolyfill is licensed under [Apache-2.0](https://github.com/idosal/AgentPolyfill/blob/main/LICENSE).
 Bundled dependencies have their own license notices in each adapter.
 
-Model Context Protocol and MCP are trademarks of LF Projects, LLC. Claude and
-Claude Code are trademarks of Anthropic, PBC. OpenAI and Codex are trademarks
-of OpenAI. GitHub Copilot is a trademark of GitHub, Inc.
+AgentPolyfill is an independent community project with no affiliation to the
+maintainers of supported protocols or the vendors of supported hosts. Product
+and protocol names are trademarks of their respective owners.

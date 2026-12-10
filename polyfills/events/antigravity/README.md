@@ -7,7 +7,7 @@ Antigravity App, an optional sidecar can also wake the conversation.
 <a href="https://agentpolyfill.com/media/events.mp4">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="../../../site/public/media/events.jpg">
-    <img src="../../../docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
+    <img src="https://raw.githubusercontent.com/idosal/AgentPolyfill/media/docs/media/demos/events.gif" alt="An idle Claude Code session wakes when a Cloudflare Worker throws a JSON parsing error.">
   </picture>
 </a>
 
@@ -384,5 +384,6 @@ runs are not part of this form's local suite.
 
 Apache-2.0, part of [AgentPolyfill](../../../README.md). See
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt) for bundled
-dependencies. This community plugin is not affiliated with Google or the MCP
-project.
+dependencies. AgentPolyfill is an independent community project with no
+affiliation to the maintainers of supported protocols or the vendors of
+supported hosts.
