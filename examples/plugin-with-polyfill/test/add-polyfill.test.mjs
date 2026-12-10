@@ -759,7 +759,7 @@ test('a manifest cannot write through a directory link outside the plugin', () =
   assert.deepEqual(readdirSync(outside), [])
 })
 
-// The bundle, authoring tools and A2A connector are separate from the extensions.
+// The bundle and authoring tools are separate from the extensions.
 test('the help table matches all eight catalogs', () => {
   const help = ok(spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' }))
   const catalog = JSON.parse(ok(spawnSync(process.execPath, [SCRIPT, '--catalog'], { encoding: 'utf8' })))
@@ -780,7 +780,7 @@ test('the help table matches all eight catalogs', () => {
   }
   assert.deepEqual(actual, {
     'claude-code': marketplace('.claude-plugin/marketplace.json', ['agent-polyfill', 'polyfill-author']),
-    codex: marketplace('.agents/plugins/marketplace.json', ['a2a']),
+    codex: marketplace('.agents/plugins/marketplace.json'),
     copilot: marketplace('.github/plugin/marketplace.json'),
     pi: piPackage,
     opencode: [...opencode.matchAll(/\['([^']+)',/g)].map(m => m[1]).sort(),
