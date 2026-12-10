@@ -13,6 +13,17 @@ from unittest.mock import patch
 
 from tasks_fixture import EVENT_TEST, ROOT, SCHEMAS, TOOL_NAMES, install
 
+
+def importable(name):
+    try:
+        return util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+# The model tests answer through Hermes's own form code, so they run where Hermes is installed.
+HERMES_FORMS = importable("tools.mcp.elicitation_form") or importable("tools.mcp_elicitation_form")
+
 sys.path.insert(0, str(EVENT_TEST))
 from bundle_fixture import native
 from test_bundle import Context
@@ -162,6 +173,7 @@ class BundledTasks(unittest.TestCase):
         self.assertEqual([r["inputResponses"] for r in calls("tasks/update")],
                          [{"k1": {"action": "accept", "content": {"name": "Rowan"}}}])
 
+    @unittest.skipUnless(HERMES_FORMS, "requires Hermes")
     def test_bundled_model_calls_and_consent(self):
         ctx = self.owner("alpha")
         self.jobs(ctx)
@@ -169,6 +181,7 @@ class BundledTasks(unittest.TestCase):
                             ctx.member.root / "mcp/requests")
         ctx.ask_choice.assert_not_called()
 
+    @unittest.skipUnless(HERMES_FORMS, "requires Hermes")
     def test_full_model_calls_and_consent(self):
         sys.path.insert(0, str(ROOT))
         self.addCleanup(sys.path.remove, str(ROOT))
