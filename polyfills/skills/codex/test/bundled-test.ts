@@ -15,7 +15,7 @@ const json = (file: string, value: unknown) => { mkdirSync(dirname(file), { recu
 const tools = async (helper: Helper) => ((await helper.request('tools/list')).result as { tools: { name: string }[] }).tools.map(t => t.name);
 
 function setup(t: TestContext, owners = ['alpha']) {
-    const dir = realpathSync(temp()), home = join(dir, 'cx'), bin = join(dir, 'bin');
+    const dir = realpathSync.native(temp()), home = join(dir, 'cx'), bin = join(dir, 'bin');
     const fake = process.platform === 'win32' ? join(bin, 'node_modules/@openai/codex/bin/codex.js') : join(bin, 'codex');
     mkdirSync(dirname(fake), { recursive: true });
     copyFileSync(FAKE_CODEX, fake);

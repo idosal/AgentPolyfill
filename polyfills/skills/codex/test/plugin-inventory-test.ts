@@ -9,7 +9,7 @@ import { temp } from './harness.ts';
 type Table = Record<string, unknown>;
 
 function installation() {
-    const home = realpathSync(temp());
+    const home = realpathSync.native(temp());
     const cache = join(home, 'plugins', 'cache', 'local');
     const rows: Table[] = [];
     const effective: Record<string, Table> = {};

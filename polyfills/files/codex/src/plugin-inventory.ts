@@ -45,7 +45,7 @@ function installedCopy(home: string, row: Table): { root: string; servers: Table
     if (!component(row.name) || !component(row.marketplaceName) || !component(row.version)) return;
     const root = join(home, 'plugins', 'cache', row.marketplaceName, row.name, row.version);
     try {
-        if (realpathSync(root) !== root) return;
+        if (realpathSync.native(root) !== root) return;
         const manifest = readObject(root, '.codex-plugin/plugin.json');
         if (manifest?.name !== row.name) return;
         const file = manifest.mcpServers ?? '.mcp.json';
@@ -132,7 +132,8 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
     if (!existsSync(join(home, 'plugins', 'cache'))) return {};
     const bin = codexCommand(env);
     if (!bin) return {};
-    const root = realpathSync(home);
+    // The native form expands Windows short names, as the checks below do.
+    const root = realpathSync.native(home);
     const [command, ...prefix] = bin;
     let deadline = Date.now() + 5000;
     function run(args: string[], until = deadline): Listing {
