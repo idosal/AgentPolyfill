@@ -44,8 +44,9 @@ polyfills/<extension>/
 - `<extension>` is the extension's short name: `apps`, `events`, `files`, `skills`, `tasks`,
   `server-cards`, `ard`.
 - `core/` holds what does not depend on the host; each host folder holds its
-  adapter. Events and Skills use this layout. Apps has no Pi or OpenCode
-  form, and no Antigravity form: the Antigravity App renders MCP Apps itself.
+  adapter. Events and Skills use this layout. Apps' Pi and OpenCode forms
+  share one renderer instead, and Apps has no Antigravity form: the
+  Antigravity App renders MCP Apps itself.
   Skills and Apps have no Copilot form: Copilot has them built in.
   Hermes has Events, Files, Skills, Tasks, Server Cards and ARD; Apps is not yet available.
 

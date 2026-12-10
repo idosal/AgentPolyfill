@@ -253,7 +253,8 @@ from its folder on GitHub, so keep the installable folder at
 `polyfills/<extension>/opencode/plugin`. Include `opencode plugin remove`
 with the same text for removal, and say what data remains, in the plugin's
 own folders and in OpenCode's plugin storage. Add the form to the root
-README's OpenCode column; Apps has no OpenCode form.
+README's OpenCode column. Apps is the exception: its OpenCode form needs the
+shared renderer, so it ships in the terminal platform archive with Pi's.
 
 For Antigravity, there is no marketplace file here either, and nothing is
 published to Antigravity's Marketplace. Each form installs on its own.

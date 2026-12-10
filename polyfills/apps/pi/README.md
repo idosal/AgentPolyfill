@@ -41,7 +41,7 @@ For a source checkout, install the worker from the repository root with Rust and
 node polyfills/apps/pi/build-cell-worker.mjs
 ```
 
-This installs the worker for both Pi and the OpenCode counter. The viewer selects the local binary automatically and uses JavaScript if it is missing. If the worker exits, returns an invalid frame or takes over five seconds to reply, JavaScript renders that same frame and handles the rest of the view. Set `MCP_APPS_CLI_DEBUG=1` to log the first native frame and any fallback, or `MCP_APPS_CLI_CELL_ENGINE=js` to select JavaScript explicitly. The experimental `MCP_APPS_CLI_SNAP=1` setting also uses JavaScript. Pi uses its own color capability for cell output and passes fresh full-image PNGs from Chromium directly to Kitty or iTerm2.
+This installs the worker for both Pi and the OpenCode terminal form. The viewer selects the local binary automatically and uses JavaScript if it is missing. If the worker exits, returns an invalid frame or takes over five seconds to reply, JavaScript renders that same frame and handles the rest of the view. Set `MCP_APPS_CLI_DEBUG=1` to log the first native frame and any fallback, or `MCP_APPS_CLI_CELL_ENGINE=js` to select JavaScript explicitly. The experimental `MCP_APPS_CLI_SNAP=1` setting also uses JavaScript. Pi uses its own color capability for cell output and passes fresh full-image PNGs from Chromium directly to Kitty or iTerm2.
 
 To build a portable archive locally, install the locked build dependencies in `polyfills/events/pi` and `polyfills/apps/claude-code/mod/helper`, then run the following from the repository root.
 
@@ -51,7 +51,7 @@ node polyfills/apps/pi/package/pack-native.mjs polyfills/apps/pi/dist
 node polyfills/apps/pi/test/verify-native-package.mjs polyfills/apps/pi/dist/*.tgz
 ```
 
-On macOS and Linux, the live archive check opens the counter in Chromium, tests permissions in OpenCode, and drives a Pi terminal session with the extracted plugin. It requires Python 3, local loopback access and Chrome or Chromium.
+On macOS and Linux, the live archive check drives an OpenCode 2.5 terminal and a Pi terminal session with the extracted plugins. It requires Python 3, local loopback access and Chrome or Chromium.
 
 ```sh
 npm ci --prefix tools/opencode

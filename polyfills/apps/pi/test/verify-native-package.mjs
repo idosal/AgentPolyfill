@@ -1,6 +1,6 @@
 // Exercise the archive after extraction without the checkout on its module path.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -21,15 +21,11 @@ try {
   const openCode = JSON.parse(readFileSync(join(apps, 'opencode/package.json')));
   for (const entry of Object.values(openCode.exports)) assert.ok(existsSync(join(apps, 'opencode', entry)));
 
-  const {counterSessions} = await load('opencode/sessions.mjs');
-  const sessions = counterSessions();
-  try {
-    let approvals = 0;
-    assert.equal((await sessions.open('archive', () => { approvals++; })).structuredContent.count, 0);
-    const binding = {sessionID:'archive', receipt:sessions.latest('archive').receipt};
-    assert.equal((await sessions.increment(binding)).structuredContent.count, 1);
-    assert.equal(approvals, 1);
-  } finally { await sessions.close(); }
+  const {appResults} = await load('opencode/views.mjs');
+  const app = {server:'board', resourceUri:'ui://board/main', content:[]};
+  assert.deepEqual(appResults([{id:'m', type:'assistant', content:[{type:'tool', id:'t', name:'execute',
+    state:{status:'completed', input:{}, metadata:{toolCalls:[{tool:'board.show_board', status:'completed', input:{}, metadata:{mcpApp:app}}]}}}]}])
+    .map(item => [item.key, item.tool]), [['m/t/0', 'show_board']]);
   const {createCellWorker, createJsCellWorker} = await load('claude-code/mod/helper/cell-frame.mjs');
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVQI12Osq6v7z8DAwMDEAAUAJcgCfSJnHtgAAAAASUVORK5CYII=', 'base64');
   const frame = {png, cols:8, rows:4, cellWidth:8, cellHeight:16, top:0, photos:[], lines:true,
@@ -63,23 +59,12 @@ try {
   assert.ok(before.active.includes('mcp__catalog__retired'));
   assert.ok(!after.active.includes('mcp__catalog__retired'));
   assert.ok(!JSON.stringify([before, after]).includes('mcp__catalog__app_label'));
-  console.log('Verified the Pi installation, OpenCode counter, native rows and same-frame JS fallback.');
+  console.log('Verified the Pi installation, the OpenCode form, native rows and same-frame JS fallback.');
   if (process.argv.includes('--live')) {
-    // Keep this test's relative imports next to the extracted adapter and driver.
-    const plugin = join(apps, 'opencode');
-    const browserTest = join(plugin, 'browser.test.mjs');
-    copyFileSync(fixture('../../opencode/browser.test.mjs'), browserTest);
-    const run = spawnSync(process.execPath, ['--test', browserTest], {cwd:temp, encoding:'utf8',
-      env:{...process.env, MCP_APPS_CLI_CELL_ENGINE:'auto', MCP_APPS_CLI_SNAP:'0', MCP_APPS_CLI_DEBUG:'1'},
-      stdio:['ignore','pipe','inherit'], timeout:60000, maxBuffer:4 << 20});
-    process.stdout.write(run.stdout ?? '');
-    if (run.error) throw run.error;
-    assert.equal(run.status, 0, 'Packaged browser counter failed');
-    assert.match(run.stdout, /native cell worker rendered its first frame/);
-    assert.doesNotMatch(run.stdout, /native cell worker: /);
-    rmSync(browserTest);
-    execFileSync(process.execPath, ['--test', fixture('../../opencode/host.test.ts')], {cwd:temp,
-      env:{...process.env, MCP_APPS_TEST_OPENCODE_PLUGIN:plugin}, stdio:'inherit', timeout:150000});
+    // The extracted OpenCode form in a real OpenCode terminal, without the checkout's packages.
+    const { openCodeBin } = await import(pathToFileURL(fixture('../../../../tools/opencode/harness.ts')).href);
+    execFileSync('python3', [fixture('../../opencode/test/session.py'), process.execPath, openCodeBin('2.5')],
+      {cwd:temp, stdio:'inherit', timeout:240000, env:{...process.env, MCP_APPS_TEST_OPENCODE_PLUGIN:join(apps, 'opencode')}});
     execFileSync('python3', [fixture('session.py'), process.execPath, cli, '--install', root],
       {cwd:temp, stdio:'inherit', timeout:180000});
   }

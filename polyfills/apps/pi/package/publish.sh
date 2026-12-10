@@ -47,5 +47,5 @@ if gh release view "$tag" --json isDraft > /dev/null 2>&1; then
 else
   gh release create "$tag" --verify-tag "$archives"/*.tgz "$archives/SHA256SUMS" \
     --title "MCP Apps for Pi and OpenCode $version" \
-    --notes "Pi installs the Rust terminal renderer with its Git package. The platform archives include Pi and the OpenCode counter. Both hosts use JavaScript automatically if native rendering is unavailable."
+    --notes "Pi installs the Rust terminal renderer with its Git package. The platform archives include Pi and the OpenCode terminal form. Both hosts use JavaScript automatically if native rendering is unavailable."
 fi

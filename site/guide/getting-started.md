@@ -102,6 +102,10 @@ Cards and ARD were not.
 Files requires OpenCode 2.4.1+. For Tasks, use OpenCode 2.4.1+ and [load the plugin from a clone](./tasks#opencode).
 Tasks was checked in the terminal and in OpenCode Desktop 2.4.2.
 
+For Apps in the terminal, use OpenCode 2.5+ with its experimental MCP Apps
+flag on and [load the plugin from a platform archive or a clone](./apps#opencode).
+OpenCode Desktop shows apps itself.
+
 ### Antigravity
 
 Install with the Antigravity CLI (`agy`), Git and Node.js 20+ on `PATH`.
@@ -349,6 +353,7 @@ the plugin option `{"off": true}`), or remove the plugin with
 | Server Cards | `MCP_SERVER_CARDS_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/server-cards/opencode/plugin'` |
 | ARD discovery | `ARD_DISCOVERY_DISABLED=1` | `opencode plugin remove 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'` |
 | Tasks | `MCP_TASKS_OFF=1` | Take its path out of `plugins` |
+| Apps (terminal) | None: it only shows a notice when a tool returns an app, and opens one when you run `/mcp-app` | Take its path out of `plugins` |
 
 A folder you added to `plugins` yourself is removed by taking its entry out.
 

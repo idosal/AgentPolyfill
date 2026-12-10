@@ -188,7 +188,7 @@ The following timings use a 90×30 grid and eight precomputed RGBA frames per wo
 
 ¹ The previous truecolor fitter ignored the 2×3 setting.
 
-This measures fitting decoded pixels and composing the frame. In truecolor mode, JavaScript emits styled rows as used by Pi and the OpenCode counter, while Rust emits styled rows and the packed Raster. The last measurement exercises the palette and packed Raster that Claude Code uses during sustained motion. Capture, PNG decoding, helper transport, host layout and terminal presentation are outside the timed region. The unchanged-row optimization costs one additional byte per source pixel in a view's UI reference (about 338 KiB at this size).
+This measures fitting decoded pixels and composing the frame. In truecolor mode, JavaScript emits styled rows as used by Pi and the OpenCode terminal form, while Rust emits styled rows and the packed Raster. The last measurement exercises the palette and packed Raster that Claude Code uses during sustained motion. Capture, PNG decoding, helper transport, host layout and terminal presentation are outside the timed region. The unchanged-row optimization costs one additional byte per source pixel in a view's UI reference (about 338 KiB at this size).
 
 The benchmark also serializes each styled-row update outside the timed section. Including the opening frame, exact colors increased the heatmap's average helper payload from 2,771 to 3,254 bytes per frame. The dense 2×3 replay went from 80,329 to 80,133 bytes per frame.
 

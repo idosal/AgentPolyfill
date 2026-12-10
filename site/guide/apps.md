@@ -1,5 +1,5 @@
 ---
-description: mcp-apps-cli renders MCP Apps inline in the Claude Code terminal, with mouse and keyboard. Graphics in iTerm2, kitty and Ghostty, character cells elsewhere. Pi has its own Apps adapter.
+description: mcp-apps-cli renders MCP Apps inline in the Claude Code terminal, with mouse and keyboard. Graphics in iTerm2, kitty and Ghostty, character cells elsewhere. Pi and the OpenCode terminal have their own Apps adapters.
 ---
 
 # Apps
@@ -39,6 +39,17 @@ and result. In fullscreen mode, the view takes clicks, drags, scrolling and
 keys, in full-color graphics where Pi’s terminal image renderer is available
 and in colored character cells elsewhere.
 [Setup, supported interactions and walkthroughs](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/pi).
+
+## OpenCode
+
+OpenCode 2.5 Desktop shows MCP Apps itself when you turn on its experimental
+MCP Apps flag (`"experimental": {"mcp_apps": true}` in `opencode.json`). An
+experimental plugin brings the same apps to the OpenCode terminal: after a tool
+returns one, `/mcp-app` opens it in the session's side panel, where you work it
+with the mouse and keyboard. OpenCode reads the app and runs its tool calls over its own
+connection, with its sign-in and permission rules, so servers that need you to
+sign in work too.
+[Setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/opencode).
 
 ## Install
 
