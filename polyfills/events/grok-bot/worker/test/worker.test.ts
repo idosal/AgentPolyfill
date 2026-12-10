@@ -583,6 +583,7 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         pending: number;
         held: boolean;
         retrying: boolean;
+        awaitingRead: boolean;
         lastWakeAt: string | null;
         wakesLastHour: number;
         wakesLastDay: number;
@@ -660,7 +661,8 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
             WAKE_GAP_S: '1',
             MIN_POLL_MS: '60',
             RETRY_BASE_MS: '80',
-            RETRY_MAX_MS: '200'
+            RETRY_MAX_MS: '200',
+            UNCERTAIN_WAKE_WAIT_MS: '300'
         });
     });
 
@@ -965,7 +967,7 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     });
 
     test('a batch read before its wake request fails counts as delivered and is not sent again', async () => {
-        const wake = await startWakeFixture({ RETRY_BASE_MS: '200', RETRY_MAX_MS: '400' });
+        const wake = await startWakeFixture({ RETRY_BASE_MS: '200', RETRY_MAX_MS: '400', UNCERTAIN_WAKE_WAIT_MS: '400' });
         let finishResponse = () => {};
         try {
             const send = await wake.watch('mock', 'deploy.finished', { env: 'read-then-fail' });
@@ -993,19 +995,22 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
         }
     });
 
-    test('a batch read while its wake waits to retry is not sent again', async () => {
-        const wake = await startWakeFixture({ RETRY_BASE_MS: '1500', RETRY_MAX_MS: '3000' });
+    test('a batch read while its wake waits counts as delivered at once and is not sent again', async () => {
+        const wake = await startWakeFixture({ UNCERTAIN_WAKE_WAIT_MS: '1500' });
         try {
             wake.receiver.setNextStatuses([{ status: 503 }]);
-            const send = await wake.watch('mock', 'deploy.finished', { env: 'read-in-backoff' });
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'read-while-waiting' });
             await send({ eventId: 'late-reader', data: {} });
             await until(() => wake.calls.length === 1);
             await until(async () => (await wake.health()).retrying);
             const batch = wake.calls[0]!.body.batch;
             assert.deepEqual((await wake.read(batch)).untrustedEvents.map((event) => event.eventId), ['late-reader']);
-            await until(async () => (await wake.health()).wakesLastDay === 1, 5000);
-            assert.equal((await wake.health()).pending, 0);
-            assert.equal(wake.calls.length, 1, 'the retry must not send a batch the routine already read');
+            const settled = await wake.health();
+            assert.equal(settled.wakesLastDay, 1);
+            assert.equal(settled.pending, 0);
+            assert.equal(settled.awaitingRead, false);
+            await sleep(1800);
+            assert.equal(wake.calls.length, 1, 'the end of the wait must not send a batch the routine already read');
 
             await send({ eventId: 'next', data: {} });
             await until(() => wake.calls.length === 2);
@@ -1013,6 +1018,66 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
             assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['next']);
         } finally {
             await wake.close();
+        }
+    });
+
+    test('an unclear wake goes out again only after the wait passes without a read, while a refusal follows the backoff', async () => {
+        const wake = await startWakeFixture({ RETRY_BASE_MS: '100', RETRY_MAX_MS: '200', UNCERTAIN_WAKE_WAIT_MS: '1500' });
+        try {
+            wake.receiver.setNextStatuses([{ status: 502 }, { status: 429, retryAfter: '0' }]);
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'unclear' });
+            await send({ eventId: 'unclear', data: {} });
+            await until(() => wake.calls.length === 1);
+            const firstSeen = Date.now();
+            await sleep(800);
+            assert.equal(wake.calls.length, 1, 'an unclear outcome must not go out again on the backoff');
+            assert.equal((await wake.health()).awaitingRead, true);
+            await until(() => wake.calls.length >= 2, 5000);
+            assert.ok(Date.now() - firstSeen >= 1200, 'the batch went out again before the wait passed');
+            await until(() => wake.calls.length >= 3, 3000);
+            assert.equal(wake.calls.length, 3);
+            assert.deepEqual(new Set(wake.calls.map((call) => call.body.batch)).size, 1);
+            await until(async () => (await wake.health()).wakesLastDay === 1);
+            const health = await wake.health();
+            assert.equal(health.pending, 0);
+            assert.equal(health.awaitingRead, false);
+            assert.deepEqual((await wake.read(wake.calls[0]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['unclear']);
+        } finally {
+            await wake.close();
+        }
+    });
+
+    test('a wake cut off by a restart waits for a read instead of going out again at once', async () => {
+        const persist = mkdtempSync(join(tmpdir(), 'grok-worker-cut-off-'));
+        const wake = await startWakeFixture({ RETRY_BASE_MS: '100', UNCERTAIN_WAKE_WAIT_MS: '60000' }, persist);
+        try {
+            // Park the batch behind a refusal, then stop cleanly and record it as a request that was still out.
+            wake.receiver.setNextStatuses([{ status: 401 }]);
+            const send = await wake.watch('mock', 'deploy.finished', { env: 'cut-off' });
+            await send({ eventId: 'cut-off', data: {} });
+            await until(async () => (await wake.health()).held);
+            const batch = wake.calls[0]!.body.batch;
+            await wake.stop();
+            editLocalHub(persist, (db) => {
+                const row = db.prepare("SELECT value FROM meta WHERE key = 'attempt'").get() as { value: string };
+                const { first, last } = JSON.parse(row.value) as { first: number; last: number };
+                db.prepare("UPDATE meta SET value = ? WHERE key = 'attempt'").run(JSON.stringify({ first, last, retryAttempt: 0, sentAt: Date.now() }));
+            });
+            await wake.restart();
+            await send({ eventId: 'after-restart', data: {} });
+            await sleep(1000);
+            assert.equal(wake.calls.length, 1, 'a request cut off by a restart must not go out again at once');
+            assert.equal((await wake.health()).awaitingRead, true);
+            assert.deepEqual((await wake.read(batch)).untrustedEvents.map((event) => event.eventId), ['cut-off']);
+            const health = await wake.health();
+            assert.equal(health.wakesLastDay, 1);
+            assert.equal(health.awaitingRead, false);
+            await until(() => wake.calls.length === 2);
+            assert.notEqual(wake.calls[1]!.body.batch, batch);
+            assert.deepEqual((await wake.read(wake.calls[1]!.body.batch)).untrustedEvents.map((event) => event.eventId), ['after-restart']);
+        } finally {
+            await wake.close();
+            rmSync(persist, { recursive: true, force: true });
         }
     });
 
@@ -1058,7 +1123,6 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
     });
 
     test('poll delivery honors supplied cursor, clears null cursor, stops on Forbidden, and recovers from 401 held batch via /admin/delivery/*', async () => {
-        const discoveries = upstream.discoveries;
         const pollCount = upstream.pollCursorsSeen.length;
         const watched = await callTool(worker.origin, readerKey, 'watch_event', {
             server: 'mock',
@@ -1067,6 +1131,8 @@ describe('Cloudflare Worker Grok Bot MCP Events polyfill', { concurrency: false 
             note: 'Button press'
         });
         assert.ok(!watched.isError, watched.content[0]!.text);
+        // The watch may negotiate a fresh session if the idle object was evicted; polls must reuse it.
+        const discoveries = upstream.discoveries;
         const watchId = /w-[0-9a-f]{6}/.exec(watched.content[0]!.text)![0]!;
 
         // Clear cursor on next poll -> Worker must send `cursor: null` on the subsequent poll!

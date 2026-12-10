@@ -6,7 +6,7 @@ Because Grok Bot runs in xAI's cloud and suspends its VM when idle, this Worker 
 - Receives signed MCP Events **webhooks** directly at `/hooks/<hookId>` (answering synchronous SEP-3415 verification challenges, verifying Standard Webhooks HMAC-SHA256 over exact received bytes, and renewing leases automatically).
 - Runs **`events/poll`** on Durable Object Alarms for poll-mode servers (like Ido's demo button) with **zero idle model tokens**.
 - Connects to OAuth 2.1 MCP servers (like T3 Code) with built-in PKCE login, least-privilege scope enforcement, and automatic `refresh_token` rotation.
-- Wakes Grok Bot through **one** native webhook-only routine with an opaque batch ID (retrying transient `408`/`429`/`5xx` errors with exponential backoff). Once the routine reads a batch it counts as delivered, so a wake request that failed or timed out after the read is not sent again.
+- Wakes Grok Bot through **one** native webhook-only routine with an opaque batch ID, and starts at most one run per batch. A refusal (`408` or `429`) is retried with exponential backoff. After a timeout, a network error, a `5xx` or a restart during the request, the routine may already be running, so the Worker waits for it to read the batch and sends the batch again only if no read arrives within `UNCERTAIN_WAKE_WAIT_MS`. A batch the routine has read counts as delivered.
 - Exposes the **7 Grok adapter MCP tools** (`read_batch` plus the 6 MCP Events tools: `list_event_types`, `watch_event`, `unwatch_event`, `list_watches`, `get_event`, `recent_events`) at `https://<your-worker>.workers.dev/mcp`.
 
 ---
@@ -96,7 +96,7 @@ All administrative commands authenticate with `ADMIN_KEY` (never the Grok connec
 | `npm run setup -- add-server <name> <url>` | Add/update a static server in `UPSTREAM_SERVERS` |
 | `npm run setup -- list-servers` | List all effective servers (built-in, static, and OAuth) + delivery health |
 | `npm run setup -- remove-server <name>` | Remove a server and retire its active watches & hooks |
-| `npm run setup -- retry` | Clear a held wake (e.g., after fixing a `401` routine key) and retry the exact batch |
+| `npm run setup -- retry` | Send a held or waiting batch again now (e.g., after fixing a `401` routine key). If the routine may already be running, this can start a second run |
 | `npm run setup -- accept <BATCH>` | Acknowledge the exact held batch if Grok already ran it, then resume |
 | `npm run setup -- --rotate` | Rotate both `READER_KEY` and `ADMIN_KEY` (`--rotate-reader` / `--rotate-admin` for one) |
 
@@ -110,13 +110,15 @@ Set `MCP_EVENTS_OFF` to `"1"` in `wrangler.jsonc` and redeploy (`npm run deploy`
 
 - **Separate implementation from the Node bridge:** Unlike the Node bridge in `../src/` (which wraps the shared `../core` client), this Worker runs a standalone Workers-native client, webhook receiver, subscription registry, and Durable Object Alarm scheduler (`src/{mcp-client,hub,crypto,mcp-server,index}.ts`).
 - **Supported SEP-3415 behavior:** MCP `2026-07-28` (`server/discover` + `_meta` + `Mcp-Method`) with narrow fallback to legacy `initialize`, `events/list`, `events/poll`, `events/subscribe`, `events/unsubscribe`, `Mcp-Name`/`Mcp-Param-*` routing headers with `HeaderMismatch` rediscovery, synchronous Standard Webhooks verification over exact bytes, replay deduplication, lease renewal, cursor clearing, and `MCP_EVENTS_PRE_STANDARD=off` strict mode.
-- **Automated coverage (`npm test`):** Runs against `wrangler dev --local` with a modern-only `2026-07-28` mock server, a pre-standard mock server, and a mock OAuth 2.1 server covering auth separation, redirect refusal, webhook verification, `503`/`429` retry, `401` hold/recovery, no resend of a batch the routine already read, cursor clearing, terminal `Forbidden`, OAuth scope rejection + revocation reporting + refresh rotation, server removal retiring hooks, and `MCP_EVENTS_OFF=1` stand-down.
+- **Automated coverage (`npm test`):** Runs against `wrangler dev --local` with a modern-only `2026-07-28` mock server, a pre-standard mock server, and a mock OAuth 2.1 server covering auth separation, redirect refusal, webhook verification, `429` retry, waiting for a read after a `5xx` or a restart during the request, `401` hold/recovery, no resend of a batch the routine already read, cursor clearing, terminal `Forbidden`, OAuth scope rejection + revocation reporting + refresh rotation, server removal retiring hooks, and `MCP_EVENTS_OFF=1` stand-down.
 - **Live verified runs:** Verified end-to-end in a signed-in Grok Bot against `https://event-feeds.idosalomon.workers.dev/mcp` (`demo.button`, poll delivery) and a T3 Code relay (`thread.run_settled`, signed webhook + OAuth `orchestration:read`).
 - **Limits:** Remote HTTP servers using **`webhook`** or **`poll`** delivery only. Local `stdio` servers and **`push`-only** (long-lived SSE) servers require the self-hosted Node bridge in [../README.md](../README.md). Pending unacknowledged events are capped at 5,000 by default (`MAX_PENDING_EVENTS`) with HTTP `503` backpressure on webhooks and paused polling until drained.
 
 ### Wake tuning
 
 `BATCH_MS` sets the initial batch window (default 250 ms). `INFLIGHT_HOLD_MS` holds later arrivals for the first page of `read_batch` (default 90,000 ms). The batch can include events that arrived after the wake webhook. Follow `nextOffset` with the same batch reference. Within a batch, repeated payload-free hints for the same watch, server, and event appear as the latest event with a `coalescedCount`.
+
+`UNCERTAIN_WAKE_WAIT_MS` sets how long the Worker waits for the routine to read a batch after an unclear wake request before sending it again (default 300,000 ms). A run that started reads its batch first, so keep this well above the time Grok takes to start a run and make its first call.
 
 `WAKE_GAP_S` sets the minimum gap (default 10 seconds). `WAKES_PER_HOUR` caps wakes in a rolling hour (default 60) and `WAKES_PER_DAY` optionally caps wakes in a rolling 24 hours (default 0, unlimited). `list_watches` and `npm run setup -- list-servers` show recent wake counts and the next scheduled wake when delivery is pending.
 
