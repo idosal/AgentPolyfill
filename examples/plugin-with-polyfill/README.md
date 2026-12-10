@@ -1,6 +1,6 @@
 # agentpolyfill
 
-Add a polyfill for an MCP extension to your plugin, so its MCP servers can use the extension in hosts that do not support it yet. Where the host can carry a copy, the command copies the polyfill into your plugin, and the copy serves only your plugin's servers. On other hosts your plugin asks the person once whether to install the full polyfill.
+Add a polyfill for an agentic protocol, such as an MCP extension or ARD, to your plugin, so its servers can use the protocol in hosts that do not support it yet. Where the host can carry a copy, the command copies the polyfill into your plugin, and the copy serves only your plugin's servers. On other hosts your plugin asks the person once whether to install the full polyfill.
 
 Run this in your plugin's folder with Node.js 18 or later.
 
