@@ -42,6 +42,7 @@ export interface HubEnv {
     MIN_POLL_MS?: string;
     RETRY_BASE_MS?: string;
     RETRY_MAX_MS?: string;
+    UNCERTAIN_WAKE_WAIT_MS?: string;
     MAX_PENDING_EVENTS?: string;
     WEBHOOK_START_TIMEOUT_MS?: string;
 }
@@ -91,6 +92,10 @@ type AttemptState = {
     retryAttempt?: number;
     nextRetryAt?: number;
     read?: boolean;
+    // Set while a wake request is out. Still set after a restart means the request was cut off.
+    sentAt?: number;
+    // The last request's outcome was unclear; waiting for a read before sending again.
+    uncertain?: boolean;
 };
 type InflightWake = { batch: string; sentAt: number };
 
@@ -413,8 +418,11 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 "SELECT seq FROM events WHERE kind = 'event' AND seq BETWEEN ? AND ? LIMIT 1", attempt.first, attempt.last
             ).toArray().length;
             if (noticeOnly) this.#setAttempt(null);
+            // A wake request that was out when the object stopped may have started a run.
+            const cutOff = !noticeOnly && attempt?.sentAt !== undefined;
+            if (cutOff && attempt) this.#awaitRead(attempt, attempt.sentAt!, 'A wake request was cut off before its reply.');
             if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
-            if (recovered.length || noticeOnly) await this.#scheduleNextAlarm();
+            if (recovered.length || noticeOnly || cutOff) await this.#scheduleNextAlarm();
         });
     }
 
@@ -736,10 +744,63 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         }
     }
 
+    // Advance past a delivered batch. An unread batch holds later events for the routine's first read.
+    #markDelivered(batch: string, last: number, at: number, unread: boolean): void {
+        this.ctx.storage.transactionSync(() => {
+            if (unread) this.#setMeta('inflight_wake', JSON.stringify({ batch, sentAt: at }));
+            else this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
+            this.#setThrough(last);
+            this.#recordWake(at);
+            this.#setAttempt(null);
+            if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
+            this.#setDeliveryStatus({ lastWakeAt: new Date(at).toISOString(), lastError: null });
+        });
+    }
+
+    // A routine that has read its batch is already running, so the batch counts as delivered
+    // even when the wake request failed, timed out or was interrupted. Sending it again would
+    // start a second run for the same events.
+    #settleReadAttempt(): boolean {
+        const attempt = this.#getAttempt();
+        if (!attempt?.read) return false;
+        const batch = this.#batchRef(attempt.first, attempt.last);
+        this.#markDelivered(batch, attempt.last, Date.now(), false);
+        this.#trace('wake_delivery', 'read_settled', { batch });
+        return true;
+    }
+
+    // A wake request with an unclear outcome (a timeout, a network error, a 5xx, or a restart before
+    // the reply) may have started a run. Wait for that run to read the batch, and send the batch again
+    // only if no read arrives within UNCERTAIN_WAKE_WAIT_MS of the request.
+    #awaitRead(attempt: AttemptState, sentAt: number, reason: string): AttemptState {
+        const waitMs = envInt(this.env.UNCERTAIN_WAKE_WAIT_MS, 300_000, 100, 3_600_000);
+        const batch = this.#batchRef(attempt.first, attempt.last);
+        const nextRetryAt = sentAt + waitMs;
+        const waiting: AttemptState = {
+            first: attempt.first,
+            last: attempt.last,
+            read: this.#getAttempt()?.read,
+            retryAttempt: (attempt.retryAttempt ?? 0) + 1,
+            nextRetryAt,
+            uncertain: true
+        };
+        this.#setAttempt(waiting);
+        this.#setDeliveryStatus({
+            ...this.#getDeliveryStatus(),
+            lastError: `${reason} Waiting until ${new Date(nextRetryAt).toISOString()} for the routine to read ${batch} before sending it again.`
+        });
+        this.#trace('wake_delivery', 'await_read', { batch, detail: `delay_ms=${Math.max(0, nextRetryAt - Date.now())}` });
+        return waiting;
+    }
+
     async #flushWakeOnce(): Promise<void> {
         const now = Date.now();
-        const existingAttempt = this.#getAttempt();
+        if (this.#settleReadAttempt()) return;
+        let existingAttempt = this.#getAttempt();
         if (existingAttempt?.held) return;
+        if (existingAttempt?.sentAt !== undefined) {
+            existingAttempt = this.#awaitRead(existingAttempt, existingAttempt.sentAt, 'A wake request was cut off before its reply.');
+        }
         if (existingAttempt?.nextRetryAt && existingAttempt.nextRetryAt > now) return;
 
         const pending = this.#pendingCount();
@@ -783,7 +844,6 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             retryAttempt: existingAttempt?.retryAttempt ?? 0,
             read: existingAttempt?.read
         };
-        this.#setAttempt(attempt);
         const batch = this.#batchRef(first, last);
 
         const retryBaseMs = envInt(this.env.RETRY_BASE_MS, 5_000, 10, 300_000);
@@ -800,6 +860,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
 
         this.#trace('routine_post', 'attempt', { batch });
         const startedAt = Date.now();
+        // Recorded before the request goes out, so a restart during it counts as an unclear outcome.
+        this.#setAttempt({ ...attempt, sentAt: startedAt });
         let response: Response;
         try {
             response = await fetch(target.url.href, {
@@ -814,30 +876,24 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             });
         } catch {
             this.#trace('routine_post', 'request_failed', { batch, detail: `latency_ms=${Date.now() - startedAt}` });
-            scheduleRetry('Routine request failed.', null);
+            if (!this.#settleReadAttempt()) this.#awaitRead(attempt, startedAt, 'The wake request failed or timed out.');
             return;
         }
         this.#trace('routine_post', String(response.status), { batch, detail: `latency_ms=${Date.now() - startedAt}` });
         void response.body?.cancel().catch(() => {});
 
         if (response.status === 200) {
-            const sentAt = Date.now();
-            this.ctx.storage.transactionSync(() => {
-                if (this.#getAttempt()?.read) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'inflight_wake');
-                else this.#setMeta('inflight_wake', JSON.stringify({ batch, sentAt }));
-                this.#setThrough(last);
-                this.#recordWake(sentAt);
-                this.#setAttempt(null);
-                if (!this.#pendingCount()) this.#sql.exec('DELETE FROM meta WHERE key = ?', 'batch_due_ms');
-                this.#setDeliveryStatus({ lastWakeAt: new Date(sentAt).toISOString(), lastError: null });
-            });
+            this.#markDelivered(batch, last, Date.now(), !this.#getAttempt()?.read);
             return;
         }
+        if (this.#settleReadAttempt()) return;
 
-        const retryable = response.status === 408 || response.status === 429 || (response.status >= 500 && response.status < 600);
         const msg = `Routine returned HTTP ${response.status}`;
-        if (retryable) {
+        if (response.status === 408 || response.status === 429) {
+            // Grok answers 408 and 429 only to requests it did not start, so these go out again on the backoff.
             scheduleRetry(msg, parseRetryAfter(response.headers.get('retry-after')));
+        } else if (response.status >= 500 && response.status < 600) {
+            this.#awaitRead(attempt, startedAt, `${msg}.`);
         } else {
             this.#setAttempt({ ...attempt, read: this.#getAttempt()?.read, held: true });
             this.#trace('wake_delivery', 'held', { batch, detail: `http_status=${response.status}` });
@@ -1555,6 +1611,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             held: !!attempt?.held,
             heldBatch: attempt?.held ? this.#batchRef(attempt.first, attempt.last) : null,
             retrying: !!attempt && !attempt.held && (attempt.retryAttempt ?? 0) > 0,
+            awaitingRead: !!attempt?.uncertain && !attempt.held,
             retryAttempt: attempt?.retryAttempt ?? 0,
             nextRetryAt: attempt?.nextRetryAt ? new Date(attempt.nextRetryAt).toISOString() : null,
             wakesLastHour: wakes.filter((t) => t > now - HOUR_MS).length,
@@ -1628,8 +1685,13 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     });
                     await this.#scheduleNextAlarm();
                 } else if (readingAttempt && !attempt.read && offset === 0) {
-                    // A routine can start reading before its POST returns HTTP 200.
+                    // A routine can start reading before its POST returns HTTP 200. While no request is
+                    // out, the read settles the batch at once; otherwise the request's outcome does.
                     this.#setAttempt({ ...attempt, read: true });
+                    if (!this.#flushing) {
+                        this.#settleReadAttempt();
+                        await this.#scheduleNextAlarm();
+                    }
                 }
 
                 const events = coalesceBatchEvents(rows);
@@ -2258,7 +2320,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         if (this.#flushing) return Response.json({ error: 'A wake request is in progress.' }, { status: 409 });
         const attempt = this.#getAttempt();
         if (attempt) {
-            this.#setAttempt({ ...attempt, held: false, retryAttempt: 0, nextRetryAt: Date.now() });
+            this.#setAttempt({ ...attempt, held: false, uncertain: undefined, sentAt: undefined, retryAttempt: 0, nextRetryAt: Date.now() });
             this.#trace('wake_delivery', 'admin_retry', { batch: this.#batchRef(attempt.first, attempt.last) });
         }
         this.#setDeliveryStatus({ ...this.#getDeliveryStatus(), lastError: null });
