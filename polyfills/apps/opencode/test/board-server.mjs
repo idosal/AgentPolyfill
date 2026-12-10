@@ -25,6 +25,7 @@ const html = `<!doctype html><title>Board</title>
 <script>
 const send = m => parent.postMessage({jsonrpc:'2.0', ...m}, '*');
 const show = (id, text) => { document.getElementById(id).textContent = text; };
+addEventListener('wheel', event => show('status', event.deltaY > 0 ? 'WHEEL DOWN' : 'WHEEL UP'), {passive:true});
 const pending = new Map();
 let next = 1;
 const call = (method, params) => new Promise((ok, fail) => {

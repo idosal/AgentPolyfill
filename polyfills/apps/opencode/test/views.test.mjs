@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appResults, appRequests, appsEnabled, hasApp, reviewMessage, statusText, toolName, viewConnection } from '../views.mjs';
+import { appResults, appRequests, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, toolName, viewConnection } from '../views.mjs';
 
 const app = (extra = {}) => ({mcpApp:{server:'board', resourceUri:'ui://board/main', content:[{type:'text', text:'Board at 0'}],
     structuredContent:{count:0}, ...extra}});
@@ -162,4 +162,30 @@ test('the review names the server, the call and every destination', () => {
     assert.match(reviewMessage('board', 'show_board', {}), /External destinations: none\.$/);
     assert.throws(() => reviewMessage('board\u202e', 'x', {}), /cannot display/);
     assert.equal(statusText(new Error('bad\u001b[2Jthing')), 'bad [2Jthing');
+});
+
+test('turns mouse events over the cells into pointer input', () => {
+    const pointer = pointerInput();
+    const frame = {x:100, y:5, cols:40, rows:10};
+    const at = (x, y) => ({x, y});
+    assert.deepEqual(pointer({type:'move', button:0, ...at(99, 6)}, frame), []);
+    assert.deepEqual(pointer({type:'down', button:0, ...at(99, 6)}, frame), []);
+    assert.deepEqual(pointer({type:'move', button:0, ...at(102, 6)}, frame), [{kind:'pointer', type:'move', fine:{x:2.5, y:1.5}}]);
+    assert.deepEqual(pointer({type:'down', button:0, ...at(103, 7)}, frame), [{kind:'pointer', type:'down', fine:{x:3.5, y:2.5}, button:'left'}]);
+    // A drag past the edge stays on the edge, still holding the button.
+    assert.deepEqual(pointer({type:'drag', button:0, ...at(150, 2)}, frame), [{kind:'pointer', type:'move', fine:{x:39.5, y:0.5}, button:'left'}]);
+    assert.deepEqual(pointer({type:'up', button:0, ...at(150, 2)}, frame), [{kind:'pointer', type:'up', fine:{x:39.5, y:0.5}, button:'left'}]);
+    assert.deepEqual(pointer({type:'up', button:0, ...at(103, 7)}, frame), []);
+    assert.deepEqual(pointer({type:'scroll', button:0, scroll:{direction:'down', delta:1}, ...at(104, 8)}, frame),
+        [{kind:'pointer', type:'move', fine:{x:4.5, y:3.5}}, {kind:'wheel', by:1}]);
+    assert.deepEqual(pointer({type:'scroll', button:0, scroll:{direction:'up', delta:1}, ...at(104, 8)}, frame).at(-1), {kind:'wheel', by:-1});
+    assert.deepEqual(pointer({type:'scroll', button:0, scroll:{direction:'left', delta:1}, ...at(104, 8)}, frame), []);
+    assert.deepEqual(pointer({type:'scroll', button:0, scroll:{direction:'down', delta:1}, ...at(0, 0)}, frame), []);
+    // A press whose release went elsewhere ends before the next one starts.
+    pointer({type:'down', button:2, ...at(101, 5)}, frame);
+    assert.deepEqual(pointer({type:'down', button:0, ...at(101, 5)}, frame), [
+        {kind:'pointer', type:'up', fine:{x:1.5, y:0.5}, button:'right'},
+        {kind:'pointer', type:'down', fine:{x:1.5, y:0.5}, button:'left'}
+    ]);
+    assert.deepEqual(pointer({type:'out', button:0, ...at(101, 5)}, frame), []);
 });

@@ -161,6 +161,47 @@ export function reviewMessage(server, tool, csp, review = {}) {
     return message;
 }
 
+const buttons = ['left', 'middle', 'right'];
+
+/**
+ * Turns the terminal's mouse events over the app's cells into the renderer's
+ * pointer input. `frame` is where the cells are on the screen. A press outside
+ * them is ignored; a held button follows the mouse to the edge of the cells
+ * and lets go wherever it is released.
+ */
+export function pointerInput() {
+    let held;
+    return (event, frame) => {
+        const col = event.x - frame.x, row = event.y - frame.y;
+        const inside = col >= 0 && col < frame.cols && row >= 0 && row < frame.rows;
+        const fine = {x: Math.min(Math.max(col, 0), frame.cols - 1) + 0.5, y: Math.min(Math.max(row, 0), frame.rows - 1) + 0.5};
+        const pointer = (type, button) => ({kind: 'pointer', type, fine, ...(button ? {button} : {})});
+        switch (event.type) {
+            case 'down': {
+                const button = buttons[event.button];
+                if (!inside || !button) return [];
+                // A release over something else never reaches the panel: the next press ends that one.
+                const inputs = held ? [pointer('up', held)] : [];
+                held = button;
+                return [...inputs, pointer('down', button)];
+            }
+            case 'up': {
+                if (!held) return [];
+                const button = held;
+                held = undefined;
+                return [pointer('up', button)];
+            }
+            case 'move': case 'drag':
+                return inside || held ? [pointer('move', held)] : [];
+            case 'scroll': {
+                const by = event.scroll?.direction === 'down' ? 1 : event.scroll?.direction === 'up' ? -1 : 0;
+                return inside && by ? [pointer('move', held), {kind: 'wheel', by}] : [];
+            }
+        }
+        return [];
+    };
+}
+
 /** A plain, single-line version of an error for the panel's status line. */
 export function statusText(error) {
     const text = error instanceof Error ? error.message : typeof error === 'string' ? error : 'The app request failed.';

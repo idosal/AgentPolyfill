@@ -44,7 +44,7 @@ OpenCode 2.5 Desktop shows MCP Apps itself when you turn on its experimental
 MCP Apps flag (`"experimental": {"mcp_apps": true}` in `opencode.json`). An
 experimental plugin brings the same apps to the OpenCode terminal: after a tool
 returns one, `/mcp-app` opens it in the session's side panel, where you work it
-with the keyboard. OpenCode reads the app and runs its tool calls over its own
+with the mouse and keyboard. OpenCode reads the app and runs its tool calls over its own
 connection, with its sign-in and permission rules, so servers that need you to
 sign in work too.
 [Setup and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/opencode).

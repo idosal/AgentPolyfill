@@ -33,7 +33,7 @@ For native cell rendering, also run `node polyfills/apps/pi/build-cell-worker.mj
 2. Run `/mcp-app`. If the session has several apps, choose one. The latest is first.
 3. A dialog shows what the app gets and every external address it may reach. Confirm to open the app in the side panel.
 
-While the panel has focus, keys go to the app: Tab moves between controls, Enter presses, and text is typed into the focused field. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode.
+Click, drag and scroll the wheel over the app as in a browser. A click also gives the panel the focus, and keys then go to the app: Tab moves between controls, Enter presses, and text is typed into the focused field. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode. With OpenCode's `mouse` setting off, or mouse reporting off in your terminal, use the keyboard.
 
 Before each tool call from the app, you see the server, the tool and its arguments. OpenCode then runs it under its permission rules, so a rule set to `ask` asks again. OpenCode runs only the tools the server makes available to its app and refuses the rest. It reads the server's `ui://` resources for the app without asking, and any other resource only as its permission rules allow the model's own reads.
 
@@ -42,7 +42,6 @@ A message from the app goes to the session as your prompt, a link opens in your 
 ## Limits
 
 - The app opens in the side panel, not under the call. When a dialog is open, keys stay with the dialog.
-- Clicks and the mouse wheel don't reach the app. Use the keyboard.
 - OpenCode has no place for context an app gives the model, so those requests are refused.
 - OpenCode doesn't tell a plugin where a server runs, so every app is treated as remote and can't reach your local network.
 

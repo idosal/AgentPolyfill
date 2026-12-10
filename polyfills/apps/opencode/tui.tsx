@@ -6,10 +6,10 @@
 // turns it into terminal cells (../pi/renderer.mjs).
 import { Plugin, usePlugin } from '@opencode/plugin/tui';
 import type { PanelInput } from '@opencode/plugin/tui/context';
-import { TextAttributes, type BoxRenderable, type KeyEvent, type Renderable } from '@opentui/core';
+import { TextAttributes, type BoxRenderable, type KeyEvent, type MouseEvent, type Renderable } from '@opentui/core';
 import { createEffect, createSignal, For, on, onCleanup } from 'solid-js';
 import { openRenderer, rendererSetupMessage } from '../pi/renderer.mjs';
-import { appRequests, appResults, appsEnabled, hasApp, reviewMessage, statusText, viewConnection } from './views.mjs';
+import { appRequests, appResults, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, viewConnection } from './views.mjs';
 
 type Run = [string, string, string, number?];
 type Item = ReturnType<typeof appResults>[number];
@@ -34,6 +34,8 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
     const [frame, setFrame] = createSignal<Run[][]>([]);
     const [status, setStatus] = createSignal('');
     const [viewer, setViewer] = createSignal<Viewer>();
+    let pointer = pointerInput();
+    let cells: BoxRenderable | undefined;
     const rows = () => Math.max(6, Math.min(80, ctx.renderer.terminalHeight - 6));
     const cols = () => Math.max(20, Math.min(240, props.panel.width - 2));
     const mode = () => props.panel.presentation === 'fullscreen' ? 'fullscreen' : 'inline';
@@ -79,8 +81,9 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
             });
             if (!valid()) { view?.close(); return; }
             if (!view) { setStatus('The app was not opened. Run /mcp-app to open it again.'); return; }
+            pointer = pointerInput();
             setViewer(view);
-            setStatus('Tab moves · Enter presses · Ctrl+O lists controls · Ctrl+W closes');
+            setStatus('Click, scroll or type in the app · Ctrl+O lists controls · Ctrl+W closes');
             void view.closed.then(() => { if (valid()) { setViewer(undefined); setFrame([]); setStatus('The app closed. Run /mcp-app to open it again.'); } });
         })().catch(error => { if (!abort.signal.aborted) setStatus(statusText(error)); });
     }));
@@ -119,14 +122,24 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
     ctx.renderer.keyInput.on('keypress', keys);
     onCleanup(() => ctx.renderer.keyInput.off('keypress', keys));
 
+    // The mouse reaches the app over its cells. A press also gives the panel the
+    // focus (OpenCode's own handler, further up), so keys follow a click.
+    const mouse = (event: MouseEvent) => {
+        const view = viewer();
+        if (!view || !cells) return;
+        const inputs = pointer(event, {x: cells.screenX, y: cells.screenY, cols: cells.width, rows: cells.height});
+        if (event.type === 'scroll' && inputs.length) event.stopPropagation();
+        for (const input of inputs) void view.input(input).catch(() => {});
+    };
+
     return <box ref={root} flexDirection="column">
-        <For each={frame()}>{row =>
-            <text><For each={row}>{([text, fg, bg, flags = 0]) =>
+        <box ref={cells} flexDirection="column" onMouse={mouse}><For each={frame()}>{row =>
+            <text selectable={false}><For each={row}>{([text, fg, bg, flags = 0]) =>
                 <span style={{fg: fg || undefined, bg: bg || undefined, attributes:
                     (flags & 1 ? TextAttributes.BOLD : 0) | (flags & 2 ? TextAttributes.INVERSE : 0) | (flags & 4 ? TextAttributes.DIM : 0)
                 }}>{text}</span>
             }</For></text>
-        }</For>
+        }</For></box>
         <text attributes={TextAttributes.DIM}>{status()}</text>
     </box>;
 }
