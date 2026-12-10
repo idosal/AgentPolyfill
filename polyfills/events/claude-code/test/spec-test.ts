@@ -198,6 +198,7 @@ function rig(o: { mode: Watch['mode']; cursor?: string | null; stdio?: boolean; 
     type Handlers = { event: (e: unknown) => void; heartbeat: (p: { cursor?: string | null }) => void; active: (p: { cursor?: string | null; heartbeatMs?: number; truncated?: boolean }) => void; terminated: (p: { error?: { code: number; message: string } }) => void };
     const streams: { cursor: string | null; on: Handlers; end: (e?: Error) => void }[] = [];
     const polls: (string | null)[] = [];
+    const pollTimes: number[] = [];
     let pollAnswers: (() => unknown)[] = [];
     let lists = 0;
     const conn = {
@@ -213,13 +214,14 @@ function rig(o: { mode: Watch['mode']; cursor?: string | null; stdio?: boolean; 
         },
         poll: async (p: { cursor: string | null }) => {
             polls.push(p.cursor);
+            pollTimes.push(performance.now());
             const next = pollAnswers.shift();
             if (!next) return { events: [], cursor: p.cursor, nextPollMs: 3600000 };
             return next();
         }
     };
     const m = new WatchManager({ connections: new Map([['s', conn as never]]), project, spool, session: 'sess', env: o.env ?? {} });
-    return { m, conn, streams, polls, spool, lists: () => lists, answer: (...a: (() => unknown)[]) => void (pollAnswers = a), watch: () => m.watches[0] };
+    return { m, conn, streams, polls, pollTimes, spool, lists: () => lists, answer: (...a: (() => unknown)[]) => void (pollAnswers = a), watch: () => m.watches[0] };
 }
 
 describe('cursors', () => {
@@ -284,7 +286,9 @@ describe('push: a gap mid-stream', () => {
 
 describe('poll', () => {
     test('hasMore: the next poll follows at once; otherwise the server\'s nextPollMs is waited, never less than the floor', async () => {
-        const r = rig({ mode: 'poll', env: { MCP_EVENTS_MIN_POLL_MS: '300' } });
+        // The floor is far above what saving a delivered event takes on a busy machine, so a
+        // poll that follows at once is told apart from one that waited the floor.
+        const r = rig({ mode: 'poll', env: { MCP_EVENTS_MIN_POLL_MS: '1000' } });
         try {
             r.answer(
                 () => ({ events: [{ eventId: 'a', name: 'x', data: {} }], cursor: 'c1', hasMore: true, nextPollMs: 60000 }),
@@ -294,9 +298,10 @@ describe('poll', () => {
             const t0 = Date.now();
             r.m.start();
             await until(() => r.polls.length === 2);
-            assert.ok(Date.now() - t0 < 250, 'drained at once, whatever nextPollMs said');
+            const gap = r.pollTimes[1]! - r.pollTimes[0]!;
+            assert.ok(gap < 500, `drained at once, whatever nextPollMs said (${Math.round(gap)} ms)`);
             await until(() => r.polls.length === 3);
-            assert.ok(Date.now() - t0 >= 300, 'a recommendation of 1 ms is held to the floor');
+            assert.ok(Date.now() - t0 >= 1000, 'a recommendation of 1 ms is held to the floor');
             assert.deepEqual(r.polls, [null, 'c1', 'c2']);
             await sleep(100);
             assert.equal(r.polls.length, 3, 'and an hour is an hour');
