@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ToolSchema } from '../../claude-code/mod/helper/node_modules/@modelcontextprotocol/sdk/dist/esm/types.js';
-import { appResults, appRequests, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, toolName, viewConnection } from '../views.mjs';
+import { appResults, appRequests, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, terminalTraits, toolName, viewConnection } from '../views.mjs';
 
 const app = (extra = {}) => ({mcpApp:{server:'board', resourceUri:'ui://board/main', content:[{type:'text', text:'Board at 0'}],
     structuredContent:{count:0}, ...extra}});
@@ -165,6 +165,14 @@ test('the review names the server, the call and every destination', () => {
     assert.match(reviewMessage('board', 'show_board', {}), /External destinations: none\.$/);
     assert.throws(() => reviewMessage('board\u202e', 'x', {}), /cannot display/);
     assert.equal(statusText(new Error('bad\u001b[2Jthing')), 'bad [2Jthing');
+});
+
+test("takes colour support and hover from OpenCode's renderer", () => {
+    assert.deepEqual(terminalTraits({capabilities: {rgb: true}, useMouse: true}), {trueColor: true, hover: true});
+    assert.deepEqual(terminalTraits({capabilities: {rgb: false}, useMouse: false}), {trueColor: false, hover: false});
+    // Before OpenCode has probed the terminal, colour is left to COLORTERM.
+    assert.deepEqual(terminalTraits({capabilities: null, useMouse: true}), {trueColor: undefined, hover: true});
+    assert.deepEqual(terminalTraits(undefined), {trueColor: undefined, hover: false});
 });
 
 test('turns mouse events over the cells into pointer input', () => {

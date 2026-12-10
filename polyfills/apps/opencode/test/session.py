@@ -223,7 +223,8 @@ try:
     see("Open MCP App?", 'Open the app "board" returned for "show_board"?', "External destinations: none.")
     key(b"\r")
     # The panel takes input once it says so; the app's first frame comes a moment before.
-    see("COUNT 0", 'input {"label":"terminal"}', "Bump", "Click, scroll or type in the app")
+    # OpenCode reports the mouse by default, so the app is told it can hover.
+    see("COUNT 0", 'input {"label":"terminal"}', "HOVER yes", "Bump", "Click, scroll or type in the app")
     col, row = find("Bump")
     mouse(0, col + 1, row, 1)
     see("Call this MCP tool?", '"tool": "bump"')

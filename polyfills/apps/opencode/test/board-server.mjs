@@ -20,7 +20,7 @@ const tools = [
     {name:'reset', description:'Reset the board.', inputSchema:object, _meta:{ui:{visibility:['model']}}}
 ];
 const html = `<!doctype html><title>Board</title>
-<h1>Board</h1><p id="count">waiting</p><p id="status">ready</p>
+<h1>Board</h1><p id="count">waiting</p><p id="status">ready</p><p id="hover">HOVER ?</p>
 <button id="bump" autofocus>Bump</button> <button id="reset">Reset</button> <button id="notes">Notes</button>
 <script>
 const send = m => parent.postMessage({jsonrpc:'2.0', ...m}, '*');
@@ -46,7 +46,10 @@ document.getElementById('reset').onclick = () => call('tools/call', {name:'reset
 document.getElementById('notes').onclick = () => call('resources/read', {uri:'board://notes'})
   .then(r => show('status', 'NOTES ' + r.contents[0].text), () => show('status', 'NOTES DECLINED'));
 call('ui/initialize', {protocolVersion:'2026-01-26', appInfo:{name:'board', version:'1'}, appCapabilities:{}})
-  .then(() => send({method:'ui/notifications/initialized'}));
+  .then(r => {
+    show('hover', 'HOVER ' + (r.hostContext?.deviceCapabilities?.hover ? 'yes' : 'no'));
+    send({method:'ui/notifications/initialized'});
+  });
 </script>`;
 
 let count = 0;

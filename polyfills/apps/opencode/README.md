@@ -35,6 +35,8 @@ For native cell rendering, also run `node polyfills/apps/pi/build-cell-worker.mj
 
 Click, drag and scroll the wheel over the app as in a browser. A click also gives the panel the focus, and keys then go to the app: Tab moves between controls, Enter presses, and text is typed into the focused field. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode. With OpenCode's `mouse` setting off, or mouse reporting off in your terminal, use the keyboard.
 
+The app is drawn in full color when OpenCode draws in full color, including in a terminal that doesn't set `COLORTERM`, and in 2×3 blocks in Ghostty, WezTerm and kitty. While OpenCode reports the mouse, the app is told the pointer can hover.
+
 Before each tool call from the app, you see the server, the tool and its arguments. OpenCode then runs it under its permission rules, so a rule set to `ask` asks again. OpenCode runs only the tools the server makes available to its app and refuses the rest. It reads the server's `ui://` resources for the app without asking, and any other resource only as its permission rules allow the model's own reads.
 
 A message from the app goes to the session as your prompt, a link opens in your browser, text goes to the terminal's clipboard, and a file goes to your Downloads folder. Each asks you first.

@@ -205,6 +205,17 @@ export function pointerInput() {
     };
 }
 
+/**
+ * What the renderer may assume about this terminal, from OpenCode's own
+ * renderer. Cells are fitted in full colour only when OpenCode draws in full
+ * colour, and the app learns it can rely on hover only while OpenCode reports
+ * the mouse. Until OpenCode has probed the terminal, colour follows COLORTERM.
+ */
+export function terminalTraits(renderer) {
+    const rgb = renderer?.capabilities?.rgb;
+    return {trueColor: typeof rgb === 'boolean' ? rgb : undefined, hover: renderer?.useMouse === true};
+}
+
 /** A plain, single-line version of an error for the panel's status line. */
 export function statusText(error) {
     const text = error instanceof Error ? error.message : typeof error === 'string' ? error : 'The app request failed.';
