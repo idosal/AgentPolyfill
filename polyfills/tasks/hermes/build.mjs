@@ -30,7 +30,9 @@ for (const name of ['_helper.py', '_servers.py', '_bundle_kit.py', '_bundle_choi
     asset(folder + '/' + name, readFileSync(resolve(root, '../../../tools/hermes/shared', name)));
 }
 asset('plugin/_portable.py', readFileSync(resolve(root, '../../events/hermes/plugin/_portable.py')));
-asset('bundle/__init__.py', readFileSync(resolve(root, 'src/bundled.py')));
+// The setup command installs a single Python entry point for bundled Tasks.
+asset('bundle/__init__.py', ['plugin/_task_tools.py', 'src/bundled.py']
+    .map(file => readFileSync(resolve(root, file), 'utf8')).join('\n'));
 const { name, version } = JSON.parse(readFileSync(resolve(root, 'package.json')));
 asset('bundle/version.json', JSON.stringify({ name, version }, null, 2) + '\n');
 asset('LICENSE', readFileSync(resolve(root, '../../../LICENSE')));

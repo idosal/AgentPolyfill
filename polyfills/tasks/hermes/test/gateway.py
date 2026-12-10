@@ -40,7 +40,24 @@ with tempfile.TemporaryDirectory() as tmp:
         gateway.answer = lambda method, params: {'answers': {'q0': 'Decline'}}
         command('start jobs ask {}')
         assert not calls('tools/call')
+        def dismiss_model_form(prompt, tool, args, expected):
+            questions = []
+            def dismiss(method, params):
+                assert method == 'clarify' and params.get('session_id') == session
+                q, = params['questions']
+                questions.append(q['question'])
+                if q['choices'] and 'Decline' in q['choices']:
+                    return {'outcome': 'submitted', 'answers': {q['qid']: 'Decline'}}
+                return {'outcome': 'cancelled', 'answers': {}}
+            gateway.answer = dismiss
+            world.rules({'when': {'last_role': 'user', 'contains': prompt}, 'reply': {'tool': tool, 'args': args}})
+            world.turn(session, prompt)
+            assert len(questions) == 1 and expected in questions[0], questions
+
+        dismiss_model_form('Start the ask job.', 'start_task', {'server': 'jobs', 'tool': 'ask'}, 'Tool: ask')
+        assert not calls('tools/call')
         gateway.answer = lambda method, params: {'answers': {'q0': 'Approve'}}
+        wake_from = len(gateway.events)
         start = command('start jobs ask {}')
         match = re.search(r't-[0-9a-f]{6}', start)
         assert match, start
@@ -50,11 +67,18 @@ with tempfile.TemporaryDirectory() as tmp:
             if 'input_required' in command('get ' + task):
                 break
             time.sleep(.4)
-        world.wait_turn(session, 0, timeout=20)
+        world.wait_turn(session, wake_from, timeout=20)
         query = command('input ' + task)
         assert 'name' in query and 'JSON' in query, query
         command('input ' + task + ' {"name":7}')
         assert not calls('tasks/update')
+        dismiss_model_form('Ask for my answer.', 'provide_task_input', {'task': task}, 'What is your name?')
+        assert not calls('tasks/update')
+        gateway.answer = lambda method, params: {'answers': {'q0': 'Decline'}}
+        assert 'Nothing was sent' in command('input ' + task + ' Luca')
+        assert not calls('tasks/update')
+        print('Full plugin: model start declined, model answer closed, slash answer declined; zero upstream writes for all three.')
+        gateway.answer = lambda method, params: {'answers': {'q0': 'Approve'}}
         reply = command('input ' + task + ' Luca')
         assert 'Sent 1' in reply, reply
         for _ in range(35):

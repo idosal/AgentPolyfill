@@ -19,7 +19,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tasks_fixture import EVENT_TEST, FIXTURE, REPO, ROOT, SCHEMAS, install
+from tasks_fixture import EVENT_TEST, FIXTURE, REPO, ROOT, SCHEMAS, TOOL_NAMES, install
 
 sys.path[:0] = [str(EVENT_TEST), str(REPO / "tools/hermes")]
 from bundled_gateway import bind_runtime, runtime, runtime_env
@@ -150,7 +150,8 @@ class GatewayBundles(unittest.TestCase):
         tools = {tool["name"] for section in gw.request("tools.show", {"session_id": sid})["sections"]
                  for tool in section["tools"]}
         self.assertIn("ev_alpha_get_event", tools)
-        self.assertFalse(any(name.startswith(("tk_", "tkx_")) for name in tools))
+        self.assertEqual({n for n in tools if n.startswith(("tk_", "tkx_"))},
+                         {"tk_beta_" + n for n in TOOL_NAMES})
         self.assertIn("/beta-tasks", command("alpha-tasks servers"))
         listed = command("beta-tasks servers")
         self.assertEqual({row.partition(":")[0] for row in listed.splitlines() if row.startswith("- ")},
@@ -197,6 +198,10 @@ class GatewayBundles(unittest.TestCase):
         sid = world.session()
         self.assertIn("mcp-tasks", gw.request("commands.catalog", {"session_id": sid})["plugin_commands"])
         self.assertIn("mcp-tasks plugin is handling Tasks", command("beta-tasks servers"))
+        tools = {tool["name"] for section in gw.request("tools.show", {"session_id": sid})["sections"]
+                 for tool in section["tools"]}
+        self.assertTrue(TOOL_NAMES <= tools)
+        self.assertFalse(any(n.startswith(("tk_", "tkx_")) for n in tools))
         self.assertEqual(world.requests(), [])
 
 

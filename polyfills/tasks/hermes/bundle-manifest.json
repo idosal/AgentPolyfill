@@ -7,12 +7,12 @@
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "0fc2738ed16ab3474abff562eaeb2c72babdc4a677ce9ef5fddbc775b3231d02"
+      "sha256": "74e1449d004a2657f19825ded5a6831346f2a5a628fcb5923e4e8211325f6948"
     },
     {
       "from": "bundle/__init__.py",
       "to": "__init__.py",
-      "sha256": "1dc698dd1055b464756c04f0c0cf764fba46164151e6b55804159bc24d731392"
+      "sha256": "a07602fc305f25e9cda2650a9fb4d720e73842292008da9612922622f0dd5cd4"
     },
     {
       "from": "bundle/_bundle_kit.py",
@@ -42,7 +42,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "27001d2e70524044abdeae6efeb6b3931d340eb1e1fb096cc74424a6d783ffb9"
+      "sha256": "26711cf2267bbe529a07c922e63f654c2edf78fed7001def3b2350bebf2dbee9"
     },
     {
       "from": "bundle/version.json",

@@ -1,6 +1,6 @@
 name: mcp-tasks
 version: "0.2.0"
-description: Run MCP tasks in the originating Hermes session with /mcp-tasks.
+description: Run MCP tasks from chat or /mcp-tasks in the originating Hermes session.
 author: AgentPolyfill
 provides_hooks:
   - pre_llm_call

@@ -1,4 +1,4 @@
-"""User-operated Hermes Tasks for the elected publishers' server tables."""
+"""Hermes Tasks for the elected publishers' server tables."""
 import json
 import shlex
 from queue import Empty, Queue
@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from . import _bundle_kit as kit, _portable, _helper, _servers
 
+# build.mjs includes the shared tool definitions from plugin/_task_tools.py in this entry point.
 
 class TasksFamily(kit.Family):
     def command(self, owner):
@@ -22,8 +23,6 @@ TASKS = TasksFamily(
     question=("Turn on Tasks for {owner}? You can then run tasks on its servers. Hermes asks before "
               "each task starts. Change your answer with /{command}."),
 )
-ACTIONS = {"servers": "list_task_servers", "list": "list_tasks", "start": "start_task",
-           "get": "get_task", "result": "get_task_result", "input": "provide_task_input", "cancel": "cancel_task"}
 
 
 def leave_to_hermes(name, cfg):
@@ -88,7 +87,8 @@ class Member(kit.Member):
         if not key:
             return "Hermes did not identify this session."
         try:
-            return publication.tasks.call(key, raw_args)
+            action, args, typed = parse(self.command_name, raw_args)
+            return publication.tasks.call(key, action, args, typed=typed)
         except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
             return str(exc)
 
@@ -173,7 +173,8 @@ class Runtime:
                     return {"unavailable": "MCP server grants changed."} if method == "ask" else False
                 if method == "wake":
                     return self.wake_allowed() and self.leader.ctx.inject_message(
-                        params["text"], role="user", session_key=key)
+                        params["text"] + f"\nUse {self.leader.prefix}provide_task_input for a pending question "
+                        f"or {self.leader.prefix}get_task_result for a finished task.", role="user", session_key=key)
                 if method != "ask":
                     raise ValueError("Unknown Tasks request.")
                 with self.lock:
@@ -193,7 +194,7 @@ class Runtime:
             try:
                 child.request("initialize", {"thread": thread_id(key), "base": str(self.base), "members": members,
                                              "command": self.command, "toolNames": {
-                                                 tool: f"/{self.command} {action}" for action, tool in ACTIONS.items()}})
+                                                 tool: f"/{self.command} {action}" for action, tool in TASK_ACTIONS.items()}})
             except Exception:
                 child.close()
                 raise
@@ -225,35 +226,9 @@ class Runtime:
             except (ValueError, OSError, RuntimeError, TimeoutError):
                 return
 
-    def decide(self, question, args, typed):
-        message = question["message"]
-        kind = question["kind"]
-        if kind == "input":
-            field = question.get("textField")
-            if isinstance(typed, str):
-                if typed.lstrip().startswith("{"):
-                    try:
-                        typed = json.loads(typed)
-                    except ValueError:
-                        typed = None
-                elif field:
-                    typed = {field: typed}
-            if not isinstance(typed, dict):
-                return {"unavailable": f'{message}\n{json.dumps(question["schema"])}\n'
-                        f'Use /{self.command} input {args["task"]} ' +
-                        ('followed by your answer or a JSON object.' if field else 'followed by a JSON object.')}
-            message += "\nYour answer: " + json.dumps(typed, ensure_ascii=True)
-        try:
-            answer = self.leader.ctx.ask_choice(_servers.shown(message, 6000), ["Decline", "Approve"])
-        except Exception:
-            answer = None
-        if answer != "Approve":
-            return {"action": "decline" if answer == "Decline" else "cancel"}
-        return {"action": "accept", "content": typed if kind == "input" else {
-            "decision": "start" if kind == "start" else "accept"}}
-
-    def call(self, key, raw):
-        action, args, typed = parse(self.command, raw)
+    def call(self, key, action, args, *, typed=None, form=None):
+        if form is not None and action == "cancel" and not cancel_approved(args.get("task"), form):
+            return "No cancellation request was sent."
         child = self.helper(key)
         rid = uuid4().hex
         events = Queue()
@@ -277,7 +252,7 @@ class Runtime:
                 if event == "done":
                     return value if self.wake_allowed() else value + "\n" + self.grant_hint()
                 question, reply = value
-                reply.put(self.decide(question, args, typed))
+                reply.put(task_decision(question, args, typed, self.command, self.leader.ctx.ask_choice, form))
                 if question["kind"] == "input":
                     typed = None
         except Empty:
@@ -296,6 +271,21 @@ class Runtime:
 
 def serve(publication, members):
     publication.tasks = Runtime(publication)
+
+    actions = {tool: action for action, tool in TASK_ACTIONS.items()}
+
+    def dispatch(tool, args, form, turn):
+        key = kit.session_key(turn)
+        if not key:
+            return "Hermes did not identify this session."
+        try:
+            return publication.tasks.call(key, actions[tool], args, form=form)
+        except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
+            return str(exc)
+
+    for name, description, parameters in TASK_TOOLS:
+        publication.tool(name, handler=task_model_handler(name, dispatch),
+                         schema={"description": description, "parameters": parameters})
     return publication.tasks.close
 
 

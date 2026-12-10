@@ -1,4 +1,4 @@
-"""User-operated SEP-2663 tasks. Hermes binds the choice UI to the command thread."""
+"""SEP-2663 tasks for the originating Hermes session."""
 import json
 import os
 from pathlib import Path
@@ -7,29 +7,28 @@ from threading import Event, Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from . import _helper, _portable, _servers
+from ._task_tools import TASK_ACTIONS, TASK_TOOLS, cancel_approved, task_decision, task_model_handler
 
 USAGE = ('/mcp-tasks servers | list | start SERVER TOOL {"arg":"value"} | '
          'get ID | result ID | cancel ID | input ID [text or JSON object]')
-COMMANDS = {"servers": "list_task_servers", "list": "list_tasks", "start": "start_task",
-            "get": "get_task", "result": "get_task_result", "input": "provide_task_input", "cancel": "cancel_task"}
 
 
 def parse(raw):
     action, _, rest = raw.strip().partition(" ")
-    if action not in COMMANDS:
+    if action not in TASK_ACTIONS:
         raise ValueError(USAGE)
     if action == "start":
         server, tool, *tail = rest.split(maxsplit=2)
         args = json.loads(tail[0]) if tail else {}
         if not isinstance(args, dict):
             raise ValueError("Task arguments must be a JSON object.")
-        return COMMANDS[action], {"server": server, "tool": tool, "arguments": args}, None
+        return TASK_ACTIONS[action], {"server": server, "tool": tool, "arguments": args}, None
     if action in ("servers", "list") and not rest:
-        return COMMANDS[action], {}, None
+        return TASK_ACTIONS[action], {}, None
     tid, _, answer = rest.strip().partition(" ")
     if not tid or (answer and action != "input"):
         raise ValueError(USAGE)
-    return COMMANDS[action], {"task": tid}, answer if answer else None
+    return TASK_ACTIONS[action], {"task": tid}, answer if answer else None
 
 
 def register(ctx):
@@ -109,12 +108,16 @@ def register(ctx):
             sessions[key] = (child, table)
             return child
 
-    def command(raw):
+    def command(raw=None, *, tool=None, args=None, form=None):
         key = get_session_env("HERMES_SESSION_KEY", "")
         if not key:
             return "Hermes did not identify this session."
         try:
-            tool, args, typed = parse(raw)
+            typed = None
+            if raw is not None:
+                tool, args, typed = parse(raw)
+            if form is not None and tool == "cancel_task" and not cancel_approved(args.get("task"), form):
+                return "No cancellation request was sent."
             child = helper(key)
         except Exception as exc:
             return str(exc)
@@ -135,33 +138,8 @@ def register(ctx):
                 if event == "done":
                     return value
                 question, reply = value
-                kind = question["kind"]
-                message = question["message"]
-                if kind == "input":
-                    field = question.get("textField")
-                    if isinstance(typed, str):
-                        if typed.lstrip().startswith("{"):
-                            try:
-                                typed = json.loads(typed)
-                            except ValueError:
-                                typed = None
-                        elif field:
-                            typed = {field: typed}
-                    if not isinstance(typed, dict):
-                        reply.put({"unavailable": message + "\n" + json.dumps(question["schema"]) +
-                                   "\nUse /mcp-tasks input " + args["task"] + (" followed by your answer or a JSON object." if field else " followed by a JSON object.")})
-                        continue
-                    message += "\nYour answer: " + json.dumps(typed, ensure_ascii=True)
-                try:
-                    choice = ctx.ask_choice(_servers.shown(message, 6000), ["Decline", "Approve"])
-                except Exception:
-                    choice = None
-                if choice != "Approve":
-                    reply.put({"action": "decline" if choice == "Decline" else "cancel"})
-                else:
-                    content = typed if kind == "input" else {"decision": "start" if kind == "start" else "accept"}
-                    reply.put({"action": "accept", "content": content})
-                if kind == "input":
+                reply.put(task_decision(question, args, typed, "mcp-tasks", ctx.ask_choice, form))
+                if question["kind"] == "input":
                     typed = None
         except Empty:
             return "Hermes did not complete the task request."
@@ -192,7 +170,14 @@ def register(ctx):
             sessions.clear()
         for child, _ in children:
             child.close()
+
+    def dispatch(name, args, form, turn):
+        return command(tool=name, args=args, form=form)
+
     ctx.register_command("mcp-tasks", command, description="Run and answer MCP tasks", args_hint=USAGE)
+    for name, description, parameters in TASK_TOOLS:
+        schema = {"name": name, "description": description, "parameters": parameters}
+        ctx.register_tool(name=name, toolset="mcp-tasks", schema=schema, handler=task_model_handler(name, dispatch))
     ctx.register_hook("pre_llm_call", resume)
     ctx.register_hook("on_session_open", resume)
     _helper.spawn(watch_config, name="hermes-mcp-task-grants")

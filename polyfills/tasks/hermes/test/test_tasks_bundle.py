@@ -11,11 +11,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tasks_fixture import EVENT_TEST, ROOT, SCHEMAS, install
+from tasks_fixture import EVENT_TEST, ROOT, SCHEMAS, TOOL_NAMES, install
 
 sys.path.insert(0, str(EVENT_TEST))
 from bundle_fixture import native
 from test_bundle import Context
+
 
 
 class BundledTasks(unittest.TestCase):
@@ -71,7 +72,118 @@ class BundledTasks(unittest.TestCase):
         self.assertEqual(family.marker_name, "mcp-tasks-hermes")
         self.assertEqual(manifest["version"], json.loads((ctx.member.folder / family.version_marker).read_text())["version"])
         self.assertEqual(set(ctx.commands), {"mcp--tasks"})
-        self.assertFalse(ctx.tools)
+        self.assertEqual(set(ctx.tools), {"tk_mcp_" + name for name in TOOL_NAMES})
+
+    def exercise_model(self, tools, log):
+        self.assertEqual(set(tools), TOOL_NAMES)
+        try:
+            from tools.mcp.elicitation_form import bound_form_asker
+        except ImportError:
+            from tools.mcp_elicitation_form import bound_form_asker
+
+        def calls(method):
+            return [r["params"] for line in log.read_text().splitlines()
+                    if (r := json.loads(line))["method"] == method] if log.exists() else []
+
+        value = "start of argument " + "x" * 1300 + " end of argument"
+        args = {"server": "jobs", "tool": "ask", "arguments": {"text": value}}
+
+        def start():
+            return tools["start_task"](args, session_id="chat")
+
+        review = []
+
+        def reply(questions):
+            question, = questions
+            page = question["question"].split("```")[1]
+            review.append(page.replace("\n", ""))
+            if question["choices"] == ["Decline", "Show the rest"]:
+                decision_here = "Show the rest"
+            else:
+                self.assertEqual(question["choices"], ["Decline", "Approve"])
+                complete = "".join(review)
+                self.assertIn('MCP server "jobs"', complete)
+                self.assertIn("Tool: ask", complete)
+                self.assertIn(json.dumps(value), complete)
+                self.assertGreater(len(review), 1)
+                review.clear()
+                decision_here = decision
+            return {"outcome": "submitted", "answers": {question["qid"]: decision_here}}
+
+        with bound_form_asker(None):
+            self.assertIn("no user question surface", start())
+            self.assertFalse(log.exists(), "a background call launched the fixture")
+            self.assertIn("jobs", tools["list_task_servers"]({}, session_id="chat"))
+
+        with bound_form_asker(lambda qs: {"outcome": "submitted", "answers": {qs[0]["qid"]: "Approve"}}):
+            self.assertIn("not to start", start())
+        self.assertEqual(calls("tools/call"), [])
+        with bound_form_asker(reply):
+            decision = "Decline"
+            self.assertIn("not to start", start())
+            self.assertEqual(calls("tools/call"), [])
+            decision = "Approve"
+            started = start()
+        self.assertEqual([(c["name"], c["arguments"]) for c in calls("tools/call")], [("ask", args["arguments"])])
+        task = {"task": re.search(r"Started task (t-[0-9a-f]{6})", started)[1]}
+        for _ in range(50):
+            if "input_required" in tools["get_task"](task, session_id="chat"):
+                break
+            time.sleep(.1)
+
+        def answer():
+            return tools["provide_task_input"](task, session_id="chat")
+
+        with bound_form_asker(None):
+            self.assertIn("no user question surface", answer())
+        with bound_form_asker(None):
+            self.assertIn("no user question surface", tools["cancel_task"](task, session_id="chat"))
+        with bound_form_asker(lambda qs: {"outcome": "submitted", "answers": {qs[0]["qid"]: "Decline"}}):
+            self.assertIn("No cancellation", tools["cancel_task"](task, session_id="chat"))
+        self.assertEqual(calls("tasks/cancel"), [])
+        for outcome in ("declined", "cancelled", "timed_out"):
+            with bound_form_asker(lambda qs: {"outcome": outcome, "answers": {qs[0]["qid"]: "unsent"}}):
+                self.assertIn("Nothing was sent", answer())
+            self.assertEqual(calls("tasks/update"), [])
+        for empty in ({}, {"task": ""}):
+            with bound_form_asker(lambda qs: {"outcome": "submitted", "answers": empty}):
+                self.assertIn("Nothing was sent", answer())
+            self.assertEqual(calls("tasks/update"), [])
+
+        def enter_name(questions):
+            question, = questions
+            self.assertIn("What is your name?", question["question"])
+            self.assertIn(task["task"], question["question"])
+            self.assertIsNone(question["choices"])
+            return {"outcome": "submitted", "answers": {question["qid"]: "Rowan"}}
+        with bound_form_asker(enter_name):
+            self.assertIn("Sent 1", answer())
+            answer()
+        self.assertEqual([r["inputResponses"] for r in calls("tasks/update")],
+                         [{"k1": {"action": "accept", "content": {"name": "Rowan"}}}])
+
+    def test_bundled_model_calls_and_consent(self):
+        ctx = self.owner("alpha")
+        self.jobs(ctx)
+        self.exercise_model({n.removeprefix("tk_alpha_"): fn for n, fn in ctx.tools.items()},
+                            ctx.member.root / "mcp/requests")
+        ctx.ask_choice.assert_not_called()
+
+    def test_full_model_calls_and_consent(self):
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        import plugin
+        log = self.home / "requests"
+        table = {"jobs": {"command": "node", "args": [str(ROOT.parent / "codex/test/fixture-tasks-server.mjs")],
+                          "env": {"FIXTURE_LOG": str(log)}}}
+        self.enterContext(patch.object(plugin._portable, "read_servers", return_value=(table, {})))
+        self.enterContext(patch.object(plugin._portable, "profile_config", return_value={}))
+        sys.modules["gateway.session_context"].get_session_env = lambda *_: "chat"
+        ctx = Context(self.manager, "mcp-tasks")
+        plugin.register(ctx)
+        self.addCleanup(ctx.unload)
+        self.exercise_model(ctx.tools, log)
+        ctx.ask_choice.assert_not_called()
 
     def test_election_by_version_then_name_and_private_copy(self):
         beta = self.owner("beta", version="9.0.0")
@@ -147,7 +259,7 @@ class BundledTasks(unittest.TestCase):
             self.assertIn(owner + "/filtered: left alone", listed)
             self.assertIn(owner + "/ignored: left alone", listed)
         self.assertNotIn("personal", listed)
-        self.assertFalse(any(name.startswith("tk_") for name in a.tools))
+        self.assertEqual({n for n in a.tools if n.startswith("tk_")}, {"tk_alpha_" + n for n in TOOL_NAMES})
         self.assertIn("alpha-events", a.commands)
         self.assertIn("ev_alpha_get_event", a.tools)
 

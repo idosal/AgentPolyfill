@@ -1,7 +1,12 @@
 # Tasks in this Hermes plugin
 
 This folder lets you start long-running tasks on the MCP servers the plugin
-declares. For a plugin named `weather`, type `/weather-tasks servers` to list
+declares. Ask Hermes to start a job and return its result. Review the server,
+tool and arguments before approving the start. When the job asks a question,
+type your answer in the Hermes form and submit it. Closing the form leaves
+the question pending.
+
+For a plugin named `weather`, type `/weather-tasks servers` to list
 them. Use `/weather-tasks start SERVER TOOL {}` to start a task. Hermes shows
 the tool and its arguments and asks you to approve each start.
 

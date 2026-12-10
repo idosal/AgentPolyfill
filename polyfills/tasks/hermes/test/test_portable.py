@@ -28,7 +28,7 @@ class Portable(unittest.TestCase):
             questions.append(question)
             return choices[0]
 
-        ctx = SimpleNamespace(get_config=settings.get, register_hook=lambda *args: None,
+        ctx = SimpleNamespace(get_config=settings.get, register_tool=lambda **kwargs: None, register_hook=lambda *args: None,
                               ask_choice=decline,
                               register_command=lambda name, handler, **kw: setattr(self, "command", handler),
                               on_unload=self.addCleanup)

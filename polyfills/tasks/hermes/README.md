@@ -2,7 +2,7 @@
 
 Hermes 0.23.4 gateway users can start SEP-2663 tasks, continue their conversation,
 receive a notification when input is needed, and retrieve the result in the same
-session. The command needs a viewer that can answer Hermes’s choice prompt.
+session. You can ask Hermes to run the task or use the slash command.
 
 Watch the Hermes terminal approve a job, confirm the name and retrieve the greeting.
 
@@ -70,6 +70,16 @@ cannot confirm its owner shows a session notice.
 
 ## Use
 
+Ask Hermes, for example, “Start the ask job on the jobs server, ask me for my
+name, and return the result.” Hermes shows the server, tool, and complete
+arguments before starting. When the server asks a question, enter your answer
+in the Hermes form and submit it to send it. For a question with several
+fields, enter a JSON object. Closing the form leaves the question pending.
+Starts, answers, and cancellation requests from chat require a viewer that
+can put a question to you. You can check progress and read results directly.
+
+The slash command uses the same tasks and session IDs.
+
 1. Run `/mcp-tasks servers`, then `/mcp-tasks start jobs ask {}`. Review the
    server, tool and arguments in Hermes’s chooser. Declining makes no tool call.
 2. When the session wakes, use `/mcp-tasks input TASK` to see the requested
@@ -95,7 +105,8 @@ in `mcp/lib/tasks/` beside your portable `mcp/plugin.json` and `mcp/mcp.json`,
 and wires it into the collection's native `runtime/__init__.py`. Enable the
 collection in Hermes 0.23.6 or later and put Node 22 on the gateway's PATH.
 
-For a collection named `weather`, use `/weather-tasks servers`. The copy
+For a collection named `weather`, ask Hermes to list task servers or use
+`/weather-tasks servers`. The copy
 starts without a question by default. Each task start still needs approval.
 Type `/weather-tasks` without arguments to turn Tasks off or on for that
 plugin. The newest combining copy runs the group's task command and keeps

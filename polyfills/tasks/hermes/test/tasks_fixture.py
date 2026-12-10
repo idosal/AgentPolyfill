@@ -10,6 +10,9 @@ EVENT_TEST = REPO / "polyfills/events/hermes/test"
 FIXTURE = ROOT.parent / "codex/test/fixture-tasks-server.mjs"
 SCHEMAS = "https://agent-plugins.org/schemas/1.0.0/"
 
+TOOL_NAMES = {"list_task_servers", "list_tasks", "start_task", "get_task", "get_task_result",
+              "provide_task_input", "cancel_task"}
+
 
 def install(home, name, *, events=False, settings=None, version=None):
     root = home / "plugins" / name

@@ -109,10 +109,15 @@ plugins:
         servers: [jobs]      # only these
 ```
 
-Restart the gateway with Node 22 on its `PATH`. In the gateway, use
-`/mcp-tasks servers` to discover servers. Its viewer shows the complete start
-request and asks you to confirm typed task answers. For a single text field,
-type the value after the task ID. Other forms use a JSON object.
+Restart the gateway with Node 22 on its `PATH`. Ask Hermes to start a job on a
+named server and return its result. Review the server, tool and complete
+arguments before approving the start. If the job needs input, Hermes shows
+its question. Submit your answer in the form, or close it to leave the job
+waiting. These tools also work when a plugin bundles Tasks.
+
+Use `/mcp-tasks servers` to list servers and `/mcp-tasks input TASK` to
+inspect a pending question. To answer by command, add the text or JSON object
+after the task ID and confirm it in the viewer.
 [Hermes setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/hermes).
 
 ### Muse Code
