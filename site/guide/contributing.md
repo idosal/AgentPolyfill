@@ -41,14 +41,14 @@ polyfills/<extension>/
   hermes/        the Hermes Agent adapter
 ```
 
-- `<extension>` is the extension's short name: `apps`, `events`, `skills`,
+- `<extension>` is the extension's short name: `apps`, `events`, `files`, `skills`, `tasks`,
   `server-cards`, `ard`.
 - `core/` holds what does not depend on the host; each host folder holds its
   adapter. Events and Skills use this layout. Apps' Pi and OpenCode forms
   share one renderer instead, and Apps has no Antigravity form: the
   Antigravity App renders MCP Apps itself.
   Skills and Apps have no Copilot form: Copilot has them built in.
-  Hermes has Events, Skills, Server Cards and ARD; Apps is not yet available.
+  Hermes has Events, Files, Skills, Tasks, Server Cards and ARD; Apps is not yet available.
 
 Inside an adapter's folder, the installable form goes in a subfolder (`mod/`
 in the Apps polyfill, `extension/` in Pi, `plugin/` in OpenCode, Antigravity,
@@ -60,7 +60,7 @@ import from outside it. Installation differs by host:
 - **Claude Code:** copies only the plugin folder.
 - **Codex:** copies only the plugin folder.
 - **Pi:** the Git install clones the repository under `~/.pi/agent/git/`
-  and loads the three extensions from there. A local install loads
+  and loads the extensions listed in the root `package.json` from there. A local install loads
   `extension/` where it is, so that clone must stay. The folder holds a
   manifest and one bundled file, with nothing for the user to build.
 - **OpenCode:** loads `plugin/` itself, fetched from GitHub by the folder's
@@ -113,11 +113,12 @@ Install instructions depend on the host:
   `pi install ./polyfills/<extension>/pi/extension`, as the alternative for
   one form. ARD is installed separately from a clone because its search
   sends your request's words to a registry after asking each time, the same
-  reason it is left out of the Claude Code bundle. State Pi 1.6.0 as the
-  tested version and Node 22 or newer as the requirement. Nothing for Pi is
+  reason it is left out of the Claude Code bundle. Files is experimental and
+  installed only from a clone for the same kind of reason. State the Pi version tested.
+  Files requires Pi 1.8 or later, and the package needs Node 22 or newer. Nothing for Pi is
   published to npm or Pi's package gallery. Document
   `pi update --extensions` for installed packages and
-  `pi remove git:github.com/idosal/AgentPolyfill` to remove all three and
+  `pi remove git:github.com/idosal/AgentPolyfill` to remove the package and
   Pi's repository copy. For a local install, use
   `pi remove ./polyfills/<extension>/pi/extension` from the same clone.
   Use one way per form: repository addresses and local paths identify

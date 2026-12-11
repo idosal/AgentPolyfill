@@ -159,7 +159,8 @@ async function deliver(request: Request, env: Env, mailbox: string, hook: string
     const signature = request.headers.get('webhook-signature') ?? '';
     // An empty value is no value: a delivery stored with one could never be judged by the plugin.
     const subscription = request.headers.get('x-mcp-subscription-id') || undefined;
-    if (!/^[A-Za-z0-9_-]{1,256}$/.test(id) || !/^\d{1,12}$/.test(timestamp) || !PLAIN.test(signature) || signature.length > 2048 || (subscription !== undefined && (!PLAIN.test(subscription) || subscription.length > 512))) {
+    // SEP-3415 specifies a narrower alphabet for senders. Forward the receiver's printable header text verbatim for signature verification.
+    if (!PLAIN.test(id) || id.length > 256 || !/^\d{1,12}$/.test(timestamp) || !PLAIN.test(signature) || signature.length > 2048 || (subscription !== undefined && (!PLAIN.test(subscription) || subscription.length > 512))) {
         return json(400, { error: 'missing or malformed Standard Webhooks headers (webhook-id, webhook-timestamp, webhook-signature)' });
     }
     const now = Math.floor(Date.now() / 1000);

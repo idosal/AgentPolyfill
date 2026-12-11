@@ -38,10 +38,7 @@ narrow:
   characters or more, as text or as a number. These are what the question would show
   as `[redacted]`. A value that is part of the path files are saved in isn't treated
   as a secret.
-- **Arguments that hold a file aren't sent,** where the tool takes one. The plugin
-  doesn't offer to send files. A server that asks for one all the same gets nothing,
-  and Codex is told that the tool may have started.
-- **A call is sent once,** whatever its address answers. A redirect isn't followed, and
+- **The initial call and any upload retry are each sent once.** A redirect isn't followed, and
   the HTTP client can't send it again by itself.
 - **What was true before the question is checked again after it:** that the tool may be
   used, and that the connection is still there.
@@ -105,13 +102,18 @@ narrow:
 - **Not your secrets.** Those in your config of 8 characters or more are taken out of
   everything the plugin sends Codex.
 
-**What it runs on your machine:** its own copy of each local MCP server in your
-config, with that server's `env` and `env_vars`, and a server's `http_headers_helper`,
+**What it runs on your machine:** its own copy of each eligible local MCP server, with that server's `env` and `env_vars`, and a server's `http_headers_helper`,
 as Codex runs them. A local server that takes a variable Codex doesn't pass to the plugin
 isn't started.
 
-**What it reads:** your `config.toml`, or the file in `MCP_FILES_CONFIG`. Not Codex's
-stored sign-ins, its sessions or its auth file. Where your organisation manages
+Discovery reads personal configuration, enabled plugin manifests and the
+effective transport and tool lists reported by Codex. A plugin server must have a unique
+name. Stdio needs a working directory inside the installed copy. HTTP needs
+a matching URL, static headers and credential variable names. Personal
+entries reserve their names and HTTP URLs. Plugin HTTP header commands
+and servers requiring Codex-held sign-ins are skipped. The
+same approval and file checks apply. `MCP_FILES_CONFIG` replaces both
+sources. Codex keeps its stored sign-ins private. Where your organisation manages
 Codex's MCP servers, it connects to none.
 
 ## What is stored
@@ -148,3 +150,21 @@ source, a form with a required field is declined there, or shown to you when Cod
 
 Report it privately, through this repository's **Security → Report a vulnerability**
 form on GitHub, not in a public issue. Name `mcp-files` for Codex.
+
+## Bundled copy
+
+The copy verifies its installed owner with Codex before offering tools and
+claims each participating plugin for the calling thread. Personal configuration
+reserves server names and endpoints. The helper connects only to effective
+transports declared by a claimed plugin and reads the tool permissions with
+`codex mcp get`. Copy launchers are excluded from server discovery.
+
+An optional startup question controls participation. Each call that could save
+files still uses the Files transfer form and the file checks above. Each
+plugin's log and downloads live under its own `bundled-files/<plugin>@<marketplace>/`
+folder in the Codex home. A shared helper uses only credentials available to the
+declaring launcher. An enabled full Files plugin takes precedence in new sessions.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

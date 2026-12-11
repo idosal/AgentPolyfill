@@ -134,6 +134,18 @@ describe('card-to-connector', () => {
     const r = await run(origin, '--ard', '--server', 'urn:air:localhost:ard-only', '--json')
     assert.equal(r.code, 0, r.out)
     assert.equal(JSON.parse(r.out).connector.url, origin + '/oauth/mcp')
+    assert.deepEqual(JSON.parse(r.out).listedIn, [origin + '/.well-known/ard.json'])
+  })
+
+  test('the answer names the catalog or ARD directory that lists the server', async () => {
+    const ard = await run(origin, '--ard', '--server', 'urn:air:localhost:ard-only')
+    assert.equal(ard.code, 0, ard.out)
+    assert.ok(ard.out.includes(`The site lists it in ${origin}/.well-known/ard.json.`), ard.out)
+    const cards = await run(origin, '--server', 'urn:air:localhost:tickets')
+    assert.equal(cards.code, 0, cards.out)
+    assert.ok(cards.out.includes(`The site lists it in ${origin}/.well-known/ai-catalog.json.`), cards.out)
+    const direct = await run(`${origin}/oauth.json`)
+    assert.doesNotMatch(direct.out, /lists it in/)
   })
 
   test('temporary failure checking sign-in is reported as unknown', async () => {

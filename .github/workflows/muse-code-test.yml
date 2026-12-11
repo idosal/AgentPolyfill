@@ -27,6 +27,15 @@ on:
       - 'tools/bundle-notices.mjs'
       - 'tools/muse-grok/marketplace.mjs'
       - 'tools/muse-grok/codex-ignores-muse.mjs'
+      - 'examples/plugin-with-polyfill/**'
+      - 'polyfills/events/claude-code/mod/relay/src/protocol.ts'
+      - 'polyfills/events/grok-bot/build.mjs'
+      - 'polyfills/events/pi/src/words.ts'
+      - 'polyfills/files/codex/src/mcp-server.ts'
+      - 'tools/muse-grok/grok-draft.ts'
+      - 'tools/muse-grok/tsconfig.json'
+      - 'polyfills/tasks/codex/test/fixture-tasks-server.mjs'
+      - 'tools/muse-grok/select-muse-sources.mjs'
       - '.github/workflows/muse-code-test.yml'
   pull_request:
     paths: *paths
@@ -61,6 +70,35 @@ jobs:
             npm --prefix "polyfills/$feature/muse" run typecheck
             npm --prefix "polyfills/$feature/muse" test
           done
+      - name: Typecheck the shared Muse runtime and adapter sources
+        run: polyfills/skills/codex/node_modules/.bin/tsc -p tools/muse-grok
+      - name: Check the Skills copy and its third-party notices
+        working-directory: polyfills/skills/muse
+        run: |
+          node build.mjs --check
+          node ../../../tools/bundle-notices.mjs . --esbuild-from ../../skills/codex --plugin bundle --entry src/bundled.ts --bundle skills-bundle.mjs --check
+      - name: Test the Skills plugin and its bundled copy
+        working-directory: polyfills/skills/muse
+        run: node --test "test/*.test.ts"
+      - name: Check the Tasks copy and its third-party notices
+        working-directory: polyfills/tasks/muse
+        run: |
+          node build.mjs --check
+          node ../../../tools/bundle-notices.mjs . --esbuild-from ../../skills/codex --plugin bundle --entry src/bundled.ts --bundle tasks-bundle.mjs --check
+      - name: Test the Tasks plugin and its bundled copy
+        working-directory: polyfills/tasks/muse
+        run: node --test "test/*.test.ts"
+      - name: Check the ARD copy and its third-party notices
+        working-directory: polyfills/ard/muse
+        run: |
+          node build.mjs --check
+          node ../../../tools/bundle-notices.mjs . --esbuild-from ../codex --plugin bundle --entry src/bundled.ts --bundle ard-bundle.mjs --check
+      - name: Check the Server Cards copy and its third-party notices
+        working-directory: polyfills/server-cards/muse
+        run: |
+          node build.mjs --check
+          node ../../../tools/bundle-notices.mjs . --esbuild-from ../codex --plugin bundle --entry src/bundled.ts --bundle cards-bundle.mjs --check
+
   marketplace:
     runs-on: ubuntu-latest
     steps:

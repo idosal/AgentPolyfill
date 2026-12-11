@@ -3,8 +3,8 @@
 // copied). The ARD plugin (polyfills/ard/codex) builds the same way, through
 // `bundle` and `bundleTests` below.
 //
-//   node build.mjs             build plugin/dist/server.mjs
-//   node build.mjs --check     fail if plugin/dist/server.mjs is not what the sources build
+//   node build.mjs             build the full plugin and the copy under bundle/
+//   node build.mjs --check     check both outputs against the sources
 //   node build.mjs --out DIR   build server.mjs into DIR instead (test/bundle.test.ts)
 //   node build.mjs --tests     build the tests into test/.build, run by `npm test`
 //
@@ -116,13 +116,28 @@ export async function main({ esbuild, root, entry, name, version, ruleTests, hos
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const esbuild = await import('esbuild')
+  const version = JSON.parse(readFileSync(join(here, 'plugin/.codex-plugin/plugin.json'), 'utf8')).version
   await main({
     esbuild,
     root: here,
     entry: 'src/main.ts',
     name: 'mcp-server-cards',
-    version: JSON.parse(readFileSync(join(here, 'plugin/.codex-plugin/plugin.json'), 'utf8')).version,
+    version,
     // The Claude Code form's rule tests, run here against the bundle.
     ruleTests: ['card', 'configure', 'discover', 'format', 'offer'].map(n => `../claude-code/mod/tests/${n}.test.ts`),
   })
+  if (!process.argv.includes('--tests') && !process.argv.includes('--out')) {
+    const name = 'mcp-cards-codex'
+    const helper = await bundle({ esbuild, root: here, entry: 'src/bundled.ts', name, version })
+    const marker = JSON.stringify({ name, version, type: 'module' }, null, 2) + '\n'
+    for (const [file, content] of [['helper.js', helper], ['package.json', marker]]) {
+      const target = join(here, 'bundle', file)
+      if (process.argv.includes('--check')) {
+        if (readFileSync(target, 'utf8') !== content) throw new Error(`bundle/${file} is stale. Run: npm run build`)
+        console.log(`bundle/${file} is up to date`)
+      } else {
+        writeFileSync(target, content)
+      }
+    }
+  }
 }

@@ -14,6 +14,8 @@
 
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { familyOff } from '../../core/src/bundle/family.ts';
+import { eventsFamily } from './events-family.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -24,10 +26,11 @@ import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
 import { ThreadSession } from '../../codex/src/threads.ts';
 import { THREAD_ID } from '../../codex/src/waker.ts';
-import { copilotHome, readCopilotServers, type Configured } from './copilot-config.ts';
+import { copilotHome, sessionServers, type CopilotUpstream, type DiscoveryRpc } from './copilot-config.ts';
+import type { InstalledPlugin } from './plugin-servers.ts';
 import { VERSION } from './version.ts';
 import { isThePersons, sendWake, type Sender } from './waker.ts';
-import { askByDefaultOff, COPILOT, INSTRUCTIONS, TOOLS, unshowable, WATCH_CHOICES, watchQuestion } from './words.ts';
+import { askByDefaultOff, COPILOT, INSTRUCTIONS, TOOLS, toolPrefix, unshowable, WATCH_CHOICES, watchQuestion } from './words.ts';
 
 type Json = Record<string, unknown>;
 
@@ -35,7 +38,7 @@ type Json = Record<string, unknown>;
 export type JoinedSession = Sender & {
     sessionId: string;
     on(type: string, handler: (event: { type: string; data?: Json; agentId?: unknown }) => void): () => void;
-    rpc?: { mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> } };
+    rpc?: DiscoveryRpc;
     /** Copilot's dialogs; each throws where the host can't ask anyone (copilot -p, say). */
     ui?: { select?: (message: string, options: string[]) => Promise<string | null> };
 };
@@ -48,9 +51,16 @@ export type JoinSession = (config: {
     hooks?: { onSessionStart?: (input: Json) => Promise<{ additionalContext?: string } | void> };
 }) => Promise<JoinedSession>;
 
-export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = process.env): Promise<{ stop: () => Promise<void> }> {
+export type OwnerScope = {
+    plugin: InstalledPlugin;
+    serving: string;
+    allowed: () => Promise<boolean>;
+    wake: (text: string) => ReturnType<typeof sendWake>;
+};
+
+export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = process.env, scope?: OwnerScope): Promise<{ stop: () => Promise<void> }> {
     configureHost(COPILOT);
-    const off = env.MCP_EVENTS_OFF === '1';
+    const off = familyOff(eventsFamily, env);
     const base = env.MCP_EVENTS_STATE || join(copilotHome(env), 'mcp-events');
     mkdirSync(base, { recursive: true, mode: 0o700 });
 
@@ -76,15 +86,17 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
             // state dir not ready
         }
     };
-    process.on('unhandledRejection', (e) => log(`unexpected failure (${describeError(e)})`));
-    // An error nobody caught leaves the process in a state nobody planned for (its channel to Copilot
-    // may be gone): it is logged, the watches are stopped within a bound, and the process ends.
-    // Events are on disk before they are acknowledged, and pick up from their cursors next time.
-    process.on('uncaughtException', (e) => {
-        log(`unexpected error (${describeError(e)}); stopping`);
-        process.exitCode = 1;
-        void stop().finally(() => process.exit(1));
-    });
+    if (!scope) {
+        process.on('unhandledRejection', (e) => log(`unexpected failure (${describeError(e)})`));
+        // An error nobody caught leaves the process in a state nobody planned for (its channel to Copilot
+        // may be gone): it is logged, the watches are stopped within a bound, and the process ends.
+        // Events are on disk before they are acknowledged, and pick up from their cursors next time.
+        process.on('uncaughtException', (e) => {
+            log(`unexpected error (${describeError(e)}); stopping`);
+            process.exitCode = 1;
+            void stop().finally(() => process.exit(1));
+        });
+    }
     // Standard output is the extension's JSON-RPC channel to Copilot: a stray line there (Node's
     // console.log, info and debug write to it, and a bundled library may call them) would corrupt
     // it. They go to the log instead.
@@ -141,18 +153,15 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
         }
     };
 
+    let stopping = false;
+    const tableForSession = () => sessionServers(session?.rpc, env, eventsFamily.full, log, scope?.plugin);
     let discovery: Promise<void> | undefined;
     let discovered = false;
     /** Connects to each server Copilot uses once, and keeps those that offer events. */
     const discover = (id: string): Promise<void> =>
         (discovery ??= (async () => {
-            let configured: Configured[] | undefined;
-            try {
-                configured = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-            } catch (e) {
-                log(`Copilot did not list its MCP servers (${describeError(e)}); reading its files instead`);
-            }
-            const table = readCopilotServers(env, log, { cwd: process.cwd(), configured });
+            const table = await tableForSession();
+            if (stopping || (scope && !await scope.allowed())) return;
             for (const [name, why] of Object.entries(table.skipped)) unavailable.push({ name, why });
             secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey, ...table.expanded);
             for (const cfg of Object.values(table.servers)) {
@@ -219,17 +228,14 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     // subscriptions ended, over the connection, which is kept until then), and only then is the
     // connection removed and closed.
     const revoke = async (): Promise<void> => {
-        if (env.MCP_EVENTS_CONFIG || !connections.size) return;
-        let listed: Configured[] | undefined;
-        try {
-            listed = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-        } catch {
-            return; // Copilot could not say: nothing is changed on a guess
-        }
-        if (!listed) return;
-        const enabled = new Set(listed.filter((c) => c.enabled).map((c) => c.name));
+        if ((!scope && env.MCP_EVENTS_CONFIG) || !connections.size) return;
+        const table = await tableForSession();
+        const allowed = !scope || await scope.allowed();
         for (const [name, c] of [...connections]) {
-            if (enabled.has(name)) continue;
+            const current = table.configured?.find(row => row.name === name);
+            if ((c.cfg as CopilotUpstream).pluginIdentity || current?.source === 'plugin') {
+                if (allowed && JSON.stringify(table.servers[name]) === JSON.stringify(c.cfg)) continue;
+            } else if (!table.configured || current?.enabled) continue;
             log(`${name}: Copilot no longer uses it in this session; its watches stop and wait until a session has it again`);
             await s?.manager.suspend(name).catch(() => {});
             connections.delete(name);
@@ -247,7 +253,8 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                 base,
                 connections,
                 unavailable: () => unavailable,
-                wake: async (_thread, text) => (session ? sendWake(session, text, Number(env.MCP_EVENTS_SEND_TIMEOUT_MS ?? 60000)) : { ok: false, why: 'not joined to the session yet' }),
+                ...(scope && { wakeHeader: '[Events] Notification from ' + scope.plugin.name + '. Read event IDs with ' + toolPrefix(scope.serving) + 'get_event and plugin ' + JSON.stringify(scope.plugin.name) + '.' }),
+                wake: async (_thread, text) => scope ? scope.wake(text) : (session ? sendWake(session, text, Number(env.MCP_EVENTS_SEND_TIMEOUT_MS ?? 60000)) : { ok: false, why: 'not joined to the session yet' }),
                 log,
                 env,
                 connectTimeoutMs: timeout,
@@ -269,7 +276,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
               const asked = { server: String(p.server ?? ''), event: String(p.event ?? ''), arguments: p.arguments, note: p.note };
               const why = unshowable(asked);
               if (why) return `The watch is not started: ${why}.`;
-              const q = watchQuestion(asked, ts.budget);
+              const q = watchQuestion(asked, ts.budget, scope?.plugin.name);
               // The question shows what is used, or there is no watch: one whose filters or note hold a
               // value the MCP configuration keeps secret can't be shown as it is.
               if (secrets.scrub(q) !== q) return 'The watch is not started: its filters or note hold a value your MCP configuration keeps secret, which the question to the user would have to hide.';
@@ -308,6 +315,8 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                 handler: async (args: Json) => {
                     await joined;
                     const id = sessionId();
+                    const allowed = async () => !stopping && (!scope || await scope.allowed());
+                    if (!await allowed()) return toResult({ text: 'Events access ended for this plugin.', isError: true });
                     if (!names.has(t.name) || !id) return toResult({ text: 'mcp-events could not tell which Copilot session this is.', isError: true });
                     log(`${t.name} from session ${id.slice(0, 8)}`);
                     // A tool called while the servers are still being looked at waits for them: each
@@ -326,8 +335,11 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                     if (t.name === 'watch_event' && askToWatch) {
                         const refused = await askToWatch(input, ts);
                         if (refused) return toResult({ text: refused, isError: true });
+                        await reconcile();
+                        if (!await allowed()) return toResult({ text: 'Events access ended for this plugin.', isError: true });
                     }
                     try {
+                        if (!await allowed()) return toResult({ text: 'Events access ended for this plugin.', isError: true });
                         return toResult(await ts.call(t.name, input));
                     } catch (e) {
                         log(`${t.name} failed (${describeError(e)})`);
@@ -356,6 +368,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     const id = sessionId();
     if (id && savedWatches(id).length) {
         void discover(id).then(() => {
+            if (stopping) return;
             sessionFor(id);
             log(`resumed this session's ${savedWatches(id).length} watch(es)`);
         });
@@ -386,13 +399,13 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     }, 5000);
     tick.unref();
 
-    let stopping = false;
     async function stop(): Promise<void> {
         if (stopping) return;
         stopping = true;
         clearInterval(tick);
         // Whatever happens below, this process ends within Copilot's grace period.
-        setTimeout(() => process.exit(0), 4000).unref();
+        if (!scope) setTimeout(() => process.exit(0), 4000).unref();
+        if (scope) await discovery?.catch(() => {});
         await s?.stop().catch(() => {});
         await Promise.all([...connections.values()].map((c) => c.close().catch(() => {})));
         log('stopped');

@@ -8,4 +8,16 @@ The extension does not read Pi's sign-in files. URLs or configuration values may
 
 Task state includes the local and server task IDs, approved arguments, progress, questions and results. Files are private to the account running Pi. A process with access to that account can read them. Delete the `mcp-tasks` state directory to remove this data after removing the extension.
 
+## Bundled copies
+
+The copy connects to servers declared by participating plugins. Pi’s personal and trusted project configurations
+can shadow those declarations. Each start checks Pi’s callable tool list and shows the arguments in Pi’s own dialog.
+The separate connection skips shell-backed environment values and headers and cannot use Pi’s sign-in credentials.
+
+A combined session keeps its task records under `mcp-tasks-pi/bundled/combined` in Pi’s agent directory.
+The store binds a handle to the installation that declared its server. Turning off a plugin removes its tasks
+from the shared tools and stops polling its servers. Its saved records can become available again when it is enabled.
+A separate copy has its own installation directory under `mcp-tasks-pi/bundled`. Removing a plugin leaves these files
+and its preference under `mcp-tasks-pi-choices` on disk.
+
 For reporting, see the repository's [security policy](../../../SECURITY.md).

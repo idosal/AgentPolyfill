@@ -117,6 +117,9 @@ export class Extension {
     readonly sent: Sent[] = [];
     /** The dialogs the extension showed (session.ui), in order. */
     readonly asked: Asked[] = [];
+    notices: string[] = [];
+    reload = false;
+    published: { name: string; skipPermission: boolean; parameters: { properties: { plugin?: { enum: string[] } } } }[] = [];
     stderr = '';
     #id = 0;
     #waiting = new Map<number, (m: Json) => void>();
@@ -134,7 +137,11 @@ export class Extension {
             } catch {
                 throw new Error(`the extension wrote to stdout, which is Copilot's channel: ${line.slice(0, 200)}`);
             }
-            if (m.t === 'joined') joined(m as never);
+            if (m.t === 'joined') {
+                this.published = m.tools as typeof this.published;
+                joined(m as never);
+            } else if (m.t === 'notice') this.notices.push(String(m.text));
+            else if (m.t === 'reload') this.reload = true;
             else if (m.t === 'send') this.sent.push(m as unknown as Sent);
             else if (m.t === 'asked') this.asked.push(m as unknown as Asked);
             else if (typeof m.id === 'number') this.#waiting.get(m.id)?.(m);
@@ -187,7 +194,7 @@ export class Extension {
 
     /** Ends the extension as Copilot does when the session ends: SIGTERM. */
     async stop(signal: NodeJS.Signals = 'SIGTERM'): Promise<number | null> {
-        if (this.child.exitCode !== null) return this.child.exitCode;
+        if (this.child.exitCode !== null || this.child.signalCode) return this.exited;
         this.child.kill(signal);
         const timer = setTimeout(() => this.child.kill('SIGKILL'), 10000);
         const code = await this.exited;
@@ -208,10 +215,10 @@ export function eventIdsIn(recentEventsText: string): string[] {
 }
 
 /** Until the session's watches are all active: the server has confirmed the subscription. */
-export async function untilActive(e: Extension, timeoutMs = 15000): Promise<void> {
+export async function untilActive(e: Extension, timeoutMs = 15000, tool = 'list_watches'): Promise<void> {
     await waitFor(
         async () => {
-            const list = JSON.parse((await e.call('list_watches', {})).text.split('\n\n')[0]!) as { status: string }[];
+            const list = JSON.parse((await e.call(tool, {})).text.split('\n\n')[0]!) as { status: string }[];
             return list.length > 0 && list.every((w) => w.status === 'active');
         },
         timeoutMs,

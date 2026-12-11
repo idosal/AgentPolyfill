@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { nativeBridge, modelVisible, bridgeKey } from './native.mjs';
+import { createRouter, routingKey } from './routing.mjs';
 
 const releases = {
     '1.6.0': ['chunk-E6LJTZYC.js', '6129fa4537b28cfdc0669052d6f69d8b3563b52adc8c55132409ae3b3dbb7f97'],
@@ -20,6 +21,20 @@ const installed = Symbol.for('agentpolyfill.pi.apps.model-catalog.v1');
 export { modelVisible as isModelVisible };
 
 export function protectModelCatalog(packageDir, version) {
+    install(packageDir, version);
+    return globalThis[Symbol.for(bridgeKey)];
+}
+
+export function refreshNativeConnections() {
+    globalThis[Symbol.for(routingKey)]?.changed();
+}
+
+export function protectBundleCatalog(packageDir, version) {
+    install(packageDir, version);
+    return globalThis[Symbol.for(routingKey)];
+}
+
+function install(packageDir, version) {
     if (!Object.hasOwn(releases, version) || !nodeModule.registerHooks) {
         throw new Error(`Pi Apps needs a supported Node build of Pi (${Object.keys(releases).join(', ')}).`);
     }
@@ -31,26 +46,25 @@ export function protectModelCatalog(packageDir, version) {
     const path = bundled ? join(root, 'dist/bundle/chunks', chunk) : join(root, 'dist/extensions/mcp/runtime.js');
     const url = pathToFileURL(path).href;
     const known = globalThis[installed] ??= new Set();
-    if (known.has(url)) return globalThis[Symbol.for(bridgeKey)];
+    if (known.has(url)) return;
 
     // An unrecognized installation must be able to load its own MCP module.
     const source = readFileSync(path);
     if (createHash('sha256').update(source).digest('hex') !== (bundled ? bundleDigest : sourceDigest)) {
         throw new Error('Pi Apps does not recognize this MCP runtime build.');
     }
-    const ref = 'globalThis[Symbol.for(' + JSON.stringify(bridgeKey) + ')]';
+    const ref = 'globalThis[Symbol.for(' + JSON.stringify(routingKey) + ')]';
     const runtime = source.toString('utf8');
     const lookup = 'await client.listTools()';
     const parts = runtime.split(lookup);
     if (parts.length !== 3) throw new Error('Pi Apps could not verify the native tool catalog.');
-    let transformed = parts.join(ref + '.catalog(client, ' + lookup + ')');
+    let transformed = parts.join(ref + '.catalog(this,client, ' + lookup + ')');
     const timeout = bundled ? 'requestTimeoutMs:this.timeoutMs' : 'requestTimeoutMs: this.timeoutMs';
     const nativeCall = 'client.callTool(name, args, options)';
     const call = bundled ? nativeCall.replaceAll(' ', '') : nativeCall;
     if (runtime.split(timeout).length !== 2 || runtime.split(call).length !== 2) throw Error('Pi MCP connection could not be verified.');
-    transformed = transformed.replace(timeout, 'capabilities:' + ref + '.capabilities(),' + timeout)
+    transformed = transformed.replace(timeout, 'capabilities:' + ref + '.capabilities(this),' + timeout)
         .replace(call, ref + '.call(this,client,name,args,options)');
-    globalThis[Symbol.for(bridgeKey)] ??= nativeBridge;
     let applied = false;
     const hook = nodeModule.registerHooks({ load(id, context, next) {
         const loaded = next(id, context);
@@ -63,7 +77,10 @@ export function protectModelCatalog(packageDir, version) {
         // unfiltered module will skip the hook; require a fresh process then.
         nodeModule.createRequire(import.meta.url)(path);
         if (!applied) throw new Error('Restart Pi to enable MCP Apps tool visibility.');
+        // The v2 slot remains the full adapter's original API, including its
+        // two-argument catalog. Released full extensions also reuse this slot.
+        const full = globalThis[Symbol.for(bridgeKey)] ??= nativeBridge;
+        globalThis[Symbol.for(routingKey)] ??= createRouter(full);
         known.add(url);
-        return globalThis[Symbol.for(bridgeKey)];
     } finally { hook.deregister(); }
 }

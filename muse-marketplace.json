@@ -32,13 +32,13 @@
     },
     {
       "name": "mcp-skill-reference",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "install": {
         "transport": "local-path",
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:288f2e4f9f176faae65d7d43e0cb66153928598a936553c982996136130d52f3"
+        "digest": "sha256:618411a2a090578a2828f74041ed8c930500b18e8ef38529cb65840888b1ac77"
       },
       "availability": {
         "status": "available"
@@ -46,13 +46,13 @@
     },
     {
       "name": "mcp-event-monitor",
-      "version": "0.2.0",
+      "version": "0.3.2",
       "install": {
         "transport": "local-path",
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:095f77979d8b88d4d865305d5240e74c2a601ab3ea9fcb9ca3a8ce9246fd6069"
+        "digest": "sha256:3c6d1b4d3ea79e5ef443283ff615ee5a6c1685f84f0dc7be25f750393e41ca04"
       },
       "availability": {
         "status": "available"
@@ -60,13 +60,13 @@
     },
     {
       "name": "mcp-task-monitor",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "install": {
         "transport": "local-path",
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:eb65a913ea387cfba748a3774480ef397b4b5cbfda19fa2fbbe8a2d275813b58"
+        "digest": "sha256:7c469d854109a146b9e396cb90a7c40799ea592b0e4105c23df936eb3cf5a12e"
       },
       "availability": {
         "status": "available"
@@ -74,13 +74,13 @@
     },
     {
       "name": "mcp-files",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "install": {
         "transport": "local-path",
         "source": "polyfills/files/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:df43dbd9afd5a6b9a9e5a9288b8dc3f8751d9ee4b71f6079fa033fbc84154bae"
+        "digest": "sha256:e519b6653285722d7f266463263f9ae8e94a0d368044d323cc1a2354c489b824"
       },
       "availability": {
         "status": "available"

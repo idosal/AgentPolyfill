@@ -56,6 +56,7 @@ export type ThreadOptions = {
     connections: Map<string, EventsConnection>;
     unavailable: () => Unavailable[];
     wake: Wake;
+    wakeHeader?: string;
     log: (s: string) => void;
     env?: NodeJS.ProcessEnv;
     connectTimeoutMs?: number;
@@ -85,6 +86,7 @@ export class ThreadSession {
     readonly manager: WatchManager;
     readonly #tools: ReturnType<typeof createTools>;
     readonly #wake: Wake;
+    readonly #wakeHeader: string;
     readonly #log: (s: string) => void;
     readonly #batchMs: number;
     readonly #wakeName: string;
@@ -117,6 +119,7 @@ export class ThreadSession {
         const env = o.env ?? process.env;
         this.id = id;
         this.#wake = o.wake;
+        this.#wakeHeader = o.wakeHeader ?? WAKE_HEADER;
         this.#log = (s) => o.log(`[${id.slice(0, 8)}] ${s}`);
         this.#batchMs = Number(env.MCP_EVENTS_BATCH_MS ?? 1000);
         this.#wakeName = o.wakeName ?? 'codex queue';
@@ -313,7 +316,7 @@ export class ThreadSession {
             if (gate.kind === 'notice') {
                 // The events stay where they are; the session is told, once, that waking has stopped.
                 this.budget.handNotice();
-                const r = await this.#queue([WAKE_HEADER, this.budget.notice(batch.events)].join('\n'), 'notice');
+                const r = await this.#queue([this.#wakeHeader, this.budget.notice(batch.events)].join('\n'), 'notice');
                 if (r.ok || r.maybe) {
                     this.budget.pause();
                     return;
@@ -336,7 +339,7 @@ export class ThreadSession {
                 again = Math.max(MIN_RETRY_MS, this.#retryMs);
                 return;
             }
-            const r = await this.#queue([WAKE_HEADER, ...batch.lines].join('\n'), 'batch');
+            const r = await this.#queue([this.#wakeHeader, ...batch.lines].join('\n'), 'batch');
             if (!r.ok && !r.maybe) {
                 // Codex said it did not take it: nothing was handed over. Tried again later, unless no
                 // try can ever reach this session.

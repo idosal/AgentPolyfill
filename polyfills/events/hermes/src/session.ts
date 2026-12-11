@@ -49,15 +49,15 @@ export function plainWake(line: string, watches: ReadonlyMap<string, { server: s
     if (found) {
         const [, ids, id] = found;
         const w = watches.get(id!);
-        const where = w ? ` (MCP server ${JSON.stringify(w.server.replace(HIDDEN, ''))})` : '';
-        const note = w?.note ? ` Note saved with this watch: ${JSON.stringify(w.note.replace(HIDDEN, ' ').slice(0, 160))}.` : '';
+        const where = w ? ` (server ${JSON.stringify(w.server.replace(HIDDEN, ''))})` : '';
+        const note = w?.note ? ` Saved note: ${JSON.stringify(w.note.replace(HIDDEN, ' ').slice(0, 160))}.` : '';
         const one = !ids!.includes(',') && !ids!.includes(' more');
-        return `${LINE_PREFIX} Watch ${id}${where}: new event${one ? '' : 's'} ${ids}; ${one ? `get_event ${ids} returns it` : 'get_event returns one, recent_events lists them'}.${note}`;
+        return `${LINE_PREFIX} Subscription ${id}${where}: new event${one ? '' : 's'} ${ids}; ${one ? `get_event ${ids} returns it` : 'get_event returns one, recent_events lists them'}.${note}`;
     }
     const notice = NOTICE_OF.exec(line);
-    if (notice && WATCH_ID.test(notice[1]!)) return `${LINE_PREFIX} There is a notice about watch ${notice[1]}: recent_events shows it, and list_watches its state.`;
+    if (notice && WATCH_ID.test(notice[1]!)) return `${LINE_PREFIX} There is a notice about subscription ${notice[1]}: recent_events shows it, and list_watches its state.`;
     if (/^\[mcp-events\] …and \d+ more notices; recent_events lists them\.$/.test(line)) return line;
-    return `${LINE_PREFIX} There is a notice about your watches: recent_events shows it.`;
+    return `${LINE_PREFIX} There is a notice about your subscriptions: recent_events shows it.`;
 }
 
 /**

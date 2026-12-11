@@ -1,10 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import type { UpstreamConfig } from '../../core/src/upstream.ts';
 import { secrets } from '../../core/src/untrusted.ts';
 import { EventsConnection, type Occurrence, type PublisherAccess } from '../../core/src/events-client.ts';
 
-export async function nextOccurrence(url: string, source: string, name: string, signal: AbortSignal, publisherAccess?: PublisherAccess): Promise<Occurrence | undefined> {
+export async function nextOccurrence(url: string | UpstreamConfig, source: string, name: string, signal: AbortSignal, publisherAccess?: PublisherAccess): Promise<Occurrence | undefined> {
     const started = Date.now();
-    const wire = new EventsConnection(source, { url }, {publisherAccess});
+    const wire = new EventsConnection(source, typeof url === 'string' ? { url } : url, {publisherAccess});
     const stop = () => { void wire.close(); };
     signal.addEventListener('abort', stop, { once: true });
     try {

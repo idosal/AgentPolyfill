@@ -4,7 +4,11 @@
 // every tools/call's `_meta` (`threadId`), which is how a watch knows whose it is.
 
 import type { Readable, Writable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { choiceForm, type Ask } from './bundle-kit/choice.ts';
+
+export type { Ask } from './bundle-kit/choice.ts';
 
 type Json = Record<string, unknown>;
 export type ToolSpec = { name: string; description: string; inputSchema: Json; annotations?: Json };
@@ -14,8 +18,12 @@ export type ServerOptions = {
     title: string;
     version: string;
     instructions: string;
+    initialize?: (clientName: unknown) => Promise<ServerOptions> | ServerOptions;
+    endAfterList?: boolean;
+    onToolsChanged?: (send: () => void) => void;
+    sessionStart?: (meta: Json) => Promise<boolean>;
     tools: () => readonly ToolSpec[];
-    call: (name: string, args: Json, meta: Json) => Promise<CallResult>;
+    call: (name: string, args: Json, meta: Json, ask?: Ask, setNotice?: (text: string) => void) => Promise<CallResult>;
     /** The client went away (end of standard input). */
     onClose: () => void;
     log?: (s: string) => void;
@@ -29,10 +37,15 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 
 export function serve(o: ServerOptions, input: Readable = process.stdin, output: Writable = process.stdout): { close: () => void } {
     let closed = false;
-    const send = (m: Json) => {
+    let opening: Promise<void> | undefined;
+    let canAsk = false;
+    let visible = true;
+    let modernForm = false;
+    const forms = new Map<string, { call: unknown; finish: (result?: Json) => void; cancel: () => void }>();
+    const send = (m: Json, flushed?: () => void) => {
         if (closed) return;
         try {
-            output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+            output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n', flushed);
         } catch {
             close();
         }
@@ -42,38 +55,95 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
     const close = () => {
         if (closed) return;
         closed = true;
+        for (const form of forms.values()) form.finish();
         o.onClose();
     };
     output.on('error', close);
 
+    const ask = (call: unknown, message: string, confirm?: string): ReturnType<Ask> => new Promise(resolve => {
+        const id = randomUUID();
+        const finish = (answer?: Json) => {
+            clearTimeout(timer);
+            forms.delete(id);
+            resolve(answer);
+        };
+        const cancel = () => {
+            send({ method: 'notifications/cancelled', params: { requestId: id } });
+            finish();
+        };
+        const timer = setTimeout(cancel, 30_000);
+        forms.set(id, { call, finish, cancel });
+        send({ id, method: 'elicitation/create', params: choiceForm(message, modernForm, confirm) });
+    });
+
     const handle = async (m: Json) => {
         const method = typeof m.method === 'string' ? m.method : undefined;
         const hasId = 'id' in m && (typeof m.id === 'string' || typeof m.id === 'number');
-        if (!method) return; // a response, or nothing: this server sends no requests
-        if (!hasId) return; // notifications (initialized, cancelled): nothing to do
         const params = isObject(m.params) ? m.params : {};
+        if (!method) {
+            if (typeof m.id === 'string') forms.get(m.id)?.finish(isObject(m.result) ? m.result : undefined);
+            return;
+        }
+        if (!hasId) {
+            if (method === 'notifications/cancelled') {
+                for (const form of forms.values()) if (form.call === params.requestId) form.cancel();
+            }
+            return;
+        }
+        if (method === 'initialize' && o.initialize && !opening) {
+            const select = o.initialize;
+            const client = isObject(params.clientInfo) ? params.clientInfo.name : undefined;
+            opening = Promise.resolve().then(() => select(client)).then(selected => {
+                o = selected;
+                if (closed) o.onClose();
+            });
+        }
+        if (opening) {
+            try { await opening; }
+            catch { return error(m.id, -32603, 'Events could not initialize.'); }
+            if (closed) return;
+        }
         switch (method) {
             case 'initialize': {
                 const asked = typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
                 const version = PROTOCOL_VERSIONS.includes(asked) ? asked : '2025-06-18';
-                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+                const elicitation = isObject(params.capabilities) && params.capabilities.elicitation;
+                canAsk = isObject(elicitation) && (isObject(elicitation.form) || !Object.keys(elicitation).length);
+                modernForm = version >= '2025-11-25';
+                o.onToolsChanged?.(() => send({ method: 'notifications/tools/list_changed' }));
+                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
             }
             case 'ping':
                 return reply(m.id, {});
             case 'tools/list':
-                return reply(m.id, { tools: o.tools().map((t) => ({ ...t })) });
+                return send({ id: m.id, result: { tools: visible ? o.tools().map((t) => ({ ...t })) : [] } }, o.endAfterList ? close : undefined);
             case 'tools/call': {
                 const name = typeof params.name === 'string' ? params.name : '';
                 const args = isObject(params.arguments) ? params.arguments : {};
                 const meta = isObject(params._meta) ? params._meta : {};
                 let r: CallResult;
+                let notice: string | undefined;
                 try {
-                    r = await o.call(name, args, meta);
+                    if (name === 'events_session_start' && o.sessionStart) {
+                        const update = (show: boolean) => {
+                            if (visible !== show) {
+                                visible = show;
+                                send({ method: 'notifications/tools/list_changed' });
+                            }
+                        };
+                        // Codex can start the turn while a backup waits for its owner.
+                        void o.sessionStart(meta).then(update, () => update(false));
+                        r = { text: '' };
+                    } else {
+                        r = await o.call(name, args, meta, canAsk ? (message, confirm) => ask(m.id, message, confirm) : undefined, text => { notice = text; });
+                    }
                 } catch (e) {
                     o.log?.(`tools/call ${name} failed: ${e instanceof Error ? e.message : String(e)}`);
-                    r = { text: 'mcp-events failed to answer this call; its log says why.', isError: true };
+                    r = { text: `${o.name} failed to answer this call; its log says why.`, isError: true };
                 }
-                return reply(m.id, { content: [{ type: 'text', text: r.text }], isError: r.isError === true });
+                const content = [{ type: 'text', text: r.text }];
+                if (notice) content.push({ type: 'text', text: notice });
+                return reply(m.id, { content, isError: r.isError === true });
             }
             default:
                 return error(m.id, -32601, 'Method not found');

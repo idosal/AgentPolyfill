@@ -7,6 +7,7 @@ runChecks(import.meta.dirname, [
   ["control-consume-expired.cfg", "MuseConfirmation.tla", "CurrentUnrevokedYes"],
   ["control-binding.cfg", "MuseConfirmation.tla", "SameBinding"],
   ["control-reuse.cfg", "MuseConfirmation.tla", "SingleUse"],
+  ["control-display.cfg", "MuseConfirmation.tla", "OnlyCurrentPhraseApproves"],
   ["control-phrase.cfg", "MuseConfirmation.tla", "OnlyCurrentPhraseApproves"],
   ["control-expired-phrase.cfg", "MuseConfirmation.tla", "OnlyCurrentPhraseApproves"],
   ["control-code.cfg", "MuseConfirmation.tla", "PreviouslyUnusedCode"],

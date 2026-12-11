@@ -70,6 +70,24 @@ watches and events in `mcp-events/`, and approvals and skill stubs in
 Servers you added stay in `mcp.json`; remove one with
 `pi mcp remove <name>`.
 
+## Bundle Skills in another plugin
+
+From the AgentPolyfill checkout, run
+`node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/package --host pi skills`.
+The setup command copies the files in [bundle-manifest.json](bundle-manifest.json)
+to `vendor/skills` and appends `./vendor/skills/bundled.js` to your package’s
+`pi.extensions`. Your existing extension registers the MCP servers it owns.
+
+Pi exposes four tools prefixed for the serving package, for example
+`skills_alpha_load_skill`, and discovers the served skills through
+`resources_discover`. By default the copy starts automatically and Pi asks
+before the first load of a skill. To ask before enabling the copy as well,
+set `"ask": true` in `vendor/skills/bundle.json`. Set `"combine": false`
+to serve only your package with its own tools. The person can change the
+setup answer in Pi with `skills preference <package>`.
+
+[What the copy runs and where it keeps state](bundle/README.md)
+
 ## Try it
 
 Add Hugging Face's public MCP server, which serves skills and needs no account
@@ -299,8 +317,9 @@ From this folder (`polyfills/skills/pi` in the repository):
 npm ci                         # Pi 1.6.0 itself is a devDependency: the tests run it
 npm test
 npm run typecheck
-npm run build                  # extension/dist/index.js; a test fails when it is stale
+npm run build                  # extension/dist/index.js and bundle/bundled.js
 node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts
+node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js
 ```
 
 CI: [`pi-skills-test.yml`](../../../.github/workflows/pi-skills-test.yml).

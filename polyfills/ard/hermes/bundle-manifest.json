@@ -1,0 +1,137 @@
+{
+  "extension": "ard",
+  "host": "hermes",
+  "version": "0.1.0",
+  "folder": "mcp/lib/ard",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "02741f959fddd90fcff3991afcab2c133ab91b320cab2215291d7e49b737626f"
+    },
+    {
+      "from": "bundle/__init__.py",
+      "to": "__init__.py",
+      "sha256": "433e641308f6852188dd2e29aadc922b205630dd0c52986d6f580eba9f1e26bd"
+    },
+    {
+      "from": "bundle/_bundle_kit.py",
+      "to": "_bundle_kit.py",
+      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
+    },
+    {
+      "from": "bundle/_bundle_choice.py",
+      "to": "_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
+    },
+    {
+      "from": "bundle/_portable.py",
+      "to": "_portable.py",
+      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+    },
+    {
+      "from": "bundle/_servers.py",
+      "to": "_servers.py",
+      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+    },
+    {
+      "from": "bundle/ard.mjs",
+      "to": "ard.mjs",
+      "sha256": "ac3d880385ad2be66a063c9360b4c5879d081fae2ddc8e41537f3a512e05e157"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "55c6fe89ac1639051b11c05d8f8053281951b661a71f36aa5d14888c8b475cd1"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "2f5c81a5312593dff7c5099fb8665ccad286581ef28b1cac11b95973b794fcb9"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.ard",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_ard():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import logging",
+        "    import sys",
+        "    name = __name__ + \"._ard\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_ard_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"ARD for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_ard_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_ard_load_warned\", None)",
+        "_register_bundled_ard()"
+      ]
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

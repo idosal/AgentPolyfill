@@ -128,17 +128,25 @@ export class Helper {
     readonly child: ChildProcess;
     readonly exited: Promise<number | null>;
     stderr = '';
+    forms: Json[] = [];
+    answerForm?: (form: Json) => unknown;
     #id = 0;
+    #initialized = false;
     #waiting = new Map<number, (m: Json) => void>();
 
-    constructor(env: Record<string, string>, entry = HELPER) {
+    constructor(env: Record<string, string>, entry = HELPER, entryArgs: string[] = []) {
         const args = entry.endsWith('.ts') ? ['--no-warnings', entry] : [entry];
-        this.child = spawn(process.execPath, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+        this.child = spawn(process.execPath, [...args, ...entryArgs], { env, stdio: ['pipe', 'pipe', 'pipe'] });
         this.child.stderr!.on('data', (d) => (this.stderr += d));
         this.exited = new Promise((r) => this.child.on('close', (code) => r(code)));
         createInterface({ input: this.child.stdout! }).on('line', (line) => {
             try {
                 const m = JSON.parse(line) as Json;
+                if (m.method === 'elicitation/create') {
+                    this.forms.push(m.params as Json);
+                    if (this.answerForm) this.send(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: this.answerForm(m.params as Json) }));
+                    return;
+                }
                 if (typeof m.id === 'number') this.#waiting.get(m.id)?.(m);
             } catch {
                 // not ours
@@ -147,6 +155,10 @@ export class Helper {
     }
 
     request(method: string, params: Json = {}, timeoutMs = 30000): Promise<Json> {
+        if (method === 'initialize') this.#initialized = true;
+        if (!this.#initialized && (method === 'tools/list' || method === 'tools/call')) {
+            return this.initialize().then(() => this.request(method, params, timeoutMs));
+        }
         const id = ++this.#id;
         return new Promise((done, fail) => {
             const t = setTimeout(() => fail(new Error(`${method}: no answer`)), timeoutMs);
@@ -174,14 +186,14 @@ export class Helper {
      * from a turn the person typed in the Codex TUI ("user"), which is what lets the plugin wake the
      * session; a test that means a woken turn says "queue".
      */
-    async call(name: string, args: Json, thread: string, trigger = 'user'): Promise<{ text: string; isError: boolean }> {
+    async call(name: string, args: Json, thread: string, trigger = 'user'): Promise<{ text: string; notice?: string; isError: boolean }> {
         const r = await this.request('tools/call', {
             name,
             arguments: args,
             _meta: { threadId: thread, sessionId: thread, 'x-codex-turn-metadata': { session_id: thread, thread_id: thread, turn_id: randomUUID(), turn_trigger: trigger, thread_source: 'user' } }
         });
         const result = r.result as { content: { text: string }[]; isError: boolean };
-        return { text: result.content.map((c) => c.text).join(''), isError: result.isError };
+        return { text: result.content[0]!.text, notice: result.content[1]?.text, isError: result.isError };
     }
 
     async stop(): Promise<number | null> {

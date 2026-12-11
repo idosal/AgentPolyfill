@@ -1,0 +1,32 @@
+{
+  "extension": "events",
+  "host": "pi",
+  "version": "0.2.3",
+  "folder": "vendor/events",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "12fa3e9585e1a50a8d952b675b99613da9865db4b09618acea63d2923d7b0191" },
+    { "from": "extension/dist/bundled.js", "to": "bundled.js", "sha256": "08b272f4bacf0e0b78c618daf3264d108919bb8852c5ff8fc75bcede5cdebe9e" },
+    { "from": "extension/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "extension/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "c12f788f788bcc4561e613d82d7b0bfc602b07c67e5b700ae6b0fbffae152b73" }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": "package.json",
+        "path": [
+          "pi",
+          "extensions"
+        ],
+        "append": "./{folder}/bundled.js"
+      }
+    ]
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

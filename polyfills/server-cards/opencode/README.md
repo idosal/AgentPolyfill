@@ -184,6 +184,39 @@ card that needs a secret refused with the entry to add by hand; a server
 behind a sign-in; removal; asking by default; and a server you already have
 never replaced.
 
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, give the setup command your OpenCode V2
+plugin's directory and one origin it publishes. Repeat `--origin` for other sites.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host opencode server-cards --origin https://docs.example.com
+```
+
+The command installs the copy in `vendor/server-cards/` and registers both
+the server and terminal wrappers. Both use your server plugin's exported ID.
+If your plugin already has a terminal entry, OpenCode runs it too. The
+[bundle manifest](bundle-manifest.json) lists the files and their hashes.
+
+List up to 64 HTTPS origins in `vendor/server-cards/bundle.json`. HTTP is
+accepted on loopback. An empty or invalid list contributes no origins.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+OpenCode offers one read-only tool, `cards_<owner hash>_discover_mcp_servers`.
+It describes an origin on the list and shows add commands for compatible
+streamable HTTP remotes. The newest participating copy serves the combined
+list, with ties settled by plugin ID. Set `combine` to false to serve a plugin
+separately. The full `mcp-server-cards` plugin takes over when active.
+If OpenCode cannot list the plugins at startup, the copy stays off. The local terminal shows a warning, and `opencode plugin list` shows the installation status.
+
+By default the copy starts without a question. Add `--ask` to the setup
+command to ask once in a local OpenCode terminal. The copy stays off until
+the person chooses **Turn on**. They can change their answer in the command
+palette. The [installed copy's README](bundle/README.md) describes the controls.
+
 ## Development
 
 ```bash

@@ -231,3 +231,41 @@ isn't added.
 To stand down, run `hermes plugins disable mcp-server-cards`. Disabling stops
 the tools and helper; it leaves servers you already approved in Hermes's
 configuration.
+
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, run the setup command with the folder of
+your Hermes plugin. Repeat `--origin` for each site you publish.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host hermes server-cards --origin https://docs.example.com
+```
+
+Hermes loads the publisher's native entry in `runtime/` and its portable
+manifest in `mcp/`. The copy lives in `mcp/lib/server-cards/` and requires
+Node.js 20 or newer. Its manifest lists the files and native registration
+for a manual install. [Bundle manifest](bundle-manifest.json)
+
+Put up to 64 origins in the copy's `bundle.json`. HTTPS origins and loopback
+HTTP origins are supported. An empty or invalid list contributes no tool.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+If Hermes cannot verify the copy from `mcp/plugin.json`, it leaves the tools
+off and identifies the file in a session notice and the copy's slash command.
+
+The newest participating copy serves the combined origins. Equal versions
+use ascending plugin-name order. For a leader named `weather`, Hermes
+registers `sc_weather_discover_mcp_servers`. Hyphens become underscores.
+Names with dots or more than 40 characters use `scx_` and a 32-digit owner
+hash. Set `combine` to false to serve your origins alone. Restart Hermes
+after editing these settings.
+
+Discovery shows the checked card and a quoted `hermes mcp add` command for
+remotes the CLI can express. Remotes that specify headers are described
+without an add command. Set `ask` to true to ask once in a local interactive
+session. People can change their answer with `/<plugin>-cards`. The automatic
+first-turn question has yet to be confirmed in a live session.
+[Installed guide](bundle/README.md)

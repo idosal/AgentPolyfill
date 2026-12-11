@@ -88,7 +88,8 @@ test('M-4 a name Muse already has, or no muse to ask, is refused; so is a card n
   const taken = await s.call('add_mcp_server', addDocs)
   assert.equal(taken.isError, true)
   assert.match(taken.text, /already exists in Muse's configuration/)
-  const none = museServer({ env: { PATH: '/nonexistent' } })
+  // The real Muse binary can also be installed at an absolute fallback path.
+  const none = museServer({ env: { PATH: '/nonexistent', NODE_OPTIONS: '--experimental-permission --allow-fs-read=*' } })
   await none.call('discover_mcp_servers', { domain: web.origin })
   const unknown = await none.call('add_mcp_server', addDocs)
   assert.equal(unknown.isError, true, 'unknown counts as taken')

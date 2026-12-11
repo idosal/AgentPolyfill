@@ -125,6 +125,22 @@ project, the patterns you chose "Allow always" for. No skill content is kept.
 - **Other plugins.** A plugin runs inside OpenCode's server with the same
   access as this one.
 
+## Bundled Skills
+
+The copy opens only transports its owner introduced through an MCP transform.
+A shared tool set routes calls to the declaring plugin. A saved refusal excludes
+that plugin from discovery and tool calls. Activating the full Skills plugin
+retires the copies. The copy names each skill and each load permission for its
+publisher plugin, including when several owners use the same namespace for tools.
+
+OpenCode checks the load against the skill URI and manifest digest. The copy
+checks the owner and transport again after the permission request returns. The
+same digest checks and cross-server resource rules apply to the loaded skill.
+OpenCode stores loaded-skill records and saved approvals under owner-specific
+keys. The copy publishes its skill entries in memory. The owner plugin’s own
+`askByDefault` setting applies to its own actions. The copy follows the Skills
+setting `MCP_SKILLS_ASK_BY_DEFAULT` for its load and cross-server checks.
+
 ## Reporting a problem
 
 Report a vulnerability privately, through this repository's **Security →

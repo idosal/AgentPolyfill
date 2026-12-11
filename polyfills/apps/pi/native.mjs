@@ -23,9 +23,15 @@ export function resourceUri(tool) {
 function definition(client, name) {
     return catalogs.get(client)?.find(tool => tool.name === name);
 }
+// A nested executor may finish its permission checks after the owner withdrew.
+export function checkDispatch(owner, client, name, args) {
+    const expected = dispatch.getStore();
+    if (expected && (!expected.current() || expected.client !== client || expected.owner !== owner ||
+        expected.name !== name || !isDeepStrictEqual(expected.args, args))) throw Error('The approved Pi tool or connection changed.');
+}
 export const nativeBridge = {
     interactive: false,
-    started: undefined,
+    started: /** @type {((receipt: ReturnType<typeof bind>) => void) | undefined} */ (undefined),
     capabilities() {
         return this.interactive ? { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } : {};
     },
@@ -47,7 +53,7 @@ export const nativeBridge = {
         // An early view gets the original call even if another invocation finishes first.
         const outcome = Promise.withResolvers();
         const state = {result:undefined};
-        const receipt = bind({owner, client, name, tool, args, state, outcome:outcome.promise, nested:Boolean(expected)});
+        const receipt = bind({openTool:this.openTool, owns:this.owns, owner, client, name, tool, args, state, outcome:outcome.promise, nested:Boolean(expected)});
         if (!expected) {
             // Losing the early-view UI must not cancel an already authorized native call.
             try { this.started?.(receipt); } catch { /* A completed result can still be opened. */ }
@@ -72,8 +78,8 @@ export const nativeBridge = {
     }
 };
 
-function bind({owner, client, name, tool, args, state, outcome, nested}) {
-    const current = () => !owner.closed && owner.client === client && client.connectionState === 'connected' &&
+function bind({openTool, owns, owner, client, name, tool, args, state, outcome, nested}) {
+    const current = () => (!owns || owns(owner)) && !owner.closed && owner.client === client && client.connectionState === 'connected' &&
         resourceUri(definition(client, name)) === resourceUri(tool);
     function check() { if (!current()) throw Error('The original Pi MCP connection or app changed. Run the tool again.'); }
     function reviewed(target, record) {
@@ -121,8 +127,8 @@ function bind({owner, client, name, tool, args, state, outcome, nested}) {
             const target = record.name;
             reviewed(target, record);
             if (!modelVisible(record)) return client.callTool(target, args, {signal});
-            if (!runPiTool) throw Error('Open the view with open_mcp_app to use Pi tool permissions.');
-            return dispatch.run({owner, client, name:target, args, record}, () => runPiTool(target, args));
+            if (!runPiTool) throw Error('Open the view with ' + (openTool ?? 'open_mcp_app') + ' to use Pi tool permissions.');
+            return dispatch.run({current, owner, client, name:target, args, record}, () => runPiTool(target, args));
         }
     };
 }

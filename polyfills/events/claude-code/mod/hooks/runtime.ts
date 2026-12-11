@@ -60,6 +60,7 @@ const STEP = 2 * 1024 * 1024
 
 /** Why the mod's own runtime could not be set up, in words for the person. */
 export class SetupError extends Error {}
+export const unsupportedPlatform = 'This plugin fetches a runtime only on macOS and Linux (arm64 or x64). Install Node from https://nodejs.org or Bun from https://bun.sh instead, then start a new session.'
 
 type Ran = { ok: boolean; stdout: string; stderr: string; isMissing: boolean }
 async function run($: EngineInterface, argv: string[], timeoutMs = 20_000): Promise<Ran> {
@@ -136,7 +137,7 @@ const LOCK_MS = 15 * 60 * 1000
 export async function install($: EngineInterface, data: string, pin: Pin = BUN): Promise<{ path: string; version: string; bytes: number; isNew: boolean }> {
   const platform = await platformOf($)
   const asset = platform === undefined ? undefined : pin.assets[platform]
-  if (!asset) throw new SetupError('This mod fetches a runtime only on macOS and Linux (arm64 or x64). Install Node from https://nodejs.org or Bun from https://bun.sh instead, then start a new session.')
+  if (!asset) throw new SetupError(unsupportedPlatform)
   const have = await pinned($, data, pin)
   if (have) return { ...have, bytes: 0, isNew: false }
 
@@ -178,7 +179,7 @@ async function installLocked($: EngineInterface, data: string, pin: Pin, asset: 
     const { size, kind, isLink } = await $.fs.stat(zip)
     if (kind !== 'file' || isLink || size <= 0 || size > LIMIT) throw new SetupError('What was downloaded is not the archive that was asked for. Nothing was installed.')
     const sum = await sha256Of($, zip, size)
-    if (sum !== asset.sha256) throw new SetupError(`The download does not match the checksum pinned in this mod for Bun ${pin.version} (${asset.name}.zip), so nothing of it was run. If this repeats, please report it.`)
+    if (sum !== asset.sha256) throw new SetupError(`The download does not match the checksum pinned in this plugin for Bun ${pin.version} (${asset.name}.zip), so nothing of it was run. If this repeats, please report it.`)
     // One named file out of the archive, with its path dropped: nothing in it chooses where it lands.
     const out = await run($, ['unzip', '-q', '-o', '-j', zip, `${asset.name}/bun`, '-d', `${work}/bun-${pin.version}`], 120_000)
     if (out.isMissing) throw new SetupError('`unzip` is needed to unpack the download and was not found. Install it, or install Node or Bun yourself, then run /mcp-events setup again.')
@@ -210,7 +211,7 @@ async function installLocked($: EngineInterface, data: string, pin: Pin, asset: 
   return { ...placed, bytes: unpacked.size, isNew: true }
 }
 
-/** Deletes every copy this mod fetched. Answers how many were deleted, and the paths that could not be. */
+/** Deletes every copy this plugin fetched. Answers how many were deleted, and the paths that could not be. */
 export async function remove($: EngineInterface, data: string): Promise<{ removed: number; left: string[] }> {
   const entries = (await $.fs.list(folder(data)).catch(() => [])).filter((entry) => /^(bun-\d+\.\d+\.\d+|incoming-[\w-]+)$/.test(entry.name))
   let removed = 0

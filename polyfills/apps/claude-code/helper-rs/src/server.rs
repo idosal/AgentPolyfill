@@ -250,6 +250,13 @@ async fn route(helper: &Arc<Helper>, path: &str, input: Value) -> Option<Result<
         "/open", "/input", "/shown", "/activity", "/resize", "/reply", "/theme", "/args", "/result", "/cancel", "/inline-png",
         "/refresh", "/close", "/locate", "/mode", "/controls", "/focus-control",
     ];
+    if matches!(path, "/open" | "/prewarm" | "/discover") {
+        if let Some(server) = input["server"].as_str().filter(|s| s.starts_with("plugin:")) {
+            if let Err(error) = helper.mcp.bind_plugin(server, &input["pluginConfig"]) {
+                return Some(Ok(json!({"ok": false, "error": error.to_string()})));
+            }
+        }
+    }
     Some(match path {
         "/ping" => Ok(helper.views.ping().await),
         // Whether app views have a browser to run in, and which.

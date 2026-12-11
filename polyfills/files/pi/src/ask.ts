@@ -7,7 +7,7 @@ import { pages } from '../../core/src/pages.ts';
 
 export { pages };
 
-const YES = 'Call it and save its files';
+const YES = 'Approve this file call';
 const NO = 'Do not call it';
 const MORE = 'Show the rest';
 

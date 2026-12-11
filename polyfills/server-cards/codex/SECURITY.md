@@ -180,6 +180,21 @@ only commands it runs are `codex mcp get`, `codex mcp add` and
 
 Run `codex mcp remove <name>`. Every addition's result gives the exact line.
 
+## A copy bundled in another Codex plugin
+
+The copy offers one describe tool. Its scope comes from the verified plugins' origin
+lists and the claims its helper holds for this thread. Each request, including requests
+for linked catalogs and cards, stays on the selected origin. The helper omits credentials
+and refuses redirects. Card content is the publisher's claim. A matching remote can
+produce a quoted Codex add command for the person to run.
+
+The helper uses the Codex CLI's plugin and MCP inventory to verify launchers. It never
+uses personal server entries as lookup targets or invokes a configuration writer.
+Permission and claim records live under `bundled-cards/` and `cards-claims/` in the
+Codex home. A saved off answer excludes that plugin from shared service. The full
+Server Cards plugin and `MCP_SERVER_CARDS_DISABLED=1` each take precedence.
+[Bundled copy controls](bundle/README.md)
+
 ## Reporting
 
 Report a security issue privately, through this repository's

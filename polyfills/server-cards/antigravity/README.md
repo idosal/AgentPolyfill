@@ -242,3 +242,39 @@ npm run typecheck
 
 `src/gate.ts` (the hook, the ticket) and `src/host.ts` are shared with the
 ARD form, and with the Skills and Events forms for Antigravity.
+
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your Antigravity
+plugin folder. Repeat `--origin` for each site your plugin publishes.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host antigravity server-cards --origin https://docs.example.com
+```
+
+The setup command copies five files to `lib/server-cards/`, registers the
+`sc` server and marks `cards_discover_mcp_servers` and `enable` eager. Setup
+checks that both qualified names fit Antigravity’s 64-character limit.
+The lookup passes the `PreToolUse` gate without a question. It prints `agy mcp add` commands for compatible streamable
+HTTP remotes with literal headers.
+
+Set up to 64 origins in the copy’s `bundle.json`. With an empty or invalid list,
+the plugin contributes no origins. By default the elected copy serves the union
+of the participating plugins’ origins. Set `combine` to false for separate service.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+With `ask` enabled, `SessionStart` directs the interactive CLI to call
+`enable`. Its gate offers one approval card, with **Not now** first and
+**Turn on** second. The choice is saved for this plugin. Unattended sessions
+and the IDE leave it off. The App supplies a one-time notice with the command.
+Live App display is unconfirmed.
+
+An enabled full `mcp-server-cards` installation takes over globally or for
+conversations in its workspace. The gate binds each lookup to its conversation.
+`PreInvocation` and `Stop` clear unused tickets before the next model call and
+at turn end. [Manifest](bundle-manifest.json) · [Installed guide](bundle/README.md)
+
+If the copy cannot verify its installed launcher, it offers no tools. Its stderr, settings command and session-start hook identify the failed check. Run `agy plugin list --json` to inspect the plugin entry.

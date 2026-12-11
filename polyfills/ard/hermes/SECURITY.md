@@ -40,3 +40,22 @@ to a third party, so every search is put to you first.
 ## Reporting
 
 See the repository's [SECURITY.md](../../../SECURITY.md).
+
+## Bundled ARD
+
+Each participating publisher supplies its own origins and registry base URLs.
+The copy always asks before enabling discovery or search for that publisher.
+A saved refusal excludes both lists from the combined tools. Unattended
+sessions cannot use a saved yes.
+
+Discovery checks linked documents on the requested, listed origin. Search
+goes through Hermes's native approval gate with the exact words and up to
+three endpoints. A saved Hermes search grant is scoped to those words,
+endpoints, tool and group of publishers. The helper checks the plan against
+the current lists again after approval. Search results, card links and
+referrals are displayed as text. The helper follows no redirects and
+ignores `ARD_DISCOVERY_REGISTRY`.
+
+The copy ships the read-only helper. It never opens the person's MCP server
+configuration, adds or removes servers, or runs a displayed add command.
+Hermes stores the per-plugin choice in the active profile.

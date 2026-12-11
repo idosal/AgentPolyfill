@@ -1,20 +1,12 @@
-// Bundles the extension, with the shared Events client (../core) and the session code it shares
-// with the Codex form (../codex/src/threads.ts), into plugin/extensions/mcp-events/extension.mjs, so
-// the installed plugin folder runs on its own, with no node_modules. Copilot runs it with its own
-// Node and provides its SDK (imported as @github/copilot-sdk), which stays out of the bundle. The output is committed;
-// test/plugin-test.ts fails when it is stale.
-//
-//   node build.mjs           build plugin/extensions/mcp-events/extension.mjs
-//   node build.mjs <dir>     build extension.mjs into <dir> instead (the staleness test)
+// Build the standalone Copilot extension and the two portable modules.
+// Pass an output directory to place all three modules there.
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
-await build({
+const options = {
     absWorkingDir: root,
-    entryPoints: { extension: 'src/extension.ts' },
-    outdir: process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'plugin', 'extensions', 'mcp-events'),
     outExtension: { '.js': '.mjs' },
     platform: 'node',
     format: 'esm',
@@ -27,4 +19,8 @@ await build({
     // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
     logLevel: 'info'
-});
+};
+await build({ ...options, entryPoints: { extension: 'src/extension.ts' },
+    outdir: process.argv[2] || resolve(root, 'plugin/extensions/mcp-events') });
+await build({ ...options, entryPoints: { bundle: 'src/bundled.ts', choice: 'src/choice-cli.ts' },
+    outdir: process.argv[2] || resolve(root, 'dist') });

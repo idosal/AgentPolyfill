@@ -1,3 +1,7 @@
+import { bundleInventory as inventory } from './kit/policy.js'
+
+import { events } from './family.js'
+
 // The six tools the mod registers with Claude Code ($.tool.register), as plain
 // data: this file is loaded by the hooks module, which has no Node. The helper
 // process serves them (src/tools.ts); test/helper-test.ts checks the two agree.
@@ -10,7 +14,9 @@ export type ToolSpec = {
   isDeferred?: boolean
 }
 
-export const PLUGIN = 'mcp-events'
+export const PLUGIN = events.full
+export type { InventoryRow } from './kit/policy.js'
+export const bundleInventory = (stdout?: string) => inventory(PLUGIN, stdout)
 
 export const TOOLS: readonly ToolSpec[] = [
   {

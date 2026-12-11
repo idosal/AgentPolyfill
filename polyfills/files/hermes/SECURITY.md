@@ -7,10 +7,9 @@ and holds here. What is Hermes's:
 
 - **It runs as a Hermes plugin:** Python in Hermes's process, which registers the `/mcp-files`
   command, and a Node helper it starts. The helper starts no process but the local MCP servers
-  in the profile's `mcp_servers` it may use: every one, or only those named in its settings,
+  from the profile or its enabled portable packages that it may use: every one, or only those named in its settings,
   less those in `skip`.
-- **Only a person starts a call.** The plugin offers the model no tool: a call comes from the
-  `/mcp-files` command, typed by you.
+- The command and model tool both require your approval. A model tool uses only the clarify callback bound to the current tool invocation.
 - **Calling the tool is your decision, made in Hermes's chooser.** It shows the server's name
   from your configuration, the tool and every argument, with characters you couldn't see written
   out, in parts that fit the terminal, and only the last part offers to call. "Do not call it" is
@@ -24,7 +23,7 @@ and holds here. What is Hermes's:
 - **Configuration checks.** The plugin intersects every `servers` list present in the
   profile's plugin settings and in the settings Hermes returns, including its legacy
   `config` fallback. An empty list grants none. When both lists are absent, all eligible
-  servers qualify. A name in either `skip` list excludes the server.
+  profile and portable plugin servers qualify. A name in either `skip` list excludes the server.
   It compares the resulting table, raw server entries and Files settings before the question
   and again after the answer. Differences at either read prevent dispatch. A change restored
   between reads is invisible. The helper receives the validated server table. A filtered
@@ -59,3 +58,21 @@ with its arguments, in its history.
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for Hermes.
+
+## Bundled copies
+
+A copy serves the owning plugin's registered MCP declarations. A combined
+command uses only the tables of participating owners and respects their server
+grants, exclusions and Hermes tool and cost policies. The server's owner
+supplies the download settings and state directory. The Node helper and its
+remembered download addresses are scoped to the command group and session.
+
+Each call uses the same paged Hermes chooser as the full plugin. The copy
+checks group membership, consent, server declarations and grants when the
+request starts, before opening the chooser and after the answer. Losing the
+group retires its helpers and outstanding approvals. The global Files switch,
+an enabled full plugin, or a saved refusal withdraws the affected service.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

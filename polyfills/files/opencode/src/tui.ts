@@ -42,7 +42,7 @@ export default Plugin.define({
                             title: `${question.title}${index || !last ? ` (part ${index + 1}${last ? ', the last' : ''})` : ''}\n${text}`,
                             options: [
                                 { title: 'Do not call it', value: false },
-                                { title: last ? 'Call it and save its files' : 'Show the rest', value: true }
+                                { title: last ? 'Approve this file call' : 'Show the rest', value: true }
                             ]
                         });
                         if (!isCurrent(sessionID) || choice === undefined) break;

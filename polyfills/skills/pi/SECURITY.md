@@ -142,6 +142,21 @@ content and no tokens.
 - **Other extensions**, which run in Pi's process with the same permissions.
 - **Someone who can read your files.**
 
+## Bundled Skills
+
+A bundled copy takes its server table from Pi’s registrations for the packages
+that carry it. A personal or trusted project declaration that shadows a name
+excludes that registration. A saved **Not now** excludes the package from every
+Skills group. The full extension announces itself before opening connections,
+so bundled connections close and the copy withdraws its tools and skill folder.
+
+Each participating installation has its own approval and server-history files.
+The elected copy writes one private skill folder per serving group and Pi session.
+The four prefixed tools use the same load dialog, content verification and
+cross-server read checks described above. A package’s saved setup answer
+permits discovery. Loading skill content still requires the corresponding
+skill approval.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a

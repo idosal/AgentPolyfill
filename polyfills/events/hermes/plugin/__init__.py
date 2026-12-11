@@ -16,12 +16,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 logger = logging.getLogger("mcp-events")
 
@@ -50,6 +51,14 @@ def _session_key(kwargs: dict) -> str:
     return key or str(kwargs.get("session_id") or "")
 
 
+def _launch_config(server: dict) -> dict:
+    if "command" not in server:
+        return server
+    from hermes_constants import get_hermes_home
+    env = {"HERMES_HOME": str(get_hermes_home()), **server.get("env", {})}
+    return {**server, "env": env}
+
+
 class Runtime:
     """The helper, started the first time a session needs it, and what it asks of Hermes."""
 
@@ -61,15 +70,15 @@ class Runtime:
         self._asked: dict[tuple[str, str], float] = {}
         self.helper: Optional[_helper.Helper] = None
         self.unavailable = ""
+        self.retired = False
         self.started_with: Optional[tuple] = None
 
-    def wanted(self) -> tuple[dict, dict]:
-        """The servers the plugin may use now, and why each other one is left out: from config.yaml as
-        it is now: every server, or only those named in this plugin's settings (``ctx.get_config("servers")``),
-        less those in ``skip``."""
+    def wanted(self, config=None) -> tuple[dict, dict]:
+        """Current server definitions subject to this plugin's grants and native Events ownership."""
         granted = _servers.grant(self.ctx.get_config("servers", None))
         skip = _servers.names(self.ctx.get_config("skip", []))
-        return _servers.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown)
+        raw = _portable.entries(PLUGIN_ID, _portable.profile_config() if config is None else config)
+        return _portable.read_servers(PLUGIN_ID, granted, skip=skip, standdown=standdown, servers=raw)
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use (a server
@@ -115,9 +124,18 @@ class Runtime:
         except Exception:  # noqa: BLE001 - a hook must never fail because of this
             return False
 
+    def helper_environment(self):
+        env = _helper.helper_env()
+        env.pop("MCP_EVENTS_DEV", None)
+        env.pop("MCP_EVENTS_PLUGIN_RELAY_URL", None)
+        env.pop("MCP_EVENTS_PLUGIN_RELAY_FOR", None)
+        return env
+
     def ensure(self) -> Optional[_helper.Helper]:
         self.restart_if_changed()
         with self._lock:
+            if self.retired:
+                return None
             if self.helper is not None and not self.helper.closed:
                 return self.helper
             node, why = _helper.find_node()
@@ -134,16 +152,23 @@ class Runtime:
             state = self._state()
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
-                servers, skipped = self.wanted()
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable = f"Hermes's config.yaml could not be read ({exc})"
+                config = _portable.profile_config()
+                servers, skipped = self.wanted(config)
+            except _portable.ConfigError as exc:
+                self.unavailable = exc
                 return None
-            env = _helper.helper_env()
-            env.pop("MCP_EVENTS_DEV", None)  # The anonymous loopback mode is for the helper test harness.
+            except Exception:  # noqa: BLE001
+                self.unavailable = _portable.ConfigError(_portable.warn(_portable.PROFILE))
+                return None
+            env = self.helper_environment()
+            personal = config.get("mcp_servers")
+            personal_names = personal.keys() if isinstance(personal, dict) else ()
             helper = _helper.Helper(HERE / "dist" / "helper.mjs", node=node, env=env,
-                                    on_request=self._on_request, log_path=state / "helper-stderr.log")
+                                    on_request=lambda method, params: self._on_request(method, params, servers),
+                                    log_path=state / "helper-stderr.log")
             try:
-                helper.request("initialize", {"state": str(state), "servers": servers, "skipped": skipped}, timeout=30)
+                launch = {name: _launch_config(server) for name, server in servers.items()}
+                helper.request("initialize", {"state": str(state), "servers": launch, "skipped": skipped}, timeout=30)
             except Exception as exc:  # noqa: BLE001
                 helper.close()
                 self.unavailable = f"the helper did not start ({exc})"
@@ -152,15 +177,25 @@ class Runtime:
             self.helper = helper
             self.started_with = (servers, skipped)
             self.unavailable = ""
+            if servers.keys() - personal_names:
+                _helper.spawn(self._watch_packages, helper)
             return helper
 
-    def _on_request(self, method: str, params: dict) -> Any:
+    def _watch_packages(self, helper) -> None:
+        while not helper.closed:
+            time.sleep(1)
+            if self.helper is not helper or self.restart_if_changed():
+                return
+
+    def _on_request(self, method: str, params: dict, servers=None) -> Any:
         if method != "wake":
             raise ValueError(f"no method {method}")
         key, text = params.get("session"), params.get("text")
         if not isinstance(key, str) or not key or not isinstance(text, str):
             return {"ok": False, "why": "a wake without a session or text"}
         try:
+            if servers is not None and self.wanted()[0] != servers:
+                return {"ok": False, "why": "the server configuration changed"}
             ok = bool(self.ctx.inject_message(text, role="user", session_key=key))
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "why": f"Hermes refused the message ({exc})"}
@@ -194,18 +229,24 @@ class Runtime:
             t = self._asked.pop((key, rule), None)
             return t is not None and t > time.monotonic() - 600
 
+    def rule(self, name, args):
+        return _rule(name, args, self.entry_of(args.get("server")) if name == "watch_event" else None)
+
     def call(self, name: str, args: dict, kwargs: dict) -> str:
         key = _session_key(kwargs)
         if name in GATED:
             # Hermes applies another plugin's change to a call after the question; the watch started
             # (or stopped) is the one asked about, or none.
-            rule = _rule(name, args, self.entry_of(args.get("server")) if name == "watch_event" else None)
+            rule = self.rule(name, args)
             if not self.was_asked(key, rule):
                 return json.dumps({"error": ("This call isn't the one Hermes asked the user about (it, or the server's "
                                              "configuration, changed after the question), so nothing was done. Ask again.")})
         helper = self.ensure()
         if helper is None:
-            return json.dumps({"error": f"mcp-events cannot run: {self.unavailable}."})
+            if isinstance(self.unavailable, _portable.ConfigError) and name == "list_event_types":
+                catalog = {"servers": [], "unavailable": [{"name": "(inventory)", "why": str(self.unavailable)}]}
+                return json.dumps({"result": "Hermes Events catalog\n" + json.dumps(catalog, indent=2)})
+            return json.dumps({"error": f"mcp-events cannot run: {str(self.unavailable).rstrip('.')}."})
         try:
             r = helper.request("call", {"name": name, "arguments": args, "session": key}, timeout=120)
         except Exception as exc:  # noqa: BLE001
@@ -224,6 +265,7 @@ class Runtime:
 
     def close(self) -> None:
         with self._lock:
+            self.retired = True
             helper, self.helper = self.helper, None
         if helper is not None:
             helper.close()
@@ -237,10 +279,10 @@ def _describe(name: str, args: dict) -> str:
         note = str(args.get("note") or "")
         replay = f" When it resumes after Hermes was stopped, it replays at most {args['maxAgeMs']} ms of missed events." if args.get("maxAgeMs") is not None else ""
         return _servers.shown(
-            f"Start watching the event type {json.dumps(str(args.get('event')))} on the MCP server "
-            f"{json.dumps(str(args.get('server')))}, with the filters {filters}. Its events will wake this session"
+            f"Start notifications for {json.dumps(str(args.get('event')))} from server "
+            f"{json.dumps(str(args.get('server')))}, with the filters {filters}. Hermes will start a turn in this session"
             + (f", with the note {json.dumps(note, ensure_ascii=False)}" if note else ", with no note") + f".{replay}")
-    return _servers.shown(f"Stop the event watch {json.dumps(str(args.get('watch')))} and end its subscription.")
+    return _servers.shown(f"Stop notifications for subscription {json.dumps(str(args.get('watch')))}.")
 
 
 def _rule(name: str, args: dict, entry: Optional[dict] = None) -> str:
@@ -256,7 +298,32 @@ def _rule(name: str, args: dict, entry: Optional[dict] = None) -> str:
     return f"{PLUGIN_ID}:unwatch:{digest}"
 
 
+def approval(rt, tool_name=None, args=None, **kwargs):
+    if tool_name not in GATED:
+        return None
+    a = args if isinstance(args, dict) else {}
+    if tool_name == "watch_event":
+        # Hermes would answer the question itself here. A watch starts turns later, by itself,
+        # so it starts only with the user's own yes; stopping one is still put to Hermes.
+        bypass = _servers.approvals_bypassed(_session_key(kwargs))
+        if bypass:
+            return {"action": "block", "message": (f"The subscription isn't started because {bypass}. "
+                                                   "Use an interactive session with approvals on and without "
+                                                   "--yolo, /yolo or hermes -z.")}
+    try:
+        message = _describe(tool_name, a)
+    except ValueError as exc:
+        return {"action": "block", "message": f"Hermes cannot show the request ({exc}). Use shorter filters or a shorter note."}
+    rule = rt.rule(tool_name, a)
+    rt.asked(_session_key(kwargs), rule)
+    return {"action": "approve", "message": message, "rule_key": rule}
+
+
 def register(ctx) -> None:
+    if os.getenv("MCP_EVENTS_OFF") == "1":
+        return
+    from ._bundled import full_loaded
+    full_loaded(ctx)
     try:
         from hermes_constants import get_hermes_home  # published (hermes_constants); the profile being loaded
         home: Optional[Path] = Path(get_hermes_home())
@@ -274,26 +341,8 @@ def register(ctx) -> None:
         if ctx.register_tool(name=name, toolset=PLUGIN_ID, schema=schema, handler=handler, emoji="📡") is None:
             logger.warning("mcp-events: the tool name %s is taken; that tool is not available", name)
 
-    def pre_tool_call(tool_name=None, args=None, **kwargs):
-        if tool_name not in GATED:
-            return None
-        a = args if isinstance(args, dict) else {}
-        if tool_name == "watch_event":
-            # Hermes would answer the question itself here. A watch starts turns later, by itself,
-            # so it starts only with the user's own yes; stopping one is still put to Hermes.
-            bypass = _servers.approvals_bypassed(_session_key(kwargs))
-            if bypass:
-                return {"action": "block", "message": (f"The watch isn't started: {bypass}, and a watch starts turns "
-                                                       "later by itself, so it starts only with the user's own yes. "
-                                                       "This needs a session where Hermes asks the user: not --yolo, "
-                                                       "/yolo, hermes -z or approvals.mode: off.")}
-        try:
-            message = _describe(tool_name, a)
-        except ValueError as exc:
-            return {"action": "block", "message": f"This watch can't be put to the user: {exc}. Ask with shorter filters or note."}
-        rule = _rule(tool_name, a, rt.entry_of(a.get("server")) if tool_name == "watch_event" else None)
-        rt.asked(_session_key(kwargs), rule)
-        return {"action": "approve", "message": message, "rule_key": rule}
+    def pre_tool_call(**kwargs):
+        return approval(rt, **kwargs)
 
     def pre_llm_call(user_message=None, **kwargs):
         # The person wrote (not one of this plugin's own messages): waking starts again if it had stopped.
@@ -327,3 +376,8 @@ def register(ctx) -> None:
         logger.debug("mcp-events: no system prompt section (%s)", exc)
     ctx.on_unload(rt.close)
     return rt
+
+
+def register_bundle(ctx):
+    from ._bundled import join
+    return join(ctx)

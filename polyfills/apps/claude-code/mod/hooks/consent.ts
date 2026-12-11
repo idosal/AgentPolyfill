@@ -1,6 +1,7 @@
 // Consent for app requests and app messages, links, downloads, and model context.
 
 import type { EngineInterface, On } from 'claude-code'
+import { permissionTool } from './plugin-servers'
 import type { View } from './state'
 import { allowedForSession, isLive, linksAllowed, messagesAllowed, modelContext, state, views } from './state'
 
@@ -45,7 +46,7 @@ export async function allowTool(
   // whatever the setting, and outranks a grant made earlier this session.
   let checked = true
   const verdict = await $.tool
-    .check({ tool: `mcp__${view.server}__${name}`, input: args })
+    .check({ tool: permissionTool(view.server, name), input: args })
     .catch((error: unknown) => {
       checked = false
       $.ui.log(`mcp-apps-cli: no permission check for ${plainText(key)}${appOnly ? ' (app-only)' : ''}: ${String(error)}`, { to: 'debug' })

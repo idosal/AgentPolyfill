@@ -1,0 +1,8 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "example-with-polyfill",
+  "displayName": "Example with Polyfill",
+  "version": "0.1.0",
+  "description": "Offers the optional MCP Events polyfill through Antigravity's approval card.",
+  "license": "Apache-2.0"
+}

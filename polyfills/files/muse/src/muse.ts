@@ -54,6 +54,6 @@ export const managedPolicy = (env: NodeJS.ProcessEnv) => museManaged(findMuse(en
 export function readServers(env: NodeJS.ProcessEnv, log: (s: string) => void, managed: string | undefined): ServerTable {
     const skip = env.MCP_FILES_SKIP?.split(',').map((s) => s.trim()).filter(Boolean);
     const self = (arg: string) => /[\\/](?:mcp-files[^\\/]*|files[\\/]muse)(?:[\\/][^\\/]+){0,3}[\\/](?:dist[\\/]server\.mjs|src[\\/]server\.ts)$/.test(arg);
-    const { servers, skipped } = readSessionServers(env, { skip, isSelf: self, log, managed });
+    const { servers, skipped } = readSessionServers(env, { pluginOwner: PLUGIN_ID, skip, isSelf: self, log, managed });
     return { servers, skipped: Object.fromEntries(Object.entries(skipped).map(([k, v]) => [k, v.replace('this plugin', 'mcp-files')])) };
 }

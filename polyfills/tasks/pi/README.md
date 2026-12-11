@@ -41,10 +41,27 @@ The extension handles discovery, task-aware tool calls, polling, results and can
 - The Tasks client opens a separate connection to an eligible Pi MCP server. Stdio servers run a second process. OAuth, Pi provider credentials and header command substitutions are unavailable on that connection.
 - Pi must expose the tool through its callable MCP catalog. An approval shows the exact arguments on a separate connection. Pi's permissions for an ordinary call to the original tool do not run for that separate call.
 - The extension polls. After a restart it resumes saved tasks when the session opens, and holds wakes until the person starts a turn. A closed session does not poll.
-- In-task questions use Pi dialogs. The extension presents supported form schemas and validates the JSON entered by the person. Sampling, roots, URL forms, unsupported form fields and input before a task exists are outside this adapter's input surface.
+- For a short question, type your answer or select a choice in Pi. For a short form, enter one answer per line and submit them together. Longer or more complex forms show the schema before asking for a JSON answer. Pi checks your answers before sending them to the server. Closing the question leaves it pending. Sampling, roots, URL forms, unsupported form fields and input before a task exists are outside this adapter's input surface.
 - The real-host checks use Pi 1.6.0 with a stdio server and a separate FastMCP 4.2.6 server over Streamable HTTP. See the [verification status](docs/conformance.md) for RPC and terminal coverage.
 - Set `MCP_TASKS_OFF=1` before starting Pi to disable registration and connections. Pi 1.6.0's public extension API does not expose native Tasks negotiation. Pi's `--no-mcp` also prevents this extension from connecting.
 - The extension stores task state in `mcp-tasks/` in Pi's agent directory. Set `MCP_TASKS_STATE` to use another directory. Uninstalling leaves that state behind.
+
+## Bundle Tasks in another plugin
+
+From an AgentPolyfill checkout, add Tasks to a Pi package with the setup command.
+
+```bash
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/package --host pi tasks
+```
+
+The command installs the files in [the manifest](bundle-manifest.json) under `vendor/tasks` and appends
+`./vendor/tasks/bundled.js` to `pi.extensions`. Declare your MCP servers in your package’s own extension.
+Pi adds the serving package’s prefix to all seven tools, for example `tasks_acme_start_task`.
+The copy starts automatically. Pi still asks before each task start.
+
+Set `"ask": true` in the copy’s `bundle.json` to ask before enabling Tasks for your package.
+Set `"combine": false` to use a separate tool set and store. The [copy’s README](bundle/README.md)
+describes the session files and preference controls. To remove the copy, repeat the command with `--remove tasks`.
 
 ## Development
 
@@ -55,6 +72,7 @@ npm ci
 npm run typecheck
 npm run build
 npm test
+node --test --no-warnings test/real-bundles.ts
 ```
 
 To run HTTP interop, install the hash-pinned dependencies in

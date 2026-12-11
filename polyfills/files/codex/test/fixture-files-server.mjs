@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isDeepStrictEqual } from 'node:util';
 // An MCP server whose tools return files, on protocol revision 2026-07-28, written by hand from the Files
 // extension's draft (it shares no code with the client). Over Streamable HTTP it runs in the test process
 // (`serveFiles`) and serves the files too. Run as a program, it speaks stdio, or with `--http <port>` HTTP on
@@ -24,7 +25,7 @@
 //   needs_upload    wants the client to declare `upload`
 //   hidden_export   listed only to a client that declares `download`
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createInterface } from 'node:readline';
@@ -34,9 +35,10 @@ const EXT = 'io.modelcontextprotocol/files';
 export const ORDERS = 'id,total\n1,42\n2,17\n';
 const digest = (s) => ({ algorithm: 'sha-256', value: createHash('sha256').update(s).digest('base64url') });
 const text = { type: 'string' };
-const file = { type: 'object', 'x-mcp-file': {}, properties: { id: text, mimeType: text, size: { type: 'integer' } }, required: ['id', 'mimeType', 'size'] };
+const file = { type: 'object', 'x-mcp-file': {}, properties: { data: {type:'string', 'x-mcp-header':'file-data'}, id: text, mimeType: text, size: { type: 'integer' } }, required: ['id', 'mimeType', 'size'] };
 const tool = (name, properties = {}, required = []) => ({ name, description: `fixture: ${name}`, inputSchema: { type: 'object', properties, required } });
-const TOOLS = [tool('export_orders', { at: text, note: text }), tool('export_all'), tool('leak'), tool('leak_name'), tool('leak_later'), tool('many'), tool('heavy'), tool('attach', { file }, ['file']), tool('convert', { source: { anyOf: [file, text] } }), tool('slow'), tool('plain'), tool('broken'), tool('needs_upload'), tool('hidden_export')];
+const TOOLS = [tool('export_orders', { at: text, note: text }), tool('export_all'), tool('leak'), tool('leak_name'), tool('leak_later'), tool('many'), tool('heavy'), tool('attach', { file }, ['file']), tool('convert', { source: { anyOf: [file, text] } }), tool('slow'), tool('plain'), tool('broken'), tool('needs_upload'), tool('hidden_export'),
+    ...['inline_upload', 'staged_upload', 'reject_metadata', 'repeat_upload', 'invalid_retry', 'retry_rejection', 'missing_targets', 'upload_and_export'].map(name => tool(name, { file, note: text }, ['file']))];
 
 /** The answer to one request. `o.origin` is where the fixture serves files. */
 async function answer(m, o) {
@@ -49,12 +51,13 @@ async function answer(m, o) {
     const said = (words, downloads) => ok({ content: [{ type: 'text', text: words }], ...(downloads ? { _meta: { [EXT]: { downloads } } } : {}) });
     const base = { name: 'orders.csv', mimeType: 'text/csv', size: ORDERS.length, digest: digest(ORDERS) };
 
-    if (o.legacy) {
-        if (method === 'initialize') return { jsonrpc: '2.0', id, result: { protocolVersion: '2025-11-25', capabilities: { tools: {}, extensions: { [EXT]: {} } }, serverInfo: { name: 'fixture-files', version: '1' } } };
-        return err(-32601, 'Method not found');
+    // Stateful clients use initialize. The Files extension uses the newer server/discover handshake.
+    if (method === 'initialize') {
+        const protocolVersion = !o.legacy && ['2025-03-26', '2025-06-18'].includes(params.protocolVersion) ? params.protocolVersion : '2025-11-25';
+        const capabilities = o.legacy ? { tools: {}, extensions: { [EXT]: {} } } : { tools: {} };
+        return { jsonrpc: '2.0', id, result: { protocolVersion, capabilities, serverInfo: { name: 'fixture-files', version: '1' } } };
     }
-    // What a client that opens as earlier revisions do is told, and goes on with `server/discover` from.
-    if (method === 'initialize') return err(-32022, 'Unsupported protocol version', { supported: ['2026-07-28'], requested: params.protocolVersion });
+    if (o.legacy) return err(-32601, 'Method not found');
     if (method === 'server/discover') return ok({ supportedVersions: ['2026-07-28'], capabilities: { tools: {}, ...(o.settings ? { extensions: { [EXT]: o.settings } } : {}) }, ttlMs: 0, cacheScope: 'private', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fixture-files', version: '1' } } });
     if (method === 'tools/list') return ok({ tools: TOOLS.filter((t) => t.name !== 'hidden_export' || declared?.download), ttlMs: 0, cacheScope: 'private' });
     if (method !== 'tools/call') return err(-32601, 'Method not found');
@@ -96,6 +99,31 @@ async function answer(m, o) {
     if (name === 'slow') return (await o.release, said('Done.', [{ ...base, path: '/downloads/orders', credentials: 'omit' }]));
     if (name === 'broken') return err(-32602, 'The month is missing.‮');
     if (name === 'needs_upload') return err(-32021, 'Missing required client capability', { requiredCapabilities: { extensions: { [EXT]: { upload: {} } } } });
+    if (['inline_upload','staged_upload','reject_metadata','repeat_upload','invalid_retry', 'retry_rejection', 'missing_targets','upload_and_export'].includes(name)) {
+        const f = args.file;
+        if (name === 'missing_targets') return said('Completed from metadata alone.');
+        if (!f || name === 'reject_metadata') return ok({ isError: true, content: [] });
+        const same = row => row.name === name && isDeepStrictEqual(args, row.args) && row.principal === o.headers?.authorization;
+        if (params.requestState !== undefined) {
+            const row = o.staged?.get(params.requestState);
+            if (!row || !same(row) || row.expires <= Date.now() || name === 'invalid_retry') return err(-32602, 'Invalid state');
+            if (!row.received || row.received.length !== f.size || (f.digest && digest(row.received).value !== f.digest.value)) return ok({ isError: true, content: [] });
+            o.staged.delete(params.requestState);
+            if (name === 'retry_rejection') return ok({isError:true,content:[]});
+            if (name === 'repeat_upload') return { jsonrpc:'2.0', id, result: row.response };
+        } else if (f.size > 0 && f.data === undefined) {
+            if (!declared.upload || !o.settings?.upload || !o.staged || name === 'inline_upload') return ok({ isError:true, content:[] });
+            const state = args.note === 'short staging state' ? 'file' : randomUUID(), token = 'staging-secret-' + randomUUID(), expires = Date.now() + 60000;
+            const response = { resultType:'upload_required', requestState: state, uploads:[{ fileId:f.id, path:'/stage/' + token, credentials:'omit', headers: { 'Content-Type': f.mimeType }, expiresAt:new Date(expires).toISOString() }] };
+            o.staged.set(state, { name, args:structuredClone(args), principal:o.headers?.authorization, token, size:f.size, expires, response });
+            const timer = setTimeout(() => o.staged.delete(state), 60000); timer.unref();
+            return { jsonrpc:'2.0', id, result:response };
+        } else {
+            const bytes = Buffer.from(f.data ?? '', 'base64');
+            if (name === 'staged_upload' || bytes.length !== f.size || bytes.length > (o.settings.maxInlineBytes ?? 0) || (f.digest && digest(bytes).value !== f.digest.value)) return ok({ isError:true, content:[] });
+        }
+        return said('File accepted.', name === 'upload_and_export' ? [{ ...base, path:'/downloads/orders', credentials:'omit' }] : undefined);
+    }
     return said(`${name}: ${JSON.stringify(args)}`);
 }
 
@@ -106,14 +134,34 @@ async function answer(m, o) {
  * each message it is sent is also appended there as a line of JSON, for a test in another process.
  * @param {{ settings?: object | null, legacy?: boolean, moved?: string, answersCalls?: number, release?: Promise<void>, port?: number, logFile?: string }} [o]
  */
-export async function serveFiles({ settings = {}, legacy = false, moved, answersCalls, release, port = 0, logFile } = {}) {
+export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }, legacy = false, moved, answersCalls, release, port = 0, logFile } = {}) {
     /** @type {{ method: string, params: any, headers?: any }[]} */
     const log = [];
     /** @type {{ url: string, headers: import('node:http').IncomingHttpHeaders }[]} */
     const fetched = [];
+    const staged = new Map();
+    const transfers = [];
     let origin = '';
     const server = createServer(async (req, res) => {
-        const headers = { authorization: req.headers.authorization, 'x-file-token': req.headers['x-file-token'], 'x-quoted': req.headers['x-quoted'], 'mcp-name': req.headers['mcp-name'] };
+        const headers = { hasFileHeader: 'mcp-param-file-data' in req.headers, authorization: req.headers.authorization, 'x-file-token': req.headers['x-file-token'], 'x-quoted': req.headers['x-quoted'], 'mcp-name': req.headers['mcp-name'] };
+        if (req.method === 'PUT' && req.url.startsWith('/mcp/stage/')) {
+            const row = [...staged.values()].find(r => '/mcp/stage/' + r.token === req.url && r.expires > Date.now());
+            if (!row || row.writing || Number(req.headers['content-length']) !== row.size) return void res.writeHead(403).end();
+            row.writing = true;
+            const chunks = [];
+            let size = 0;
+            for await (const chunk of req) {
+                size += chunk.length;
+                if (size > row.size) return void res.writeHead(413).end();
+                chunks.push(chunk);
+            }
+            if (size !== row.size) return void res.writeHead(400).end();
+            row.received = Buffer.concat(chunks);
+            const receipt = { size, method: req.method, digest: digest(row.received).value };
+            transfers.push(receipt);
+            if (logFile) appendFileSync(logFile, JSON.stringify({ method: 'fixture/storage', params: receipt }) + '\n');
+            return void res.writeHead(204).end();
+        }
         if (req.method === 'GET') {
             fetched.push({ url: req.url, headers: { ...req.headers } });
             res.writeHead(/orders/.test(req.url) ? 200 : 404, { 'content-type': 'text/csv' }).end(ORDERS);
@@ -127,10 +175,10 @@ export async function serveFiles({ settings = {}, legacy = false, moved, answers
         }
         let body = '';
         for await (const chunk of req) body += chunk;
-        if (logFile) appendFileSync(logFile, `${JSON.stringify(JSON.parse(body))}\n`);
-        const out = await answer(JSON.parse(body), { log, origin, settings, legacy, headers, release });
+        if (logFile) appendFileSync(logFile, `${JSON.stringify(JSON.parse(body), (key, value) => ['requestState', 'data'].includes(key) ? '[redacted]' : value)}\n`);
+        const out = await answer(JSON.parse(body), { log, origin, settings, legacy, headers, release, staged });
         if (answersCalls && JSON.parse(body).method === 'tools/call') return void res.writeHead(answersCalls, answersCalls < 400 ? { location: '/mcp' } : {}).end();
-        if (out) res.writeHead({ [-32601]: 404, [-32022]: 400 }[out.error?.code] ?? 200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+        if (out) res.writeHead(out.error?.code === -32601 ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
         else res.writeHead(202).end();
     });
     await new Promise((r) => server.listen(port, '127.0.0.1', () => r(undefined)));
@@ -139,7 +187,7 @@ export async function serveFiles({ settings = {}, legacy = false, moved, answers
         origin,
         url: `${origin}${moved ? '/old' : '/mcp'}`,
         log,
-        fetched,
+        fetched, transfers,
         calls: () => log.filter((r) => r.method === 'tools/call'),
         close: () => (server.closeAllConnections(), server.close())
     };
@@ -151,7 +199,7 @@ else if (main) {
     if (process.env.FIXTURE_PIDS) appendFileSync(process.env.FIXTURE_PIDS, `${process.pid} ${process.env.FIXTURE_ACCOUNT ?? ''}\n`);
     const log = [];
     createInterface({ input: process.stdin }).on('line', async (line) => {
-        const out = line.trim() && (await answer(JSON.parse(line), { log, origin: process.env.FIXTURE_ORIGIN, settings: {} }));
+        const out = line.trim() && (await answer(JSON.parse(line), { log, origin: process.env.FIXTURE_ORIGIN, settings: { maxInlineBytes: 32 } }));
         if (out) process.stdout.write(`${JSON.stringify(out)}\n`);
     });
 }

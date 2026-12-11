@@ -8,6 +8,10 @@ import probe from "./observe.py" with { type: "text" };
 import plugin from "../plugin/__init__.py" with { type: "text" };
 import helper from "../plugin/_helper.py" with { type: "text" };
 import servers from "../plugin/_servers.py" with { type: "text" };
+import portable from "../plugin/_portable.py" with { type: "text" };
+import family from "../plugin/_family.py" with { type: "text" };
+import kit from "../plugin/_bundle_kit.py" with { type: "text" };
+import choice from "../plugin/_bundle_choice.py" with { type: "text" };
 
 export function observe(scratch) {
   // Use the helper's chooser dimensions. Distinct lines let the chooser verify each page's identity.
@@ -18,7 +22,11 @@ export function observe(scratch) {
   // The runner bundles observers into a temporary directory. Give Python the same source package.
   const dir = path.join(scratch, "plugin");
   mkdirSync(dir);
-  for (const [name, source] of Object.entries({ "__init__.py": plugin, "_helper.py": helper, "_servers.py": servers })) {
+  const sources = {
+    "__init__.py": plugin, "_helper.py": helper, "_servers.py": servers, "_portable.py": portable,
+    "_family.py": family, "_bundle_kit.py": kit, "_bundle_choice.py": choice,
+  };
+  for (const [name, source] of Object.entries(sources)) {
     writeFileSync(path.join(dir, name), source);
   }
   const traces = JSON.parse(execFileSync("python3", ["-I", "-B", "-c", probe, scratch], {

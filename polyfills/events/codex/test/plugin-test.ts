@@ -40,13 +40,18 @@ describe('the plugin folder', () => {
         const server = mcp.mcpServers['mcp-events']!;
         assert.deepEqual([server.command, server.args, server.cwd], ['node', ['./dist/helper.js'], '.']);
         // Every setting the helper reads reaches it: Codex passes a plugin's server only the variables it names.
-        const helper = readdirSync(join(ROOT, 'src'))
-            .map((f) => readFileSync(join(ROOT, 'src', f), 'utf8'))
-            .concat(readdirSync(join(ROOT, '..', 'core', 'src')).map((f) => readFileSync(join(ROOT, '..', 'core', 'src', f), 'utf8')))
+        const helper = [join(ROOT, 'src'), join(ROOT, '..', 'core', 'src')]
+            .flatMap(dir => readdirSync(dir, { recursive: true }).map(String)
+                .filter(file => file.endsWith('.ts')).map(file => readFileSync(join(dir, file), 'utf8')))
             .join('\n');
         const read = new Set([...helper.matchAll(/env\.(MCP_EVENTS_[A-Z_]+)/g)].map((m) => m[1]!));
         // For tests on this machine only: plain http and stand-ins (DEV), and a short relay backoff.
         for (const v of ['MCP_EVENTS_DEV', 'MCP_EVENTS_PUBLIC_RELAY_URL', 'MCP_EVENTS_RELAY_BACKOFF_MS']) read.delete(v);
+        // The runtime derives the publisher's relay and its owner from the bundled copy.
+        for (const v of ['MCP_EVENTS_PLUGIN_RELAY_URL', 'MCP_EVENTS_PLUGIN_RELAY_FOR']) {
+            read.delete(v);
+            assert.ok(!server.env_vars.includes(v));
+        }
         assert.deepEqual([...read].filter((v) => !server.env_vars.includes(v)).sort(), [], 'settings the plugin does not forward');
         assert.ok(server.env_vars.includes('CODEX_HOME'));
         // Listed in the Codex marketplace of this repository, by the folder that is installed.
@@ -117,4 +122,29 @@ registerHooks({ resolve(specifier, context, next) {
             rmSync(dir, { recursive: true, force: true });
         }
     });
+});
+
+test('bundle manifest lists the files in the README and carries the plugin version', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'bundle-manifest.json'), 'utf8'));
+    assert.equal(manifest.extension, 'events');
+    assert.equal(manifest.host, 'codex');
+    assert.equal(manifest.version, VERSION);
+    assert.equal(manifest.folder, 'lib/events');
+    assert.deepEqual(readFileSync(join(ROOT, 'LICENSE')), readFileSync(join(REPO, 'LICENSE')));
+    const marker = JSON.parse(readFileSync(join(PLUGIN, 'dist/package.json'), 'utf8'));
+    assert.deepEqual(marker, { name: 'mcp-events-codex', version: VERSION, type: 'module' });
+    const guide = readFileSync(join(ROOT, 'README.md'), 'utf8').split('## Bundle Events in another plugin')[1]!.split('## Try it')[0]!;
+    const rows = [...guide.matchAll(/^\| `([^`]+)` \| `([^`]+)` \|$/gm)].map(m => m.slice(1, 3));
+    assert.deepEqual(manifest.files.map(({ from, to }: { from: string; to: string }) => {
+        assert.ok(existsSync(join(ROOT, from)));
+        return [relative(REPO, join(ROOT, from)).split(sep).join('/'), manifest.folder + '/' + to];
+    }), rows);
+    assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'helper.js', 'package.json']);
+    const readme = readFileSync(join(ROOT, manifest.files.find((f: { to: string }) => f.to === 'README.md').from), 'utf8');
+    assert.ok(readme.trimEnd().split('\n').length < 60);
+    const settings = readme.split('## Turn it off')[1]!;
+    for (const setting of ['off', 'on', 'reset']) assert.ok(settings.includes(`node "./helper.js" --choice ${setting}`));
+    assert.ok(settings.includes('~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/lib/events/'));
+    assert.doesNotMatch(settings, /alpha-kit|bundle\.json/);
+    assert.match(readme, /https:\/\/agentpolyfill\.com\/guide\/bundled-events/);
 });

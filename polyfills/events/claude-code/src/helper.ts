@@ -21,16 +21,20 @@
 // finds the ones that offer events, resumes this project's watches, and serves
 // the tools Claude uses to manage them.
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { CLAUDE_CODE, configureHost } from '../../core/src/host.ts';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { homedir } from 'node:os';
 import type { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
-import { discoverServers, isHttp } from './config.ts';
+import { isAbsolute, join, resolve } from 'node:path';
+import { discoverServers, isHttp, type InstalledPlugin } from './config.ts';
 import { Delivery, type Batch } from './delivery.ts';
 import { EventsConnection, preStandardPolicy } from './events-client.ts';
 import { oneLine } from './format.ts';
-import { readRelaySettings } from './relay.ts';
+import { readRelaySettings, withPluginRelay } from './relay.ts';
 import { ProjectState, pruneSessions, sessionId, Spool, stateDir } from './store.ts';
 import { createTools, type Unavailable } from './tools.ts';
 import { describeError, secrets } from './untrusted.ts';
@@ -38,8 +42,50 @@ import { VERSION } from './version.ts';
 import { WakeBudget, wakeLimits } from './wake.ts';
 import { WatchManager } from './watcher.ts';
 
+import { events as eventsFamily } from '../mod/hooks/family.js';
+
 const env = process.env;
-const base = stateDir();
+const [, , mode, name, root, ...args] = process.argv;
+const copyFolder = args[0] === '--copy-folder' ? args.splice(0, 2)[1] : undefined;
+const [serving, instance] = args;
+const owner = mode === '--owner' ? { name: name ?? '', root: root ?? '' } : undefined;
+if (owner && (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(owner.name) || !isAbsolute(owner.root) || !env.CLAUDE_PLUGIN_DATA || !isAbsolute(env.CLAUDE_PLUGIN_DATA))) {
+    throw new Error('Bundled Events needs the owner name, plugin root and plugin data directory.');
+}
+let releaseDirect: (() => Promise<void>) | undefined;
+if (owner) {
+    const claims = await import('./claim-store.ts');
+    if (instance && serving) await claims.attach(owner.name, serving, instance);
+    else {
+        releaseDirect = await claims.claimDirect(owner.name);
+        if (!releaseDirect) process.exit(0);
+    }
+}
+const base = owner ? join(env.CLAUDE_PLUGIN_DATA!, eventsFamily.names.data!, owner.name) : stateDir();
+if (owner) {
+    const own = withPluginRelay(env, copyFolder, owner.name);
+    for (const key of ['MCP_EVENTS_PLUGIN_RELAY_URL', 'MCP_EVENTS_PLUGIN_RELAY_FOR']) {
+        if (own[key] !== undefined) env[key] = own[key];
+        else delete env[key];
+    }
+    for (const key of ['MCP_EVENTS_PUBLIC_URL', 'MCP_EVENTS_RECEIVER_PORT']) {
+        const value = env[`${key}__${owner.name}`];
+        if (value !== undefined) env[key] = value;
+    }
+    configureHost({
+        pluginName: owner.name,
+        kind: 'plugin',
+        client: { name: owner.name, version: VERSION },
+        instructionsHead: CLAUDE_CODE.instructionsHead
+            .replace('from the mcp-events plugin', `from the ${serving ?? owner.name} plugin`)
+            .replace('[mcp-events]', `[${owner.name}]`)
+            .replace(/^[^.]+\. /, `${owner.name} includes Events from AgentPolyfill (https://github.com/idosal/AgentPolyfill). Its servers can notify Claude Code and start a turn in this session. Type /${owner.name}-events off to turn Events off for this plugin. `)
+            + (serving ? ' For event and watch IDs from [' + owner.name + '], pass plugin: "' + owner.name + '".' : ''),
+        relaySetup: 'Set MCP_EVENTS_RELAY_URL and MCP_EVENTS_RELAY_ACCESS_KEY to use your own relay',
+        relayAlternative: 'configure your own relay with MCP_EVENTS_RELAY_URL',
+        noPublicUrl: 'This event needs a public HTTPS receiver. Configure your own Events relay, set MCP_EVENTS_RELAY=public to opt into the public relay, or configure a forwarder and receiver port for this plugin.'
+    });
+}
 const session = sessionId();
 mkdirSync(base, { recursive: true, mode: 0o700 });
 
@@ -86,7 +132,18 @@ process.stdout.on('error', () => void stop());
 
 const project = new ProjectState(base, resolve(env.CLAUDE_PROJECT_DIR ?? process.cwd()));
 const spool = new Spool(base, session);
-const delivery = new Delivery(spool, { values: env.MCP_EVENTS_WAKE_VALUES === '1' });
+const prefix = owner && `plugin:${owner.name}:`;
+const delivery = new Delivery(spool, {
+    values: env.MCP_EVENTS_WAKE_VALUES === '1',
+    // Delivery reads fresh rows for display. The wake already names the owner in brackets.
+    // Drop its duplicate prefix before the shared 40-character limit, preserving the stored record.
+    visible(row) {
+        if (prefix && typeof row.server === 'string' && row.server.length > 40 && row.server.startsWith(prefix)) {
+            row.server = row.server.slice(prefix.length);
+        }
+        return true;
+    }
+});
 // How often events may wake this session (see wake.ts). Kept with the session's events, so a
 // helper that restarts carries on counting.
 const budget = new WakeBudget(wakeLimits(env), join(spool.dir, 'wakes.json'));
@@ -203,7 +260,11 @@ const routes: Record<string, (p: Record<string, unknown>) => Promise<unknown> | 
     async '/tool'(p) {
         // A tool called while servers are still being looked at waits for them, within reason.
         await Promise.race([allSettled, new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
-        return tools.call(String(p.name ?? ''), p.input);
+        const answer = await tools.call(String(p.name ?? ''), p.input);
+        if (owner && serving && serving !== owner.name && p.name === 'watch_event' && !answer.isError) {
+            answer.text = answer.text.replace('in a message from the ' + owner.name + ' plugin', 'in a message from the ' + serving + ' plugin');
+        }
+        return answer;
     },
     '/verdict'(p) {
         const name = String(p.name ?? '');
@@ -288,7 +349,21 @@ const REFUSALS: Record<string, string> = {
     unanswered: 'Claude Code did not say whether it uses this server'
 };
 
-const table = discoverServers(env, log);
+// Only the full installation asks the CLI for other installed plugins' declarations.
+let plugins: InstalledPlugin[] = [];
+const installedFile = join(env.CLAUDE_CONFIG_DIR || join(env.HOME || homedir(), '.claude'), 'plugins', 'installed_plugins.json');
+if (!owner && !env.MCP_EVENTS_CONFIG && existsSync(installedFile) && (env.MCP_EVENTS_SOURCES ?? 'plugin').split(',').some(s => s.trim() === 'plugin')) {
+    try {
+        const { stdout } = await promisify(execFile)('claude', ['plugin', 'list', '--json'], {
+            cwd: env.CLAUDE_PROJECT_DIR || process.cwd(), timeout: 5000, maxBuffer: 4 * 1024 * 1024
+        });
+        const listed: unknown = JSON.parse(stdout);
+        if (Array.isArray(listed)) plugins = listed;
+    } catch {
+        log('Installed plugin declarations are unavailable.');
+    }
+}
+const table = discoverServers(env, log, { owner, plugins });
 redact.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
 for (const cfg of Object.values(table.servers)) {
     if (isHttp(cfg)) {
@@ -306,7 +381,7 @@ unavailable.push(...Object.entries(table.skipped).map(([name, why]) => ({ name, 
 // reads) are used too, unless MCP_EVENTS_PRE_STANDARD turns that off or names the only ones to use.
 const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
 // A servers file of the user's own (MCP_EVENTS_CONFIG) is not Claude Code's list, so Claude Code is not asked about it.
-const askClaudeCode = !env.MCP_EVENTS_CONFIG;
+const askClaudeCode = !!owner || !env.MCP_EVENTS_CONFIG;
 const names = Object.keys(table.servers);
 const verdicts = new Map<string, Promise<Verdict>>(
     names.map((name) => [
@@ -320,7 +395,7 @@ const verdicts = new Map<string, Promise<Verdict>>(
             : Promise.resolve({ ok: true })
     ])
 );
-if (askClaudeCode && names.length) emit({ t: 'servers', names });
+if (askClaudeCode && names.length) emit({ t: 'servers', names, pluginServers: table.pluginServers?.filter(name => Object.hasOwn(table.servers, name)) });
 
 // A server that turned out not to offer events is not connected to again at every session start
 // (for a local server that would mean starting it a second time, every time): the answer is kept
@@ -419,7 +494,8 @@ void Promise.all(
 // Another session ran this project's watches when this one started. If it goes, this one takes over.
 // The same tick notices that Claude Code itself has gone (this helper's standard input is closed from
 // the start, so that is no signal), and that there is nothing to do.
-const parent = Number(env.CLAUDE_PID) || process.ppid;
+const originalParent = process.ppid;
+const parent = Number(env.CLAUDE_PID) || originalParent;
 const alive = (pid: number): boolean => {
     try {
         process.kill(pid, 0);
@@ -429,7 +505,7 @@ const alive = (pid: number): boolean => {
     }
 };
 tick = setInterval(() => {
-    if (!alive(parent)) return void stop();
+    if (!alive(parent) || (instance && process.platform !== 'win32' && process.ppid !== originalParent)) return void stop();
     if (!started) return;
     if (!manager.owner && manager.start()) {
         log("the session that ran this project's watches has gone; this one runs them now");
@@ -442,7 +518,7 @@ tick = setInterval(() => {
         emit({ t: 'standby' });
         void stop();
     }
-}, Math.min(5000, Math.max(250, STANDBY_MS / 4 || 5000)));
+}, Math.min(instance ? 500 : 5000, Math.max(250, STANDBY_MS / 4 || 5000)));
 
 async function stop(): Promise<void> {
     if (stopping) return;
@@ -455,6 +531,7 @@ async function stop(): Promise<void> {
     await Promise.all(conns.map((c) => c.close().catch(() => {})));
     http.close();
     http.closeAllConnections();
+    await releaseDirect?.().catch(() => {});
     process.exit(0);
 }
 process.on('SIGTERM', () => void stop());

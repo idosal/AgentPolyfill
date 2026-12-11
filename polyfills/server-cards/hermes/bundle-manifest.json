@@ -1,0 +1,129 @@
+{
+  "extension": "server-cards",
+  "host": "hermes",
+  "version": "0.1.0",
+  "folder": "mcp/lib/server-cards",
+  "files": [
+    {
+      "to": "README.md",
+      "from": "bundle/README.md",
+      "sha256": "59c1d575ae835b06a0442685f0059385fa69c1731dc5b1551cbadbf2007f998a"
+    },
+    {
+      "to": "__init__.py",
+      "from": "bundle/__init__.py",
+      "sha256": "60079f131c27e73001dc16f313adfda241ede6caf18adfaad152fa1415a1eebb"
+    },
+    {
+      "to": "_bundle_kit.py",
+      "from": "bundle/_bundle_kit.py",
+      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
+    },
+    {
+      "to": "_bundle_choice.py",
+      "from": "bundle/_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
+    },
+    {
+      "to": "_servers.py",
+      "from": "bundle/_servers.py",
+      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+    },
+    {
+      "to": "_portable.py",
+      "from": "bundle/_portable.py",
+      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+    },
+    {
+      "to": "describe.mjs",
+      "from": "bundle/describe.mjs",
+      "sha256": "83a4c39bae94ef255e0e9c6935ca79221919d00adb242d1c2c4e7c4a2eec173a"
+    },
+    {
+      "to": "version.json",
+      "from": "bundle/version.json",
+      "sha256": "716dd5347a4d506cfce27966959c87d36e5bf345670b0c7de53eb497db1b2c30"
+    },
+    {
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "sha256": "f3aa7f8b1ac4a2b5871a087b56f624c3c4377caab47e7dc0ad35438781881202"
+    },
+    {
+      "to": "LICENSE",
+      "from": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.server-cards",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_cards():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import logging",
+        "    import sys",
+        "    name = __name__ + \"._cards\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_cards_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"Server Cards for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_cards_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_cards_load_warned\", None)",
+        "_register_bundled_cards()"
+      ]
+    }
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

@@ -2,8 +2,8 @@
 
 The client side of MCP Tasks (SEP-2663, `io.modelcontextprotocol/tasks`, the
 ext-tasks specification at revision 2026-07-28), shared by the Tasks polyfills.
-Each host's form bundles it into its own plugin folder. Today there is one form:
-[Codex](../codex/README.md).
+Each host adapter bundles the client code it needs. The [Tasks guide](../../../site/guide/tasks.md)
+lists the supported hosts and explains how each one collects approval and task input.
 
 | File | What it is |
 |---|---|
@@ -16,3 +16,14 @@ Each host's form bundles it into its own plugin folder. Today there is one form:
 | `docs/client-rules.md` | Every MUST, SHOULD and MAY the extension puts on a client, with ids. |
 
 Its tests run in the Codex form (`../codex/test/core-test.ts` and the rest).
+
+## Options a bundled copy passes
+
+Pass an `Identity` from `src/app.ts` as `AppOptions.identity`. Its fields are optional.
+
+- `displayName` names the sender in wake lines, instructions and approval questions. It also prefixes outgoing request IDs. The default is `mcp-tasks`.
+- `toolNames` maps local names such as `get_task_result` to the names the host shows. Unmapped tools keep their names. `app.tools()`, `app.call()` and the text they return use these names. If the host adds its own prefix, register the local name with the host and forward its call under the mapped name.
+- `storeBase` overrides `AppOptions.base`. Combining copies use the same Tasks directory in the host's state folder, whoever leads. A copy with `combine: false` uses its own owner's Tasks directory. Give both a separate base from the full polyfill.
+- `sessionsFolder` and `storeFile` default to `threads` and `tasks.json`. The path is `<storeBase>/<sessionsFolder>/<session>/<storeFile>`. Leaders sharing a store use the same layout so a successor can open a task by its existing handle.
+
+Pass the owner's declared servers as `AppOptions.table`. The core discovers servers only from that table. For a group, `mergeServerTables([{ owner, table }, …])` in `src/upstream.ts` returns `{ table, sourceOf }`. Unique names keep their spelling. Repeated names, including skipped declarations, appear as `<owner>/<name>`. Use `sourceOf(presentedName)` for the original `{ owner, name }`. If two declarations would still have the same presented name, the helper throws.

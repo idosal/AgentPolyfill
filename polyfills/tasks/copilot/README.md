@@ -19,7 +19,9 @@ Watch the opt-in fallback ask for approval, collect the requested field and conf
 ## Native Tasks and fallback
 
 Stock Copilot CLI 1.0.115 and 1.0.116 started and polled a SEP-2663 task
-in experimental mode in an isolated stdio test. Stock 1.0.116 in default mode
+in experimental mode. Stock 1.0.121 in experimental mode also shows the
+task's question in the terminal, sends the answer and returns the result.
+Stock 1.0.116 in default mode
 returned ordinary tool content. Native form handling and visible idle wake
 depend on the client. Try the native tool first. This extension joins without
 registering tools or opening connections by default. Only in a profile where
@@ -60,15 +62,45 @@ cancel it, using its local task ID.
   supported form schema. Requests for sampling, roots or URL input are
   left unanswered. The extension treats server content as data.
 
-## Verification
+## Servers from installed plugins
 
-The adapter was exercised in the Copilot CLI 1.0.115 terminal using an
-isolated profile and a scripted model. Decline produced no MCP tool call.
-Approval sent the displayed arguments, completion started another turn, and
-an answer entered in Copilot's native form reached the server in
-`tasks/update`. The shared client's protocol and independent FastMCP checks
-are in the [Codex conformance table](../codex/docs/conformance.md).
+The fallback supports plugin servers from Copilot CLI 1.0.121. It uses the
+session's server name and the enabled installation that supplies it. A plugin
+can override a personal server with the same name. Discovery, tool filters
+and approval also apply to plugin servers. If the plugin is disabled while
+the question is open, the task does not start.
 
-Run `npm ci` in `../core` and here, then `npm run typecheck`, `npm run build`
-and `npm test`. The adapter test covers the session boundary, decline, wake,
-and the exact structured answer with a Tasks fixture.
+Legacy plugins can supply an inline declaration, a relative JSON file, or a
+standard MCP config file. Portable plugins can supply a versioned `mcp.json`.
+The reader skips its own plugin, ambiguous or missing installations, paths
+outside the installation, private settings, relative working directories and
+host-managed sign-in. The [Copilot discovery rules](../../events/copilot/README.md#servers-from-installed-plugins)
+give the file order, supported schemas and variable limits.
+
+The [Tasks conformance table](../codex/docs/conformance.md) describes the shared client's protocol support.
+
+## Bundle Tasks in another plugin
+
+The [bundle manifest](bundle-manifest.json) puts a copy in `lib/tasks` and
+registers `<plugin>-tasks` and `<plugin>-tasks-inventory` in `extensions/`.
+Use the owner's `plugin.json` name for `{owner}` and the copy's directory for
+`{folder}`. Copilot needs experimental mode to load either extension. That
+mode enables native Tasks in the stock CLI. The copy joins without tools
+by default and offers its seven tools only when `MCP_TASKS_FALLBACK=1`.
+
+The newest copy serves the participating plugins' declared servers. Equal
+versions use plugin name order. The tools use the serving plugin's prefix.
+Combined copies share this session's task handles across a change of leader.
+Set `"combine": false` in the copy's `bundle.json` to serve only this owner
+with its own store. Set `"ask": true` to request permission to enable the
+copy. By default there is no setup question. Each task start still requires
+Copilot's approval dialog. The enabled full plugin takes over for all copies.
+
+Copilot uses `tasks-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
+The [copy's README](bundle/README.md) covers state, per-plugin controls and
+the global off switch. [Guide to bundled copies](https://agentpolyfill.com/guide/bundled-copies).

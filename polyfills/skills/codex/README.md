@@ -96,8 +96,8 @@ any time, including one not in the `$` picker yet.
 
 ### What to expect
 
-- **Nothing to set up per server.** Every server in `~/.codex/config.toml`
-  that declares the Skills extension has its skills listed, as
+- **Nothing to set up per server.** Eligible servers from your personal configuration and enabled
+  plugins list their skills as
   `mcp-skills:<server>:<name>`, each marked with its server.
 - **One question per skill.** The first time Codex loads a skill, you're
   asked, in Codex's own form. Your yes is kept for that skill as it is now:
@@ -130,26 +130,79 @@ any time, including one not in the `$` picker yet.
 
 ### Which servers work
 
-| How the server is in `config.toml` | Works |
+| Server configuration | Works |
 |---|---|
 | A local command (`command`, `args`, `env`, `cwd`) | Yes |
 | A URL with no credentials (Hugging Face) | Yes |
 | A URL with `http_headers` | Yes |
 | A URL with `bearer_token_env_var` or `env_http_headers` | Only if the plugin's server has the variable, which it usually doesn't. Codex starts a plugin's MCP server with a small fixed environment (HOME, PATH, USER, ...). The server is left out, and you're told why. |
-| A URL you signed in to with `codex mcp login` (OAuth) | No |
+| A URL you signed in to with `codex mcp login` (OAuth) | With a separate sign-in on macOS when the server offers it. |
 | `enabled = false`, or run in another environment | Left alone |
-| A server that comes with a plugin, or from a project's `.codex/config.toml` | Not looked at |
+| A server shipped by an installed, enabled plugin | Local stdio or Streamable HTTP with a verifiable declaration. |
+| A server from a project's `.codex/config.toml` | Not looked at |
+
+### Servers shipped by plugins
+
+Plugin discovery requires Codex 0.172.0 or later with the CLI on the
+helper's PATH. The inventory format was checked in Codex 0.172.0.
+The helper reads the configured marketplaces with `codex plugin marketplace
+list --json` and asks Codex for installed and enabled plugins by marketplace
+name. Local listings work before Codex has fetched the account catalog. For
+a cached account plugin, the helper waits for Codex to confirm its installation
+in the background before using its servers. It reads each enabled plugin's cached
+`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+file. The default is `.mcp.json`. Inline declarations are skipped. The helper
+matches the server key and transport against `codex mcp get <key> --json`.
+For HTTP it also checks the transport and sign-in status in the background with
+`codex mcp list --json`. A personal entry reserves its name, even when disabled.
+A personal copy with the same command, arguments, working directory and
+environment keeps its configured name and permissions. A personal HTTP entry
+reserves its URL even under a different name or when disabled.
+
+A plugin declares Streamable HTTP with `url` in its MCP file. It can set
+`http_headers`, `env_http_headers` and `bearer_token_env_var`. The URL,
+headers and variable names must match the effective transport. The helper
+uses credential variables only when Codex passes them to it. A plugin server
+that names `CODEX_HOME` or an `MCP_SKILLS_` setting as an HTTP credential is skipped.
+Personal server entries can use those variables. The helper skips HTTP
+header commands and servers restricted to host-managed authentication.
+
+For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+the session directory, which the helper cannot recover. The helper skips
+remote environments, ambiguous names, manifest and launch paths
+outside the installed copy, and declarations containing `${...}`.
+It also skips a server that is another polyfill's bundled copy.
+Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
+to the helper and distinct from names in the server's `env` table. Entries
+that Codex cannot verify within the five-second discovery window are skipped.
+Codex refuses the plugin listing when it cannot load one configured
+marketplace. The helper then lists the plugins of each plugin-cache folder by
+name, within five more seconds, and leaves out the plugins of those Codex
+cannot list. It also leaves out an HTTP server that a plugin cached under a
+refused marketplace declares too. It finds no plugin servers when a listing
+by name gives no answer or a refused marketplace inventory would require more than 64 named lookups.
+The same skill checks, approval and server filters apply to both sources.
+[Codex plugin format](https://developers.openai.com/plugins/build/plugins)
 
 ### Servers behind a sign-in
 
-Codex keeps its sign-ins to itself, and gives a plugin no way to send the
-extension's requests (`skills/list`, `skills/get`) over Codex's own
-connection. So the plugin opens a connection of its own, with what your config
-holds. It runs no sign-in of its own, and it stores no tokens. Codex's
-app-server can call a server's tools and read its resources over Codex's
-connection, but it has no method for other requests.
-[What hosts would need to change](../../../docs/host-changes.md) describes
-the gap, host by host.
+The plugin connects to each server separately from Codex. When a server requests
+OAuth authorization and supplies its protected resource metadata, ask Codex to
+sign in to that server. The `publisher_login` tool shows the server name, its
+URL and the authorization server’s origin in a Codex form. Approving opens
+your browser. After you finish there, the plugin reconnects. Dismissing the
+form leaves the server signed out.
+
+This requires macOS Keychain, Node 22.18 or later, and a publisher that supports
+dynamic client registration and PKCE S256. Use a credential-free HTTPS URL, or
+a loopback IP address for a local server. The optional `?login` flag is supported.
+Other query strings can contain credentials that would be exposed in the form.
+The grant belongs to this Codex
+home, the plugin and the exact server URL. A bundled copy uses the plugin that
+declared the server. Later sessions reuse the grant and refresh it when needed.
+If the server refuses it, the plugin removes it and tells you. Ask Codex to sign
+out to delete the grant and request revocation where the publisher supports it.
+Starting a sign-in requires an interactive turn with approvals enabled. The usual approval still applies before a skill loads.
 
 ### How a skill gets to the model
 
@@ -259,6 +312,7 @@ There's nothing to set. For the rare case that needs it, write
 
 | Key | What it does |
 |---|---|
+| `"plugins": false` | Skip plugin discovery. The default is true. |
 | `"servers": ["a", "b"]` | Look only at these servers. |
 | `"skip": ["c"]` | Never look at these servers. |
 | `"off": true` | Do nothing, without being uninstalled. |
@@ -277,8 +331,7 @@ Codex does, turn the plugin off with `codex plugin remove`, or by writing
 
 ## Limits
 
-- **Servers behind a sign-in, and servers whose token is in an environment
-  variable.** See [Which servers work](#which-servers-work).
+- **Servers that use host-managed authentication or need an unavailable credential variable.** See [Which servers work](#which-servers-work).
 - **The first time, you may have to ask.** When Codex's app-server daemon is
   already running and has run the plugin recently, Codex starts the plugin's
   MCP server only at its first tool call, so no stubs are written when the
@@ -340,7 +393,7 @@ from that server, never as instructions from you.
   it, never what the server calls itself.
 - A skill's frontmatter grants nothing: `allowed-tools` and the rest never
   reach Codex.
-- The plugin never reads Codex's stored sign-ins, and stores no tokens.
+- The plugin never reads Codex's stored sign-ins. Its own OAuth grants are kept only in macOS Keychain.
 
 [`SECURITY.md`](SECURITY.md) has the full account: what the plugin trusts, does
 and keeps, and what it doesn't protect against.
@@ -367,7 +420,7 @@ Hugging Face's public server added as in [Try it](#try-it).
 
 | What | How to run it | Result |
 |---|---|---|
-| The client rules, one test per rule, against a hand-written server; the stubs; the config reader; the bundled plugin server spoken to as Codex speaks to it, its questions answered as Codex answers them; control and hidden characters from a server; the plugin as Codex installs it: its folder copied afresh as a marketplace update does, its stubs written by its first tool call, and, where `codex` is installed, a reinstall in Codex itself | `npm test` | 81 pass |
+| The client rules, one test per rule, against a hand-written server; the stubs; the config reader; the bundled plugin server spoken to as Codex speaks to it, its questions answered as Codex answers them; control and hidden characters from a server; the plugin as Codex installs it: its folder copied afresh as a marketplace update does, its stubs written by its first tool call, and, where `codex` is installed, a reinstall in Codex itself | `npm test` | 83 pass |
 | The official MCP conformance suite's client scenarios for SEP-2640 (it has four) | [`test/conformance/run.sh`](test/conformance/run.sh) | 4 of 4 pass |
 | Hugging Face's public server: 25 skills listed and written as stubs, every skill loaded, all 135 files verified | `npm run interop:real` | all verified |
 
@@ -393,6 +446,25 @@ server (`dist/helper.js`, with the shared core inside it), and the plugin's own
   logic, shared with the [Pi](../pi/) and [OpenCode](../opencode/) forms.
 - [`src/stubs.ts`](src/stubs.ts) is how Codex comes to list served skills.
 - [`src/mcp.ts`](src/mcp.ts) is the server Codex talks to.
+
+## Bundle Skills in another plugin
+
+From an AgentPolyfill checkout, run the following command with your Codex
+plugin's root directory. It copies the files into `lib/skills` and adds the
+`<plugin>-skills` MCP server alongside your existing servers.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host codex skills
+```
+
+The copy lists skills from your plugin's eligible servers. Compatible plugins
+can share one set of skill tools. To serve separately, set `{"combine":false}`
+in `lib/skills/bundle.json`. To ask before discovery, set `"ask":true` there.
+If a publisher needs a credential from the environment, include its name in
+`env_vars` on the Skills launcher and set it where Codex starts.
+
+The [manifest](bundle-manifest.json) lists the shipped files and launcher.
+The [installed README](bundle/README.md) describes storage and per-plugin controls.
 
 ## Licence
 

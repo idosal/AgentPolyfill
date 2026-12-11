@@ -3,7 +3,7 @@
 // node_modules and nothing outside it. plugin/dist/ is committed; test/plugin-test.ts
 // fails when it is stale.
 import { build } from 'esbuild';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,4 +28,5 @@ await build({
 });
 // The installed folder has no package.json above dist/, and Node before 20.19 (or 22.7) takes a .js file
 // for CommonJS without one.
-await writeFile(join(outdir, 'package.json'), '{ "type": "module" }\n');
+const { name, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+await writeFile(join(outdir, 'package.json'), JSON.stringify({ name, version, type: 'module' }, null, 2) + '\n');

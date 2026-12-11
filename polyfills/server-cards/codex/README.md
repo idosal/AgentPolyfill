@@ -373,6 +373,62 @@ result differs.
 | `plugin/` | What Codex installs: `.codex-plugin/plugin.json`, `.mcp.json`, a skill and `dist/server.mjs`. |
 | `test/` | The adapter tests, their harness and the `claude-code/testing` stand-in. |
 
+### Describe cards for a plugin's origins
+
+`scopedTools({ origins, hostName, addCommand })` in `src/scoped/tools.ts` returns
+one read-only tool, `cards_discover_mcp_servers`. Its `domain` argument accepts
+a domain or page URL. It checks the cards and displays each usable remote's
+add command as text. The host supplies a pure `addCommand(plan, remote)`
+formatter that quotes the checked name, URL and headers for its shell and returns
+`undefined` for a remote it cannot add. Looking up a card reads public
+documents and never reads or writes the person's server configuration.
+
+Pass the plugin's `bundle.json` origins array. `normalizeOrigins(list)`
+accepts up to 64 absolute HTTPS origins, with an optional trailing slash.
+HTTP is allowed on localhost, IPv4 loopback and `[::1]`. User information,
+paths, queries and fragments invalidate the entire list. An invalid or empty
+list offers no tool. For several plugins, pass `mergeOrigins([listA, listB])`
+as `origins`. Its `values` hold the unique origins in declaration order.
+Each member has its own limit and an invalid member contributes nothing.
+
+The shared hook function `createScopedDescribe(options, fetchImpl?)` in
+`../claude-code/mod/hooks/scoped/describe.ts` returns a handler or `undefined`.
+Calling the handler with a target returns `{ discovery, text }` or `{ error }`.
+It checks the exact normalized origin before the first request and reads
+linked catalogs and cards only on that same origin. All redirects are refused.
+Both factories take an optional standard Fetch implementation that supports
+manual redirects. Claude Code's `$.http.fetch` follows redirects internally
+and cannot serve as that transport.
+
+## Bundle Server Cards in another plugin
+
+From the AgentPolyfill checkout, run the setup command with the folder of your
+Codex plugin and an origin it publishes. Repeat `--origin` for each site.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host codex server-cards --origin https://docs.example.com
+```
+
+The setup command installs the files in `lib/server-cards/` and registers
+`<plugin>-cards`. The manifest gives the files, hashes and launcher for a manual
+installation. [Bundle manifest](bundle-manifest.json)
+
+Put up to 64 origins in `lib/server-cards/bundle.json`. An empty or invalid list
+contributes no origins. With the settings below, Codex offers one read-only tool,
+`cards_discover_mcp_servers`. It shows add commands for compatible streamable HTTP
+remotes. Codex's add command supports an optional bearer token environment variable.
+
+```json
+{ "origins": ["https://docs.example.com"], "ask": false, "combine": true }
+```
+
+By default the newest participating copy handles the combined origins. Plugin name
+breaks a version tie. Codex can also list a fallback namespace until a call settles
+ownership for that thread. Set `combine` to false for this copy to serve its own
+origins alone. Set `ask` to true to ask on the first lookup in a turn the person starts.
+Display of the consent form in the TUI and composer has not been confirmed in a live session.
+The installed guide explains the per-plugin and global controls. [Installed guide](bundle/README.md)
+
 ## Licence
 
 Apache-2.0, like the rest of this repository ([LICENSE](../../../LICENSE)).

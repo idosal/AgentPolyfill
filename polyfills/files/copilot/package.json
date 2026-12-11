@@ -1,7 +1,7 @@
 {
   "name": "mcp-files-copilot",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "A GitHub Copilot CLI extension for the experimental MCP Files extension: a tool of one of your MCP servers can return a file, which is saved on your computer without passing through the conversation.",
   "engines": { "node": ">=20" },

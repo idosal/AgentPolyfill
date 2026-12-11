@@ -105,8 +105,8 @@ export async function run(argv: string[], fetchImpl: typeof fetch = globalThis.f
       return { code:0, out:a.json ? JSON.stringify(draft,null,2) : draft.text+'\n\nReview the draft and choose Send in Grok.\n'+draft.link }
     } catch (error) { return {code:1,out:error instanceof Error ? error.message : 'Cannot draft this connector.'} }
   }
-  if (a.json) return { code: 0, out: JSON.stringify({ card: { name: card.name, version: card.version, title: card.title }, from: s.cardFrom, connector: { name: c.name, url: c.url, transport: c.transport, headers: c.headers, urlSecrets: c.urlSecrets }, oauth, notes: c.notes }, null, 2) }
-  return { code: 0, out: pasteText(card, c, oauth, s.cardFrom) }
+  if (a.json) return { code: 0, out: JSON.stringify({ card: { name: card.name, version: card.version, title: card.title }, from: s.cardFrom, listedIn: s.listedIn, connector: { name: c.name, url: c.url, transport: c.transport, headers: c.headers, urlSecrets: c.urlSecrets }, oauth, notes: c.notes }, null, 2) }
+  return { code: 0, out: pasteText(card, c, oauth, s.cardFrom, s.listedIn) }
 }
 
 // Run as a script (the bundle's entry), not when a test imports it.

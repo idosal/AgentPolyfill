@@ -41,15 +41,15 @@ opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/events/ope
 ```
 
 That adds it to `plugins` in your global configuration
-(`~/.config/opencode/opencode.json`), so it runs in every project, from the
+(`$XDG_CONFIG_HOME/opencode/opencode.json`), so it runs in every project, from the
 next time OpenCode opens one. `#main` installs what the main branch holds; a
 commit in its place pins one version. To remove it, run `opencode plugin remove`
 with the same text. OpenCode keeps its downloaded copy in
-`~/.cache/opencode/npm/` (a `git-AgentPolyfill-…` folder), which you can
+`$XDG_CACHE_HOME/opencode/npm/` (a `git-AgentPolyfill-…` folder), which you can
 delete afterwards.
 
 Removing it leaves its watches, stored events and log in
-`~/.local/share/opencode/mcp-events/` (or `MCP_EVENTS_STATE`), which you can
+`$XDG_DATA_HOME/opencode/mcp-events/` (or `MCP_EVENTS_STATE`), which you can
 delete, and the "Allow always" answers it kept, in OpenCode's plugin storage
 (OpenCode's own database).
 
@@ -64,6 +64,135 @@ yourself, in the global configuration or a project's `opencode.json`:
 
 The folder is one bundled file, [`plugin/server.js`](plugin/), its licence
 notices, and a `package.json` that names it. Nothing else is downloaded.
+
+## Bundle Events in another plugin
+
+Bundling requires OpenCode 2.4 or later and its V2 server plugin API.
+The plugin must declare its servers with `ctx.mcp.transform(...)`. The person installs only the owner plugin. With the defaults,
+installation adds six tools and shows no question. Starting or stopping a
+watch still goes through OpenCode's watch permissions.
+
+Copy all five files listed in [bundle-manifest.json](bundle-manifest.json)
+into one folder anywhere in the owner's package. The default is
+`vendor/events`. Include `bundled.mjs`, `terminal.mjs`, `README.md`, `LICENSE` and
+`THIRD_PARTY_LICENSES.txt` in the published package. For a user npm install the default
+path is `$HOME/.cache/opencode/npm/<package>@<spec>/<generation>/node_modules/<package>/vendor/events/`
+on macOS and Linux (replace `$HOME/.cache` with `$XDG_CACHE_HOME` if set).
+A local plugin keeps the folder in its own directory.
+
+### Load the copy
+
+The manifest's `entry` describes two ESM wrappers. A setup script can
+apply it to a package with ordinary string export paths as follows.
+
+1. Read the owner manifest named by `entry.package`. Substitute the exact
+   OpenCode server plugin ID for `{owner}` in `entry.argument`. It is the `id`
+   on the original server module's default export (often `Plugin.define({ id, ... })`).
+   Resolve that module from `package.json` → `exports["."]`, falling back to
+   `main` if absent. For `@priya/builds-opencode` exporting `id: "priya-builds"`,
+   use `priya-builds` in both wrappers. If the ID cannot be determined, ask the
+   author for it. Substitute the
+   selected package-relative directory for `{folder}`. Use a distinct
+   server plugin ID for each owner. Reserve `mcp-events` for the
+   full plugin.
+2. For each item in `entry.modules`, record the existing default module at
+   `exports[item.export]`. For the server, use the package field named by
+   `fallback` when the export is absent. The server module is required. An
+   owner without a terminal module uses `undefined` as its previous module.
+3. Create `item.file`. Import the previous default and the named
+   `item.factory` from `item.module`, resolving both import paths relative to
+   the generated file. Export the factory's return value, passing the previous
+   default and the expanded owner argument. Set `exports[item.export]` to
+   `./` followed by `item.file`. Keep the owner's other exports. Reuse
+   the original entries when regenerating the wrappers. Packages with
+   conditional exports can wrap their OpenCode branch directly.
+
+For example, an owner named `tickets` with its original module at
+`./server.js` can put this in `vendor/events/owner-server.mjs`.
+
+```js
+import original from '../../server.js'
+import { withEvents } from './bundled.mjs'
+export default withEvents(original, 'tickets')
+```
+
+The terminal wrapper calls `withEventsTerminal(originalTerminal, 'tickets')`
+from `./terminal.mjs`. Export the server wrapper at `.` and the terminal
+wrapper at `./tui`. The owner's setup and cleanup still run.
+
+### Scope, choice and combining
+
+Declare each server under a distinct OpenCode MCP name using
+`ctx.mcp.transform(editor => editor.set(name, config))` in the owner's
+setup. A bundle uses only servers its owner introduces and whose effective
+transport matches its declaration. Personal servers, servers from plugins
+without a copy, updates to pre-existing names and disabled servers are
+outside the bundle's catalog. OpenCode's full Events plugin also discovers
+plugin servers through the merged MCP configuration.
+
+Put optional `bundle.json` beside `bundled.mjs`. An absent file or `{}`
+means `{"ask":false,"combine":true}`. Either boolean can be omitted. A
+non-object, malformed JSON, a nonboolean option, an unreadable or nonregular
+file, or more than 16 KiB means `{"ask":true,"combine":false}`.
+
+With `ask` on, the local terminal asks “Turn on Events for tickets?” for a plugin named
+`tickets`. It explains that the plugin’s servers can notify OpenCode and start a turn
+in this session, and names the palette entry for changing the answer. **Not now** is first. **Turn on** enables
+Events. Escape records the same refusal as **Not now**. The choice belongs
+to the owner across sessions. Use **Change Events for tickets** in the
+local command palette for any participating plugin, including one that starts automatically. Open projects sharing this state directory
+refresh their Events tools after either answer. On Desktop, in a remote workspace, with `--server` or without a local interactive
+terminal, there is no setup dialog or notice. A fresh `ask: true` copy stays off.
+A previously saved local answer still applies to servers sharing its state directory.
+With `ask: false` the copy serves its declared servers unless the saved answer is off. It skips the startup question.
+OpenCode’s individual subscription permissions still apply.
+
+The highest eligible Events version serves the combined owners. Equal
+versions use the first owner ID in ordinal order. `"combine":false` gives
+that owner its own six tools. The full Events plugin takes precedence.
+While it is enabled, bundled watches are dormant and the full plugin uses
+its existing session state. Each copy waits until OpenCode lists its plugins
+and reports no active full Events plugin before it offers tools or resumes
+watches. If that first lookup fails, the copy writes the reason to stderr and the
+local terminal shows a warning. Run `opencode plugin list` to inspect the installation.
+
+If the project, personal configuration or an earlier plugin already defined an MCP
+name, the copy cannot claim it. OpenCode can still show the server as connected.
+`list_event_types` lists the name and reason under `unavailable`, and a watch for
+that server returns the reason before asking permission. The copy writes each
+reason to stderr once. **Change Events for `<plugin>`** in the local command
+palette shows the current reasons. Run `opencode mcp list` in the project to
+inspect its servers.
+
+`MCP_EVENTS_OFF=1` disables all Events copies. For one plugin, set
+`options.events.off` to `true` in its OpenCode plugin entry. The plugin-wide
+`options.off` disables every bundled family in that entry. Each serving namespace is
+`events_` followed by the first 20 hexadecimal digits of the SHA-256 digest
+of its owner ID. Catalogs, tool answers and wakes identify the declaring
+owner. Pass `plugin` with a watch or event ID when serving several owners,
+for example `{"plugin":"tickets","id":"e1"}`.
+
+Watches, cursors and events live in the declaring owner's directory under
+`$MCP_EVENTS_STATE/owners` or the default Events state directory. Each
+session has its own watches. Changes of serving version or owner preserve
+this state. A bundled watch uses the same push, poll, signed webhook and
+synthetic wake paths as the full installation. For separate direct webhook
+forwarders, set each owner's `TICKETS_EVENTS_PUBLIC_URL` and
+`TICKETS_EVENTS_RECEIVER_PORT`, replacing `TICKETS` with the uppercase owner
+ID and each non-alphanumeric character with an underscore. One listening
+port can belong to only one receiver. Relay mailboxes are scoped to the
+declaring owner's session and server.
+
+A plugin can name a relay its publisher runs. Only that plugin’s servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`,
+takes priority. `MCP_EVENTS_RELAY=off` turns off the plugin’s relay.
+Whoever runs it can read the event payloads it carries.
+
+On OpenCode 2.4.1, server modules in one location share a JavaScript global
+in both `serve` and the standalone terminal. Standalone terminal UI modules
+share another global in the terminal process. Terminal choices are stored
+on disk so the server can read them.
 
 ## Try it
 
@@ -209,7 +338,7 @@ what it does after a wake isn't asked about unless your rules say so.
 |---|---|
 | `MCP_EVENTS_OFF=1` | Do nothing, without being uninstalled. The plugin option `{"off": true}` does the same. |
 | `MCP_EVENTS_ASK_BY_DEFAULT=0` | Leave watches to OpenCode's rules alone; by default the plugin asks. The plugin option `{"askByDefault": false}` does the same. |
-| `MCP_EVENTS_STATE` | Where the plugin keeps its state. Default: `~/.local/share/opencode/mcp-events` (`$XDG_DATA_HOME/opencode/mcp-events`). |
+| `MCP_EVENTS_STATE` | Where the plugin keeps its state. Default: `$XDG_DATA_HOME/opencode/mcp-events`. |
 | `MCP_EVENTS_WAKE_GAP_S`, `MCP_EVENTS_WAKES_PER_HOUR` | How often events may wake a session: once a minute per watch, 30 times an hour, by default. |
 | `MCP_EVENTS_PRE_STANDARD` | As in the other forms: `off` to use only servers that advertise events as SEP-3415 says. |
 | `MCP_EVENTS_RELAY`, `MCP_EVENTS_PUBLIC_URL`, `MCP_EVENTS_RECEIVER_PORT` | Webhook delivery. |
@@ -343,9 +472,10 @@ From this folder (`polyfills/events/opencode` in the repository):
 (cd ../core && npm ci)                   # the shared Events client
 npm ci
 npm test                                 # Node 22.18 or newer
+npm run test:bundled-host                # Installed OpenCode 2.4.1, loopback model, temporary home
 npm run typecheck
-npm run build                            # plugin/server.js; npm run check fails when it is stale
-node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --bundle server.js
+npm run build                            # Full server, bundled server and terminal
+node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --entry src/bundles.ts --entry src/bundle-tui.ts --bundle server.js
 ```
 
 - [`plugin/`](plugin/) is what OpenCode loads: the bundle and its licence notices.

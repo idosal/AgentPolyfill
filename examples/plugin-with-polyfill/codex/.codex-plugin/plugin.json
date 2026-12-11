@@ -1,0 +1,11 @@
+{
+  "name": "example-with-polyfill",
+  "version": "0.1.0",
+  "description": "Read the current minute or watch the start of a minute with MCP Events.",
+  "license": "Apache-2.0",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Example with a polyfill",
+    "shortDescription": "Read the clock or watch for a new minute."
+  }
+}

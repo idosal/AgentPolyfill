@@ -122,8 +122,13 @@ jobs:
           PERF_ONLY: start
 
   claude:
-    name: claude plugin validate and test
+    name: claude plugin validate and test (Claude Code ${{ matrix.claude }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release these tests are known to pass with, and the one bundled mode was checked in.
+        claude: ["2.1.329", "2.1.332"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -131,7 +136,7 @@ jobs:
         with:
           node-version: 22
       - name: Claude Code
-        run: npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+        run: npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@${{ matrix.claude }}"
       - name: claude plugin validate
         run: claude plugin validate mod
       - name: The hooks module's tests (claude plugin test)

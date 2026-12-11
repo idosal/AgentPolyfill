@@ -2,9 +2,13 @@ import { createHash } from 'node:crypto';
 import { labelDir, MAX_STUBS, stubNames } from '../../codex/src/stubs.ts';
 import { rootOf, type Listed } from '../../core/src/skills.ts';
 
+export function nativeLabelDir(label: string): string {
+    return labelDir(label).replaceAll(':', '-');
+}
+
 export function nativeFolder({ label, entry }: Listed) {
     const digest = createHash('sha256').update(entry.uri).digest('hex').slice(0, 16);
-    return 'mcp-skill-reference--' + labelDir(label) + '--' + digest;
+    return 'mcp-skill-reference--' + nativeLabelDir(label) + '--' + digest;
 }
 
 export function nativeCatalog(items: Listed[]) {

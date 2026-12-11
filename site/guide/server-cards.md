@@ -10,7 +10,9 @@ that domain's catalog, fetches each Server Card it lists, checks the card agains
 and shows you what it found. Under the result there is a list of the servers you
 can add, each with an **Add** button.
 
-Press **Add**, and the server goes into Claude Code's own MCP configuration, as
+The [copy that comes with a plugin](./bundled-copies#server-cards) shows the add
+command for you to run. In the full plugin, press **Add**, and the server goes
+into Claude Code's own MCP configuration, as
 if you had typed `claude mcp add`. Claude Code then connects it with its own
 sign-in, so servers behind OAuth work. Nothing is installed besides that
 configuration entry, and the polyfill never sees a token.

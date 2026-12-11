@@ -34,8 +34,10 @@ The extension is built from source in Xcode and is not yet on the App Store.
 
 ## Pi
 
-In the interactive Node builds of Pi 1.6.0, 1.6.1 or 1.7.0, with Chrome or
-Chromium installed, install the Apps-only release and restart Pi:
+A Pi package can carry [Apps for its own servers](./bundled-copies#apps).
+For Apps across your servers in the interactive Node builds of Pi 1.6.0,
+1.6.1 or 1.7.0, install Chrome or Chromium and the Apps-only release,
+then restart Pi:
 
 ```sh
 pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1

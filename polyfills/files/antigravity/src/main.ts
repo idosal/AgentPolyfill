@@ -6,18 +6,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { LET_BE, ownArgs, runHook, runStop, stateDir, TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
+import { LET_BE, ownArgs, identify, readHookInput, type HookInput, runStop, stateDir, TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 import type { ToolSpec } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
-import { declaresDownloads, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, declaresNativeFiles, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { CALL, handlers, redeem, SERVER, settingsKey } from './approval.ts';
+import { FILE_BINDING, CALL, filesHook, handlers, redeem, SERVER, settingsKey } from './approval.ts';
 import { readServers } from './config.ts';
 
-const VERSION = '0.1.0';
-const KEYS = new Set(['OFF', 'DIR', 'MAX_MB', 'ORIGINS', 'SERVERS', 'SKIP', 'CONFIG', 'CONNECT_TIMEOUT_MS'].map((k) => `MCP_FILES_${k}`));
+const VERSION = '0.1.1';
+const KEYS = new Set(['OFF', 'DIR', 'MAX_MB', 'ORIGINS', 'SERVERS', 'SKIP', 'PLUGINS', 'CONFIG', 'CONNECT_TIMEOUT_MS'].map((k) => `MCP_FILES_${k}`));
 
 /**
  * The settings: the environment Antigravity starts the plugin with, over `settings.json` in the plugin's folder
@@ -65,10 +65,14 @@ if (hook) {
             if (!existsSync(folder)) throw new Error('no tickets');
             return state().base;
         });
-        else await runHook({ server: SERVER, tools: [CALL], gate: () => ({ handlers: handlers(read), dir: state().base }) });
+        else {
+            const input = await readHookInput() as HookInput;
+            const card = identify(input, [CALL], SERVER) ? await filesHook(input, handlers(read), state().base, Date.now(), SERVER) : LET_BE;
+            process.stdout.write(JSON.stringify(card) + '\n');
+        }
     } catch {
         // runHook answers for itself; this is for a failure around it. Another server's call is never stopped.
-        process.stdout.write(`${JSON.stringify(mode ? {} : LET_BE)}\n`);
+        process.stdout.write(`${JSON.stringify(mode ? {} : {decision: 'deny', reason: 'The file call could not be verified.'})}\n`);
     }
     process.exitCode = 0;
 } else {
@@ -111,9 +115,9 @@ if (hook) {
         version: VERSION,
         instructions: () => `${app.instructions()} Antigravity asks the user before a call of call_file_tool, through the plugin's hook. Never supply agentpolyfill_ticket yourself.`,
         // The ticket the hook adds is part of the call's arguments, so Antigravity keeps it.
-        tools: () => app.tools().map((t): ToolSpec => (t.name === CALL ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...(t.inputSchema.properties as object), [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } } : t)),
+        tools: () => app.tools().map((t): ToolSpec => (t.name === CALL ? { ...t, inputSchema: { ...t.inputSchema, properties: { ...(t.inputSchema.properties as object), [FILE_BINDING]: { type: "string", description: "Set by the approval hook." }, [TICKET_ARG]: { type: 'string', description: "Set by the plugin's approval hook. Leave it out." } } } } : t)),
         onDeclared: (caps, where) => {
-            if (!native && declaresDownloads(caps)) {
+            if (declaresDownloads(caps) && (!native || declaresNativeFiles(caps))) {
                 native = { caps, where };
                 for (const client of apps) client.declared(caps, where);
             }
@@ -122,14 +126,16 @@ if (hook) {
         call: async (name, args, ctx) => {
             const now = read();
             app = appFor(now);
+            let fileBinding = '';
             return app.call(name, ownArgs(args), {
+                prepared: plan => { fileBinding = plan.binding; },
                 ...ctx,
                 // The question was Antigravity's card. The ticket is its answer, and only for exactly this call.
                 ask: async () => {
                     if (name !== CALL) return { unavailable: 'only call_file_tool is asked about' };
                     const same = (a: ReturnType<typeof read>) => JSON.stringify([a.table, settingsKey(a.settings), a.off]);
-                    if (same(read()) !== same(now)) return { unavailable: 'your mcp_config.json or the plugin\'s settings changed while the call was being made' };
-                    const r = redeem(base, args, now.table, now.settings);
+                    if (same(read()) !== same(now)) return { unavailable: 'the server configuration or plugin settings changed while the call was being made' };
+                    const r = redeem(base, args, now.table, now.settings, fileBinding);
                     return r.ok ? { action: 'accept', content: { decision: 'call' } } : { unavailable: `Antigravity's approval did not reach mcp-files: ${r.why}` };
                 }
             });

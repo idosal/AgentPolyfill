@@ -16,9 +16,10 @@ on:
     paths:
       - "polyfills/skills/pi/**"
       - "polyfills/skills/core/**"
-      - "polyfills/events/pi/test/http-fixture.ts"
-      - "polyfills/events/pi/src/pi-config.ts"
+      - "polyfills/events/pi/**"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/skills/codex/src/stubs.ts"
       - ".github/workflows/pi-skills-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -26,9 +27,10 @@ on:
     paths:
       - "polyfills/skills/pi/**"
       - "polyfills/skills/core/**"
-      - "polyfills/events/pi/test/http-fixture.ts"
-      - "polyfills/events/pi/src/pi-config.ts"
+      - "polyfills/events/pi/**"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/skills/codex/src/stubs.ts"
       - ".github/workflows/pi-skills-test.yml"
 
 permissions:
@@ -61,7 +63,11 @@ jobs:
       - run: npm ci
         working-directory: polyfills/skills/core
       - run: npm ci
+      - run: npm ci
+        working-directory: polyfills/events/pi
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test

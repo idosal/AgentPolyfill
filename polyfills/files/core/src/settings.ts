@@ -5,8 +5,9 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync,
 import { join, resolve } from 'node:path';
 import { oneLine, secrets } from '../../../tasks/core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../../tasks/core/src/upstream.ts';
-import { PLUGIN, type AppOptions } from './app.ts';
+import type { AppOptions } from './app.ts';
 import { LIMITS } from './download.ts';
+import { downloadsIn, pathComponent, PLUGIN, type Identity } from './identity.ts';
 
 type Env = NodeJS.ProcessEnv;
 type Log = (s: string) => void;
@@ -23,13 +24,17 @@ export function allowedOrigins(value: string | undefined, log: Log = () => {}): 
     return out;
 }
 
-/** The settings a person gives, where `base` is the folder the polyfill keeps. */
-export function settings(env: Env, base: string, log: Log): Pick<AppOptions, 'downloads' | 'allowed' | 'limits' | 'connectTimeoutMs'> {
+/** Reads the Files settings. Passing a copy identity also supplies the app's names and its scoped log. */
+export function settings(env: Env, base: string | (Identity & { stateBase: string }), log?: Log): Pick<AppOptions, 'allowed' | 'limits' | 'connectTimeoutMs' | 'identity' | 'log'> & { downloads: string } {
+    const copy = typeof base === 'string' ? undefined : base;
+    const stateBase = typeof base === 'string' ? base : base.stateBase;
+    const write = log ?? (copy && openLog(stateBase, copy.logBaseName));
     const dir = env.MCP_FILES_DIR?.trim();
     const mb = Number(env.MCP_FILES_MAX_MB);
     return {
-        downloads: dir ? resolve(dir) : join(base, 'downloads'),
-        allowed: allowedOrigins(env.MCP_FILES_ORIGINS, log),
+        ...(copy && { identity: copy, log: write }),
+        downloads: dir ? resolve(dir) : downloadsIn(stateBase, copy?.downloadsFolder),
+        allowed: allowedOrigins(env.MCP_FILES_ORIGINS, write),
         limits: { ...LIMITS, ...(mb > 0 ? { bytes: Math.floor(mb * 1024 * 1024) } : {}) },
         connectTimeoutMs: Number(env.MCP_FILES_CONNECT_TIMEOUT_MS) || 10000
     };
@@ -52,8 +57,8 @@ export function keepSecret(table: ServerTable, downloads: string): void {
 }
 
 /** The log, in the folder the polyfill keeps: private to the person, a few megabytes at most, with known secrets taken out. No address a file came from is ever written to it. */
-export function openLog(base: string): Log {
-    const file = join(base, `${PLUGIN}.log`);
+export function openLog(base: string, logBaseName = PLUGIN): Log {
+    const file = join(base, `${pathComponent(logBaseName)}.log`);
     try {
         mkdirSync(base, { recursive: true, mode: 0o700 });
         chmodSync(base, 0o700);

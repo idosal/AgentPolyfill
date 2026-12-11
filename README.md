@@ -1,8 +1,13 @@
 # <img src="site/public/mark.svg" alt="" width="32" height="32"> AgentPolyfill
 
-MCP extensions for coding agents. Open an interactive app inside a tool call,
-wake an idle session when a deployment fails, or load a skill directly from an
-MCP server.
+Use the latest agentic protocols wherever your users are. Bundle AgentPolyfill
+into your plugin, and it brings the protocols your server relies on to Claude Code,
+Codex, Copilot CLI, OpenCode, Pi, Hermes, Muse Code and Antigravity, so the people
+who install your plugin have nothing else to set up. Or install it in your own agent
+to open an interactive app inside a tool call, wake an idle session when a deployment
+fails, or load a skill straight from an MCP server. It covers MCP extensions such as
+Events, Apps, Skills, Tasks and Files, and Agentic Resource Discovery (ARD) for
+looking up what a site or registry offers agents.
 
 <a href="https://agentpolyfill.com/media/launch.mp4">
   <picture>
@@ -11,12 +16,27 @@ MCP server.
   </picture>
 </a>
 
-[Watch the full demo (48 s)](https://agentpolyfill.com/media/launch.mp4) · [Installation](#install) · [Supported hosts](#polyfills) · [Documentation](https://agentpolyfill.com)
-
-## Install
+[Watch the full demo (48 s)](https://agentpolyfill.com/media/launch.mp4) · [Bundle it into your plugin](#bundle-it-into-your-plugin) · [Install it in your agent](#install-it-in-your-agent) · [Supported hosts](#polyfills) · [Documentation](https://agentpolyfill.com)
 
 > AgentPolyfill is an independent community project with no affiliation to the maintainers of supported protocols or the vendors of supported hosts.
 > The plugins are experimental and may have unintended effects in your agent sessions or host configuration. Use them at your own risk.
+
+## Bundle it into your plugin
+
+If your plugin's server uses one of these protocols, your plugin can bring the polyfill with it.
+One command sets your plugin up, for the polyfills and hosts you choose:
+
+```sh
+npx agentpolyfill add events
+```
+
+Run `npx agentpolyfill add` on its own at a terminal to be asked which ones instead. An agent can do the setup with the `add-polyfill` skill in the [`polyfill-author` plugin](plugins/polyfill-author).
+
+Your plugin carries a copy of each polyfill, which serves the plugin's own servers, and the person who installs it is asked nothing unless you choose a question. Where ARD can search a registry, it always asks before it starts and before each search. The Apps copy for Claude Code takes its helper programs from the `mcp-apps-cli` release of the same version, and the command says when that release is not published yet. With `--offer` the plugin carries no copy, and the person is asked once, in the host's own way, whether to install the polyfill. The same command lists, refreshes and removes what it added.
+The [guide for plugin authors](https://agentpolyfill.com/guide/plugin-authors) lists what each host can carry, and there is an
+[example plugin for each host](examples/plugin-with-polyfill).
+
+## Install it in your agent
 
 **Claude Code** · In Claude Code 2.1.329+, install the bundle and start a new session.
 It includes Apps, Events and Server Cards.

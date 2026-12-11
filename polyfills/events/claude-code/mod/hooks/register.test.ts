@@ -2,9 +2,9 @@
 // beneath it for what the engine would do: start the helper, reach it, judge a server, take a
 // prompt. No helper process runs here; test/ covers the helper.
 
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { isThePersons } from './tools'
+import { bundleInventory, isThePersons } from './tools'
 
 // The test environment has timers; the mod API's types leave them out.
 declare const setTimeout: (fn: () => void, ms: number) => unknown
@@ -12,7 +12,7 @@ declare const setTimeout: (fn: () => void, ms: number) => unknown
 type Call = { route: string; body: Record<string, unknown>; authorization: string | undefined }
 
 /** Stands in for the engine and for a helper that says the lines in `says`, one batch per step. */
-function standIn(on: On, o: { node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean }) {
+function standIn(on: On, o: { node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean; connect?: (server: string) => Awaited<ReturnType<EngineInterface['mcp']['connect']>> }) {
   const seen = { registered: [] as { name: string; isDeferred?: unknown }[], spawned: [] as string[][], calls: [] as Call[], submitted: [] as string[], order: [] as string[] }
   let step: () => void = () => {}
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -37,11 +37,11 @@ function standIn(on: On, o: { node?: string; says: string[][]; take?: () => Reco
     return { code: 0, signal: null }
   }
   on('process.spawn', spawn as never)
-  on('mcp.connect', (_, e) =>
-    e.server === 'used'
-      ? { value: { isConnected: true as const, server: 'used' } }
-      : { value: { isConnected: false as const, reason: e.server === 'down' ? ('failed' as const) : ('disabled' as const), message: 'no' } },
-  )
+  on('mcp.connect', (_, e) => ({
+    value: o.connect?.(e.server) ?? (e.server === 'used'
+      ? { isConnected: true as const, server: 'used' }
+      : { isConnected: false as const, reason: e.server === 'down' ? 'failed' as const : 'disabled' as const, message: 'no' })
+  }))
   on('http.fetch', (_, e) => {
     const route = new URL(e.url).pathname
     const body = JSON.parse(typeof e.init?.body === 'string' ? e.init.body : '{}') as Record<string, unknown>
@@ -174,4 +174,27 @@ test("the helper is told when the person speaks, and not when a plugin's prompt 
   expect(seen.calls.filter((c) => c.route === '/spoke').length).toBe(0)
   expect(['composer', 'bridge', 'sdk'].map(isThePersons)).toEqual([true, true, true])
   expect(['plugin', 'task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'channel', 'unclassified', undefined].map(isThePersons)).toEqual(Array(8).fill(false))
+})
+
+test('full plugin inventory takes precedence and incomplete discovery has no peers', async () => {
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere","enabled":true}]').full).toBe(true)
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere","enabled":false}]').full).toBe(false)
+  expect(bundleInventory('[{"id":"mcp-events-extra@elsewhere","enabled":true}]').full).toBe(false)
+  expect(bundleInventory('[{"id":"mcp-events@elsewhere"}]').full).toBe(true)
+  expect(bundleInventory('unavailable')).toEqual({ full: false, rows: [] })
+})
+
+test('plugin servers need a connected verdict for their exact qualified name', async ($, on) => {
+  const plugins = ['plugin:weather:ok', 'plugin:weather:down', 'plugin:weather:alias']
+  const { seen } = standIn(on, {
+    node: 'v22.3.0',
+    says: [[READY, JSON.stringify({ t: 'servers', names: [...plugins, 'plugin:personal:down'], pluginServers: plugins })]],
+    connect: server => server.endsWith(':down')
+      ? { isConnected: false, reason: 'failed', message: 'unavailable' }
+      : { isConnected: true, server: server.endsWith(':alias') ? 'personal' : server }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  const allowed = Object.fromEntries(seen.calls.filter(c => c.route === '/verdict').map(c => [c.body.name, c.body.ok]))
+  expect(allowed).toEqual({ 'plugin:weather:ok': true, 'plugin:weather:down': false, 'plugin:weather:alias': false, 'plugin:personal:down': true })
 })

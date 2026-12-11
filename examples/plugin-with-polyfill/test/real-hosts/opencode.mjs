@@ -1,0 +1,53 @@
+import { join } from 'node:path';
+import { World, waitFor } from '../../../../tools/opencode/harness.ts';
+import { answer } from '../../../../polyfills/ard/opencode/test/bundle-fixture.ts';
+import { command, hash, here, json, owner, repo, scoped, short, tools } from './common.mjs';
+export const takeover = 'tasks';
+export function prepare(c) { process.env.OPENCODE_BIN = c.bin; }
+export async function inspect(c, full) {
+    const standalone = join(repo, 'polyfills/tasks/opencode/plugin');
+    const expected = c.families.filter(f => (!full || f !== takeover) && json(join(repo, 'polyfills', f, 'opencode/bundle-manifest.json')).entry.modules.some(m => m.export === './tui'))
+        .map(f => short(f) + '.' + hash(owner));
+    answer(process.env.XDG_DATA_HOME, owner, 'on');
+    const file = join(c.root, c.phase + '-commands.json');
+    c.note(command('python3', ['-B', join(here, 'opencode-terminal.py'), c.bin, c.root, owner, file, c.phase, c.installed, ...(full ? [standalone] : [])],
+        { env: { ...process.env, BUNDLE_EXPECT_COMMANDS: JSON.stringify(expected) } }).trim());
+    const terminal = json(file);
+    const commands = terminal.commands.filter(x => x.id).map(x => x.id);
+    c.unique('palette command', commands);
+    const copies = commands.filter(id => id.endsWith('.' + hash(owner)));
+    console.log('OpenCode palette:', copies.join(', '));
+    if (JSON.stringify(copies.sort()) !== JSON.stringify(expected.sort())) c.problem(c.phase + ' palette listed [' + copies + '], expected [' + expected + ']: ' + terminal.screen);
+
+    const world = new World({ plugins: full ? [c.installed, join(repo, 'polyfills/tasks/opencode/plugin')] : [c.installed], env: {
+        OPENCODE_DB: ':memory:', OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1', BUN_CONFIG_NO_INSTALL: '1',
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', npm_config_offline: 'true', HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY } });
+    try {
+        answer(join(world.home, '.local/share'), owner, 'on');
+        console.log('OpenCode ARD enabled with the saved per-plugin terminal answer.');
+        await world.start();
+        console.log('$', c.bin, 'serve --hostname 127.0.0.1 --port', new URL(world.url).port, '--print-logs');
+        await world.createSession();
+        const location = '?location[directory]=' + encodeURIComponent(world.project);
+        await world.api('GET', '/api/skill' + location);
+        let ids = [], servers = [];
+        const prefix = f => short(f) + '_' + hash(owner).slice(0, 20) + '_';
+        try {
+            await waitFor(async () => {
+                ({ output: { ids, servers } } = await world.api('POST', '/api/rpc/orchard/inventory' + location, { input: {} }));
+                // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
+                return c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))))
+                    && !(full && ids.some(n => n.startsWith(prefix(takeover))));
+            }, 15000, 'publisher tools');
+        } catch (e) { c.problem(e.message); }
+        c.unique('server', servers.map(s => s.name));
+        for (const s of servers) if (s.status?.status === 'failed') c.problem(c.phase + ' MCP server ' + JSON.stringify(s));
+        if (!servers.some(s => s.name === 'feed')) c.problem(c.phase + ': feed is missing from the server inventory');
+        scoped(c, ids, prefix, full && takeover, 'mcp_tasks_', tools.tasks, { files: ['list_servers', 'describe_tool', 'call_tool'] });
+        const plugins = (await world.api('GET', '/api/plugin' + location)).data;
+        c.unique('plugin', plugins.map(p => p.id));
+        for (const p of plugins) if (p.state?.status === 'failed' || p.state?.error || p.id === owner && p.state?.status !== 'active') c.problem(JSON.stringify(p));
+        if (world.llmRequests().length) c.problem('OpenCode recorded a model request');
+        for (const line of world.log().split('\n')) if (/error|fail/i.test(line) && /orchard|vendor\/|loading plugin/i.test(line)) c.problem(line);
+    } finally { await world.stop(); }
+}

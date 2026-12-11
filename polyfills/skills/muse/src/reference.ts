@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
-import { findMuse, museManaged, projectOverrides, readMuseSettings, selectedServers, serverEnabled } from '../../../events/muse/src/muse-config.ts';
+import { findMuse, museManaged, readSessionServers, selectedServers, serverEnabled } from '../../../events/muse/src/muse-config.ts';
 import type { UpstreamConfig } from '../../core/src/upstream.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
@@ -21,6 +21,7 @@ import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { nativeRoot, syncNativeList } from './native-list.ts';
+import { ReadDialog } from './read-dialog.ts';
 
 const exec = promisify(execFile);
 const remote = process.argv.includes('--http');
@@ -39,7 +40,7 @@ let asking = false;
 async function approve(publisher: string, uri: string, bytes: number, references: number, reference?: string, signal?: AbortSignal, catalogOrigin?: string): Promise<boolean> {
     if (process.platform !== 'darwin' || asking || signal?.aborted) return false;
     asking = true;
-    const script = 'on run argv\nset choice to display dialog (item 1 of argv) with title "Read publisher guidance" buttons {"Decline","Read once"} default button "Decline" cancel button "Decline" giving up after 45\nreturn button returned of choice\nend run';
+    const script = ReadDialog.Script;
     try {
         let message = 'Read ' + uri + ' from ' + publisher + ' (' + bytes + ' bytes)' + (remote ? ' for this request from the shared Grok connector?' : ' into this conversation?');
         if (reference) message += '\nAlso read this supporting file now: ' + reference;
@@ -57,12 +58,8 @@ const approved = new Map<string, { host: SkillsHost; hash: string; publisherId: 
 const loading = new Set<string>();
 function musePublishers() {
     const env = process.env;
-    const overrides = projectOverrides(process.cwd());
-    if (!overrides) return Object.create(null) as Record<string, UpstreamConfig>;
-    const managed = museManaged(findMuse(env), env);
-    const restricted = existsSync(join(env.MUSE_PLUGIN_DATA_DIR!, 'muse-servers.json'));
-    return readMuseSettings(env, {
-        managed, skip: overrides, sessionDirectory: process.cwd(), only: restricted ? selectedServers(env) : undefined, allUserServers: !restricted,
+    return readSessionServers(env, {
+        pluginOwner: 'mcp-skill-reference', managed: museManaged(findMuse(env), env),
         isSelf: arg => arg === process.argv[1] || arg === '--native-catalog'
     }).servers;
 }

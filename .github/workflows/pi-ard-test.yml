@@ -16,9 +16,18 @@ on:
       - "polyfills/ard/pi/**"
       - "polyfills/ard/claude-code/mod/hooks/**"
       - "polyfills/server-cards/pi/src/**"
-      - "polyfills/server-cards/pi/test/harness.ts"
+      - "polyfills/server-cards/pi/test/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
+      - "polyfills/events/pi/**"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/server-cards/pi/build.mjs"
+      - "tools/bundle-notices.mjs"
+      - "polyfills/ard/claude-code/mod/tests/**"
+      - "polyfills/server-cards/codex/test/testing.ts"
+      - "polyfills/server-cards/pi/package*.json"
       - ".github/workflows/pi-ard-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -27,9 +36,18 @@ on:
       - "polyfills/ard/pi/**"
       - "polyfills/ard/claude-code/mod/hooks/**"
       - "polyfills/server-cards/pi/src/**"
-      - "polyfills/server-cards/pi/test/harness.ts"
+      - "polyfills/server-cards/pi/test/**"
       - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/fetch.ts"
+      - "polyfills/server-cards/codex/src/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
+      - "polyfills/events/pi/**"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/server-cards/pi/build.mjs"
+      - "tools/bundle-notices.mjs"
+      - "polyfills/ard/claude-code/mod/tests/**"
+      - "polyfills/server-cards/codex/test/testing.ts"
+      - "polyfills/server-cards/pi/package*.json"
       - ".github/workflows/pi-ard-test.yml"
 
 permissions:
@@ -61,5 +79,9 @@ jobs:
       - run: npm ci
         working-directory: polyfills/server-cards/pi
       - run: npm ci
+      - run: npm ci
+        working-directory: polyfills/events/pi
       - run: npm run typecheck
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test

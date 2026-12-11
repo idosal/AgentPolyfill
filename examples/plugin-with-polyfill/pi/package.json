@@ -1,0 +1,13 @@
+{
+  "name": "example-with-polyfill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "keywords": ["pi-package"],
+  "license": "Apache-2.0",
+  "pi": { "extensions": ["./offer-polyfill.ts"] },
+  "agentPolyfill": ["events"],
+  "engines": { "node": ">=22.19.0" },
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "devDependencies": { "@earendil-works/pi-coding-agent": "1.6.0" }
+}

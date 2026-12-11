@@ -150,6 +150,33 @@ Copilot doesn't read ARD yet. When it does, uninstall the plugin, disable it
 (`copilot plugin disable ard-discovery@agent-polyfill`), or set
 `ARD_DISCOVERY_DISABLED=1`.
 
+## Bundle ARD in another plugin
+
+From this checkout, add ARD to a Copilot plugin with a domain, a registry,
+or both. Repeat the flags for additional entries.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host copilot ard --origin https://docs.example --registry https://registry.example/api
+```
+
+The [bundle manifest](bundle-manifest.json) installs a plain MCP server named
+`<owner>-ard` and its files under `lib/ard`. It also adds a `sessionStart` hook
+that runs `server.mjs --session-context`. Copilot shows the model plugin tool
+names without their descriptions, so while the copy serves or can still ask,
+the hook names the origins and registries that `ard_copy_discover` and
+`ard_copy_search` cover. The copy needs Node 22.13 or newer
+with SQLite. Copilot asks once per plugin before enabling the copy. An
+unattended session or a client without form elicitation leaves an unanswered
+copy off and receives a once-only notice. Run `node choice.mjs on` from the
+installed copy to enable it, then restart Copilot.
+
+The author can set `"combine": false` in `bundle.json` for separate service.
+The startup question is fixed on. Every search also needs approval for its
+exact words and endpoints. The copy shows results itself and leaves Copilot's
+MCP server configuration alone. The forms use MCP elicitation. The startup
+form in the interactive terminal and operation on Windows are unconfirmed.
+See the [installed controls](bundle/README.md).
+
 ## Limits
 
 - **The query leaves your machine** once you accept that search. That is what

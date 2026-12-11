@@ -22,7 +22,7 @@ const mediaVersions = Object.fromEntries(
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
 const description =
-  'Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery.'
+  'Use the latest agentic protocols wherever your users are: bundle AgentPolyfill into your plugin, or install it in your agent. MCP Events, Apps, Skills, Tasks, Server Cards and Files, and ARD.'
 
 export default defineConfig({
   lang: 'en',
@@ -42,7 +42,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Run the latest agent protocols and extensions in the clients you already use, before they support them. An MCP App runs alongside the headline.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Use the latest agentic protocols wherever your users are. Bundle it into your plugin, or install it in your agent. An MCP App runs alongside the headline.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],
@@ -84,7 +84,7 @@ export default defineConfig({
     siteTitle: 'AgentPolyfill',
 
     nav: [
-      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security)' },
+      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security|bundled-events|bundled-copies)' },
       {
         text: 'Polyfills',
         activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
@@ -100,10 +100,11 @@ export default defineConfig({
       },
       {
         text: 'Build',
-        activeMatch: '^/guide/(build-a-polyfill|spec-authors|contributing|community)',
+        activeMatch: '^/guide/(build-a-polyfill|spec-authors|plugin-authors|contributing|community)',
         items: [
           { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
           { text: 'For spec authors', link: '/guide/spec-authors' },
+          { text: 'For plugin authors', link: '/guide/plugin-authors' },
           { text: 'Contributing', link: '/guide/contributing' },
           { text: 'Community', link: '/guide/community' },
         ],
@@ -137,6 +138,7 @@ export default defineConfig({
           items: [
             { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
             { text: 'For spec authors', link: '/guide/spec-authors' },
+            { text: 'For plugin authors', link: '/guide/plugin-authors' },
             { text: 'Contributing', link: '/guide/contributing' },
             { text: 'Community', link: '/guide/community' },
           ],
@@ -146,6 +148,8 @@ export default defineConfig({
           items: [
             { text: 'How it works', link: '/guide/how-it-works' },
             { text: 'Security', link: '/guide/security' },
+            { text: 'Events that came with a plugin', link: '/guide/bundled-events' },
+            { text: 'Polyfills that came with a plugin', link: '/guide/bundled-copies' },
           ],
         },
       ],

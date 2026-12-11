@@ -7,6 +7,10 @@
 // the Claude Code mod needs to set only its version.
 
 export type HostWords = {
+    /** The plugin that owns this copy and its wake messages. */
+    pluginName?: string;
+    /** Advice after a public relay refusal. */
+    relayAlternative?: string;
     /** What the person calls the host. */
     name: string;
     /** What this polyfill is called in its own messages: "mod" in Claude Code, "plugin" in Codex. */
@@ -59,6 +63,9 @@ export const CLAUDE_CODE: HostWords = {
 /** The words in force. One host per process, so one set. */
 export const host: HostWords = { ...CLAUDE_CODE, client: { ...CLAUDE_CODE.client } };
 
+export let LINE_PREFIX = '[mcp-events]';
+
 export function configureHost(words: Partial<HostWords>): void {
     Object.assign(host, words);
+    LINE_PREFIX = `[${host.pluginName ?? 'mcp-events'}]`;
 }

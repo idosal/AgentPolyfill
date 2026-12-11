@@ -1,5 +1,7 @@
 # Conformance: the Skills extension's client rules, for Codex
 
+A skill from an enabled plugin's server follows the same load approval and digest checks as a skill from a personal server.
+
 The MCP Skills extension says what a client must, should and may do. This page
 lists every one of those rules, whether the Codex plugin meets it, how, and
 where that is tested.
@@ -9,7 +11,7 @@ where that is tested.
 at commit `2eb3a8e` (12 November 2026), the same revision the Pi and OpenCode
 forms implement. The rule ids, and each rule's text in full, are in
 [the shared rule list](../../core/docs/sep-2640-client-rules.md); the rows
-here shorten the text. This page describes version 0.1.7 of the Codex plugin.
+here shorten the text. This page describes version 0.1.10 of the Codex plugin.
 
 **Status** is one of: **met**; **exception** (met, with a limit stated in the
 row); **not met**; **n/a** (the rule governs something this plugin does not do).
@@ -141,3 +143,9 @@ Not rules of the extension, but what makes the rules hold in Codex:
 | The question is not answered by Codex in your place (in Codex 0.172's source, `codex-mcp/src/elicitation.rs`; not checked with full access) | A form with a required choice; only "Load it" in an accepted form counts. `helper` (decline, empty answer, unknown choice, error, no elicitation) |
 | It stands down when Codex declares the extension itself | The stubs are removed and the tools refuse. `helper` |
 | The installed folder runs on its own | `helper` (the bundle is what `src/` builds and imports nothing outside the folder), and [`test/install-test.ts`](../test/install-test.ts) |
+
+## Plugin HTTP servers
+
+On Codex 0.172.0, a verified plugin Streamable HTTP declaration uses the
+same credential variables and static headers as a personal server. Servers
+requiring Codex-held sign-ins are skipped. Skill approval and content verification apply to both sources.

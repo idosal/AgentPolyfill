@@ -1,14 +1,16 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AskForm } from '../../core/src/host.ts';
-import { exact, secrets } from '../../core/src/untrusted.ts';
-
 import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
+import { exact, secrets } from '../../core/src/untrusted.ts';
+import { askCompact, questionText } from './compact-form.ts';
 
 async function choose(ctx: ExtensionContext, title: string, text: string, accept: string, signal?: AbortSignal) {
     const cancel = 'Decline';
     const ask = async (heading: string, text: string, yes: string) => {
         const answer = await ctx.ui.select(`${heading}\n${text}`, [cancel, yes], { signal });
-        return signal?.aborted || answer === undefined ? 'cancel' : answer === yes ? 'accept' : 'decline';
+        if (signal?.aborted) return 'cancel';
+        if (answer === yes) return 'accept';
+        return answer === cancel ? 'decline' : 'cancel';
     };
     if (ctx.mode !== 'tui') return ask(title, text, accept);
     const lines = text.split('\n').flatMap((line) => line.match(/.{1,34}/gu) ?? ['']);
@@ -29,17 +31,22 @@ export function askPi(ctx: ExtensionContext, signal?: AbortSignal): AskForm {
         if (kind !== 'start' && !supportsForm(requested)) {
             return { unavailable: 'the server requested a form Pi cannot represent safely' };
         }
+        const prompt = kind === 'start' ? secrets.scrub(message) : questionText(secrets.scrub(message));
         const title = kind === 'start' ? 'Start MCP task' : 'MCP task input';
         if (kind !== 'input') {
-            const action = await choose(ctx, title, secrets.scrub(message), kind === 'start' ? 'Start it' : 'Accept', signal);
+            const action = await choose(ctx, title, prompt, kind === 'start' ? 'Start it' : 'Accept', signal);
+            if (kind === 'confirm' && action === 'cancel') return { unavailable: 'no answer was submitted' };
             return action === 'accept' ? { action, content: { decision: kind === 'start' ? 'start' : 'accept' } } : { action };
         }
         const displayed = exact(JSON.stringify(schema, null, 2)).text;
-        if (displayed.length + message.length > 6000) return { unavailable: 'the form is too long to display' };
-        const action = await choose(ctx, title, `${secrets.scrub(message)}\n\nEnter a JSON object using this schema if you continue:\n${displayed}`, 'Enter answer', signal);
+        if (displayed.length + prompt.length > 6000) return { unavailable: 'the form is too long to display' };
+        const compact = await askCompact(ctx, prompt, requested, signal);
+        if (compact) return compact;
+        const action = await choose(ctx, title, `${prompt}\n\nEnter a JSON object using this schema if you continue:\n${displayed}`, 'Enter answer', signal);
+        if (action === 'cancel') return { unavailable: 'no answer was submitted' };
         if (action !== 'accept') return { action };
         const input = await ctx.ui.input('Answer for the MCP server (JSON)', '{}', { signal });
-        if (signal?.aborted || input === undefined) return { action: 'cancel' };
+        if (signal?.aborted || input === undefined) return { unavailable: 'no answer was submitted' };
         let data: unknown;
         try { data = input.length <= 6000 ? JSON.parse(input) : undefined; } catch { data = undefined; }
         const content = validateFormAnswer(data, requested);

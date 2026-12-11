@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
+import ts from 'typescript';
 import { BUNDLE, ROOT, temp } from './harness.ts';
 import { VERSION } from '../src/version.ts';
 
@@ -22,11 +23,15 @@ test('the manifest names the extension folder, and every version agrees', () => 
 test('the committed extension is what the sources build', () => {
     const out = temp('mcp-events-copilot-build-');
     execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'pipe' });
+    for (const f of ['bundle.mjs', 'choice.mjs']) assert.ok(readFileSync(join(out, f)).equals(readFileSync(join(ROOT, 'dist', f))), f + ' needs rebuilding');
+    assert.equal(JSON.parse(readFileSync(join(ROOT, 'dist/release.json'), 'utf8')).version, VERSION);
     assert.ok(readFileSync(join(out, 'extension.mjs')).equals(readFileSync(BUNDLE)), 'plugin/extensions/mcp-events/extension.mjs is stale: run npm run build');
 });
 
 test('the SDK Copilot provides is imported, not bundled, by the name both Copilot CLI and VS Code\'s Copilot harness resolve; nothing else is imported from outside Node', () => {
-    const text = readFileSync(BUNDLE, 'utf8');
-    const imports = [...text.matchAll(/from\s*"([^"]+)"/g)].map((m) => m[1]!).filter((s) => !s.startsWith('node:'));
-    assert.deepEqual([...new Set(imports)], ['@github/copilot-sdk/extension']);
+    for (const file of [BUNDLE, join(ROOT, 'dist/bundle.mjs'), join(ROOT, 'dist/choice.mjs')]) {
+        const module = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+        const imports = module.statements.filter(ts.isImportDeclaration).map(s => (s.moduleSpecifier as ts.StringLiteral).text);
+        assert.deepEqual([...new Set(imports.filter(s => !s.startsWith('node:')))], file.endsWith('choice.mjs') ? [] : ['@github/copilot-sdk/extension']);
+    }
 });

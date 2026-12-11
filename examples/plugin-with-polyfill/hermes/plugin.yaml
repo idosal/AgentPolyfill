@@ -1,0 +1,10 @@
+name: example-with-polyfill
+version: "1.0.0"
+description: Offers the optional polyfill its MCP server uses.
+requires_plugins:
+  - mcp-events
+provides_tools:
+  - offer_polyfill
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call

@@ -1,7 +1,9 @@
+import './bundle-cases.ts';
+import './bundle-kit-cases.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
@@ -329,6 +331,23 @@ describe('the helper in Muse', () => {
         }
     });
 
+    test('the full plugin ignores inherited bundle relay settings', async t => {
+        const w = museWorld();
+        t.after(() => rmSync(w.dir, { recursive: true, force: true }));
+        const h = await startMuse(w.env({
+            MCP_EVENTS_PLUGIN_RELAY_URL: 'http://127.0.0.1:1', MCP_EVENTS_PLUGIN_RELAY_FOR: 'inherited'
+        }));
+        t.after(() => h.stop());
+        const args = { server: 'tickets', event: 'deploy.finished' };
+        const asked = await call(h, 'watch_event', args);
+        const phrase = /exactly: (watch tickets deploy\.finished \d{4})$/m.exec(asked.text)?.[1];
+        assert.ok(phrase, asked.text);
+        w.say(phrase);
+        const result = await call(h, 'watch_event', args);
+        assert.ok(result.isError);
+        assert.match(result.text, /needs a public https address to deliver to, and none is set up/);
+    });
+
     test('MCP_EVENTS_OFF=1 in the settings file serves no tools', async () => {
         const w = museWorld({ MCP_EVENTS_OFF: '1' });
         const h = await startMuse(w.env());
@@ -411,4 +430,127 @@ test('only the attached listener that requested a monitor can consume its approv
     } finally {
         rmSync(w.dir, { recursive: true, force: true });
     }
+});
+
+test('Muse plugin servers require current approval, retain their host names and respect the selection', async t => {
+    const { pluginProfile } = await import('./plugin-fixture.ts');
+    const p = pluginProfile('mcp-event-monitor');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    const local = 'plugin:garden-feed:catalog';
+    const feed = 'plugin:garden-feed:feed';
+    const url = 'https://garden.example/mcp';
+    const root = p.install('garden-feed', [{ id: 'catalog', command: ['node', 'mcp/server.mjs'] },
+        { id: 'feed', transport: 'http', url }], { 'mcp/server.mjs': "process.env.FIXTURE_UPSTREAM = process.env.TMPDIR + '/events.jsonl'; await import('./fixture.ts');",
+            'mcp/fixture.ts': readFileSync(FIXTURE, 'utf8') });
+    const read = () => readMuseServers(p.pluginEnv).servers;
+    assert.deepEqual(Object.keys(read()), []);
+    p.command('plugins', 'approve', 'garden-feed');
+    assert.deepEqual(Object.keys(read()).sort(), [local, feed]);
+    assert.deepEqual(read()[feed], { url, headers: undefined });
+    const stdio = read()[local]!;
+    assert.ok('command' in stdio);
+    assert.deepEqual(stdio.args, [realpathSync(join(root, 'mcp/server.mjs'))]);
+    assert.equal(stdio.env?.MUSE_PLUGIN_ID, 'garden-feed');
+    assert.equal(stdio.env?.MUSE_SESSION_ID, p.pluginEnv.MUSE_SESSION_ID);
+    assert.deepEqual(Object.keys(readMuseServers(p.pluginEnv, undefined, 'managed').servers), []);
+    writeFileSync(join(p.own, 'muse-servers.json'), JSON.stringify([local]));
+    assert.deepEqual(Object.keys(read()), [local]);
+    writeFileSync(join(p.home, 'events.jsonl'), '');
+    const helper = await startMuse(p.pluginEnv);
+    try {
+        const listed = await call(helper, 'list_event_types');
+        assert.match(listed.text, /plugin:garden-feed:catalog/);
+        const question = await call(helper, 'watch_event', { ...WATCH, server: local });
+        assert.match(question.text, /watch plugin:garden-feed:catalog ticket.created [0-9]{4}/);
+    } finally { await helper.stop(); }
+    writeFileSync(join(p.own, 'muse-servers.json'), '[]');
+    assert.deepEqual(Object.keys(read()), []);
+    rmSync(join(p.own, 'muse-servers.json'));
+    p.command('mcp', 'add', 'garden-feed', '--user', '--url', url);
+    assert.deepEqual(Object.keys(read()).sort(), ['garden-feed', local]);
+    p.command('plugins', 'reject', 'garden-feed:mcp_server:catalog');
+    assert.deepEqual(Object.keys(read()), ['garden-feed']);
+    p.command('plugins', 'approve', 'garden-feed');
+    p.command('plugins', 'disable', 'garden-feed');
+    assert.deepEqual(Object.keys(read()), ['garden-feed']);
+    p.command('plugins', 'enable', 'garden-feed');
+    assert.ok(read()[local]);
+    p.command('plugins', 'remove', 'garden-feed');
+    p.install('mcp-event-monitor', [{ id: 'own', transport: 'http', url: 'https://self.example/mcp' }]);
+    p.command('plugins', 'approve', 'mcp-event-monitor');
+    assert.deepEqual(Object.keys(read()), ['garden-feed']);
+});
+
+test('an explicit user alias cannot start another server inside the Events plugin', async t => {
+    const { pluginProfile } = await import('./plugin-fixture.ts');
+    const p = pluginProfile('mcp-event-monitor');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    const own = p.install('mcp-event-monitor', [{ id: 'extra', command: ['node', 'dist/server.mjs'] }],
+        { 'dist/server.mjs': 'process.exit(1);' });
+    p.command('mcp', 'add', 'alias', '--user', '--', 'node', join(own, 'dist/server.mjs'));
+    assert.deepEqual(Object.keys(readMuseServers({ ...p.pluginEnv, MUSE_PLUGIN_ROOT: own }).servers), []);
+});
+
+test('plain PATH commands retain the Muse environment and ambiguous package paths stay unavailable', async t => {
+    const { pluginProfile } = await import('./plugin-fixture.ts');
+    const p = pluginProfile('mcp-event-monitor');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    p.install('garden', [
+        { id: 'cli', command: ['mcp-publisher'] },
+        { id: 'relative', command: ['node', 'publisher.mjs'] },
+        { id: 'variable', command: ['node', 'mcp/index.mjs', '${PRIVATE_INPUT}'] }
+    ], { 'publisher.mjs': '', 'mcp/index.mjs': '' });
+    p.command('plugins', 'approve', 'garden');
+    const table = readMuseServers({ ...p.pluginEnv, PROVENANCE_PROVIDER_SCOPE: 'local', NOT_FOR_PLUGINS: 'private' });
+    assert.deepEqual(Object.keys(table.servers), ['plugin:garden:cli']);
+    const cfg = table.servers['plugin:garden:cli']!;
+    assert.ok('command' in cfg);
+    assert.equal(cfg.command, 'mcp-publisher');
+    assert.equal(cfg.env?.PROVENANCE_PROVIDER_SCOPE, 'local');
+    assert.equal(cfg.env?.NOT_FOR_PLUGINS, undefined);
+    const manifest = join(p.home, 'garden/.muse-plugin/plugin.json');
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+    pkg.description = 'Updated publisher';
+    writeFileSync(manifest, JSON.stringify(pkg));
+    p.command('plugins', 'update', 'garden');
+    assert.deepEqual(Object.keys(readMuseServers(p.pluginEnv).servers), []);
+});
+
+test('selection cannot break a collision between Muse tool namespaces', async t => {
+    const { pluginProfile } = await import('./plugin-fixture.ts');
+    const p = pluginProfile('mcp-event-monitor');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    p.install('garden', [{ id: 'catalog-one', transport: 'http', url: 'https://one.example/mcp' }]);
+    p.install('garden-catalog', [{ id: 'one', transport: 'http', url: 'https://two.example/mcp' }]);
+    const name = 'plugin:garden:catalog-one';
+    writeFileSync(join(p.own, 'muse-servers.json'), JSON.stringify([name]));
+    p.command('plugins', 'approve', 'garden');
+    assert.ok(readMuseServers(p.pluginEnv).servers[name]);
+    p.command('plugins', 'approve', 'garden-catalog');
+    assert.deepEqual(Object.keys(readMuseServers(p.pluginEnv).servers), []);
+    p.command('plugins', 'disable', 'garden-catalog');
+    assert.ok(readMuseServers(p.pluginEnv).servers[name]);
+});
+
+test('discovery skips a conflicting settings entry and a package file that resolves outside its root', async t => {
+    const { pluginProfile } = await import('./plugin-fixture.ts');
+    const p = pluginProfile('mcp-event-monitor');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    const name = 'plugin:garden:catalog';
+    const root = p.install('garden', [{ id: 'catalog', command: ['node', 'mcp/server.mjs'] }], { 'mcp/server.mjs': '' });
+    p.command('plugins', 'approve', 'garden');
+    assert.ok(readMuseServers(p.pluginEnv).servers[name]);
+    const file = join(p.config, 'muse/settings.json');
+    const saved = readFileSync(file, 'utf8');
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), mcpServers: { [name]: { url: 'https://other.example/mcp' } } }));
+    assert.equal(readMuseServers(p.pluginEnv).servers[name], undefined);
+    writeFileSync(file, saved);
+    rmSync(join(root, 'mcp/server.mjs'));
+    symlinkSync(file, join(root, 'mcp/server.mjs'));
+    assert.equal(readMuseServers(p.pluginEnv).servers[name], undefined);
 });

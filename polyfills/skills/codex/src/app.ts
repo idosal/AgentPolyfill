@@ -4,15 +4,17 @@
 // (stubs.ts), and serve the four tools. Loading a skill is put to the person
 // first, unless they approved it before as it is now.
 
+import type { Approval, PublisherLogin } from '../../grok-bot/owner-login/publisher.mjs';
+import { DEFAULT_IDENTITY, type Identity } from '../../core/src/identity.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { declarationOf, manifestHash, rootOf, SkillsHost, type Listed } from '../../core/src/skills.ts';
 import { describeError, LocalError, secrets } from '../../core/src/untrusted.ts';
 import { Connection, fingerprintOf } from '../../core/src/wire.ts';
 import type { SkillRule } from './config.ts';
 import { directoryText, fileText, loadedText, previewText, questionText, statusText, type ServerNote } from './format.ts';
-import type { Known, Store } from './store.ts';
-import { MAX_STUBS, stubNames, stubPath, syncStubs } from './stubs.ts';
-import { PLUGIN, VERSION } from './version.ts';
+import { Store, type Known } from './store.ts';
+import { MAX_STUBS, removeStubFolder, stubNames, stubPath, stubRootOf, syncStubs, type StubWriter } from './stubs.ts';
+import { VERSION } from './version.ts';
 
 export type Decision = 'load' | 'show' | 'no';
 /** What the person answered, or why nobody could be asked. */
@@ -21,6 +23,7 @@ export type Asked = { decision: Decision } | { unavailable: string };
 export type Ask = (message: string, choices: Decision[]) => Promise<Asked>;
 export type CallContext = {
     ask: Ask;
+    approveLogin?: Approval;
     /** Codex's thread, from the call's `_meta`: what a load is held for. */
     thread?: string;
     /**
@@ -33,23 +36,25 @@ export type ToolAnswer = { text: string; isError?: boolean };
 
 export type AppOptions = {
     table: ServerTable;
-    store: Store;
+    logins?: Map<string, PublisherLogin>;
+    /** With a stub home, the app chooses the folder named by its identity. */
+    stubHome?: string;
+    canWriteStubs?: StubWriter;
     /** Where the stubs go (`~/.agents/skills/mcp-skills-served`), or nothing to write none. */
     stubRoot?: string;
     /** Codex's `[[skills.config]]` rules, read afresh at each call. */
-    skillRules: () => SkillRule[];
+    skillRules?: () => SkillRule[];
     log?: (line: string) => void;
     connectTimeoutMs?: number;
     now?: () => number;
     /** Another host's form of the plugin: its `clientInfo`, and what it says of a server that needs a sign-in. */
     client?: { name: string; version: string };
     signInNote?: string;
-};
+} & ({ store: Store; stateHome?: never; identity?: never } | { store?: never; stateHome: string; identity?: Partial<Identity> });
 
 /** A server found not to serve skills is not connected to again for this long: a day. */
 export const RECHECK_MS = 24 * 60 * 60 * 1000;
-const SIGN_IN = 'it needs a sign-in this plugin cannot use (a server you signed in to with codex mcp login is not supported): give it the header in http_headers in config.toml, or leave it to Codex';
-const CLIENT = { name: 'mcp-skills-codex', version: VERSION };
+const SIGN_IN = 'it requires authorization and did not offer a supported separate sign-in. Check the server’s configured credentials';
 /** Threads a load is held for at once; the oldest is let go past this. */
 const MAX_THREADS = 32;
 
@@ -62,6 +67,9 @@ export class App {
     readonly catalog: SkillsHost;
     /** Per Codex thread, what that thread loaded and the entry it was loaded from ("the held entry"). */
     readonly #threads = new Map<string, SkillsHost>();
+    readonly identity: Identity;
+    readonly #store: Store;
+    readonly #stubRoot?: string;
     readonly #o: AppOptions;
     readonly #log: (line: string) => void;
     readonly #now: () => number;
@@ -79,9 +87,17 @@ export class App {
         this.#o = o;
         this.#log = o.log ?? (() => {});
         this.#now = o.now ?? Date.now;
-        this.#known = o.store.known();
+        this.#store = o.store ?? Store.inHome(o.stateHome, o.identity);
+        this.identity = this.#store.identity;
+        this.#stubRoot = o.stubRoot ?? (o.stubHome ? stubRootOf(o.stubHome, this.identity) : undefined);
+        this.#known = this.#store.known();
         this.catalog = this.#host();
-        for (const cfg of Object.values(o.table.servers)) {
+        this.protectServers(o.table.servers);
+        this.unavailable.push(...Object.entries(o.table.skipped).map(([name, why]) => ({ name, why })));
+    }
+
+    private protectServers(servers: ServerTable['servers']) {
+        for (const cfg of Object.values(servers)) {
             if (isHttp(cfg)) {
                 secrets.add(...Object.values(cfg.headers ?? {}));
                 try {
@@ -92,8 +108,16 @@ export class App {
                 }
             } else secrets.add(...Object.values(cfg.env ?? {}));
         }
-        this.unavailable.push(...Object.entries(o.table.skipped).map(([name, why]) => ({ name, why })));
     }
+
+    addServers(servers: ServerTable['servers']) {
+        if (this.#standingDown) return;
+        this.protectServers(servers);
+        Object.assign(this.#o.table.servers, servers);
+        return this.start(Object.keys(servers));
+    }
+
+    get offersLogin(): boolean { return !!this.#o.logins?.size; }
 
     #host(): SkillsHost {
         return new SkillsHost((label) => {
@@ -117,10 +141,11 @@ export class App {
     }
 
     /** Looks at every configured server once, and writes the stubs. Resolves when all have been looked at. */
-    async start(): Promise<void> {
-        for (const name of Object.keys(this.#o.table.servers)) this.#pending.add(name);
+    async start(names = Object.keys(this.#o.table.servers)): Promise<void> {
+        if (this.#standingDown) return;
+        for (const name of names) this.#pending.add(name);
         await Promise.all(
-            Object.keys(this.#o.table.servers).map(async (name) => {
+            names.map(async (name) => {
                 await this.#look(name);
                 this.#pending.delete(name);
                 this.#scheduleStubs();
@@ -136,9 +161,10 @@ export class App {
         this.#standingDown = true;
         this.#settled();
         this.#log(`standing down: ${why}`);
-        if (this.#o.stubRoot) {
+        if (this.#stubRoot) {
             try {
-                syncStubs(this.#o.stubRoot, { listed: new Map(), keep: new Set() });
+                if (this.#o.canWriteStubs !== undefined) removeStubFolder(this.#stubRoot, this.#o.canWriteStubs);
+                else syncStubs(this.#stubRoot, { listed: new Map(), keep: new Set() }, { identity: this.identity });
             } catch (e) {
                 this.#log(`stubs could not be removed (${describeError(e)})`);
             }
@@ -153,15 +179,16 @@ export class App {
             this.skipped.push(name);
             return;
         }
-        const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: this.#o.signInNote ?? SIGN_IN });
+        const login = this.#o.logins?.get(name);
+        const c = new Connection(name, cfg, { fetch:login?.fetch, client: this.#o.client ?? { name: this.identity.clientName, version: VERSION }, signInNote: this.#o.signInNote ?? SIGN_IN });
         try {
             await c.connect(this.#o.connectTimeoutMs ?? 10_000);
         } catch {
-            this.unavailable.push({ name, why: c.error ?? 'it could not be connected to' });
+            this.unavailable.push({ name, why: login?.notice ?? c.error ?? 'it could not be connected to' });
             return this.#log(`${name}: not connected: ${c.error}`);
         }
         const d = declarationOf(c);
-        this.#o.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
+        this.#store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
         if (!d.declared) {
             if (d.reason) this.unavailable.push({ name, why: d.reason });
             else this.without.push(name);
@@ -186,6 +213,8 @@ export class App {
     /** A connection that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
         const c = this.conns.get(label);
+        const notice = this.#o.logins?.get(label)?.notice;
+        if (notice) throw new LocalError(notice);
         if (!c) throw new LocalError(`no MCP server named ${JSON.stringify(label)} serves skills in this session`);
         if (c.connected) return;
         const again = new Connection(label, c.cfg, c.options);
@@ -232,8 +261,8 @@ export class App {
 
     /** The listed skills the user has not turned off in Codex. */
     get offered(): Listed[] {
-        const rules = this.#o.skillRules();
-        const names = stubNames(this.catalog.listed());
+        const rules = this.#o.skillRules?.() ?? [];
+        const names = stubNames(this.catalog.listed(), this.identity);
         return this.catalog.listed().filter((l) => !this.#isDisabled(l.label, l.entry.uri, rules, names.get(l)));
     }
 
@@ -241,13 +270,22 @@ export class App {
      * Whether Codex's own per-skill setting turns this skill off: a `[[skills.config]]` rule for the
      * path of its stub, or for its name. Rules apply in order; the last one that matches decides.
      */
-    #isDisabled(server: string, uri: string, rules = this.#o.skillRules(), name?: string): boolean {
+    #isDisabled(server: string, uri: string, rules = this.#o.skillRules?.() ?? [], name?: string): boolean {
         if (!rules.length) return false;
-        const path = this.#o.stubRoot ? stubPath(this.#o.stubRoot, server, uri) : undefined;
+        const path = this.#stubRoot ? stubPath(this.#stubRoot, server, uri) : undefined;
         const tail = (rootOf(uri) ?? uri).split('/').at(-1);
         // The name Codex lists it by (mcp-skills:<server>:<name>), and the same without the plugin's prefix.
-        const full = name ?? `${PLUGIN}:${server}:${tail}`;
-        const names = new Set([full, full.slice(PLUGIN.length + 1)]);
+        const full = name ?? `${this.identity.skillPrefix}:${server}:${tail}`;
+        const names = new Set([full, full.slice(this.identity.skillPrefix.length + 1)]);
+        if (name === undefined && (server.includes('/') || this.identity.skillPrefix !== DEFAULT_IDENTITY.skillPrefix)) {
+            const listed = this.catalog.listed(server);
+            const item = listed.find(l => l.entry.uri === uri);
+            const shown = item && stubNames(listed, this.identity).get(item);
+            if (shown) {
+                names.add(shown);
+                names.add(shown.slice(this.identity.skillPrefix.length + 1));
+            }
+        }
         let disabled = false;
         for (const r of rules) if ((r.path !== undefined && r.path === path) || (r.name !== undefined && names.has(r.name))) disabled = !r.enabled;
         return disabled;
@@ -258,7 +296,7 @@ export class App {
     }
 
     #scheduleStubs(): void {
-        if (this.#stubTimer || !this.#o.stubRoot) return;
+        if (this.#stubTimer || !this.#stubRoot) return;
         this.#stubTimer = setTimeout(() => {
             this.#stubTimer = undefined;
             this.#writeStubs();
@@ -268,7 +306,7 @@ export class App {
 
     /** Brings the stubs in line with the listings: those of servers not reachable now stay as they were. */
     #writeStubs(): void {
-        if (!this.#o.stubRoot || this.#standingDown) return;
+        if (!this.#stubRoot || this.#standingDown) return;
         clearTimeout(this.#stubTimer);
         this.#stubTimer = undefined;
         const offered = this.offered;
@@ -276,7 +314,7 @@ export class App {
         // A server still being looked at keeps the stubs it had, as one not reachable now does.
         const keep = new Set(this.unavailable.filter((u) => this.#o.table.servers[u.name] !== undefined).map((u) => u.name).concat(this.skipped, [...this.#pending]));
         try {
-            const r = syncStubs(this.#o.stubRoot, { listed, keep });
+            const r = syncStubs(this.#stubRoot, { listed, keep }, { identity: this.identity, canWrite: this.#o.canWriteStubs });
             this.#omitted = r.omitted;
             if (r.written || r.removed) this.#log(`stubs: ${r.written} written, ${r.removed} removed${r.omitted ? `, ${r.omitted} past the ${MAX_STUBS} written` : ''}`);
         } catch (e) {
@@ -286,7 +324,7 @@ export class App {
 
     status(only?: string): string {
         const offered = this.offered.filter((l) => only === undefined || l.label === only);
-        const names = stubNames(this.offered.filter((l) => !l.declined).slice(0, MAX_STUBS));
+        const names = stubNames(this.offered.filter((l) => !l.declined).slice(0, MAX_STUBS), this.identity);
         const held = [...this.#threads.values()].flatMap((h) => h.held().map((x) => ({ label: x.label, uri: x.entry.uri })));
         return statusText({
             skills: offered,
@@ -300,12 +338,15 @@ export class App {
                     const shown = offered.filter((l) => l.label === name).length;
                     return { name, skills: shown, disabled: only === undefined || only === name ? listed.length - this.offered.filter((l) => l.label === name).length : 0, directoryRead: d.declared && d.directoryRead };
                 }),
-            unavailable: only === undefined ? this.unavailable : this.unavailable.filter((u) => u.name === only),
+            unavailable: [
+                ...this.unavailable.filter(u => !this.#o.logins?.get(u.name)?.notice),
+                ...[...(this.#o.logins ?? [])].flatMap(([name, login]) => login.notice ? [{name, why:login.notice}] : [])
+            ].filter(u => only === undefined || u.name === only),
             without: only === undefined ? this.without : [],
             skipped: only === undefined ? this.skipped : [],
             names,
             omitted: only === undefined ? this.#omitted : 0
-        });
+        }, this.identity);
     }
 
     /** Serves one tool. Whatever goes wrong is said in this plugin's own words, never a server's. */
@@ -323,23 +364,38 @@ export class App {
             // A call that arrives while the servers are still being looked at waits for them, within reason.
             await Promise.race([this.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
             if (this.#standingDown) throw new LocalError('Codex serves MCP skills itself now, so this plugin does nothing: use Codex\'s own way of loading them');
-            if (name === 'load_skill' || name === 'read_skill_file' || name === 'list_skill_directory') this.#refuseDisabled(text('server'), text(name === 'load_skill' ? 'uri' : 'skill'));
+            if (name === this.identity.loadSkill || name === this.identity.readSkillFile || name === this.identity.listSkillDirectory) this.#refuseDisabled(text('server'), text(name === this.identity.loadSkill ? 'uri' : 'skill'));
+            if (name === 'publisher_login' && this.#o.logins) {
+                const label = text('server');
+                const login = this.#o.logins.get(label);
+                if (!login) throw new LocalError('Choose a configured HTTP server that supports separate sign-in.');
+                const result = await login.manage(p.action, ctx.approveLogin);
+                if (result.isError || result.unchanged) return result;
+                await this.conns.get(label)?.close();
+                this.conns.delete(label);
+                this.catalog.forget(label);
+                for (const host of this.#threads.values()) host.forget(label);
+                for (let i = this.unavailable.length - 1; i >= 0; i--) if (this.unavailable[i]!.name === label) this.unavailable.splice(i, 1);
+                await this.#look(label);
+                this.#writeStubs();
+                return result;
+            }
             switch (name) {
-                case 'list_skills': {
+                case this.identity.listSkills: {
                     const only = typeof p.server === 'string' && p.server ? p.server : undefined;
                     await this.#refresh(only);
                     return { text: this.status(only) };
                 }
-                case 'load_skill':
+                case this.identity.loadSkill:
                     return await this.#load(text('server'), text('uri'), ctx);
-                case 'read_skill_file': {
+                case this.identity.readSkillFile: {
                     const [server, skill, path] = [text('server'), text('skill'), text('path')];
                     await this.#ensure(server);
                     const host = this.#thread(ctx.thread);
                     const file = await host.readFile(server, skill, path);
-                    return { text: fileText(file, this.#nameOf(host, server, skill)) };
+                    return { text: fileText(file, this.#nameOf(host, server, skill), this.identity) };
                 }
-                case 'list_skill_directory': {
+                case this.identity.listSkillDirectory: {
                     const [server, skill] = [text('server'), text('skill')];
                     await this.#ensure(server);
                     const host = this.#thread(ctx.thread);
@@ -350,6 +406,8 @@ export class App {
                     return { text: `There is no tool named ${JSON.stringify(name)}.`, isError: true };
             }
         } catch (e) {
+            const notice = typeof p.server === 'string' && this.#o.logins?.get(p.server)?.notice;
+            if (notice) return {text:notice, isError:true};
             this.#log(`${name} failed: ${describeError(e)}`);
             return { text: e instanceof LocalError ? capital(e.message) : `That could not be done: ${describeError(e)}.`, isError: true };
         }
@@ -376,12 +434,12 @@ export class App {
         const approval = hash === undefined ? undefined : { server, fingerprint, uri: entry.uri, hash };
         let asked = false;
         let shown = false;
-        if (!approval || !this.#o.store.isApproved(approval)) {
+        if (!approval || !this.#store.isApproved(approval)) {
             asked = true;
             const files = entry.resources === 'dynamic' ? [] : entry.resources;
             const root = rootOf(entry.uri)!;
             const outer = this.catalog.listed(server).find((l) => l.entry.uri !== entry.uri && root.startsWith(`${rootOf(l.entry.uri)}/`));
-            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: this.#o.store.wasApproved(server, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
+            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: this.#store.wasApproved(server, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
             if ('decision' in answer && answer.decision === 'show') {
                 // Kept for the load: a generated skill, which no digest holds to this text, is loaded from this read.
                 const read = await host.preview(server, uri, { keep: true });
@@ -399,9 +457,9 @@ export class App {
         // What is loaded is what the person was asked about: the same files (the manifest hash), and
         // where they were shown the text first, that text.
         const loaded = await host.load(server, uri, { expect: hash, shown });
-        if (approval && asked && !this.#o.store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
+        if (approval && asked && !this.#store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
         this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked ? '' : ' (approved earlier)'}`);
-        return { text: loadedText(loaded, { asked }) };
+        return { text: loadedText(loaded, { asked }, this.identity) };
     }
 
     #nameOf(host: SkillsHost, server: string, skillUri: string): string {
@@ -409,6 +467,7 @@ export class App {
     }
 
     async stop(): Promise<void> {
+        this.#standingDown = true;
         clearTimeout(this.#stubTimer);
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }

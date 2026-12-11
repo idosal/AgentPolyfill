@@ -3,7 +3,7 @@
 // mcp_config.json, against the fixture server.
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,6 +42,13 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
     /** The PreToolUse hook's answer to a call, as Antigravity would ask for it. */
     const hook = (args: Json, name = EAGER, extra: Json = {}): Json =>
         JSON.parse(execFileSync(process.execPath, [bundle, '--hook'], { cwd: join(root, 'plugin'), env, input: JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { name, args }, conversationId, transcriptPath, ...extra }) }).toString());
+    const hookFile = (args: Json, workspacePaths?: string[]): Promise<Json> => new Promise((resolve, reject) => {
+        const proc = execFile(process.execPath, [bundle, '--hook'], { cwd: join(root, 'plugin'), env }, (err, out) => {
+            if (err) reject(err);
+            else resolve(JSON.parse(out));
+        });
+        proc.stdin!.end(JSON.stringify({ hookEventName: 'PreToolUse', toolCall: {name: EAGER, args}, conversationId, transcriptPath, workspacePaths }));
+    });
     const stop = () => JSON.parse(execFileSync(process.execPath, [bundle, '--hook', 'stop'], { cwd: join(root, 'plugin'), env, input: JSON.stringify({ hookEventName: 'Stop', conversationId }) }).toString());
     // The MCP server, over stdio.
     const child: ChildProcess = spawn(process.execPath, [bundle], { env, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -67,7 +74,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
     const gone = new Promise((r) => child.once('exit', r));
     open.push(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }), () => f.close(), async () => (child.stdin!.end(), child.kill(), await gone));
     const downloads = join(state, 'mcp-files', 'downloads');
-    return { f, home, state, config, saveSettings, hook, stop, call, request, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
+    return { f, home, state, config, saveSettings, hook, hookFile, stop, call, request, downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
 }
 const save = (tool = 'export_orders', args: Json = { note: 'October' }) => ({ server: 'shop', tool, arguments: args });
 
@@ -76,8 +83,8 @@ test("Antigravity's card shows the call in its first two lines, and the ticket i
     const a = w.hook(save());
     assert.equal(a.decision, 'force_ask');
     const lines = String(a.reason).split('\n');
-    assert.equal(lines[0], 'mcp-files: call export_orders on the MCP server "shop" and save the files it returns?');
-    assert.equal(lines[1], 'Arguments: {"note":"October"}');
+    assert.equal(lines[0], '`mcp-files: call export_orders on the MCP server "shop" and save the files it returns?`');
+    assert.equal(lines[1], '`Arguments: {"note":"October"}`');
     assert.match(String(a.reason), new RegExp(`saved in a new folder in ${w.downloads.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     const ticket = (a.overwrite as Json).agentpolyfill_ticket;
     assert.match(String(ticket), /^[0-9a-f]{32}$/);
@@ -101,7 +108,7 @@ test('a call through call_mcp_tool is asked about the same way, and its ticket g
     for (const asText of [false, true]) {
         const a = w.hook({ ServerName: 'mcp-files_files', ToolName: 'call_file_tool', Arguments: asText ? JSON.stringify(save()) : save() }, 'call_mcp_tool');
         assert.equal(a.decision, 'force_ask');
-        assert.equal(String(a.reason).split('\n')[1], 'Arguments: {"note":"October"}');
+        assert.equal(String(a.reason).split('\n')[1], '`Arguments: {"note":"October"}`');
         const inner = (a.overwrite as { Arguments: Json | string }).Arguments;
         const args = (typeof inner === 'string' ? JSON.parse(inner) : inner) as Json;
         assert.equal(typeof inner === 'string', asText);
@@ -235,9 +242,9 @@ test('the bundle is what the sources build to, at the version they say', () => {
     execFileSync(process.execPath, [join(root, 'build.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });
 
-test('native downloads keep the transport stood down across later requests and settings changes', async () => {
+test('native uploads and downloads keep the transport stood down across later requests and settings changes', async () => {
     const w = await world();
-    const capabilities = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const capabilities = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     const list = async (caps: Json) => ((await w.request('tools/list', { _meta: { 'io.modelcontextprotocol/clientCapabilities': caps } })).result as { tools: unknown[] }).tools;
     assert.deepEqual(await list(capabilities), []);
     assert.deepEqual(await list({}), []);
@@ -253,4 +260,95 @@ test('a hook with target memory refuses the card before issuing a ticket', async
     const verdict = await gate.call_file_tool!(save('export_orders', { nested: [{ [header]: 'value' }] }), { conversationId: randomUUID() });
     assert.ok('deny' in verdict);
     assert.ok(!JSON.stringify(verdict).includes(JSON.stringify(header).slice(1, -1)));
+});
+
+test('plugin file tools retain their host name, filters and one-use approval across inventory changes', async () => {
+    const w = await world();
+    const install = join(w.home, '.gemini/config/plugins/mcp-files-reports'), cli = join(w.home, '.local/bin');
+    mkdirSync(install, { recursive: true }); mkdirSync(cli, { recursive: true });
+    writeFileSync(join(cli, 'agy'), '#!/bin/sh\n/bin/cat "$HOME/inventory.json"\n', { mode: 0o700 });
+    writeFileSync(join(install, 'plugin.json'), JSON.stringify({ name: 'mcp-files-reports' }));
+    const remote = { serverUrl: w.f.url, headers: { Authorization: 'Bearer the-token-in-the-config' }, enabledTools: ['export_orders'] };
+    writeFileSync(join(install, 'mcp_config.json'), JSON.stringify({ mcpServers: { shop: remote, private: { ...remote, variables: [{ name: 'TOKEN' }] } } }));
+    const row = { name: 'mcp-files-reports', enabled: true, path: install, mcpServers: ['shop', 'private'] };
+    const inventory = (rows: Json[]) => writeFileSync(join(w.home, 'inventory.json'), JSON.stringify(rows));
+    const list = async () => (await w.call('list_file_servers', {})).text;
+    const args = { ...save(), server: 'mcp-files-reports_shop' };
+    w.config({}); inventory([row]);
+    assert.match(await list(), /^- mcp-files-reports_shop: tools: export_orders$/m);
+    assert.equal(w.hook({ ...args, tool: 'export_all' }).decision, 'deny');
+    assert.equal((await w.call('call_file_tool', args)).isError, true);
+    const approval = w.hook(args); assert.equal(approval.decision, 'force_ask');
+    assert.match(String(approval.reason), /export_orders on the MCP server "mcp-files-reports_shop"/);
+    const accepted = await w.call('call_file_tool', { ...args, ...approval.overwrite as Json });
+    assert.match(accepted.text, /^- saved: /m);
+    const second = w.hook(args);
+    inventory([{ ...row, enabled: false }]);
+    assert.equal((await w.call('call_file_tool', { ...args, ...second.overwrite as Json })).isError, true);
+    assert.equal(w.f.calls().length, 1);
+    inventory([row]);
+    w.config({ 'mcp-files-reports_shop': { disabled: true } });
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop: tools/);
+    w.config({ mirror: remote });
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop/);
+    w.config({});
+    for (const settings of [{ MCP_FILES_PLUGINS: 'off' }, { MCP_FILES_SKIP: 'mcp-files-reports_shop' }, { MCP_FILES_CONFIG: join(w.home, '.gemini/config/mcp_config.json') }]) {
+        w.saveSettings(settings);
+        assert.doesNotMatch(await list(), /mcp-files-reports_shop: tools/);
+    }
+    w.saveSettings({});
+    inventory([]);
+    assert.doesNotMatch(await list(), /mcp-files-reports_shop/);
+});
+
+test('the installed hook binds inline and staged files to one card, and a changed file invalidates its ticket', async () => {
+    const w = await world();
+    const path = join(w.home, 'receipt.txt');
+    for (const [tool, size] of [['inline_upload', 8], ['staged_upload', 64]] as const) {
+        writeFileSync(path, 'z'.repeat(size));
+        const args = save(tool, {file: {localPath: 'receipt.txt'}});
+        for (const yes of [false, true]) {
+            const before = w.f.calls().length, writes = w.f.transfers.length;
+            const card = await w.hookFile(args, [w.home]);
+            assert.equal(card.decision, 'force_ask', String(card.reason));
+            for (const item of [path, size + ' bytes', 'text/plain', 'storage', 'shop', tool]) assert.ok(String(card.reason).includes(item), item);
+            if (yes) {
+                const result = await w.call('call_file_tool', {...args, ...(card.overwrite as Json)});
+                assert.match(result.text, /returned no file/);
+            } else {
+                w.stop();
+                assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
+            }
+            assert.equal(w.f.calls().length-before, yes ? size === 8 ? 1 : 2 : 0);
+            assert.equal(w.f.transfers.length-writes, yes && size === 64 ? 1 : 0);
+            console.log('Antigravity hook and helper',tool,yes ? 'approved' : 'declined','upstream calls',w.f.calls().length-before,'storage writes',w.f.transfers.length-writes);
+        }
+        const before = w.f.calls().length, card = await w.hookFile(args, [w.home]);
+        writeFileSync(path, 'changed');
+        assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
+        assert.equal(w.f.calls().length, before);
+    }
+});
+
+test('the card preserves an unmarked localPath verbatim and rejects a marked parent traversal', async () => {
+    const w = await world();
+    const args = save('export_orders', {destination:{localPath:'exports/new.csv'}});
+    const card = await w.hookFile(args, [w.home]);
+    assert.equal(card.decision, 'force_ask', String(card.reason));
+    assert.match(String(card.reason), /"localPath":"exports\/new.csv"/);
+    const file = await w.hookFile(save('inline_upload', {file:{localPath:'alias/../receipt.txt'}}), [w.home]);
+    assert.equal(file.decision,'deny');
+    assert.match(String(file.reason), /parent|\.\./);
+});
+
+test('the first two approval-card lines preserve Markdown names and arguments as literal text', async () => {
+    const w = await world();
+    const note = 'brief||draft|| [x](receipt) **October**';
+    const card = w.hook(save('export_orders', {note}));
+    const [title, details] = String(card.reason).split('\n');
+    assert.ok(title.startsWith('`') && title.endsWith('`'));
+    assert.equal(details, '`Arguments: ' + JSON.stringify({note}) + '`');
+    const ticks = {note: 'publication ``` [draft](hidden)'};
+    const next = w.hook(save('export_orders', ticks));
+    assert.equal(String(next.reason).split('\n')[1], '```` Arguments: ' + JSON.stringify(ticks) + ' ````');
 });

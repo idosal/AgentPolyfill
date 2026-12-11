@@ -1,0 +1,37 @@
+{
+  "extension": "skills",
+  "host": "codex",
+  "version": "0.1.10",
+  "folder": "lib/skills",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "484ce2261882a43a9089dbaff298fbe73485741f21413e5da7743bf7d8cdda9a" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "16adf80edb7a3761f50e29940d4d201fe567b84f160a67c0ab7f40276af0a3ce" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "aa5143dc86c32c39ea447ee4b33622740bbf570637a7156e047925f413b46180" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "d521114fab7900d2ce13d1fb1cd5d6d756af6ff5fd8d69e59423eaaf43715861" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-skills": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_SKILLS_DISABLED",
+          "MCP_SKILLS_OFF",
+          "MCP_SKILLS_CONNECT_TIMEOUT_MS"
+        ],
+        "startup_timeout_sec": 30,
+        "tool_timeout_sec": 600
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-skills"
+    ]
+  }
+}

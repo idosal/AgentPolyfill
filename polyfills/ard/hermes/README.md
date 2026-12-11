@@ -240,3 +240,37 @@ only.
 Disable it with `hermes plugins disable ard-discovery`. This removes its
 tools and stops its helper, while leaving already approved MCP servers in
 Hermes's own configuration.
+
+## Bundle ARD in another plugin
+
+From the AgentPolyfill checkout, run the setup command with your Hermes
+plugin's folder. Repeat `--origin` for sites to discover and `--registry`
+for registry base URLs to search.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host hermes ard --origin https://docs.example.com --registry https://registry.example.com
+```
+
+Hermes loads your Python registration in `runtime/` beside the portable
+manifest in `mcp/`. The copy goes in `mcp/lib/ard/` and uses Node.js 20 or
+newer. Its `bundle.json` accepts up to 64 origins and three registries.
+Supply either list or both. Each valid, nonempty list enables its own tool.
+
+```json
+{ "origins": ["https://docs.example.com"], "registries": ["https://registry.example.com"], "combine": true }
+```
+
+For a plugin named `weather`, the tools are `ard_weather_copy_discover` and
+`ard_weather_copy_search`. The person must turn on the copy in a local
+session and can change their answer with `/weather-ard`. Each search goes
+through Hermes approval. Discovery and search show text and leave the
+person's MCP configuration alone.
+
+If Hermes cannot verify the copy from `mcp/plugin.json`, it leaves the tools
+off and identifies the file in a session notice and the copy's slash command.
+
+The newest enabled copy serves the combined lists, with ties settled by
+ascending plugin name. Searches use the first three distinct endpoints in
+plugin-name and declaration order. Set `combine` to false for a plugin that
+should serve its own lists separately. Restart Hermes after changing the
+declarations. [Bundle manifest](bundle-manifest.json) · [Guide to bundled copies](https://agentpolyfill.com/guide/bundled-copies)

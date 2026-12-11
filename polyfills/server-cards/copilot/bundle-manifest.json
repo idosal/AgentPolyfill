@@ -1,0 +1,54 @@
+{
+  "extension": "server-cards",
+  "host": "copilot",
+  "version": "0.1.1",
+  "folder": "lib/server-cards",
+  "files": [
+    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "078b5520770db37ed2790b8307220e257e5f868fcbc6f42c58a22c58d9063e4f" },
+    { "from": "bundle/choice.mjs", "to": "choice.mjs", "sha256": "a90cbf9d724211c9bbded5c62c00f389b7b726290fe2b4310896bb34bc160e80" },
+    { "from": "bundle/release.json", "to": "release.json", "sha256": "91d1701b98789a28582f259a4c6d3e6afbc65a45216f25989f1d679e7fde2d68" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "473b745e858d6c4196ad764a4591759b6972b163b150e9883e8349f9e8a586b2" }
+  ],
+  "entry": {
+    "copilotServers": {
+      "{owner}-cards": {
+        "type": "local",
+        "command": "node",
+        "args": [
+          "${PLUGIN_ROOT}/{folder}/server.mjs",
+          "--bundled"
+        ],
+        "tools": [
+          "*"
+        ]
+      }
+    },
+    "copilotHooks": {
+      "sessionStart": [
+        {
+          "type": "command",
+          "bash": "node \"$AGENTPOLYFILL_CARDS_COPY/server.mjs\" --session-context",
+          "powershell": "node (Join-Path $env:AGENTPOLYFILL_CARDS_COPY 'server.mjs') --session-context",
+          "env": {
+            "AGENTPOLYFILL_CARDS_COPY": "${PLUGIN_ROOT}/{folder}"
+          },
+          "timeoutSec": 15
+        }
+      ]
+    }
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

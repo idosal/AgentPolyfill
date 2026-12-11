@@ -18,7 +18,7 @@ const FOLDERS = {
 const root = mkdtempSync(join(tmpdir(), 'codex-ignores-muse-'));
 const home = join(root, 'home');
 const ws = join(root, 'ws');
-const env = { HOME: home, CODEX_HOME: join(home, '.codex'), PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`, TMPDIR: tmpdir(), LANG: 'en_US.UTF-8' };
+const env = { HOME: home, CODEX_HOME: join(home, '.codex'), PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`, TMPDIR: join(root, 'tmp'), LANG: 'en_US.UTF-8' };
 const codex = (...args) => execFileSync(CODEX, args, { env, cwd: ws, encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
 
 /** A JSON-RPC client over a child's stdio (newline-delimited). */
@@ -70,7 +70,7 @@ async function bundleTools(folder, mcp) {
 }
 
 try {
-    execFileSync('mkdir', ['-p', env.CODEX_HOME, ws]);
+    execFileSync('mkdir', ['-p', env.CODEX_HOME, env.TMPDIR, ws]);
     console.log(codex('--version').trim());
     codex('plugin', 'marketplace', 'add', REPO);
     for (const p of Object.keys(FOLDERS)) codex('plugin', 'add', `${p}@agent-polyfill`);

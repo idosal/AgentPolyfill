@@ -18,7 +18,8 @@ your credential and the arguments of a call is described in
   It comes in parts that fit the terminal, and only the last part offers to call. "Do not call
   it" is selected first. Closing it, or typing any other answer, is a no.
 - **It reaches the servers Copilot uses in the session,** as Copilot lists them, read from where
-  Copilot has each: your `mcp-config.json`, or a project's file once you trust the folder. The list
+  Copilot has each. Sources include personal config, trusted projects and enabled plugins.
+  A plugin server requires a matching owner, version and declaration under its installation root. The list
   and the files are read again before and after the question, so a server you turn off or change
   isn't used. A server that signs in through Copilot is left alone. It never reads Copilot's
   stored sign-ins, its `config.json`, or the keychain.
@@ -39,7 +40,26 @@ your credential and the arguments of a call is described in
 until you delete them, and a log beside them: which servers offer the extension, which tool was
 called, and how many files it returned.
 
+## Bundled copy
+
+In experimental mode each plugin carrying Files has an inventory extension
+and a service extension. They request ordinary extension permissions. The
+elected service reads the enabled declarations of participating owners from
+the session. It ignores personal and project server files and `MCP_FILES_CONFIG`.
+Copilot’s server tool filters and the Files server and origin limits still apply.
+
+The person approves each transfer in Copilot’s paged form. After the answer,
+the copy checks the declaring installation, the server configuration and
+the owner’s current Files permission again. The declaring plugin’s directory
+under `bundled-files/` holds the log and downloads, including when a different
+plugin serves the call. The copy uses that directory even if `MCP_FILES_DIR`
+is set. See the [installed README](bundle/README.md) for controls and state paths.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for Copilot CLI.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

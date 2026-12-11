@@ -19,3 +19,28 @@ export type ServerTable = { servers: Record<string, UpstreamConfig>; skipped: Re
 export function isHttp(cfg: UpstreamConfig): cfg is HttpUpstream {
     return typeof (cfg as HttpUpstream).url === 'string';
 }
+
+export type TableMember = { owner: string; table: ServerTable };
+
+/** Include skipped declarations in name resolution so a diagnostic still identifies its owner. */
+export function mergeServerTables(members: readonly TableMember[]) {
+    const counts = new Map<string, number>();
+    for (const { table } of members) {
+        for (const name of new Set([...Object.keys(table.servers), ...Object.keys(table.skipped)])) {
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+    }
+
+    const sources = new Map<string, { owner: string; name: string }>();
+    const table: ServerTable = { servers: Object.create(null), skipped: Object.create(null) };
+    for (const { owner, table: member } of members) {
+        for (const name of new Set([...Object.keys(member.servers), ...Object.keys(member.skipped)])) {
+            const presented = counts.get(name) === 1 ? name : `${owner}/${name}`;
+            if (sources.has(presented)) throw new Error(`Ambiguous presented server name ${JSON.stringify(presented)}`);
+            sources.set(presented, { owner, name });
+            if (Object.hasOwn(member.servers, name)) table.servers[presented] = member.servers[name]!;
+            if (Object.hasOwn(member.skipped, name)) table.skipped[presented] = member.skipped[name]!;
+        }
+    }
+    return { table, sourceOf: (presented: string) => sources.get(presented) };
+}

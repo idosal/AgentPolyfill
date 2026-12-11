@@ -18,6 +18,9 @@ on:
       - "polyfills/tasks/codex/src/**"
       - ".agents/plugins/marketplace.json"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/tasks/codex/package*.json"
       - ".github/workflows/codex-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -28,6 +31,9 @@ on:
       - "polyfills/tasks/codex/src/**"
       - ".agents/plugins/marketplace.json"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/codex/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/tasks/codex/package*.json"
       - ".github/workflows/codex-files-test.yml"
 
 permissions:
@@ -67,6 +73,8 @@ jobs:
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin plugin --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test
 
   interop:

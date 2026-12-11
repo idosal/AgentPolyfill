@@ -342,3 +342,21 @@ The code is in [`mod/hooks`](mod/hooks):
 ## Licence
 
 Apache-2.0, like the rest of this repository ([LICENSE](../../../LICENSE)).
+
+## Bundle ARD in another plugin
+
+From this checkout, add the copy to your Claude Code plugin with the setup
+command. Use your plugin directory and the origins or registries you publish.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --host claude-code \
+  --plugin /path/to/plugin ard --origin https://docs.example --registry https://registry.example
+```
+
+The [manifest](bundle-manifest.json) lists the files installed under `vendor/ard`.
+Reserve `ard_copy_discover`, `ard_copy_search` and `/<plugin>-ard` in your plugin.
+Each tool needs a corresponding list in `vendor/ard/bundle.json`. You can declare
+up to 64 origins and three registry bases. People choose whether to turn ARD on
+and approve each search. The copy shows results as text and needs Node 20 or
+newer. Enabled copies combine by default. Set `"combine": false` to serve yours
+separately. See the [installed copy’s guide](bundle/README.md).

@@ -14,6 +14,7 @@ what is Copilot's, with the extension joined to a stand-in for Copilot's session
 | Only the tools a server's `tools` list names are used, and only for the session the extension joined | host "only the tools a server's entry lets Copilot offer…" |
 | A question left open lapses, and a cancelled call cancels it | host "a question left open lapses…" |
 | A server whose configuration changes while the question is open isn't called | host "a server whose configuration changes…" |
+| An enabled plugin supplies its declared tool list. Disabling it during approval prevents the call | host "an installed plugin can supply a file tool…" |
 | An entry changed on disk is used only once Copilot has loaded it | host "an entry that changed on disk…" |
 | A call answered with an HTTP status that invites a resend isn't sent again; `MCP_FILES_OFF=1` registers nothing | host "an answer that invites a resend…" |
 | The model is told at the session's start to use this tool and not the server's own as well | host "Copilot shows the whole call in pages…" |

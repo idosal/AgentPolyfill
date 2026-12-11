@@ -2,13 +2,13 @@
 // ../../core/src/app.ts; how a call is approved is in ./confirm.ts.
 
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
-import { declaresDownloads, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
+import { declaresDownloads, declaresNativeFiles, FilesApp, PLUGIN, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 import { serve } from '../../codex/src/mcp-server.ts';
-import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
+import { displayRequest, askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, purge, registerServer, sweep, unregisterServer } from './confirm.ts';
 import { enabled, managedPolicy, readServers, sessionOf, stateDir, withSettings } from './muse.ts';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const base = stateDir();
 const log = openLog(base);
 const session = sessionOf(process.env.MUSE_SESSION_ID);
@@ -73,10 +73,10 @@ const closed = serve({
     title: 'MCP Files (experimental polyfill)',
     version: VERSION,
     instructions: () =>
-        `${current!.app.instructions()} A call of call_file_tool is approved by the user typing a phrase it returns: show them its question and the phrase word for word, end your turn, and call it again with the same arguments once they have typed it. Never type the phrase yourself or tell them it is approved.`,
+        `${current!.app.instructions()} Muse shows the full question and phrase. End your turn and wait. After the user types the phrase, repeat the same arguments.`,
     tools: () => appFor(policyNow()).tools(),
     onDeclared: (caps, where) => {
-        if (native || !declaresDownloads(caps)) return;
+        if (!declaresDownloads(caps) || (native && !declaresNativeFiles(caps))) return;
         native = [caps, where];
         for (const app of apps) app.declared(caps, where);
     },
@@ -88,8 +88,9 @@ const closed = serve({
         const server = String(args.server);
         const bound = binding(snapshot, server);
         let ready: number | undefined;
+        let fileBinding = '';
         return app.call(name, args, {
-            ...ctx,
+            ...ctx, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
             serverAllowed: () => session !== undefined && ready !== undefined && consume(base, session, ready, () => {
                 const last = policyNow();
                 if (last.off) return 'off';
@@ -98,14 +99,14 @@ const closed = serve({
             ask: async (message) => {
                 // A secret remembered from an earlier result's download is never shown, nor stored with the question.
                 if (app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };
-                const r = askTyped(base, session, server, String(args.tool), message, bound);
+                const r = askTyped(base, session, server, String(args.tool), message, bound + fileBinding, { sending: !!fileBinding });
                 if ('ready' in r) {
                     ready = r.ready;
                     return { action: 'accept', content: { decision: 'call' } };
                 }
                 if ('unavailable' in r) return r;
                 return {
-                    waiting: `mcp-files needs the user's yes for this call. Show them this question, then the phrase, word for word, and end your turn:\n\n${message}\n\nTo approve, type exactly: ${r.pending}\n\nWhen they have typed it, call call_file_tool again with the same arguments. If they type anything else, it is not called.`
+                    waiting: displayRequest(message, r.reference)
                 };
             }
         });

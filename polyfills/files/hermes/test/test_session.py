@@ -55,9 +55,13 @@ class Session(unittest.TestCase):
                 tick.set()
 
         self.enterContext(patch.object(plugin, "Event", Sweep))
+        self.hooks = {}
+        self.model_tools = {}
         self.ctx = SimpleNamespace(
             get_config=self.options.get, ask_choice=self.yes,
+            register_tool=lambda **kw: self.model_tools.update({kw["name"]: kw["handler"]}),
             register_command=lambda _, fn, **kw: setattr(self, "command", fn),
+            register_hook=lambda name, fn: (self.hooks.setdefault(name, []).append(fn), SimpleNamespace(dispose=lambda: None))[1],
             on_unload=self.addCleanup)
         plugin.register(self.ctx)
 
@@ -82,6 +86,60 @@ class Session(unittest.TestCase):
     def yes(self, question, choices):
         self.questions.append(question)
         return choices[-1]
+
+    def test_gateway_question_renders_literal_markdown(self):
+        page = "brief||draft|| **part** [file](name)"
+        plugin.choose(self.yes, [page])
+        self.assertEqual(self.questions, ["```\n" + page + "\n```"])
+        plugin.choose(self.yes, ["``` ||note||"])
+        self.assertEqual(self.questions[-1], r"\`\`\` \|\|note\|\|")
+
+    def test_relative_path_requires_the_declared_session_directory(self):
+        for raw, expected in [(str(self.home), str(self.home)), ("", None), (str(self.home / "remote"), None)]:
+            with patch.dict(sys.modules, {"agent.runtime_cwd": SimpleNamespace(scoped_session_cwd=lambda: raw)}):
+                self.assertEqual(plugin.session_directory(), expected)
+
+    def test_model_can_discover_paths_without_a_transfer_or_question(self):
+        listed = self.model_tools["list_file_servers"]({})
+        self.assertIn("inline_upload", listed)
+        description = self.model_tools["describe_file_tool"]({"server": "shop", "tool": "inline_upload"})
+        self.assertIn("localPath", description)
+        self.assertNotIn("x-mcp-file", description)
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.calls(), [])
+
+    def test_model_is_told_not_to_call_the_servers_own_tool_as_well(self):
+        descriptions = {schema["name"]: schema["description"] for schema in plugin.MODEL_TOOLS}
+        self.assertIn("before any tool of that server", descriptions["list_file_servers"])
+        self.assertIn("calling both runs it twice", descriptions["call_file_tool"])
+
+        def context(**turn):
+            return [reply["context"] for hook in self.hooks["pre_llm_call"] if (reply := hook(**turn))]
+
+        guidance, = context(session_id="original", parent_session_id="", is_first_turn=True)
+        self.assertIn("calling both runs it twice", guidance)
+        self.assertEqual(context(session_id="original", parent_session_id="", is_first_turn=False), [])
+        self.assertEqual(context(session_id="child", parent_session_id="original", is_first_turn=True), [])
+
+    def test_model_cannot_use_command_chooser_when_no_turn_callback(self):
+        with patch.dict(sys.modules, {"tools.mcp.elicitation_form": SimpleNamespace(current_form_asker=lambda: None)}):
+            answer = self.model_tools["call_file_tool"]({"server": "shop", "tool": "export_orders"})
+        self.assertIn("no user question surface", answer)
+        self.assertEqual(self.questions, [])
+        self.assertEqual(self.calls(), [])
+
+    def test_saved_file_path_reaches_the_next_turn_once(self):
+        def context(sid="original"):
+            return [reply["context"] for hook in self.hooks["pre_llm_call"]
+                    if (reply := hook(session_id=sid, parent_session_id=None))]
+
+        self.assertIn("orders.csv", self.command("call shop export_orders"))
+        saved, = sorted((self.home / "mcp-files").rglob("*.csv"))
+        self.assertEqual(context("other"), [])
+        receipt, = context()
+        self.assertIn(str(saved), receipt)
+        self.assertNotIn("id,total", receipt)
+        self.assertEqual(context(), [])
 
     def test_early_typed_yes(self):
         self.ctx.ask_choice = lambda q, choices: (self.questions.append(choices), plugin.YES)[1]
@@ -160,6 +218,17 @@ class Session(unittest.TestCase):
         self.sid = ""
         self.assertIn("session", self.command("servers"))
         self.assertEqual(self.children, [])
+
+    def test_a_package_diagnostic_keeps_a_personal_servers_approval(self):
+        raw = plugin._portable.Inventory({"shop": self.server})
+        def approve(question, choices):
+            raw.omit(plugin._portable.MANAGED)
+            return self.yes(question, choices)
+        self.ctx.ask_choice = approve
+        with patch.object(plugin._portable, "entries", return_value=raw):
+            self.command("call shop plain")
+            self.assertEqual(self.calls(), ["plain"])
+            self.assertIn(plugin._portable.MANAGED, self.command("servers"))
 
     def test_edits_during_chooser(self):
         for field, value in (("dir", str(self.home)), ("max_mb", 12), ("origins", "https://example.org"),

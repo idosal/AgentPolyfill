@@ -1,0 +1,40 @@
+{
+  "extension": "events",
+  "host": "opencode",
+  "version": "0.2.2",
+  "folder": "vendor/events",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "e2197ced36eb74bbf44f4ebcdb4a846f9243ad4b1dacb6a2e2b7df43ab409eff" },
+    { "from": "plugin/bundled.mjs", "to": "bundled.mjs", "sha256": "5e5b4df3fc1e2b65392419dc3347e27d350958a529dc681a6d5b5946effd5dff" },
+    { "from": "plugin/terminal.mjs", "to": "terminal.mjs", "sha256": "15fea6f10221461c23faef01fd8898b35f876b4de2857c2345ee62a6b896cbb9" },
+    { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "7f0be55c4c748a9857ce2b3c41010f09c9491ac7a63b3340c77ecb5e494dde52" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withEvents"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withEventsTerminal"
+      }
+    ]
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

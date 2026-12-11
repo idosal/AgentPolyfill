@@ -35,6 +35,8 @@ const DEFAULT_POLL_MS = 30000;
 /** How long an opened stream may stay silent before its first message. */
 const FIRST_MESSAGE_MS = 60000;
 const MAX_BACKOFF_MS = 60000;
+/** The longest `watch_event` waits for a server to take a new watch before it answers. */
+const START_WAIT_MS = 10000;
 const SEEN_LIMIT = 500;
 /** The largest event taken (the SEP's webhook examples stop at 256 KiB), and the deepest nesting. */
 const MAX_EVENT_BYTES = 256 * 1024;
@@ -122,7 +124,9 @@ export class WatchManager {
     owner = false;
     holder?: { session: string; pid: number };
     /** Where webhook deliveries go, once a webhook watch has set it up. */
-    webhookAddress?: { url: string; kind: Sink['kind']; isPublic?: true };
+    webhookAddress?: { url: string; kind: Sink['kind']; isPublic?: true; plugin?: string };
+    /** Watches just added, until their server has taken them (see `#taken`). */
+    #starting = new Map<string, () => void>();
 
     constructor(o: ManagerOptions) {
         this.connections = o.connections;
@@ -276,7 +280,28 @@ export class WatchManager {
         this.watches.push(w);
         this.#saveNow();
         this.#run(w);
+        await this.#taken(w);
         return w;
+    }
+
+    /**
+     * Waits until the server has taken a new watch (its stream is open, its first poll answered, its
+     * subscription made) or turned it down, for a few seconds at most. A server starts a watch with no
+     * cursor at its position when it takes it, so an event it publishes after the user is told
+     * "from now on" is not passed over. A server that never confirms a stream is waited for only as
+     * long as the cap.
+     */
+    #taken(w: Watch): Promise<void> {
+        if (w.status !== 'starting') return Promise.resolve();
+        return new Promise((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                if (this.#starting.get(w.id) === done) this.#starting.delete(w.id);
+                resolve();
+            };
+            const timer = setTimeout(done, Math.min(this.#timeout, START_WAIT_MS));
+            this.#starting.set(w.id, done);
+        });
     }
 
     /**
@@ -328,9 +353,14 @@ export class WatchManager {
 
     // ---- internals -----------------------------------------------------------------
 
-    /** Whether a webhook address is set up at all (a relay, or a public forwarder of the user's). */
-    #webhookConfigured(): boolean {
-        return !!this.#relay() || !!this.#env.MCP_EVENTS_PUBLIC_URL;
+    /**
+     * Whether the user set up a webhook address (a relay or a forwarder of their own, or the public
+     * relay), so that webhook is preferred where a server offers it. A relay a plugin chose is not
+     * counted: it is used only for event types delivered by webhook alone.
+     */
+    #webhookPreferred(): boolean {
+        const relay = this.#relay();
+        return (!!relay && !relay.plugin) || !!this.#env.MCP_EVENTS_PUBLIC_URL;
     }
 
     /**
@@ -354,7 +384,7 @@ export class WatchManager {
      */
     #mode(conn: EventsConnection, delivery: DeliveryMode[]): DeliveryMode {
         const authenticated = conn.authenticated || this.#env.MCP_EVENTS_DEV === '1';
-        if (delivery.includes('webhook') && authenticated && this.#webhookConfigured()) return 'webhook';
+        if (delivery.includes('webhook') && authenticated && this.#webhookPreferred()) return 'webhook';
         if (delivery.includes('push')) return 'push';
         if (delivery.includes('poll')) return 'poll';
         if (!authenticated) throw new LocalError('this event type is delivered by webhook only, and a webhook subscription needs a connection that carries your credentials (the Events extension requires an authenticated caller); this one has none');
@@ -387,6 +417,7 @@ export class WatchManager {
             .catch((e) => void this.#fail(w, describeError(e)))
             .then((again) => {
                 this.#runs.delete(w.id);
+                this.#starting.get(w.id)?.();
                 // The event type changed under the watch: it starts again, against what the server offers now.
                 if (again === 'restart' && !ac.signal.aborted && this.owner) this.#run(w);
             });
@@ -420,6 +451,7 @@ export class WatchManager {
     }
 
     #status(w: Watch, status: Watch['status'], error?: string): void {
+        if (status !== 'starting') this.#starting.get(w.id)?.();
         if (w.status === status && w.error === error) return;
         w.status = status;
         w.error = error;
@@ -717,7 +749,7 @@ export class WatchManager {
                 const client = new RelayClient({ settings: relay, key, log: this.#log, backoffMs: Number(this.#env.MCP_EVENTS_RELAY_BACKOFF_MS) || undefined, owner: () => this.project.owns(this.session) });
                 await client.connect(); // fail now, with the reason, if the relay will not have us
                 this.#log(`webhooks of ${server} arrive through the ${relay.isPublic ? 'public relay' : 'relay'} at ${relay.url} (settings from ${relay.source})`);
-                this.webhookAddress = { url: relay.url, kind: 'relay', ...(relay.isPublic ? { isPublic: true as const } : {}) };
+                this.webhookAddress = { url: relay.url, kind: 'relay', ...(relay.isPublic ? { isPublic: true as const } : {}), ...(relay.plugin ? { plugin: relay.plugin } : {}) };
                 return {
                     kind: 'relay',
                     url: relay.url,

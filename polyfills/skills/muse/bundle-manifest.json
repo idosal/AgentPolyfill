@@ -1,0 +1,98 @@
+{
+  "extension": "skills",
+  "host": "muse",
+  "version": "0.4.1",
+  "folder": "lib/skills",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "7e85685bcd475fc2ccc68d3d80e7883f413795948149359e4c0b65a3d42c7c86"
+    },
+    {
+      "from": "bundle/skills-bundle.mjs",
+      "to": "skills-bundle.mjs",
+      "sha256": "bc657f8b7d5864898b7e243045aada9c0a4df789232c674e1cce1f4376adad5d"
+    },
+    {
+      "from": "bundle/skills-prompt.mjs",
+      "to": "skills-prompt.mjs",
+      "sha256": "8bd2c8c33dd736aa7b0e04c9db48d79ef2ef6c14c77085f0a85c82928a194ed5"
+    },
+    {
+      "from": "bundle/skills-open.mjs",
+      "to": "skills-open.mjs",
+      "sha256": "8bd2c8c33dd736aa7b0e04c9db48d79ef2ef6c14c77085f0a85c82928a194ed5"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "341b441bc3467ade68ffc0d37b7eb6dab21b94c3e1a7a25132d0b6c2a66fec11"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "bf2063b349041edbe926a152b6428dea166f90efb2951e0383c8bee651940c2b"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "skills-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/skills-bundle.mjs",
+              "--skills=0.4.1"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "skills-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/skills-prompt.mjs",
+              "--skills=0.4.1",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          },
+          {
+            "id": "skills-copy-open",
+            "event": "PostToolUse",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/skills-open.mjs",
+              "--skills=0.4.1",
+              "--open"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

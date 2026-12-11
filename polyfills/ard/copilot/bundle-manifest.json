@@ -1,0 +1,86 @@
+{
+  "extension": "ard",
+  "host": "copilot",
+  "version": "0.1.2",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs",
+      "sha256": "711113f04d7e76fe58354ceb1c7f117a4a490b68413b75ce921eacfbd0022656"
+    },
+    {
+      "from": "bundle/choice.mjs",
+      "to": "choice.mjs",
+      "sha256": "3b9a8606f070fd96d9b6e42032d970e5fac9a6547162a1a27728fe1d476bcfa5"
+    },
+    {
+      "from": "bundle/release.json",
+      "to": "release.json",
+      "sha256": "076cf30b883eade3dc265c55e9f028152bc80b0a44b91df2fdb33c70348ad3c9"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "1177ef72452dfe5ac5b767519c1517169dab13871cb5d04e93499959985cc563"
+    }
+  ],
+  "entry": {
+    "copilotServers": {
+      "{owner}-ard": {
+        "type": "local",
+        "command": "node",
+        "args": [
+          "${PLUGIN_ROOT}/{folder}/server.mjs",
+          "--bundled"
+        ],
+        "tools": [
+          "*"
+        ]
+      }
+    },
+    "copilotHooks": {
+      "sessionStart": [
+        {
+          "type": "command",
+          "bash": "node \"$AGENTPOLYFILL_ARD_COPY/server.mjs\" --session-context",
+          "powershell": "node (Join-Path $env:AGENTPOLYFILL_ARD_COPY 'server.mjs') --session-context",
+          "env": {
+            "AGENTPOLYFILL_ARD_COPY": "${PLUGIN_ROOT}/{folder}"
+          },
+          "timeoutSec": 15
+        }
+      ]
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

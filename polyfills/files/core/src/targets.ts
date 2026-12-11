@@ -9,17 +9,17 @@ const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null 
 export const FILES_EXTENSION = 'io.modelcontextprotocol/files';
 /** The first protocol revision the extension is defined for. */
 export const FIRST_REVISION = '2026-07-28';
-/** This client takes downloads. It doesn't send files, so it doesn't declare `upload`. */
-export const CLIENT_CAPABILITIES: Json = { extensions: { [FILES_EXTENSION]: { download: {} } } };
+/** These settings stay the same throughout a logical call. */
+export const CLIENT_CAPABILITIES: Json = { extensions: { [FILES_EXTENSION]: { upload: {}, download: {} } } };
 
 /** Whether a server's capabilities let this client use the extension, and why not (K0, K2, K3, K4). */
-export function offerOf(capabilities: unknown, revision: string | undefined): { offered: true } | { offered: false; why: string } {
+export function offerOf(capabilities: unknown, revision: string | undefined): { offered: true; upload: boolean; maxInlineBytes: number } | { offered: false; why: string } {
     const extensions = isObject(capabilities) ? capabilities.extensions : undefined;
     const settings = isObject(extensions) ? extensions[FILES_EXTENSION] : undefined;
     if (!isObject(settings)) return { offered: false, why: 'it does not offer the Files extension' };
     if ((revision ?? '') < FIRST_REVISION) return { offered: false, why: `the Files extension is defined from protocol revision ${FIRST_REVISION} on, and this server speaks an earlier one` };
     if (settings.revision !== undefined && settings.revision !== null) return { offered: false, why: 'it offers a revision of the experimental Files extension that this plugin does not know' };
-    return { offered: true };
+    return { offered: true, upload: isObject(settings.upload), maxInlineBytes: typeof settings.maxInlineBytes === 'number' && Number.isSafeInteger(settings.maxInlineBytes) && settings.maxInlineBytes > 0 ? settings.maxInlineBytes : 0 };
 }
 
 export type DownloadTarget = {
@@ -104,6 +104,16 @@ export function readTarget(v: unknown): DownloadTarget | Refused {
         sha256 = value;
     }
 
+    const address = readAddress(v);
+    if ('refused' in address) return address;
+    return { ...address, mimeType, size, ...(name === undefined ? {} : { name }), ...(sha256 ? { digest: sha256 } : {}) };
+}
+
+type AddressFields = Pick<DownloadTarget, 'url' | 'path' | 'headers' | 'credentials' | 'expiresAt'>;
+function readAddress(v: Json): AddressFields | Refused {
+    const no = (refused: string) => ({ refused });
+    const credentials = present(v, 'credentials');
+    if (credentials !== 'include' && credentials !== 'omit') return no('its credentials are neither "omit" nor "include"');
     const expires = present(v, 'expiresAt');
     const expiresAt = timeOf(expires);
     if (expires !== undefined && expiresAt === undefined) return no('its expiresAt is not a date with a time zone');
@@ -125,7 +135,7 @@ export function readTarget(v: unknown): DownloadTarget | Refused {
         if ((path !== undefined || credentials === 'include') && (REWRITE.has(h.toLowerCase()) || h.toLowerCase().startsWith('x-forwarded-'))) return no('it sets a forwarding header on a request to the server\'s own address');
         headers.push([h, value]);
     }
-    return { mimeType, size, credentials, headers, ...(name === undefined ? {} : { name }), ...(sha256 ? { digest: sha256 } : {}), ...(url ? { url } : {}), ...(path === undefined ? {} : { path: path as string }), ...(expiresAt === undefined ? {} : { expiresAt }) };
+    return { credentials, headers, ...(url ? { url } : {}), ...(typeof path === 'string' ? { path } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) };
 }
 
 /** The most entries of one result that are read. More than any tool returns, and little enough to check. */
@@ -163,7 +173,7 @@ export function isLoopback(url: URL): boolean {
 }
 
 /** The request a target asks for, or why this client doesn't make it (T2, T7, C1 to C3, A1, P1 to P3, X2). */
-export function requestFor(target: DownloadTarget, from: Origin): Request | Refused {
+export function requestFor(target: AddressFields, from: Origin): Request | Refused {
     const headers = [...target.headers];
     const include = target.credentials === 'include';
     const mcp = from.mcpAddress;
@@ -184,4 +194,34 @@ export function requestFor(target: DownloadTarget, from: Origin): Request | Refu
     if (include && url.origin !== mcp!.origin) return { refused: 'it asks for the server\'s credential to be sent to another address' };
     if (!include && from.allowed && !listed) return { refused: 'its address is not in your list of allowed ones' };
     return { url, headers, ...(url.protocol !== 'https:' ? { only: 'loopback' as const } : listed ? {} : { only: 'public' as const }) };
+}
+
+export type UploadTarget = AddressFields & {
+    fileId: string;
+    method: 'PUT' | 'POST';
+    form?: { fields: { name: string; value: string }[]; fileField: string };
+};
+const UPLOAD_KEYS = new Set(['fileId', 'method', 'form', 'url', 'path', 'headers', 'credentials', 'expiresAt', '_meta']);
+const FORM_KEYS = new Set(['fields', 'fileField', '_meta']);
+const FIELD_KEYS = new Set(['name', 'value', '_meta']);
+const formName = (v: unknown): v is string => typeof v === 'string' && !!v && !/["\\\x00-\x1f\x7f-\x9f]/.test(v);
+
+export function readUploadTarget(v: unknown): UploadTarget | Refused {
+    const no = (refused: string) => ({ refused });
+    if (!isObject(v) || !onlyDefines(v, UPLOAD_KEYS) || typeof v.fileId !== 'string') return no('the upload target has invalid members');
+    const address = readAddress(v);
+    if ('refused' in address) return address;
+    const method = present(v, 'method') ?? 'PUT';
+    if (method !== 'PUT' && method !== 'POST') return no('the upload method must be PUT or POST');
+    const form = present(v, 'form');
+    const target: UploadTarget = { ...address, method, fileId: v.fileId };
+    if (form === undefined) return target;
+    if (method !== 'POST' || address.headers.some(([k]) => /^(content-(type|encoding|range|digest)|repr-digest)$/i.test(k))) return no('the multipart target has an incompatible method or header');
+    if (!isObject(form) || !onlyDefines(form, FORM_KEYS) || !formName(form.fileField) || !Array.isArray(form.fields)) return no('the multipart form is invalid');
+    const fields = [];
+    for (const f of form.fields) {
+        if (!isObject(f) || !onlyDefines(f, FIELD_KEYS) || !formName(f.name) || f.name === form.fileField || typeof f.value !== 'string' || /[\r\n\0]/.test(f.value)) return no('a multipart form field is invalid');
+        fields.push({ name: f.name, value: f.value });
+    }
+    return { ...target, form: { fileField: form.fileField, fields } };
 }

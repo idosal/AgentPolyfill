@@ -41,12 +41,4 @@ export async function sendWake(session: Sender, text: string, timeoutMs = 60000)
     }
 }
 
-/**
- * Whether a `user.message` is the person's own: no source, or "user", and from the root agent.
- * Every other source is something else writing to the session: this extension's wakes
- * (automation-…), another automation, a skill, a sub-agent, the system.
- */
-export function isThePersons(data: { source?: unknown; agentId?: unknown } | undefined, agentId?: unknown): boolean {
-    if (!data || agentId !== undefined || data.agentId !== undefined) return false;
-    return data.source === undefined || data.source === null || data.source === 'user';
-}
+export { isThePersons } from './bundle-kit/host.ts';

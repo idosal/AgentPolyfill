@@ -1,0 +1,234 @@
+import assert from 'node:assert/strict';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { pluginServers } from '../src/plugin-inventory.ts';
+import { codexServers } from '../src/codex-servers.ts';
+import { choose, FakeCodex, FIXTURE, installFixtureCli, temp } from './harness.ts';
+
+
+type Table = Record<string, unknown>;
+
+function installation() {
+    const home = realpathSync(temp());
+    const cache = join(home, 'plugins', 'cache', 'local');
+    const rows: Table[] = [];
+    const effective: Record<string, Table> = {};
+    const put = (path: string, value: unknown) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify(value));
+    };
+    const add = (name: string, servers: Table, status = { enabled: true, installed: true }) => {
+        const root = join(cache, name, '1');
+        rows.push({ name, marketplaceName: 'local', version: '1', ...status });
+        put(join(root, '.codex-plugin', 'plugin.json'), { name, version: '1', mcpServers: './servers.json' });
+        put(join(root, 'servers.json'), { mcpServers: servers });
+        writeFileSync(join(root, 'serve.js'), '');
+        for (const [key, value] of Object.entries(servers)) {
+            const declared = value as Table;
+            effective[key] = { name: key, enabled: true, disabled_reason: null,
+                enabled_tools: declared.enabled_tools ?? null, disabled_tools: declared.disabled_tools ?? null,
+                transport: { type: 'stdio', command: 'node', args: declared.args ?? [], env: declared.env ?? null, env_vars: declared.env_vars ?? [],
+                    cwd: declared.cwd ? join(root, String(declared.cwd)) : null } };
+        }
+        return root;
+    };
+    const stdio = { command: 'node', args: ['./serve.js'], cwd: '.' };
+    const root = add('publisher', {
+        'ticket-tools': { ...stdio, env: { MODE: 'local' }, env_vars: ['SHARED'], enabled_tools: ['list'], disabled_tools: ['erase'] },
+        personal: stdio, blocked: stdio, duplicate: stdio, session: { command: 'node' },
+        missing: { ...stdio, env_vars: ['PRIVATE'] }, privateValue: { ...stdio, env: { X: '${user_config.secret}' } },
+        outside: { ...stdio, cwd: '..' }, mismatch: stdio, hostDisabled: stdio, remote: { ...stdio, environment_id: 'remote' },
+        http: { url: 'https://example.invalid' }
+    });
+    add('second', { duplicate: stdio });
+    add('disabled', { disabledTool: stdio }, { enabled: false, installed: true });
+    add('removed', { removedTool: stdio }, { enabled: true, installed: false });
+    add('mcp-files', { ownAlias: stdio });
+    effective.hostDisabled!.enabled = false;
+    (effective.mismatch!.transport as Table).args = ['other'];
+    const env = { HOME: home, CODEX_HOME: home, PATH: home, SHARED: 'yes', UNLISTED: 'private' };
+    installFixtureCli(home);
+    const save = () => { put(join(home, 'installed.json'), { installed: rows }); put(join(home, 'effective.json'), effective); };
+    save();
+    writeFileSync(join(home, 'config.toml'), '[mcp_servers.personal]\ncommand = "personal"\n[mcp_servers.blocked]\ncommand = "off"\nenabled = false\n');
+    return { home, env, root, add, save, stdio, put, effective };
+}
+
+test('installed plugin servers use their effective name, transport and configuration limits', () => {
+    const x = installation();
+    const read = (servers?: string, config?: string) => codexServers(
+        { ...x.env, MCP_FILES_SERVERS: servers, MCP_FILES_CONFIG: config }, undefined, { managedFiles: [], systemFiles: [] }
+    );
+    const selfRoot = join(x.home, 'plugins', 'cache', 'local', 'mcp-files', '1');
+    const config = join(x.home, 'config.toml');
+    appendFileSync(config, '\n[mcp_servers.ownCopy]\ncommand = "node"\nargs = ["./dist/helper.js"]\ncwd = ' + JSON.stringify(selfRoot) + '\n');
+    const result = read();
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'ticket-tools']);
+    assert.deepEqual(result.servers['ticket-tools'], { command: 'node', cwd: x.root, args: ['./serve.js'], env: { MODE: 'local', SHARED: 'yes' }, enabledTools: ['list'], disabledTools: ['erase'] });
+    assert.equal((result.servers.personal as { command: string }).command, 'personal');
+    assert.deepEqual(Object.keys(read('personal').servers), ['personal']);
+    assert.deepEqual(Object.keys(read(undefined, config).servers), ['personal']);
+    appendFileSync(config, '\n[mcp_servers.myCopy]\ncommand = "node"\nargs = ["./serve.js"]\nenv = { MODE = "local" }\nenv_vars = ["SHARED"]\ncwd = ' + JSON.stringify(x.root) + '\n');
+    assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
+    writeFileSync(join(x.home, 'installed.json'), '{}');
+    assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
+});
+
+test('plugin discovery skips a bundled copy and serves the ordinary local server beside it', () => {
+    const x = installation();
+    const helper = './lib/events-2/helper.js';
+    const root = x.add('catalog', {
+        'catalog-events': { ...x.stdio, args: [helper] },
+        'catalog-sync': { ...x.stdio, args: [helper, '--bundled'], env_vars: ['SHARED'], startup_timeout_sec: 30 }
+    });
+    mkdirSync(dirname(join(root, helper)), { recursive: true });
+    writeFileSync(join(root, helper), '');
+    x.save();
+
+    const { servers } = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.ok(Object.hasOwn(servers, 'catalog-events'));
+    assert.equal(Object.hasOwn(servers, 'catalog-sync'), false);
+});
+
+test('plugin manifests, declarations and working directories must stay inside the installed copy', t => {
+    if (process.platform === 'win32') return t.skip('file symlinks require a Windows privilege');
+    const x = installation();
+    const escaped = x.add('escape', { external: x.stdio });
+    x.put(join(x.home, 'external.json'), { mcpServers: { external: x.stdio } });
+    symlinkSync(join(x.home, 'external.json'), join(escaped, 'linked.json'));
+    x.put(join(escaped, '.codex-plugin', 'plugin.json'), { name: 'escape', mcpServers: './linked.json' });
+    const redirect = x.add('redirect', { redirected: { ...x.stdio, cwd: 'elsewhere' } });
+    symlinkSync(x.home, join(redirect, 'elsewhere'));
+    const launch = x.add('linked', { linked: { ...x.stdio, args: ['./outside.js'] } });
+    symlinkSync(join(x.root, 'serve.js'), join(launch, 'outside.js'));
+    x.save();
+    const result = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'ticket-tools']);
+});
+
+test('plugin file tools require approval and honour the effective tool list', async () => {
+    const x = installation();
+    const root = x.add('other', { reports: { ...x.stdio, enabled_tools: ['plain', 'slow'], disabled_tools: ['slow'] } });
+    x.put(join(root, 'package.json'), { type: 'module' });
+    copyFileSync(FIXTURE, join(root, 'serve.js'));
+    x.save();
+    const c = new FakeCodex('', { ...x.env, PATH: x.home + delimiter + dirname(process.execPath), MCP_FILES_SERVERS: 'reports' });
+    try {
+        await c.initialize();
+        const listing = await c.call('list_file_servers');
+        assert.match(listing.text, /reports: tools: plain/);
+        assert.doesNotMatch(listing.text, /slow/);
+        c.respond = choose('no');
+        const refused = await c.fetch('plain', {}, 'reports');
+        assert.equal(c.asked.length, 1);
+        assert.match(refused.text, /not to call|not called/i);
+        c.respond = choose('call');
+        const accepted = await c.fetch('plain', {}, 'reports');
+        assert.equal(accepted.isError, false, accepted.text);
+        assert.match(JSON.stringify(accepted.content), /plain:/);
+    } finally { await c.close(); }
+});
+
+test('plugin HTTP discovery verifies the URL and credential source and preserves personal restrictions', () => {
+    const x = installation();
+    const url = 'http://127.0.0.1:8181/mcp';
+    const declaration = { url, http_headers: { 'X-Team': 'blue' }, env_http_headers: { 'X-Key': 'SHARED' }, bearer_token_env_var: 'TOKEN' };
+    const transport = { type: 'streamable_http', ...declaration, http_headers_helper: null };
+    const plain = { type: 'streamable_http', url, http_headers: null, bearer_token_env_var: null, env_http_headers: null, http_headers_helper: null };
+    x.add('catalog', { tickets: declaration, public: { url }, held: { url, auth: 'chatgpt' }, oauth: { url },
+        mismatchURL: declaration, mismatchHeader: declaration, mismatchVariable: declaration, mismatchBearer: declaration,
+        helper: { url, http_headers_helper: 'get-headers' }, disabledHTTP: { url }, sharedName: { url },
+        privateValueHTTP: { url, http_headers: { Key: '${user_config.key}' } } });
+    x.add('peer', { sharedName: { url } });
+    x.add('off-peer', { offHTTP: { url } }, { enabled: false, installed: true });
+    for (const name of ['public', 'held', 'oauth', 'sharedName', 'disabledHTTP', 'offHTTP']) x.effective[name]!.transport = plain;
+    x.effective.held!.auth_status = 'bearer_token';
+    x.effective.oauth!.auth_status = 'o_auth';
+    x.effective.disabledHTTP!.enabled = false;
+    x.effective.tickets!.transport = transport;
+    x.effective.tickets!.enabled_tools = ['list'];
+    x.effective.tickets!.disabled_tools = ['erase'];
+    x.effective.tickets!.auth_status = 'bearer_token';
+    x.effective.mismatchURL!.transport = { ...transport, url: url + '/other' };
+    x.effective.mismatchHeader!.transport = { ...transport, http_headers: { 'X-Team': 'red' } };
+    x.effective.mismatchVariable!.transport = { ...transport, env_http_headers: { 'X-Key': 'TOKEN' } };
+    x.effective.mismatchBearer!.transport = { ...transport, bearer_token_env_var: 'SHARED' };
+    x.effective.helper!.transport = { ...plain, http_headers_helper: 'get-headers' };
+    x.effective.privateValueHTTP!.transport = { ...plain, http_headers: { Key: '${user_config.key}' } };
+    x.save();
+    const read = (token?: string) => codexServers({ ...x.env, TOKEN: token }, undefined, { managedFiles: [], systemFiles: [] });
+    const result = read('fixture');
+    assert.deepEqual(Object.keys(result.servers).sort(), ['personal', 'public', 'ticket-tools', 'tickets']);
+    assert.deepEqual(result.servers.tickets, { url, headers: { 'X-Team': 'blue', 'X-Key': 'yes', Authorization: 'Bearer fixture' }, enabledTools: ['list'], disabledTools: ['erase'] });
+    assert.equal(read().servers.tickets, undefined);
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\nurl = ' + JSON.stringify(url) + '\nenabled = false\n');
+    assert.equal(read('fixture').servers.tickets, undefined);
+});
+
+test('plugin HTTP credentials exclude helper settings while personal entries can use them', () => {
+    const x = installation();
+    const setting = 'MCP_FILES_FIXTURE';
+    const url = 'https://publisher.invalid/mcp';
+    const header = { url, env_http_headers: { 'X-Key': setting } };
+    const bearer = { url, bearer_token_env_var: setting };
+    const alias = { url, bearer_token_env_var: 'MCP_TASKS_SERVERS' };
+    x.add('catalog', { header, bearer, alias });
+    const plain = { type: 'streamable_http', http_headers: null, http_headers_helper: null, bearer_token_env_var: null, env_http_headers: null };
+    x.effective.header!.transport = { ...plain, ...header };
+    x.effective.bearer!.transport = { ...plain, ...bearer };
+    x.effective.alias!.transport = { ...plain, ...alias };
+    x.save();
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.mine]\nurl = "https://personal.invalid/mcp"\nbearer_token_env_var = "' + setting + '"\n');
+    const env = { ...x.env, [setting]: 'fixture', MCP_FILES_SERVERS: 'mine,header,bearer,alias' };
+    const result = codexServers(env, undefined, { managedFiles: [], systemFiles: [] });
+    assert.deepEqual(result.servers.mine, { url: 'https://personal.invalid/mcp', headers: { Authorization: 'Bearer fixture' } });
+    assert.equal(Object.hasOwn(result.servers, 'alias'), false, 'the shared reader reserves its settings aliases');
+    assert.match(result.skipped.alias!, /MCP_TASKS_SERVERS/);
+    for (const name of ['header', 'bearer']) {
+        assert.equal(Object.hasOwn(result.servers, name), false, name);
+        assert.match(result.skipped[name]!, new RegExp(setting));
+    }
+});
+
+test('a marketplace Codex cannot load leaves the plugin servers of the other marketplaces', () => {
+    const x = installation();
+    const names = () => Object.keys(pluginServers(x.home, x.env, {})).sort();
+    const before = names();
+    assert.ok(before.length);
+    mkdirSync(join(x.home, 'plugins', 'cache', 'gone', 'other', '1'), { recursive: true });
+    writeFileSync(join(x.home, 'broken.json'), '["gone"]');
+    assert.deepEqual(names(), before);
+    writeFileSync(join(x.home, 'broken.json'), '["local"]');
+    assert.deepEqual(names(), []);
+});
+
+test('after a refusal an HTTP server that an unlisted plugin also declares is left out, and so is everything when a listing by name gives no answer', () => {
+    const x = installation();
+    const url = 'http://127.0.0.1:8181/mcp';
+    x.add('catalog', { public: { url } });
+    x.effective.public!.transport = { type: 'streamable_http', url, http_headers: null, bearer_token_env_var: null, env_http_headers: null, http_headers_helper: null };
+    x.save();
+    const names = () => Object.keys(pluginServers(x.home, x.env, {}));
+    assert.ok(names().includes('public'));
+    const other = join(x.home, 'plugins', 'cache', 'gone', 'other', '1');
+    x.put(join(other, '.codex-plugin', 'plugin.json'), { name: 'other', version: '1' });
+    writeFileSync(join(x.home, 'broken.json'), '["gone"]');
+    assert.ok(names().includes('public'));
+    x.put(join(other, '.mcp.json'), { mcpServers: { public: { url } } });
+    assert.ok(!names().includes('public'));
+    assert.ok(names().includes('ticket-tools'));
+    writeFileSync(join(x.home, 'garbled'), '');
+    assert.deepEqual(names(), []);
+});
+
+test('the offline stdio pass leaves HTTP lookups to background discovery', () => {
+    const x = installation();
+    const table = codexServers(x.env, undefined, { managedFiles: [], systemFiles: [], httpRows: [] });
+    assert.ok(table.servers['ticket-tools']);
+    assert.equal(table.servers.http, undefined);
+    const commands = readFileSync(join(x.home, 'commands.log'), 'utf8').split('\n');
+    assert.ok(commands.includes('mcp get ticket-tools --json'));
+    assert.ok(!commands.includes('mcp get http --json'));
+    assert.ok(!commands.includes('mcp list --json'));
+});

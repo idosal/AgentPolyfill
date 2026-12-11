@@ -17,7 +17,7 @@ from harness import World  # noqa: E402
 
 FIXTURE = HERE.parent / 'codex/test/fixture-files-server.mjs'
 TOKEN = 'the-token-in-the-config'
-NO, YES, MORE = 'Do not call it', 'Call it and save its files', 'Show the rest'
+NO, YES, MORE = 'Do not call it', 'Approve this file call', 'Show the rest'
 
 
 def questions(value):

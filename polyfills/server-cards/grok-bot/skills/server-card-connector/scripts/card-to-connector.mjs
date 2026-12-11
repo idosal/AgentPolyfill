@@ -1138,15 +1138,16 @@ async function oauthHint(fetch, url) {
   if (meta.issuer !== issuer) return { kind: "unknown", why: "the sign-in metadata names a different issuer" };
   return typeof meta.registration_endpoint === "string" ? { kind: "dynamic", issuer: shown } : { kind: "needs-client-id", issuer: shown };
 }
-function pasteText(card, c, oauth, cardFrom) {
+function pasteText(card, c, oauth, cardFrom, listedIn = []) {
   const title = plainText(card.title ?? card.name);
-  const lines = [
-    `${title} (${plainText(card.name)} ${plainText(card.version)}), from ${plainText(cardFrom)}.`,
+  const lines = [`${title} (${plainText(card.name)} ${plainText(card.version)}), from ${plainText(cardFrom)}.`];
+  if (listedIn.length) lines.push(`The site lists it in ${listedIn.map(plainText).join(" and ")}.`);
+  lines.push(
     "",
     "In Grok Bot: Connect apps \u2192 Add a custom connector \u2192 Remote HTTPS, then:",
     `  Name:  ${c.name}`,
     `  URL:   ${c.urlSecrets.length ? c.url.replace(REF, "<secret>") : c.url}`
-  ];
+  );
   if (c.urlSecrets.length) lines.push(`         (the URL holds a secret: type ${c.urlSecrets.join(" and ")} in place of <secret> yourself)`);
   if (!c.headers.length) lines.push("  Headers: none");
   for (const h of c.headers) lines.push(h.secret ? `  Header: ${h.name} = ${h.ask}   \u2190 type this value yourself; it is a secret` : `  Header: ${h.name} = ${h.value}`);
@@ -1246,8 +1247,8 @@ async function run(argv, fetchImpl = globalThis.fetch) {
       return { code: 1, out: error instanceof Error ? error.message : "Cannot draft this connector." };
     }
   }
-  if (a.json) return { code: 0, out: JSON.stringify({ card: { name: card.name, version: card.version, title: card.title }, from: s.cardFrom, connector: { name: c.name, url: c.url, transport: c.transport, headers: c.headers, urlSecrets: c.urlSecrets }, oauth, notes: c.notes }, null, 2) };
-  return { code: 0, out: pasteText(card, c, oauth, s.cardFrom) };
+  if (a.json) return { code: 0, out: JSON.stringify({ card: { name: card.name, version: card.version, title: card.title }, from: s.cardFrom, listedIn: s.listedIn, connector: { name: c.name, url: c.url, transport: c.transport, headers: c.headers, urlSecrets: c.urlSecrets }, oauth, notes: c.notes }, null, 2) };
+  return { code: 0, out: pasteText(card, c, oauth, s.cardFrom, s.listedIn) };
 }
 var self = process.argv[1] ?? "";
 if (/card-to-connector\.m?js$/.test(self)) {

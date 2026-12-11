@@ -32,8 +32,8 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 const SECTIONS = [
   ['Start', ['guide/introduction', 'guide/getting-started']],
   ['Polyfills', [...[...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1)), 'guide/files']],
-  ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/contributing', 'guide/community']],
-  ['Reference', ['guide/how-it-works', 'guide/security']],
+  ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/plugin-authors', 'guide/contributing', 'guide/community']],
+  ['Reference', ['guide/how-it-works', 'guide/security', 'guide/bundled-events', 'guide/bundled-copies']],
   ['Project', ['about']],
 ]
 

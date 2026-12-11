@@ -60,6 +60,21 @@ the app appears under the call, sized to fit the screen.
   it beside the chat where it keeps running, and **back to the chat** returns
   it. Apps that ask for those modes get them.
 
+## Servers shipped by plugins
+
+Version 0.1.7 supports installed, enabled plugin servers on Claude Code
+2.1.332 and later. Apps use the connected name `plugin:<plugin>:<server>`
+and the same permission rules and consent prompts as your other servers.
+When Claude uses a personal configuration entry for the same server, the
+app uses that entry.
+
+The mod accepts stdio, HTTP and SSE declarations from `.mcp.json`, inline
+manifest entries and JSON files inside the plugin. It skips private options,
+missing variables, computed headers, external paths and ambiguous names.
+It also skips its own servers, session-only plugin overrides and servers
+under a managed MCP policy. The [server limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/claude-code#servers-shipped-by-plugins)
+list the supported path and variable forms.
+
 Consent is set in `/config`:
 
 - **App tool calls** follow your permission rules by default, as Claude's own

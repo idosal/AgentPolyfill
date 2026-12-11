@@ -1,12 +1,10 @@
-// Bundles the plugin, with the shared client (../core), into plugin/dist/server.mjs: its MCP server and its
-// hooks, so the installed folder runs on its own. The bundle is committed;
-// `node build.mjs --check` (and the tests) fail when it is stale.
-//
-//   node build.mjs [file]    build the bundle, or into the file given
-//   node build.mjs --check   fail if the committed bundle is not what the sources build
+// Build the full plugin in plugin/dist and the standalone copy in bundle. Both outputs include their hooks.
+//   node build.mjs          build both installed entries
+//   node build.mjs [file]   build the full plugin into the file given
+//   node build.mjs --check  check the committed entries against their sources
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
@@ -21,11 +19,10 @@ const oneSdk = {
         b.onResolve({ filter: /^@modelcontextprotocol\/client/ }, (a) => (a.resolveDir === resolveDir ? undefined : b.resolve(a.path, { resolveDir, kind: a.kind })));
     }
 };
-const result = await build({
+const options = {
     absWorkingDir: root,
-    entryPoints: ['src/main.ts'],
-    outfile: out,
     write: !check,
+    define: { FILES_BUNDLE: 'false' },
     platform: 'node',
     format: 'esm',
     // Antigravity runs it with the Node on its PATH.
@@ -40,11 +37,13 @@ const result = await build({
     // Bundled CommonJS dependencies (cross-spawn) still require Node builtins.
     banner: { js: 'import { createRequire as __agentpolyfillRequire } from "node:module"; const require = __agentpolyfillRequire(import.meta.url);' },
     logLevel: check ? 'silent' : 'info'
-});
-if (check) {
-    if (result.outputFiles[0].text !== readFileSync(out, 'utf8')) {
-        console.error('plugin/dist/server.mjs is stale: run npm run build');
-        process.exit(1);
+};
+async function compile(entry, output) {
+    const result = await build({ ...options, entryPoints: [entry], outfile: output });
+    if (check && result.outputFiles[0].text !== readFileSync(output, 'utf8')) {
+        throw Error(relative(root, output) + ' is stale: run npm run build');
     }
-    console.log('the bundle is up to date');
 }
+await compile('src/main.ts', out);
+if (!given) await compile('src/bundle-main.ts', resolve(root, 'bundle/server.mjs'));
+if (check) console.log('the bundle is up to date');

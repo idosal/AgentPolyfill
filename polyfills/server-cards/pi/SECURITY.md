@@ -116,6 +116,20 @@ dialog activity in its normal session history.
 Run `pi mcp remove <name>` to remove the saved entry. Use `/reload` or start
 a new session to refresh an already running Pi after an external removal.
 
+## Bundled copy
+
+The copy offers read-only discovery for the exact origins its author lists in
+`bundle.json`. A combined copy serves the union of its enabled members' lists.
+Catalogs, page links and card requests stay on the origin of the lookup.
+Fetch omits credentials and refuses redirects. Lookups have no disk cache.
+
+The copy shows a shell-quoted `pi mcp add` command for a compatible remote.
+Only the person running that command can add the server. The copy never reads
+the person's MCP configuration, runs server commands or registers a server.
+The `cards preference <package>` control saves the person's answer under
+Pi's agent directory. Start Pi with `MCP_SERVER_CARDS_DISABLED=1` to disable
+the family for every plugin.
+
 ## Reporting
 
 Report privately through this repository's **Security → Report a

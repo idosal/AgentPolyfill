@@ -1,0 +1,26 @@
+import { expect, test } from 'claude-code/testing'
+declare const setTimeout: (fn: () => void, ms: number) => unknown
+
+test('the generated module serves seven tools and routes the card call', async ($, on) => {
+  const names: string[] = []
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_, e) => {
+    names.push(e.name)
+    return { value: { tool: 'mcp__weather__' + e.name } }
+  })
+  on('command.register', (_, e) => ({ value: { command: e.name } }) as never)
+  on('env.get', () => ({ value: undefined }))
+  on('store.get', () => ({ value: true }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data', CLAUDE_CODE_SESSION_ID: 'session' } }))
+  on('process.run', (_, e) => ({
+    value: { exitCode: 0, stderr: '', stdout: e.argv[0] === 'claude' ? '[]'
+      : e.argv.includes('--version') ? 'v22.0.0'
+      : JSON.stringify({ members: [{ name: 'weather', root: '/weather', data: '/data', folder: '/copy' }] }) },
+  }) as never)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (let attempt = 0; names.length < 7 && attempt < 100; attempt++) {
+    await new Promise<void>(resolve => setTimeout(resolve, 10))
+  }
+  expect(names.sort()).toEqual(['describe_card', 'get_event', 'list_event_types', 'list_watches', 'recent_events', 'unwatch_event', 'watch_event'])
+  expect((await $.tool.call({ tool: 'mcp__weather__describe_card' })).result).toBe('{"weather":"/data/mcp-server-cards/weather"}')
+})

@@ -9,7 +9,7 @@ the Events client the forms share, in [`../core`](../core)).
 
 ## The model
 
-An event is data from an MCP server you configured and granted to the plugin.
+An event is data from a profile or portable package server within the plugin's grants.
 The extension asks that it be handled with "the same caution as tool results":
 
 - What a server sent reaches the model only as a tool result, when it reads it
@@ -56,12 +56,13 @@ tool result from the same server could. How often is bounded, not prevented.
   watches where nobody is present, as you set them to, and a kept "session"
   or "always" answer covers its exact action in those runs too.
 - **Your servers, or only those you name.** The plugin connects to the
-  servers in the profile's `mcp_servers`, or, where its settings name some
-  (`plugins.entries.mcp-events.settings.servers`), only to those, and never to
+  eligible servers in the profile and enabled portable plugins. Where its settings name some
+  (`plugins.entries.mcp-events.settings.servers`), it connects only to those, and never to
   one in `settings.skip` or one that signs in through Hermes (`auth: oauth`).
   It leaves `events: true` servers to Hermes. Starting a watch still goes
-  through Hermes's approval. It reads the configuration again at each turn and tool
-  call, so a server you remove or leave to Hermes stops being used then.
+  through Hermes's approval. It checks server definitions at every turn, tool
+  call and wake. While a package server is active, it also checks for withdrawal
+  during idle sessions.
 - **Only its own profile.** Hermes keeps a profile's home, config and secrets
   in context variables. Every thread the plugin starts carries the caller's
   context, and the helper refuses to start outside the profile the plugin was
@@ -81,7 +82,8 @@ tool result from the same server could. How often is bounded, not prevented.
   gets an allowlist of the gateway's environment: the system's basics, what
   Node needs to reach a server (CA certificates, a proxy) and the plugin's
   own settings, and no key, token or credential under any other name. A local
-  server gets only the MCP SDK's default environment and its own `env`. The
+  server gets the MCP SDK's default environment, the active profile's
+  `HERMES_HOME` and its own `env`, which can override `HERMES_HOME`. The
   helper's log takes known secrets out; `helper-stderr.log`, what Node itself
   prints, doesn't.
 - **The line between the halves** is JSON per line, so no server text can
@@ -93,6 +95,40 @@ tool result from the same server could. How often is bounded, not prevented.
   to the watching session. A relay operator can read payloads. The gateway
   uses the relay configured for its profile or selected in its environment.
   See [webhook delivery](README.md#webhook-delivery).
+
+## Bundled copies
+
+A bundled copy serves the declaring owner's registered portable MCP servers.
+The owner name, installed paths and portable manifest bind the native entry
+to that package. A personal entry reserves its name even when disabled.
+Unknown inventory grants no servers. The owner's allowlist and exclusions
+apply alongside any server restrictions configured for the full plugin.
+Hermes's native Events handling, transport checks, watch approvals and
+webhook signature checks also apply.
+
+The copy needs permission to register its Events tools.
+For a plugin named `weather`, run `hermes config set plugins.entries.weather/runtime.allow_gateway_injection true`
+in a terminal using the plugin's Hermes profile. Its
+`/<name>-events` command can show the missing permission without starting a
+turn. The picker accepts answers only in local sessions where Hermes asks before
+approving actions and can deliver notifications to that session. The classic in-process CLI queues
+messages without checking their destination, so bundled delivery stays off there.
+Choosing **Not now** excludes the plugin's servers from bundled Events,
+including when another plugin's copy serves them. Only an explicit choice
+changes the saved answer.
+
+Combining trusts the elected publisher's installed Python and helper code
+with each participating owner's verified server definitions, headers, watch
+secrets, cursors and event payloads. Election compares version and owner
+name. Neither field authenticates code. Each service uses the declaring
+owner's injection permission and session key. The wake identifies the owner
+and the tool for reading the payload. Each owner's wake limits apply per session.
+
+Set `"combine": false` in the copied folder's `bundle.json` to keep this
+owner's servers, tools and state access with its own copy. All enabled
+in-process Python plugins still run with the gateway user's OS permissions.
+A separate copy isolates routing between cooperating publishers. OS isolation
+requires a separate process or profile with appropriate filesystem controls.
 
 ## Limits
 

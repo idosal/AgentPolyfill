@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "example-with-polyfill",
+  "version": "1.0.0",
+  "description": "Show a Muse Code notice for an optional MCP polyfill.",
+  "capabilities": {
+    "hooks": [
+      {
+        "id": "offer-polyfill",
+        "event": "SessionStart",
+        "command": ["node", "--disable-warning=ExperimentalWarning", "hooks/offer-polyfill.mjs"],
+        "timeoutMs": 6000
+      }
+    ]
+  },
+  "compat": {
+    "source": "native",
+    "manifestDir": ".muse-plugin"
+  }
+}

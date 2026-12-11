@@ -36,7 +36,7 @@ export default Plugin.define({
                     if (!choice) { action = 'decline'; break; }
                     if (last) {
                         if (question.input) {
-                            value = await ctx.ui.dialog.prompt({ title: 'Answer for the MCP server (JSON)' });
+                            value = await ctx.ui.dialog.prompt({ title: 'Your answer' });
                             if (value !== undefined && isCurrent(sessionID)) action = 'accept';
                         } else action = 'accept';
                     }

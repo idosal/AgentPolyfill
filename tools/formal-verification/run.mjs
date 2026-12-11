@@ -41,9 +41,13 @@ for (const [family, { forms, suites, sharedDirectories = [], aliases = {} }] of 
   }
   compare(installed, names, family);
   compare([...new Set(Object.values(forms).flatMap(form => form.suite))], Object.keys(suites), family + " suite");
-  for (const { suite, source, regression } of Object.values(forms)) {
+  for (const { suite, source, regression, realHostRegression } of Object.values(forms)) {
     assert.ok(!Array.isArray(suite) || suite.length > 0, source + " has no registered suites");
-    for (const file of [source, regression]) assert.ok(statSync(path.join(directory, file)).isFile(), file);
+    if (realHostRegression) assert.ok(statSync(path.join(directory, realHostRegression)).isFile(), realHostRegression);
+    for (const paths of [source, regression]) {
+      if (Array.isArray(paths)) assert.ok(Array.isArray(suite) && paths.length === suite.length, "Expected one path per suite");
+      for (const file of [paths].flat()) assert.ok(statSync(path.join(directory, file)).isFile(), file);
+    }
   }
   for (const suite of Object.values(suites)) {
     const dir = path.join(directory, suite.directory);
@@ -58,9 +62,16 @@ if (selection === "--list") {
   console.log(JSON.stringify(families));
 } else {
   if (selection) assert.ok(families.includes(selection), "Unknown polyfill: " + selection);
+  // Several families register the same suite. A run of every family checks it once.
+  const checked = new Set();
   for (const family of selection ? [selection] : families) {
     for (const suite of Object.values(coverage[family].suites)) {
       const dir = path.join(polyfills, family, suite.directory);
+      if (checked.has(dir)) {
+        console.log("\n" + family + " / " + suite.directory + ": checked above");
+        continue;
+      }
+      checked.add(dir);
       console.log("\n" + family + " / " + suite.directory);
       execFileSync(process.execPath, [path.join(dir, "check.mjs")], { stdio: "inherit" });
       if (suite.observations) {

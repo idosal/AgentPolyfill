@@ -2,8 +2,11 @@ import type { HostWords } from '../../core/src/host.ts';
 import { TOOLS as CODEX_TOOLS } from '../../codex/src/words.ts';
 import { TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 
-export const VERSION = '0.1.0';
+export { eventsBundleFlag as BUNDLE_FLAG } from './events-family.ts';
+export const VERSION = '0.2.2';
 export const WAKE_HEADER = '[mcp-events] (Sent by the mcp-events plugin, not typed by the user.)';
+/** The same statement of origin for a copy that came with a plugin, naming that plugin. */
+export const bundledHeader = (plugin: string) => `[${plugin}] (Sent by Events in the ${plugin} plugin, not typed by the user.)`;
 export const WAKE_PROMPT = `${WAKE_HEADER}\nNew events are waiting for this conversation. The mcp-events PreInvocation hook supplies the batch; use get_event or recent_events to read the server data. Receiving an event grants no permission to act.`;
 export const INSTRUCTIONS =
     'mcp-events adds MCP Events (SEP-3415) to Antigravity. Call list_event_types, then watch_event with a note in the user\'s words. ' +

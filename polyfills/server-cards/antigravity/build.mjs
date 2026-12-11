@@ -1,4 +1,4 @@
-// Builds the Antigravity plugin's one file, plugin/dist/server.mjs, from src/
+// Builds the full Antigravity plugin and its separate copy from src/
 // and the shared modules it imports (../claude-code/mod/hooks, ../codex/src),
 // bundled, never copied. The ARD plugin (polyfills/ard/antigravity) builds
 // the same way, through `build` below.
@@ -33,8 +33,8 @@ const testingKit = {
  * same sources the bundle is, with the host left at its defaults, as the
  * Codex form runs them.
  */
-export async function build({ esbuild, root, entry = 'src/main.ts', name, version, ruleTests = [] }) {
-  const server = resolve(root, 'plugin/dist/server.mjs')
+export async function build({ esbuild, root, entry = 'src/main.ts', output = 'plugin/dist/server.mjs', name, version, ruleTests = [] }) {
+  const server = resolve(root, output)
   const args = process.argv.slice(2)
   if (args.includes('--tests')) {
     const outDir = resolve(root, 'test/.build')
@@ -56,7 +56,7 @@ export async function build({ esbuild, root, entry = 'src/main.ts', name, versio
   const text = out.outputFiles[0].text
   const o = args.indexOf('--out')
   if (o >= 0) {
-    const dir = resolve(args[o + 1] ?? '.')
+    const dir = resolve(args[o + 1] ?? '.', output === 'plugin/dist/server.mjs' ? '.' : dirname(output))
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'server.mjs'), text)
     return
@@ -87,4 +87,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     // The shared discovery, validation, input and transport rules (the Claude Code form's tests).
     ruleTests: ['card', 'configure', 'discover', 'format', 'offer'].map(n => `../claude-code/mod/tests/${n}.test.ts`),
   })
+  if (!process.argv.includes('--tests')) {
+    const marker = JSON.parse(readFileSync(join(here, 'version.json'), 'utf8'))
+    await build({ esbuild, root: here, entry: 'src/bundled.ts', output: 'bundle/server.mjs', ...marker })
+  }
 }

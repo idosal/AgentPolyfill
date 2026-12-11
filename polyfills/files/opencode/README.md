@@ -11,17 +11,23 @@ terminal or window that shows the session.
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. OpenCode 2.4.1 doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. OpenCode 2.4.1 doesn't support the extension itself.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+Relative paths start in the current OpenCode project directory.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. Before asking, the plugin checks the argument’s accepted types and size limit, then reads the file locally to compute its SHA-256 digest. It shows the full resolved path and checks the digest again before sending. UNC paths, share URLs and paths containing a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops. An inspection error can reveal local path existence, kind or a size bound before a question appears. A separately approved file-free call can return earlier file contents or a credential that has left the session’s bounded redaction history.
 
 ## Install
 
 Requires OpenCode 2.4.1 or newer and Git. OpenCode runs the plugin, so you don't need
-Node. It is installed by name, not with AgentPolyfill's other OpenCode plugins, because
-the draft can change:
+Node.
 
 ```bash
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/files/opencode/plugin'
@@ -54,7 +60,7 @@ OpenCode's `mcp` configuration. Then ask for a file from it:
 |---|---|
 | `list_file_servers` | Lists your servers that offer the extension, with their tools, and the others with why each was left alone. |
 | `describe_file_tool` | Shows one tool's description and input schema. |
-| `call_file_tool` | Asks you, calls the tool once, saves the files it returns, and answers with the result and the paths. |
+| `call_file_tool` | Asks for approval, sends any local files, and reports where it saved each download. |
 
 OpenCode adds them in the `mcp_files` namespace. The plugin asks its own question, with
 the server, the tool, every argument, the limits and the folder. After a yes, the call is
@@ -63,7 +69,7 @@ OpenCode puts the model's call of that tool: a `deny` refuses it, and an `ask` a
 OpenCode's prompt.
 
 - **In the terminal** the question comes in parts that fit the window, and only the last
-  part offers "Call it and save its files". "Do not call it" is selected first, and Esc
+  part offers "Approve this file call". "Do not call it" is selected first, and Esc
   is a no.
 - **In OpenCode Desktop** it is a confirmation dialog, in a focused window that shows the
   session. This uses Desktop's experimental GUI plugin entry point.
@@ -117,6 +123,25 @@ OpenCode doesn't tell a plugin what it declares to a server, so it can't find ou
 
 [`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
 [`docs/conformance.md`](docs/conformance.md) has the checks.
+
+## Bundle Files in another plugin
+
+For OpenCode 2.4 or later, declare your plugin's MCP servers with
+`ctx.mcp.transform(...)`. From a checkout of AgentPolyfill, run
+`node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host opencode files`.
+Publish the files listed in [bundle-manifest.json](bundle-manifest.json) in
+`vendor/files`, together with the generated owner wrappers. They wrap your
+server and terminal exports with `withFiles` and `withFilesTerminal`, using
+the original server plugin's id. The terminal handles transfer questions.
+
+By default the copy starts without a setup question. Each transfer still needs
+approval in the session and permission for the server's original tool.
+The newest participating copy serves the combined list. Ties go to the first
+plugin id in name order. Set `"combine": false` in `vendor/files/bundle.json`
+to serve your plugin alone, or `"ask": true` for an initial terminal question.
+The bundled transfer was confirmed against OpenCode 2.4.1 through its session
+and permission APIs. The bundled dialog has not been checked by hand in the terminal.
+[Settings and storage for the installed copy](bundle/README.md)
 
 ## Development
 

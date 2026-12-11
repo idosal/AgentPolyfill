@@ -1,0 +1,121 @@
+{
+  "extension": "events",
+  "host": "claude-code",
+  "version": "0.10.2",
+  "folder": "vendor/events",
+  "files": [
+    {
+      "from": "mod/hooks/bundled.ts",
+      "to": "hooks/bundled.ts",
+      "sha256": "0d6e45907ad8d69e1e995a2437ebe5fda742b1d02ac6addfd34dda51839a50cd"
+    },
+    {
+      "from": "mod/hooks/runtime.ts",
+      "to": "hooks/runtime.ts",
+      "sha256": "faeae92189ba9cb4dcf5aa28f6ca5400a621256cda8521d98e09d94d43303c5b"
+    },
+    {
+      "from": "mod/hooks/tools.ts",
+      "to": "hooks/tools.ts",
+      "sha256": "c6852e14aaa72d8b95169a10d4be7b2d9eb6188e873b529bd9a0c5c3bc43288b"
+    },
+    {
+      "from": "mod/dist/helper.js",
+      "to": "dist/helper.js",
+      "sha256": "8a07d824b6bf6e985fa4c3be65a69cc84d16ea4a6041228d113a795b8edaaa65"
+    },
+    {
+      "from": "mod/dist/package.json",
+      "to": "dist/package.json",
+      "sha256": "b27dc95e9b8115c2d52deece143e775671d1407cbf09dfb4387add354d8b9be9"
+    },
+    {
+      "from": "mod/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "6171d3c767461fb98deec0e80250731a877ae131d2768c1a0430d22249544f6a"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "mod/hooks/settings.ts",
+      "to": "hooks/settings.ts",
+      "sha256": "3298d96ea153d42e86c03aec445ec83fd76b9e73c0fad7f6d24b08c31326e8aa"
+    },
+    {
+      "from": "mod/dist/claims.js",
+      "to": "dist/claims.js",
+      "sha256": "f4d0f18c30acf7f6087f1ee8dd54c8407c3a374499fee4784c21ebd421543f20"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "5fbf5be073f59404d67b4e84433322a4d74b43d49c089ab79d6d0ce6a40110c5"
+    },
+    {
+      "from": "mod/hooks/bundle-host.ts",
+      "to": "hooks/bundle-host.ts",
+      "sha256": "975ff080729aefc769062c5ce1eee0cbea4c5456cff6661239208659625d79f5"
+    },
+    {
+      "from": "mod/hooks/kit/bundle.ts",
+      "to": "hooks/kit/bundle.ts",
+      "sha256": "6f2cb9d159ff6e8b32497ecd1c0228d22030df59c386358ea42109d09e1a356d"
+    },
+    {
+      "from": "mod/hooks/kit/host.ts",
+      "to": "hooks/kit/host.ts",
+      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+    },
+    {
+      "from": "mod/hooks/kit/discovery.ts",
+      "to": "hooks/kit/discovery.ts",
+      "sha256": "1cb8daea4401ece0d4540485a79c63eaa80736d0c92ceafe14b7929905bad188"
+    },
+    {
+      "from": "mod/hooks/kit/layout.ts",
+      "to": "hooks/kit/layout.ts",
+      "sha256": "c0fa95dac04b25d677971f1ca9f0040c7853f5c2b40045fc982c5eebc865a177"
+    },
+    {
+      "from": "mod/hooks/kit/policy.js",
+      "to": "hooks/kit/policy.js",
+      "sha256": "72ee8cffb311c30ace19dbb1932c9de03502a46803e5c4cb17b0e80a1c79261f"
+    },
+    {
+      "from": "mod/hooks/kit/policy.d.ts",
+      "to": "hooks/kit/policy.d.ts",
+      "sha256": "53c92a0b5c8b656a3c156de85cf039b4d7b968a2c9c13b22a220a21e1428f5f4"
+    },
+    {
+      "from": "mod/hooks/family.js",
+      "to": "hooks/family.js",
+      "sha256": "abf749d434b6188a555283e17b4232131004515c413b97ee25d46d296bb7beb0"
+    },
+    {
+      "from": "mod/hooks/family.d.ts",
+      "to": "hooks/family.d.ts",
+      "sha256": "4e81b264d07681bd89b44828fb37926337f3b274b2f9b8d23a7648c00b8a33a1"
+    }
+  ],
+  "entry": {
+    "claudeHook": {
+      "file": "{folder}/hooks/bundled.ts",
+      "export": "register",
+      "as": "events",
+      "hooks": "registerHooks",
+      "plugins": "sessionPlugins"
+    }
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

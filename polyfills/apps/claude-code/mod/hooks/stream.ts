@@ -7,8 +7,25 @@ import { dropView, openView, saveViews } from './views'
 import { earlyCalls, ENGINE, modelContext, openings, partialArgs, ranCalls, seenCalls, state, views, withheldCalls } from './state'
 import { offerFullscreenSoon } from './fullscreen'
 import { terminalTheme } from './settings'
+import { permissionTool, pluginServer } from './plugin-servers'
+
+import { candidate, scope, serves } from './scope'
 
 const MCP_TOOL = /^mcp__(.+?)__(.+)$/
+
+async function toolParts($: EngineInterface, name: string) {
+  const match = MCP_TOOL.exec(name)
+  if (!match) return
+  let [, server, tool] = match
+  if (!server || !candidate(server) || !tool || server.startsWith('plugin:')) return
+  if (server.startsWith('plugin_')) {
+    if (tool.startsWith('_') || tool.includes('__')) return
+    const binding = await pluginServer($, server)
+    if (!binding) return
+    server = binding.name
+  }
+  return serves(server) ? { server, tool } : undefined
+}
 
 // The keys a tool call carries beside the tool's own arguments.
 const RESERVED = new Set(['tool', 'tool_use_id', 'consent', 'agentId', 'requestMeta'])
@@ -20,6 +37,7 @@ const PARTIAL_MS = 100
 type Writing = { id: string; json: string; sentAt: number; dirty: boolean }
 
 export function registerToolHooks(on: On) {
+  const mcp = scope ? /^mcp__plugin_/ : /^mcp__/
   // Where MCP tools are deferred, Claude loads one through ToolSearch a
   // moment before it calls it. A loaded tool with an app gets the helper,
   // its server's discovery and Chrome started now, so its view's first
@@ -43,15 +61,16 @@ export function registerToolHooks(on: On) {
   // tool runs). A call that fails to run is cancelled in the app. Only MCP
   // tools: a hook here would keep any tool it may match out of the
   // background.
-  on('tool.run', { tool: /^mcp__/ }, async ($, e, next) => {
-    const match = MCP_TOOL.exec(e.tool)
+  on('tool.run', { tool: mcp }, async ($, e, next) => {
     // A plugin's call ($.mcp.call: an app's own, through this plugin, or
     // another plugin's) comes back through these hooks too. It has no row of
     // its own and opens nothing: a view for it ran a hidden copy of the app,
     // approved, and took the input from the one on screen. Only the
     // engine's calls (the model's) open views.
-    if (!state.isActive || !match || !e.tool_use_id || next.origin.plugin !== ENGINE) return next(e)
-    const [, server = '', tool = ''] = match
+    if (!state.isActive || !e.tool_use_id || next.origin.plugin !== ENGINE) return next(e)
+    const match = await toolParts($, e.tool)
+    if (!match) return next(e)
+    const { server, tool } = match
     const id = e.tool_use_id
     // The session it runs in, before anything is awaited (see openViewNow).
     const epoch = state.epoch
@@ -96,9 +115,11 @@ export function registerToolHooks(on: On) {
     return ran
   })
 
-  on('tool.call', { tool: /^mcp__/ }, async ($, e, next) => {
+  on('tool.call', { tool: mcp }, async ($, e, next) => {
     // A plugin's call (see tool.run): nothing to track or tell the model.
     if (next.origin.plugin !== ENGINE) return next(e)
+    const scoped = scope && state.isActive ? await toolParts($, e.tool) : undefined
+    if (scope && !scoped) return next(e)
     if (e.tool_use_id) seenCalls.add(e.tool_use_id)
     const ran = await next(e)
     if (!state.isActive) return ran
@@ -121,9 +142,10 @@ export function registerToolHooks(on: On) {
       })
     }
     try {
-      const match = MCP_TOOL.exec(e.tool)
-      if (!match || ran.deny !== undefined || ran.isError) return ran
-      const [, server = '', tool = ''] = match
+      if (ran.deny !== undefined || ran.isError) return ran
+      const match = scoped ?? await toolParts($, e.tool)
+      if (!match) return ran
+      const { server, tool } = match
       const hasApp = await Promise.race([
         discover($, server).then((tools) => tool in tools, () => false),
         // A timer that can't run must not decide the race on its own.
@@ -132,7 +154,7 @@ export function registerToolHooks(on: On) {
           () => new Promise<boolean>(() => {}),
         ),
       ])
-      if (hasApp) {
+      if (hasApp && serves(server)) {
         return {
           ...ran,
           context: [
@@ -168,10 +190,15 @@ export function registerStreamHooks(on: On) {
         if (chunk.kind === 'tool') {
           // A new block: the ones before it are whole.
           flushAll()
-          const match = MCP_TOOL.exec(chunk.name)
-          if (match && chunk.id) {
+          if (MCP_TOOL.test(chunk.name) && chunk.id) {
+            const scoped = scope ? await toolParts($, chunk.name) : undefined
+            if (scope && !scoped) {
+              yield chunk
+              continue
+            }
             writing.set(chunk.index, { id: chunk.id, json: '', sentAt: 0, dirty: false })
-            void openEarly($, chunk.id, match[1] ?? '', match[2] ?? '')
+            const id = chunk.id
+            void (scoped ? Promise.resolve(scoped) : toolParts($, chunk.name)).then(match => match && openEarly($, id, match.server, match.tool))
           }
         } else if (chunk.kind === 'input') {
           const call = writing.get(chunk.index)
@@ -214,12 +241,13 @@ export function registerStreamHooks(on: On) {
 }
 
 /** The helper, discovery and Chrome, started for the MCP tools ToolSearch loaded that have an app. */
-function warmFor($: EngineInterface, names: readonly unknown[]) {
+async function warmFor($: EngineInterface, names: readonly unknown[]) {
   const byServer = new Map<string, string[]>()
   for (const name of names) {
-    const match = typeof name === 'string' ? MCP_TOOL.exec(name) : null
-    const [, server = '', tool = ''] = match ?? []
-    if (!server || state.serversWithApps.get(server) === false) continue
+    const match = typeof name === 'string' ? await toolParts($, name) : undefined
+    if (!match) continue
+    const { server, tool } = match
+    if (state.serversWithApps.get(server) === false) continue
     byServer.set(server, [...(byServer.get(server) ?? []), tool])
   }
   for (const [server, tools] of byServer) {
@@ -245,7 +273,7 @@ function prewarm($: EngineInterface, server: string, tool: string, likely: boole
   return usedByClaudeCode($, server)
     .then((used) => {
       if (!used) return
-      if (!likely) return helper($, '/prewarm', {})
+      if (!likely) return helper($, '/prewarm', scope ? { server } : {})
       return terminalTheme($).then((theme) => helper($, '/prewarm', { server, tool, theme }))
     })
     .catch(() => {})
@@ -270,7 +298,7 @@ async function openEarly($: EngineInterface, id: string, server: string, tool: s
   try {
     if (!(tool in (await discover($, server)))) return
     const verdict = await $.tool
-      .check({ tool: `mcp__${server}__${tool}`, input: {} })
+      .check({ tool: permissionTool(server, tool), input: {} })
       .catch(() => ({ decision: 'ask' as const }))
     $.ui.log(`mcp-apps-cli: ${server}/${tool} as Claude writes it: ${verdict.decision}`, { to: 'debug' })
     if (verdict.decision === 'deny') return

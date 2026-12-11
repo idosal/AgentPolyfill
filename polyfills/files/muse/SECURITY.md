@@ -3,10 +3,10 @@
 ## Consent
 
 Muse Code starts the MCP server over stdio and delivers events to the plugin's two
-approved hooks. The first call returns the exact question and a phrase. The
-`PostToolUse` hook displays both when the completed call returned that question and phrase. Only a `UserPromptSubmit`
+approved hooks. The first call returns the question and a display reference. Only the display hook emits the approval phrase. The
+`PostToolUse` hook checks the reference and question digest and records a successful write of the whole question and phrase. Only a `UserPromptSubmit`
 event for the session can approve it. The whole prompt must equal the phrase after
-trimming and collapsing whitespace. Other text leaves a pending question open and
+trimming and collapsing whitespace. An explicit decline clears a pending question. Other text
 withdraws an approved one. Repeating an approved phrase grants no additional use.
 
 A yes covers the SHA-256 digest of the displayed question, the selected upstream entry
@@ -41,10 +41,9 @@ checks registered PIDs with signal 0 in the approval transaction. A missing PID
 an approval as given under a live server. A startup database error withdraws the
 profile's permits and prevents that startup from serving calls.
 
-An open row contains the session, question and arguments, phrase, issue time,
+An open row contains the session, question digest, display reference, display status, phrase, issue time,
 binding digest, approval state and, for a yes given while a server was alive, its
-instance ID. Upgrading the previous database discards approvals of unknown origin
-and retains unanswered questions and issued codes. Spending, revocation and purge delete
+instance ID. Upgrading retires all earlier phrases and retains the history of issued codes. Spending, revocation and purge delete
 the row. Each running server sweeps expired rows every 15 minutes. An unsuccessful
 write can leave an unusable row until replacement, cleanup or restart.
 
@@ -71,7 +70,10 @@ in a separate destination remain there.
 
 - Muse's own approval of the plugin tool still applies. For upstream tools the typed
   phrase authorizes the plugin's separate connection.
-- An absent selection file permits every eligible user connection. Names restrict discovery
+- An absent selection file permits eligible user connections and native plugin servers.
+  Each plugin server requires a current Muse approval for its installed definition.
+  The Files plugin excludes its own servers. The typed phrase binds the selected
+  connection and Files checks its eligibility again before dispatch. Names restrict discovery
   to those entries. An empty selection permits none. Project overrides, Muse-managed sign-ins, entries requiring
   host environment substitution and connections under enterprise management are
   excluded. Local servers receive the MCP SDK's default environment and their configured
@@ -85,3 +87,21 @@ in a separate destination remain there.
 
 Use this repository's private **Security → Report a vulnerability** form on GitHub
 and identify `mcp-files` for Muse Code.
+
+## Bundled copies
+
+The Muse bundle kit checks the approved server, prompt hook and question hook
+for each declaring plugin. Its inventory excludes personal connections,
+shadowed entries and other copy launchers. Files restricts each session to the
+owners it claimed and checks the current inventory again before spending a yes.
+
+Muse qualifies the call tool with the serving plugin and its `files-copy`
+capability. Only that tool’s completed call can display its pending question.
+The phrase includes the declaring plugin’s native server ID. Each owner has a
+separate `files-confirmation.sqlite`, permit directory and downloads folder in
+its own Muse data directory under `mcp-files/`. The approval binds the serving
+and declaring plugins, server table, Files settings, session and complete question.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

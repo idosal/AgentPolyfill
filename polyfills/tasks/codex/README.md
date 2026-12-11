@@ -45,7 +45,7 @@ You need:
 - **Codex 0.172 or newer.** Checked in Codex 0.172.0.
 - **Node 20 or newer** on the PATH Codex runs with.
 - **An MCP server that offers the Tasks extension** on protocol revision
-  2026-07-28, in your `config.toml`. Checked with FastMCP 4.2.6
+  2026-07-28, in your `config.toml` or an enabled plugin. Checked with FastMCP 4.2.6
   (`fastmcp[tasks]`, tools marked `task=True`) only. Others that say they serve
   it: the Rust SDK ([rmcp PR 1020](https://github.com/modelcontextprotocol/rust-sdk/pull/1020)),
   the C# SDK's [`ModelContextProtocol.Extensions.Tasks`](https://csharp.sdk.modelcontextprotocol.io/v2/concepts/tasks/tasks.html),
@@ -64,7 +64,7 @@ local task state is in `~/.codex/mcp-tasks/`.
 | Install | `Added marketplace agent-polyfill`, then `Added plugin mcp-tasks`. | Nothing is installed. |
 | Node | Nothing. | Codex reports that the `mcp-tasks` MCP server failed to start. Nothing else changes. |
 | A server that offers Tasks | Ask Codex which of your servers can run tasks. `list_task_servers` names them with their tools, and names every other server with the reason it was left alone. | It says none offers the extension. Your servers work in Codex as before. |
-| Codex wants a long tool | First Codex's own approval for the plugin's `start_task` tool, showing the server, the tool and the arguments. Then the plugin's question, in Codex's form: `Start a task on the MCP server "<server>"?`, with the tool, every argument, and "Start it" or "Do not start it". | "Do not start it", closing the form, or Codex declining for you (`codex exec`, the approval policy `never`): nothing is sent to the server. |
+| Codex wants a long tool | Codex displays the plugin’s required start form. It asks `Start a task on the MCP server "<server>"?`, with the tool, every argument, and "Start it" or "Do not start it". | Declining or closing the form leaves the job unstarted. The same applies when Codex declines in an unattended session. |
 | The server answers at once | Codex gets the result straight away, as from any tool. | |
 | The server starts a task | Codex says the task's id (`t-` and six hex digits) and carries on. The plugin follows the task at the pace the server asks for. | |
 | The task finishes | The idle session wakes, at most once a minute about the same task and 30 times an hour in all, with a line from the plugin: `[mcp-tasks] (Sent by the mcp-tasks plugin, not typed by the user.) Task t-628380 on fm has finished (completed); get_task_result t-628380 returns its result.` Codex reads the result and goes on. | If Codex isn't running the session's plugin then, the line comes when it next does ([Limits](#limits)). |
@@ -118,12 +118,53 @@ stopped. Keep `tasks.json` to resume the tasks.
 | `enabled = false` | Left alone. |
 | A server that offers tasks only in the form from the 2025-11-25 specification (`params.task`, `tasks/result`, a top-level `tasks` capability), such as FastMCP 3 or ToolUniverse | Left alone, and named as such in `list_task_servers`. |
 | Where your organisation manages Codex's MCP servers (`requirements.toml`, a managed profile) | The plugin connects to none, because it can't apply that policy. |
-| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none: it reads only your own `config.toml`, so it could miss an `enabled = false` or a tool list there. |
+| Where a system-wide `/etc/codex/config.toml` says anything about MCP servers | The plugin connects to none because that file may restrict a server or its tools. |
 
-Codex's own tool rules for a server, `enabled_tools` and `disabled_tools`, are
-honoured: a tool Codex wouldn't offer isn't started here either. They are read
-from your `config.toml` only: not from a trusted project's `.codex/config.toml`,
-or from `-c` on Codex's command line, which the plugin can't see.
+### Servers shipped by plugins
+
+Plugin discovery requires Codex 0.172.0 or later with the CLI on the
+helper's PATH. The inventory format was checked in Codex 0.172.0.
+The helper reads the configured marketplaces with `codex plugin marketplace
+list --json` and asks Codex for installed and enabled plugins by marketplace
+name. Local listings work before Codex has fetched the account catalog. For
+a cached account plugin, the helper waits for Codex to confirm its installation
+in the background before using its servers. It reads each enabled plugin's cached
+`.codex-plugin/plugin.json`. Its relative `mcpServers` path selects the JSON
+file. The default is `.mcp.json`. Inline declarations are skipped. The helper
+matches the server key and transport against `codex mcp get <key> --json`.
+For HTTP it also checks the transport and sign-in status in the background with
+`codex mcp list --json`. A personal entry reserves its name, even when disabled.
+A personal copy with the same command, arguments, working directory and
+environment keeps its configured name and permissions. A personal HTTP entry
+reserves its URL even under a different name or when disabled.
+
+A plugin declares Streamable HTTP with `url` in its MCP file. It can set
+`http_headers`, `env_http_headers` and `bearer_token_env_var`. The URL,
+headers and variable names must match the effective transport. The helper
+uses credential variables only when Codex passes them to it. A plugin server
+that names `CODEX_HOME` or an `MCP_TASKS_` setting as an HTTP credential is skipped.
+Personal server entries can use those variables. The helper skips HTTP
+header commands and servers that require a sign-in held by Codex.
+
+For stdio, set `cwd` to `"."` or a directory inside the plugin. An omitted `cwd` means
+the session directory, which the helper cannot recover. The helper skips
+remote environments, host sign-ins, ambiguous names, manifest and launch paths
+outside the installed copy, and declarations containing `${...}`.
+It also skips a server that is another polyfill's bundled copy.
+Codex leaves `${PLUGIN_ROOT}` literal. Every `env_vars` name must be available
+to the helper and distinct from names in the server's `env` table. Entries
+that Codex cannot verify within the five-second discovery window are skipped.
+Codex refuses the plugin listing when it cannot load one configured
+marketplace. The helper then lists the plugins of each plugin-cache folder by
+name, within five more seconds, and leaves out the plugins of those Codex
+cannot list. It also leaves out an HTTP server that a plugin cached under a
+refused marketplace declares too. It finds no plugin servers when a listing
+by name gives no answer or a refused marketplace inventory would require more than 64 named lookups.
+The helper applies the effective `enabled_tools` and `disabled_tools` lists.
+Task approval and server filters apply to both sources. `MCP_TASKS_CONFIG`
+replaces both sources. Project-only and command-line settings are outside
+the helper's configuration scope.
+[Codex plugin format](https://developers.openai.com/plugins/build/plugins)
 
 A task stays with the server it started on. If the server of that name in your
 config is later reached some other way (another address or command), the
@@ -139,7 +180,7 @@ Set these in the environment Codex starts with.
 | `MCP_TASKS_OFF=1` | The plugin does nothing: no tools, no connections. |
 | `MCP_TASKS_SERVERS=a,b` | Only these servers. |
 | `MCP_TASKS_SKIP=a,b` | Never these servers. |
-| `MCP_TASKS_CONFIG=<file>` | Read servers from this TOML or JSON file instead of `config.toml`. |
+| `MCP_TASKS_CONFIG=<file>` | Use this TOML or JSON file as the only server source. |
 | `MCP_TASKS_STATE=<dir>` | Keep tasks here instead of `~/.codex/mcp-tasks`. |
 | `MCP_TASKS_CODEX_BIN=<path>` | The `codex` to wake sessions with. |
 | `MCP_TASKS_CODEX_REMOTE=<addr>` | Wake through this app server (`ws://…`, `unix://…`), as `codex --remote` does. |
@@ -184,8 +225,9 @@ restart. What doesn't, and what in Codex would close each:
   and honours `enabled_tools` and `disabled_tools`, but no other rule Codex
   may have for that tool. Codex's hooks (`PreToolUse`, `PostToolUse`) on the
   server's tool (`mcp__<server>__…`) never see the call; only `start_task`'s
-  would. You see two questions per start: Codex's approval of `start_task`,
-  which shows the same server, tool and arguments, and then the plugin's.
+  would. Codex displays the plugin’s form once for `start_task` and displays the
+  publisher’s question for `provide_task_input`. Its other five tools keep
+  Codex’s own approval.
   - *Would close it:* Tasks in Codex itself; or a way for a plugin to send a
     request over Codex's own connection, with Codex's approval, and see the
     raw result (changes 1 and 4 in [What hosts would need to
@@ -220,8 +262,9 @@ restart. What doesn't, and what in Codex would close each:
   the question shows every argument exactly as it would be sent, each
   character you couldn't see written as `\u{…}`, and nothing is cut.
 - **Wakes have a budget:** one a minute about the same task, 30 an hour for a
-  session, as for Events. A task that asks a question and then finishes wakes
-  the session the second time a minute after the first.
+  session, as for Events. An answer to a task's question clears that task's
+  minute, so a task that finishes once it has its answer wakes the session at
+  once.
 - **A task id must be visible ASCII, up to 512 characters,** because it goes
   in an `Mcp-Name` header. The spec sets no limit; such a task is refused.
 - **The earlier form isn't accepted.** Servers that speak only the
@@ -305,3 +348,24 @@ alone on its PATH, and checks that.
 
 Apache-2.0. The bundle includes third-party code under its own licences:
 [`plugin/THIRD_PARTY_LICENSES.txt`](plugin/THIRD_PARTY_LICENSES.txt).
+
+## Bundle Tasks in another plugin
+
+From an AgentPolyfill checkout, run the setup command with your Codex plugin directory.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host codex tasks
+```
+
+The command copies the five files in [the manifest](bundle-manifest.json) to
+`lib/tasks/` and registers `<plugin>-tasks` in the plugin's MCP configuration.
+The owner name comes from `.codex-plugin/plugin.json`. The names `mcp` and
+`mcp-tasks` are reserved. Add any credential variables your servers need to the
+Tasks launcher's `env_vars` and set their values where Codex starts.
+
+The seven Tasks tools serve the participating plugins' effective local stdio and
+Streamable HTTP servers. Codex asks before each task starts. The newest eligible
+copy serves the group, with plugin name breaking version ties. Set `"combine": false`
+in `lib/tasks/bundle.json` for separate tools and task storage. Set `"ask": true`
+to ask before this plugin participates. The installed [README](bundle/README.md)
+explains session storage and the per-plugin settings command.

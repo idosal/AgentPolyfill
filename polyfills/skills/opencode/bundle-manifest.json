@@ -1,0 +1,57 @@
+{
+  "extension": "skills",
+  "host": "opencode",
+  "version": "0.1.1",
+  "folder": "vendor/skills",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "610910eec56ab09f5fb032c28cb62c06902e713a08dd0a4d5147cd9ad891adab"
+    },
+    {
+      "from": "bundle/bundled.mjs",
+      "to": "bundled.mjs",
+      "sha256": "d9a00bb6aa99638876c7585abd459af8b4cece92137f8fb76bdae119ce658578"
+    },
+    {
+      "from": "bundle/terminal.mjs",
+      "to": "terminal.mjs",
+      "sha256": "74014083adda3980215aeb0b28891c44bec752b3a493aef1b3dbf56ec8a17ba7"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "bdc2a8a31b496e9d2973dac4c22cb404a3a3136fd54719c6e5cdf42f10f1e137"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "411309233e222ebe159413a0413df27154e223f6ce6dc8e37c360282e192430c"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withSkills"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withSkillsTerminal"
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { askTyped, CONFIRM_TTL_MS, confirmFromPrompt, consume, openQuestion, purge, registerServer, sweep, unregisterServer } from '../src/confirm.ts';
+import { ASK_AGAIN, displayRequest, showQuestion, askTyped, CONFIRM_TTL_MS, confirmFromPrompt, consume, openQuestion, purge, registerServer, sweep, unregisterServer } from '../src/confirm.ts';
 
 const hash = s => createHash('sha256').update(s).digest('hex');
 const question = 'Export the October orders?';
@@ -51,16 +51,16 @@ export function observe(scratch) {
             const server = { liveServer, epoch, origin };
             if (!q) return { phase: 'empty', code: 0, binding: 0, permit: false, expired: false, lock, ...server };
             const binding = bindings.indexOf(q.binding) + 1;
-            assert.ok(binding && q.question === requests[binding - 1][0]);
+            assert.ok(binding && q.question === hash(requests[binding - 1][0]));
             const code = q.code - digits(0);
             assert.ok(reserved.includes(code));
             assert.equal(q.phrase, 'save shop orders ' + q.code);
             const permit = existsSync(marker) && readFileSync(marker, 'utf8') === String(q.code);
-            return { phase: q.approved ? 'approved' : 'pending', binding, code, permit, expired: now > q.issued + CONFIRM_TTL_MS, lock, ...server };
+            return { phase: q.approved ? 'approved' : q.shown ? 'shown' : 'pending', binding, code, permit, expired: now > q.issued + CONFIRM_TTL_MS, lock, ...server };
         }
         const trace = [{ state: state() }];
         const step = (action, params = []) => trace.push({ action, ...(params.length ? { params } : {}), state: state() });
-        function ask(k = 1) {
+        function ask(k = 1, show = true) {
             const [text, policy] = requests[k - 1];
             // Retry every prior code on issue, including ones cleared by a sweep or purge.
             const candidates = [...reserved, reserved.length + 1];
@@ -80,16 +80,21 @@ export function observe(scratch) {
             const c = +result.pending.split(' ').at(-1) - digits(0);
             const repeat = reserved.includes(c);
             if (!repeat) reserved.push(c);
-            assert.deepEqual(openQuestion(base, session, clock), { question: text, phrase: result.pending });
+            assert.deepEqual(openQuestion(base, session, clock), { questionHash: hash(text), phrase: result.pending, reference: result.reference });
             step(repeat ? 'Prepare' : 'Issue', repeat ? [k] : [k, c]);
+            if (show && state().phase === 'pending') {
+                assert.ok(showQuestion(base, session, displayRequest(text, result.reference), () => {}, clock));
+                step('Show');
+            }
             return c;
         }
         function say(c, on = true) {
             const before = state();
             const text = c ? '  save \tshop  orders ' + digits(c) + '  ' : 'cancel';
             const yes = confirmFromPrompt(base, session, text, on, clock);
-            const accepts = !writer && on && before.phase === 'pending' && before.permit && !before.expired && before.code === c;
-            assert.equal(yes, accepts ? requests[before.binding - 1][0] : undefined);
+            const accepts = !writer && on && before.phase === 'shown' && before.permit && !before.expired && before.code === c;
+            const unseen = on && before.phase === 'pending' && before.code === c;
+            assert.equal(yes, accepts ? 'shop / orders' : unseen ? ASK_AGAIN : undefined);
             step(writer ? 'Withdraw' : 'Prompt', writer ? [] : [c, on]);
         }
         function dispatch(c, policy = 'current') {
@@ -132,7 +137,7 @@ export function observe(scratch) {
         });
         traces.push(trace);
     }
-    scenario(s => { const c = s.ask(); s.ask(); s.say(0); s.deadline(false); s.say(c); s.say(c); s.dispatch(s.ask()); s.dispatch(c); });
+    scenario(s => { const c = s.ask(); s.ask(); s.deadline(false); s.say(c); s.say(c); s.dispatch(s.ask()); s.dispatch(c); });
     scenario(s => { const c = s.ask(); s.say(c); s.say(0); s.say(c); s.ask(); });
     scenario(s => { const c = s.ask(); s.say(c); s.say(c, false); s.say(c); s.ask(); });
     scenario(s => { const c = s.ask(); s.deadline(true); s.say(c); s.ask(); });
@@ -153,5 +158,7 @@ export function observe(scratch) {
     scenario(s => { s.say(s.ask()); s.hold(); s.purge(); s.release(); s.ask(); });
     scenario(s => { s.start(); const c = s.ask(); s.stop(); s.say(c); s.start(); s.dispatch(s.ask()); s.dispatch(c); });
     scenario(s => { s.start(); const c = s.ask(); s.say(c); s.stop(); s.start(); s.dispatch(c); s.ask(); });
+    scenario(s => { const c = s.ask(); s.ask(1, false); s.say(c); s.dispatch(c); });
+    scenario(s => { const c = s.ask(1, false); s.say(c); s.dispatch(c); });
     return traces;
 }

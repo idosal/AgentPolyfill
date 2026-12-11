@@ -17,7 +17,7 @@ test('Desktop asks only for the session it shows, in a focused window, and a no 
     const rpc = {
         events: { on(name: string, handler: (event: unknown) => Promise<void>) { events.set(name, handler); return () => events.delete(name); } },
         async pending() { return pendingTicket ? { ticket: pendingTicket } : {}; },
-        async question() { return { title: 'Save files from an MCP server', message: 'Call export_orders on the MCP server "shop"…', proof: 'one-use' }; },
+        async question() { return { title: 'Save files from an MCP server', message: 'Call export_orders with ||draft||, **stars**, [x](y) and ```', proof: 'one-use' }; },
         async reply(answer: Record<string, unknown>) { answers.push(answer); }
     };
     let current = { id: 'a', visit: {}, directory: '/p', server: { client: { rpc: () => rpc } } };
@@ -58,5 +58,5 @@ test('Desktop asks only for the session it shows, in a focused window, and a no 
     switchWhileOpen = true;
     await send('a');
     assert.deepEqual(answers.map((x) => x.action), ['decline', 'accept', 'accept', 'cancel']);
-    assert.deepEqual(JSON.parse(JSON.stringify(shown[0])), { title: 'Save files from an MCP server', description: 'Call export_orders on the MCP server "shop"…', confirm: 'Call it and save its files', cancel: 'Do not call it', danger: true } as never);
+    assert.deepEqual(JSON.parse(JSON.stringify(shown[0])), { title: 'Save files from an MCP server', description: '````\nCall export_orders with ||draft||, **stars**, [x](y) and ```\n````', confirm: 'Approve this file call', cancel: 'Do not call it', danger: true } as never);
 });

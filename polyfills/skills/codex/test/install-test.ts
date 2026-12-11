@@ -23,7 +23,7 @@ after(() => running.forEach((c) => c.kill()));
  * test's own home folder: HOME, and on Windows USERPROFILE.
  */
 const CODEX_ENV = ['PATH', 'USER', 'SHELL', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'SystemRoot', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC', 'PATHEXT'];
-const codexEnv = (home: string): Record<string, string> => ({ ...Object.fromEntries(CODEX_ENV.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))), HOME: home, USERPROFILE: home });
+const codexEnv = (home: string, tmp: string): Record<string, string> => ({ ...Object.fromEntries(CODEX_ENV.flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))), HOME: home, USERPROFILE: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp });
 
 /**
  * `node ./dist/helper.js`, as .mcp.json says. Node before 20.19 takes a .js file for CommonJS unless a
@@ -57,12 +57,12 @@ function homes() {
     mkdirSync(codexHome, { recursive: true });
     const cfg = f.config;
     writeFileSync(join(codexHome, 'config.toml'), `[mcp_servers.docs]\ncommand = ${JSON.stringify(cfg.command)}\nargs = ${JSON.stringify(cfg.args)}\nenv = { FIXTURE_SCENARIO = ${JSON.stringify(cfg.env!.FIXTURE_SCENARIO)}, FIXTURE_LOG = ${JSON.stringify(cfg.env!.FIXTURE_LOG)} }\n`);
-    return { home, codexHome, f };
+    return { home, codexHome, f, tmp: temp() };
 }
 
 describe('installed by Codex', () => {
     test('the stubs survive the plugin folder being copied afresh, as a marketplace update does', async () => {
-        const { home, codexHome } = homes();
+        const { home, codexHome, tmp } = homes();
         const installed = join(codexHome, 'plugins', 'cache', 'agent-polyfill', 'mcp-skills', VERSION);
         const install = () => {
             rmSync(installed, { recursive: true, force: true });
@@ -70,7 +70,7 @@ describe('installed by Codex', () => {
         };
         install();
         // Started as Codex starts it: from the installed folder, with a small environment, no overrides.
-        const env = codexEnv(home);
+        const env = codexEnv(home, tmp);
         const helper = spawn(process.execPath, START, { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
         running.push(helper);
         helper.stdin!.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: { elicitation: { form: {} } }, clientInfo: { name: 'codex-mcp-client', version: '0.172.0' } } })}\n`);
@@ -92,10 +92,10 @@ describe('installed by Codex', () => {
         // On an app-server daemon that kept the plugin's tool list from an earlier session, Codex
         // starts the plugin's server only at its first tool call (can_defer_stdio_startup in
         // codex-rs/config/src/mcp_types.rs). Asking Codex to list the served skills is that call.
-        const { home, codexHome } = homes();
+        const { home, codexHome, tmp } = homes();
         const installed = join(codexHome, 'plugins', 'cache', 'agent-polyfill', 'mcp-skills', VERSION);
         cpSync(join(ROOT, 'mod'), installed, { recursive: true });
-        const env = codexEnv(home);
+        const env = codexEnv(home, tmp);
         const helper = spawn(process.execPath, START, { cwd: installed, env, stdio: ['pipe', 'pipe', 'ignore'] });
         running.push(helper);
         let buf = '';
@@ -128,11 +128,25 @@ describe('installed by Codex', () => {
 
     const codex = spawnSync('codex', ['--version'], { encoding: 'utf8' }).status === 0 ? 'codex' : undefined;
     test('in Codex itself: the installed plugin\'s stubs stay through a reinstall, and a new session lists them', { skip: codex ? false : 'codex is not installed here', timeout: 180_000 }, async () => {
-        const { home, codexHome } = homes();
+        const { home, codexHome, f, tmp } = homes();
         const project = join(temp(), 'project');
         mkdirSync(project, { recursive: true });
-        const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome };
+        const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
         const run = (...args: string[]) => execFileSync(codex!, args, { env, cwd: project, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
+        const publisher = join(project, 'publisher');
+        mkdirSync(join(project, '.agents', 'plugins'), { recursive: true });
+        mkdirSync(join(publisher, '.codex-plugin'), { recursive: true });
+        writeFileSync(join(project, '.agents', 'plugins', 'marketplace.json'), JSON.stringify({
+            name: 'local-fixture', plugins: [{ name: 'publisher', source: { source: 'local', path: './publisher' }, category: 'Developer Tools' }]
+        }));
+        writeFileSync(join(publisher, '.codex-plugin', 'plugin.json'), JSON.stringify({ name: 'publisher', version: '1.0.0', description: 'Served skills' }));
+        cpSync(f.config.args!.at(-1)!, join(publisher, 'server.ts'));
+        writeFileSync(join(publisher, '.mcp.json'), JSON.stringify({ mcpServers: {
+            docs: { command: 'node', args: ['--no-warnings', './server.ts'], cwd: '.', env: f.config.env }
+        } }));
+        writeFileSync(join(codexHome, 'config.toml'), '');
+        run('plugin', 'marketplace', 'add', project);
+        run('plugin', 'add', 'publisher@local-fixture');
         run('plugin', 'marketplace', 'add', REPO);
         run('plugin', 'add', 'mcp-skills@agent-polyfill');
         // An app-server holds its sessions' MCP servers, as the daemon does; no turn, so no model is

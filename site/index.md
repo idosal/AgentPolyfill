@@ -3,11 +3,11 @@ layout: home
 markdownStyles: false
 titleTemplate: false
 title: AgentPolyfill
-description: "Host-by-host support for MCP Events, Skills, Server Cards, Apps and Tasks, plus ARD discovery."
+description: "Use the latest agentic protocols wherever your users are: bundle AgentPolyfill into your plugin, or install it in your agent. MCP Events, Apps, Skills, Tasks, Server Cards and Files, and ARD."
 hero:
   name: AgentPolyfill
-  text: Polyfills for agent protocols
-  tagline: Run the latest agent protocols and extensions in the clients you already use, before they support them.
+  text: Use the latest agentic protocols wherever your users are
+  tagline: Bundle it into your plugin, or install it in your agent.
   image:
     light: /mark-light.svg
     dark: /mark-dark.svg

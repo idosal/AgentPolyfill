@@ -1,0 +1,54 @@
+# Pushing the tag cli-v<package version> publishes agentpolyfill, the setup
+# command in examples/plugin-with-polyfill, to npm with provenance. The
+# published package reads its setup files from that tag. On npmjs.com the
+# package must name this workflow as its trusted publisher, so no token is
+# stored here. A version that is already on npm is left as it is.
+name: "agentpolyfill: publish CLI"
+
+on:
+  push:
+    tags: ["cli-v*"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: cli-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/plugin-with-polyfill
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the release tag
+        run: node -e "if (process.env.GITHUB_REF_NAME !== 'cli-v' + require('./package.json').version) throw Error('The tag must be cli-v and the package version.')"
+      - name: Check that npm can publish without a token
+        run: node -e "const [a, b, c] = process.argv[1].split('.').map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) throw Error('Trusted publishing needs npm 11.5.1 or later. This is npm ' + process.argv[1] + '.')" "$(npm --version)"
+      # One test compiles a generated hooks module with the Events adapter's TypeScript.
+      - name: Install the packages the tests read
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix ../../polyfills/events/claude-code
+      - name: Run the setup command's tests
+        run: node --test test/add-polyfill.test.mjs
+      - name: See whether this version is on npm
+        id: npm
+        run: |
+          if npm view "agentpolyfill@$(node -p "require('./package.json').version")" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Point the package at this tag's setup files
+        if: steps.npm.outputs.published != 'true'
+        run: npm pkg set "setupRef=$GITHUB_REF_NAME"
+      # A version with a suffix, such as 0.2.0-beta.1, goes out as "next" and leaves "latest" where it is.
+      - name: Publish
+        if: steps.npm.outputs.published != 'true'
+        run: |
+          npm publish --provenance --access public --tag "$(node -p "require('./package.json').version.includes('-') ? 'next' : 'latest'")"

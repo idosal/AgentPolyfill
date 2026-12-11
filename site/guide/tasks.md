@@ -12,9 +12,9 @@ for MCP revision 2026-07-28. The server also needs to advertise the extension.
 
 The Codex, Pi, OpenCode, Hermes and T3 Code with Pi integrations, and Copilot
 CLI’s opt-in fallback, return to the session when a task finishes or needs
-input. Muse Code and Grok Bot start, check and cancel allowlisted jobs.
-Grok can also collect a single-choice preference during a job. Ask for
-the status to get the result.
+input. Muse Code and Grok Bot can start, check and cancel a job. Ask for its
+status to get the result. Muse can collect a typed answer in the same chat.
+Grok can collect a single-choice preference when the connector enables it.
 
 ## Install
 
@@ -31,11 +31,16 @@ codex plugin add mcp-tasks@agent-polyfill
 ```
 
 Requires Codex 0.172+ and Node 20+. For a local checkout, pass its path alone to
-`codex plugin marketplace add`, without `--sparse`. [Codex setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex).
+`codex plugin marketplace add`, without `--sparse`. When you start a task, review
+the server, tool and arguments in the start form. Declining leaves the job
+unstarted. If the job later asks a question, enter your answer in its form.
+[Codex setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex).
 
 ### Pi
 
-Install the AgentPolyfill Pi package, or install Tasks on its own from a clone.
+A Pi package can carry [Tasks for its own servers](./bundled-copies#tasks).
+For your other servers, install the AgentPolyfill Pi package or install Tasks
+on its own from a clone.
 
 ```sh
 pi install git:github.com/idosal/AgentPolyfill
@@ -80,12 +85,10 @@ absolute path of `polyfills/tasks/opencode/plugin` from your clone to the
 Open the project in the terminal or in OpenCode Desktop. In the global
 configuration, Desktop loads it for every project.
 
-- **Terminal (2.4.1):** checked with a declined start, an approved start, a
-  wake and a typed answer that reached the server.
-- **Desktop (2.4.2):** checked with a declined start, an approved start, the
-  input notification, a typed JSON answer and the result in the original
-  thread. Desktop loads the plugin through its experimental GUI plugin entry
-  point, and only a focused window showing that session can answer.
+The terminal (2.4.1) and Desktop (2.4.2) show the start request and publisher
+questions in the original session. For one text field, type the value directly.
+Desktop uses its experimental GUI plugin entry point. Focus the window
+showing that session to answer.
 
 [OpenCode setup, limits and walkthroughs](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/opencode).
 
@@ -106,9 +109,15 @@ plugins:
         servers: [jobs]      # only these
 ```
 
-Restart the gateway with Node 22 on its `PATH`. In the gateway, use
-`/mcp-tasks servers` to discover servers. Its viewer shows the complete start
-request and asks you to confirm typed task answers. Checked in Hermes 0.23.4.
+Restart the gateway with Node 22 on its `PATH`. Ask Hermes to start a job on a
+named server and return its result. Review the server, tool and complete
+arguments before approving the start. If the job needs input, Hermes shows
+its question. Submit your answer in the form, or close it to leave the job
+waiting. These tools also work when a plugin bundles Tasks.
+
+Use `/mcp-tasks servers` to list servers and `/mcp-tasks input TASK` to
+inspect a pending question. To answer by command, add the text or JSON object
+after the task ID and confirm it in the viewer.
 [Hermes setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/hermes).
 
 ### Muse Code
@@ -124,11 +133,13 @@ in `plugins/data/mcp-task-monitor/sources.json`. For example:
 }
 ```
 
-In a new session, each allowed job appears as a tool. Ask Muse to run it, keep
-the handle, and check the result. Muse doesn't answer a job’s questions, and
-isn’t woken when a job finishes. Handles last for the plugin’s process, at
-most one hour. Checked in Muse Code 1.4.25: a job on an independent FastMCP server
-returned 85. [Muse job recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-tasks.mp4)
+In a new session, ask Muse to run an allowed job and keep its handle. When a
+job asks for one text field, Muse shows the publisher’s question and a reply
+prefix. Type that prefix followed by your answer in the same chat. The plugin
+checks the question again and sends the text you typed. Checking the handle
+also tells you when the job finishes. Full-plugin handles last for the process,
+up to an hour. A bundled copy can also show choice questions.
+[Muse job recording](https://github.com/idosal/AgentPolyfill/blob/8ee83e69/docs/media/demos/muse-grok/muse-tasks.mp4)
 · [Muse Tasks setup](https://github.com/idosal/AgentPolyfill/blob/main/docs/muse-grok.md#run-a-task).
 
 ### Grok Bot

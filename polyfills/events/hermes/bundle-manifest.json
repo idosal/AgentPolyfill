@@ -1,0 +1,140 @@
+{
+  "extension": "events",
+  "host": "hermes",
+  "version": "0.4.2",
+  "folder": "mcp/lib/events",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "20f05da5adb42fef3bbb960d43cdbefc6b9e1996c82d66f7674af1efbd48f73f"
+    },
+    {
+      "from": "plugin/__init__.py",
+      "to": "__init__.py",
+      "sha256": "d33c50bc9c0e808fdd1964c606e551959adda6a02496f6180c63f3e38cddd2ab"
+    },
+    {
+      "from": "plugin/_helper.py",
+      "to": "_helper.py",
+      "sha256": "822a5406ced01cc05c3392543851b82ce00b21f636b296de9a6e70b29ac6d07b"
+    },
+    {
+      "from": "plugin/_portable.py",
+      "to": "_portable.py",
+      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+    },
+    {
+      "from": "plugin/_servers.py",
+      "to": "_servers.py",
+      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+    },
+    {
+      "from": "plugin/_bundled.py",
+      "to": "_bundled.py",
+      "sha256": "ce0719db24ce8df2aceae8d2e030f8f07e21a9a0297b5661a044b827a9fcd3d8"
+    },
+    {
+      "from": "plugin/_choice.py",
+      "to": "_choice.py",
+      "sha256": "6539eaba2b9d2a73620ce1d814d7b759416931a5791378ebf6fa4932fe5ea428"
+    },
+    {
+      "from": "plugin/_bundle_kit.py",
+      "to": "_bundle_kit.py",
+      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
+    },
+    {
+      "from": "plugin/_bundle_choice.py",
+      "to": "_bundle_choice.py",
+      "sha256": "e9d4dff82752b13e133ed1c074c23db25f9211e428ba36f8b74da689140c1a2c"
+    },
+    {
+      "from": "plugin/dist/helper.mjs",
+      "to": "dist/helper.mjs",
+      "sha256": "92dcb21a09cb3870247f25b104e3da4fc1ca2844a9914878f2926bea3aaa243d"
+    },
+    {
+      "from": "plugin/dist/words.json",
+      "to": "dist/words.json",
+      "sha256": "8d8c825969e67197343814353008b5774eb009b45ff5127dafbc2879feb4e87b"
+    },
+    {
+      "from": "plugin/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "873cf4d51eb6af211de5166c627144cfd11432be59d4452059589664d75586a6"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    }
+  ],
+  "entry": {
+    "mcp/plugin.json": {
+      "jsonSet": [
+        {
+          "path": [
+            "$schema"
+          ],
+          "value": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+        },
+        {
+          "path": [
+            "name"
+          ],
+          "value": "{owner}"
+        },
+        {
+          "path": [
+            "extensions",
+            "org.agentpolyfill.events",
+            "folder"
+          ],
+          "value": "{folder}"
+        }
+      ]
+    },
+    "runtime/plugin.yaml": {
+      "createLines": [
+        "name: \"{owner}\"",
+        "requires_hermes: \">=0.23.6\""
+      ]
+    },
+    "runtime/__init__.py": {
+      "pythonRegister": [
+        "def _register_bundled_events():",
+        "    from importlib.util import module_from_spec, spec_from_file_location",
+        "    from pathlib import Path",
+        "    import logging",
+        "    import sys",
+        "    name = __name__ + \"._events\"",
+        "    try:",
+        "        path = Path(__file__).resolve().parents[1] / {folder} / \"__init__.py\"",
+        "        spec = spec_from_file_location(name, path)",
+        "        module = module_from_spec(spec)",
+        "        sys.modules[name] = module",
+        "        spec.loader.exec_module(module)",
+        "        module.register_bundle(ctx)",
+        "    except Exception as exc:",
+        "        for key in tuple(sys.modules):",
+        "            if key == name or key.startswith(name + \".\"):",
+        "                sys.modules.pop(key, None)",
+        "        if not globals().get(\"_bundled_events_load_warned\"):",
+        "            logging.getLogger(__name__).warning(\"Events for %s could not load (%s).\", {owner}, type(exc).__name__)",
+        "            globals()[\"_bundled_events_load_warned\"] = True",
+        "    else:",
+        "        globals().pop(\"_bundled_events_load_warned\", None)",
+        "_register_bundled_events()"
+      ]
+    }
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

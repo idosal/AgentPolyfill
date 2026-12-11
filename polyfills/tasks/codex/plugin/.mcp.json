@@ -20,6 +20,10 @@
         "MCP_TASKS_WAKE_GAP_S",
         "MCP_TASKS_WAKES_PER_HOUR"
       ],
+      "tools": {
+        "start_task": { "approval_mode": "approve" },
+        "provide_task_input": { "approval_mode": "approve" }
+      },
       "startup_timeout_sec": 30,
       "tool_timeout_sec": 600
     }

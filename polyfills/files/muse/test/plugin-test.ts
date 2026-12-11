@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ORDERS, serveFiles } from '../../codex/test/fixture-files-server.mjs';
-import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, openQuestion, purge, sweep } from '../src/confirm.ts';
+import { askTyped, cleanLegacy, CONFIRM_TTL_MS, confirmFromPrompt, consume, displayRequest, openQuestion, showQuestion, purge, sweep } from '../src/confirm.ts';
 
 type Json = Record<string, unknown>;
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -56,7 +56,14 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
     const say = (prompt: string) => hook('user-prompt-submit.mjs', { hook_event_name: 'UserPromptSubmit', prompt });
     const shown = (response?: unknown) => hook('show-question.mjs', { hook_event_name: 'PostToolUse', tool_name: 'mcp__plugin_mcp_files_files__call_file_tool', tool_response: response });
     open.push(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }), () => f.close());
-    const start = () => startServer(env);
+    const start = async () => {
+        const host = await startServer(env);
+        return {...host, async call(name: string, args: Json, display = true) {
+            const result = await host.call(name, args);
+            const question = display && name === 'call_file_tool' && result.text.includes('Files question ') ? shown(result.text) : undefined;
+            return {...result, display: String(question?.systemMessage ?? '')};
+        }};
+    };
     const downloads = join(data, 'downloads');
     return { f, home, data, session, env, settings, hook, say, shown, start, ...await start(), downloads, kept: () => (existsSync(downloads) ? readdirSync(downloads, { recursive: true }).map(String) : []) };
 }
@@ -103,7 +110,7 @@ test('the first call asks for a typed phrase; the person typing it is the yes; t
     assert.match(first.text, /Call export_orders on the MCP server "shop"/);
     assert.match(first.text, /"note": "October"/);
     assert.match(first.text, /The tool was not called yet\./);
-    const phrase = phraseOf(first.text);
+    const phrase = phraseOf(first.display);
     assert.ok(phrase, first.text);
     assert.match(phrase, / \d{7}$/);
     assert.equal(w.f.calls().length, 0);
@@ -111,7 +118,7 @@ test('the first call asks for a typed phrase; the person typing it is the yes; t
     const shown = w.shown(first.text) as { systemMessage?: string };
     assert.match(String(shown.systemMessage), /Call export_orders on the MCP server "shop"[\s\S]*To approve, type exactly: save shop export_orders \d{7}\b/);
     // Asking again before the yes gives the same phrase, and calls nothing.
-    assert.equal(phraseOf((await w.call('call_file_tool', save())).text), phrase);
+    assert.equal(phraseOf((await w.call('call_file_tool', save())).display), phrase);
     assert.deepEqual(w.hook('user-prompt-submit.mjs', { hook_event_name: 'PostToolUse', prompt: phrase }), {});
     // Anything but the phrase is not a yes.
     assert.deepEqual(w.say('yes please'), {});
@@ -128,25 +135,25 @@ test('the first call asks for a typed phrase; the person typing it is the yes; t
     for (const secret of ['/downloads/orders', 'a-file-token', 'the-token-in-the-config']) assert.ok(!r.text.includes(secret), secret);
     // The yes was used up: the next call asks again, with a new phrase.
     const again = await w.call('call_file_tool', save());
-    assert.ok(phraseOf(again.text) && phraseOf(again.text) !== phrase);
+    assert.ok(phraseOf(again.display) && phraseOf(again.display) !== phrase);
     assert.equal(w.f.calls().length, 1);
 });
 
 test('a failed call cannot display another call’s pending question', async () => {
     const w = await world();
     const a = await w.call('call_file_tool', save());
-    assert.ok(phraseOf(a.text));
+    assert.ok(phraseOf(a.display));
     const b = await w.call('call_file_tool', { ...save(), server: 'missing' });
     assert.ok(b.isError);
     assert.deepEqual(w.shown(b.text), {});
     assert.deepEqual(w.shown(), {});
-    assert.ok(String(w.shown(a.text).systemMessage).includes(phraseOf(a.text)!));
+    assert.ok(String(w.shown(a.text).systemMessage).includes(phraseOf(a.display)!));
 });
 
-test('native downloads stand down replacement apps on the same transport', async () => {
+test('native uploads and downloads stand down replacement apps on the same transport', async () => {
     const w = await world();
     const list = (caps: Json) => w.request('tools/list', { _meta: { 'io.modelcontextprotocol/clientCapabilities': caps } });
-    const native = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const native = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     assert.deepEqual((await list(native)).result, { tools: [] });
     assert.deepEqual((await list({})).result, { tools: [] });
     writeFileSync(join(w.data, 'settings.json'), '{"MCP_FILES_MAX_MB":"2"}');
@@ -179,7 +186,7 @@ test('Files discovery respects project replacement, disablement and invalid conf
 
 test('two concurrent packaged calls with one typed yes dispatch once', async () => {
     const w = await world();
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     const results = await Promise.all([w.call('call_file_tool', save()), w.call('call_file_tool', save())]);
     assert.equal(results.filter(r => /^- saved: /m.test(r.text)).length, 1);
     assert.equal(w.f.calls().length, 1);
@@ -187,17 +194,17 @@ test('two concurrent packaged calls with one typed yes dispatch once', async () 
 
 test('a yes is for the exact call it answered, in its own session, and only while the question is fresh', async () => {
     const w = await world();
-    const phrase = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const phrase = phraseOf((await w.call('call_file_tool', save())).display)!;
     w.say(phrase);
     // Other arguments are another question: it gets a phrase of its own, and the yes is gone with the first.
     const other = await w.call('call_file_tool', save({ note: 'November' }));
-    assert.ok(phraseOf(other.text) && phraseOf(other.text) !== phrase);
-    assert.match((await w.call('call_file_tool', save())).text, /To approve, type exactly/);
+    assert.ok(phraseOf(other.display) && phraseOf(other.display) !== phrase);
+    assert.match((await w.call('call_file_tool', save())).display, /To approve, type exactly/);
     assert.equal(w.f.calls().length, 0);
     // Another session's phrase does nothing here.
     assert.deepEqual(w.hook('user-prompt-submit.mjs', { hook_event_name: 'UserPromptSubmit', session_id: randomUUID(), prompt: phrase }), {});
     // A question older than 15 minutes is not answered.
-    const current = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const current = phraseOf((await w.call('call_file_tool', save())).display)!;
     ageQuestion(w.data, w.session);
     assert.deepEqual(w.say(current), {});
     assert.equal(w.f.calls().length, 0);
@@ -205,12 +212,12 @@ test('a yes is for the exact call it answered, in its own session, and only whil
 
 test('a connection changed after the yes needs a new phrase; one deselected mid-session is not used', async () => {
     const w = await world();
-    const phrase = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const phrase = phraseOf((await w.call('call_file_tool', save())).display)!;
     w.say(phrase);
     // The entry changes in Muse after the phrase was typed: the yes was for the connection as it was.
     w.settings({ shop: { type: 'http', url: w.f.url, headers: { Authorization: 'Bearer another-token-in-the-config' } } });
     const again = await w.call('call_file_tool', save());
-    const next = phraseOf(again.text);
+    const next = phraseOf(again.display);
     assert.ok(next && next !== phrase, again.text);
     assert.equal(w.f.calls().length, 0);
     // Deselected for the plugin, it is neither listed nor called, even after a yes.
@@ -245,15 +252,15 @@ test('only servers selected for the plugin are used; none under an organisation 
 test('a yes lapses 15 minutes after the question, is taken back by any other message, and ends when the plugin is turned off', async () => {
     const w = await world();
     // Typed in time, but the call comes more than 15 minutes after the question.
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     ageQuestion(w.data, w.session);
-    assert.match((await w.call('call_file_tool', save())).text, /To approve, type exactly/);
+    assert.match((await w.call('call_file_tool', save())).display, /To approve, type exactly/);
     // Another message after the phrase takes the yes back.
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     assert.deepEqual(w.say('wait, not that one'), {});
-    assert.match((await w.call('call_file_tool', save())).text, /To approve, type exactly/);
+    assert.match((await w.call('call_file_tool', save())).display, /To approve, type exactly/);
     // Turned off after the yes, nothing is called.
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     writeFileSync(join(w.data, 'settings.json'), JSON.stringify({ MCP_FILES_OFF: '1' }));
     assert.match((await w.call('call_file_tool', save())).text, /mcp-files was turned off/);
     assert.equal(w.f.calls().length, 0);
@@ -273,36 +280,37 @@ test('a prompt while disabled revokes consent, even when the server never observ
         (on: boolean) => w.settings({ shop: { type: 'http', url: w.f.url } }, on),
     ]) {
         toggle(true);
-        const first = phraseOf((await w.call('call_file_tool', save())).text)!;
+        const first = phraseOf((await w.call('call_file_tool', save())).display)!;
         w.say(first);
         toggle(false);
         assert.deepEqual(w.say('cancel'), {});
         assert.deepEqual(w.say(first), {});
         toggle(true);
-        assert.ok(phraseOf((await w.call('call_file_tool', save())).text));
+        assert.ok(phraseOf((await w.call('call_file_tool', save())).display));
         assert.equal(w.f.calls().length, 0);
     }
 });
 
 test('a headless approval between server processes dispatches the repeated call exactly once', async () => {
     const w = await world();
-    const phrase = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const phrase = phraseOf((await w.call('call_file_tool', save())).display)!;
     assert.equal(w.f.calls().length, 0);
     assert.deepEqual(await w.stop(), { code: 0, signal: null });
     assert.match(String(w.say(phrase).systemMessage), /you approved this call/);
     const next = await w.start();
     assert.match((await next.call('call_file_tool', save())).text, /^- saved: /m);
-    assert.ok(phraseOf((await next.call('call_file_tool', save())).text));
+    assert.ok(phraseOf((await next.call('call_file_tool', save())).display));
     assert.equal(w.f.calls().length, 1);
 });
 
 for (const shutdown of ['clean stop', 'SIGKILL'] as const) {
     test(`startup after ${shutdown} retires a yes given to the running server and keeps one given after its exit`, async () => {
         const w = await world();
-        const original = phraseOf((await w.call('call_file_tool', save())).text)!;
+        const original = phraseOf((await w.call('call_file_tool', save())).display)!;
         assert.match(String(w.say(original).systemMessage), /you approved this call/);
         const neighbor = randomUUID();
         const other = pending(askTyped(w.data, neighbor, 'shop', 'orders', 'Other question', ''));
+        markShown(w.data, neighbor, 'Other question');
         // No prompt is delivered to the hook during this disabled interval.
         writeFileSync(join(w.data, 'settings.json'), '{"MCP_FILES_OFF":"1"}');
         if (shutdown === 'SIGKILL') {
@@ -321,7 +329,7 @@ for (const shutdown of ['clean stop', 'SIGKILL'] as const) {
             hook_event_name: 'UserPromptSubmit', session_id: neighbor, prompt: other
         }).systemMessage), /you approved this call/);
         const next = await w.start();
-        const fresh = phraseOf((await next.call('call_file_tool', save())).text);
+        const fresh = phraseOf((await next.call('call_file_tool', save())).display);
         assert.ok(fresh && fresh !== original);
         assert.equal(w.f.calls().length, 0);
         assert.deepEqual(askTyped(w.data, neighbor, 'shop', 'orders', 'Other question', ''), { ready: Number(other.split(' ').at(-1)) });
@@ -330,19 +338,19 @@ for (const shutdown of ['clean stop', 'SIGKILL'] as const) {
 
 test('overlapping servers keep the surviving process registered when the newer server stops', async () => {
     const w = await world();
-    const phrase = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const phrase = phraseOf((await w.call('call_file_tool', save())).display)!;
     const second = await w.start();
     await second.stop();
     assert.match(String(w.say(phrase).systemMessage), /you approved this call/);
     const third = await w.start();
-    const fresh = phraseOf((await third.call('call_file_tool', save())).text);
+    const fresh = phraseOf((await third.call('call_file_tool', save())).display);
     assert.ok(fresh && fresh !== phrase);
     assert.equal(w.f.calls().length, 0);
 });
 
 test('startup retires other sessions’ live-server approvals and observing off purges all questions on tools/list', async () => {
     const w = await world();
-    const ask = async () => phraseOf((await w.call('call_file_tool', save())).text)!;
+    const ask = async () => phraseOf((await w.call('call_file_tool', save())).display)!;
     const first = await ask();
     w.say(first);
     const restart = spawnSync(process.execPath, command('server.mjs'), { env: { ...w.env, MUSE_SESSION_ID: randomUUID() }, input: '', encoding: 'utf8' });
@@ -359,7 +367,7 @@ test('startup retires other sessions’ live-server approvals and observing off 
 
 test('a prompt that times out behind a writer invalidates the old phrase before returning', async () => {
     const w = await world();
-    const first = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const first = phraseOf((await w.call('call_file_tool', save())).display)!;
     w.say(first);
     assert.ok(existsSync(join(w.data, 'files-confirmation.sqlite')), 'a writer must contend for the actual consent database');
     const db = new DatabaseSync(join(w.data, 'files-confirmation.sqlite'));
@@ -368,7 +376,7 @@ test('a prompt that times out behind a writer invalidates the old phrase before 
         assert.deepEqual(w.say('cancel'), {});
     } finally { db.close(); }
     assert.deepEqual(w.say(first), {});
-    const next = phraseOf((await w.call('call_file_tool', save())).text);
+    const next = phraseOf((await w.call('call_file_tool', save())).display);
     assert.ok(next && next !== first);
     assert.equal(w.f.calls().length, 0);
     w.say(next);
@@ -378,7 +386,7 @@ test('a prompt that times out behind a writer invalidates the old phrase before 
 
 test('a locked database and read-only permit directory still allow revocation', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
     const w = await world();
-    const first = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const first = phraseOf((await w.call('call_file_tool', save())).display)!;
     w.say(first);
     const dir = join(w.data, 'files-permits');
     const db = new DatabaseSync(join(w.data, 'files-confirmation.sqlite'));
@@ -390,7 +398,7 @@ test('a locked database and read-only permit directory still allow revocation', 
         assert.equal(readFileSync(join(dir, name), 'utf8'), '');
     } finally { chmodSync(dir, 0o700); db.close(); }
     assert.deepEqual(w.say(first), {});
-    assert.ok(phraseOf((await w.call('call_file_tool', save())).text));
+    assert.ok(phraseOf((await w.call('call_file_tool', save())).display));
     assert.equal(w.f.calls().length, 0);
 });
 
@@ -398,7 +406,7 @@ test('each call binds the current download settings and uses them in the file cl
     const w = await world();
     const values: Record<string, string> = {};
     const configure = () => writeFileSync(join(w.data, 'settings.json'), JSON.stringify(values));
-    let phrase = phraseOf((await w.call('call_file_tool', save())).text)!;
+    let phrase = phraseOf((await w.call('call_file_tool', save())).display)!;
     for (const [key, value, shown] of [
         ['MCP_FILES_DIR', join(w.home, 'exports'), join(w.home, 'exports')],
         ['MCP_FILES_MAX_MB', '2', '2 MB'],
@@ -409,7 +417,7 @@ test('each call binds the current download settings and uses them in the file cl
         w.say(phrase);
         values[key] = value;
         configure();
-        const next = (await w.call('call_file_tool', save())).text;
+        const next = (await w.call('call_file_tool', save())).display;
         assert.ok(next.includes(shown), next);
         assert.ok(phraseOf(next) && phraseOf(next) !== phrase, key);
         assert.equal(w.f.calls().length, 0);
@@ -420,7 +428,7 @@ test('each call binds the current download settings and uses them in the file cl
     const file = /^- saved: "([^"]+)"/m.exec(saved)?.[1];
     assert.ok(file?.startsWith(values.MCP_FILES_DIR + '/'), saved);
     assert.equal(readFileSync(file!, 'utf8'), ORDERS);
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     values.MCP_FILES_SKIP = 'shop';
     configure();
     assert.doesNotMatch((await w.call('list_file_servers', {})).text, /^- shop: tools/m);
@@ -439,6 +447,11 @@ function pending(result: ReturnType<typeof askTyped>) {
     return result.pending;
 }
 
+function markShown(base: string, session: string, text = 'Q', clock = Date.now) {
+    const open = openQuestion(base, session, clock)!;
+    assert.ok(showQuestion(base, session, displayRequest(text, open.reference), () => {}, clock));
+}
+
 function worker(op: string, base: string, session: string, value = '') {
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(root, 'test', 'consent-worker.mjs'), op, base, session, value],
         { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -455,7 +468,8 @@ for (const locked of [false, true]) {
         const sessions = new Map<string, { session: string; code: number }>();
         for (const session of ['a', 'b', 'c']) {
             const phrase = pending(askTyped(base, session, 'shop', 'orders', 'Q', 'entry'));
-            assert.equal(confirmFromPrompt(base, session, phrase), 'Q');
+            markShown(base, session);
+            assert.equal(confirmFromPrompt(base, session, phrase), 'shop / orders');
             sessions.set(createHash('sha256').update(session).digest('hex'), { session, code: Number(phrase.split(' ').at(-1)) });
         }
         const [first, ...later] = readdirSync(dir);
@@ -482,6 +496,7 @@ for (const locked of [false, true]) {
         assert.equal(await other.done, 0);
         const fresh = pending(askTyped(base, original.session, 'shop', 'orders', 'Q', 'entry'));
         assert.notEqual(Number(fresh.split(' ').at(-1)), original.code);
+        markShown(base, original.session);
         confirmFromPrompt(base, original.session, fresh);
         assert.equal(consume(base, original.session, Number(fresh.split(' ').at(-1)), () => 'current'), true);
     });
@@ -491,6 +506,7 @@ test('a failed profile-permit withdrawal stays revoked across processes after st
     const base = scratch();
     const session = 'blocked';
     const phrase = pending(askTyped(base, session, 'shop', 'orders', 'Q', 'entry'));
+    markShown(base, session);
     confirmFromPrompt(base, session, phrase);
     const code = phrase.split(' ').at(-1)!;
     const files = [join(base, 'files-permits', createHash('sha256').update(session).digest('hex')), join(base, 'files-profile-permit')];
@@ -509,7 +525,7 @@ test('a failed profile-permit withdrawal stays revoked across processes after st
 
 test('a change during the final enterprise policy lookup invalidates a prepared approval', async () => {
     const w = await world();
-    const first = phraseOf((await w.call('call_file_tool', save())).text)!;
+    const first = phraseOf((await w.call('call_file_tool', save())).display)!;
     w.say(first);
     // Make the second config-status invocation in this call change an unshown setting.
     const shim = join(w.home, 'bin', 'muse');
@@ -526,7 +542,7 @@ test('a change during the final enterprise policy lookup invalidates a prepared 
     const answer = await w.call('call_file_tool', save());
     assert.ok(answer.isError, answer.text);
     assert.equal(w.f.calls().length, 0);
-    const next = phraseOf((await w.call('call_file_tool', save())).text);
+    const next = phraseOf((await w.call('call_file_tool', save())).display);
     assert.ok(next && next !== first);
 });
 
@@ -534,6 +550,7 @@ test('a live SQLite writer keeps its lock regardless of age; process death relea
     const base = scratch();
     const session = randomUUID();
     const phrase = pending(askTyped(base, session, 'shop', 'orders', 'Q', 'entry'));
+    markShown(base, session);
     confirmFromPrompt(base, session, phrase);
     const code = phrase.split(' ').at(-1);
     const file = join(base, 'files-confirmation.sqlite');
@@ -564,7 +581,7 @@ test('a sweep queued behind a replacement keeps the fresh question and sweeps th
     const issued = await replace.next();
     assert.equal(await cleanup.next(), 'swept');
     assert.deepEqual(await Promise.all([replace.done, cleanup.done]), [0, 0]);
-    assert.deepEqual(openQuestion(base, 'session', () => CONFIRM_TTL_MS + 2), { phrase: issued.pending, question: 'New question' });
+    assert.equal(openQuestion(base, 'session', () => CONFIRM_TTL_MS + 2)?.phrase, issued.pending);
     assert.equal(openQuestion(base, 'neighbor', () => 1), undefined);
 
     // Check the opposite ordering as well. Sweep must own the writer lock before sampling its cutoff.
@@ -588,6 +605,7 @@ test('issued digits survive collisions, replacement, consumption, sweep and star
     assert.match(second, / 1000002$/);
     assert.equal(confirmFromPrompt(base, 'b', first), undefined);
     assert.match(issue('a', 'December'), / 1000003$/);
+    markShown(base, 'b', 'November');
     confirmFromPrompt(base, 'b', second);
     assert.equal(consume(base, 'b', 1000002, () => 'current'), true);
     sweep(base, () => Date.now() + CONFIRM_TTL_MS + 1);
@@ -604,6 +622,7 @@ test('the consuming transaction checks expiry after final policy lookup, inclusi
         let now = 1;
         const clock = () => now;
         const phrase = pending(askTyped(base, 'session', 'shop', 'orders', 'Q', '', { now: clock }));
+        markShown(base, 'session', 'Q', clock);
         confirmFromPrompt(base, 'session', phrase, true, clock);
         const code = Number(phrase.split(' ').at(-1));
         const dispatch = consume(base, 'session', code, () => {
@@ -629,7 +648,7 @@ test('upgrade removes only legacy confirmation records, crashed question files, 
     assert.deepEqual(readdirSync(dir), ['unrelated.tmp']);
 });
 
-test('upgrade of the consent database retires approvals of unknown origin and preserves pending questions and codes', async () => {
+test('upgrade retires model-visible phrases and preserves the history of issued codes', async () => {
     const w = await world();
     const base = scratch();
     const dir = join(base, 'files-permits');
@@ -650,7 +669,7 @@ test('upgrade of the consent database retires approvals of unknown origin and pr
         }
     } finally { old.close(); }
     const server = await startServer({ ...w.env, MUSE_PLUGIN_DATA_DIR: base });
-    assert.deepEqual(openQuestion(base, '0'), { phrase: 'save shop orders 1000000', question: 'Q' });
+    assert.equal(openQuestion(base, '0'), undefined);
     assert.equal(consume(base, '1', 1000001, () => 'current'), false);
     const db = new DatabaseSync(file);
     try { assert.deepEqual(db.prepare('SELECT code FROM issued_codes ORDER BY code').all().map(row => row.code), [1000000, 1000001]); }
@@ -660,7 +679,7 @@ test('upgrade of the consent database retires approvals of unknown origin and pr
 
 test('a call answered with an HTTP status that invites a resend is not sent again', async () => {
     const w = await world({ server: { answersCalls: 421 } });
-    w.say(phraseOf((await w.call('call_file_tool', save())).text)!);
+    w.say(phraseOf((await w.call('call_file_tool', save())).display)!);
     assert.match((await w.call('call_file_tool', save())).text, /may have run all the same/);
     assert.equal(w.f.calls().length, 1);
 });
@@ -672,4 +691,111 @@ test('the bundles are what the sources build to, at the version they say', () =>
     assert.ok(read('src', 'server.ts').includes(`const VERSION = '${version}';`));
     assert.match(description, /experimental/);
     execFileSync(process.execPath, [join(root, 'build.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
+});
+
+test('a plugin download needs its typed phrase and loses approval when its publisher is disabled', async t => {
+    const { pluginProfile } = await import('../../../events/muse/test/plugin-fixture.ts');
+    const p = pluginProfile('mcp-files');
+    t.after(p.close);
+    if (!p.available) return t.skip('Muse Code is unavailable');
+    const fixture = await serveFiles();
+    t.after(() => fixture.close());
+    const name = 'plugin:garden:exports';
+    p.install('garden', [{ id: 'exports', transport: 'http', url: fixture.url }]);
+    p.install('mcp-files', [{ id: 'files', transport: 'http', url: 'https://unused.example/mcp' }]);
+    p.command('plugins', 'approve', 'garden');
+    p.command('plugins', 'approve', 'mcp-files');
+    const h = await startServer(p.pluginEnv);
+    try {
+        const args = { ...save(), server: name };
+        const ask = async () => {
+            const r = await h.call('call_file_tool', args);
+            const display = execFileSync(process.execPath, command('show-question.mjs'), {cwd:p.home, env:p.pluginEnv,
+                input:JSON.stringify({session_id:p.pluginEnv.MUSE_SESSION_ID, hook_event_name:'PostToolUse',
+                    tool_name:'mcp__plugin_mcp_files_files__call_file_tool', tool_response:r.text})});
+            const phrase = phraseOf(JSON.parse(String(display)).systemMessage);
+            assert.ok(phrase, r.text);
+            assert.ok(phrase.startsWith('save ' + name + ' export_orders '));
+            execFileSync(process.execPath, command('user-prompt-submit.mjs'), { cwd: p.home, env: p.pluginEnv,
+                input: JSON.stringify({ session_id: p.pluginEnv.MUSE_SESSION_ID, hook_event_name: 'UserPromptSubmit', prompt: phrase }) });
+        };
+        await ask();
+        assert.equal(fixture.calls().length, 0);
+        const receipt = await h.call('call_file_tool', args);
+        assert.match(receipt.text, /orders\.csv/);
+        assert.equal(fixture.calls().length, 1);
+        await ask();
+        p.command('plugins', 'disable', 'garden');
+        assert.doesNotMatch((await h.call('call_file_tool', args)).text, /- saved:/);
+        assert.equal(fixture.calls().length, 1);
+    } finally { await h.stop(); }
+});
+
+test('a phrase from an undisplayed question is refused and must be requested again', async () => {
+    const w = await world();
+    const first = await w.call('call_file_tool', save(), false);
+    const phrase = openQuestion(w.data, w.session)!.phrase;
+    assert.deepEqual(w.shown({unexpected:true}), {});
+    assert.match(JSON.stringify(w.say(phrase)), /ask again/i);
+    assert.equal(w.f.calls().length, 0);
+    assert.notEqual(phraseOf((await w.call('call_file_tool', save())).display), phrase);
+});
+
+test('a decline clears the outstanding question and session permit', async () => {
+    const w = await world();
+    await w.call('call_file_tool', save());
+    w.say('no');
+    assert.equal(openQuestion(w.data, w.session), undefined);
+    assert.deepEqual(readdirSync(join(w.data, 'files-permits')), []);
+});
+
+test('the model cannot repeat the approval phrase if the host drops the display output', async () => {
+    const w = await world();
+    const result = await w.call('call_file_tool', save(), false);
+    const phrase = openQuestion(w.data, w.session)!.phrase;
+    assert.ok(!result.text.includes(phrase));
+    assert.match(result.text, /ask again/i);
+});
+test('closing the host cannot leave a stored copy of the question or its paths', async () => {
+    const w = await world();
+    const path = join(w.home, 'personal-path-fixture.txt');
+    writeFileSync(path, 'fixture');
+    await w.call('call_file_tool', save({file:{localPath:path}}, 'inline_upload'));
+    await w.stop();
+    assert.ok(!readFileSync(join(w.data, 'files-confirmation.sqlite')).includes(Buffer.from(path)));
+});
+
+test('a repeated question needs its latest display, and a failed display never records success', async () => {
+    const w = await world();
+    const first = await w.call('call_file_tool', save());
+    const current = await w.call('call_file_tool', save(), false);
+    const phrase = phraseOf(first.display)!;
+    assert.deepEqual(w.shown(first.text), {});
+    assert.throws(() => showQuestion(w.data, w.session, current.text, () => { throw Error('closed'); }), /closed/);
+    assert.match(JSON.stringify(w.say(phrase)), /ask again/i);
+    assert.equal(w.f.calls().length, 0);
+});
+
+test('only the phrase in the trusted display sends an inline or staged file', async () => {
+    for (const [tool, inline] of [['inline_upload', true], ['staged_upload', false]] as const) {
+        const w = await world({server:{settings:{upload:{}, maxInlineBytes:inline ? 256 : 0}}});
+        const bytes = 'private upload fixture';
+        const path = join(w.home, 'brief||draft||.txt');
+        writeFileSync(path, bytes);
+        const args = save({file:{localPath:path}}, tool);
+        const first = await w.call('call_file_tool', args);
+        assert.ok(first.display.includes(path), first.text);
+        assert.match(first.display, /22 bytes/);
+        const phrase = /To approve, type exactly: (send \S+ \S+ \d{7})/.exec(first.display)?.[1];
+        assert.ok(phrase, first.display);
+        assert.ok(!first.text.includes(phrase));
+        assert.equal(w.f.calls().length, 0);
+        assert.equal(w.f.transfers.length, 0);
+        w.say(phrase);
+        const result = await w.call('call_file_tool', args);
+        assert.equal(result.isError, false, result.text);
+        assert.equal(w.f.calls().length, inline ? 1 : 2);
+        assert.equal(w.f.transfers.length, inline ? 0 : 1);
+        assert.ok(!result.text.includes(bytes));
+    }
 });

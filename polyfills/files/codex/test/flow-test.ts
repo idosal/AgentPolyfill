@@ -45,7 +45,7 @@ test('a file is saved once the person says so, with what they were shown', async
     assert.ok(!asked.includes('without a sign-in'));
     // K1: the extension is declared on every request, and only the side this plugin has.
     assert.deepEqual([...new Set(f.log.map((x) => x.method))].sort(), ['server/discover', 'tools/call', 'tools/list']);
-    for (const x of f.log) assert.deepEqual(capsOf(x), { extensions: { 'io.modelcontextprotocol/files': { download: {} } } });
+    for (const x of f.log) assert.deepEqual(capsOf(x), { extensions: { 'io.modelcontextprotocol/files': { upload: {}, download: {} } } });
     // C1: the server's own address gets the credential it asked for, and its header.
     assert.equal(f.fetched.length, 1);
     assert.equal(f.fetched[0]!.url, '/mcp/downloads/orders');
@@ -178,21 +178,21 @@ test('a value of a local server\'s environment that is part of the folder\'s pat
     assert.ok((await c.fetch('export_orders', { at: 'url' })).saved[0]?.startsWith(join(dir, 'files')));
 });
 
-test('K6, K7: tools that need a file are left out, and a file written by hand is not sent', async () => {
+test('K6, K7: tools that need a file are listed, and a file written by hand is not sent', async () => {
     const f = await fixture({ settings: { upload: {}, maxInlineBytes: 1000 } });
     const c = await codex(httpServer(f.url));
     const list = (await c.call('list_file_servers')).text;
-    assert.match(list, /^- shop: tools: export_orders, export_all, leak, leak_name, leak_later, many, heavy, convert, slow, plain, broken, needs_upload, hidden_export$/m);
+    assert.match(list, /- shop: tools:.*attach, convert,.*inline_upload/);
     const described = await c.call('describe_file_tool', { server: 'shop', tool: 'convert' });
     assert.equal(described.content[0]!.text, 'fixture: convert');
-    assert.deepEqual(JSON.parse(String(described.content[1]!.text)).properties, { source: { anyOf: [{ type: 'string' }] } });
-    assert.match((await c.fetch('attach', { file: {} })).text, /only receives files/);
-    assert.match((await c.fetch('convert', { source: { id: 'a', mimeType: 'text/plain', size: 3, data: 'YWJj' } })).text, /only receives files/);
+    assert.match(String(described.content[1]!.text), /localPath/);
+    assert.match((await c.fetch('attach', { file: {} })).text, /localPath/);
+    assert.match((await c.fetch('convert', { source: { id: 'a', mimeType: 'text/plain', size: 3, data: 'YWJj' } })).text, /localPath/);
     assert.equal(f.calls().length, 0);
     assert.match((await c.fetch('convert', { source: 'text' })).text, /returned no file/);
     // The server says so only once it has the call.
     const upload = (await c.fetch('needs_upload')).text;
-    assert.match(upload, /wants a file sent to it.*The call was sent, so the tool may have started\./);
+    assert.match(upload, /refused the call/);
     assert.doesNotMatch(upload, /tool was not called/);
 });
 
@@ -353,15 +353,15 @@ test('stand-down: a call the person has approved is finished', async () => {
     const c = await codex(httpServer(f.url));
     const call = c.fetch('slow');
     await waitFor(() => f.calls().length === 1, 'the call');
-    await c.request('server/discover', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {} } } } } });
+    await c.request('server/discover', { _meta: { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } } } });
     assert.deepEqual(await c.tools(), []);
     go();
     assert.equal((await call).saved.length, 1);
 });
 
-test('stand-down: Codex that takes downloads itself gets nothing from the plugin', async () => {
+test('stand-down: Codex that sends and takes files itself gets nothing from the plugin', async () => {
     const f = await fixture();
-    const own = { extensions: { 'io.modelcontextprotocol/files': { download: {} } } };
+    const own = { extensions: { 'io.modelcontextprotocol/files': { download: {}, upload: {} } } };
     const atStart = new FakeCodex(httpServer(f.url));
     open.push(atStart);
     assert.match(String((await atStart.initialize({ elicitation: {}, ...own })).instructions), /stands down/);
@@ -384,4 +384,115 @@ test('stand-down: Codex that takes downloads itself gets nothing from the plugin
     open.push(sends);
     await sends.initialize({ elicitation: {}, extensions: { 'io.modelcontextprotocol/files': { upload: {} } } });
     assert.equal((await sends.tools()).length, 3);
+});
+
+test('one decision covers a local file, its storage and the retry; declining sends no call', async () => {
+    for (const inline of [true, false]) {
+        const f = await fixture({ settings: { upload: {}, maxInlineBytes: inline ? 4096 : 0 } });
+        const c = await codex(httpServer(f.url));
+        const path = join(c.home, 'receipt.txt');
+        const bytes = 'private upload fixture';
+        const { writeFileSync } = await import('node:fs');
+        writeFileSync(path, bytes);
+        const args = { file: { localPath: path } };
+        c.respond = () => ({ action: 'decline' });
+        await c.fetch('upload_and_export', args);
+        assert.equal(f.calls().length, 0);
+        c.respond = choose('call');
+        const answer = await c.fetch('upload_and_export', args);
+        assert.equal(c.asked.length, 2);
+        for (const q of c.asked) for (const word of [path, '22 bytes', 'text/plain', 'storage', 'upload_and_export', 'shop']) assert.ok(String(q.message).includes(word), word);
+        assert.equal(answer.saved.length, 1, answer.text);
+        assert.equal(readFileSync(answer.saved[0]!, 'utf8'), ORDERS);
+        assert.equal(f.calls().length, inline ? 1 : 2);
+        assert.ok(f.log.every(row => !row.headers?.hasFileHeader), 'file data belongs in the body only');
+        assert.doesNotMatch(c.raw + c.log(), /private upload fixture|cHJpdmF0ZSB1cGxvYWQgZml4dHVyZQ==|staging-secret/);
+    }
+});
+
+test('server metadata refusal, invalid retry state and a repeated upload request never restart the call', async () => {
+    const f = await fixture({settings: {upload: {}, maxInlineBytes: 0}});
+    const c = await codex(httpServer(f.url));
+    const path = join(c.home, 'receipt.txt');
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(path, 'synthetic private fixture');
+    for (const [tool, expected, calls, writes] of [
+        ['reject_metadata', /rejected the file call/, 1, 0],
+        ['missing_targets', /without requesting the files/, 1, 0],
+        ['retry_rejection', /called twice.*storage accepted/i, 2, 1],
+        ['invalid_retry', /outcome is unknown/, 2, 1],
+        ['repeat_upload', /second upload/, 2, 1]
+    ] as const) {
+        const before = f.calls().length, stored = f.transfers.length, asked = c.asked.length;
+        const result = await c.fetch(tool, {file: {localPath: path}});
+        assert.match(result.text, expected);
+        assert.equal(c.asked.length - asked, 1);
+        assert.equal(f.calls().length - before, calls);
+        assert.equal(f.transfers.length - stored, writes);
+        assert.doesNotMatch(result.text + c.log(), /synthetic private fixture|staging-secret-/);
+    }
+});
+
+test('successive uploads can show the same independently determined media type', async () => {
+    const f = await fixture({ settings: { upload: {} } });
+    const c = await codex(httpServer(f.url));
+    const path = join(c.home, 'receipt.txt');
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(path, 'synthetic receipt');
+    for (let i = 0; i < 2; i++) {
+        const result = await c.fetch('staged_upload', { file: { localPath: path } });
+        assert.ok(!result.isError, result.text);
+    }
+    assert.equal(c.asked.length, 2);
+    assert.equal(f.transfers.length, 2);
+});
+
+test('a host with native downloads alone can still approve a staged upload', async () => {
+    const f = await fixture({settings:{upload:{}, maxInlineBytes:0}});
+    const c = new FakeCodex(httpServer(f.url));
+    open.push(c);
+    await c.initialize({elicitation:{}, extensions:{'io.modelcontextprotocol/files':{download:{}}}});
+    assert.equal((await c.tools()).length, 3);
+    const nativeDownload = await c.fetch('export_orders', {});
+    assert.ok(nativeDownload.isError);
+    assert.equal(f.calls().length, 0);
+    const path = join(c.home, 'receipt.txt');
+    (await import('node:fs')).writeFileSync(path, 'receipt');
+    c.respond = choose('call');
+    const result = await c.fetch('staged_upload', {file:{localPath:path}});
+    assert.ok(!result.isError, result.text);
+    assert.equal(c.asked.length,1);
+    assert.equal(f.transfers.length,1);
+});
+
+test('a Codex elicitation presents filenames and free text literally on Markdown surfaces', async () => {
+    const f = await fixture();
+    const c = await codex(httpServer(f.url));
+    await c.fetch('export_orders', {note:'||draft|| **October** ```'});
+    const question = String(c.asked[0]?.message);
+    const fence = question.split('\n')[0];
+    assert.match(fence, /^`{4,}$/);
+    assert.ok(question.endsWith('\n'+fence));
+    assert.ok(question.includes('||draft|| **October** ```'));
+});
+
+test('ordinary short staging state cannot suppress the next question with a file argument', async () => {
+    const f = await fixture({settings:{upload:{}, maxInlineBytes:0}});
+    const c = await codex(httpServer(f.url));
+    const path = join(c.home, 'receipt.txt');
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(path, 'fixture bytes');
+    const args = {file:{localPath:path}, note:'short staging state'};
+    c.respond = choose('call');
+    await c.fetch('staged_upload', args);
+    assert.equal(f.transfers.length, 1);
+    c.respond = () => ({action:'decline'});
+    const later = await c.fetch('staged_upload', args);
+    assert.match(later.text, /chose not to call/);
+    assert.equal(c.asked.length, 2);
+    const exact = await c.fetch('staged_upload', {...args, note:'file'});
+    assert.match(exact.text, /secret/);
+    assert.equal(c.asked.length, 2);
+    assert.equal(f.calls().length, 2);
+    assert.equal(f.transfers.length, 1);
 });

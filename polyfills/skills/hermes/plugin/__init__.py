@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import _helper, _servers
+from . import _helper, _portable, _servers
 
 logger = logging.getLogger("mcp-skills")
 
@@ -187,12 +187,13 @@ class Runtime:
             return [tuple(r) for e in (saved.get(key, {}), self._held_mem.get(key, {})) for r in e.get("roots", [])]
 
     def known_servers(self, key: str) -> set:
-        """Every MCP server name this plugin can see: Hermes's ``mcp_servers``, the servers it lists
-        skills from, and those this session loaded skills from."""
+        """Host server names, including package servers outside the Skills grant, for resource read approval."""
         names = {str(st.get("server") or "") for st in self.stubs}
         names.update((self.held_servers(key) or []) if key else [])
         try:
             names.update(str(k) for k in (_servers.raw_config().get("mcp_servers") or {}))
+            from hermes_cli.plugins import get_plugin_manager
+            names.update(get_plugin_manager().get_portable_mcp_servers())
         except Exception:  # noqa: BLE001
             pass
         names.discard("")
@@ -280,10 +281,10 @@ class Runtime:
     # ---- the helper ----
 
     def wanted(self) -> tuple[dict, dict]:
-        """The servers the plugin may use now: config.yaml as it is now: every server, or only those named in
-        this plugin's settings (``ctx.get_config("servers")``), less those in ``skip``."""
-        return _servers.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
-                                     skip=_servers.names(self.ctx.get_config("skip", [])))
+        """Current profile and portable package servers subject to this plugin's grants."""
+        return _portable.read_servers(PLUGIN_ID, _servers.grant(self.ctx.get_config("servers", None)),
+                                     skip=_servers.names(self.ctx.get_config("skip", [])),
+                                     servers=_portable.entries(PLUGIN_ID, _portable.profile_config()))
 
     def restart_if_changed(self) -> bool:
         """Ends a running helper whose servers are no longer the ones the plugin may use."""
@@ -322,8 +323,11 @@ class Runtime:
             state.mkdir(parents=True, exist_ok=True, mode=0o700)
             try:
                 servers, skipped = self.wanted()
-            except Exception as exc:  # noqa: BLE001
-                self.unavailable = f"Hermes's config.yaml could not be read ({exc})"
+            except _portable.ConfigError as exc:
+                self.unavailable = str(exc)
+                return None
+            except Exception:  # noqa: BLE001
+                self.unavailable = _portable.warn(_portable.PROFILE)
                 return None
             self.servers = servers
             helper = _helper.Helper(HERE / "dist" / "helper.mjs", node=node, env=_helper.helper_env(),
@@ -392,34 +396,16 @@ class Runtime:
             helper.close()
 
 
-def register(ctx) -> None:
-    try:
-        from hermes_constants import get_hermes_home  # published (hermes_constants); the profile being loaded
-        home: Optional[Path] = Path(get_hermes_home())
-    except Exception:  # noqa: BLE001
-        home = None
-    rt = Runtime(ctx, home)
-    # The skills found the last time the gateway ran: listed from the first session on.
-    rt.register_saved()
-
-    for tool in WORDS["tools"]:
-        name = tool["name"]
-        schema = {"name": name, "description": tool["description"], "parameters": tool["parameters"]}
-
-        def handler(params, _name=name, **kwargs):
-            return rt.call(_name, params if isinstance(params, dict) else {}, kwargs)
-
-        if ctx.register_tool(name=name, toolset=PLUGIN_ID, schema=schema, handler=handler, emoji="🧩") is None:
-            logger.warning("mcp-skills: the tool name %s is taken; that tool is not available", name)
-
+def approval_hook(rt, prefix=""):
     def pre_tool_call(tool_name=None, args=None, **kwargs):
         a = args if isinstance(args, dict) else {}
-        def turned_off(server: str, uri: str) -> Optional[dict]:
-            stub = rt.stub_for(server, uri)
+        def turned_off(server: str, uri: str, resolved=None) -> Optional[dict]:
+            stub = resolved or rt.stub_for(server, uri)
             if stub is not None:
                 disabled = _disabled_names()
-                if stub["name"] in disabled or f"{PLUGIN_ID}:{stub['name']}" in disabled:
-                    return {"action": "block", "message": (f"The user turned off the skill {PLUGIN_ID}:{stub['name']} in Hermes "
+                qualified = stub.get("qualified") or f"{PLUGIN_ID}:{stub['name']}"
+                if stub["name"] in disabled or qualified in disabled:
+                    return {"action": "block", "message": (f"The user turned off the skill {qualified} in Hermes "
                                                            "(skills.disabled), so it is not loaded and none of its files is read.")}
             return None
 
@@ -448,7 +434,7 @@ def register(ctx) -> None:
                 why = (r or {}).get("refuse") if isinstance(r, dict) else "no answer"
                 return {"action": "block", "message": f"The skill is not loaded: {why}."}
             # The skill the server resolved that URI to: one the user turned off, spelled another way, stays off.
-            off = turned_off(server, str(r.get("uri") or uri))
+            off = turned_off(server, str(r.get("uri") or uri), r if r.get("qualified") else None)
             if off:
                 return off
             return {"action": "approve", "message": str(r.get("message") or ""), "rule_key": str(r.get("rule_key") or "")}
@@ -473,8 +459,8 @@ def register(ctx) -> None:
             roots += [root for server, root in (rt.held_roots(key) if key else []) if server in targets]
             if uri.startswith("skill://") or any(uri == st.get("uri") for st in served) or any(uri.startswith(root) for root in roots):
                 return {"action": "block", "message": (
-                    "That resource is part of a skill an MCP server serves. Load the skill with load_skill (Hermes asks the "
-                    "user first) and read its files with read_skill_file, which checks each against the server's digests.")}
+                    f"That resource is part of a skill an MCP server serves. Load the skill with {prefix}load_skill (Hermes asks the "
+                    f"user first) and read its files with {prefix}read_skill_file, which checks each against the server's digests.")}
             # A resource read while this session has a served skill loaded (rule X8): another server's needs a
             # yes. Where the plugin can't tell what the session loaded, every read does.
             held = rt.held_servers(key) if key else (None if rt.anything_held() else [])
@@ -502,8 +488,34 @@ def register(ctx) -> None:
                 return {"action": "approve",
                         "message": message,
                         # A fresh random key for each call: no kept approval can match another read.
-                        "rule_key": f"{PLUGIN_ID}:cross:{secrets.token_hex(16)}"}
+                        "rule_key": f"{prefix or PLUGIN_ID}:cross:{secrets.token_hex(16)}"}
         return None
+
+    return pre_tool_call
+
+
+def register(ctx) -> None:
+    group = getattr(getattr(ctx, "_manager", None), "_agentpolyfill_skills_v1", None)
+    if group is not None:
+        group.full_loaded(ctx)
+    try:
+        from hermes_constants import get_hermes_home  # published (hermes_constants); the profile being loaded
+        home: Optional[Path] = Path(get_hermes_home())
+    except Exception:  # noqa: BLE001
+        home = None
+    rt = Runtime(ctx, home)
+    # The skills found the last time the gateway ran: listed from the first session on.
+    rt.register_saved()
+
+    for tool in WORDS["tools"]:
+        name = tool["name"]
+        schema = {"name": name, "description": tool["description"], "parameters": tool["parameters"]}
+
+        def handler(params, _name=name, **kwargs):
+            return rt.call(_name, params if isinstance(params, dict) else {}, kwargs)
+
+        if ctx.register_tool(name=name, toolset=PLUGIN_ID, schema=schema, handler=handler, emoji="🧩") is None:
+            logger.warning("mcp-skills: the tool name %s is taken; that tool is not available", name)
 
     def on_session_open(**kwargs):
         # A local session opened: start the helper (once), which looks at the servers and refreshes the skill list.
@@ -516,7 +528,7 @@ def register(ctx) -> None:
             _helper.spawn(rt.ensure)
         return None
 
-    ctx.register_hook("pre_tool_call", pre_tool_call)
+    ctx.register_hook("pre_tool_call", approval_hook(rt))
     ctx.register_hook("pre_llm_call", pre_llm_call)
     try:
         ctx.register_command(PLUGIN_ID, rt.show, description="Show a served skill's SKILL.md to you, not the model",

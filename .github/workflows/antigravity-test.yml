@@ -16,6 +16,11 @@ on:
       - "polyfills/*/core/**"
       - "polyfills/*/claude-code/mod/hooks/**"
       - "polyfills/*/claude-code/mod/tests/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "polyfills/events/claude-code/src/**"
+      - "polyfills/events/claude-code/test/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/antigravity-test.yml"
   pull_request:
     paths:
@@ -24,6 +29,11 @@ on:
       - "polyfills/*/core/**"
       - "polyfills/*/claude-code/mod/hooks/**"
       - "polyfills/*/claude-code/mod/tests/**"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "polyfills/events/claude-code/src/**"
+      - "polyfills/events/claude-code/test/**"
+      - "tools/bundle-notices.mjs"
       - ".github/workflows/antigravity-test.yml"
 
 permissions:
@@ -56,7 +66,16 @@ jobs:
           for d in ../codex ../core ../../server-cards/codex ../../server-cards/antigravity .; do
             if [ -f "$d/package-lock.json" ]; then (cd "$d" && npm ci --no-audit --no-fund); fi
           done
+      - if: matrix.form != 'events'
+        run: npm ci
+        working-directory: polyfills/events/core
+      # The Events relay test runs the relay in the local Workers runtime.
+      - if: matrix.form == 'events'
+        run: npm ci --no-audit --no-fund
+        working-directory: polyfills/events/claude-code/mod/relay
       - run: npm run typecheck
+      - name: Check the committed copy
+        run: npm run check
       - name: Rebuild plugin/dist; it must equal the committed one
         run: |
           npm run build
@@ -71,4 +90,7 @@ jobs:
             [ -f "$f" ] || continue
             node -e "JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'))" "$f" || { echo "::error file=$f::not valid JSON"; exit 1; }
           done
+      - name: Check third-party notices for the bundled copy
+        if: matrix.form != 'events'
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle server.mjs --check
       - run: npm test

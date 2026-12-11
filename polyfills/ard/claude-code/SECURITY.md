@@ -131,3 +131,18 @@ Report a security issue privately, through this repository's
 **Security → Report a vulnerability** form on GitHub, not in a public issue.
 Name the plugin (`ard-discovery`), the Claude Code version, and the domain or
 registry involved.
+
+## Bundled ARD
+
+The copy reads the declaring plugin’s origin and registry lists. Combined copies
+use the enabled members’ origins and the first three distinct search endpoints.
+Each discovery request stays on the selected origin. Node’s Fetch refuses redirects.
+The shared read-only Server Cards client checks cards and formats results as text.
+A displayed add command runs only if the person chooses to run it themselves.
+
+The startup question is fixed on. Each search shows its words and exact destinations
+in Claude Code’s own dialog. A refusal or dismissal sends nothing. If the serving
+members or destinations change while the dialog is open, the search needs a new
+approval. Registry results and referrals are untrusted text and are never fetched.
+The copy ignores `ARD_DISCOVERY_REGISTRY` and has no MCP configuration reader or
+writer. The [copy’s guide](bundle/README.md) lists its processes, state and controls.

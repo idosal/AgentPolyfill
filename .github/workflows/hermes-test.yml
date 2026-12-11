@@ -23,9 +23,16 @@ on:
       - "polyfills/server-cards/codex/src/**"
       - "polyfills/ard/claude-code/mod/hooks/**"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "polyfills/skills/core/test-fixtures/**"
       - "tools/hermes/**"
       - "tools/bundle-notices.mjs"
+      - "LICENSE"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "polyfills/tasks/codex/test/fixture-tasks-server.mjs"
+      - "polyfills/skills/codex/package*.json"
+      - "polyfills/server-cards/codex/test/testing.ts"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/ard/claude-code/mod/tests/**"
       - ".github/workflows/hermes-test.yml"
   pull_request:
     paths:
@@ -33,7 +40,23 @@ on:
       - "polyfills/tasks/core/**"
       - "polyfills/files/core/**"
       - "polyfills/files/codex/test/fixture-files-server.mjs"
+      - "polyfills/events/core/**"
+      - "polyfills/skills/core/**"
+      - "polyfills/skills/codex/src/**"
+      - "polyfills/server-cards/claude-code/mod/hooks/**"
+      - "polyfills/server-cards/codex/src/**"
+      - "polyfills/ard/claude-code/mod/hooks/**"
+      - "polyfills/events/claude-code/test/fixture-events-server.ts"
       - "tools/hermes/**"
+      - "tools/bundle-notices.mjs"
+      - "LICENSE"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "polyfills/tasks/codex/test/fixture-tasks-server.mjs"
+      - "polyfills/skills/codex/package*.json"
+      - "polyfills/server-cards/codex/test/testing.ts"
+      - "polyfills/server-cards/claude-code/mod/tests/**"
+      - "polyfills/ard/claude-code/mod/tests/**"
       - ".github/workflows/hermes-test.yml"
 
 permissions:
@@ -62,6 +85,12 @@ jobs:
           for d in polyfills/events/core polyfills/skills/core polyfills/skills/codex polyfills/server-cards/codex polyfills/events/hermes polyfills/skills/hermes polyfills/server-cards/hermes polyfills/ard/hermes polyfills/tasks/core polyfills/tasks/hermes polyfills/files/core polyfills/files/hermes; do
             (cd "$d" && npm ci --no-audit --no-fund)
           done
+      - name: Check the committed Tasks copy
+        working-directory: polyfills/tasks/hermes
+        run: node build.mjs --check
+      - name: Test the Tasks plugin and its bundled copy
+        working-directory: polyfills/tasks/hermes
+        run: python3 -m unittest discover -s test -p 'test_*.py' -v
       - name: Tasks helper
         working-directory: polyfills/tasks/hermes
         run: |
@@ -76,8 +105,26 @@ jobs:
           npm run check
           node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/helper.ts --bundle dist/helper.mjs --check
           python3 -m unittest discover -s test -p 'test_*.py' -v
+      - name: Check third-party notices for the ARD copy
+        working-directory: polyfills/ard/hermes
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle ard.mjs --check
+      - name: Check third-party notices for the Files copy
+        working-directory: polyfills/files/hermes
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/helper.ts --bundle dist/helper.mjs --check
+      - name: Check third-party notices for the Server Cards copy
+        working-directory: polyfills/server-cards/hermes
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle describe.mjs --check
+      - name: Check third-party notices for the Skills copy
+        working-directory: polyfills/skills/hermes
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled-helper.ts --bundle dist/helper.mjs --check
+      - name: Check third-party notices for the Tasks copy
+        working-directory: polyfills/tasks/hermes
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/helper.ts --bundle dist/helper.mjs --check
       - name: Shared Python modules
         run: python3 -m unittest discover -s tools/hermes/shared -p 'test_*.py' -v
+      - name: Check the committed Events helper and Python modules
+        working-directory: polyfills/events/hermes
+        run: node build.mjs --check
       - name: Events
         working-directory: polyfills/events/hermes
         run: |

@@ -7,6 +7,7 @@
 // themselves (CLAUDE_CODE_NO_FLICKER=0), or with offerFullscreen: never.
 
 import type { EngineInterface } from 'claude-code'
+import { storeKey } from './scope'
 import { state } from './state'
 import { dropRestartCopy, keepForRestart } from './views'
 
@@ -33,14 +34,14 @@ async function offer($: EngineInterface) {
   if (state.noFlicker === '0' || state.tmux) return
   // Asked before, ever (or no store to remember it in): not again; unless
   // Claude Code refused the switch they chose (see below): once more.
-  const previous = await $.store.get(ASKED_KEY).then(
+  const previous = await $.store.get(storeKey(ASKED_KEY)).then(
     (value) => value,
     () => 'asked',
   )
   if (previous !== undefined && previous !== REFUSED) return
   const commands = await $.command.list().catch(() => [])
   if (!commands.some((command) => command.name === 'tui')) return
-  if (!(await $.store.set(ASKED_KEY, 'asked').then(() => true, () => false))) return
+  if (!(await $.store.set(storeKey(ASKED_KEY), 'asked').then(() => true, () => false))) return
   const epoch = state.epoch
   const question =
     'MCP App views here are view only: Claude Code passes them clicks and keys only in its fullscreen layout. ' +
@@ -65,7 +66,7 @@ async function offer($: EngineInterface) {
     await dropRestartCopy($)
     // They wanted it, and this session couldn't (its launch flags, work
     // running): a later session asks once more; refused again, never.
-    await $.store.set(ASKED_KEY, previous === REFUSED ? 'refused again' : REFUSED).catch(() => {})
+    await $.store.set(storeKey(ASKED_KEY), previous === REFUSED ? 'refused again' : REFUSED).catch(() => {})
   }
 }
 

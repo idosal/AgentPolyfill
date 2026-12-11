@@ -15,6 +15,7 @@
 // Everything this server sends Codex (a tool's answer, a question) has the secrets this process
 // knows taken out first (`scrub`).
 
+import { literalBlock } from '../../core/src/markup.ts';
 import type { Readable, Writable } from 'node:stream';
 import type { AskForm, CallContext, FormAnswer, ToolAnswer, ToolSpec } from '../../../tasks/core/src/host.ts';
 import { oneLine } from '../../../tasks/core/src/untrusted.ts';
@@ -83,7 +84,10 @@ export function serve(o: ServeOptions): Promise<void> {
                     waiting.delete(id);
                     resolve(a);
                 };
-                const cancelled = () => done({ unavailable: 'the call was cancelled' });
+                const cancelled = () => {
+                    send({ method: 'notifications/cancelled', params: { requestId: id } });
+                    done({ unavailable: 'the call was cancelled' });
+                };
                 const timer = setTimeout(() => done({ unavailable: 'no answer came in time' }), ASK_TIMEOUT_MS);
                 signal.addEventListener('abort', cancelled);
                 waiting.set(id, (m) => {
@@ -92,7 +96,7 @@ export function serve(o: ServeOptions): Promise<void> {
                     if (r.action === 'accept') return done({ action: 'accept', content: isObject(r.content) ? r.content : {} });
                     done({ action: r.action === 'cancel' ? 'cancel' : 'decline' });
                 });
-                send({ id, method: 'elicitation/create', params: { ...(revision >= '2025-11-25' ? { mode: 'form' } : {}), message, requestedSchema } });
+                send({ id, method: 'elicitation/create', params: { ...(revision >= '2025-11-25' ? { mode: 'form' } : {}), message: literalBlock(message), requestedSchema } });
             });
         };
 
@@ -168,7 +172,11 @@ export function serve(o: ServeOptions): Promise<void> {
                 });
             }
         });
-        o.input.on('end', () => resolve());
-        o.input.on('close', () => resolve());
+        const close = () => {
+            for (const running of calls.values()) running.abort();
+            resolve();
+        };
+        o.input.once('end', close);
+        o.input.once('close', close);
     });
 }

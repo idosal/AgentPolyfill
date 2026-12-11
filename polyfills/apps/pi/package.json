@@ -10,7 +10,8 @@
   },
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --test test/*.test.mjs"
+    "test": "node test/run.mjs",
+    "build": "node build.mjs"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.6.0",

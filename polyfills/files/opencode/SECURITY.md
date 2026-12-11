@@ -34,7 +34,20 @@ credential and the arguments of a call is described in
 or in `MCP_FILES_DIR`, until you delete them, and a log beside them: which servers offer the
 extension, which tool was called, and how many files it returned.
 
+## Bundled copy
+
+The copy opens only transports introduced by participating plugins. It checks
+OpenCode's effective transport and tool id again after the transfer question
+and after OpenCode applies the original tool's permission. Each declaring
+owner has its own question channel, answer and download state. The terminal
+uses the same session-bound ticket and one-time proof as the full plugin.
+A session without an answering terminal cannot approve a transfer.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for OpenCode.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

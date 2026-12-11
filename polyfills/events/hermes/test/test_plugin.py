@@ -104,6 +104,7 @@ class Plugin(unittest.TestCase):
         seen = {}
         from unittest.mock import patch
         stub = patch.object(self.mod._servers, "read_servers", lambda plugin, granted, **kw: (seen.setdefault("granted", granted), ({}, {}))[1])
+        self.enterContext(patch.object(self.mod._servers, "raw_config", return_value={}))
         stub.start()
         self.addCleanup(stub.stop)
         self.ctx.settings["servers"] = ["tickets"]
@@ -115,7 +116,7 @@ class Plugin(unittest.TestCase):
         d = pre(tool_name="watch_event", args={"server": "s", "event": "e.x", "arguments": {"p": 1}, "note": "do it"})
         self.assertEqual(d["action"], "approve")
         self.assertTrue(d["rule_key"].startswith("mcp-events:watch:s:"))
-        self.assertIn('event type "e.x" on the MCP server "s"', d["message"])
+        self.assertIn('notifications for "e.x" from server "s"', d["message"])
         self.assertIn('{"p": 1}', d["message"])
         self.assertIn("do it", d["message"])
         self.assertEqual(pre(tool_name="unwatch_event", args={"watch": "w-1"})["action"], "approve")

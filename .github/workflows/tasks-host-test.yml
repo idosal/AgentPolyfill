@@ -3,18 +3,28 @@ on:
   push:
     paths:
       - 'polyfills/tasks/**'
-      - 'polyfills/events/copilot/src/**'
-      - 'polyfills/events/opencode/src/**'
+      - 'polyfills/events/copilot/**'
+      - 'polyfills/events/opencode/**'
       - 'tools/opencode/**'
       - 'tools/bundle-notices.mjs'
+      - 'examples/plugin-with-polyfill/**'
+      - 'polyfills/events/codex/src/bundle-kit/**'
+      - 'polyfills/events/codex/src/waker.ts'
+      - 'polyfills/events/core/src/bundle/**'
+      - 'polyfills/events/core/src/upstream.ts'
       - '.github/workflows/tasks-host-test.yml'
   pull_request:
     paths:
       - 'polyfills/tasks/**'
-      - 'polyfills/events/copilot/src/**'
-      - 'polyfills/events/opencode/src/**'
+      - 'polyfills/events/copilot/**'
+      - 'polyfills/events/opencode/**'
       - 'tools/opencode/**'
       - 'tools/bundle-notices.mjs'
+      - 'examples/plugin-with-polyfill/**'
+      - 'polyfills/events/codex/src/bundle-kit/**'
+      - 'polyfills/events/codex/src/waker.ts'
+      - 'polyfills/events/core/src/bundle/**'
+      - 'polyfills/events/core/src/upstream.ts'
       - '.github/workflows/tasks-host-test.yml'
 permissions:
   contents: read
@@ -41,4 +51,17 @@ jobs:
         run: node tools/bundle-notices.mjs polyfills/tasks/copilot --plugin plugin --entry src/extension.ts --bundle extensions/mcp-tasks/extension.mjs --check
       - if: matrix.host == 'opencode'
         run: node tools/bundle-notices.mjs polyfills/tasks/opencode --plugin plugin --entry src/server.ts --bundle server.js --check
+      - name: Check rebuilt files against the committed copy
+        working-directory: polyfills/tasks/${{ matrix.host }}
+        run: |
+          git status --short -- bundle dist
+          test -z "$(git status --porcelain -- bundle dist)"
+      - name: Check the Copilot copy's third-party notices
+        if: matrix.host == 'copilot'
+        working-directory: polyfills/tasks/copilot
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --entry src/choice-cli.ts --bundle bundle.mjs --check
+      - name: Check the OpenCode copy's third-party notices
+        if: matrix.host == 'opencode'
+        working-directory: polyfills/tasks/opencode
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --entry src/bundle-terminal.ts --bundle bundled.mjs --check
       - run: npm test --prefix polyfills/tasks/${{ matrix.host }}

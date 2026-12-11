@@ -1,1 +1,6 @@
-{ "type": "module" }
+{
+  "name": "mcp-events-claude-code",
+  "version": "0.10.2",
+  "type": "module",
+  "repository": "https://github.com/idosal/AgentPolyfill"
+}

@@ -1,0 +1,157 @@
+{
+  "extension": "events",
+  "host": "antigravity",
+  "version": "0.2.2",
+  "folder": "lib/events",
+  "files": [
+    {
+      "from": "plugin/dist/server.mjs",
+      "to": "server.mjs",
+      "sha256": "b77ea8d566eb286bf5046914055c6c56c7a030fbb3328ea2be8dd7839fa28e81"
+    },
+    {
+      "from": "version.json",
+      "to": "version.json",
+      "sha256": "640ea68bbfe506ee7dda71754dece7f42c72d4eac8beda9b1182e50d0552c98c"
+    },
+    {
+      "from": "plugin/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "d2b24be3597145c22f99250742c2519a09ef1d1c446bdeadaa254e33262ff950"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "0ab0de7b69f3f89482006529c52bad4e402632ad7cc7be81fe8b92ee78e34b67"
+    }
+  ],
+  "entry": {
+    "mcp_config.json": {
+      "mcpServers": {
+        "ev": {
+          "command": "node",
+          "args": [
+            "${PLUGIN_ROOT}/{folder}/server.mjs",
+            "--agentpolyfill-events-bundle"
+          ],
+          "tools": {
+            "list_event_types": {
+              "eager": true
+            },
+            "watch_event": {
+              "eager": true
+            },
+            "unwatch_event": {
+              "eager": true
+            },
+            "list_watches": {
+              "eager": true
+            },
+            "get_event": {
+              "eager": true
+            },
+            "recent_events": {
+              "eager": true
+            },
+            "enable": {
+              "eager": true
+            }
+          }
+        }
+      }
+    },
+    "hooks.json": {
+      "{owner}-events": {
+        "PreToolUse": [
+          {
+            "matcher": "mcp_{owner}_ev_(list_event_types|watch_event|unwatch_event|list_watches|get_event|recent_events|enable)",
+            "hooks": [
+              {
+                "type": "command",
+                "command": {
+                  "$shell": [
+                    "node",
+                    "./{folder}/server.mjs",
+                    "--agentpolyfill-events-bundle",
+                    "--hook",
+                    "gate"
+                  ]
+                },
+                "timeout": 30
+              }
+            ]
+          }
+        ],
+        "SessionStart": [
+          {
+            "type": "command",
+            "command": {
+              "$shell": [
+                "node",
+                "./{folder}/server.mjs",
+                "--agentpolyfill-events-bundle",
+                "--hook",
+                "start"
+              ]
+            },
+            "timeout": 30
+          }
+        ],
+        "PreInvocation": [
+          {
+            "type": "command",
+            "command": {
+              "$shell": [
+                "node",
+                "./{folder}/server.mjs",
+                "--agentpolyfill-events-bundle",
+                "--hook",
+                "pre-invocation"
+              ]
+            },
+            "timeout": 30
+          }
+        ],
+        "Stop": [
+          {
+            "type": "command",
+            "command": {
+              "$shell": [
+                "node",
+                "./{folder}/server.mjs",
+                "--agentpolyfill-events-bundle",
+                "--hook",
+                "stop"
+              ]
+            },
+            "timeout": 30
+          }
+        ]
+      }
+    },
+    "sidecars/events-wake/sidecar.json": {
+      "command": "node",
+      "args": [
+        "../../{folder}/server.mjs",
+        "--agentpolyfill-events-bundle",
+        "--sidecar"
+      ],
+      "restart_policy": "on-failure",
+      "display_name": "Events wake for {owner}",
+      "description": "Wake App conversations for events from {owner}."
+    }
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

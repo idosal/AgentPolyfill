@@ -28,7 +28,24 @@ the arguments of a call is described in
 `MCP_FILES_DIR`, until you delete them, and a log beside them: which servers offer the extension,
 which tool was called, and how many files it returned.
 
+## Bundled copy
+
+A copy uses the declarations of the packages that enabled it. Pi’s personal and
+trusted project configuration can shadow a registration. The copy makes its own
+connections and checks Pi’s tool visibility before asking and again before calling.
+Turning the copy off for a package withdraws its tools or removes its servers from
+the shared tools, closes its connections and cancels its open transfer questions.
+
+Downloads and logs stay in the declaring package’s directory under
+`<agentDir>/mcp-files-pi/bundled/`, including when another copy serves it.
+The standalone extension’s `MCP_FILES_DIR` setting applies to that extension.
+The copy uses the same transfer limits, origin policy and Pi confirmation dialog.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a vulnerability** form on
 GitHub, not in a public issue. Name `mcp-files` for Pi.
+
+## Uploads
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.

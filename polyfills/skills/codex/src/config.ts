@@ -16,14 +16,15 @@
 //     helper connects to none, because it cannot apply that policy.
 //
 // Not read: a project's `.codex/config.toml`, profiles, `/etc/codex/config.toml`, and
-// servers that come with plugins. Nothing here reads Codex's stored sign-ins.
+// Codex's stored sign-ins. Enabled plugins can supply local stdio and Streamable HTTP servers.
 //
 // `[[skills.config]]` (Codex's own per-skill enable and disable, by path or name) is
 // read too: a served skill turned off there is not offered, loaded or read.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
+import { pluginServers } from './plugin-inventory.ts';
 import { parse as parseToml } from 'smol-toml';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
@@ -31,8 +32,10 @@ import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 export type SkillRule = { path?: string; name?: string; enabled: boolean };
 export type CodexConfig = { table: ServerTable; skillRules: SkillRule[]; file: string };
 export type ConfigOptions = {
+    httpRows?: unknown[];
     /** Managed policy files to look for (for tests; the default is the platform's own places). */
     managedFiles?: string[];
+    plugins?: boolean;
 };
 
 /** A server's name is repeated in tool results and in skill names: it has to look like a name. */
@@ -58,7 +61,7 @@ export function codexHomeOf(env: NodeJS.ProcessEnv, pluginRoot?: string): string
     return join(env.HOME ?? homedir(), '.codex');
 }
 
-function defaultManagedFiles(env: NodeJS.ProcessEnv): string[] {
+export function defaultManagedFiles(env: NodeJS.ProcessEnv): string[] {
     if (process.platform === 'win32') return [join(env.ProgramData ?? 'C:\\ProgramData', 'OpenAI', 'Codex', 'requirements.toml')];
     const files = ['/etc/codex/requirements.toml', '/etc/codex/managed_config.toml'];
     if (process.platform === 'darwin') files.push('/Library/Managed Preferences/com.openai.codex.plist', `/Library/Managed Preferences/${userInfo().username}/com.openai.codex.plist`);
@@ -92,7 +95,7 @@ export function managedPolicy(files: string[]): string | undefined {
 const isSelf = (arg: string): boolean => /(?:mcp-skills|skills[\\/]codex)(?:[\\/][^\\/]+)*[\\/](?:src[\\/]helper\.ts|dist[\\/]helper\.js)$/.test(arg);
 
 /** Reads `[mcp_servers.*]` into the servers to connect to, and the ones left alone with the reason. */
-export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessEnv): ServerTable {
+export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessEnv, plugins: Json = {}): ServerTable {
     const out: ServerTable = { servers: {}, skipped: {} };
     if (!isObject(raw)) return out;
     for (const [name, v] of Object.entries(raw)) {
@@ -108,24 +111,30 @@ export function parseServers(raw: unknown, baseDir: string, env: NodeJS.ProcessE
             leave('Codex runs it in another environment, which this plugin cannot reach');
             continue;
         }
+        if (v.auth || (v.oauth && (!isObject(v.oauth) || typeof v.url !== 'string' || v.command !== undefined))) {
+            leave('its authentication is managed by Codex');
+            continue;
+        }
         const missing = new Set<string>();
         const fromEnv = (variable: unknown): string | undefined => {
             if (typeof variable !== 'string' || !variable) return undefined;
-            const value = env[variable];
+            const reserved = typeof v.url === 'string' && Object.hasOwn(plugins, name) && /^(?:MCP_SKILLS_|CODEX_HOME$)/i.test(variable);
+            const value = reserved ? undefined : env[variable];
             if (value === undefined || value === '') missing.add(variable);
             return value;
         };
         let cfg: UpstreamConfig;
         if (typeof v.command === 'string' && v.command) {
             const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
-            if ([v.command, ...args].some(isSelf)) continue;
+            const cwd = typeof v.cwd === 'string' ? resolve(baseDir, v.cwd) : undefined;
+            if ([v.command, ...args].some(arg => isSelf(arg) || (cwd && isSelf(resolve(cwd, arg))))) continue;
             const childEnv = strings(v.env);
             for (const item of Array.isArray(v.env_vars) ? v.env_vars : []) {
                 const variable = typeof item === 'string' ? item : isObject(item) && item.source !== 'remote' ? item.name : undefined;
                 const value = fromEnv(variable);
                 if (typeof variable === 'string' && value !== undefined) childEnv[variable] = value;
             }
-            cfg = { command: v.command, args, env: childEnv, cwd: typeof v.cwd === 'string' ? (isAbsolute(v.cwd) ? v.cwd : resolve(baseDir, v.cwd)) : undefined };
+            cfg = { command: v.command, args, env: childEnv, cwd };
         } else if (typeof v.url === 'string' && v.url) {
             const headers = strings(v.http_headers);
             for (const [header, variable] of Object.entries(strings(v.env_http_headers))) {
@@ -169,7 +178,9 @@ export function readCodexConfig(codexHome: string, env: NodeJS.ProcessEnv = proc
         if (existsSync(file)) return { table: { servers: {}, skipped: { '(all servers)': `${file} could not be read as TOML` } }, skillRules: [], file };
         void e;
     }
-    const table = parseServers(doc.mcp_servers, dirname(file), env);
+    const personal = isObject(doc.mcp_servers) ? doc.mcp_servers : {};
+    const plugins = o.plugins === false ? {} : pluginServers(codexHome, env, personal, o.httpRows);
+    const table = parseServers({ ...plugins, ...personal }, dirname(file), env, plugins);
     for (const name of Object.keys(table.servers)) {
         if ((o.only?.length && !o.only.includes(name)) || o.skip?.includes(name)) {
             delete table.servers[name];

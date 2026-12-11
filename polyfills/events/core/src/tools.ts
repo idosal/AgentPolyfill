@@ -7,7 +7,7 @@
 
 import type { EventsConnection } from './events-client.ts';
 import { formatRecord, oneLine } from './format.ts';
-import { host } from './host.ts';
+import { host, LINE_PREFIX } from './host.ts';
 import { PUBLIC_RELAY } from './relay.ts';
 import { describeError, KEY, LocalError, NAME, secrets } from './untrusted.ts';
 import type { WatchManager } from './watcher.ts';
@@ -89,11 +89,14 @@ export function createTools(conns: () => EventsConnection[], unavailable: () => 
                       addr?.kind === 'relay' && addr.isPublic
                         ? // Said every time, so the user knows whose server their events pass through.
                           `webhook, through the public relay run by ${PUBLIC_RELAY.operator} (you turned it on with MCP_EVENTS_RELAY=public). This watch's event payloads pass through that server, which keeps them for up to ${PUBLIC_RELAY.retention} until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
+                        : addr?.kind === 'relay' && addr.plugin
+                        ? // Said every time, as for the public relay: the person did not choose this relay.
+                          `webhook, through the relay the ${addr.plugin} plugin set up, because the server sends this event type only by webhook. Whoever runs that relay for ${addr.plugin} can read this watch's event payloads while it keeps them, until ${host.name} collects them; it cannot create or alter an event. ${host.relaySetup}`
                         : addr?.kind === 'relay'
                         ? `webhook, through your relay (which keeps this watch's events while ${host.name} is closed)`
                         : `webhook, to this ${host.kind}'s receiver (at the address set in MCP_EVENTS_PUBLIC_URL)`
                     : w.mode;
-            return ok(`Watching ${w.server} / ${w.event}${Object.keys(w.arguments).length ? ` ${JSON.stringify(w.arguments)}` : ''} as ${w.id}, by ${how}, from now on. New events will be announced in a message from the mcp-events plugin that starts with "[mcp-events]" and gives their ids; get_event returns one. Stop with unwatch_event ${w.id}.${host.afterWatch}`);
+            return ok(`Watching ${w.server} / ${w.event}${Object.keys(w.arguments).length ? ` ${JSON.stringify(w.arguments)}` : ''} as ${w.id}, by ${how}, from now on. New events will be announced in a message from the ${host.pluginName ?? 'mcp-events'} plugin that starts with "${LINE_PREFIX}" and gives their ids; get_event returns one. Stop with unwatch_event ${w.id}.${host.afterWatch}`);
         },
 
         async unwatch_event(p) {
@@ -147,7 +150,7 @@ export function createTools(conns: () => EventsConnection[], unavailable: () => 
         instructions: () => secrets.scrub(renderInstructions(conns(), unavailable(), manager)),
         async call(name: string, input: unknown): Promise<ToolAnswer> {
             const handler = Object.hasOwn(handlers, name) ? handlers[name] : undefined;
-            if (!handler) return failed('mcp-events has no tool by that name.');
+            if (!handler) return failed(`${host.pluginName ?? 'mcp-events'} has no tool by that name.`);
             try {
                 const answer = await handler(typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as Json) : {});
                 // Whatever the answer is made of (an event's id, a watch's arguments, a server's words), no

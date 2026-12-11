@@ -1,6 +1,7 @@
 Third-party software bundled into plugin/dist/server.mjs
 
-Each package is listed with the license and notices it ships.
+The helper bundles the npm packages below. Each is listed with the licence
+its package.json names and the licence and notice files it ships.
 
 ------------------------------------------------------------------------
 @modelcontextprotocol/client@2.4.0 (Apache-2.0)

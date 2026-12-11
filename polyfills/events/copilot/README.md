@@ -47,9 +47,9 @@ You need:
   `session.rpc.mcp.listConfigured`) is part of Copilot's extension API, which
   Copilot marks experimental: it may change in any release. Checked in
   Copilot CLI 1.0.115 and in VS Code 1.147.0's Copilot harness.
-- Nothing else. Copilot runs the extension with its own copy of Node, so you
-  don't need Node on the machine. (A local MCP server you configured may need
-  it, as it does for Copilot.)
+- Copilot runs the extension with its own Node. To change a bundled copy’s
+  Events setting from a shell, you need Node 22.13 or newer with SQLite.
+  A local server may also need its own Node.
 
 The first session asks once whether the extension may have elevated
 permissions ("skip tool permission prompts, register hooks"). It uses them for
@@ -122,9 +122,7 @@ To stop: "Stop watching the demo button."
    when it starts. Choose **Yes**, or **Yes, and always allow** for that
    folder. **No** keeps the extension from loading, and nothing else happens.
 4. **An MCP server with events in your Copilot configuration.** That is a
-   server in `~/.copilot/mcp-config.json` (what `copilot mcp add` writes), or
-   in a trusted project's `.mcp.json` or `.github/mcp.json`, and not switched
-   off. A server you sign in to through Copilot (`/mcp auth`, OAuth) doesn't
+   server in your personal configuration, a trusted project, or an enabled plugin. A server you sign in to through Copilot (`/mcp auth`, OAuth) doesn't
    work ([Servers that need sign-in](#servers-that-need-sign-in)).
 5. **Ask for a watch**, in plain words. Copilot asks before `watch_event` and
    `unwatch_event` run, as for any tool that changes something ("Run
@@ -176,8 +174,7 @@ Copilot ── tool calls (joinSession tools) ───────────�
   session uses, whether each is on (after folder trust, your settings and
   your organisation's policy) and where each comes from, but not how to reach
   them. So the first time a tool is called, the extension reads how from the
-  file Copilot names for that server (your `mcp-config.json`, or the trusted
-  project's file), connects to each of those servers once, and keeps the ones
+  source Copilot names for that server (personal, workspace or installed plugin), connects to each of those servers once, and keeps the ones
   that offer events. A server found without events isn't asked again for a
   day. If Copilot can't say which servers the session uses, the extension
   connects to none, rather than guess at trust and policy.
@@ -213,6 +210,161 @@ Copilot ── tool calls (joinSession tools) ───────────�
 - **Servers that need credentials**, when the credential is in the server's
   configuration: a `headers` entry, which may name an environment variable as
   `${VAR}`, as Copilot allows ([below](#servers-that-need-credentials)).
+
+### Servers from installed plugins
+
+Plugin server discovery requires Copilot CLI 1.0.121 or later. The extension uses
+the server name and source reported by the session, including when a plugin
+overrides a personal server of the same name. The usual filters and watch
+approval apply. An explicit `MCP_EVENTS_CONFIG` replaces all host sources.
+
+Copilot supplies the enabled installation and its directory through
+`session.rpc.plugins.list`. For a local marketplace, Copilot records the directory
+in `extraKnownMarketplaces` and the plugin's enabled state in `enabledPlugins`
+in its `settings.json`. These plugins load in place. Copied installations use
+the root reported by the same session inventory. For legacy plugins the reader uses the first of `.mcp.json`,
+`.github/mcp.json` and the manifest's `mcpServers` object or relative JSON file.
+For Agent Plugins 1.0.0 and 1.1.0 it reads the matching root `mcp.json`.
+A local server starts in the plugin directory by default. Its root variables
+refer to the supplying plugin.
+
+The reader skips disabled or missing installations, ambiguous names, version
+mismatches, the extension's own plugin, and declarations outside the installation,
+including symlinks that lead outside. It skips relative working directories,
+private plugin settings, data-variable references, unavailable variables,
+unsupported transport options, SSE and host-managed sign-in. Portable remote
+declarations with variable references are skipped. Declaration files must be
+strict JSON. As with personal servers, names must start with an ASCII letter
+or digit, use only letters, digits or `_.:@-`, and fit in 64 characters.
+A session without plugin inventory can still use personal and trusted workspace
+servers. [Copilot CLI plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference)
+
+## Bundle Events in another plugin
+
+A plugin can ship Events for its own servers. It adds two Copilot extensions:
+`<plugin>-events` serves notifications and `<plugin>-events-inventory` checks
+which plugins the session uses. In experimental mode Copilot can ask permission
+to launch each extension unless already allowed, including after a reload.
+Neither requests elevated permissions. Copilot's ordinary tool prompts still
+apply. Without experimental mode neither extension loads, the person sees no
+Events notice, and the plugin's own server still works. By default there is
+no Events setup question. The extensions need private startup and lock directories. Locks use Node's built-in SQLite module.
+On Windows, the copy uses Windows PowerShell to check directory permissions.
+Checked in Copilot CLI 1.0.121 on macOS. Not checked in Copilot on Windows.
+
+Start with [bundle-manifest.json](bundle-manifest.json). Use the owner's
+`plugin.json` name for `{owner}`. Use an ASCII letter or digit first, followed by letters, digits, hyphens,
+underscores or dots. Reserve
+`mcp-events` for the full plugin. Choose a relative directory within the
+owner for `{folder}`. The default is `lib/events`. Copy every `files[].from`
+from this adapter to `{folder}/<to>`, including both licence files. Keep the
+two JavaScript modules and release metadata together.
+
+Apply `entry` relative to the owner plugin root. Substitute `{owner}` and
+`{folder}` in paths and string values. Each key in `entry.json` names a JSON
+file. Merge its top-level keys into that file, creating it if absent. Each
+key in `entry.lines` names a UTF-8 file. Write its lines in order, with a
+newline after each line. Create parent directories as needed. The entry uses
+the owner's `extensions/` directory. If the owner points Copilot at another
+extension directory, move its existing entries into `extensions/` before
+changing that setting. Reserve the two entry names for Events. The inventory
+entry reads the folder pointer beside the service entry. Neither scans the
+plugin tree. Copilot includes tools on the extension's initial session join.
+
+An optional `bundle.json` beside `bundle.mjs` controls the copy:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `ask` | `false` | Require the person's permission for this owner's Events. |
+| `combine` | `true` | Let an elected copy serve this owner's servers. |
+
+An absent file or field uses its default. Use JSON booleans. A malformed,
+unreadable, linked or oversized file, a value other than a JSON object, or a
+nonboolean flag requires consent and separate service. The limit is 16,384
+bytes.
+
+With `ask` on, the terminal asks “Turn on Events for weather? weather's servers
+can then notify Copilot (for example when a job finishes), and Copilot starts
+a turn in this session when they do.” **Not now** comes first. Closing the
+dialog also saves off. **Turn on** saves on and reloads plugins. Each answer
+shows the full shell command to reverse it. If the terminal cannot show the
+dialog, it saves off. An unattended session leaves the first interactive
+question pending. Copilot reports an unavailable question once per plugin
+installation and gives the command to turn Events on. In an unattended
+session the notice appears after the first user message.
+
+The six files in the copy include a [README for the person who installed it](bundle/README.md).
+With the default bundle folder, these are its locations under your home directory:
+
+- Copied marketplace install: `$HOME/.copilot/installed-plugins/<marketplace>/<plugin>/lib/events/`.
+- Direct install: `$HOME/.copilot/installed-plugins/_direct/<plugin>-<source hash prefix>/lib/events/`
+  (for example, `weather-ceb6aa8d` is a direct-install directory).
+- A local directory marketplace loads in place: `<absolute plugin root>/lib/events/`.
+  Copilot prints the root when installing it. A plugin author can choose another
+  bundle folder. The command in the terminal notice uses the actual folder.
+
+`COPILOT_HOME` replaces `$HOME/.copilot` if set. From the copy's folder run
+`node choice.mjs off`, `node choice.mjs on`, or `node choice.mjs reset` to
+restore its default. These commands work with either value of `ask`, even
+before the first question. A saved off excludes this plugin from both separate
+and combined service. Restart each open Copilot session. For example, from
+any folder, for a plugin `weather` installed from a copied marketplace named
+`acme`:
+
+```sh
+node "$HOME/.copilot/installed-plugins/acme/weather/lib/events/choice.mjs" off
+```
+
+The command needs Copilot CLI on PATH and [Node 22.13 or newer with SQLite](https://nodejs.org/download/release/v22.13.0/docs/api/sqlite.html).
+It asks Copilot which plugins are installed. Any copy's command can also take
+a plugin name before the answer. For same-named installs it prefers the copy
+containing the command. If the name is still ambiguous it lists commands with
+the source filled in (`marketplace:<name>`, `direct:<id>` or `path:<dir>`).
+Selection among same-named installations is unconfirmed in a live session.
+For a session-only directory mount, run the command while Copilot has it open.
+
+The serving copy registers six tools in total, such as `weather_events_watch_event`
+and `weather_events_get_event`. Long names and names with uppercase letters,
+dots or underscores use a digest in the tool prefix to fit Copilot's name
+limit. Tool descriptions and the catalog name the declaring plugins.
+`list_event_types`, `list_watches` and `recent_events` can span owners.
+`watch_event` uses the server's declaring plugin. When several owners share
+a copy, pass `plugin` with an event or watch ID. For example,
+`{"plugin":"weather","id":"e1"}` reads the event from weather's store.
+All tools go through Copilot's ordinary tool
+permission rules. A watch also goes through the full plugin's watch dialog
+and delivery checks. Wakes start a turn in the same session. The wake and
+tool result name the declaring owner. An enabled full `mcp-events` plugin or
+`MCP_EVENTS_OFF=1` leaves the bundled entries inactive.
+
+Copilot uses `events-start` to pass the installed plugin list to the copy. On macOS and Linux,
+the copy sets this directory to `0700` if you own it and other users can only read or
+traverse it. On macOS it must also have no access control list. If it cannot verify the
+directory, the copy stays off and gives the reason in the session and on stderr. Running
+`node choice.mjs on` in the installed copy also shows the directory problem.
+
+Among participating owners the highest Events version serves, with ascending
+owner name breaking ties. A copy excluded from combining serves only itself.
+Copies do not combine on native Windows or when the shared claims directory
+is unavailable or lacks private permissions. Each copy serves only its own
+plugin's servers. An incomplete inventory or late startup can also split service.
+Each owner has an exclusive lock for that session. A reload repeats the election.
+Watches, cursors and event IDs stay with the declaring owner when the serving
+copy changes. Personal, workspace and nonbundling plugin servers are outside
+the bundle's scope. The server restrictions above also apply to bundles.
+The full plugin uses its own state when it takes over.
+
+Direct webhook receivers need a distinct forwarded port for each declaring
+owner that uses one. For `weather-kit`, set `WEATHER_KIT_EVENTS_PUBLIC_URL`
+and `WEATHER_KIT_EVENTS_RECEIVER_PORT`. These take precedence over the
+ordinary receiver settings for that owner. Relay delivery uses a separate
+mailbox per server and requires no local forwarded port.
+
+A plugin can name a relay its publisher runs. Only that plugin's servers use it,
+and only for event types they deliver by webhook alone. Your own relay or
+forwarder, or the public relay you select with `MCP_EVENTS_RELAY=public`, takes
+precedence. `MCP_EVENTS_RELAY=off` turns off the plugin's relay. Whoever runs
+it can read the event payloads it carries.
 
 ### Servers that need credentials
 
@@ -317,13 +469,13 @@ the hand-over and the wake limits are the same code.
 | | Claude Code | Codex | Copilot |
 |---|---|---|---|
 | What runs | A mod inside Claude Code, and a helper process | A helper Codex starts as an MCP server for each session | An extension Copilot starts for the session in the foreground |
-| Needs | Claude Code 2.1.326+; Node 20+ or Bun | Codex 0.170+; Node 20+ | Copilot CLI 1.0.115+ in experimental mode; no Node of your own |
+| Needs | Claude Code 2.1.326+; Node 20+ or Bun | Codex 0.170+; Node 20+ | Copilot CLI 1.0.115+ in experimental mode; Node 22.13+ for the bundled settings command |
 | Who a watch belongs to | The project folder | The Codex session (`_meta.threadId`) | The Copilot session the extension joined |
 | Asking before a tool runs | The first time Claude uses each tool | `watch_event`, `unwatch_event` go through Codex's approval | The same two through Copilot's tool prompt, and a watch then asks in the plugin's own dialog; once, the elevated-permissions question |
 | How a wake arrives | `$.prompt.submit` | `codex queue --thread <id> … --resume`, an input message | `session.send`, an automation turn |
 | After 30 wakes in an hour | Not woken again until you send a message | Not again for an hour, or until your own turn calls a plugin tool | Not again until you send a message (Copilot marks the plugin's own messages, so yours are told apart) |
-| Servers it reads | Claude Code's scopes, and only servers it uses | `config.toml` | The servers Copilot says it uses, read from `mcp-config.json` and trusted workspace files |
-| Servers it can't reach | `/mcp` OAuth, claude.ai connectors | `codex mcp login`, OAuth; tokens in variables it isn't given | `/mcp auth`, OAuth; servers from plugins or `--additional-mcp-config`; tokens in variables Copilot strips |
+| Servers it reads | Claude Code's scopes, and only servers it uses | `config.toml` | The servers Copilot says it uses, read from personal configuration, trusted workspace files and enabled plugins |
+| Servers it can't reach | `/mcp` OAuth, claude.ai connectors | `codex mcp login`, OAuth; tokens in variables it isn't given | `/mcp auth`, OAuth; servers from `--additional-mcp-config`; tokens in variables Copilot strips |
 | A session you come back to | Picks up when Claude Code starts in the project | Starts at the first call of a plugin tool | Starts when the session is resumed |
 | One prompt, then exit | `claude -p`: tools, no wake | `codex exec`: tools, no wake | `copilot -p`: tools, no wake |
 | Where state is kept | The plugin's data folder | `$CODEX_HOME/mcp-events` | `$COPILOT_HOME/mcp-events` |
@@ -388,7 +540,7 @@ The changes a host would need are in
 - **A server switched back on mid-session** is used again only from the next
   session: the extension lets a server go when Copilot stops using it, but
   doesn't connect anew while a session runs.
-- **Some servers aren't read:** ones a plugin brings, ones given for one run
+- **Some servers aren't read:** ones given for one run
   (`--additional-mcp-config`), the built-in GitHub server, and ones whose
   token is in a variable Copilot strips from extensions. Each is listed under
   `unavailable` with the reason. The connection change above would remove all
@@ -506,7 +658,8 @@ From this folder (`polyfills/events/copilot` in the repository):
 npm ci
 npm test                  # Node 22.18 or newer runs the TypeScript tests
 npm run typecheck
-npm run build             # plugin/extensions/mcp-events/extension.mjs; a test fails when it is stale
+node test/real-bundles.mjs --terminal  # installed 1.0.121 runtime, Node and Python 3
+npm run build             # rebuild the standalone and portable entries
 node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/extension.ts --bundle extensions/mcp-events/extension.mjs
 ```
 

@@ -9,19 +9,12 @@ import { unshowable, visible } from '../../pi/src/words.ts';
 import { findMuse, museManaged, readSessionServers, serverChoice, serverEnabled } from './muse-config.ts';
 import { withSessionLock } from './session-lock.ts';
 import { VERSION } from './version.ts';
+import { museSession } from './bundle-kit/session.ts';
+
+export { SESSION_ID, museSession } from './bundle-kit/session.ts';
 
 type Json = Record<string, unknown>;
 const isTable = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-
-/** A Muse session id, as MUSE_SESSION_ID and a hook's `session_id` give it: a UUID. */
-export const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** The session this process serves, or undefined when Muse did not say. */
-export function museSession(env: NodeJS.ProcessEnv = process.env): string | undefined {
-    const id = env.MUSE_SESSION_ID?.trim();
-    return id && SESSION_ID.test(id) ? id.toLowerCase() : undefined;
-}
 
 /** Where the plugin keeps its state in Muse: the data folder Muse gives the plugin (removed with `muse plugins remove --delete-data`). */
 export function museStateDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -56,8 +49,8 @@ export function applyPluginSettings(env: NodeJS.ProcessEnv, base: string): { app
     const applied: string[] = [];
     for (const [k, v] of Object.entries(j)) {
         if (!/^MCP_EVENTS_[A-Z0-9_]+$/.test(k) || typeof v !== 'string' || env[k] !== undefined) continue;
-        // Where the state lives is decided before this file is found, so it cannot move it.
-        if (k === 'MCP_EVENTS_STATE') continue;
+        // The host selects the state directory. Only the owner's bundle.json can name its plugin relay.
+        if (k === 'MCP_EVENTS_STATE' || k === 'MCP_EVENTS_PLUGIN_RELAY_URL' || k === 'MCP_EVENTS_PLUGIN_RELAY_FOR') continue;
         env[k] = v;
         applied.push(k);
     }
@@ -65,9 +58,10 @@ export function applyPluginSettings(env: NodeJS.ProcessEnv, base: string): { app
 }
 
 /** This plugin's own helper, if someone added it to Muse's settings by hand: connecting to it would loop. */
-function isSelf(arg: string): boolean {
+export function isSelf(arg: string): boolean {
     return (
         arg.endsWith('/dist/inbox.mjs') ||
+        /(?:^|[\\/])events-bundle\.mjs$/.test(arg) ||
         /mcp-events[^\\/]*(?:[\\/][^\\/]+){0,4}[\\/]dist[\\/]helper\.js$/.test(arg) ||
         /[\\/]events[\\/]codex[\\/](?:plugin[\\/](?:muse[\\/])?dist[\\/]helper\.js|src[\\/]helper\.ts)$/.test(arg) ||
         /[\\/]events[\\/]muse[\\/]src[\\/]helper\.ts$/.test(arg)
@@ -75,9 +69,9 @@ function isSelf(arg: string): boolean {
 }
 
 /** Open the supported Muse connections: every one, or those the person chose for the plugin. */
-export function readMuseServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, managed?: string, choice = serverChoice(env)): ServerTable & { file: string } {
+export function readMuseServers(env: NodeJS.ProcessEnv = process.env, log: (s: string) => void = () => {}, managed?: string, choice = serverChoice(env)): ServerTable & { file: string; pluginNames?: string[] } {
     const list = (v: string | undefined) => v?.split(',').map((s) => s.trim()).filter(Boolean);
-    return readSessionServers(env, { skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed }, choice);
+    return readSessionServers(env, { pluginOwner: 'mcp-event-monitor', skip: list(env.MCP_EVENTS_SKIP), isSelf, log, managed }, choice);
 }
 
 /** Show the source, event, filters and delivery timing before subscribing. */

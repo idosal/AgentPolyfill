@@ -175,6 +175,7 @@ export function fingerprintOf(cfg: UpstreamConfig, grantId?: string): string {
 
 export class EventsConnection {
     readonly publisherAccess?: PublisherAccess;
+    readonly httpSession?: {fetch: typeof fetch; readonly active: boolean};
     readonly name: string;
     readonly cfg: UpstreamConfig;
     readonly fingerprint: string;
@@ -202,11 +203,12 @@ export class EventsConnection {
      */
     readonly preStandard: boolean;
 
-    constructor(name: string, cfg: UpstreamConfig, o: { preStandard?: boolean; publisherAccess?: PublisherAccess } = {}) {
+    constructor(name: string, cfg: UpstreamConfig, o: { preStandard?: boolean; publisherAccess?: PublisherAccess; httpSession?: EventsConnection['httpSession'] } = {}) {
         this.preStandard = o.preStandard === true;
         this.name = name;
         this.cfg = cfg;
         this.publisherAccess = o.publisherAccess;
+        this.httpSession = o.httpSession;
         if (o.publisherAccess && (!isHttp(cfg) || cfg.url !== o.publisherAccess.url || cfg.headersHelper || Object.keys(cfg.headers ?? {}).length))
             throw new LocalError('Use the exact authorized publisher without other credentials.');
         this.fingerprint = fingerprintOf(cfg, o.publisherAccess?.id);
@@ -268,7 +270,7 @@ export class EventsConnection {
      * so webhook delivery is used only on such a connection.
      */
     get authenticated(): boolean {
-        return !!this.publisherAccess || isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
+        return !!this.publisherAccess || !!this.httpSession?.active || isHttp(this.cfg) && (Object.keys(this.cfg.headers ?? {}).length > 0 || !!this.cfg.headersHelper);
     }
 
     /** Whether the server is a local process spoken to over stdio (not Streamable HTTP). */
@@ -355,7 +357,7 @@ export class EventsConnection {
             secrets.add(...Object.values(headers));
         }
         const transport = isHttp(cfg)
-            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) })
+            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? this.httpSession?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) })
             : new StdioClientTransport({
                   command: cfg.command,
                   args: cfg.args ?? [],

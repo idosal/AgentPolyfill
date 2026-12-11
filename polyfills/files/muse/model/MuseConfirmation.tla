@@ -27,7 +27,12 @@ Issue(k,c) ==
     /\ phase' = "pending" /\ binding' = k /\ code' = c /\ expired' = FALSE
     /\ permit' = TRUE /\ validYes' = FALSE /\ uses' = 0 /\ origin' = 0
     /\ UNCHANGED <<lock, callProof, typedCurrent, keptFresh, Server>>
-Prepare(k) == /\ Writable /\ Reusable(k) /\ UNCHANGED vars
+Show == /\ Writable /\ phase = "pending" /\ ~expired /\ permit
+        /\ phase' = "shown"
+        /\ UNCHANGED <<binding, code, expired, permit, validYes, origin, lock, lastIssued, history, uses, callProof, typedCurrent, uniqueCode, keptFresh, Server>>
+Prepare(k) == /\ Writable /\ Reusable(k)
+              /\ phase' = IF phase = "shown" THEN "pending" ELSE phase
+              /\ UNCHANGED <<binding, code, lastIssued, history, expired, permit, lock, validYes, uses, callProof, typedCurrent, uniqueCode, keptFresh, Server, origin>>
 Consume(k,c) ==
     /\ (code = c \/ Fault = "ignore-code")
     /\ Writable /\ Reusable(k) /\ (phase = "approved" \/ Fault = "skip-yes") /\ uses < 2
@@ -40,11 +45,11 @@ Reject(k) == /\ Writable /\ phase = "approved" /\ (expired \/ ~permit \/ k # bin
           /\ UNCHANGED <<lock, lastIssued, history, uses, callProof, typedCurrent, uniqueCode, keptFresh, Server>>
 Prompt(c,on) ==
     /\ Writable
-    /\ LET accepts == on /\ permit /\ phase = "pending" /\ (~expired \/ Fault = "type-expired")
+    /\ LET accepts == on /\ permit /\ (phase = "shown" \/ (phase = "pending" /\ Fault = "skip-display")) /\ (~expired \/ Fault = "type-expired")
                         /\ (c = code \/ Fault = "type-other")
-           cancels == Open /\ (~on \/ ~permit \/ expired \/ (phase = "approved" /\ c # code))
+           cancels == Open /\ (~on \/ ~permit \/ expired \/ (phase = "approved" /\ c # code) \/ (phase = "pending" /\ c = code) \/ c = 0)
        IN /\ IF accepts THEN
-                 /\ phase' = "approved" /\ validYes' = (~expired /\ c = code)
+                 /\ phase' = "approved" /\ validYes' = (~expired /\ c = code /\ phase = "shown")
                  /\ origin' = IF liveServer THEN epoch ELSE 0
                  /\ UNCHANGED <<binding, code, expired, permit>>
              ELSE IF cancels THEN
@@ -52,7 +57,7 @@ Prompt(c,on) ==
                      /\ validYes' = FALSE /\ UNCHANGED <<phase, binding, code, expired, permit, origin>>
                  ELSE Empty
              ELSE UNCHANGED Question
-          /\ typedCurrent' = IF accepts THEN (~expired /\ c = code) ELSE typedCurrent
+          /\ typedCurrent' = IF accepts THEN (~expired /\ c = code /\ phase = "shown") ELSE typedCurrent
     /\ UNCHANGED <<lock, lastIssued, history, uses, callProof, uniqueCode, keptFresh, Server>>
 Expire == /\ Open /\ ~expired /\ expired' = TRUE
           /\ UNCHANGED <<phase, binding, code, lastIssued, history, permit, lock, validYes, uses, callProof, typedCurrent, uniqueCode, keptFresh, origin, Server>>
@@ -80,7 +85,7 @@ Start == /\ Writable /\ liveServer' = TRUE
 Stop == /\ Writable /\ liveServer /\ liveServer' = FALSE /\ UNCHANGED epoch
         /\ UNCHANGED <<Question, lock, lastIssued, history, uses, callProof, typedCurrent, uniqueCode, keptFresh>>
 Next == (\E k \in Bindings: Prepare(k) \/ Reject(k) \/ (\E c \in Codes: Issue(k,c) \/ Consume(k,c) \/ Miss(c)))
-        \/ (\E c \in 0..3, on \in BOOLEAN: Prompt(c,on)) \/ Expire \/ Sweep
+        \/ (\E c \in 0..3, on \in BOOLEAN: Prompt(c,on)) \/ Show \/ Expire \/ Sweep
         \/ Purge \/ Hold \/ Release \/ Withdraw \/ Busy
         \/ Start \/ Stop
 Spec == Init /\ [][Next]_vars

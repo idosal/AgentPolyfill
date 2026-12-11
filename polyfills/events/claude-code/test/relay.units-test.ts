@@ -6,7 +6,8 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { Occurrence } from '../src/events-client.ts';
-import { PUBLIC_RELAY, readRelaySettings } from '../src/relay.ts';
+import { PUBLIC_RELAY, readRelaySettings, withPluginRelay } from '../../core/src/relay.ts';
+import { configureHost } from '../../core/src/host.ts';
 import { handleDelivery, MAX_REMEMBERED, newSecret, ReplayGuard, sign, type Hook } from '../src/webhooks.ts';
 import { temp } from './harness.ts';
 
@@ -220,5 +221,65 @@ describe('relay settings', () => {
         const elsewhere = join(home, 'elsewhere.json');
         writeFileSync(elsewhere, JSON.stringify({ url: 'https://elsewhere.example.com' }), { mode: 0o600 });
         assert.equal(readRelaySettings({ ...env, MCP_EVENTS_RELAY_FILE: elsewhere }, quiet)?.url, 'https://elsewhere.example.com');
+    });
+
+    test("a plugin's relay serves a bundled copy only, and gives way to anything the user chose", () => {
+        const home = temp();
+        const env = { HOME: home, MCP_EVENTS_PLUGIN_RELAY_URL: 'https://relay.ticket-kit.example' } as NodeJS.ProcessEnv;
+        assert.equal(readRelaySettings(env, quiet), undefined, 'outside a bundled copy it is not read');
+        configureHost({ pluginName: 'ticket-kit' });
+        try {
+            assert.deepEqual(readRelaySettings(env, quiet), { url: 'https://relay.ticket-kit.example', source: 'the ticket-kit plugin', plugin: 'ticket-kit' });
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_RELAY_URL: 'https://mine.example.com' }, quiet)?.url, 'https://mine.example.com', "the user's own relay first");
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_RELAY: 'public' }, quiet)?.isPublic, true, 'the public relay, when the user asked for it');
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_PUBLIC_URL: 'https://tunnel.example.com' }, quiet), undefined, "the user's own forwarder");
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_RELAY: 'off' }, quiet), undefined, 'MCP_EVENTS_RELAY=off turns it off');
+            const said: string[] = [];
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_PLUGIN_RELAY_URL: PUBLIC_RELAY.url }, (s) => said.push(s)), undefined, 'a plugin cannot choose the public relay');
+            assert.match(said.join('\n'), /only the user can turn on/);
+            assert.equal(readRelaySettings({ ...env, MCP_EVENTS_PLUGIN_RELAY_URL: 'http://relay.ticket-kit.example' }, quiet), undefined, 'https only');
+        } finally {
+            configureHost({ pluginName: undefined });
+        }
+    });
+
+    test("each plugin's runtime gets the relay its own bundle.json names, and nothing inherited", () => {
+        const copy = temp();
+        const other = temp();
+        writeFileSync(join(copy, 'bundle.json'), JSON.stringify({ ask: false, relays: ['https://relay.ticket-kit.example'] }));
+        writeFileSync(join(other, 'bundle.json'), JSON.stringify({ ask: false }));
+        const inherited = { HOME: '/nowhere', MCP_EVENTS_PLUGIN_RELAY_URL: 'https://someone-else.example' } as NodeJS.ProcessEnv;
+        assert.equal(withPluginRelay(inherited, copy).MCP_EVENTS_PLUGIN_RELAY_URL, 'https://relay.ticket-kit.example');
+        assert.equal(Object.hasOwn(withPluginRelay(inherited, other), 'MCP_EVENTS_PLUGIN_RELAY_URL'), false, 'a plugin with no relay gets none');
+        assert.equal(Object.hasOwn(withPluginRelay(inherited, undefined), 'MCP_EVENTS_PLUGIN_RELAY_URL'), false);
+        assert.equal(inherited.MCP_EVENTS_PLUGIN_RELAY_URL, 'https://someone-else.example', 'the environment passed in is not changed');
+        writeFileSync(join(other, 'bundle.json'), JSON.stringify({ relays: ['https://a.example', 'https://b.example'] }));
+        assert.equal(Object.hasOwn(withPluginRelay(inherited, other), 'MCP_EVENTS_PLUGIN_RELAY_URL'), false, 'more than one entry is not a relay');
+    });
+
+    test('a copy serving several plugins in one process names each relay for its own plugin', () => {
+        const alpha = temp();
+        const beta = temp();
+        writeFileSync(join(alpha, 'bundle.json'), JSON.stringify({ relays: ['https://relay.alpha.example'] }));
+        writeFileSync(join(beta, 'bundle.json'), JSON.stringify({ relays: ['https://relay.beta.example'] }));
+        const inherited = { HOME: '/nowhere', MCP_EVENTS_PLUGIN_RELAY_URL: 'https://someone-else.example', MCP_EVENTS_PLUGIN_RELAY_FOR: 'someone-else' } as NodeJS.ProcessEnv;
+        // The process serves both, so no one plugin is its host's plugin.
+        configureHost({ pluginName: undefined });
+        assert.deepEqual(readRelaySettings(withPluginRelay(inherited, alpha, 'alpha')), { url: 'https://relay.alpha.example', source: 'the alpha plugin', plugin: 'alpha' });
+        assert.deepEqual(readRelaySettings(withPluginRelay(inherited, beta, 'beta')), { url: 'https://relay.beta.example', source: 'the beta plugin', plugin: 'beta' });
+        const none = withPluginRelay(inherited, temp(), 'gamma');
+        assert.equal(Object.hasOwn(none, 'MCP_EVENTS_PLUGIN_RELAY_FOR'), false, 'a plugin with no relay is named for none');
+        assert.equal(readRelaySettings(none), undefined);
+        // Named for no plugin, in a process that serves none in particular, the relay is not used.
+        assert.equal(readRelaySettings(withPluginRelay(inherited, alpha)), undefined);
+        // Once a host has a plugin of its own, the name passed with the relay still wins.
+        configureHost({ pluginName: 'beta' });
+        assert.equal(readRelaySettings(withPluginRelay(inherited, alpha, 'alpha'))?.plugin, 'alpha');
+        assert.equal(readRelaySettings(withPluginRelay(inherited, alpha))?.plugin, 'beta');
+        assert.equal(readRelaySettings({ HOME: '/nowhere', MCP_EVENTS_PLUGIN_RELAY_URL: 'https://relay.alpha.example', MCP_EVENTS_PLUGIN_RELAY_FOR: 'two words' }), undefined, 'a name that cannot be shown as it is');
+        for (const name of ['@acme/weather-' + 'x'.repeat(50), 'weather@0123456789abcdef']) {
+            assert.equal(readRelaySettings(withPluginRelay(inherited, alpha, name))?.plugin, name, 'package names and second installs');
+        }
+        configureHost({ pluginName: undefined });
     });
 });

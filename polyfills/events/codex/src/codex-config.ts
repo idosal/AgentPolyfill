@@ -5,12 +5,9 @@
 // must not reach further than Codex would:
 //
 //   - a server with `enabled = false` stays off;
-//   - a server that signs in through Codex (`auth = "chatgpt"`, an `oauth` table,
-//     `codex mcp login`) is left alone: Codex keeps that sign-in to itself, and this
-//     helper never reads Codex's stored credentials;
-//   - credentials are taken only where Codex itself takes them from: `http_headers`,
-//     `env_http_headers` and `bearer_token_env_var` (from this helper's environment,
-//     which is what Codex passes it), and `http_headers_helper` (a command of the user's);
+//   - host-managed authentication stays private to Codex. An eligible HTTP resource
+//     may challenge this client and offer its own separately approved sign-in;
+//   - configured headers and header helpers keep their existing precedence;
 //   - where an organisation manages Codex (requirements.toml, managed_config.toml, or a
 //     managed-preferences profile), this helper connects to none: it cannot judge that policy;
 //   - Codex does not expand ${VAR} in config.toml, and neither does this.
@@ -26,10 +23,15 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import type { HeadersHelper, ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
+import { launcherFile, pluginServers, type Plugin } from './plugin-inventory.ts';
 
 export type ReadOptions = {
     /** Where managed configuration lives (for tests; the default is the platform's own place). */
     managedFiles?: string[];
+    /** The Codex helper can include installed plugins. Other hosts use just the personal configuration. */
+    pluginScope?: Plugin | 'all';
+    inventoryRows?: unknown[] | 'stdio';
+    httpEnv?: NodeJS.ProcessEnv;
 };
 
 /** Codex's home: CODEX_HOME, else ~/.codex. */
@@ -65,10 +67,10 @@ export function defaultManagedFiles(platform: NodeJS.Platform = process.platform
  * One server's table, as the Events client takes it, or why it is left out. `env` is this
  * helper's environment, which is all Codex passes to a plugin's server.
  */
-export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string): UpstreamConfig | { skip: string } | undefined {
+export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string, plugin = false): UpstreamConfig | { skip: string } | undefined {
     if (v.enabled === false) return { skip: 'it is switched off in Codex (enabled = false)' };
     if (typeof v.environment_id === 'string' && v.environment_id !== 'local' && v.environment_id !== '') return { skip: 'Codex runs it in another environment, which this helper cannot reach' };
-    if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || isTable(v.oauth)) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
+    if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || (isTable(v.oauth) && (typeof v.url !== 'string' || v.command !== undefined))) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
     if (typeof v.command === 'string') {
         const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
         if ([v.command, ...args].some(isSelf)) return undefined;
@@ -88,14 +90,16 @@ export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home:
     if (typeof v.url === 'string') {
         const headers: Record<string, string> = { ...(strings(v.http_headers) ?? {}) };
         const need: string[] = [];
+        const credential = (key: string) =>
+            plugin && /^(?:MCP_EVENTS_|CODEX_HOME$)|_EVENTS_(?:PUBLIC_URL|RECEIVER_PORT)$/i.test(key) ? undefined : env[key];
         for (const [header, variable] of Object.entries(strings(v.env_http_headers) ?? {})) {
             if (!ENV_NAME.test(variable)) continue;
-            const value = env[variable];
+            const value = credential(variable);
             if (value) headers[header] = value;
             else need.push(variable);
         }
         if (typeof v.bearer_token_env_var === 'string' && ENV_NAME.test(v.bearer_token_env_var)) {
-            const token = env[v.bearer_token_env_var];
+            const token = credential(v.bearer_token_env_var);
             if (token) headers.Authorization = `Bearer ${token}`;
             else need.push(v.bearer_token_env_var);
         }
@@ -136,23 +140,28 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
         if (!managed || Object.keys(managed).some((k) => /mcp/i.test(k))) return off(`your organisation manages which MCP servers Codex may use (${file}), and this plugin cannot judge that policy, so it connects to none`);
     }
     const home = codexHome(env);
-    const path = env.MCP_EVENTS_CONFIG ? resolve(env.MCP_EVENTS_CONFIG) : join(home, 'config.toml');
+    const owner = o.pluginScope === 'all' ? undefined : o.pluginScope;
+    const override = !owner && env.MCP_EVENTS_CONFIG;
+    const path = override ? resolve(override) : join(home, 'config.toml');
     let config: Json | undefined;
     try {
         config = existsSync(path) ? readFile(path) : {};
     } catch (e) {
         return off(`${path} could not be read (${e instanceof Error ? e.message.split('\n')[0] : 'not TOML'}), so this plugin connects to no server`);
     }
-    const table = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
-    const base = env.MCP_EVENTS_CONFIG ? dirname(path) : home;
-    if (isTable(table)) {
-        for (const [name, value] of Object.entries(table)) {
-            if (!SERVER_NAME.test(name) || !isTable(value)) continue;
-            const r = parseServer(name, value, env, base);
-            if (!r) continue;
-            if ('skip' in r) out.skipped[name] = r.skip;
-            else out.servers[name] = r;
-        }
+    const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const personal = isTable(configured) ? configured : {};
+    const plugins = o.pluginScope && !override ? pluginServers(home, env, personal, owner, o.inventoryRows) : {};
+    // A personal entry, including an explicit disable, reserves the name.
+    for (const name of Object.keys(personal)) delete plugins[name];
+    const table = owner ? plugins : { ...plugins, ...personal };
+    const base = override ? dirname(path) : home;
+    for (const [name, value] of Object.entries(table)) {
+        if (!SERVER_NAME.test(name) || !isTable(value) || (o.pluginScope && launcherFile(value))) continue;
+        const r = parseServer(name, value, typeof value.url === 'string' ? o.httpEnv ?? env : env, base, Object.hasOwn(plugins, name));
+        if (!r) continue;
+        if ('skip' in r) out.skipped[name] = r.skip;
+        else out.servers[name] = r;
     }
     const only = env.MCP_EVENTS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean);
     const skip = new Set(env.MCP_EVENTS_SKIP?.split(',').map((s) => s.trim()).filter(Boolean) ?? []);

@@ -24,7 +24,7 @@ export default Plugin.define({
                 try {
                     if (!question.title || !question.message || !current()) return;
                     if (question.input) {
-                        value = await ctx.dialogs.prompt({ title: question.title, description: question.message, placeholder: 'JSON object' });
+                        value = await ctx.dialogs.prompt({ title: question.title, description: question.message, placeholder: 'Your answer' });
                         if (value !== undefined && current()) action = 'accept';
                     } else {
                         const yes = await ctx.dialogs.confirm({ title: question.title, description: question.message, confirm: 'Approve', cancel: 'Decline', danger: true });

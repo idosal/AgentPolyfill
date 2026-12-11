@@ -75,6 +75,18 @@ test('wakes have a budget: one a minute per task, and so many an hour per sessio
     assert.equal(w.wakes().length, 1);
 });
 
+test('after an answer, the wake about the same task does not wait out the gap', async () => {
+    const w = await world();
+    const c = await started(w, { MCP_TASKS_WAKE_GAP_S: '60' });
+    const thread = newThread();
+    const id = idOf((await c.call('start_task', { server: 'jobs', tool: 'ask' }, thread)).text)!;
+    await waitFor(() => w.wakes().length === 1, 10000, 'the question');
+    c.respond = () => ({ action: 'accept', content: { name: 'Ada' } });
+    assert.match((await c.call('provide_task_input', { task: id }, thread)).text, /Sent 1 answer/);
+    await waitFor(() => w.wakes().length === 2, 10000, 'the finish, well inside the gap');
+    assert.match(JSON.stringify(w.wakes()[1]), /has finished \(completed\)/);
+});
+
 test('a system-wide config.toml that names MCP servers means no connections', () => {
     const dir = temp();
     writeFileSync(join(dir, 'config.toml'), '[mcp_servers.x]\nurl = "http://x"\n');

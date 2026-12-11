@@ -106,6 +106,9 @@ class FakeHelper:
         self.asked.append((method, params))
         return self.answers[method](params) if callable(self.answers.get(method)) else self.answers.get(method)
 
+    def close(self):
+        self.closed = True
+
 
 class Plugin(unittest.TestCase):
     def setUp(self):
@@ -120,6 +123,8 @@ class Plugin(unittest.TestCase):
             self.rt = rt
         self.mod.Runtime.__init__ = init
         self.mod.register(self.ctx)
+        self.enterContext(unittest.mock.patch.object(self.mod._servers, "raw_config", return_value={}))
+        self.rt.started_with = self.rt.wanted()
 
     def stub(self, name):
         d = self.home / "mcp-skills" / "stubs" / name
@@ -276,7 +281,6 @@ class Plugin(unittest.TestCase):
 
     def test_a_changed_configuration_starts_the_helper_again(self):
         h = FakeHelper({})
-        h.close = lambda: setattr(h, "closed", True)
         self.rt.helper, self.rt.started_with = h, ({"docs": {"url": "https://d.example/mcp"}}, {})
         self.rt.wanted = lambda: ({"docs": {"url": "https://d.example/mcp"}}, {})
         self.assertFalse(self.rt.restart_if_changed())
@@ -285,6 +289,13 @@ class Plugin(unittest.TestCase):
             self.ctx.hooks["pre_llm_call"](session_id="k")
         self.assertTrue(h.closed)
         self.assertIsNone(self.rt.helper)
+
+    def test_an_unreadable_profile_ends_no_running_helper(self):
+        self.rt.helper = helper = FakeHelper({})
+        with unittest.mock.patch.object(self.mod._servers, "raw_config", side_effect=OSError("profile unavailable")):
+            self.assertFalse(self.rt.restart_if_changed())
+        self.assertFalse(helper.closed)
+        self.assertIs(self.rt.helper, helper)
 
     def test_each_cross_server_read_has_a_key_no_other_can_match(self):
         self.rt.hold("k", "docs")

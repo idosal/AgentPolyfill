@@ -17,7 +17,14 @@ on:
       - "polyfills/tasks/core/**"
       - "polyfills/files/codex/src/mcp-server.ts"
       - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "polyfills/events/antigravity/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/src/bundle-kit/**"
+      - "polyfills/events/codex/src/mcp-server.ts"
+      - "polyfills/events/core/**"
+      - "polyfills/server-cards/antigravity/src/antigravity.ts"
+      - "polyfills/server-cards/claude-code/mod/hooks/**"
       - ".github/workflows/antigravity-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -29,7 +36,14 @@ on:
       - "polyfills/tasks/core/**"
       - "polyfills/files/codex/src/mcp-server.ts"
       - "polyfills/server-cards/antigravity/src/gate.ts"
+      - "polyfills/events/antigravity/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/codex/src/bundle-kit/**"
+      - "polyfills/events/codex/src/mcp-server.ts"
+      - "polyfills/events/core/**"
+      - "polyfills/server-cards/antigravity/src/antigravity.ts"
+      - "polyfills/server-cards/claude-code/mod/hooks/**"
       - ".github/workflows/antigravity-files-test.yml"
 
 permissions:
@@ -60,7 +74,11 @@ jobs:
       - name: The client, and what it uses of the Tasks polyfill
         working-directory: polyfills
         run: for d in tasks/core files/core files/antigravity; do npm ci --prefix "$d" --no-audit --no-fund; done
+      - run: npm ci
+        working-directory: polyfills/events/core
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/main.ts --bundle dist/server.mjs --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundle-main.ts --bundle server.mjs --check
       - run: npm test

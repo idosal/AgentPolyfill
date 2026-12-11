@@ -1,8 +1,4 @@
-// Bundles the extension, with the shared Events client (../core), into
-// extension/dist/index.js, so the installed folder runs on its own, with no
-// node_modules and nothing outside it. Pi's own packages stay imports: Pi maps
-// them to its own copies when it loads an extension. extension/dist/ is
-// committed; test/bundle-test.ts fails when it is stale.
+// The full extension and the relocatable package entry each include the shared Events client.
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -10,7 +6,7 @@ import { resolve } from 'node:path';
 const root = fileURLToPath(new URL('.', import.meta.url));
 await build({
     absWorkingDir: root,
-    entryPoints: ['src/index.ts'],
+    entryPoints: ['src/index.ts', 'src/bundled.ts'],
     entryNames: '[name]',
     outdir: process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'extension', 'dist'),
     platform: 'node',

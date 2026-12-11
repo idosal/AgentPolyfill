@@ -110,6 +110,22 @@ never reads another server's URL, headers or environment.
 - **Other plugins.** A plugin runs inside OpenCode's server with the same
   access as this one.
 
+## Bundled copy
+
+The copy in an owner's plugin exposes read-only discovery. Each lookup starts
+on one of the author's declared origins. The page, nested catalogs and linked
+cards must share that exact origin. Requests omit credentials and refuse
+redirects. Results stay in the response. A participating plugin may share its
+origins with the elected copy unless it sets `combine` to false.
+
+The copy neither reads nor changes the person's server configuration. For a
+compatible remote it prints a shell-quoted OpenCode add command. The person
+decides whether to run it. For a secret, the command uses OpenCode's
+`{env:VAR}` syntax with the environment variable named by the shared card
+planner. A literal configuration reference supplied by a publisher has no
+command. The family off switch and a saved per-plugin
+refusal also exclude that plugin from shared discovery.
+
 ## Undoing an addition
 
 Ask OpenCode to remove it (`server_cards_remove_mcp_server`), or turn the

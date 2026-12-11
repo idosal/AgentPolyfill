@@ -229,7 +229,7 @@ export function inboxStatus(dir) {
     if (!existsSync(database(dir))) return { ...empty, legacy: existsSync(join(dir, 'delivery.json')) };
     const db = new DatabaseSync(database(dir), { readOnly: true });
     try {
-        db.exec('BEGIN');
+        db.exec('PRAGMA busy_timeout=3000; BEGIN');
         const row = db.prepare("SELECT value FROM metadata WHERE key='delivery'").get();
         if (!row) return empty;
         const s = JSON.parse(row.value);

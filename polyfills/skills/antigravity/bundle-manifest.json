@@ -1,0 +1,152 @@
+{
+  "extension": "skills",
+  "host": "antigravity",
+  "version": "0.1.2",
+  "folder": "lib/skills",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs",
+      "sha256": "0dde11e42b123af309b585676b8762eab5a9f320a61140e728427385ff04277e"
+    },
+    {
+      "from": "version.json",
+      "to": "version.json",
+      "sha256": "fc29fd29c3253bd177b707e59ee86b0e364814b605c367084e6bea16a52f1f86"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "c0359dffaef5eebbf7debe430b262de8931fa9073ce0fd5d749999677b2b662b"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "dfda6f2bba79a9df88a4016173e3df3b4804316931ce4c433ce5a825d0c5dbd1"
+    }
+  ],
+  "entry": {
+    "json": {
+      "mcp_config.json": {
+        "mcpServers": {
+          "sk": {
+            "command": "node",
+            "args": [
+              "${PLUGIN_ROOT}/{folder}/server.mjs",
+              "--agentpolyfill-skills-bundle"
+            ],
+            "tools": {
+              "list_skills": {
+                "eager": true
+              },
+              "load_skill": {
+                "eager": true
+              },
+              "read_skill_file": {
+                "eager": true
+              },
+              "list_skill_directory": {
+                "eager": true
+              },
+              "enable": {
+                "eager": true
+              }
+            }
+          }
+        }
+      },
+      "hooks.json": {
+        "{owner}-skills": {
+          "PreToolUse": [
+            {
+              "matcher": "mcp_{owner}_sk_(list_skills|load_skill|read_skill_file|list_skill_directory|enable)",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": {
+                    "$shell": [
+                      "node",
+                      "./{folder}/server.mjs",
+                      "--agentpolyfill-skills-bundle",
+                      "--hook",
+                      "gate"
+                    ]
+                  },
+                  "timeout": 30
+                }
+              ]
+            },
+            {
+              "matcher": "read_resource",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": {
+                    "$shell": [
+                      "node",
+                      "./{folder}/server.mjs",
+                      "--agentpolyfill-skills-bundle",
+                      "--hook",
+                      "resource"
+                    ]
+                  },
+                  "timeout": 30
+                }
+              ]
+            }
+          ],
+          "SessionStart": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-skills-bundle",
+                  "--hook",
+                  "start"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "PreInvocation": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-skills-bundle",
+                  "--hook",
+                  "pre-invocation"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "Stop": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-skills-bundle",
+                  "--hook",
+                  "stop"
+                ]
+              },
+              "timeout": 30
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -49,3 +49,13 @@ server that records its own requests. It needs Python 3 and Chromium. Its home,
 Downloads folder, MCP configuration and model observations are temporary.
 Set `PI_APPS_TEST_CLI` to the absolute path to another supported Pi Node CLI
 to repeat the run on that version.
+
+## Bundled Apps
+
+The verified runtime passes the originating connection to the bridge when
+negotiating capabilities, reading a catalog (including refresh) and calling a
+tool. In bundled mode Pi checks the extension scope, declaring file, server
+name and configuration against the elected packages. A personal or project
+entry takes precedence even when its configuration matches a package exactly.
+Retiring a group revokes its receipts and closes its view. The full adapter
+and its bundled copies use the same opening and action approvals.

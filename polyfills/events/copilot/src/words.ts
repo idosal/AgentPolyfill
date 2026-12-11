@@ -1,6 +1,7 @@
 // What this extension says in Copilot: the shared client's host words, the six tools as
 // Copilot is told of them, and the instructions the session gets when it starts.
 
+import { createHash } from 'node:crypto';
 import type { HostWords } from '../../core/src/host.ts';
 import { VERSION } from './version.ts';
 
@@ -123,10 +124,15 @@ export function unshowable(p: { arguments?: unknown; note?: unknown }): string |
 }
 
 /** What the user is asked before a watch starts: in this extension's words, with every name and value shown whole. */
-export function watchQuestion(p: { server: string; event: string; arguments?: unknown; note?: unknown }, limits: { gapMs: number; perHour: number }): string {
+export function watchQuestion(p: { server: string; event: string; arguments?: unknown; note?: unknown }, limits: { gapMs: number; perHour: number }, owner?: string): string {
     const args = p.arguments && typeof p.arguments === 'object' && Object.keys(p.arguments).length ? ` with the filters ${visible(JSON.stringify(p.arguments))}` : '';
     const limitsSet = [limits.gapMs > 0 ? `at most once every ${Math.round(limits.gapMs / 1000)} s per watch` : '', limits.perHour > 0 ? `${limits.perHour} times an hour` : ''].filter(Boolean);
     const pace = limitsSet.length ? ` (${limitsSet.join(', ')})` : '';
+    if (owner) {
+        return `Allow ${owner}'s server ${visible(JSON.stringify(p.server))} to notify Copilot about ${visible(JSON.stringify(p.event))}${args}?` +
+            (typeof p.note === 'string' && p.note ? ` When it happens: ${visible(JSON.stringify(p.note))}.` : '') +
+            ` Notifications will start turns in this session even while you are away${pace}. Ask Copilot to stop these notifications at any time.`;
+    }
     return (
         `mcp-events: start a watch? Copilot wants to watch ${visible(JSON.stringify(p.event))} on the MCP server ${visible(JSON.stringify(p.server))}${args}.` +
         (typeof p.note === 'string' && p.note ? ` When it fires: ${visible(JSON.stringify(p.note))}.` : '') +
@@ -136,3 +142,9 @@ export function watchQuestion(p: { server: string; event: string; arguments?: un
 
 /** MCP_EVENTS_ASK_BY_DEFAULT=0 (or false, off, no): no question of the extension's own; Copilot's permission rules alone decide. */
 export const askByDefaultOff = (v: string | undefined) => /^(0|false|off|no)$/i.test(v ?? '');
+
+/** Keep the owner's tools within the host's 64-character tool name limit. */
+export function toolPrefix(owner: string) {
+    const label = /^[a-z0-9][a-z0-9-]{0,39}$/.test(owner) ? owner : 'p_' + createHash('sha256').update(owner).digest('hex').slice(0, 36);
+    return label + '_events_';
+}

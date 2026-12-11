@@ -70,5 +70,5 @@ jobs:
       - name: The committed bundle is what the sources build
         run: npm run check
       - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --bundle server.js --check
+        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --entry src/bundles.ts --entry src/bundle-tui.ts --bundle server.js --check
       - run: npm test

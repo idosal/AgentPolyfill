@@ -7,6 +7,7 @@ wake a Codex session in the Codex form, mcp-events for Codex (`polyfills/events/
 rules for waking differ ([`wakeCodex.qnt`](#wakecodexqnt-how-often-events-wake-a-codex-session)).
 A fifth, in TLA+ only, models the same for the Hermes form
 ([`WakeHermes.tla`](#wakehermestla-how-often-events-wake-a-hermes-session)).
+The [bundled service models](#bundled-service) cover eight host adapters.
 The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `wake.qnt`, `relay.qnt`,
 `wakeCodex.qnt`) and, by hand from the Quint file, in TLA+ (`Delivery.tla`, `Wake.tla`,
 `Relay.tla`, `WakeCodex.tla`) for the TLC model checker.
@@ -31,8 +32,7 @@ The first four are written in [Quint](https://quint-lang.org) (`delivery.qnt`, `
   is also a scenario in the Quint file, and Quint reproduces it;
   the rest is by reading. The TLA+ is written by hand because Quint's
   own translation (`quint compile --target tlaplus`) needs Apalache.
-- **All of it checks the models, not the code.** That a model says what the code does is by
-  reading; the tables below say what stands for what.
+- The delivery, wake and relay tables map model actions to implementation entry points. The bundled claim-store probe also checks observed operations against its model.
 
 Run them, from `polyfills/events/claude-code`:
 
@@ -73,7 +73,7 @@ them over in any order. The helper and Claude Code may stop between any two step
 | `FlushAcks`, `Reconnect` | `RelayClient` sends acks together; a closed socket loses queued acks, and the relay sends everything unacknowledged on the next connection |
 | `Subscribe` | `events/subscribe` and its refreshes, with the watch's cursor; the answer's cursor is the server's watermark |
 | `Poll`, `PollDone`, `Push`, `SaveSoon` | `#poll` and `#push`; a poll's cursor is saved 250 ms later (`#saveSoon`), a push event's with the event |
-| `HandTake`, `HandSubmit`, `HandAck` | `/take`, `$.prompt.submit`, `/ack` between `mod/hooks/register.ts` and `src/helper.ts`; `submitted` is the hooks module's memory of what it submitted |
+| `HandTake`, `HandSubmit`, `HandAck` | `/take`, `$.prompt.submit`, `/ack` between `mod/hooks/bundled.ts` and `src/helper.ts`; `submitted` is the hooks module's memory of what it submitted |
 | `HelperCrash`, `HelperStart` | the helper dies and the hooks module starts it again, same session |
 | `Close`, `Open` | Claude Code closes (or crashes); a new session opens in the project |
 | the recovered seen ids in `loaded`, then `Carry`, `SaveSeen`, `Settle` | `WatchManager.#recover` (`src/watcher.ts`): it reads every listed session's spool (`peekSpool`, `src/store.ts`), appends what is to be carried (`appendMany`), saves the watch (`#saveNow`), then marks each session handed over (`saveDeliveredPosition`) and takes them all off the list (`ProjectState.unlist`) |
@@ -303,7 +303,7 @@ From `initBefore` and the per-mode `...Before` inits, each a scenario in the fil
 
 | Scenario | Invariant broken | What happens | What prevents it |
 | --- | --- | --- | --- |
-| `handOverTwiceBeforeTest` | `AtMostOnce` | The helper dies after the hooks module submitted a batch and before the ack; the next helper hands the same batch over again. | The hooks module acknowledges what it last submitted, with the spool it came from, before the next take (`mod/hooks/register.ts`, `/ack` in `src/helper.ts`). |
+| `handOverTwiceBeforeTest` | `AtMostOnce` | The helper dies after the hooks module submitted a batch and before the ack; the next helper hands the same batch over again. | The hooks module acknowledges what it last submitted, with the spool it came from, before the next take (`mod/hooks/bundled.ts`, `/ack` in `src/helper.ts`). |
 | `storedTwiceBeforeTest` | `AtMostOnce` | The helper dies between writing an event to the spool and saving the watch; the server sends it again and it is written again. | A starting helper counts the events in its own and listed spools as seen (`#recover`). |
 | `strandedBeforeTest` | `NoneStranded` | Claude Code closes with an event stored and not yet shown (its wake held back by the gap or the hourly limit); the next session never sees it. | Sessions are listed per project; the next one appends what they stored and never showed (`#recover`). |
 | `refusedAsOldBeforeTest` | `NoAckBeforeStore`, `CursorSafe` | A delivery that could not be stored stays at the relay; one signed more than ten minutes later is taken; on the next connection the first is refused as a replay and acknowledged, so its event is lost (`docs/conformance.md`, B1). | The replay memory refuses by id alone, up to 1,000 ids over 8 days, then by a floor (`ReplayGuard`, `src/webhooks.ts`). |
@@ -582,3 +582,118 @@ events waiting, the gateway stopping between any two steps.
 Run them with the others: `node model/check.mjs WakeHermesKept.cfg …`. The two that hold need
 about 3 GB of state on disk (`MODEL_STATE_MB=3000`); `check.mjs` removes each configuration's
 state when it ends, so at most one is on disk at a time.
+
+## Bundled service
+
+[Bundled.tla](bundled/Bundled.tla) covers election and per-owner claims across processes. The bundled service contract covers Events 0.10.2 for Claude Code 2.1.332, 0.4.4 for Codex 0.172.0, 0.2.2 for Copilot CLI, 0.2.3 for Pi, 0.2.2 for OpenCode, 0.4.2 for Hermes, 0.2.2 for Antigravity and 0.3.2 for Muse Code. A server is served when a copy has permission to route requests to it. A tool listing, an open question or a claim by itself grants no such permission.
+
+Each enabled owner declares one distinct server. Two other servers belong to the person and to a plugin without a bundle. Exclusivity is per declaration. Two owners naming the same physical endpoint are outside this bound. Owner numbers follow ordinal name order. Two version ranks cover equal versions, a newer copy and a tie at the higher rank. The model takes the ranks and verified declarations as inputs. SemVer parsing, filesystem primitives, server discovery and delivery are outside its bounds.
+
+| Configuration | Bounds |
+| --- | --- |
+| `bounded-two`, `bounded-three` | Two or three copies start in any order. All can see every owner, or one copy can miss any nonempty subset of its peers. Each copy sees itself. A locally preferred copy attempts each member of its group. Followers get one timeout and attempt only their own owner. |
+| `bounded-policy` | Two owners start in one interactive session with independent saved answers. Owner 2 can be disabled, separate or configured to ask. An unanswered question can be accepted, refused or left open. The full plugin and the global off switch vary independently. |
+| `bounded-mixed` | Three owners share a session. One can require consent and another stays separate. Either of these two can have the highest version. |
+| `bounded-remember` | Two sessions start in sequence. A settings command for either owner can interleave with any startup, question or claim. Each session takes its own snapshot. Answering a startup question with yes starts the owner alone there. The next session can combine it. A saved refusal suppresses the next question. |
+| `bounded-saved-off` | Three copies can combine. None asks, each has an independent saved answer, and all three are visible to the leader. |
+| `bounded-sessions` | Two copies in each of two concurrent sessions compete for the same owners. A claim lookup and the observed service both carry the session identity. |
+| `bounded-recovery` | One holder and its workers can stop once. Their service ends immediately and their claims remain stale. A different copy can take a stale claim before the stopped copy starts again. |
+
+Each owner has a saved answer of on, off or none. An owner configured to ask needs a saved on or a yes to its startup question. An automatic owner starts with on or none and never opens a question. Every copy uses the declaring owner’s answer when selecting a peer. A settings command updates that owner for future sessions. An existing Claude Code leader can keep its peer routes until its session ends.
+
+Each acquisition is atomic for one session and owner. Attempts for different owners can interleave. This includes Codex's per-owner renames and permits more interleavings than Claude Code's group lock. A follower can act before or after a preferred copy during the wait. The model uses one timeout step for Claude Code's one second and Codex's 250 ms. Codex can also delay a single-owner plan. Other copies can act before that owner's acquisition in the model. The model permits takeover after a subsequent acquisition and a known process exit. An open worker or an indeterminate live PID can delay recovery. Claude Code Events also permits takeover ten seconds after publication if no worker has attached. The model treats acquisition and service as one step and does not cover this interval.
+
+| Invariant | What it requires | Altered configuration |
+| --- | --- | --- |
+| `ExclusiveService` | At most one serving copy per session and server. | `control-overwrite-live` lets a fallback overwrite a live holder. |
+| `ClaimRequired` | Every serving copy holds the live claim for that session and owner. | `control-election-only` serves on the election result alone. |
+| `ConsentRequired` | A required question has a yes before service. | `control-skip-consent` admits owners without a yes. |
+| `SavedOffExcluded` | If the declaring owner was off when the session opened, no copy serves its declaration during that session. | `control-claim-off-peer` adds an opted-out automatic peer to the elected copy’s claims. |
+| `RefusalRemembered` | A later session honors the first session's refusal unless the person has turned that owner back on. | `control-forget-refusal` drops the saved no. |
+| `FullStandsDown` | No bundle serves when the full plugin is enabled or the global off switch is set at startup. | `control-skip-full` ignores the full plugin. |
+| `SeparateServesItself` | Only the owner's own copy serves it when combining is off. | `control-ignore-separate` admits it to the group. |
+| `DeclaredServersOnly` | Service reaches only enabled bundling owners' declarations. | `control-unscoped` adds personal and unbundled servers to a serving copy's routes. |
+| `SessionIsolation` | A live claim from another session cannot refuse a local acquisition. | `control-shared-key` drops the session from the key. |
+| `StartupCoverage` | When the full plugin is off and a session's starts have settled, every enabled, permitted owner has service. | `control-drop-fallback` skips the follower's attempt. `control-keep-stale` leaves dead claims in place. |
+| `PreferredCopy` | A copy serving a peer ranks first among its visible eligible owners. | `control-ignore-version` ignores version precedence. `control-reverse-tie` reverses the owner tie break. |
+
+The election, recovery and refusal witnesses for `Bundled.tla` reach a copy serving three owners, a follower serving after timeout, a different copy replacing a dead holder, the same owner served in two concurrent sessions and a refusal honored in a later session. [check.mjs](bundled/check.mjs) names the expected invariant for each witness and control.
+
+The saved-answer configurations below use Everystate with one worker. States are distinct states explored up to exhaustion or the first violation. A witness violates its named `Never…` invariant when it reaches the outcome.
+
+| Configuration | Invariant or reachable outcome | Result | States | Depth |
+| --- | --- | --- | ---: | ---: |
+| `bounded-policy` | Policy, both shutdown switches and per-owner answers | holds | 1,440 | 6 |
+| `bounded-mixed` | Consent, separate service and per-owner answers | holds | 3,456 | 8 |
+| `bounded-remember` | Settings changes across two sessions | holds | 9,970 | 17 |
+| `bounded-saved-off` | All bundled safety invariants, including `SavedOffExcluded` | holds | 1,344 | 9 |
+| `control-claim-off-peer` | `SavedOffExcluded` | violated | 129 | 3 |
+| `witness-excluded-peer` | One copy serves two owners while the third, an automatic owner with saved off, remains unserved | reached | 1,073 | 7 |
+| `witness-settings` | A leader turned off while serving a peer keeps that route. Only the peer serves in the next session. | reached | 5,340 | 11 |
+| `witness-restored-owner` | A peer excluded by saved off returns to combined service in a session started after settings saved on | reached | 5,623 | 11 |
+
+Claude Code keys claims by session ID and plugin name. Codex uses the thread UUID and the owner name plus marketplace. The model assumes distinct names, one shared private claim directory per host, and reliable process-death detection. Service requires a working runtime and verified server. Consent cases assume an interactive Claude Code session or a Codex turn that can open the form. Codex can reserve an unanswered owner's claim without serving it. Its startup is settled after a thread-bearing hook or tool call has completed claim acquisition. A stopped holder needs another participating start or call to restore service. These process-election bounds omit unattended startup, the host’s settings UI, concurrent preference-file reads and writes, and changes to installed plugins.
+
+The settings transition preserves existing routes. Claude Code can detach one owner immediately while its copy continues serving peers. Its [direct-command regression](../test/bundled-test.ts) also expects an explicit on to start a helper in the same session that opened with saved off. That activation falls outside the model and would violate `SavedOffExcluded`.
+
+The passing `Bundled.tla` configurations assume the full-plugin signal is accurate even when a peer is missing. `limit-hidden-full.cfg` violates `FullStandsDown` with the ordinary claim rules when one copy cannot see the enabled full plugin. Codex checks its returned plugin list. Claude Code also checks the engine's loaded plugins at creation.
+
+The Claude Code hook calls the claim allocator. Its regressions exercise real claim publication, split inventories, worker attachment, startup consent and declared-server filtering. [Hook](../mod/hooks/bundled.ts) · [Allocator](../src/claims.ts) · [Claim store](../src/claim-store.ts) · [Claim regressions](../test/claims-test.ts) · [Bundle regressions](../test/bundled-test.ts)
+
+The Codex helper elects from plugin inventory, reads the owner's choice and acquires claims before routing a call. Its regressions cover both start orders with a partial inventory, live exclusion, per-thread service and replacement after process exit. [Helper](../../codex/src/helper.ts) · [Election](../../codex/src/plugin-inventory.ts) · [Choice](../../codex/src/bundle-choice.ts) · [Claims](../../codex/src/service-claims.ts) · [Combined calls](../../codex/src/combined.ts) · [Bundle regressions](../../codex/test/bundled-test.ts)
+
+### Shared claim store
+
+Copilot CLI, Antigravity and Muse Code use the same POSIX claim store. The election, partial inventory, fallback, separate service and stale-holder configurations of `Bundled.tla` apply to these hosts. Their preferred copies acquire a batch in one update. Antigravity has a separate advertisement for tool discovery. Service still requires a conversation claim. Copilot can reload plugins after a terminal choice. Antigravity binds its approval card to a conversation ticket. Muse applies a new opt-in when a new session loads the tool set.
+
+[SharedClaims.tla](bundled/SharedClaims.tla) models two claimants, two declaring owners and two sessions. Each claimant has a store instance in each session. It can acquire one or both owners, release one owner or exit once. A live read after exit returns empty even if the disk record remains. A repeat acquisition of its own live slot returns empty. The more general `Bundled.tla` also permits a copy to continue under a claim it already holds. The store model covers completed operations. Filesystem interleavings, writer crashes, timeouts and PID reuse are outside this bound.
+
+`BatchAcquisition` requires a batch to acquire every requested free owner. `control-partial-batch` drops one free owner. `witness-batch` reaches a two-owner acquisition. The [observation](bundled/observe.mjs) records the production store's return values and all four live reads in both claimant orders. The probe calls the stores in one process with two live holder PIDs. Two requests race for the same pair of free slots. Their return values must admit a serial order consistent with the live reads. Each trace also includes a repeated batch, a release by the wrong instance, a partly occupied batch, independent sessions and a second claimant taking over after the holder exits.
+
+### In-process coordination
+
+[InProcess.tla](bundled/InProcess.tla) covers one live session, two copies with distinct owner declarations, equal versions or a newer second copy, and a second owner that can be separate or require consent. Each owner has its own answer at session start. An automatic owner can participate with on or none. A saved off excludes its routes throughout the registry’s lifetime. Membership, live consent for an asked owner and the full-plugin signal can change. Closing the entire registry ends the run, including any refresh in progress. A serialized refresh retires obsolete routes before publishing replacements. The model counts callable routes. OpenCode can create the runtime lazily on a call. Watch data, pending network calls and host teardown internals are outside this bound.
+
+| Invariant | Configuration | Reachable outcome with ordinary rules |
+| --- | --- | --- |
+| `NoStaleClaim` | `control-keep-departed` retains a route for an unregistered copy or owner after retirement. | `witness-departure` reaches a surviving owner served by another copy after its previous leader leaves. `witness-close` reaches an empty registry after closing one with active routes. Neither operation needs a timeout or a PID check. |
+| `ExclusiveService` | `control-publish-first` publishes replacement routes before retiring their predecessors. | `witness-live-handoff` reaches a newly permitted leader serving the same owner while its former leader is still registered. |
+| `PreferredCopy` | `control-pin-leader` keeps an eligible former leader after the election changes. | The live handover completes within the same session. |
+| `FullStandsDown` | `memory.cfg` requires every bundle route to retire when full Events registers. | `witness-full-arrival` reaches an empty set of routes after full Events takes over from an active bundle. |
+
+| Configuration | Invariant or reachable outcome | Result | States | Depth |
+| --- | --- | --- | ---: | ---: |
+| `memory` | Registry invariants including `SavedOffExcluded` throughout route retirement and publication | holds | 5,208 | 14 |
+| `control-memory-off` | `SavedOffExcluded` when the registry ignores an automatic owner's off | violated | 1,186 | 4 |
+| `witness-memory-off` | Both copies are registered and can combine. The preferred copy serves only itself because its peer was off at startup. | reached | 3,129 | 7 |
+
+Pi gathers copies at session start. A full extension already in the inventory suppresses bundled startup. A later full registration cancels pending consent, hides bundled tools and waits for the bundled runtimes to close before opening its connections. Changes between bundled copies use the startup inventory. OpenCode tracks members and full-plugin markers per location. Hermes tracks them under the profile manager's lock.
+
+### Muse Code consent
+
+[MuseConsent.tla](bundled/MuseConsent.tla) covers one owner with either author policy, its saved choice and successive attended or unattended sessions. An asked owner needs a typed on and an attended session. An automatic owner loads with on or none and receives no first-prompt notice. Both policies accept a targeted settings command in an attended session. Off can withdraw live service. Turning the owner back on takes effect when a session opens. Prompt input distinguishes the owner's exact on, off and decline commands from all other text. This model covers access to the declaring owner's service. Each watch has its own confirmation.
+
+| Invariant | Altered configuration | Witness |
+| --- | --- | --- |
+| `TypedConsentOnly` | `control-notice-grants` saves an opt-in on an ordinary first prompt. | `witness-typed-opt-in` reaches service in a new attended session after the on command. |
+| `NoQuestion` | `control-open-dialog` opens a question with the first status notice. | `witness-notice` reaches the notice with service off. |
+| `ConsentRequired` | `control-unattended` loads an approved owner in an unattended session. | `witness-unattended` reaches that session with approval saved and service off. |
+
+| Configuration | Invariant or reachable outcome | Result | States | Depth |
+| --- | --- | --- | ---: | ---: |
+| `muse-consent` | Consent, notice and session-start exclusion | holds | 24 | 5 |
+| `control-muse-off` | `SavedOffExcluded` when a new session loads an automatic owner with saved off | violated | 13 | 3 |
+| `witness-muse-off` | An automatic owner starts off and stays unloaded after a typed on in that session | reached | 20 | 4 |
+
+### Adapter coverage
+
+| Host and bundled Events version | Implementation | Bundled regression | Installed-host script |
+| --- | --- | --- | --- |
+| Pi 1.6.0, Events 0.2.3 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
+| OpenCode 2.4.1, Events 0.2.2 | [Location registry](../../opencode/src/bundles.ts) | [Host lifecycle](../../opencode/test/bundle-host.test.ts), [election](../../opencode/test/bundles.test.ts) | [Installed plugins](../../opencode/test/real-bundles.ts) |
+| Hermes 0.23.6, Events 0.4.2 | [Bundle entry](../../hermes/plugin/__init__.py), [profile registry](../../hermes/plugin/_bundled.py) | [Bundle lifecycle](../../hermes/test/test_bundle.py) | [Installed gateway](../../hermes/test/bundled_gateway.py) |
+| Copilot CLI 1.0.121, Events 0.2.2 | [Bundled extension](../../copilot/src/bundled.ts) | [Session allocation](../../copilot/test/bundled-test.ts) | [Installed CLI](../../copilot/test/real-bundles.mjs) with `--terminal` |
+| Antigravity CLI 1.5.25, Events 0.2.2 | [Bundled server](../../antigravity/src/bundle-main.ts) | [Claims and tickets](../../antigravity/test/bundled.test.ts) | [Installed CLI](../../antigravity/test/real-bundles.mjs) |
+| Muse Code 1.4.25, Events 0.3.2 | [Bundled server](../../muse/src/bundled.ts), [typed choice](../../muse/src/bundle-policy.ts) | [Bundle cases](../../muse/test/bundle-cases.ts) | [Installed CLI](../../muse/test/real-bundles.ts), [terminal choice](../../muse/test/terminal-choice.py) |
+
+From the repository root, `node tools/formal-verification/run.mjs events` runs the Events suites and the shared-store observation. `node polyfills/events/claude-code/model/bundled/check.mjs` checks the bundled model configurations. Add `--trace` to print witness steps.

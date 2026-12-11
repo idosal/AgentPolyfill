@@ -50,6 +50,22 @@ What is particular to Copilot:
 - **It never reads Copilot's stored credentials** (the keychain,
   `~/.copilot/mcp-oauth-config/`, signed-in accounts in `config.json`).
 
+## Bundled copy
+
+The owner declares a separate MCP server at `lib/ard/server.mjs --bundled`.
+It asks Copilot for installed plugins and checks the owner's saved answer
+before serving any tool. An author cannot turn the startup question off.
+The per-plugin command can grant, revoke or reset the answer. Choices, notice
+records, claims and locks are stored under the Copilot home.
+
+Discovery reads documents only from the chosen listed origin. Every search
+requires a separate form naming the exact query and up to three declared
+endpoints. The copy rechecks participating installations and destinations
+after the form returns. Neither tool accepts a registry from the model or
+reads `ARD_DISCOVERY_REGISTRY`. The copy refuses redirects and displays result
+links and referrals as text. It never runs an add command or accesses the
+person's MCP server configuration.
+
 ## Reporting a vulnerability
 
 Report it privately, through this repository's **Security → Report a

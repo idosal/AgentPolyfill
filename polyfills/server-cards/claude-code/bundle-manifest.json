@@ -1,0 +1,104 @@
+{
+  "extension": "server-cards",
+  "host": "claude-code",
+  "version": "0.1.5",
+  "folder": "vendor/server-cards",
+  "files": [
+    {
+      "from": "src/hooks/cards-bundled.ts",
+      "to": "hooks/cards-bundled.ts",
+      "sha256": "3234bb1c75f5e6c1c0adc405c00c5a23618b64ba549cb71cc68cd9cf0565107f"
+    },
+    {
+      "from": "src/hooks/family.ts",
+      "to": "hooks/family.ts",
+      "sha256": "838e72225c94c4c08fb775af617099bfadebc8d4c869327dc6a1854913661f76"
+    },
+    {
+      "from": "src/hooks/bundle-host.ts",
+      "to": "hooks/bundle-host.ts",
+      "sha256": "56ca510ba5f0f20aa0158a8222b0d7ab994643bfadc96103ead0287ce6554b20"
+    },
+    {
+      "from": "src/hooks/kit/bundle.ts",
+      "to": "hooks/kit/bundle.ts",
+      "sha256": "6f2cb9d159ff6e8b32497ecd1c0228d22030df59c386358ea42109d09e1a356d"
+    },
+    {
+      "from": "src/hooks/kit/host.ts",
+      "to": "hooks/kit/host.ts",
+      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+    },
+    {
+      "from": "src/hooks/kit/discovery.ts",
+      "to": "hooks/kit/discovery.ts",
+      "sha256": "1cb8daea4401ece0d4540485a79c63eaa80736d0c92ceafe14b7929905bad188"
+    },
+    {
+      "from": "src/hooks/kit/layout.ts",
+      "to": "hooks/kit/layout.ts",
+      "sha256": "c0fa95dac04b25d677971f1ca9f0040c7853f5c2b40045fc982c5eebc865a177"
+    },
+    {
+      "from": "src/hooks/kit/policy.js",
+      "to": "hooks/kit/policy.js",
+      "sha256": "72ee8cffb311c30ace19dbb1932c9de03502a46803e5c4cb17b0e80a1c79261f"
+    },
+    {
+      "from": "src/hooks/kit/policy.d.ts",
+      "to": "hooks/kit/policy.d.ts",
+      "sha256": "53c92a0b5c8b656a3c156de85cf039b4d7b968a2c9c13b22a220a21e1428f5f4"
+    },
+    {
+      "from": "bundle/dist/claims.js",
+      "to": "dist/claims.js",
+      "sha256": "3465c1ddf0f4f46f33975243f8f56835666781a196e8ff0d2262320d59226a28"
+    },
+    {
+      "from": "bundle/dist/describe.js",
+      "to": "dist/describe.js",
+      "sha256": "473d0b103fae82177259586c85b05f66f1470cbb855ed5f835c1428a69cdd756"
+    },
+    {
+      "from": "bundle/dist/package.json",
+      "to": "dist/package.json",
+      "sha256": "27c5f90433e23b91c6bf3de9a8c374d984a7f671ed067f6ca7c1de29d24f22e9"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "f66a0c79b3781ebebdd1095710bcf98e560b0ef603dd8db4bb98d6becde7e0d9"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "f4b58e8aa31eda49fadd0551ff9ef498aa1165c418348f6046ef379202aa41f8"
+    }
+  ],
+  "entry": {
+    "claudeHook": {
+      "file": "{folder}/hooks/cards-bundled.ts",
+      "export": "register",
+      "hooks": "registerHooks",
+      "plugins": "sessionPlugins",
+      "as": "serverCards"
+    }
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

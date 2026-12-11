@@ -1,7 +1,7 @@
 {
   "name": "mcp-files-hermes",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "A Hermes Agent plugin for the experimental MCP Files extension: a tool of one of your MCP servers can return a file, which is saved on your computer without passing through the conversation.",
   "engines": { "node": ">=22" },
@@ -16,6 +16,6 @@
     "typescript": "^5.9.3"
   },
   "license": "Apache-2.0",
-  "author": { "name": "Ido Salomon", "url": "https://github.com/idosal" },
+  "author": "AgentPolyfill",
   "repository": { "type": "git", "url": "git+https://github.com/idosal/AgentPolyfill.git", "directory": "polyfills/files/hermes" }
 }

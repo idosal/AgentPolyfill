@@ -5,11 +5,12 @@ import { Plugin } from '@opencode/plugin';
 import { OpenCodeServers } from '../../../events/opencode/src/config.ts';
 import type { Context } from '../../../events/opencode/src/opencode.ts';
 import { TaskApp, TOOLS } from '../../core/src/app.ts';
-import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
+import { supportsForm } from '../../core/src/forms.ts';
 import type { AskForm, FormAnswer, ToolAnswer } from '../../core/src/host.ts';
 import { TaskStore } from '../../core/src/store.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
-import { exact, secrets } from '../../core/src/untrusted.ts';
+import { formPrompt, formAnswer } from './form-input.ts';
+import { secrets } from '../../core/src/untrusted.ts';
 import { Dialog } from './rpc.ts';
 
 type Json = Record<string, unknown>;
@@ -61,7 +62,7 @@ export default Plugin.define({
                 const input = kind === 'input';
                 const requested = original ?? schema;
                 if (input && !supportsForm(requested)) return { unavailable: 'this form cannot be represented safely in OpenCode' };
-                const question = input ? `${message}\n\nEnter a JSON object with these fields:\n${exact(JSON.stringify(schema, null, 2)).text}` : message;
+                const question = input ? `${message}\n\n${formPrompt(schema, requested)}` : message;
                 if (question.length > 7200 || secrets.holds(question)) return { unavailable: 'the complete question cannot be shown' };
 
                 const ticket = randomUUID();
@@ -81,9 +82,7 @@ export default Plugin.define({
                 if ('unavailable' in reply) return reply;
                 if (reply.action !== 'accept') return { action: reply.action };
                 if (!input) return { action: 'accept', content: { decision: kind === 'start' ? 'start' : 'accept' } };
-                let value: unknown;
-                try { value = reply.value && reply.value.length <= 6000 ? JSON.parse(reply.value) : undefined; } catch { /* Invalid input. */ }
-                const content = validateFormAnswer(value, requested);
+                const content = formAnswer(reply.value, requested);
                 const answer: FormAnswer = content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
                 return answer;
             };

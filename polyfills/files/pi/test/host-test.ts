@@ -10,7 +10,7 @@ import { BRAIN, Pi, temp, type PiOptions, type Rule } from '../../../events/pi/t
 import { ORDERS, serveFiles } from '../../codex/test/fixture-files-server.mjs';
 
 const extension = fileURLToPath(new URL('../extension', import.meta.url));
-const piBin = fileURLToPath(new URL('../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', import.meta.url));
+const piBin = process.env.PI_TEST_CLI ?? fileURLToPath(new URL('../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', import.meta.url));
 const rules: Rule[] = [
     { when: '^list$', call: { name: 'list_file_servers', args: {} } },
     { when: '^describe (\\S+)$', call: { name: 'describe_file_tool', args: { server: 'shop', tool: '$1' } } },
@@ -46,7 +46,7 @@ test('Pi asks, calls the tool once, and is told where the file is', async () => 
     await pi.prompt('save export_orders');
     assert.equal(pi.ui.length, 1);
     const [q] = pi.ui;
-    assert.deepEqual(q!.options, ['Do not call it', 'Call it and save its files']);
+    assert.deepEqual(q!.options, ['Do not call it', 'Approve this file call']);
     for (const part of ['Call export_orders on the MCP server "shop"', '"note": "October"', join(agentDir, 'mcp-files', 'downloads'), "shop's own address, or any public address shop names", "an extension that checks Pi's MCP tool calls doesn't see it."]) assert.ok(q!.title!.includes(part), part);
     const r = last(pi, 'call_file_tool');
     const path = /^- saved: "([^"]+)"/m.exec(r.text)?.[1];
@@ -107,7 +107,8 @@ test('a server whose address changed after Pi read it is not used, nor one Pi re
     const typo = await world({ entry: { protocol: '2026-7-28' } });
     await typo.pi.prompt('list');
     assert.match(last(typo.pi, 'list_file_servers').text, /^- shop: left alone: Pi does not accept its protocol setting$/m);
-    assert.equal(typo.f.log.length, 0);
+    assert.equal(typo.f.calls().length, 0);
+    assert.ok(!typo.f.log.some(row => row.params?._meta?.['io.modelcontextprotocol/clientCapabilities']?.extensions?.['io.modelcontextprotocol/files']));
 });
 
 test('a server that is switched off while the question is open is not called', async () => {
@@ -150,4 +151,22 @@ test('MCP_FILES_OFF=1 registers nothing', async () => {
     await pi.prompt('list');
     assert.ok(!pi.toolResults('list_file_servers').some((r) => /shop/.test(r.text)));
     assert.ok(!f.log.some((r) => r.params?._meta?.['io.modelcontextprotocol/clientCapabilities']?.extensions?.['io.modelcontextprotocol/files']));
+});
+
+test('Pi asks once for an inline and a staged upload, and honours each refusal', async () => {
+    const {f,pi,dir} = await world({pi:{rules:[...rules, {when:'^upload (.+)$',call:{name:'call_file_tool',args:{server:'shop',tool:'$1',arguments:{file:{localPath:'brief||draft||.txt'}}}}}]}});
+    for (const [tool, size] of [['inline_upload',8],['staged_upload',64]] as const) {
+        const path = join(dir,'brief||draft||.txt');
+        writeFileSync(path,'a'.repeat(size));
+        for (const yes of [false,true]) {
+            pi.answer = q => yes ? q.options?.at(-1) : q.options?.[0];
+            const before = f.calls().length, writes = f.transfers.length, questions = pi.ui.length;
+            await pi.prompt('upload '+tool);
+            assert.equal(pi.ui.length-questions,1,last(pi,'call_file_tool').text);
+            assert.ok(pi.ui.at(-1)?.title?.includes(path));
+            assert.equal(f.calls().length-before,yes ? (size===8 ? 1 : 2) : 0);
+            assert.equal(f.transfers.length-writes,yes && size===64 ? 1 : 0);
+            console.log('Pi',tool,yes?'approved':'declined','once, upstream calls',f.calls().length-before,'storage writes',f.transfers.length-writes);
+        }
+    }
 });

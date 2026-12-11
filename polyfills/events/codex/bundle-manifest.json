@@ -1,0 +1,63 @@
+{
+  "extension": "events",
+  "host": "codex",
+  "version": "0.4.4",
+  "folder": "lib/events",
+  "files": [
+    { "from": "plugin/dist/helper.js", "to": "helper.js", "sha256": "f6c74ae0014d2a5b7ea7b779ce753abb0f496ad5b9a2cd09beaf34acf957ae0e" },
+    { "from": "plugin/dist/package.json", "to": "package.json", "sha256": "3c320c570997f6f2b8a85470a667c6cf080dbf2663abe72d276f4e7fc9a42c46" },
+    { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "5d0a0c489df6c05482acb22df6d6a34c9b5faf96edbabf34bb043af9b1447253" },
+    { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "24f1c48cbb7562cc072dfa694cd38f9cf876c62d0b23a9dcdb93874956532598" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-events": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_EVENTS_OFF",
+          "MCP_EVENTS_STATE",
+          "MCP_EVENTS_SERVERS",
+          "MCP_EVENTS_SKIP",
+          "MCP_EVENTS_PRE_STANDARD",
+          "MCP_EVENTS_CODEX_BIN",
+          "MCP_EVENTS_CODEX_REMOTE",
+          "MCP_EVENTS_BATCH_MS",
+          "MCP_EVENTS_WAKE_GAP_S",
+          "MCP_EVENTS_WAKES_PER_HOUR",
+          "MCP_EVENTS_WAKE_VALUES",
+          "MCP_EVENTS_MIN_POLL_MS",
+          "MCP_EVENTS_CONNECT_TIMEOUT_MS",
+          "MCP_EVENTS_RELAY",
+          "MCP_EVENTS_RELAY_URL",
+          "MCP_EVENTS_RELAY_ACCESS_KEY",
+          "MCP_EVENTS_RELAY_FILE",
+          "MCP_EVENTS_PUBLIC_URL",
+          "MCP_EVENTS_RECEIVER_PORT",
+          "{ownerEnv}_EVENTS_PUBLIC_URL",
+          "{ownerEnv}_EVENTS_RECEIVER_PORT"
+        ],
+        "startup_timeout_sec": 30,
+        "tool_timeout_sec": 600
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-events"
+    ]
+  },
+  "settings": {
+    "lists": {
+      "relays": {
+        "max": 1,
+        "kind": "origin"
+      }
+    }
+  }
+}

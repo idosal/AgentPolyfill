@@ -17,6 +17,7 @@ on:
       - "polyfills/events/core/**"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
       - ".github/workflows/pi-events-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -26,6 +27,7 @@ on:
       - "polyfills/events/core/**"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
       - "tools/bundle-notices.mjs"
+      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
       - ".github/workflows/pi-events-test.yml"
 
 permissions:
@@ -59,5 +61,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --check
+        run: node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --entry src/bundled.ts --check
       - run: npm test

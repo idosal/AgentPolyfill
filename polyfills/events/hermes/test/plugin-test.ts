@@ -9,6 +9,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './harness.ts';
 import { VERSION } from '../src/version.ts';
+import { HERMES } from '../src/words.ts';
+import { configureHost } from '../../core/src/host.ts';
+import { PUBLIC_RELAY } from '../../core/src/relay.ts';
+
+test('the public relay uses the plugin operator label', () => {
+    configureHost(HERMES);
+    assert.equal(PUBLIC_RELAY.operator, 'the MCP Events public relay operator');
+});
 
 test('plugin/dist matches a fresh build', () => {
     const out = mkdtempSync(join(tmpdir(), 'mcp-events-hermes-build-'));

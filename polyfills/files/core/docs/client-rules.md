@@ -1,7 +1,7 @@
-# What the Files extension asks of a client that downloads
+# What the Files extension asks of a client that transfers files
 
 Every rule the File Uploads and Downloads extension (`io.modelcontextprotocol/files`)
-puts on a client or host that accepts downloads, with an id of our own for each. Source,
+puts on a client or host that sends files and accepts downloads, with an id of our own for each. Source,
 read on 3 December 2026:
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
 in `modelcontextprotocol/experimental-ext-file-uploads` at commit `8a859b8`.
@@ -77,9 +77,13 @@ without regard to case.
 | X3 | SHOULD | Limit storage per result as well as per file. | Downloaded Files |
 | X4 | SHOULD | Limit how many targets are fetched per result, and how long a transfer can run. | Downloaded Files |
 
-## Rules that don't apply here
+## Sending files
 
-- **Uploads** (the rules under File Arguments, Uploads and Errors about sending a file): this
-  client doesn't declare `upload`, so a server has no reason to ask it for a file, and it
-  refuses a call with a file in an argument that takes one.
-- **Gateways**: this client doesn't relay targets.
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. Before asking, the plugin checks the argument’s accepted types and size limit, then reads the file locally to compute its SHA-256 digest. It shows the full resolved path and checks the digest again before sending. UNC paths, share URLs and paths containing a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops.
+
+Uploads use the same origin, credential, socket-address and redirect checks as downloads. The plugin checks every target before transferring bytes, refuses expired targets and stops after a failed transfer. Storage may retain staged bytes. If the retry loses its response, the outcome is unknown and a new call requires fresh approval. For calls that send files, the plugin reports its own outcome and uses local fallback names for downloads so a server cannot echo file contents into the conversation.
+
+The plugin acts as a client. Storage staging, expiry and cleanup belong to the server.

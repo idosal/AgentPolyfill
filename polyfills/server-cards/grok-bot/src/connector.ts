@@ -114,15 +114,23 @@ export async function oauthHint(fetch: Fetch, url: string): Promise<OAuthHint> {
 }
 
 /** What to paste, in plain words, for the person (or the Bot, to tell the person). */
-export function pasteText(card: ServerCard, c: Extract<Connector, { ok: true }>, oauth: OAuthHint, cardFrom: string): string {
+export function pasteText(
+  card: ServerCard,
+  c: Extract<Connector, { ok: true }>,
+  oauth: OAuthHint,
+  cardFrom: string,
+  listedIn: readonly string[] = [],
+): string {
   const title = plainText(card.title ?? card.name)
-  const lines = [
-    `${title} (${plainText(card.name)} ${plainText(card.version)}), from ${plainText(cardFrom)}.`,
+  const lines = [`${title} (${plainText(card.name)} ${plainText(card.version)}), from ${plainText(cardFrom)}.`]
+  // The documents that list it, so the person can tell a server catalog from an ARD directory.
+  if (listedIn.length) lines.push(`The site lists it in ${listedIn.map(plainText).join(' and ')}.`)
+  lines.push(
     '',
     'In Grok Bot: Connect apps → Add a custom connector → Remote HTTPS, then:',
     `  Name:  ${c.name}`,
-    `  URL:   ${c.urlSecrets.length ? c.url.replace(REF, '<secret>') : c.url}`
-  ]
+    `  URL:   ${c.urlSecrets.length ? c.url.replace(REF, '<secret>') : c.url}`,
+  )
   if (c.urlSecrets.length) lines.push(`         (the URL holds a secret: type ${c.urlSecrets.join(' and ')} in place of <secret> yourself)`)
   if (!c.headers.length) lines.push('  Headers: none')
   for (const h of c.headers) lines.push(h.secret ? `  Header: ${h.name} = ${h.ask}   ← type this value yourself; it is a secret` : `  Header: ${h.name} = ${h.value}`)

@@ -26,7 +26,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 
@@ -35,6 +35,10 @@ export type ReadOptions = {
     managedFiles?: string[];
     /** Codex's system-wide config.toml (for tests). */
     systemFiles?: string[];
+    /** Settings reserved by the adapter that supplies the plugin inventory. */
+    pluginSettings?: RegExp;
+    /** Additional servers from this adapter's host, after configuration policy checks. */
+    pluginServers?: (home: string, env: NodeJS.ProcessEnv, personal: Json) => Json;
 };
 
 /** Codex's system-wide config layer, /etc/codex/config.toml. Where Windows keeps one wasn't checked: none is looked for there. */
@@ -75,8 +79,8 @@ export function defaultManagedFiles(platform: NodeJS.Platform = process.platform
  * One server's table, as the Tasks client takes it, or why it is left out. `env` is this
  * helper's environment, which is all Codex passes to a plugin's server.
  */
-export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string): UpstreamConfig | { skip: string } | undefined {
-    const r = parseTransport(name, v, env, home);
+export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home: string, pluginSettings?: RegExp): UpstreamConfig | { skip: string } | undefined {
+    const r = parseTransport(name, v, env, home, pluginSettings);
     if (!r || 'skip' in r) return r;
     const list = (x: unknown) => (Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : undefined);
     const enabledTools = list(v.enabled_tools);
@@ -84,13 +88,14 @@ export function parseServer(name: string, v: Json, env: NodeJS.ProcessEnv, home:
     return { ...r, ...(enabledTools ? { enabledTools } : {}), ...(disabledTools ? { disabledTools } : {}) };
 }
 
-function parseTransport(name: string, v: Json, env: NodeJS.ProcessEnv, home: string): UpstreamConfig | { skip: string } | undefined {
+function parseTransport(name: string, v: Json, env: NodeJS.ProcessEnv, home: string, pluginSettings?: RegExp): UpstreamConfig | { skip: string } | undefined {
     if (v.enabled === false) return { skip: 'it is switched off in Codex (enabled = false)' };
     if (typeof v.environment_id === 'string' && v.environment_id !== 'local' && v.environment_id !== '') return { skip: 'Codex runs it in another environment, which this helper cannot reach' };
     if (v.auth === 'chatgpt' || v.auth === 'ema_auth' || isTable(v.oauth)) return { skip: 'it signs in through Codex, and this plugin has no access to Codex\'s sign-in' };
     if (typeof v.command === 'string') {
         const args = Array.isArray(v.args) ? v.args.filter((a): a is string => typeof a === 'string') : [];
-        if ([v.command, ...args].some(isSelf)) return undefined;
+        const cwd = typeof v.cwd === 'string' && v.cwd ? resolve(home, v.cwd) : undefined;
+        if ([v.command, ...args].some(arg => isSelf(arg) || (cwd && isSelf(resolve(cwd, arg))))) return undefined;
         const childEnv: Record<string, string> = { ...(strings(v.env) ?? {}) };
         // `env_vars` names variables to pass on from Codex's environment; here, from this helper's.
         const missing: string[] = [];
@@ -101,20 +106,20 @@ function parseTransport(name: string, v: Json, env: NodeJS.ProcessEnv, home: str
             if (env[n] !== undefined) childEnv[n] = env[n]!;
             else missing.push(n);
         }
-        const cwd = typeof v.cwd === 'string' && v.cwd ? (isAbsolute(v.cwd) ? v.cwd : resolve(home, v.cwd)) : undefined;
         return { command: v.command, args, env: Object.keys(childEnv).length ? childEnv : undefined, cwd };
     }
     if (typeof v.url === 'string') {
         const headers: Record<string, string> = { ...(strings(v.http_headers) ?? {}) };
         const need: string[] = [];
+        const credential = (key: string) => pluginSettings?.test(key) ? undefined : env[key];
         for (const [header, variable] of Object.entries(strings(v.env_http_headers) ?? {})) {
             if (!ENV_NAME.test(variable)) continue;
-            const value = env[variable];
+            const value = credential(variable);
             if (value) headers[header] = value;
             else need.push(variable);
         }
         if (typeof v.bearer_token_env_var === 'string' && ENV_NAME.test(v.bearer_token_env_var)) {
-            const token = env[v.bearer_token_env_var];
+            const token = credential(v.bearer_token_env_var);
             if (token) headers.Authorization = `Bearer ${token}`;
             else need.push(v.bearer_token_env_var);
         }
@@ -176,16 +181,18 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
         void e;
         return off(`${path} could not be read or parsed, so this plugin connects to no server`);
     }
-    const table = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
+    const personal = isTable(configured) ? configured : {};
+    const plugins = env.MCP_TASKS_CONFIG ? {} : o.pluginServers?.(home, env, personal);
+    const table = { ...plugins, ...personal };
     const base = env.MCP_TASKS_CONFIG ? dirname(path) : home;
-    if (isTable(table)) {
-        for (const [name, value] of Object.entries(table)) {
-            if (!SERVER_NAME.test(name) || !isTable(value)) continue;
-            const r = parseServer(name, value, env, base);
-            if (!r) continue;
-            if ('skip' in r) out.skipped[name] = r.skip;
-            else out.servers[name] = r;
-        }
+    for (const [name, value] of Object.entries(table)) {
+        if (!SERVER_NAME.test(name) || !isTable(value)) continue;
+        const reserved = Object.hasOwn(personal, name) ? undefined : o.pluginSettings ?? /^(?:MCP_TASKS_|CODEX_HOME$)/i;
+        const r = parseServer(name, value, env, base, reserved);
+        if (!r) continue;
+        if ('skip' in r) out.skipped[name] = r.skip;
+        else out.servers[name] = r;
     }
     const only = env.MCP_TASKS_SERVERS?.split(',').map((s) => s.trim()).filter(Boolean);
     const skip = new Set(env.MCP_TASKS_SKIP?.split(',').map((s) => s.trim()).filter(Boolean) ?? []);

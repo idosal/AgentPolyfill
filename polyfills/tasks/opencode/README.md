@@ -46,7 +46,7 @@ OpenCode configuration can load the plugin for every project. Remove the entry t
 Ask OpenCode which MCP servers offer Tasks. When it starts a task, the
 active frontend shows the server, tool and arguments before the approval choice.
 The session gets a follow-up when the task completes or needs input. When a
-task asks for input, answer in the dialog using the displayed JSON fields.
+task asks for input, type your answer directly for a single text field. For other forms, enter a JSON object using the displayed fields.
 
 - Approval or input needs a terminal or a focused Desktop window displaying the exact session. Desktop uses its experimental GUI plugin entry point and native confirm and text dialogs. Switching sessions invalidates a pending answer. A disconnected frontend leaves the question unanswered.
 - The tool shows text and text resources. Binary result blocks are omitted.
@@ -69,3 +69,28 @@ server in `tasks/update`. Desktop 2.4.2 also exercised decline, approval,
 notification, a typed JSON answer and the final greeting in the original thread. Run `npm ci` in
 `../core`, `../../../tools/opencode` and here, then `npm run typecheck`,
 `npm run build` and `npm test`.
+
+## Bundle Tasks in another plugin
+
+An OpenCode 2.4.1 or newer V2 plugin can carry Tasks for the MCP servers it declares
+with `ctx.mcp.transform`. Use the setup command from an AgentPolyfill checkout:
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/your/plugin --host opencode tasks
+```
+
+Ship the files listed in [bundle-manifest.json](bundle-manifest.json) under `vendor/tasks`,
+including both generated owner wrappers. The server wrapper at `.` calls `withTasks`
+and the terminal wrapper at `./tui` calls `withTasksTerminal`, each with the previous
+export and your server plugin’s exported ID. Task approval and input use the terminal
+displaying the session. The full plugin supplies the Desktop integration.
+
+By default one elected copy offers seven tools for the participating plugins. Each task
+start asks for approval. Set `"ask": true` in `vendor/tasks/bundle.json` to ask before
+enabling the copy, or `"combine": false` for a separate tool set and store. The terminal
+palette entry **Change Tasks for `<plugin>`** controls this plugin’s participation.
+See the [bundled copy guide](https://agentpolyfill.com/guide/bundled-copies).
+
+OpenCode 2.4.1 listed the bundled tools alongside Events, routed a decline and an approval
+through the owner’s dialog, and loaded the full Tasks tools when that plugin was present.
+The bundled palette and paged review have not been exercised in an interactive terminal session.

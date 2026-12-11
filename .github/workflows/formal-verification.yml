@@ -34,6 +34,12 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix tools/formal-verification --ignore-scripts --no-audit --no-fund
+      # The Files traces load the Files and Tasks connection code, which imports the MCP client.
+      - name: Install the MCP client the Files traces load
+        if: matrix.family == 'files'
+        run: |
+          npm ci --prefix polyfills/tasks/core --ignore-scripts --no-audit --no-fund
+          npm ci --prefix polyfills/files/core --ignore-scripts --no-audit --no-fund
       - name: Check bounded models and implementation traces
         env:
           FAMILY: ${{ matrix.family }}

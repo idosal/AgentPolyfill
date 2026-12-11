@@ -1,8 +1,4 @@
-// Runs a real Pi (the version in devDependencies) in RPC mode, isolated: its own
-// agent directory (PI_CODING_AGENT_DIR) and its own HOME in a temporary folder
-// (Pi also reads ~/.agents/skills, whatever its agent directory), never ~/.pi, the
-// scripted model of brain.ts, and the extensions under test. Answers the
-// extension's dialogs as a test says, and records everything Pi prints.
+// Pi RPC uses the installed CLI, a temporary home and the scripted model.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
@@ -10,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const PI_BIN = fileURLToPath(new URL('../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', import.meta.url));
+export const PI_BIN = process.env.PI_TEST_CLI ?? fileURLToPath(new URL('../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js', import.meta.url));
 export const BRAIN = fileURLToPath(new URL('./brain.ts', import.meta.url));
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

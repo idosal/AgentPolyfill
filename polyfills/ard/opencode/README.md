@@ -138,6 +138,28 @@ the object form of the plugin's entry in `plugins`:
   OpenCode Desktop, and a public registry: none that takes an
   unauthenticated search was found.
 
+## Bundle ARD in another plugin
+
+On OpenCode 2.4 or later, an owner plugin can ship ARD in `vendor/ard`.
+From this checkout, run the setup command with the owner's package directory
+and the destinations you want to list.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host opencode ard --origin https://docs.example.com --registry https://registry.example.com
+```
+
+The [manifest](bundle-manifest.json) ships both wrappers. The server wrapper
+preserves your exported plugin ID and the terminal wrapper adds the setup
+question and palette control. Include the entire folder in your package.
+List up to 64 origins and three registry base URLs in its `bundle.json`.
+Each list enables its own tool. The tools appear as
+`ard_<owner hash>_copy_discover` and `ard_<owner hash>_copy_search`.
+
+A person must turn the copy on first. Each search still asks for OpenCode
+permission. Combining copies share their listed destinations, with at most
+three distinct registry endpoints per search. Set `"combine": false` for
+your copy to serve its own lists separately. See the [bundled copy README](bundle/README.md).
+
 ## Security
 
 [`SECURITY.md`](SECURITY.md).

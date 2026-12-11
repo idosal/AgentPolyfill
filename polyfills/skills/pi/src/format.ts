@@ -33,7 +33,7 @@ export function relativeTo(skillUri: string, fileUri: string): string {
 export type ServerNote = { name: string; why: string };
 
 /** Every served skill, for `list_skills`. */
-export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }): string {
+export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }, prefix = ''): string {
     const out: string[] = [];
     if (!o.servers.length) out.push('None of your MCP servers serves skills over the MCP Skills extension (or none could be connected to for it).');
     for (const s of o.servers) {
@@ -58,7 +58,7 @@ export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { 
     if (o.without.length) out.push(`Connected, and not serving skills over the extension: ${o.without.map(q).join(', ')}.`);
     if (o.skipped.length) out.push(`Not looked at this time, because they did not serve skills when last checked (within a day): ${o.skipped.map(q).join(', ')}.`);
     for (const u of o.unavailable) out.push(`Not used: ${q(u.name)}: ${u.why}.`);
-    if (o.servers.length) out.push(`Load a skill with the load_skill tool, giving its server and uri; the user is asked first. A skill a server does not list can be loaded by the URI of its SKILL.md too.`);
+    if (o.servers.length) out.push(`Load a skill with the ${prefix}load_skill tool, giving its server and uri; the user is asked first. A skill a server does not list can be loaded by the URI of its SKILL.md too.`);
     return out.join('\n');
 }
 
@@ -103,7 +103,7 @@ export function previewText(o: { server: string; entry: SkillEntry; body: string
 }
 
 /** What the model reads when a skill is loaded: where it came from, what it may read next, then the skill's text. */
-export function loadedText(l: Loaded, o: { asked: boolean }): string {
+export function loadedText(l: Loaded, o: { asked: boolean }, prefix = ''): string {
     const { entry, label } = l;
     const name = entry.frontmatter.name;
     const files = entry.resources === 'dynamic' ? [] : entry.resources.filter((r) => r.uri !== entry.uri);
@@ -116,23 +116,23 @@ export function loadedText(l: Loaded, o: { asked: boolean }): string {
         ''
     ];
     if (entry.resources === 'dynamic') {
-        out.push(`To read a file the skill refers to by a relative path, call read_skill_file with server ${q(label)}, skill ${q(entry.uri)} and that path.${l.directoryRead ? ' To see what a directory holds, call list_skill_directory.' : ''}`);
+        out.push(`To read a file the skill refers to by a relative path, call ${prefix}read_skill_file with server ${q(label)}, skill ${q(entry.uri)} and that path.${l.directoryRead ? ` To see what a directory holds, call ${prefix}list_skill_directory.` : ''}`);
     } else if (files.length) {
-        out.push(`Its other files (${files.length}). To read one the skill refers to, call read_skill_file with server ${q(label)}, skill ${q(entry.uri)} and the path (they are not on disk):`);
+        out.push(`Its other files (${files.length}). To read one the skill refers to, call ${prefix}read_skill_file with server ${q(label)}, skill ${q(entry.uri)} and the path (they are not on disk):`);
         for (const f of files.slice(0, 60)) out.push(`- ${relativeTo(entry.uri, f.uri)} (${f.size} bytes)`);
-        if (files.length > 60) out.push(`- (${files.length - 60} more: call list_skill_directory)`);
+        if (files.length > 60) out.push(`- (${files.length - 60} more: call ${prefix}list_skill_directory)`);
     } else out.push('It has no other files.');
     out.push('', fenced('mcp-skill', { server: label, uri: entry.uri, name }, l.body));
     return out.join('\n');
 }
 
-export function fileText(f: ReadFile, skillName: string): string {
+export function fileText(f: ReadFile, skillName: string, prefix = ''): string {
     const path = relativeTo(f.skillUri, f.uri);
     const head = `${q(path)} of the skill ${q(skillName)}, from the MCP server ${q(f.label)} (${f.size} bytes${f.isVerified ? ", matched the size and SHA-256 digest in the skill's entry" : ', not verifiable: the server publishes no digests for this skill'}).`;
     // The media type is the server's word: printed only when the whole of it is a media type.
     const kind = mediaTypeOf(f.mimeType);
     if (f.text === undefined) return `${head} It is a binary file${kind ? ` (${kind})` : ''}, which this extension does not show.`;
-    const nested = f.isNestedSkill ? ` This is the SKILL.md of a skill nested inside ${q(skillName)}: read here it is ordinary supporting text, and its frontmatter has no effect. To use it as a skill, load it by its own URI (${f.uri}) with load_skill.` : '';
+    const nested = f.isNestedSkill ? ` This is the SKILL.md of a skill nested inside ${q(skillName)}: read here it is ordinary supporting text, and its frontmatter has no effect. To use it as a skill, load it by its own URI (${f.uri}) with ${prefix}load_skill.` : '';
     const hidden = hiddenNote('This file', f.text).map((line) => ` ${line}`).join('');
     return `${head}${nested}${hidden} Content from that server:\n${fenced('mcp-skill-file', { server: f.label, uri: f.uri }, f.text)}`;
 }

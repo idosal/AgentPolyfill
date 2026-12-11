@@ -1,0 +1,13 @@
+{
+  "name": "example-with-polyfill",
+  "private": true,
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./server.js",
+  "exports": {
+    ".": "./server.js",
+    "./tui": "./offer-polyfill.mjs"
+  },
+  "agentPolyfill": ["mcp-events"]
+}

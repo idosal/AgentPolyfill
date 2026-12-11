@@ -1,0 +1,72 @@
+{
+  "extension": "files",
+  "host": "copilot",
+  "version": "0.1.1",
+  "folder": "lib/files",
+  "files": [
+    {
+      "from": "bundle/bundle.mjs",
+      "to": "bundle.mjs",
+      "sha256": "b74614720aa2f721fce98d4bab6fc0edf7f3d138c5c0dd3799a1e3ef18905645"
+    },
+    {
+      "from": "bundle/choice.mjs",
+      "to": "choice.mjs",
+      "sha256": "2002ab3e3945e75028b7cc5b7d6791dd51f6c64d6851e40f7c096d6d06aa6d79"
+    },
+    {
+      "from": "bundle/release.json",
+      "to": "release.json",
+      "sha256": "2412465f9fc69031ce9586b4f9ab4c6758b1ee23f4cb1b1798468cc147af8497"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "85decfef31e7b156b4cff658483594f07dd2f7b6becc8efee6fc1eb67cdd1194"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "84052aafafb050be7640edfc0afd5bf15ee6b83c8e7b2a966dbea4469007c25a"
+    }
+  ],
+  "entry": {
+    "json": {
+      "plugin.json": {
+        "extensions": "extensions/"
+      },
+      "extensions/{owner}-files/files.json": {
+        "folder": "{folder}"
+      }
+    },
+    "lines": {
+      "extensions/{owner}-files/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_FILES_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('./files.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { run } = await import(module.href);",
+        "if (!await run()) process.exit(0);"
+      ],
+      "extensions/{owner}-files-inventory/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_FILES_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('../{owner}-files/files.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { inspect } = await import(module.href);",
+        "const pending = await inspect();",
+        "if (!pending) process.exit(0);",
+        "pending.finished.then(() => { if (!pending.mounted) process.exit(0); }, () => process.exit(1));"
+      ]
+    }
+  }
+}

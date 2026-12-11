@@ -4,7 +4,7 @@
 // webhooks to the relay's address; the plugin collects them over its socket.
 
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -12,7 +12,7 @@ import { mailboxIdOf } from '../mod/relay/src/protocol.ts';
 import { newKey, startRelay } from '../mod/relay/test/harness.ts';
 import { RelayClient } from '../src/relay.ts';
 import { newSecret, sign } from '../src/webhooks.ts';
-import { sleep, startMonitor, startPlugin, waitFor, world, type World } from './harness.ts';
+import { MOD, sleep, startMonitor, startPlugin, waitFor, world, type World } from './harness.ts';
 
 const ACCESS = 'e2e-access-key-0123456789';
 const now = () => Math.floor(Date.now() / 1000);
@@ -377,6 +377,41 @@ describe('webhook delivery through the relay', { concurrency: false }, () => {
             assert.equal(monitor.lines.filter((l) => l.includes('late-old')).length, 0);
         } finally {
             monitor.stop();
+            await plugin.stop();
+            await relay.stop();
+        }
+    });
+
+    test("a plugin's own relay carries that plugin's webhook-only event types, and push stays direct", async () => {
+        const relay = await startRelay({ OPEN_RELAY: '1' });
+        const w = world({ FIXTURE_ALLOW_HTTP: '1' });
+        const root = join(w.dir, 'owner');
+        mkdirSync(join(root, '.claude-plugin'), { recursive: true });
+        writeFileSync(join(root, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'weather' }));
+        const fixture = JSON.parse(readFileSync(w.config, 'utf8')).mcpServers.tickets;
+        writeFileSync(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { feed: fixture } }));
+        const name = 'plugin:weather:feed';
+        const folder = join(root, 'vendor/events');
+        mkdirSync(folder, { recursive: true });
+        writeFileSync(join(folder, 'bundle.json'), JSON.stringify({ relays: [relay.origin] }));
+        const plugin = await startPlugin(w, 'copy', { CLAUDE_PLUGIN_DATA: join(w.dir, 'weather-data'), MCP_EVENTS_SOURCES: 'user,project,local,plugin' }, {
+            command: [process.execPath, join(MOD, 'dist/helper.js'), '--owner', 'weather', root, '--copy-folder', folder],
+            verdict: () => ({ ok: true }),
+            deliver: true
+        });
+        try {
+            const push = await plugin.call('watch_event', { server: name, event: 'ticket.created' });
+            assert.equal(push.isError, false, push.text);
+            assert.match(push.text, /by push/, "a server that can push is not routed through the plugin's relay");
+            const r = await plugin.call('watch_event', { server: name, event: 'deploy.finished', arguments: { service: 'api' } });
+            assert.equal(r.isError, false, r.text);
+            assert.match(r.text, /by webhook, through the relay the weather plugin set up, because the server sends this event type only by webhook\. Whoever runs that relay for weather can read/);
+            assert.ok(!r.text.includes(relay.origin), "the relay's address stays out of the conversation");
+            await waitFor(() => granted(w) > 0, 8000, 'the subscription to be granted');
+            assert.ok(subscription(w).url.startsWith(relay.origin + '/hooks/'), 'the server was given an address on the plugin relay');
+            w.emit('deploy.finished', { service: 'api', status: 'ok' });
+            await waitFor(() => plugin.helper.lines.find((l) => l.startsWith('[weather]') && l.includes('deploy.finished')), 10000, 'the relayed event');
+        } finally {
             await plugin.stop();
             await relay.stop();
         }

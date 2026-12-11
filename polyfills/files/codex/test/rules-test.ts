@@ -19,7 +19,7 @@ import { downloadAll, LIMITS, publish, targetSecrets, type Limits, type Outcome,
 import { exactly, safeName, uniqueName } from '../../core/src/names.ts';
 import { keepSecret } from '../../core/src/settings.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
-import { holdsFile, marksFiles, withoutFiles } from '../../core/src/schema.ts';
+import { bindFiles, holdsFile, modelSchema } from '../../core/src/schema.ts';
 import { downloadsOf, FILES_EXTENSION, offerOf, readTarget, requestFor, type DownloadTarget, type Origin } from '../../core/src/targets.ts';
 
 type Json = Record<string, unknown>;
@@ -93,31 +93,17 @@ test('K0, K2, K3, K4: used only with a server that offers a revision this client
     for (const [c, revision] of [[caps({ revision: '2' }), '2026-07-28'], [caps({ revision: 3 }), '2026-07-28'], [caps({}), '2025-11-25'], [caps(null), '2026-07-28'], [{}, '2026-07-28'], [undefined, undefined]] as const) assert.equal(offerOf(c, revision).offered, false);
 });
 
-test('K6: a file argument is left out of a schema, with whatever can only be filled with a file', () => {
-    const file = { type: 'object', 'x-mcp-file': {}, properties: { id: { type: 'string' } } };
-    const text = { type: 'string' };
-    const object = (properties: Json, required: string[] = []) => ({ type: 'object', properties, required });
-    const plain = object({ a: text });
-    assert.equal(withoutFiles(plain), plain);
-    assert.deepEqual(withoutFiles(object({ a: text, f: file }, ['a'])), object({ a: text }, ['a']));
-    assert.equal(withoutFiles(object({ f: file }, ['f'])), undefined);
-    assert.deepEqual(withoutFiles(object({ f: { anyOf: [file, text] } }, ['f'])), object({ f: { anyOf: [text] } }, ['f']));
-    assert.equal(withoutFiles(object({ f: { oneOf: [file, { type: 'array', items: file }] } }, ['f'])), undefined);
-    assert.deepEqual(withoutFiles(object({ fs: { type: 'array', items: file }, a: text })), object({ a: text }));
-    // Through definitions, one of them by way of another.
-    const defs = { $defs: { File: file, Doc: object({ file: { $ref: '#/$defs/File' } }, ['file']), Text: text } };
-    assert.deepEqual(withoutFiles({ ...object({ d: { $ref: '#/$defs/Doc' }, t: { $ref: '#/$defs/Text' } }), ...defs }), { ...object({ t: { $ref: '#/$defs/Text' } }), $defs: { Text: text } });
-    assert.ok(!marksFiles(withoutFiles({ ...object({ a: text, f: file }), ...defs })));
-});
-
-test('K6: a file argument where a schema hides it deeper makes the tool one that cannot be called', () => {
+test('K6: marked objects, array items and disjoint union branches become local paths', () => {
     const file = { type: 'object', 'x-mcp-file': {} };
-    for (const hidden of [{ properties: { a: { type: 'array', prefixItems: [file] } } }, { if: { required: ['a'] }, then: { properties: { f: file } } }, { patternProperties: { '^f': file } }, { properties: { a: { not: file } } }]) assert.equal(withoutFiles({ type: 'object', ...hidden }), undefined);
-    // Definitions that need one another, in an order that takes a pass for each: it ends, and quickly.
-    const chain = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`d${i}`, i === 4999 ? file : { type: 'object', properties: { next: { $ref: `#/$defs/d${i + 1}` } }, required: ['next'] }]));
-    const start = Date.now();
-    assert.equal(withoutFiles({ type: 'object', properties: { a: { $ref: '#/$defs/d0' } }, required: ['a'], $defs: chain }), undefined);
-    assert.ok(Date.now() - start < 2000);
+    for (const key of ['anyOf','oneOf']) {
+        const schema = { type: 'object', properties: { files: { type: 'array', items: { [key]: [file, { type: 'string' }] } } } };
+        const model = JSON.stringify(modelSchema(schema));
+        assert.ok(model.includes('localPath') && !model.includes('x-mcp-file'));
+        assert.deepEqual(bindFiles(schema, { files: [{ localPath: 'a' }, 'text'] }, path => ({ name: path })), { files: [{ name: 'a' }, 'text'] });
+    }
+    for (const shape of [{ prefixItems: [file] }, { $defs: { f: file } }, { oneOf: [file, { type: 'object' }] }]) {
+        assert.throws(() => modelSchema({ type: 'object', properties: { f: shape } }), /unsupported or ambiguous/);
+    }
 });
 
 test('K7: a file written by hand is recognised in an argument that takes one, and nowhere else', () => {

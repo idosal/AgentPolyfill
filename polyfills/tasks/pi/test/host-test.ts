@@ -74,13 +74,25 @@ test('declining the Pi approval prevents tools/call', { timeout: 20000 }, async 
 
 test('Pi collects task input from the person and sends the validated answer', { timeout: 30000 }, async () => {
     const w = world();
-    const pi = launch(w, { answer: (q) => q.method === 'input' ? '{"name":"Luca"}' : q.options?.at(-1) });
+    const pi = launch(w, { answer: (q) => q.method === 'input' ? 'Luca' : q.options?.at(-1) });
     try {
         await pi.ready(); await pi.prompt('start ask');
         const response = await waitFor(() => w.requests().find((r) => r.method === 'tasks/update'), 15000, 'the answer sent to the Tasks server');
-        assert.equal(pi.ui.filter((q) => q.method === 'input').length, 1);
+        assert.deepEqual(pi.ui.map(q => q.method), ['select', 'input']);
         assert.match(String(pi.ui.find((q) => q.title?.startsWith('MCP task input'))?.title), /jobs[\s\S]*What is your name/);
         assert.deepEqual(response.params.inputResponses.k1, { action: 'accept', content: { name: 'Luca' } });
+    } finally { await pi.stop(); rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test('dismissing a name question leaves it pending without a publisher update', { timeout: 30000 }, async () => {
+    const w = world();
+    const pi = launch(w, { answer: q => q.method === 'input' ? undefined : q.options?.at(-1) });
+    try {
+        await pi.ready(); await pi.prompt('start ask');
+        const result = await waitFor(() => pi.toolResults('provide_task_input')[0], 15000, 'dismissed question');
+        assert.match(result.text, /Nothing was sent/);
+        assert.deepEqual(pi.ui.map(q => q.method), ['select', 'input']);
+        assert.ok(!w.requests().some(r => r.method === 'tasks/update'));
     } finally { await pi.stop(); rmSync(w.dir, { recursive: true, force: true }); }
 });
 

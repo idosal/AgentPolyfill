@@ -19,8 +19,8 @@ plugin handles them in three parts:
   itself only when it has no fields and approvals are automatic. A form with a
   field is shown to you, or, where nobody can be asked, declined, which starts
   nothing. Codex's reviewer only reviews forms that ask for it in their
-  metadata, which this one doesn't. Anything but "Start it" sends nothing to
-  the server.
+  metadata, which this one doesn't. The plugin may connect to discover the
+  publisher’s tools before the form appears. Only "Start it" sends the tool call.
 - **What the server wrote reaches the model only as a tool result,** when Codex
   calls `get_task_result` or `get_task`, marked as that server's data.
 - **The line that wakes a session isn't a tool result.** It is put into the
@@ -34,15 +34,14 @@ plugin handles them in three parts:
 A result gives Codex no permission it didn't already have. What Codex does
 about it goes through its own approval policy, sandbox and reviewer.
 
-## What you see twice, and what Codex no longer decides
+## Which approval you see
 
-Each start shows two questions:
-
-1. **Codex's own approval** for the plugin's `start_task` tool, with its
-   arguments: the server, the tool and the tool's arguments. Codex shows this
-   under its usual rules: you may have allowed `start_task` always, or a
-   reviewer may approve it.
-2. **The plugin's question**, which Codex shows and only you can answer.
+When you use `start_task`, Codex shows one form with the publisher, tool and
+exact arguments. Only choosing **Start it** sends the call. For
+`provide_task_input`, Codex shows the publisher’s question. Declining sends a
+decline to the publisher without supplying a value. The plugin requests
+Codex’s ordinary tool approval for its other five tools. The bundled copy
+declares the same settings.
 
 What Codex no longer decides for the server's own tool, because Codex never
 sees that call:
@@ -52,7 +51,7 @@ sees that call:
 - a reviewer's view of that tool;
 - Codex's hooks: a `PreToolUse` or `PostToolUse` hook on the server's tool
   (`mcp__<server>__…`) never sees the call (one on `start_task` would);
-- rules set anywhere but your own `$CODEX_HOME/config.toml`: a trusted
+- rules specific to the session, such as those from a trusted
   project's `.codex/config.toml`, or `-c` on Codex's command line, which the
   plugin can't see. A system-wide `/etc/codex/config.toml` that says anything
   about MCP servers makes the plugin connect to none.
@@ -60,11 +59,6 @@ sees that call:
 The plugin does honour `enabled = false`, `enabled_tools` and `disabled_tools`
 for the server, from your `config.toml`: a tool Codex wouldn't offer isn't
 started. It reads no other per-tool rule.
-
-This is the main design judgment in this form. The question is Codex's own
-interface, answered only by a person, and it shows more than Codex's approval
-of the server's tool would: the server, the tool and every argument. But it is
-a question the plugin writes, standing in for one Codex would ask.
 
 ## What the plugin does
 
@@ -135,9 +129,13 @@ a question the plugin writes, standing in for one Codex would ask.
   refused in arguments.
 - **A config file that can't be parsed** is reported as such, without the
   parser's message, which quotes the text around the error.
-- **It reads Codex's configuration and nothing else of Codex's:** not its
-  stored sign-ins, its sessions or its auth file. A server that signs in
-  through Codex is left alone.
+- Discovery reads personal configuration, enabled plugin manifests and the
+  effective transport and tool lists reported by Codex. Plugin servers must
+  have a unique name. Stdio needs a working directory inside the installed
+  copy. HTTP needs a matching URL, static headers and credential variable
+  names. Personal entries reserve their names and HTTP URLs. Plugin HTTP
+  header commands and servers requiring Codex-held sign-ins are skipped.
+  The same start approval applies. Codex keeps its stored sign-ins private.
 - **Where your organisation manages Codex's MCP servers,** it connects to none.
 
 **What it runs on your machine:**
@@ -164,8 +162,9 @@ a question the plugin writes, standing in for one Codex would ask.
 - `codex queue` is run with no shell, with the plugin's own settings taken out
   of its environment, and only for a session id that is a UUID.
 - **Wakes have a budget:** one a minute about the same task, 30 an hour for a
-  session (`MCP_TASKS_WAKE_GAP_S`, `MCP_TASKS_WAKES_PER_HOUR`). A server can't
-  keep waking a session by asking question after question.
+  session (`MCP_TASKS_WAKE_GAP_S`, `MCP_TASKS_WAKES_PER_HOUR`). Only an answer
+  the person gives clears a task's minute, and the hourly limit still holds,
+  so a server can't keep waking a session by asking question after question.
 
 ## What is stored
 
@@ -219,3 +218,17 @@ run.
 Report it privately, through this repository's **Security → Report a
 vulnerability** form on GitHub, not in a public issue. Name `mcp-tasks` for
 Codex.
+
+## Bundled copy
+
+The copy accepts Tasks calls from the Codex MCP client. It matches the owner's
+installed declarations to enabled transports, checks Codex's effective tool lists
+and respects personal overrides and managed configuration. Each task start still
+requires the person's answer in the Codex form. A peer's server uses credentials
+declared for that peer. Installing the full Tasks plugin or disabling a copy takes
+effect in a new session.
+
+The serving helper claims the participating plugins for the thread before opening
+its task store. Combining copies share their session's polling lock and task handles.
+A separate plugin uses storage under its own marketplace identity. Wakes identify
+the serving copy and the tool to call in that copy's namespace.

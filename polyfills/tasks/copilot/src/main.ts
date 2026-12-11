@@ -1,19 +1,19 @@
 import { join } from 'node:path';
-import { copilotHome, readCopilotServers, type Configured } from '../../../events/copilot/src/copilot-config.ts';
+import { copilotHome, sessionServers, type DiscoveryRpc } from '../../../events/copilot/src/copilot-config.ts';
 import { isThePersons, sendWake, type Sender } from '../../../events/copilot/src/waker.ts';
 import { TaskApp, TOOLS } from '../../core/src/app.ts';
 import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import { type AskForm, type FormAnswer, type ToolAnswer } from '../../core/src/host.ts';
-import type { ServerTable } from '../../core/src/upstream.ts';
+import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 import { secrets } from '../../core/src/untrusted.ts';
 
 type Json = Record<string, unknown>;
 type Elicit = (params: { message: string; requestedSchema: Json }) => Promise<{ action: 'accept' | 'decline' | 'cancel'; content?: Json }>;
-type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
-type Session = Sender & {
+export type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
+export type Session = Sender & {
     sessionId: string;
     on(type: string, handler: (event: { type: string; data?: Json; agentId?: unknown }) => void): () => void;
-    rpc?: { mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> } };
+    rpc?: DiscoveryRpc;
     ui?: { elicitation?: Elicit };
     capabilities?: { ui?: { elicitation?: boolean } };
 };
@@ -21,17 +21,17 @@ export type Join = (options: {
     hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> };
     tools?: { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> }[];
 }) => Promise<Session>;
-const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function result(answer: ToolAnswer) {
+export function result(answer: ToolAnswer) {
     const textResultForLlm = [answer.text, ...(answer.content ?? []).map((block) => block.type === 'text' ? String(block.text ?? '') :
         block.type === 'resource_link' || (block.type === 'resource' && typeof (block.resource as Json | undefined)?.text === 'string')
             ? JSON.stringify(block) : 'A result block could not be represented by this Copilot adapter.')].join('\n');
     return { textResultForLlm: secrets.scrub(textResultForLlm), resultType: answer.isError ? 'failure' as const : 'success' as const };
 }
 
-function ask(session: Session, signal: AbortSignal): AskForm {
+export function ask(session: Session, signal: AbortSignal): AskForm {
     return async (message, schema, kind, original) => {
         if (session.capabilities?.ui?.elicitation !== true || !session.ui?.elicitation) return { unavailable: 'this Copilot surface cannot show an interactive form' };
         if (secrets.holds(message) || secrets.holds(schema)) return { unavailable: 'the question contains a value that cannot be shown' };
@@ -90,11 +90,11 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
     let session: Session;
     let app: TaskApp | undefined;
     let table: ServerTable = { servers: {}, skipped: {} };
+    const serverAllowed = (name: string, config: UpstreamConfig) =>
+        JSON.stringify(table.servers[name]) === JSON.stringify(config);
     let refreshPending: Promise<void> | undefined;
     const refresh = () => refreshPending ??= (async () => {
-        let configured;
-        try { configured = (await session.rpc?.mcp?.listConfigured?.())?.servers; } catch { /* No trusted config snapshot. */ }
-        const snapshot = readCopilotServers({ ...env, MCP_EVENTS_CONFIG: undefined }, () => {}, { configured });
+        const snapshot = await sessionServers(session.rpc, { ...env, MCP_EVENTS_CONFIG: undefined }, 'mcp-tasks');
         for (const entry of Object.values(snapshot.servers)) {
             if ('url' in entry) {
                 if (URL.canParse(entry.url)) {
@@ -107,6 +107,13 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
         secrets.add(...snapshot.expanded);
         if (snapshot.skipped['(all servers)']) snapshot.skipped['(all servers)'] = 'Copilot did not report which MCP servers this session uses.';
         table = snapshot;
+        if (!app) return;
+        for (const [name, connection] of app.conns) {
+            if ('pluginIdentity' in connection.cfg && !serverAllowed(name, connection.cfg)) {
+                app.conns.delete(name);
+                await connection.close().catch(() => {});
+            }
+        }
     })().finally(() => { refreshPending = undefined; });
 
     let ready!: () => void;
@@ -145,7 +152,7 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
             host: 'GitHub Copilot', table, requireOwner: true,
             clientInfo: { name: 'mcp-tasks-copilot', version: VERSION },
             holdsSecret: (value) => secrets.holds(value),
-            serverAllowed: (name, config) => JSON.stringify(table.servers[name]) === JSON.stringify(config),
+            serverAllowed,
             async wake(thread, text) {
                 if (thread !== id) return { ok: false, why: 'Copilot is no longer joined to the session' };
                 return sendWake({ send: (options) => session.send({

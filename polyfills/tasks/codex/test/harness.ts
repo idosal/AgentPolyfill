@@ -6,7 +6,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -47,7 +47,10 @@ export function stopServers(): void {
 }
 process.on('exit', () => {
     stopServers();
-    for (const d of made) rmSync(d, { recursive: true, force: true });
+    // A killed server can still be writing as its folder is removed. A leftover temp folder is harmless.
+    for (const d of made) {
+        try { rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    }
 });
 
 export async function waitFor<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, timeoutMs = 10000, what = 'condition'): Promise<T> {
@@ -68,7 +71,6 @@ export async function world(o: { fixtureEnv?: Record<string, string>; extraServe
     mkdirSync(codexHome);
     const fixtureLog = join(dir, 'fixture.jsonl');
     const queueLog = join(dir, 'queue.jsonl');
-    chmodSync(FAKE_CODEX, 0o755);
     const env = { FIXTURE_LOG: fixtureLog, FIXTURE_TASK_MS: '400', FIXTURE_POLL_MS: '200', ...(o.fixtureEnv ?? {}) };
     if (o.url) writeFileSync(join(codexHome, 'config.toml'), ['[mcp_servers.fm]', `url = ${toml(o.url)}`, o.extraServerToml ?? '', ''].join('\n'));
     else if (o.http) {
@@ -103,8 +105,9 @@ export class FakeCodex {
     readonly asked: Json[] = [];
     respond: Responder = () => ({ action: 'decline' });
 
-    constructor(w: World, o: { env?: Record<string, string> } = {}) {
-        this.child = spawn(process.execPath, ['--no-warnings', HELPER], {
+    constructor(w: World, o: { env?: Record<string, string>; entry?: string; args?: string[]; cwd?: string } = {}) {
+        this.child = spawn(process.execPath, ['--no-warnings', o.entry ?? HELPER, ...(o.args ?? [])], {
+            cwd: o.cwd,
             env: { PATH: TEST_PATH, HOME: w.dir, CODEX_HOME: w.codexHome, MCP_TASKS_STATE: w.state, MCP_TASKS_CODEX_BIN: FAKE_CODEX, FAKE_CODEX_LOG: w.queueLog, MCP_TASKS_MIN_POLL_MS: '100', MCP_TASKS_WAKE_GAP_S: '0', ...(o.env ?? {}) },
             stdio: ['pipe', 'pipe', 'inherit']
         });

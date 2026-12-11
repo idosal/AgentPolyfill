@@ -7,7 +7,7 @@ const Paint: ClientModule<{}, boolean> = (_, surface) => {
   if (surface.state === undefined) {
     let phase = false
     surface.setState(phase)
-    surface.every(surface.isMotionReduced ? 100 : 33, () => {
+    surface.every('isMotionReduced' in surface && surface.isMotionReduced ? 100 : 33, () => {
       phase = !phase
       surface.setState(phase)
     })

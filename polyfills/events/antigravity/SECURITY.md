@@ -1,13 +1,14 @@
 # Security
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 This covers `mcp-events` for Google Antigravity. The
 [Claude Code](../claude-code/SECURITY.md), [Codex](../codex/SECURITY.md) and
 [Pi](../pi/SECURITY.md) forms share the Events client in [`../core`](../core),
 with their own host adapters.
 
-An event is data a server sends: untrusted. Receiving one grants nothing; what
-the agent does next goes through Antigravity's own approvals (checked in App
-2.35.1).
+An event is untrusted data from a server. Receiving it grants no permission
+to act. Antigravity's usual approvals apply to any subsequent action.
 
 ## What is trusted
 
@@ -16,11 +17,11 @@ the agent does next goes through Antigravity's own approvals (checked in App
   choice to turn the wake sidecar on.
 - **Antigravity:** its approvals, its hooks, its sidecars and `agentapi`, and
   its MCP connections.
-- **The plugin's state folder**, `~/.gemini/agentpolyfill/mcp-events/`.
+- **The plugin's state folder**, `<gemini-dir>/agentpolyfill/mcp-events/`.
   Anything that can write it, or run the plugin's hook as you, can make a
   ticket or a wake request (a ticket made by running the hook command by hand
   is accepted, once). Antigravity's terminal sandbox, on by
-  default, keeps the agent's commands to the workspace and temporary folders;
+  default, restricts terminal commands to the workspace and temporary folders;
   a command run outside the sandbox (you approved it, Auto mode judged it safe,
   or the sandbox is off, as in Turbo) can reach the folder.
 - **Not a server or the model:** neither can bind a watch to another
@@ -75,11 +76,11 @@ the agent does next goes through Antigravity's own approvals (checked in App
   transcript is the IDE's.
 - **Waking.** Only through the sidecar, which is off until you add
   `"mcp-events/wake": {"enabled": true}` under `sidecars` in
-  `~/.gemini/config/config.json` (the plugin never edits that file). It runs
+  `<gemini-dir>/config/config.json` (the plugin never edits that file). It runs
   `agentapi send-message <uuid> <fixed text>` with no shell, within the
   shared wake budget, and only for a conversation its hook recorded as the
   App's (a CLI, IDE or unknown one is never sent one). It runs the App's own
-  `~/.gemini/antigravity/bin/agentapi` when that is there, else the first
+  `<gemini-dir>/antigravity/bin/agentapi` when that is there, else the first
   `agentapi` on its `PATH`, and passes it only `HOME`, `PATH`, the temporary
   folder, the locale, the user and the App's `ANTIGRAVITY_*` variables (which
   hold the App's address and token for `agentapi`); nothing of them is logged
@@ -99,27 +100,82 @@ later, where available), and headless `agy -p` denies a call nobody answers
 pass with a ticket run without a question; watches still ask. Whether
 `--dangerously-skip-permissions` also skips `force_ask` hasn't been checked.
 
+## Bundled copies
+
+A copy reads the installed inventory, the host's enable switches, plugin
+manifests and declared server transports. It reads personal declarations
+to exclude name and transport conflicts. It opens connections only for
+eligible bundling owners. An unreadable inventory grants no service.
+Workspace paths and the IDE do not supply trusted server declarations.
+
+Combining lets the elected plugin's code connect to the participating
+plugins' eligible servers and access their watch state, event payloads and
+configured transport credentials. It runs its own client code. A declared
+stdio server runs with the same privileges as in the full plugin. Only
+bundle with publishers you trust at that level. Set `{"combine":false}`
+to keep an owner's service and tools with its own copy. This setting governs
+cooperating copies. Installed code running as the same OS user can access
+that user's files.
+
+The approval card reserves an off choice before display. An approved call
+needs the current preference generation and a one-use conversation ticket.
+Denial and dismissal both leave the choice off. Resetting or replacing the
+choice invalidates the previous generation. Turning on the owner grants no
+subscription. Each subscription still needs a separate card bound to its complete inputs.
+
+When a plugin requires approval and has no saved answer, its App
+`SessionStart` hook sends the on and off commands once in
+`metadata.user_markdown` with an empty system message. Writing the notice
+records that it was sent and leaves approval unanswered. The server
+identifies an App transport by a `PLUGIN_DATA` directory directly under
+`~/.gemini/antigravity/plugin_data`. This identification and display of the
+notice are unconfirmed in a live App session.
+
+The terminal command names the registered file in the installed plugin
+(`$HOME/.gemini/config/plugins/<plugin>/lib/events/server.mjs` by default)
+and works from any directory before or after a question. An App call for a
+plugin that requires approval needs a saved on and an App conversation
+ticket. An unattended CLI cannot use that approval. Whether the author
+requires approval or uses the default, turning Events off excludes the
+plugin from its own copy and from combined service.
+
+Combined copies use host-scoped claims for tool discovery and conversation
+claims for service. These claims live under `bundles/claims` inside the host's
+default Events state directory. If the shared store is unavailable, each
+permitted copy serves only its own publisher. A lock in the publisher's state
+directory admits one serving process per conversation in both modes.
+The shared store uses process start times to distinguish reused PIDs where
+available. A live PID with an indistinguishable start time can delay
+takeover. Local choices and state use the installation's plugin name.
+Reusing that name can expose state from the previous installation.
+
+Each publisher's opt-in App sidecar reads its own spool. Its wake contains
+an installed plugin name and fixed text. The hourly wake cap is shared by
+all bundled publishers in a conversation. Payloads remain tool results.
+
 ## What the plugin does
 
 ### What it reads
 
-- `~/.gemini/config/mcp_config.json` (or the file `MCP_EVENTS_CONFIG` names),
+The CLI inventory supplies installation paths, server keys and enabled state. The adapter reads the host’s plugin switches, installed manifests and MCP declarations. Discovery runs no plugin command. The same ticket, server filters and credential checks apply to both sources.
+
+- `<gemini-dir>/config/mcp_config.json` (or the file `MCP_EVENTS_CONFIG` names),
   to connect to your servers. That file can hold header values (API keys).
   The plugin uses each only for its own server, registers it with the shared
   redactor, and never logs or shows it. A file it can't read as JSON is
   reported without quoting it (a parser error can quote a credential).
-- Its own folder, `~/.gemini/agentpolyfill/mcp-events/` (0700).
+- Its own folder, `<gemini-dir>/agentpolyfill/mcp-events/` (0700).
 
-It never opens `~/.gemini/antigravity/mcp_oauth_tokens.json` or any sign-in
+It never opens `<gemini-dir>/antigravity/mcp_oauth_tokens.json` or any sign-in
 store. A server that needs Antigravity's own sign-in (`oauth`,
 `authProviderType`) is left out, with the reason.
 
 ### What it connects to
 
-The servers in your personal `mcp_config.json`, over its own connection to
+Eligible personal servers and servers from enabled plugins, over its own connection to
 each (Antigravity gives a plugin no way to use its connections), as the Codex
 form does. The first ticketed call of any Events tool, a read-only one
-included, starts a second copy of every enabled stdio server in that file,
+included, starts a second copy of every eligible stdio server,
 not only Events servers (`MCP_EVENTS_SERVERS` limits it), and restarts the
 conversation's saved watches. Webhook delivery needs a relay you set up, or
 the public relay you opt in to by name; see the
@@ -128,7 +184,7 @@ the public relay you opt in to by name; see the
 
 ### What it writes, and how long it keeps it
 
-Only its own folder in `~/.gemini/agentpolyfill/mcp-events/`:
+Only its own folder in `<gemini-dir>/agentpolyfill/mcp-events/`:
 
 - events and their payloads, per conversation, until you delete them (at
   most 64 MiB a conversation);
@@ -138,7 +194,7 @@ Only its own folder in `~/.gemini/agentpolyfill/mcp-events/`:
 - the log, scrubbed, rotated at 2 MiB with one old copy.
 
 The App keeps the sidecar's logs and its record of each `agentapi` call in
-`~/.gemini/antigravity/sidecar_data/mcp-events/`. Uninstalling leaves the
+`<gemini-dir>/antigravity/sidecar_data/mcp-events/`. Uninstalling leaves the
 plugin's folder and that sidecar data; delete them by hand.
 
 ## What it does not protect against

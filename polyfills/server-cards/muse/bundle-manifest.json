@@ -1,0 +1,93 @@
+{
+  "extension": "server-cards",
+  "host": "muse",
+  "version": "0.1.1",
+  "folder": "lib/server-cards",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md",
+      "sha256": "085a85f25ddc1211401da34fe0ba0fb8c656c966d1431c3a6791c86b933cfa14"
+    },
+    {
+      "from": "bundle/cards-bundle.mjs",
+      "to": "cards-bundle.mjs",
+      "sha256": "5cc06f1a41a855f90d1f64d3c3b6aa92f8aa9640b2f814c32a9173418a590af1"
+    },
+    {
+      "from": "bundle/cards-prompt.mjs",
+      "to": "cards-prompt.mjs",
+      "sha256": "7fd47381bda326b2384028db68b25b6e8fe938c2f56c13fe1477cd79ba058307"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json",
+      "sha256": "fc00b7b1460a02a44b9561e2686f68579a7e4061896b20681f7386bcaa370a07"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "3ed809b6d4cf1778b466d88c598e37f5ed379c4610b3b7b26bd2a7af8eedede8"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "cards-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/cards-bundle.mjs",
+              "--cards=0.1.1"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "cards-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/cards-prompt.mjs",
+              "--cards=0.1.1",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

@@ -33,6 +33,8 @@ export type Send = (text: string, o: { wake: boolean }) => void;
 
 export type SessionOptions = {
     base: string;
+    budget?: WakeBudget;
+    watchPrefix?: string;
     connections: Map<string, EventsConnection>;
     unavailable: () => Unavailable[];
     send: Send;
@@ -47,6 +49,7 @@ export class PiSession {
     readonly spool: Spool;
     readonly budget: WakeBudget;
     readonly manager: WatchManager;
+    readonly #watchPrefix: string;
     readonly #tools: ReturnType<typeof createTools>;
     readonly #send: Send;
     readonly #log: (s: string) => void;
@@ -55,23 +58,25 @@ export class PiSession {
     #timer?: NodeJS.Timeout;
     #at = 0;
     #stopped = false;
+    #pendingCalls = new Set<Promise<ToolAnswer>>();
     /** Why the last hand-over failed, until one succeeds. */
     lastWakeError?: string;
 
     constructor(id: string, o: SessionOptions) {
         const env = o.env ?? process.env;
         this.id = id;
+        this.#watchPrefix = o.watchPrefix ?? '';
         this.#send = o.send;
         this.#log = (s) => o.log(`[${id.slice(0, 8)}] ${s}`);
         this.#batchMs = Number(env.MCP_EVENTS_BATCH_MS ?? 1000);
         this.project = new ProjectState(o.base, `pi session ${id}`, { dir: join(o.base, 'watches', id) });
         this.spool = new Spool(o.base, id);
         // Past the hour's wakes, waking starts again when the person writes: Pi tells the extension (the `input` event).
-        this.budget = new WakeBudget(wakeLimits(env), join(this.spool.dir, 'wakes.json'));
+        this.budget = o.budget ?? new WakeBudget(wakeLimits(env), join(this.spool.dir, 'wakes.json'));
         this.manager = new WatchManager({ connections: o.connections, project: this.project, spool: this.spool, session: id, log: this.#log, env, connectTimeoutMs: o.connectTimeoutMs, redact: secrets });
         this.#tools = createTools(() => [...o.connections.values()], o.unavailable, this.manager);
         this.spool.onAppend = (rec) => {
-            const gate = this.budget.gate([String(rec.watch ?? '')]);
+            const gate = this.budget.gate([this.#watchPrefix + String(rec.watch ?? '')]);
             if (gate.kind === 'paused') return;
             this.announce(gate.kind === 'wait' ? gate.ms + 50 : this.#batchMs);
         };
@@ -100,8 +105,12 @@ export class PiSession {
         return this.#tools.instructions();
     }
 
-    call(name: string, input: Record<string, unknown>): Promise<ToolAnswer> {
-        return this.#tools.call(name, input);
+    async call(name: string, input: Record<string, unknown>): Promise<ToolAnswer> {
+        if (this.#stopped) return { text: 'This session has closed.', isError: true };
+        const call = this.#tools.call(name, input);
+        this.#pendingCalls.add(call);
+        try { return await call; }
+        finally { this.#pendingCalls.delete(call); }
     }
 
     /** The person wrote to the session: if waking had stopped at its hourly limit, it starts again. */
@@ -138,7 +147,8 @@ export class PiSession {
                 if (delivery.pending) again = this.#batchMs;
                 return;
             }
-            const gate = this.budget.gate(batch.watches);
+            const watches = batch.watches.map(w => this.#watchPrefix + w);
+            const gate = this.budget.gate(watches);
             if (gate.kind === 'paused') return;
             if (gate.kind === 'wait') {
                 again = gate.ms + 50;
@@ -152,7 +162,7 @@ export class PiSession {
             }
             this.#send([WAKE_HEADER, ...batch.lines].join('\n'), { wake: true });
             delivery.ack(batch.upto);
-            this.budget.woke(batch.watches);
+            this.budget.woke(watches);
             this.lastWakeError = undefined;
             if (delivery.pending) again = this.#batchMs;
         } catch (e) {
@@ -164,9 +174,12 @@ export class PiSession {
         }
     }
 
-    async stop(): Promise<void> {
+    async stop(withdrawn: string[] = []): Promise<void> {
         this.#stopped = true;
         clearTimeout(this.#timer);
+        // A confirmed call may still be opening a webhook receiver.
+        if (this.#pendingCalls.size) await Promise.allSettled(this.#pendingCalls);
+        await Promise.all(withdrawn.map(server => this.manager.suspend(server)));
         await this.manager.stop();
     }
 }

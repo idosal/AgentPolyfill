@@ -104,6 +104,10 @@ so Copilot's stripping of sensitive variables from extensions holds.
     file of the same name, and project files are read only when Copilot uses
     a server from one (it reads them only in a trusted folder). So a
     repository you clone can't put its own command under your server's name.
+  - A plugin server must match one enabled installation in the session inventory.
+    Its name and version must match the session's server source. The reader checks
+    declaration paths against the installed root and skips private substitutions.
+    A disabled or removed installation loses its connection on the next check.
   - A server Copilot stops using during the session is let go: its watches
     stop, their webhook subscriptions are ended on the server (lasting ones
     too), nothing more from it is stored (not even a delivery or an answer
@@ -152,6 +156,65 @@ so Copilot's stripping of sensitive variables from extensions holds.
 - **It listens on nothing**, unless a webhook watch uses
   `MCP_EVENTS_PUBLIC_URL` (a local receiver on 127.0.0.1 for your own
   forwarder). It downloads nothing.
+
+## Bundled Events
+
+A bundle uses Copilot's enabled plugin inventory and MCP server provenance.
+It verifies each declaring installation and the matching server declaration.
+It ignores `MCP_EVENTS_CONFIG`, personal servers and workspace sources. A
+server name collision or an unverifiable source grants no connection. The
+serving extension checks the session inventory again before using the owner
+runtime and before delivering a wake. Stopping a watch, reading a payload,
+and acting on a wake remain subject to Copilot's tool permissions. Bundled
+tools request no elevated registration permissions.
+
+Combining trusts the serving owner's code to connect to a participating
+plugin's servers, use their configured credentials, and read that plugin's
+watch secrets, cursors and stored events. A release marker identifies a
+copy. It does not authenticate the code or its publisher. Election reads
+peer metadata. The serving extension runs its own code. Set
+`{"combine":false}` in the declaring copy to keep its service in its own
+extension process. Plugins running as the same OS user are outside this
+isolation boundary.
+
+The inventory entry registers no tools. A fresh private request directory
+binds its reply to a starting service process under the same host PID,
+session ID and copy path. Copilot starts these entries even when a copy must
+stand down. A directory mount keeps its inventory entry open for settings
+changes until shutdown. When `MCP_EVENTS_OFF=1`
+they exit before joining. Copilot can prompt for permission to launch each
+entry. Neither requests elevated permissions. With experimental mode off,
+neither loads or shows a notice; the plugin's own server remains available.
+Claims in `$COPILOT_HOME/events-claims` identify
+the session, declaring owner and live service PID. Batch acquisition prevents
+two cooperating copies from serving the same owner. Shutdown stops the
+runtime before releasing claims. A dead holder can be replaced on reload.
+Combining requires a private POSIX claim store with atomic rename. Without
+it, a copy serves only its declaring owner. An exclusive SQLite lock in
+`$COPILOT_HOME/events-locks` protects each owner and session in both modes.
+The same locking mechanism protects consent changes and the shared wake
+allowance. The lock files contain no plugin data.
+
+The bundled settings command reads Copilot's installation inventory, checks
+the extension entries and release metadata, and uses its own copy to resolve
+a matching name when possible. To change the answer, use the absolute command shown in the
+session, or run `node choice.mjs on`, `off` or `reset` in the copy's folder
+([install locations](README.md#bundle-events-in-another-plugin)). A saved off
+also overrides a plugin that enables Events by default. Directory mounts from
+live Copilot processes are recorded under `$COPILOT_HOME/events-mounts`.
+The inventory entry removes its record at shutdown. Registering or looking up
+mounts also removes records left by dead processes. If the registry is
+unavailable, the session can still serve the plugin's Events.
+Recovery from registry permission errors and overlapping shutdowns is
+unconfirmed in a live Copilot session.
+
+Owner choices stay under `$COPILOT_HOME/events-choices`. A marker under
+`$COPILOT_HOME/events-notices` records whether each owner's question was reported unavailable.
+Owner service data
+stays in `bundled-events/<owner key>/` under `MCP_EVENTS_STATE` or the
+Copilot home. The key includes the name and installation source, independently
+of the serving copy and version. Each session has its own watches and spool.
+Combined and separate copies also share the session's hourly wake allowance.
 
 ## What is stored
 

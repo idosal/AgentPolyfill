@@ -121,6 +121,34 @@ describe('relay with an access key', { concurrency: false }, () => {
         await sock.close();
     });
 
+    test('opaque webhook IDs survive storage and exact retries with their signatures intact', async () => {
+        const key = newKey();
+        const hook = newHook();
+        const secret = newSecret();
+        const first = await connect(relay.origin, key, { access: ACCESS });
+        await first.add(hook);
+        await first.close();
+
+        const body = '{"eventId":"upstream-1"}';
+        const timestamp = now();
+        const printable = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).join('');
+        const ids = ['release.v2:build/17', 'release.v2:build%2F17', ('msg:' + printable).padEnd(256, 'x')];
+        for (const id of [ids[0]!, ...ids]) {
+            assert.equal((await post(relay.origin, first.mailbox, hook, body, { id, timestamp, secret })).status, 200);
+        }
+
+        const reader = await connect(relay.origin, key, { access: ACCESS });
+        await reader.add(hook);
+        await reader.next('delivery', (m) => m.headers['webhook-id'] === ids[2]);
+        const deliveries = reader.messages.filter((m) => m.t === 'delivery');
+        assert.deepEqual(deliveries.map((m) => m.headers['webhook-id']), ids);
+        for (const d of deliveries) {
+            assert.equal(d.body, body);
+            assert.equal(d.headers['webhook-signature'], sign(secret, d.headers['webhook-id'], timestamp, d.body));
+        }
+        await reader.close();
+    });
+
     test("a verification challenge goes to the connected plugin, and the plugin's answer goes back to the server", async () => {
         const key = newKey();
         const hook = newHook();
@@ -170,7 +198,9 @@ describe('relay with an access key', { concurrency: false }, () => {
             delete h[missing];
             assert.equal((await send(h)).status, 400, `no ${missing}`);
         }
-        assert.equal((await send({ ...good, 'webhook-id': 'has spaces' })).status, 400, 'webhook-id outside its alphabet');
+        for (const id of ['', 'x'.repeat(257), 'has\ttab', 'caf\u00e9']) {
+            assert.equal((await send({ ...good, 'webhook-id': id })).status, 400, 'empty, oversized or non-printable-ASCII webhook-id');
+        }
         assert.equal((await send({ ...good, 'webhook-timestamp': 'soon' })).status, 400, 'timestamp is not a number');
         assert.equal((await send(good, 'not json')).status, 400, 'not JSON');
         assert.equal((await send(good, Buffer.from([0x7b, 0x22, 0xff, 0xfe, 0x22, 0x7d]))).status, 400, 'not UTF-8');

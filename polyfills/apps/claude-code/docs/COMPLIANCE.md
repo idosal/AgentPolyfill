@@ -150,11 +150,12 @@ and `allow` with rules that change at any time and checks that fail, session
 grants, one question at a time, views opened while Claude writes the call,
 messages under `ask`, `fill` and `allow`, links and downloads.
 
-What is not modelled, and is checked elsewhere or not at all: the config
-gate's decision (taken as given here, and checked over every case below);
-`${VAR}` expansion (an operator here, property-tested below); Chrome, the
-host page and the app's own code; the terminal; timing (the 5 s verdict,
-the 0.5 s watch and every deadline are "may happen at any time"). Two
+The model takes the configuration decision as an input. Installed-plugin
+provenance and callable-name collisions are outside its scope. The
+file-scope decision and `${VAR}` expansion have separate checks below.
+Chrome, the host page, app code and the terminal are outside the model.
+The model allows the 5 s verdict, the 0.5 s watch and every deadline to
+occur at any time. Two
 abstractions matter for what SendsOnlyWhileUsed and NoAnswerAfterNo say:
 the mod's `$.mcp.connect` and the helper's writing of the request it was
 asked for are one step here, though in the code they are one local round
@@ -285,12 +286,21 @@ What remains of the first, which no change in this plugin can remove:
   no, and an answer can land in between.
 - An app's call of a tool the model also sees goes over Claude Code's own
   connection (`$.mcp.call`), which Claude Code decides about.
-- The Node helper, which the plugin doesn't package or run, has the
-  generations but none of this (nor 0.1.2's recheck of an app's traffic).
+- The Node helper is outside the release package. Its installed-plugin
+  transport checks each send and closes on revocation. Its personal server
+  transports do not implement those checks.
 
 Nothing remains of the second within the model's bounds: a request, answer,
 note, picture or close of another generation is refused or ignored by both
 the mod and the Rust helper.
+
+### Plugin server identity
+
+On Claude Code 2.1.332, R16 and R30 also apply to installed plugin servers.
+The helper reads resources on the scoped connection. App tool calls use the
+callable name for permission checks and the scoped name for dispatch. A
+disconnected server, a changed installation or a colliding name cannot
+supply a new view.
 
 ### The config gate, over every case
 

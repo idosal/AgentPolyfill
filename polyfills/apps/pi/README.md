@@ -180,3 +180,28 @@ Run `npm ci` at the repository root and `npm ci && npm run typecheck && npm test
 in this directory. The regressions cover Pi's model-facing catalog and its live
 updates, Chromium's applied policy, accepting and declining access, using the
 exact reviewed resource, nested tool approval, and graphical and keyboard input.
+
+## Bundle Apps in another plugin
+
+Run `node examples/plugin-with-polyfill/add-polyfill.cjs --from /path/to/AgentPolyfill --plugin /path/to/package --host pi apps`
+from the AgentPolyfill checkout. The package keeps its extension that calls
+`pi.registerMcpServer()`. Its second entry, `./vendor/apps/bundled.js`, serves
+only its declared servers. Pi negotiates Apps on their own connections. The
+package includes the renderer libraries and uses the person's Chrome or Chromium.
+
+For a package called alpha, the viewer tool is `apps_alpha_open_mcp_app`. A
+person can type that name in Pi to open the latest app. The newest participating
+copy serves the group, with ties decided by package name. Set `"combine": false`
+in `vendor/apps/bundle.json` to serve this package separately. Set `"ask": true`
+to have Pi ask before enabling Apps. A saved **Not now** excludes that package
+with either setting. Type `apps preference alpha` to change the answer. The
+full Apps extension takes over for all servers.
+
+The [copy’s README](bundle/README.md) describes the local processes, controls
+and storage. The [manifest](bundle-manifest.json) lists the files and Pi entry.
+To rebuild, install the locked helper dependencies including its development
+dependencies and use `npm run build` here. `node build.mjs --check` compares
+every file with a fresh build. `PI_APPS_BUILD_MODULES` can point to another
+installation of the same locked helper dependencies. With this setting,
+`npm test` runs the same suite in a temporary copy so the shared helper
+can stay read-only.

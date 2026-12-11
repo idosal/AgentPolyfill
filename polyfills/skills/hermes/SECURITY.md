@@ -68,9 +68,8 @@ What the model does next goes through Hermes's own approvals.
   prompt; one that is granted but unreachable keeps them.
 - **Your servers or only those you name, only its own profile, no credentials
   read,** as for [mcp-events](../../events/hermes/SECURITY.md#what-the-plugin-does):
-  the servers in `mcp_servers`, or only those named in
-  `plugins.entries.mcp-skills.settings.servers`, less `settings.skip`, read as
-  `config.yaml` has them, and none whose entry takes `${VAR}` from `.env`;
+  eligible profile and portable plugin servers, or only those named in
+  `plugins.entries.mcp-skills.settings.servers`, less `settings.skip`, read from profile settings and installed package metadata, and none whose entry takes `${VAR}` from `.env`;
   the helper gets an allowlist of the gateway's environment.
 
 ## Limits
@@ -87,3 +86,18 @@ What the model does next goes through Hermes's own approvals.
 ## Reporting
 
 See the repository's [SECURITY.md](../../../SECURITY.md).
+
+## Bundled Skills
+
+Each member supplies only its registered portable server declarations under
+the grants for that publisher and the full Skills plugin. The elected copy
+rechecks those grants at each operation. A change retires its helper and
+invalidates pending loads. The approval identifies the declaring publisher,
+server connection, skill URI and manifest digest. A generated skill always
+gets a fresh approval key. Private previews go to the person in Hermes.
+
+Native skill registrations carry the declaring publisher's Skills prefix.
+Each helper owns a private stub directory in the serving publisher's profile
+state, so unloading it releases only its own registrations and files. The
+declaring publisher's Hermes state records which sessions loaded its skills
+for cross-server read approvals.

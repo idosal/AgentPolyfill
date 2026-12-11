@@ -15,7 +15,7 @@ sys.modules["hermes_constants"] = SimpleNamespace(get_hermes_home=lambda: home)
 sys.modules["gateway.session_context"] = SimpleNamespace(get_session_env=lambda *_: "session")
 parts = json.load(sys.stdin)
 assert plugin.QUESTION_WAIT == 9 * 60
-YES, NO, MORE = "Call it and save its files", "Do not call it", "Show the rest"
+YES, NO, MORE = "Approve this file call", "Do not call it", "Show the rest"
 labels = {YES: "yes", NO: "no", MORE: "more", "unexpected": "other", None: "error"}
 
 
@@ -57,7 +57,7 @@ def observe(pages, answers, change=None, lapse=False, field="grant"):
     def ask(text, options):
         index = len(shown) + 1
         title = f"mcp-files (part {index} of {len(pages)})\n" if len(pages) > 1 else ""
-        assert text == title + pages[index - 1], text
+        assert text == "```\n" + title + pages[index - 1] + "\n```", text
         assert options == [NO, YES if index == len(pages) else MORE], options
         shown.append(index)
         step("Show", index, page=index, shown=list(shown), offersYes=YES in options)
@@ -123,7 +123,8 @@ def observe(pages, answers, change=None, lapse=False, field="grant"):
             self.closed = True
 
     ctx = SimpleNamespace(get_config=lambda k, default: ["shop"] if k == "servers" else default,
-                          ask_choice=ask, register_command=lambda _, fn, **kw: setattr(ctx, "command", fn),
+                          ask_choice=ask, register_tool=lambda **kw: None, register_command=lambda _, fn, **kw: setattr(ctx, "command", fn),
+                          register_hook=lambda *_: SimpleNamespace(dispose=lambda: None),
                           on_unload=lambda fn: setattr(ctx, "unload", fn))
     with patch.dict("os.environ", {"MCP_FILES_OFF": "0"}), patch.object(plugin._servers, "raw_config", config), \
          patch.object(plugin._helper, "Helper", Helper), patch.object(plugin._helper, "find_node", return_value=("node", "")), \

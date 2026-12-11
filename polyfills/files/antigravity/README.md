@@ -1,5 +1,6 @@
 # mcp-files for Antigravity (experimental)
 
+
 Some MCP tools make a file: an export, a report, an edited document. With this
 plugin, the file is saved on your computer and Antigravity is told where. The plugin
 doesn't put its contents in the conversation. Antigravity asks you before each call.
@@ -10,17 +11,25 @@ doesn't put its contents in the conversation. Antigravity asks you before each c
 > it can change at any time, without notice. When it does, this plugin and the
 > servers that work with it may stop working together until both follow.
 
-It implements the **download** side of the File Uploads and Downloads extension
+It implements the File Uploads and Downloads extension
 (`io.modelcontextprotocol/files`), as written in
 [`specification/draft/file-uploads.md`](https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/8a859b8f268926fe4beb84d78565e7cc6f9fa617/specification/draft/file-uploads.md)
-at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. It
-doesn't send files. Antigravity CLI 1.5.25 doesn't support the extension itself.
+at commit `8a859b8` of `modelcontextprotocol/experimental-ext-file-uploads`. Antigravity CLI 1.5.25 doesn't support the extension itself.
+
+## Sending files
+
+File arguments use a local path, for example `{"file":{"localPath":"/work/receipt.pdf"}}`.
+A relative path starts in the session’s single workspace. Use an absolute path when several workspaces are open.
+The question names the server and tool and shows every argument, each full path, its byte count and media type. Approval lets the server receive those files and designate storage for them. Files that fit the server’s combined inline limit travel in the initial call. Larger batches need the server’s upload capability. After storage accepts every file, the plugin retries once with the same arguments and the server’s request state.
+
+Each call can send up to ten files totaling 32 MiB, or less if `MCP_FILES_MAX_MB` sets a lower limit. File types come from the filename extension, with `application/octet-stream` for unknown extensions. Before asking, the plugin checks the argument’s accepted types and size limit, then reads the file locally to compute its SHA-256 digest. It shows the full resolved path and checks the digest again before sending. UNC paths, share URLs and paths containing a `..` segment are refused. Windows also requires a verified local drive. On macOS and Linux an already mounted filesystem can have an ordinary local path. The final component must be a regular file. Hard links to regular files work. Symbolic links in the final component, devices, pipes and directories are refused. If the file changes during approval or reading, the call stops. An inspection error can reveal local path existence, kind or a size bound before a question appears. A separately approved file-free call can return earlier file contents or a credential that has left the session’s bounded redaction history.
 
 ## Install
 
+`<gemini-dir>` is Antigravity’s per-user `.gemini` directory.
+
 You need the Antigravity CLI (`agy`) and Git to install a plugin, and Node 20 or newer
-on Antigravity's `PATH` for the plugin's server and hook. The plugin is installed by name,
-not with AgentPolyfill's other Antigravity plugins, because the draft can change:
+on Antigravity's `PATH` for the plugin's server and hook.
 
 ```bash
 agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/files/antigravity/plugin
@@ -29,15 +38,15 @@ agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/f
 Rerun it to update. Replace `main` with a commit to pin a version, or pass the path of
 `polyfills/files/antigravity/plugin` in a clone.
 
-That copies the plugin to `~/.gemini/config/plugins/mcp-files/`, which the App and the
+That copies the plugin to `<gemini-dir>/config/plugins/mcp-files/`, which the App and the
 CLI both read. Start a new conversation after installing. `agy plugin uninstall
 mcp-files` removes it. Saved files, the log and the plugin's settings stay in
-`~/.gemini/agentpolyfill/mcp-files/`.
+`<gemini-dir>/agentpolyfill/mcp-files/`.
 
 ## Use
 
 Add an MCP server that offers the extension, on protocol revision 2026-07-28, to
-`~/.gemini/config/mcp_config.json` (or with `agy mcp add -t http <name> <url>`). Then ask
+`<gemini-dir>/config/mcp_config.json` (or with `agy mcp add -t http <name> <url>`). Then ask
 for a file from it:
 
 > Export the October orders from shop as a file.
@@ -90,7 +99,7 @@ agy mcp add -t http shop http://127.0.0.1:8931/mcp
 `MCP_FILES_SERVERS`, `MCP_FILES_SKIP`, `MCP_FILES_CONFIG` and
 `MCP_FILES_CONNECT_TIMEOUT_MS` do what they do [in Codex](../codex/README.md#settings).
 Set them in the environment Antigravity starts with, or as strings in
-`~/.gemini/agentpolyfill/mcp-files/settings.json` (the App, started from the Dock, has
+`<gemini-dir>/agentpolyfill/mcp-files/settings.json` (the App, started from the Dock, has
 no shell environment):
 
 ```json
@@ -101,40 +110,46 @@ A settings file that can't be read turns the plugin off. `MCP_FILES_OFF=1` is al
 to turn it off once Antigravity takes files itself: Antigravity doesn't tell a plugin what
 it declares to a server.
 
+## Plugin servers
+
+Plugin server discovery supports Antigravity CLI 1.5.25. The adapter reads the enabled installations from `agy plugin list --json`. The CLI must be on the adapter’s PATH or in the user’s local bin directory. The personal configuration directory contains `plugins/<plugin-name>/` and stores explicit enable and disable choices in `config.json` under `plugins.<plugin-name>.enabled`.
+
+Each installation declares servers in its root `mcp_config.json`. Antigravity names the `feed` server from the `release-kit` plugin `release-kit_feed`. Use that name in server filters. [Antigravity plugin format](https://antigravity.google/docs/build-plugins/#mcp-servers)
+
+A personal entry reserves its name, including when disabled. A personal copy with the same endpoint and headers or local launch configuration takes precedence. Workspace and external plugin directories, the adapter’s own plugin, ambiguous names and unreadable inventories are excluded. Server keys support letters, digits, underscores and hyphens and must start with a letter or digit. The qualified name can contain up to 64 characters.
+
+Plugin declarations that require host credentials, OAuth, `${PLUGIN_DATA}` or unresolved variables are skipped. Local working directories are relative to the installation. Arguments, working directories and environment values can use `${PLUGIN_ROOT}` as a path. Local path references must exist and resolve inside the plugin, including through symbolic links.
+
+The same tool allowlist, denylist and one-use approval apply to plugin servers. The adapter reads current inventory before presenting a call and before redeeming its ticket. Set `MCP_FILES_PLUGINS=off` for personal servers only. `MCP_FILES_CONFIG` restricts discovery to the specified file. Both name filters accept qualified plugin names.
+
 ## Servers and limits
 
 - **A server runs twice.** The plugin opens a connection of its own to each server it
   lists, because Antigravity's doesn't declare the extension. A local server is started
   a second time, with the plugin's environment and the server's own `env`.
-- **Only your personal `mcp_config.json`.** A server that is `disabled`, or signs in
-  through Antigravity (`authProviderType`, `oauth`), is left alone, and so are servers
-  other plugins bring. A server's `enabledTools` and `disabledTools` hold here as they do
-  in Antigravity. Values are used as written: Antigravity documents no `${VAR}`
-  expansion. The plugin never reads Antigravity's sign-ins.
+- Disabled servers and servers that need Antigravity sign-in are excluded. The adapter enforces each server's `enabledTools` and `disabledTools`.
 - **Antigravity IDE** documents no plugin hooks, so a call there is refused.
 - The limits on files, arguments and what a server can put in its answer are
   [the same as in Codex](../codex/README.md#limits).
-- **Checked in Antigravity CLI 1.5.25** on macOS through ACP, with Antigravity's own
-  model choosing the tools. **Not checked:** the CLI's terminal interface and the App,
-  Linux by hand (CI runs the tests there), and Windows.
+- Host version checked for plugin discovery and server naming: Antigravity CLI 1.5.25 on macOS.
 
-[`SECURITY.md`](SECURITY.md) says what it does and doesn't protect against.
-[`docs/conformance.md`](docs/conformance.md) has the checks.
+See [security](SECURITY.md) for the approval boundary and [conformance](docs/conformance.md) for protocol limits.
 
-## Development
+## Bundle Files in another plugin
 
-```bash
-for d in tasks/core files/core files/antigravity; do npm ci --prefix polyfills/$d; done
-cd polyfills/files/antigravity
-npm run typecheck
-npm run build       # plugin/dist/server.mjs (committed)
-npm test
-node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/main.ts --bundle dist/server.mjs
+From an AgentPolyfill checkout, run the setup command with the path to your Antigravity plugin.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host antigravity files
 ```
 
-The shared client is [`../core`](../core). The approval gate is the one AgentPolyfill's
-other Antigravity plugins use, in
-[`server-cards/antigravity/src/gate.ts`](../../server-cards/antigravity/src/gate.ts).
+The [bundle manifest](bundle-manifest.json) installs five files in `lib/files`, registers the `fi` server in `mcp_config.json` and adds the `<owner>-files` group to `hooks.json`. Reserve both names. Each eager tool name, including its `mcp_<owner>_fi_` prefix, must fit in 64 characters. Run `agy plugin validate --strict .` in the finished plugin.
+
+The copy starts without asking by default. Set `{"ask": true}` in `lib/files/bundle.json` to ask first. The interactive CLI can show an approval card. The App offers a command to save the choice. The transfer itself always requires its own approval. The bundled card and the App notice have yet to be confirmed in a signed-in turn.
+
+Eligible plugins share the newest permitted copy, with equal versions ordered by plugin name. Set `{"combine": false}` to serve this plugin alone. Tools show the declared server name, or `<owner>/<name>` when names repeat. Server filters use Antigravity's qualified names. Personal declarations can reserve names or endpoints. An enabled full `mcp-files` takes over. [Settings, storage and per-plugin controls](bundle/README.md)
+
+A bundled copy needs a readable personal `mcp_config.json` and a confirmed installation. If either check fails, the copy offers no tools and gives the reason on stderr, in its settings command and through its session-start hook. Run `agy mcp list` to check the personal file or `agy plugin list --json` to check the installation. The Files tool listing names individual server declarations the copy could not verify.
 
 ## Licence
 

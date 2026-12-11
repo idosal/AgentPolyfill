@@ -16,10 +16,11 @@ on:
       - "polyfills/files/core/**"
       - "polyfills/files/codex/test/**"
       - "polyfills/tasks/core/**"
-      - "polyfills/events/pi/src/pi-config.ts"
-      - "polyfills/events/pi/test/pi-rpc.ts"
-      - "polyfills/events/pi/test/brain.ts"
+      - "polyfills/events/pi/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
       - ".github/workflows/pi-files-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -29,10 +30,11 @@ on:
       - "polyfills/files/core/**"
       - "polyfills/files/codex/test/**"
       - "polyfills/tasks/core/**"
-      - "polyfills/events/pi/src/pi-config.ts"
-      - "polyfills/events/pi/test/pi-rpc.ts"
-      - "polyfills/events/pi/test/brain.ts"
+      - "polyfills/events/pi/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/**"
+      - "polyfills/events/core/src/bundle/**"
+      - "polyfills/events/core/src/upstream.ts"
       - ".github/workflows/pi-files-test.yml"
 
 permissions:
@@ -63,10 +65,16 @@ jobs:
       - name: The client, and what it uses of the Tasks polyfill
         working-directory: polyfills
         run: for d in tasks/core files/core files/pi; do npm ci --prefix "$d" --no-audit --no-fund; done
+      - run: npm ci
+        working-directory: polyfills/events/pi
       - run: npm run typecheck
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --check
+      - name: Check third-party notices for the bundled copy
+        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test
+      - name: List the bundled tools and check full-plugin takeover in Pi
+        run: node --test --no-warnings test/real-bundles.ts
 
   interop:
     name: interop with PDF Tools

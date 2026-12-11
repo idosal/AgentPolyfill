@@ -3,7 +3,7 @@
 // session, its dialogs, and the tools it adds.
 
 import { join } from 'node:path';
-import { copilotHome, readCopilotServers, type Configured } from '../../../events/copilot/src/copilot-config.ts';
+import { copilotHome, sessionServers, type DiscoveryRpc } from '../../../events/copilot/src/copilot-config.ts';
 import type { AskForm, ToolAnswer } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
@@ -11,20 +11,28 @@ import { FilesApp, instructionsFor, PLUGIN, TOOLS, type TargetMemory } from '../
 import { pages } from '../../core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
+// The portable build supplies the name in Copilot's form and fallback text.
+declare global { interface ImportMeta { filesLabel?: string } }
+
 type Json = Record<string, unknown>;
 type Elicit = (params: { message: string; requestedSchema: Json }) => Promise<{ action: 'accept' | 'decline' | 'cancel'; content?: Json }>;
 type Invocation = { sessionId: string; signal?: AbortSignal; agentId?: string };
 export type Session = {
     sessionId: string;
     on?: (type: string, handler: (event: unknown) => void) => () => void;
-    rpc?: { mcp?: { listConfigured?: () => Promise<{ servers: Configured[] }> } };
+    rpc?: DiscoveryRpc & { metadata?: { snapshot(): Promise<{ sessionId: string; isRemote: boolean; workingDirectory?: string; executionWorkingDirectory?: string }> } };
     ui?: { elicitation?: Elicit };
     capabilities?: { ui?: { elicitation?: boolean } };
 };
+export async function sessionCwd(session: Session) {
+    const info = await session.rpc?.metadata?.snapshot().catch(() => undefined);
+    if (info?.isRemote === false && info.sessionId === session.sessionId) return info.executionWorkingDirectory ?? info.workingDirectory;
+}
+
 export type Tool = { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> };
 export type Join = (options: { hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> }; tools?: Tool[] }) => Promise<Session>;
 
-const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
     "To get the user a file from an MCP server (an export, a download, a report or document to keep), call list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server's own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server's data.";
@@ -33,7 +41,7 @@ export const GUIDELINE =
  * and all its choices from 80 by 20; in a smaller window the list of choices gets shorter first.
  */
 export const PAGE = { columns: 52, rows: 6 };
-const YES = 'Call it and save its files';
+const YES = 'Approve this file call';
 const NO = 'Do not call it';
 const MORE = 'Show the rest';
 
@@ -42,7 +50,7 @@ export function result(answer: ToolAnswer) {
     for (const b of answer.content ?? []) {
         if (b.type === 'text') parts.push(String(b.text));
         else if (b.type === 'resource_link' || typeof (b.resource as { text?: unknown } | undefined)?.text === 'string') parts.push(JSON.stringify(b));
-        else parts.push(`The tool also returned data of a type (${String(b.type)}) that mcp-files does not pass to Copilot.`);
+        else parts.push(`The tool also returned data of a type (${String(b.type)}) that ${import.meta.filesLabel ?? 'mcp-files'} does not pass to Copilot.`);
     }
     return { textResultForLlm: secrets.scrub(parts.join('\n\n')), resultType: answer.isError ? ('failure' as const) : ('success' as const) };
 }
@@ -74,7 +82,7 @@ export function askCopilot(session: Session, callSignal: AbortSignal, timeoutMs 
             for (const [index, text] of parts.entries()) {
                 const last = index === parts.length - 1;
                 const positive = last ? YES : MORE;
-                const title = parts.length > 1 ? `mcp-files (part ${index + 1} of ${parts.length})` : 'mcp-files';
+                const title = parts.length > 1 ? `${import.meta.filesLabel ?? 'mcp-files'} (part ${index + 1} of ${parts.length})` : (import.meta.filesLabel ?? 'mcp-files');
                 const answer = await elicit({ message: `${title}\n${text}`, requestedSchema: { type: 'object', properties: { decision: { type: 'string', title: 'Your choice', enum: [NO, positive] } }, required: ['decision'] } });
                 if (answer.action !== 'accept') return { action: answer.action };
                 if (answer.content?.decision !== positive) return { action: 'decline' };
@@ -100,14 +108,8 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
 
     /** The servers Copilot uses in this session, read from where Copilot reads them, under the Events reader's rules. */
     const readTable = async (): Promise<ServerTable> => {
-        let configured: Configured[] | undefined;
-        try {
-            configured = (await session?.rpc?.mcp?.listConfigured?.())?.servers;
-        } catch {
-            // Copilot couldn't say: no server is used
-        }
         const named = { ...env, MCP_EVENTS_CONFIG: env.MCP_FILES_CONFIG, MCP_EVENTS_SERVERS: env.MCP_FILES_SERVERS, MCP_EVENTS_SKIP: env.MCP_FILES_SKIP };
-        const read = readCopilotServers(named, log, { configured });
+        const read = await sessionServers(session?.rpc, named, PLUGIN, log);
         secrets.add(...read.expanded);
         const skipped = Object.fromEntries(Object.entries(read.skipped).map(([name, why]) => [name, why.replaceAll('MCP_EVENTS_', 'MCP_FILES_').replace('this extension', 'mcp-files')]));
         return { servers: read.servers, skipped };
@@ -179,7 +181,7 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
                 const ask = askCopilot(session!, signal);
                 return result(
                     await app.call(tool.name, args ?? {}, {
-                        meta: {},
+                        meta: {}, cwd: await sessionCwd(session!),
                         revision: '2025-11-25',
                         signal,
                         async ask(...params) {

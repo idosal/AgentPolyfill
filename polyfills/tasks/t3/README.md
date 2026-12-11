@@ -16,7 +16,7 @@ Start a long-running MCP tool in a T3 thread using the Pi provider. When the job
 1. Install the [Pi Tasks extension](../pi/README.md) on the machine running T3. Use the same Pi executable and agent directory configured in T3’s provider settings. From the checkout, run `pi install ./polyfills/tasks/pi/extension`.
 2. Enable your Tasks-capable server in Pi’s MCP configuration. Pi reads `mcp.json` in its agent directory (normally `~/.pi/agent`) and can also read a trusted project’s `.pi/mcp.json`. Keep Pi’s built-in MCP support and the Tasks extension enabled.
 3. Select Pi as the provider for a T3 thread. Ask it which servers support Tasks, then ask it to start the tool. Review the server, tool and arguments and choose **Start it**.
-4. Keep the thread’s Pi session running. When the job needs input, choose **Enter answer**, type the requested JSON in the composer and submit. The extension validates the answer and sends it to the server. The thread wakes again when the job finishes, subject to Pi’s wake rate limit.
+4. Keep the thread’s Pi session running. When the job asks a short question, type your answer or select its option in the composer. For a longer form, Pi shows the fields and asks for a JSON object. The extension validates the answer and sends it to the server. The thread wakes again when the job finishes, subject to Pi’s wake rate limit.
 
 T3 loads Pi’s user extensions and translates Pi’s blocking selection and text dialogs into composer questions. The Pi adapter owns polling, consent, validation and delivery. Use the disable switch and compatibility limits in the [Pi README](../pi/README.md). [T3’s Pi provider documentation](https://github.com/pingdotgg/t3code/blob/v0.1.12/docs/user/providers-pi.md).
 
