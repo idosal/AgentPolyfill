@@ -56,6 +56,10 @@
       "messages": {
         "directory": "imessage/model"
       },
+      "mobile": {
+        "directory": "mobile/model",
+        "observations": "MobileGateway"
+      },
       "views": {
         "directory": "claude-code/model"
       },
@@ -79,6 +83,11 @@
         "suite": "messages",
         "source": "imessage/direct-replies.mjs",
         "regression": "imessage/test/direct-replies.test.mjs"
+      },
+      "mobile": {
+        "suite": "mobile",
+        "source": "mobile/sessions.mjs",
+        "regression": "mobile/test/gateway.test.mjs"
       },
       "claude-code": {
         "suite": ["views", "bundled"],

@@ -1,0 +1,43 @@
+name: "Mobile MCP Apps: tests"
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "polyfills/apps/mobile/**"
+      - "polyfills/apps/imessage/**"
+      - "polyfills/apps/pi/native.mjs"
+      - "polyfills/apps/pi/policy.mjs"
+      - "polyfills/apps/pi/sandbox.mjs"
+      - ".github/workflows/mobile-apps-test.yml"
+  pull_request:
+    paths:
+      - "polyfills/apps/mobile/**"
+      - "polyfills/apps/imessage/**"
+      - "polyfills/apps/pi/native.mjs"
+      - "polyfills/apps/pi/policy.mjs"
+      - "polyfills/apps/pi/sandbox.mjs"
+      - ".github/workflows/mobile-apps-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install and build the shared host and the mobile host
+        run: |
+          npm ci --prefix polyfills/apps/imessage --ignore-scripts --no-audit --no-fund
+          npm run build --prefix polyfills/apps/imessage
+          npm ci --prefix polyfills/apps/mobile --ignore-scripts --no-audit --no-fund
+          npm run build --prefix polyfills/apps/mobile
+      - name: Mobile protocol and Chrome regressions
+        env:
+          MOBILE_TEST_CHROME: "1"
+        run: node --test polyfills/apps/mobile/test/*.test.mjs

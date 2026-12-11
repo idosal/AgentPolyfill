@@ -141,6 +141,8 @@ The Antigravity App renders MCP Apps natively, and so does OpenCode Desktop 2.5 
 
 [MCP Apps in iMessage](polyfills/apps/imessage) opens an agent's app reply in Messages. Hermes, Claude Code Channels, Codex, T3 Code, Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot can send these replies.
 
+The [mobile MCP Apps gateway](polyfills/apps/mobile) opens captured app results in a mobile browser from a remote connector. It includes setup and return paths for Grok Bot, Muse Personal Agent and ChatGPT Dots.
+
 [T3 Code](docs/t3-code.md) uses the underlying agent’s plugins and has a dedicated Events adapter for Codex threads.
 
 ## Compatibility and security

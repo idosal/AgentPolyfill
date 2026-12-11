@@ -8,6 +8,7 @@ import { modelVisible, resourceUri } from '../pi/native.mjs';
 import { piDomainSources } from '../pi/policy.mjs';
 
 const mime = 'text/html;profile=mcp-app';
+const appUri = (config, tool) => config.stableAppsOnly ? tool._meta?.ui?.resourceUri : resourceUri(tool);
 const catalogTimeoutMs = 10_000;
 const maxPages = 100, maxEntries = 2000;
 const appVisible = tool => tool._meta?.ui?.visibility === undefined ||
@@ -32,7 +33,7 @@ async function pages(list, field) {
 }
 
 async function connect(config) {
-    const client = new Client({ name: 'agentpolyfill-imessage', version: '0.1.0' }, {
+    const client = new Client({ name: config.clientName ?? 'agentpolyfill-imessage', version: '0.1.0' }, {
         capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [mime] } } },
     });
     let httpSession;
@@ -84,7 +85,7 @@ export async function discoverApps(config) {
     const {client, close} = await connect(config);
     try {
         const apps = (await catalog(client, config)).filter(tool =>
-            modelVisible(tool) && typeof resourceUri(tool) === 'string' && resourceUri(tool).startsWith('ui://'));
+            modelVisible(tool) && typeof appUri(config, tool) === 'string' && appUri(config, tool).startsWith('ui://'));
         return apps.map(({name, description, inputSchema}) => ({name, description, inputSchema}));
     } finally { await close(); }
 }
@@ -108,9 +109,11 @@ export async function connectServer(config) {
                 const callTool = (name, args) => dispatchTool(() => client.callTool({name,arguments:args}));
                 const tool = (await tools()).find(t => t.name === name && modelVisible(t));
                 if (!tool) throw Error('Tool unavailable.');
-                const uri = resourceUri(tool);
+                const uri = appUri(config, tool);
                 if (expectedTool && !isDeepStrictEqual(expectedTool, tool)) throw Error('Tool definition changed before execution.');
-                if ((config.directCapture && (!directEligible || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
+                const hasAppUri = typeof uri === 'string' && uri.startsWith('ui://');
+                if (config.stableAppsOnly && hasAppUri && !caps.resources) throw Error('The app server has no resource capability.');
+                if ((config.directCapture && (!directEligible || sessionBound())) || !hasAppUri || !caps.resources) {
                     if (requireView) throw Error('Tool has no app resource.');
                     return {result:await callTool(name,args)};
                 }
@@ -120,7 +123,7 @@ export async function connectServer(config) {
                     const resource = contents.find(r => r.uri === uri && r.mimeType === mime);
                     if (!resource) throw Error('Missing MCP Apps HTML.');
                     const html = resource.text ?? Buffer.from(resource.blob, 'base64').toString('utf8');
-                    if (!html || Buffer.byteLength(html) > 48 * 1024 * 1024) throw Error('Invalid MCP Apps HTML.');
+                    if (!html || Buffer.byteLength(html) > (config.maxHtmlBytes ?? 48 * 1024 * 1024)) throw Error('Invalid MCP Apps HTML.');
                     const digest = createHash('sha256').update(html).digest('hex');
                     const warnings = [];
                     if (/<meta\b[^>]*http-equiv\s*=\s*["']?refresh\b/i.test(html)) warnings.push('This view declares automatic navigation.');
@@ -143,7 +146,7 @@ export async function connectServer(config) {
                     if (meta.domain && (config.directCapture || ![config.view_origin, new URL(config.view_origin).host].includes(meta.domain)))
                         throw Error('App requires a different view origin.');
                     console.error(JSON.stringify({method:'resources/read',phase:'before-tool',tool:name,sha256:digest,csp,warnings}));
-                    return {html, csp, warnings, meta, directUnsupported:Object.keys(meta).length > 0 || Object.keys(resource._meta?.ui ?? {}).length > 0};
+                    return {html, digest, csp, warnings, meta, directUnsupported:Object.keys(meta).length > 0 || Object.keys(resource._meta?.ui ?? {}).length > 0};
                 };
                 let view;
                 try { view = await readView(); }
@@ -151,23 +154,28 @@ export async function connectServer(config) {
                     if (!config.directCapture) throw error;
                     return {result:await callTool(name,args)};
                 }
-                const {html,csp,warnings,meta,directUnsupported}=view;
+                const {html,digest,csp,warnings,meta,directUnsupported}=view;
                 const target = async name => (await tools()).find(t => t.name === name && appVisible(t));
                 const result = await callTool(name,args);
                 return {
-                    tool, args, result, html, csp, warnings, directUnsupported, viewOrigin: config.view_origin, domain: meta.domain, prefersBorder: meta.prefersBorder,
+                    tool, args, result, html, sha256:digest, csp, warnings, directUnsupported, viewOrigin: config.view_origin, domain: meta.domain, prefersBorder: meta.prefersBorder,
                     revisions,
                     capabilities,
-                    async prepare(method, params) {
+                    async prepare(method, params, {inspectTool, checkDispatch = () => {}} = {}) {
                         if (method === 'tools/call') {
                             const record = await target(params.name);
                             if (!record) throw Error('Unavailable app tool.');
+                            inspectTool?.(record);
                             return async () => {
                                 if (!isDeepStrictEqual(record, await target(params.name))) throw Error('Tool definition changed.');
+                                checkDispatch();
                                 return callTool(params.name, params.arguments ?? {});
                             };
                         }
-                        if (method === 'resources/read') return () => client.readResource({uri: params.uri});
+                        if (method === 'resources/read') return () => {
+                            checkDispatch();
+                            return client.readResource({uri: params.uri});
+                        };
                         throw Error('Unsupported app request.');
                     },
                     async list(method, params) {
