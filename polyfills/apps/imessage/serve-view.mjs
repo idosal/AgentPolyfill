@@ -18,9 +18,9 @@ const auditLevels = new Set([
 const token = () => randomBytes(32).toString('base64url');
 const htmlShell = await readFile(new URL('web/index.html', import.meta.url));
 const hostJS = await readFile(new URL('dist/host.js', import.meta.url));
-const permissions = 'camera=(), microphone=(), geolocation=(), clipboard-write=(), display-capture=()';
+export const permissions = 'camera=(), microphone=(), geolocation=(), clipboard-write=(), display-capture=()';
 
-function viewPolicies(roles, csp, isolatedView = false) {
+export function viewPolicies(roles, csp, isolatedView = false) {
     // A blob document inherits its creator's CSP. Only a view on an exclusive
     // origin may include its own origin in that child's ancestor chain.
     const ancestors = [roles.proxy.origin, roles.host.origin];

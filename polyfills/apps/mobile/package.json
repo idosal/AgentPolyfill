@@ -1,0 +1,21 @@
+{
+  "name": "agentpolyfill-mobile-apps",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "build": "esbuild web/host.mjs --bundle --platform=browser --outfile=dist/host.js",
+    "start": "node gateway.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

@@ -32,6 +32,13 @@ Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot use the gateway.
 The extension is built from source in Xcode and is not yet on the App Store.
 [Setup, agents and limits](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/imessage).
 
+## Mobile browser
+
+The [mobile MCP Apps gateway](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/mobile)
+turns a tool's captured result into a one-time browser link. Its connector
+guide covers Grok Bot, Muse Personal Agent and ChatGPT Dots, including
+which steps still need live account and device checks.
+
 ## Pi
 
 A Pi package can carry [Apps for its own servers](./bundled-copies#apps).
