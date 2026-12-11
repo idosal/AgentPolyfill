@@ -69,6 +69,8 @@ test('a renderer failure releases its slot for the next preview', async t => {
 
 test('offline previews distinguish unused origins, missing dependencies and a blank view', async () => {
     const origin = 'https://preview-fixture.invalid';
+    // These cases are about what a capture finds, not how fast it is. The other test files
+    // run alongside (a Swift build, more browsers) and can hold a small machine past 6 seconds.
     const capture = (body, script = '') => captureAppSnapshot({
         tool:{name:'budget'}, args:{}, result:{content:[]}, csp:{connectDomains:[origin]},
         html:`<!doctype html><body>${body}<script>
@@ -82,7 +84,7 @@ test('offline previews distinguish unused origins, missing dependencies and a bl
         send({id:1,method:'ui/initialize',params:{
             appInfo:{name:'Preview',version:'1'},appCapabilities:{},protocolVersion:'2026-01-26'}});
         </script>`,
-    }, 'budget');
+    }, 'budget', undefined, {deadlineMs:30000});
     assert.equal((await capture('<h1>Allocated budget</h1>'))?.mimeType,'image/png');
     assert.equal(await capture('<h1>Loading chart</h1>',`fetch('${origin}/data').catch(()=>{});`),undefined);
     assert.equal(await capture(''),undefined);

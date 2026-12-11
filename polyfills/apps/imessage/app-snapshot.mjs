@@ -1,7 +1,8 @@
 import { snapshotDocuments } from './serve-view.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function captureAppSnapshot(app, server, signal) {
+// Once Chrome has started, a snapshot gets 6 seconds; an app that takes longer gets none.
+export async function captureAppSnapshot(app, server, signal, { deadlineMs = 6000 } = {}) {
     let browser, deadline, incomplete = false;
     const closeBrowser = () => { void browser?.close().catch(()=>{}); };
     signal?.addEventListener('abort', closeBrowser, {once:true});
@@ -13,7 +14,7 @@ export async function captureAppSnapshot(app, server, signal) {
             args:['--host-resolver-rules=MAP * ~NOTFOUND', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
             env:Object.fromEntries(['HOME','TMPDIR','PATH','LANG'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]))});
         if (signal?.aborted) return;
-        deadline = setTimeout(closeBrowser, 6000);
+        deadline = setTimeout(closeBrowser, deadlineMs);
         const context = await browser.newContext({viewport:{width:390,height:320}, deviceScaleFactor:1,
             isMobile:true, hasTouch:true, offline:true, acceptDownloads:false, serviceWorkers:'block'});
         await context.routeWebSocket('**/*', socket => { incomplete = true; socket.close(); });
