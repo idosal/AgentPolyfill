@@ -1,8 +1,12 @@
 import { snapshotDocuments } from './serve-view.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-// Once Chrome has started, a snapshot gets 6 seconds; an app that takes longer gets none.
-export async function captureAppSnapshot(app, server, signal, { deadlineMs = 6000 } = {}) {
+// Chrome gets 5 seconds to start, then the snapshot 6 seconds, with 2 for each screenshot.
+// A snapshot that misses a limit is not taken; the broker tries once more.
+const LIMITS = {launchMs:5000, deadlineMs:6000, screenshotMs:2000};
+
+export async function captureAppSnapshot(app, server, signal, limits = {}) {
+    const {launchMs, deadlineMs, screenshotMs} = {...LIMITS, ...limits};
     let browser, deadline, incomplete = false;
     const closeBrowser = () => { void browser?.close().catch(()=>{}); };
     signal?.addEventListener('abort', closeBrowser, {once:true});
@@ -10,7 +14,7 @@ export async function captureAppSnapshot(app, server, signal, { deadlineMs = 600
         const {chromium} = await import('playwright-core');
         if (signal?.aborted) return;
         const {url, documents} = snapshotDocuments(app, server);
-        browser = await chromium.launch({channel:'chrome', headless:true, chromiumSandbox:true, timeout:5000,
+        browser = await chromium.launch({channel:'chrome', headless:true, chromiumSandbox:true, timeout:launchMs,
             args:['--host-resolver-rules=MAP * ~NOTFOUND', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
             env:Object.fromEntries(['HOME','TMPDIR','PATH','LANG'].filter(k=>process.env[k]).map(k=>[k,process.env[k]]))});
         if (signal?.aborted) return;
@@ -33,10 +37,10 @@ export async function captureAppSnapshot(app, server, signal, { deadlineMs = 600
         const frame = page.locator('main > iframe');
         // Initialization delivers the data before many chart libraries finish drawing.
         // Prefer resting pixels. Continuously animated apps get a bounded first look.
-        let bytes = await frame.screenshot({timeout:2000});
+        let bytes = await frame.screenshot({timeout:screenshotMs});
         for (let sample = 0; sample < 6; sample++) {
             await delay(180);
-            const next = await frame.screenshot({timeout:2000});
+            const next = await frame.screenshot({timeout:screenshotMs});
             const stable = next.equals(bytes);
             bytes = next;
             if (stable) break;
