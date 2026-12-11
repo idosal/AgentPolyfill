@@ -47,7 +47,10 @@ export function stopServers(): void {
 }
 process.on('exit', () => {
     stopServers();
-    for (const d of made) rmSync(d, { recursive: true, force: true });
+    // A killed server can still be writing as its folder is removed. A leftover temp folder is harmless.
+    for (const d of made) {
+        try { rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    }
 });
 
 export async function waitFor<T>(fn: () => T | undefined | false | Promise<T | undefined | false>, timeoutMs = 10000, what = 'condition'): Promise<T> {
