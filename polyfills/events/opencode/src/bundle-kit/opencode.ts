@@ -78,7 +78,11 @@ export type Context = {
     };
     tool: {
         reload?(): Promise<void>;
-        list(): Promise<readonly { id: string }[]>;
+        list(): Promise<readonly {
+            id: string;
+            /** V2 exposes executors with the original tool call context and structured output. */
+            execute?(input: Json, context: ToolCallContext): Promise<{ output?: unknown }>;
+        }[]>;
         transform(callback: (editor: ToolEditor) => void): Promise<Registration>;
     };
     permission: {

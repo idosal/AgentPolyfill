@@ -9,13 +9,12 @@
 // every event; then `ctx.session.synthetic` hands the session a message saying
 // what is new, which wakes it if it is idle.
 //
-// OpenCode's own MCP client takes events by push too, for its automations (an
-// MCP event as a trigger), but only for event types whose schemas it can turn
-// into a checker: it skips others, valid SEP-3415 schemas among them. It doesn't
-// poll or take webhooks, and an automation isn't a watch of a session. So this
-// plugin watches any event type it is asked to, by whichever mode the SEP's
-// order picks, and points the model at automations as the alternative for push.
+// An explicit watch first asks OpenCode about this exact server and type.
+// Only fallback watches use the shared client and the session's event store.
 
+import { isDeepStrictEqual } from 'node:util';
+import { nativePush, sameTrigger, type Request } from './native.ts';
+export { NATIVE_EVENTS_TOOL } from './native.ts';
 import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { stateDir } from './state.ts';
@@ -37,8 +36,6 @@ import { OpenCodeSession, type Wake } from './sessions.ts';
 import { VERSION } from './version.ts';
 import { ACTIONS, NATIVE_PUSH, OPENCODE } from './words.ts';
 
-/** The tool OpenCode's own MCP Events support adds (2.4.1): its presence means OpenCode watches push events itself. */
-export const NATIVE_EVENTS_TOOL = 'opencode_list_mcp_events';
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,120}$/;
 
 /** A name as a permission request shows it: printable ASCII as it is, anything else as `\\u{…}`. */
@@ -167,14 +164,6 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
         ? async () => {}
         : await askByDefault(ctx, { actions: [ACTIONS.watch, ACTIONS.unwatch], prefix: scope ? 'mcp-events/' + ownerKey(scope.owner) : 'mcp-events', plugin: scope ? ownerLabel(scope.owner) : 'mcp-events', log });
 
-    let native = false;
-    try {
-        native = (await ctx.tool.list()).some((t) => t.id === NATIVE_EVENTS_TOOL);
-    } catch {
-        // not known: treated as no native support
-    }
-    if (native) log("OpenCode's automations take push events too; this plugin's watches are separate from them");
-
     secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
     const servers = scope?.servers ?? new OpenCodeServers(ctx);
     const unavailable: Unavailable[] = [];
@@ -285,34 +274,89 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
         return ctx.permission.assert({ sessionID: call.sessionID, agent: call.agent, source: { type: 'tool', messageID: call.messageID, id: call.id }, action, resources: [resource], save, metadata: { ...metadata, server: visible(server), event: visible(event) } });
     };
 
-    const execute = async (name: string, input: unknown, call: ToolCallContext): Promise<string> => {
-        if (!active()) return 'Events is off.';
-        if (!SESSION_ID.test(call.sessionID)) return 'mcp-events needs to know which OpenCode session this call is from, and this call did not say.';
-        await Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref?.())]);
-        if (!active()) return 'Events is off.';
+    const saved = savedSessions(base, directory);
+    const ready = () => Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref?.())]);
+    const run = async (name: string, p: Record<string, unknown>, call: ToolCallContext): Promise<string> => {
+        const live = () => active() && !call.signal.aborted;
+        // Restore existing plugin watches before attempting a new native one.
+        if (saved.includes(call.sessionID) && !sessions.has(call.sessionID)) await ready();
+        if (!live()) return 'The call ended.';
         const s = sessionFor(call.sessionID);
         if (!s.manager.owner) s.start();
-        const p = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
-        await rechecks.refresh(name, p);
         if (name === 'watch_event' && typeof p.server === 'string' && typeof p.event === 'string') {
-            const type = connections.get(p.server)?.knownEventTypes.find((t) => t.name === p.event);
             const problem = watchTextProblem(p);
             if (problem) return `Error: ${problem}. Nothing was watched.`;
-            if (scope && !connections.has(p.server) && Object.hasOwn(skipped, p.server)) return `Error: ${skipped[p.server]}`;
-            if (type) await ask(call, ACTIONS.watch, p.server, p.event, { arguments: p.arguments ?? {}, note: p.note ?? '' });
-        }
-        if (name === 'unwatch_event' && typeof p.watch === 'string') {
-            const w = s.manager.watches.find((x) => x.id === p.watch);
+            if (p.arguments !== undefined && (!p.arguments || typeof p.arguments !== 'object' || Array.isArray(p.arguments)))
+                return 'Error: "arguments" must be an object.';
+            if (p.maxAgeMs !== undefined && !(typeof p.maxAgeMs === 'number' && Number.isSafeInteger(p.maxAgeMs) && p.maxAgeMs > 0))
+                return 'Error: "maxAgeMs" must be a positive whole number.';
+            if (!s.manager.owner) return 'Error: Another OpenCode process manages this session. Start the watch there.';
+            const request = p as Request;
+            const { server, event } = request;
+            const previous = s.manager.watches.find(w => w.status !== 'ended' && sameTrigger(w, request));
+            if (previous) return `Plugin watch ${previous.id} already covers this trigger. Its settings are unchanged. Check list_watches for status.`;
+            const approve = (native: boolean) => ask(call, ACTIONS.watch, server, event, {
+                arguments: p.arguments ?? {}, note: p.note ?? '',
+                ...(native && { delivery: 'OpenCode automation', target: call.sessionID })
+            });
+            const connection = connections.get(server);
+            let expected = connection?.cfg;
+            // Re-read the effective entry after permission. In a bundled copy
+            // table() also checks the declaring owner and excludes collisions.
+            const current = async () => {
+                const table = await servers.table();
+                const config = Object.hasOwn(table.servers, server) && table.servers[server];
+                if (!config) return false;
+                expected ??= config;
+                return isDeepStrictEqual(expected, config);
+            };
+            const known = connection?.knownEventTypes.find(t => t.name === event);
+            if (!known || known.delivery.includes('push')) {
+                const result = await nativePush(ctx, call, request, { active: live, current, approve: () => approve(true) });
+                if (result !== undefined) return result;
+            }
+            if (!live()) return 'The call ended.';
+            await ready();
+            await rechecks.refresh(name, p);
+            if (!live()) return 'The call ended.';
+            const fallback = connections.get(server);
+            if (scope && !fallback && Object.hasOwn(skipped, server)) return `Error: ${skipped[server]}`;
+            if (!fallback?.knownEventTypes.some(t => t.name === event))
+                return 'Error: Unknown event type. List this server’s events before starting a watch.';
+            expected ??= fallback.cfg;
+            await approve(false);
+            if (!live() || !await current() || !live()) return 'The call ended or the server changed. No watch was started.';
+        } else if (name === 'list_event_types') {
+            await ready();
+            await rechecks.refresh(name, p);
+        } else if (name === 'unwatch_event' && typeof p.watch === 'string') {
+            if (p.watch.startsWith('aut_')) return 'Manage OpenCode automations with /automation or automation_delete.';
+            const w = s.manager.watches.find(x => x.id === p.watch);
             if (w) await ask(call, ACTIONS.unwatch, w.server, w.event, { watch: w.id });
         }
-        if (!active() || call.signal.aborted) return 'The call ended.';
-        const pending = s.call(name, p);
-        calls.add(pending);
-        const answer = await pending.finally(() => calls.delete(pending));
+        if (!live()) return 'The call ended.';
+        const answer = await s.call(name, p);
         if (answer.isError) return `Error: ${answer.text}`;
-        if (native && name === 'list_event_types') return `${answer.text}\n\n${NATIVE_PUSH}`;
-        if (native && name === 'watch_event' && /, by push,/.test(answer.text)) return `${answer.text} ${NATIVE_PUSH}`;
-        return answer.text;
+        return name === 'list_event_types' ? `${answer.text}\n\n${NATIVE_PUSH}` : answer.text;
+    };
+
+    // Parallel calls must not both pass the existing-watch check.
+    const starting = new Set<string>();
+    const execute = async (name: string, input: unknown, call: ToolCallContext): Promise<string> => {
+        if (!active()) return 'Events is off.';
+        if (!SESSION_ID.test(call.sessionID)) return 'mcp-events needs an OpenCode session.';
+        const p = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+        const key = name === 'watch_event' ? JSON.stringify([call.sessionID, p.server, p.event]) : undefined;
+        if (key && starting.has(key)) return 'A watch request for this event is in progress. Check its result first.';
+        if (key) starting.add(key);
+        const pending = run(name, p, call);
+        calls.add(pending);
+        try {
+            return await pending;
+        } finally {
+            if (key) starting.delete(key);
+            calls.delete(pending);
+        }
     };
 
     // The person wrote: a session paused at its hourly limit wakes again. Synthetic messages don't run this hook.
@@ -321,7 +365,6 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
     });
 
     // Sessions of this location that had watches when OpenCode last stopped resume from their cursors.
-    const saved = savedSessions(base, directory);
     if (saved.length)
         void servers.applied().then(discover).then(async () => {
             for (const id of saved) {
