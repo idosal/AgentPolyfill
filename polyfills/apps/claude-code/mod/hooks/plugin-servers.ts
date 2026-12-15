@@ -30,13 +30,18 @@ async function hostExecutable($: EngineInterface): Promise<string> {
   let commandLine: string | undefined
   if (platform === 'linux' || platform === 'wsl') {
     path = (await $.fs.stat(`/proc/${pid}/exe`, { resolve: true })).realPath
-    commandLine = (await $.fs.read(`/proc/${pid}/cmdline`)).replaceAll('\0', ' ')
   } else if (platform === 'macos') {
     const files = await $.process.run(['/usr/sbin/lsof', '-anP', '-p', pid, '-d', 'txt', '-Fn'], { timeoutMs: 5000 })
     // The first text image is the executable. Later rows include mapped libraries.
     if (files.exitCode === 0) path = files.stdout.match(/^ftxt\nn([^\n]+)$/m)?.[1]
+  }
+  if (platform === 'macos' || platform === 'linux' || platform === 'wsl') {
+    // Use the system process listing on Unix. Claude Code's file API no
+    // longer exposes its own command line on Linux. Never infer a plain
+    // session from a partial listing or a process name without arguments.
     const ps = await $.process.run(['/bin/ps', '-ww', '-p', pid, '-o', 'args='], { timeoutMs: 5000 })
-    if (ps.exitCode === 0) commandLine = ps.stdout.trim()
+    const args = ps.stdout.trim()
+    if (ps.exitCode === 0 && !ps.isStdoutTruncated && !args.startsWith('[') && !/[\r\n]/.test(args)) commandLine = args
   } else if (platform === 'windows') {
     const system = await $.env.get('SystemRoot')
     if (!system || normalPath(system).toLowerCase() !== 'c:/windows') throw Error('unknown system directory')
