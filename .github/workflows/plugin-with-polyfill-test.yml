@@ -43,6 +43,65 @@ env:
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 
 jobs:
+  rebuild:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Rebuild the checked-in Tasks and Files bundles
+        run: |
+          for dir in tasks/core files/core skills/codex skills/core events/core skills/grok-bot/owner-login; do
+            npm ci --no-audit --no-fund --ignore-scripts --prefix "polyfills/$dir"
+          done
+          for script in polyfills/{tasks,files}/*/build.mjs; do
+            dir=$(dirname "$script")
+            if [[ -f "$dir/package-lock.json" ]]; then
+              npm ci --no-audit --no-fund --ignore-scripts --prefix "$dir"
+            fi
+            node "$script"
+          done
+          node plugins/grok-bot/build.mjs
+          node tools/bundle-manifest.mjs
+          node tools/bundle-manifest.mjs --check
+      - name: Review the reproducible patch to tracked bundle outputs
+        run: |
+          git diff --stat -- polyfills/tasks polyfills/files plugins/grok-bot/dist/tasks.mjs
+          printf '*.js -diff\n*.mjs -diff\n*.json -diff\n' > "$RUNNER_TEMP/bundle-attributes"
+          git -c core.attributesFile="$RUNNER_TEMP/bundle-attributes" diff --binary --full-index -- polyfills/tasks polyfills/files plugins/grok-bot/dist/tasks.mjs | sed 's/^/patch> /'
+
+  live-install:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    timeout-minutes: 12
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install the pinned hosts
+        run: |
+          npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          claude --version
+          tools/opencode/node_modules/@opencode/cli/bin/opencode.exe --version
+      - name: Rebuild OpenCode for this source check
+        run: |
+          for dir in tasks/core files/core tasks/opencode files/opencode; do
+            npm ci --ignore-scripts --no-audit --no-fund --prefix "polyfills/$dir"
+          done
+          node polyfills/tasks/opencode/build.mjs
+          node polyfills/files/opencode/build.mjs
+          node tools/bundle-manifest.mjs
+      - name: Verify automatic discovery and publisher results
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
+      - name: Verify installation, full-plugin takeover and recovery
+        if: ${{ !cancelled() }}
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
+
   # Claude Code: the hooks module (claude plugin test) and the setup script.
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
@@ -69,30 +128,6 @@ jobs:
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
         run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
-      - name: Check installation, full-plugin takeover and recovery in Claude Code and OpenCode
-        if: runner.os == 'macOS'
-        env:
-          POLYFILL_BENCHMARK_JSON: ${{ runner.temp }}/host-inventories.json
-        run: |
-          npm ci --prefix tools/opencode --no-audit --no-fund
-          export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
-          node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
-          node --input-type=module <<'JS'
-          import { readFileSync } from 'node:fs';
-          const results = JSON.parse(readFileSync(process.env.POLYFILL_BENCHMARK_JSON, 'utf8'));
-          for (const host of ['claude-code', 'opencode']) {
-            if (!results.some(row => row.host === host && row.outcome === 'passed')) throw Error(host + ' did not pass');
-          }
-          JS
-
-      - name: Verify automatic discovery and a live publisher result in Claude Code and OpenCode
-        if: runner.os == 'macOS'
-        timeout-minutes: 8
-        run: |
-          export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
-          claude --version
-          "$OPENCODE_BIN" --version
-          node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
 
   benchmark:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository

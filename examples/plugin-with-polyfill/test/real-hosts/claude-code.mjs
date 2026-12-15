@@ -36,8 +36,12 @@ export function prepare(c) {
             const tool = 'mcp__orchard__list_event_types';
             if (checkPublisher && inventory.some(t => t.name === tool)) {
                 checkPublisher = false;
-                const result = await $.tool.call({ tool });
-                $.ui.log('BUNDLE_RESULT ' + JSON.stringify(result), { to: 'debug' });
+                try {
+                    const result = await $.tool.call({ tool });
+                    $.ui.log('BUNDLE_RESULT ' + JSON.stringify(result), { to: 'debug' });
+                } catch (error) {
+                    $.ui.log('BUNDLE_RESULT ' + String(error), { to: 'debug' });
+                }
             }
             $.clock.after(450, observe);
         };

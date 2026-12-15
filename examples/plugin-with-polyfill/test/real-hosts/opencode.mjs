@@ -61,7 +61,8 @@ export async function inspect(c, full) {
             await waitFor(async () => {
                 ({ output: { ids, servers } } = await world.api('POST', '/api/rpc/orchard/inventory' + location, { input: {} }));
                 // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
-                return (!c.auto || ids.includes('feed_harvest')) &&
+                // Plugin tools can appear before the MCP server inventory on a cold start.
+                return servers.some(s => s.name === 'feed') && (!c.auto || ids.includes('feed_harvest')) &&
                     c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))))
                     && !(full && ids.some(n => n.startsWith(prefix(takeover))));
             }, 15000, 'publisher tools');
@@ -72,10 +73,17 @@ export async function inspect(c, full) {
         if (!full && ids.some(id => id.startsWith('mcp_tasks_'))) c.problem('full Tasks tools remained after removal');
         scoped(c, ids, prefix, full && takeover, 'mcp_tasks_', tools.tasks, { files: ['list_servers', 'describe_tool', 'call_tool'] });
         if (c.auto) {
-            const { output } = await world.api('POST', '/api/rpc/orchard/tasks' + location, {
-                input: { sessionID, tool: prefix('tasks') + 'list_task_servers' },
-            });
-            c.expect('list_task_servers', output.content, /feed: offers Tasks; tools: harvest/);
+            for (const [family, name, pattern] of [
+                ['tasks', 'list_task_servers', /feed: offers Tasks; tools: harvest/],
+                ['files', 'list_servers', /feed: tools: harvest/],
+                ['events', 'list_event_types', /harvest\.ready/],
+                ['skills', 'list_skills', /planting/],
+            ]) {
+                const { output } = await world.api('POST', '/api/rpc/orchard/list' + location, {
+                    input: { sessionID, tool: prefix(family) + name },
+                });
+                c.expect(name, output.content, pattern);
+            }
         }
         const plugins = (await world.api('GET', '/api/plugin' + location)).data;
         c.unique('plugin', plugins.map(p => p.id));
