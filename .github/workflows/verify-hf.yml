@@ -1,39 +1,72 @@
-name: Hugging Face Skills in installed plugins
+name: Tag verified HTTP CLI 0.2.2 and start npm publication
 on:
   push:
     branches: [codex/verify-huggingface-skills-021]
 permissions:
   contents: read
+env:
+  SOURCE: b7ff41c383ac9913f0ef1cbef3280bcd80057609
+  TAG: cli-v0.2.2
+  FILE: agentpolyfill-0.2.2.tgz
+  GH_REPO: idosal/AgentPolyfill
+
 jobs:
-  expanded:
-    strategy:
-      fail-fast: false
-      matrix:
-        host: [copilot]
+  release:
+    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-huggingface-skills-021'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: b7ff41c383ac9913f0ef1cbef3280bcd80057609
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-      - run: |
-          case "${{ matrix.host }}" in
-            opencode) npm ci --prefix tools/opencode --no-audit --no-fund ;;
-            claude-code) npm install -g @anthropic-ai/claude-code@latest ;;
-            copilot) npm install -g @github/copilot@1.0.115 ;;
-          esac
-          git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git acedd08a5b2092ed87d430bb8089814e16fbd7c3
-          git restore --source=FETCH_HEAD -- examples/plugin-with-polyfill
-          work="$RUNNER_TEMP/author"
-          mkdir "$work"
-          echo '{"private":true}' > "$work/package.json"
-          export npm_config_cache="$RUNNER_TEMP/isolated-npm"
-          (cd examples/plugin-with-polyfill && npm pkg set setupRef=cli-v0.2.1 && npm pack --ignore-scripts --pack-destination "$work")
-          npm install --prefix "$work" --ignore-scripts --no-audit --no-fund "$work"/*.tgz
-          export HF_CLI="$work/node_modules/.bin/agentpolyfill"
-          "$HF_CLI" version
-          cmp "$work/node_modules/agentpolyfill/add-polyfill.cjs" examples/plugin-with-polyfill/add-polyfill.cjs
-          node .github/expanded.mjs "${{ matrix.host }}"
+      - name: Prepare the four-file package from the reviewed main revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node tools/bundle-manifest.mjs --check
+          cd examples/plugin-with-polyfill
+          test "$(node -p 'require("./package.json").version')" = "0.2.2"
+          npm pkg set "setupRef=$TAG"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json | tee "$RUNNER_TEMP/pack.json"
+          cd "$RUNNER_TEMP"
+          jq -e '.[0].files | map(.path) | sort == ["LICENSE","README.md","add-polyfill.cjs","package.json"]' pack.json
+          test "$(npx --yes "./$FILE" version)" = 0.2.2
+      - name: Tag the exact merge of PR 52 and attach the archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/idosal/AgentPolyfill/pulls/52 --jq .merge_commit_sha)" = "$SOURCE"
+          test "$(gh api repos/idosal/AgentPolyfill/git/ref/heads/main --jq .object.sha)" = "$SOURCE"
+          if ! gh api "repos/idosal/AgentPolyfill/git/ref/tags/$TAG" --silent; then
+            gh api --method POST repos/idosal/AgentPolyfill/git/refs -f "ref=refs/tags/$TAG" -f sha="$SOURCE" --jq .ref
+          fi
+          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "$SOURCE"
+          cd "$RUNNER_TEMP"
+          sha256sum "$FILE"
+          if ! gh release view "$TAG" --json tagName; then
+            gh release create "$TAG" "$FILE" --verify-tag --latest=false --title 'agentpolyfill 0.2.2' --notes 'Automatic setup now detects MCP extensions on public Streamable HTTP servers. Both add --auto and its preview contact configured HTTPS endpoints and run local server commands. Plain HTTP is limited to loopback. For authenticated servers, specify the family explicitly or supply a capabilities manifest. See [PR #52](https://github.com/idosal/AgentPolyfill/pull/52).'
+          fi
+          curl -fsSL --retry 5 --retry-all-errors --proto '=https' "https://github.com/idosal/AgentPolyfill/releases/download/$TAG/$FILE" -o check.tgz
+          cmp check.tgz "$FILE"
+  registry:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "$SOURCE"
+          if [ -z "$(gh run list --workflow cli-release.yml --commit "$SOURCE" --json databaseId --jq '.[].databaseId')" ]; then
+            gh workflow run cli-release.yml --ref "$TAG"
+          fi
