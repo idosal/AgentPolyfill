@@ -39,7 +39,7 @@ function readObject(root: string, file: string): Table | undefined {
     return table(data) ? data : undefined;
 }
 
-type Candidate = { root: string; declaration: Table };
+type Candidate = { owner?: string; root: string; declaration: Table };
 
 function installedCopy(home: string, row: Table): { root: string; servers: Table } | undefined {
     if (!component(row.name) || !component(row.marketplaceName) || !component(row.version)) return;
@@ -128,7 +128,7 @@ export async function refreshPluginServers(home: string, env: NodeJS.ProcessEnv,
     await refreshRows(home, env, command && { command: command[0]!, args: command.slice(1) }, refresh);
 }
 
-export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, knownHttpRows?: unknown[]): Table {
+export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Table, knownHttpRows?: unknown[], origins?: Map<string, string>): Table {
     if (!existsSync(join(home, 'plugins', 'cache'))) return {};
     const bin = codexCommand(env);
     if (!bin) return {};
@@ -172,7 +172,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
         for (const [name, declaration] of Object.entries(plugin.servers)) {
             if (!component(name) || Object.hasOwn(Object.prototype, name) || Object.hasOwn(personal, name)) continue;
             const unique = row.name !== 'mcp-tasks' && !candidates.has(name) && table(declaration);
-            candidates.set(name, unique ? { declaration, root: plugin.root } : null);
+            candidates.set(name, unique ? { declaration, root: plugin.root, owner: row.name + '@' + row.marketplaceName } : null);
         }
     }
     let httpRows: unknown = knownHttpRows;
@@ -208,6 +208,7 @@ export function pluginServers(home: string, env: NodeJS.ProcessEnv, personal: Ta
             url: expected.url, http_headers: expected.http_headers, env_http_headers: expected.env_http_headers,
             bearer_token_env_var: expected.bearer_token_env_var
         } : expected;
+        if (candidate.owner) origins?.set(name, candidate.owner);
         found.set(name, { ...config, enabled_tools: row.enabled_tools, disabled_tools: row.disabled_tools });
     }
     return Object.fromEntries(found);

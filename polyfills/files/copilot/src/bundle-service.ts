@@ -138,15 +138,14 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
         const { tables, sourceOf } = await snapshot();
         const source = typeof args.server === 'string' ? sourceOf(args.server) : undefined;
         const ask = askCopilot(session, signal);
-        const outputs = [];
-        for (const owner of owners) {
+        const check = async (owner: typeof owners[number]) => {
             const table = tables.get(owner.owner);
             if (!table || !await owner.allowed()) {
                 const cached = cache.get(owner.key);
                 if (cached) retire(owner.key, cached.app);
-                continue;
+                return;
             }
-            if (tool !== names.list && source?.owner !== owner.owner) continue;
+            if ((tool !== names.list || args.server !== undefined) && source?.owner !== owner.owner) return;
             let approved = false;
             const answer = await appFor(owner, table).call(tool, args, { meta: {}, revision: '2025-11-25', signal, cwd: await sessionCwd(session),
                 async ask(...params) {
@@ -161,8 +160,13 @@ export async function serveFiles({ session, leader, owners, home, onStop }: Cont
                 },
                 serverAllowed: () => approved
             });
-            if (tool !== names.list) return result(answer);
-            outputs.push(owner.owner + '\n' + answer.text);
+            return { owner, answer };
+        };
+        const outputs: string[] = [];
+        for (const row of await Promise.all(owners.map(check))) {
+            if (!row) continue;
+            if (tool !== names.list) return result(row.answer);
+            outputs.push(row.owner.owner + '\n' + row.answer.text);
         }
         if (tool === names.list) return result({ text: outputs.join('\n\n') || 'No participating plugin declares a file server.' });
         return failure('No participating plugin declares that server. Use ' + names.list + ' for the current names.');

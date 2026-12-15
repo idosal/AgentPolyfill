@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1289,6 +1289,47 @@ test('HTTP bundles both hosts and a missing manifest falls back to the offer', a
     assert.ok(requests.includes('/polyfills/events/muse/bundle-manifest.json'))
     copied(other, 'muse')
   })
+})
+
+test('remote bundle reads overlap at most four files and a bad hash leaves the plugin untouched', () => {
+  const f = bundleSource()
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const file = f.description('codex')
+  const data = json(file)
+  for (let i = 0; i < 7; i++) {
+    write(join(f.adapter('codex'), 'part-' + i), 'part ' + (i === 6 ? 0 : i))
+    data.files.push({ from: 'part-' + i, to: 'part-' + i })
+  }
+  write(file, data)
+  stampSources()
+  const preload = join(f.root, 'network.cjs')
+  write(preload, `
+    const fs = require('node:fs')
+    let pending = 0, peak = 0, identical = 0
+    global.fetch = async url => {
+      const file = __dirname + new URL(url).pathname
+      if (file.endsWith('/part-0') || file.endsWith('/part-6')) identical++
+      peak = Math.max(peak, ++pending)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      pending--
+      return new Response(fs.readFileSync(file))
+    }
+    process.on('exit', () => fs.writeFileSync(__dirname + '/peak', [peak, identical].join(',')))
+  `)
+  const run = (...args) => spawnSync(process.execPath, ['--require', preload, SCRIPT, '--from',
+    'https://example.test/examples/plugin-with-polyfill/', ...args], { cwd: p.dir, encoding: 'utf8' })
+  ok(run('events'))
+  assert.equal(read(join(f.root, 'peak')), '4,1')
+  assert.equal(p.read('lib/events/part-6'), 'part 0')
+  write(join(p.dir, 'lib/events/part-6'), 'locally edited')
+  assert.equal(p.read('lib/events/part-0'), 'part 0')
+  write(join(p.dir, 'lib/events/part-6'), 'part 0')
+  const before = snapshot(p.dir)
+  write(join(f.adapter('codex'), 'part-5'), 'changed upstream')
+  const result = run('events', '--check')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /SHA256 mismatch.*part-5/)
+  assert.deepEqual(snapshot(p.dir), before)
 })
 
 test('a late HTTP file failure leaves the whole plugin untouched', async () => {
@@ -3656,7 +3697,11 @@ test('the generated Claude module registers hooks directly and shares one engine
     }
     const load = file => require(join(p.dir, file.replace(/\.ts$/, '.js')))
     const registrations = []
-    const on = (...args) => registrations.push(args)
+    const fallbacks = new Map()
+    const on = (...args) => {
+      registrations.push(args)
+      return { catch: fn => fallbacks.set(args[0], fn) }
+    }
     const families = modules.map(load)
     const ordinary = families.map((family, i) => t.mock.method(family, order[i] === 'beta' ? 'ordinary' : 'registerHooks'))
     load(generated).register(on)
@@ -3665,6 +3710,8 @@ test('the generated Claude module registers hooks directly and shares one engine
       ...order.map(key => key === 'beta' ? 'session.start' : 'session.end'), 'engine.*'])
     assert.deepEqual(registrations.map(args => args[1]), [{ isInteractive: true }, {}, {}, {}])
     const engine = registrations.at(-1)[2]
+    const unchanged = { plugins: ['owner'] }
+    assert.equal(fallbacks.get('engine.*')({}, unchanged, e => e), unchanged)
     for (const kind of ['engine.create', 'engine.resume']) {
       const e = { kind, plugins: ['owner', 'full-polyfill'] }
       const result = {}
@@ -3713,7 +3760,7 @@ test('refreshing all Claude copies regenerates their imports and observer from t
   ok(p.run('--from', source))
   const entry = p.read('hooks/register-polyfills.ts')
   assert.match(entry, /import \{ load as firstHooks, names as firstPlugins \}/)
-  assert.match(entry, /firstHooks\(on\)[\s\S]*firstPlugins\(e\.plugins\)/)
+  assert.match(entry, /firstHooks\(on\)[\s\S]*firstPlugins\(e\.plugins, inventory\)/)
   writeClaudeFamily(source, 'alpha')
   ok(p.run('--from', source))
   assert.deepEqual(bundleTree(p.dir), both)
@@ -3730,7 +3777,7 @@ test('an author’s Claude hooks module gets direct calls and a single shared ob
   const imports = output.match(/^    import .*$/gm)
   const calls = output.match(/  alphaHooks\(on\)[\s\S]*?^  \}\)/m)[0]
   assert.equal(imports.length, 2)
-  assert.match(calls, /betaHooks\(on\)[\s\S]*alphaPlugins\(e\.plugins\)[\s\S]*betaPlugins\(e\.plugins\)/)
+  assert.match(calls, /betaHooks\(on\)[\s\S]*const inventory = \{\}[\s\S]*alphaPlugins\(e\.plugins, inventory\)[\s\S]*betaPlugins\(e\.plugins, inventory\)/)
   write(join(p.dir, file), imports.join('\n') + '\nexport function register(on) {\n' + calls + '\n}\n')
   assert.doesNotMatch(ok(p.run(...args)), /Left for you:/)
   const before = snapshot(p.dir)
@@ -4045,6 +4092,8 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
   const p = plugin()
   const run = (args, extraEnv = {}) => spawnSync(bin, args, { cwd: p.dir, env: { ...env, ...extraEnv }, encoding: 'utf8', shell: process.platform === 'win32' })
   const local = ['--from', REPO]
+  const auto = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events') }) })
+  assert.match(ok(run(['add', '--auto', '--plugin', auto.dir, ...local])), /events bundled/)
   assert.match(ok(run(['list', ...local])), /Can bundle: .*events/)
   const before = contents(p.dir)
   assert.match(ok(run(['add', 'events', ...local])), /events bundled/)
@@ -4128,4 +4177,560 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
       assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, options === clear ? undefined : 'other')
     }
   }
+})
+
+const autoServer = (mode, ...args) => ({ command: process.execPath, args: [join(HERE, 'auto-server.mjs'), mode, ...args], cwd: '.' })
+const autoArgs = ['--from', REPO, '--auto']
+
+test('Codex adapts only tool-less Skills publishers, stays idempotent and restores the shared file', () => {
+  const docs = { command: 'node', args: ['./feed.mjs', 'skills-only'], cwd: '.', env: { LABEL: 'private-literal' } }
+  const tools = { ...docs, args: ['./feed.mjs', 'skills-tools'] }
+  const disabled = { ...docs, enabled: false }
+  const original = mcp({ docs, tools, disabled })
+  const p = plugin({ [codex]: manifest, [claude]: manifest, '.mcp.json': original, 'feed.mjs': read(join(HERE, 'auto-server.mjs')) })
+  const args = [...autoArgs, '--host', 'codex']
+  const before = snapshot(p.root)
+  assert.equal(p.run(...args, '--check').status, 1)
+  assert.deepEqual(snapshot(p.root), before)
+  assert.match(ok(p.run(...args)), /docs uses the Skills launcher/)
+  const current = () => p.json('.codex-plugin/mcp-servers.json').mcpServers
+  assert.deepEqual(current().docs, { ...docs, args: ['./lib/skills/stdio.mjs', 'node', ...docs.args] })
+  assert.deepEqual(current().tools, tools)
+  assert.deepEqual(current().disabled, disabled)
+  assert.deepEqual(p.json('.mcp.json'), original)
+  assert.doesNotMatch(p.read('.codex-plugin/.add-polyfill.json'), /private-literal/)
+  again(p, ...args)
+  assert.match(ok(p.run('--from', REPO, '--host', 'codex', '--check')), /Everything matches/)
+  ok(p.run('--from', REPO, '--remove', 'skills@codex'))
+  assert.deepEqual(p.json('.mcp.json'), original)
+  assert.equal(existsSync(join(p.dir, '.codex-plugin/mcp-servers.json')), false)
+  assert.equal(existsSync(join(p.dir, 'lib/skills/stdio.mjs')), false)
+})
+
+test('refreshing capability evidence unwraps an upgraded publisher and respects edited arguments', () => {
+  const docs = { command: 'node', args: ['./feed.mjs', 'skills-only'], cwd: '.' }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ docs, feed: autoServer('events') }), 'feed.mjs': read(join(HERE, 'auto-server.mjs')) })
+  ok(p.run(...autoArgs))
+  const config = p.json('.mcp.json')
+  const entry = config.mcpServers.docs
+  assert.equal(entry.args[0], './lib/skills/stdio.mjs')
+  const hint = p.json('lib/events/bundle.json').autoDiscovery.byServer.find(([name]) => name === 'docs')
+  assert.equal(hint[3], sha256(JSON.stringify(['docs', entry])))
+  entry.args[3] = 'skills-tools'
+  write(join(p.dir, '.mcp.json'), config)
+  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  ok(p.run(...autoArgs))
+  assert.deepEqual(p.json('.mcp.json').mcpServers.docs, { ...docs, args: ['./feed.mjs', 'skills-tools'] })
+  again(p, ...autoArgs)
+})
+
+test('a probe override cannot wrap a different Codex publisher with the same name', () => {
+  const actual = autoServer('empty')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ docs: actual }), 'dev.json': mcp({ docs: autoServer('skills-only') }) })
+  ok(p.run(...autoArgs, '--probe-config', 'dev.json'))
+  assert.deepEqual(p.json('.mcp.json').mcpServers.docs, actual)
+})
+
+test('Codex Skills uses the declared working directory for a nested local publisher', () => {
+  const docs = { command: 'node', args: ['./feed.mjs', 'skills-only'], cwd: './src' }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ docs }), 'src/feed.mjs': read(join(HERE, 'auto-server.mjs')) })
+  ok(p.run(...autoArgs))
+  assert.deepEqual(p.json('.mcp.json').mcpServers.docs, { ...docs, args: ['../lib/skills/stdio.mjs', 'node', ...docs.args] })
+  again(p, ...autoArgs)
+  ok(p.run('--from', REPO, '--remove', 'skills@codex'))
+  assert.deepEqual(p.json('.mcp.json').mcpServers.docs, docs)
+})
+
+test('--auto probes each launch once, keeps only supported bundles and never calls a tool', () => {
+  const log = join(scratch, 'requests')
+  const jobs = { command: process.execPath, cwd: '.', args: [join(HERE, 'report-server.mjs'), log] }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs, alias: jobs, clock: autoServer('empty') }) })
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, 'add', ...autoArgs, ...args], { cwd: p.dir, encoding: 'utf8' })
+  const start = snapshot(p.root)
+  const preview = run('--check')
+  assert.equal(preview.status, 1)
+  assert.match(preview.stdout, /jobs: files, tasks/)
+  assert.deepEqual(snapshot(p.root), start)
+  assert.match(ok(run()), /tasks bundled/)
+  assert.deepEqual(Object.keys(p.json('.codex-plugin/.add-polyfill.json').bundles).sort(), ['files', 'tasks'])
+  for (const form of ['tasks', 'files']) assert.deepEqual(p.json('lib/' + form + '/bundle.json').skipServers, ['clock'])
+  const installed = snapshot(p.root)
+  const next = run('--check')
+  assert.doesNotMatch(ok(next), /Codex \/ acme-deploys-/)
+  assert.deepEqual(snapshot(p.root), installed)
+  assert.equal(read(log), 'server/discover\n'.repeat(3))
+})
+
+test('--auto leaves incomplete and dynamic servers discoverable, clearing old exclusions', () => {
+  const log = join(scratch, 'must-not-run')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events'), clock: autoServer('empty') }) })
+  ok(p.run(...autoArgs))
+  const settings = () => p.json('lib/events/bundle.json')
+  assert.deepEqual(settings().skipServers, ['clock'])
+  const declared = p.json('.mcp.json')
+  Object.assign(declared.mcpServers, {
+    clock: autoServer('dynamic'), bad: autoServer('broken'), loop: autoServer('loop'), noisy: autoServer('oversize'),
+    absent: { command: 'missing-server-0000' }, failed: autoServer('alarm', 'sensitive-argument'),
+    token: { ...autoServer('empty', log), env: { KEY: '${SECRET}' } },
+    remote: { ...autoServer('empty', log), url: 'https://example.org/sensitive-url' },
+    offline: { ...autoServer('empty', log), disabled: true }, other: autoServer('empty'),
+  })
+  write(join(p.dir, '.mcp.json'), declared)
+  const ran = p.run(...autoArgs)
+  assert.doesNotMatch(ok(ran) + ran.stderr, /sensitive-/)
+  assert.match(ran.stderr, /Runtime discovery/)
+  assert.deepEqual(settings().skipServers, ['other'])
+  assert.equal(existsSync(log), false)
+})
+
+test('--auto uses positive signals from a changing catalog without excluding the server from other families', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ changing: autoServer('dynamic'), clock: autoServer('empty') }) })
+  const ran = p.run(...autoArgs)
+  assert.match(ok(ran), /events bundled/)
+  assert.match(ran.stderr, /catalog can change/)
+  ok(p.run(...autoArgs, 'tasks'))
+  assert.deepEqual(p.json('lib/tasks/bundle.json').skipServers, ['clock'])
+})
+
+test('--auto reads paginated Apps metadata after legacy initialization and ignores legacy extension claims', () => {
+  const log = join(scratch, 'legacy')
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({ feed: autoServer('legacy', log) }) })
+  fails(p, autoArgs, /--probe-config/)
+  const ran = ok(p.run(...autoArgs, '--probe-config', 'dev.json'))
+  assert.match(ran, /apps bundled/)
+  assert.doesNotMatch(ran, /events bundled/)
+  assert.equal(read(log), 'server/discover\ninitialize\nnotifications/initialized\ntools/list\ntools/list\n')
+})
+
+test('--auto separates the same server name on two hosts and ignores installed helpers on refresh', () => {
+  const p = plugin({ [claude]: { ...manifest, mcpServers: ['./claude.json'] }, 'claude.json': { feed: autoServer('events'), local: autoServer('empty') },
+    [codex]: { ...manifest, mcpServers: { feed: autoServer('empty'), local: autoServer('events') } } })
+  ok(p.run(...autoArgs))
+  assert.deepEqual(p.json('vendor/events/bundle.json').skipServers, ['local'])
+  assert.deepEqual(p.json('lib/events/bundle.json').skipServers, ['feed'])
+  again(p, ...autoArgs)
+})
+
+test('--auto is explicit, rejects conflicting modes before launch and leaves unknown servers out of skip lists', () => {
+  const log = join(scratch, 'no-start')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: autoServer('empty', log) }), 'caps.json': { servers: { clock: [] } } })
+  ok(p.run('--from', REPO, '--list'))
+  ok(p.run('--from', REPO, '--check'))
+  ok(p.run('--from', REPO, '--capabilities', 'caps.json'))
+  for (const args of [['--capabilities', 'caps.json'], ['--offer'], ['--remove', 'events'], ['--list']]) {
+    fails(p, [...autoArgs, ...args], /Conflicting options/)
+  }
+  assert.equal(existsSync(log), false)
+  const start = snapshot(p.root)
+  assert.match(ok(p.run(...autoArgs)), /No matching extensions to add/)
+  assert.deepEqual(snapshot(p.root), start)
+  write(join(p.dir, '.mcp.json'), mcp({ clock: autoServer('alarm') }))
+  fails(p, autoArgs, /Could not select bundles/)
+  ok(p.run(...autoArgs, 'events', '--ask'))
+  assert.deepEqual(p.json('lib/events/bundle.json'), { ask: true })
+})
+
+for (const [host, files] of Object.entries(ownerFiles)) {
+  test(host + ' --auto chooses Events and refreshes without probing the bundled copy', () => {
+    const { folder } = json(join(REPO, 'polyfills/events', host, 'bundle-manifest.json'))
+    const servers = { feed: autoServer('events'), clock: autoServer('empty') }
+    const args = [...autoArgs, '--host', host]
+    const input = { ...files }
+    if (host === 'claude-code' || host === 'hermes') {
+      const root = host === 'claude-code' ? '${CLAUDE_PLUGIN_ROOT}' : '${PLUGIN_ROOT}'
+      input[(host === 'hermes' ? 'mcp/' : '') + 'feed.mjs'] = read(join(HERE, 'auto-server.mjs'))
+      servers.feed.args[0] = root + '/feed.mjs'
+    }
+    if (host === 'pi' || host === 'opencode') {
+      input['dev.json'] = mcp(servers)
+      args.push('--probe-config', 'dev.json')
+    } else if (host === 'hermes') input['mcp/mcp.json'] = hermesMcp(servers)
+    else if (host === 'muse') {
+      const mcpServers = Object.entries(servers).map(([id, s]) => ({ id, transport: 'stdio', command: [s.command, ...s.args] }))
+      input[muse] = { ...files[muse], capabilities: { mcpServers } }
+    } else input[host === 'antigravity' ? 'mcp_config.json' : '.mcp.json'] = mcp(servers)
+    const p = plugin(input)
+    assert.match(ok(p.run(...args)), /events bundled/)
+    assert.deepEqual(p.json(join(folder, 'bundle.json')).skipServers, ['clock'])
+    const refresh = p.run(...args, '--check')
+    assert.match(ok(refresh), /Everything matches/)
+    assert.match(ok(p.run('--host', host, '--from', REPO, '--check')), /Everything matches/)
+    assert.doesNotMatch(refresh.stderr, /discovery incomplete|no static stdio/)
+    assert.equal(refresh.stdout.match(/^.+ \/ .+: (?:events|no matching extensions)$/gm)?.length, 2)
+    if (host === 'claude-code' && onPath('claude')) assert.match(ok(hostRun('claude', ['plugin', 'validate', p.dir], p.dir)), /bundled\.ts hooks: session\.start/)
+  })
+}
+
+test('a capability inventory chooses the smallest bundle, restricts probes and restores owner hooks', () => {
+  const hook = { hooks: [{ type: 'command', command: 'echo original' }] }
+  const p = plugin({ [codex]: { ...manifest, mcpServers: './.mcp.json' }, '.mcp.json': mcp({ clock: stdio, weather: stdio }),
+    'hooks/hooks.json': { hooks: { SessionStart: [hook] } }, 'capabilities.json': { servers: { clock: ['tasks'], weather: [] } } })
+  const original = [p.read(codex), p.read('.mcp.json'), p.read('hooks/hooks.json')]
+  const args = ['--from', REPO, '--capabilities', 'capabilities.json']
+  ok(p.run(...args))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers).sort(), ['acme-deploys-tasks','clock','weather'])
+  assert.deepEqual(p.json('lib/tasks/bundle.json').skipServers, ['weather'])
+  assert.deepEqual(p.json('hooks/hooks.json').hooks.SessionStart, [hook, {hooks:[{type:'mcp_tool',server:'acme-deploys-tasks',tool:'tasks_session_start',input:{}}]}])
+  again(p, ...args)
+  ok(p.run('--from', REPO, '--remove', 'all'))
+  assert.deepEqual([p.read(codex), p.read('.mcp.json'), p.read('hooks/hooks.json')], original)
+  assert.equal(existsSync(join(p.dir, 'lib/tasks')), false)
+  write(join(p.dir, 'capabilities.json'), { servers: { clock: ['taks'] } })
+  fails(p, args, /Declare clock/)
+})
+
+for (const [host, files] of Object.entries(ownerFiles)) {
+  test(host + ' updates capability hints independently for two publishers', t => {
+    const { folder } = json(join(REPO, 'polyfills/events', host, 'bundle-manifest.json'))
+    const inventory = 'servers.json'
+    const profile = events => ({ servers: { clock: events ? ['events'] : [], weather: [] } })
+    const a = plugin({ ...files, [inventory]: profile(true) })
+    const second = JSON.parse(JSON.stringify(files).replaceAll(manifest.name, 'orchard-deploys'))
+    const b = plugin({ ...second, [inventory]: profile(false) })
+    const args = ['--from', REPO, '--host', host, '--capabilities', inventory, 'events']
+    const started = performance.now()
+    ok(a.run(...args, '--ask'))
+    const cold = performance.now()
+    ok(b.run(...args))
+    const settings = p => p.json(join(folder, 'bundle.json'))
+    assert.deepEqual(settings(a).skipServers, ['weather'])
+    assert.deepEqual(settings(b).skipServers, ['clock', 'weather'])
+    again(a, ...args)
+    write(join(a.dir, inventory), { servers: { clock: ['events'], weather: ['events'] } })
+    ok(a.run(...args))
+    assert.equal(settings(a).ask, true)
+    assert.equal(settings(a).skipServers, undefined)
+    assert.deepEqual(settings(b).skipServers, ['clock', 'weather'])
+    const elapsed = performance.now()
+    for (const p of [a, b]) {
+      ok(p.run('--from', REPO, '--host', host, '--remove', 'events'))
+      assert.equal(existsSync(join(p.dir, folder, '.add-polyfill-files.json')), false)
+    }
+    t.diagnostic(JSON.stringify({ host, coldSetupMs: Math.round(cold - started), twoPublisherSetupAndRefreshMs: Math.round(elapsed - started) }))
+  })
+}
+
+test('--auto recovers a strict legacy pipe once, honors Skills prerequisites and keeps partial positives', () => {
+  const log = join(scratch, 'legacy')
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({
+    old: autoServer('strict', log), broken: autoServer('loop'), invalid: autoServer('invalid'), plain: autoServer('empty'),
+  }) })
+  const args = [...autoArgs, '--probe-config', 'dev.json']
+  const result = p.run(...args)
+  const output = ok(result)
+  assert.match(output, /old: apps, skills/)
+  assert.match(output, /broken: events/)
+  assert.match(result.stderr, /broken: discovery incomplete/)
+  assert.match(result.stderr, /invalid: discovery incomplete/)
+  assert.doesNotMatch(output, /files bundled/)
+  assert.deepEqual(p.json('vendor/skills/bundle.json').skipServers, ['plain'])
+  assert.deepEqual(p.json('vendor/events/bundle.json').skipServers, ['old', 'plain'])
+  assert.equal(read(log), 'server/discover\ninitialize\nnotifications/initialized\ntools/list\ntools/list\n')
+})
+
+test('--auto check notices local code and configuration drift without executing the publisher', () => {
+  const log = join(scratch, 'probes')
+  const source = read(join(HERE, 'auto-server.mjs'))
+  const server = { ...autoServer('events'), args: ['./feed.mjs', 'events', log], env: { LABEL: 'private-literal' } }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: server }), 'feed.mjs': source })
+  ok(p.run(...autoArgs))
+  assert.doesNotMatch(p.read('.codex-plugin/.add-polyfill.json'), /private-literal/)
+  write(join(p.dir, 'feed.mjs'), source + '\n// new server version\n')
+  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  assert.equal(read(log), 'server/discover\n')
+  const refresh = spawnSync(process.execPath, [SCRIPT, 'update', ...autoArgs], { cwd: p.dir, encoding: 'utf8' })
+  ok(refresh)
+  assert.match(ok(p.run('--from', REPO, '--check')), /Everything matches/)
+  const declared = p.json('.mcp.json')
+  declared.mcpServers.feed.args[1] = 'empty'
+  write(join(p.dir, '.mcp.json'), declared)
+  fails(p, ['--from', REPO, '--check'], /declarations or entry scripts changed/)
+  assert.equal(read(log), 'server/discover\n'.repeat(2))
+  fails(p, [...autoArgs, '--prune', '--check'], /events removed/)
+  ok(p.run(...autoArgs, '--prune'))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['feed'])
+  assert.equal(existsSync(join(p.dir, 'lib/events/helper.js')), false)
+})
+
+test('--auto --prune preserves manual choices, changed settings and unresolved servers', () => {
+  for (const mode of ['manual', 'custom', 'unresolved', 'promoted', 'launcher']) {
+    const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events') }) })
+    ok(p.run(...autoArgs, ...(mode === 'manual' ? ['events'] : [])))
+    if (mode === 'promoted') ok(p.run('--from', REPO, 'events'))
+    if (mode === 'custom') write(join(p.dir, 'lib/events/bundle.json'), { ask: true })
+    const declared = p.json('.mcp.json')
+    if (mode === 'launcher') declared.mcpServers['acme-deploys-events'].env_vars.push('APP_SECRET')
+    declared.mcpServers.feed = autoServer(mode === 'unresolved' ? 'dynamic' : 'empty')
+    if (mode === 'unresolved') declared.mcpServers.feed = { url: 'https://example.org/mcp' }
+    write(join(p.dir, '.mcp.json'), declared)
+    ok(p.run(...autoArgs, '--prune'))
+    ok(p.run(...autoArgs, '--prune'))
+    assert.ok(p.json('.mcp.json').mcpServers['acme-deploys-events'], mode)
+    if (mode === 'custom') assert.equal(p.json('lib/events/bundle.json').ask, true)
+  }
+})
+
+test('--auto isolates identical commands with different server secrets and never prunes from partial overrides', () => {
+  const log = join(scratch, 'scoped-methods')
+  const launch = autoServer('scoped', log)
+  const feed = { ...launch, env: { FEED_KEY: 'feed-private' } }
+  const store = { ...launch, env: { FILE_KEY: 'file-private' } }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed, store }), 'partial.json': mcp({ feed }) })
+  const child = spawnSync(process.execPath, [SCRIPT, ...autoArgs], {
+    cwd: p.dir, env: { ...process.env, PARENT_KEY: 'parent-private' }, encoding: 'utf8'
+  })
+  const out = ok(child)
+  assert.match(out, /feed: events/)
+  assert.match(out, /store: files/)
+  assert.equal(read(log), 'server/discover\n'.repeat(2))
+  assert.doesNotMatch(out + child.stderr + p.read('.codex-plugin/.add-polyfill.json'), /-private/)
+  assert.deepEqual(p.json('lib/events/bundle.json').skipServers, ['store'])
+  assert.deepEqual(p.json('lib/files/bundle.json').skipServers, ['feed'])
+  const args = [...autoArgs, '--probe-config', 'partial.json', '--prune']
+  ok(p.run(...args))
+  ok(p.run(...args))
+  assert.ok(p.json('.mcp.json').mcpServers['acme-deploys-files'])
+})
+
+test('--unified shares one Codex registration, keeps approvals, survives updates and restores the remaining family', () => {
+  for (const remove of ['files', 'tasks']) {
+    const jobs = { command: process.execPath, cwd: '.', args: [join(HERE, 'report-server.mjs'), join(scratch, 'pair-log')] }
+    const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs }) })
+    const servers = () => p.json('.mcp.json').mcpServers
+    ok(p.run(...autoArgs, '--unified'))
+    assert.deepEqual(Object.keys(servers()), ['jobs', 'acme-deploys-tasks'])
+    const shared = servers()['acme-deploys-tasks']
+    assert.equal(shared.env.AGENTPOLYFILL_PAIR, 'tasks-files')
+    assert.equal(shared.tools.call_file_tool.approval_mode, 'approve')
+    assert.equal(shared.tools.start_task.approval_mode, 'approve')
+    assert.equal(shared.tools.provide_task_input.approval_mode, 'approve')
+    again(p, ...autoArgs)
+    again(p, '--from', REPO, '--check')
+    ok(p.run('--from', REPO, '--no-unified'))
+    assert.ok(servers()['acme-deploys-files'])
+    assert.equal(servers()['acme-deploys-tasks'].env, undefined)
+    ok(p.run('--from', REPO, '--unified'))
+    assert.deepEqual(servers()['acme-deploys-tasks'], shared)
+    ok(p.run('--from', REPO, '--remove', remove))
+    const other = remove === 'files' ? 'tasks' : 'files'
+    assert.deepEqual(Object.keys(servers()), ['jobs', 'acme-deploys-' + other])
+    assert.equal(servers()['acme-deploys-' + other].env, undefined)
+    ok(p.run('--from', REPO, '--remove', other))
+    assert.deepEqual(servers(), { jobs })
+  }
+})
+
+test('--unified leaves separate registrations for additional servers, credentials, custom launchers and HTTP', () => {
+  const jobs = autoServer('events')
+  for (const servers of [{ jobs, reports: jobs }, { jobs: { ...jobs, env_vars: ['PRIVATE'] } },
+    { jobs: { ...jobs, env: { PRIVATE: 'secret' } } }, { jobs: { url: 'https://example.org/mcp' } }]) {
+    const p = plugin({ [codex]: manifest, '.mcp.json': mcp(servers) })
+    assert.match(ok(p.run('--from', REPO, '--unified', 'tasks', 'files')), /kept separate/)
+    assert.ok(p.json('.mcp.json').mcpServers['acme-deploys-files'])
+  }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs }) })
+  ok(p.run('--from', REPO, 'tasks', 'files'))
+  const doc = p.json('.mcp.json')
+  doc.mcpServers['acme-deploys-files'].env_vars.push('EXTRA_TOKEN')
+  write(join(p.dir, '.mcp.json'), doc)
+  assert.match(ok(p.run('--from', REPO, '--unified')), /kept separate/)
+  assert.deepEqual(p.json('.mcp.json'), doc)
+})
+
+test('--unified fails closed on a modified launcher and splits on a second upstream', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs: autoServer('events') }) })
+  ok(p.run('--from', REPO, '--unified', 'tasks', 'files'))
+  const doc = p.json('.mcp.json')
+  const shared = doc.mcpServers['acme-deploys-tasks']
+  shared.env_vars.push('UNDECLARED_SECRET')
+  write(join(p.dir, '.mcp.json'), doc)
+  fails(p, ['--from', REPO], /launcher was edited/)
+  shared.env_vars.pop()
+  doc.mcpServers.more = autoServer('empty')
+  write(join(p.dir, '.mcp.json'), doc)
+  assert.match(ok(p.run('--from', REPO)), /kept separate/)
+  assert.ok(p.json('.mcp.json').mcpServers['acme-deploys-files'])
+})
+
+test('--auto --prune can split a verified launcher when only one family is still advertised', () => {
+  const jobs = { command: process.execPath, cwd: '.', args: [join(HERE, 'report-server.mjs'), join(scratch, 'prune-pair')] }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs }) })
+  ok(p.run(...autoArgs, '--unified'))
+  const doc = p.json('.mcp.json')
+  doc.mcpServers.jobs = { ...autoServer('scoped'), env: { FILE_KEY: 'file-private' } }
+  write(join(p.dir, '.mcp.json'), doc)
+  fails(p, [...autoArgs, '--prune', '--check'], /tasks removed/)
+  ok(p.run(...autoArgs, '--prune'))
+  const servers = p.json('.mcp.json').mcpServers
+  assert.deepEqual(Object.keys(servers), ['jobs', 'acme-deploys-files'])
+  assert.equal(servers['acme-deploys-files'].env, undefined)
+  assert.equal(existsSync(join(p.dir, 'lib/tasks/helper.js')), false)
+  again(p, ...autoArgs, '--prune')
+})
+
+test('importing the --auto probe from stdin never runs the installer', () => {
+  const p = plugin({ [codex]: manifest })
+  const before = snapshot(p.root)
+  const result = spawnSync(process.execPath, ['-', 'invalid-verb-that-must-never-run'], {
+    cwd: p.dir, encoding: 'utf8', input: 'console.log(typeof require(' + JSON.stringify(SCRIPT) + ').probeServer)'
+  })
+  assert.equal(ok(result).trim(), 'function')
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('doctor reports drift offline, previews safe fixes and keeps custom settings', async () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    feed: autoServer('events'), clock: { command: 'node', args: ['./clock.mjs', 'empty'], env: { FIXTURE_TOKEN: 'private-literal' }, cwd: '.' }
+  }), 'clock.mjs': read(join(HERE, 'auto-server.mjs')), 'yarn.lock': 'version one' })
+  ok(p.run(...autoArgs, '--ask'))
+  again(p, ...autoArgs, '--ask')
+  const config = 'lib/events/bundle.json'
+  const file = join(p.dir, config)
+  const { readList } = await import('../../../polyfills/events/core/src/bundle/settings.ts')
+  const skips = () => readList(file, 'skipServers', 4096)
+  assert.deepEqual(skips(), ['clock'])
+  const doctor = (...flags) => {
+    const result = ok(spawnSync(process.execPath, [SCRIPT, 'doctor', '--json', ...flags], { cwd: p.dir, encoding: 'utf8' }))
+    assert.doesNotMatch(result, /private-literal|clock\.mjs/)
+    return JSON.parse(result)[0].bundles[0]
+  }
+  assert.equal(doctor().discovery, 'automatic')
+  const original = read(file)
+  write(file, { ...p.json(config), autoDiscovery: { expiresAt: 1, inputs: [] } })
+  assert.deepEqual(skips(), [])
+  assert.equal(doctor('--fix').settings, 'locally changed')
+  write(file, original)
+  write(join(p.dir, 'yarn.lock'), 'version two')
+  assert.deepEqual(skips(), [])
+  write(join(p.dir, 'yarn.lock'), 'version one')
+  write(join(p.dir, 'clock.mjs'), 'throw new Error("should never execute")')
+  assert.deepEqual(skips(), [])
+  const prior = snapshot(p.root)
+  assert.equal(doctor().discovery, 'inputs changed')
+  assert.equal(doctor('--fix', '--check').repair, 'would clear stale exclusions')
+  assert.deepEqual(snapshot(p.root), prior)
+  assert.equal(doctor('--fix').repair, 'cleared stale exclusions')
+  assert.deepEqual(p.json(config), { ask: true })
+  assert.equal(doctor('--fix').repair, undefined)
+})
+
+test('--auto isolates server changes and doctor explains effective exclusions without exposing secrets', async () => {
+  const script = read(join(HERE, 'auto-server.mjs'))
+  const local = file => ({ command: 'node', args: ['./' + file, 'empty'], env: { TOKEN: 'fixture-secret' }, cwd: '.' })
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    feed: autoServer('events'), clock: local('clock server.mjs'), other: local('other.mjs')
+  }), 'clock server.mjs': script, 'other.mjs': script, 'yarn.lock': 'one' })
+  ok(p.run(...autoArgs))
+  const config = 'lib/events/bundle.json'
+  const { readList } = await import('../../../polyfills/events/core/src/bundle/settings.ts')
+  const skips = () => readList(join(p.dir, config), 'skipServers', 4096)
+  assert.deepEqual(skips(), ['clock', 'other'])
+  assert.equal(p.json(config).autoDiscovery.inputs.length, 3)
+  assert.doesNotMatch(p.read(config), /fixture-secret/)
+  const original = p.json('.mcp.json')
+  const changedArgs = structuredClone(original)
+  changedArgs.mcpServers.clock.args[1] = 'events'
+  write(join(p.dir, '.mcp.json'), changedArgs)
+  assert.deepEqual(skips(), ['other'])
+  const changedEnv = structuredClone(original)
+  changedEnv.mcpServers.clock.env.TOKEN = 'different'
+  write(join(p.dir, '.mcp.json'), changedEnv)
+  assert.deepEqual(skips(), ['other'])
+  write(join(p.dir, '.mcp.json'), original)
+  write(join(p.dir, 'bun.lock'), 'new dependency graph')
+  assert.deepEqual(skips(), [])
+  rmSync(join(p.dir, 'bun.lock'))
+  assert.deepEqual(skips(), ['clock', 'other'])
+  write(join(p.dir, 'clock server.mjs'), 'throw Error("must not execute")')
+  assert.deepEqual(skips(), ['other'])
+  const output = ok(spawnSync(process.execPath, [SCRIPT, 'doctor', '--json', '--explain'], { cwd: p.dir, encoding: 'utf8' }))
+  assert.doesNotMatch(output, /fixture-secret|clock server|other\.mjs/)
+  const report = JSON.parse(output)[0].bundles[0]
+  assert.deepEqual(report.excluded, skips())
+  assert.deepEqual(report.configuredExclusions, ['clock', 'other'])
+  assert.deepEqual(report.servers.map(row => [row.server, row.discovery]), [['clock', 'check at runtime'], ['feed', 'check at runtime'], ['other', 'skip']])
+  const repair = (...args) => JSON.parse(ok(spawnSync(process.execPath, [SCRIPT, 'doctor', '--fix', '--json', ...args],
+    { cwd: p.dir, encoding: 'utf8' })))[0].bundles[0]
+  const expiresAt = p.json(config).autoDiscovery.expiresAt
+  assert.deepEqual(repair('--check').configuredExclusions, ['other'])
+  assert.deepEqual(p.json(config).skipServers, ['clock', 'other'])
+  assert.deepEqual(repair().configuredExclusions, ['other'])
+  assert.equal(p.json(config).autoDiscovery.expiresAt, expiresAt)
+  assert.equal(p.json(config).autoDiscovery.inputs.length, 2)
+  assert.deepEqual(skips(), ['other'])
+  assert.equal(repair().repair, undefined)
+  write(join(p.dir, 'yarn.lock'), 'two')
+  assert.deepEqual(skips(), [])
+  write(join(p.dir, 'yarn.lock'), 'one')
+  const changed = p.json('.mcp.json')
+  changed.mcpServers.other.args = ['./other.mjs', 'events']
+  write(join(p.dir, '.mcp.json'), changed)
+  assert.equal(repair().repair, 'cleared stale exclusions')
+  assert.deepEqual(skips(), [])
+  write(join(p.dir, config), { skipServers: ['other'], autoDiscovery: { inputs: [], expiresAt: Date.now() + 10000 } })
+  assert.deepEqual(skips(), [])
+})
+
+test('--auto leaves an unrepresentable dependency set discoverable and keeps unrelated evidence', async () => {
+  const script = read(join(HERE, 'auto-server.mjs')).replace('process.argv.slice(2)', 'process.argv.slice(2, 3)')
+  const deps = Object.fromEntries(Array.from({ length: 32 }, (_, i) => ['dep' + i + '.mjs', '// dependency']))
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    feed: autoServer('events'), big: { command: 'node', args: ['./big.mjs', 'empty', ...Object.keys(deps)], cwd: '.' },
+    other: { command: 'node', args: ['./other.mjs', 'empty'], cwd: '.' }
+  }), 'big.mjs': script, 'other.mjs': script, ...deps })
+  ok(p.run(...autoArgs))
+  const { readList } = await import('../../../polyfills/events/core/src/bundle/settings.ts')
+  assert.deepEqual(readList(join(p.dir, 'lib/events/bundle.json'), 'skipServers', 4096), ['other'])
+})
+
+test('Codex keeps excluded assets without starting helpers or hooks and restores them on a changed inventory', () => {
+  const files = { [codex]: { ...manifest, mcpServers: './.mcp.json' }, '.mcp.json': mcp({ clock: stdio }),
+    'servers.json': { servers: { clock: ['tasks'] } } }
+  const p = plugin(files)
+  const args = ['--from', REPO, '--capabilities', 'servers.json', 'events', 'tasks', 'skills', 'files']
+  ok(p.run(...args))
+  const keys = () => Object.keys(p.json('.mcp.json').mcpServers).sort()
+  assert.deepEqual(keys(), ['acme-deploys-tasks', 'clock'])
+  for (const form of ['events', 'skills', 'files']) assert.deepEqual(p.json('lib/' + form + '/bundle.json').skipServers, ['clock'])
+  assert.doesNotMatch(p.read('hooks/hooks.json'), /events_session_start/)
+  again(p, ...args)
+  write(join(p.dir, 'servers.json'), { servers: { clock: ['events'] } })
+  ok(p.run(...args))
+  assert.deepEqual(keys(), ['acme-deploys-events', 'clock'])
+  assert.match(p.read('hooks/hooks.json'), /events_session_start/)
+  assert.doesNotMatch(p.read('hooks/hooks.json'), /tasks_session_start/)
+  const changed = p.json('.mcp.json')
+  changed.mcpServers.unclassified = stdio
+  write(join(p.dir, '.mcp.json'), changed)
+  ok(p.run(...args))
+  assert.equal(keys().length, 6)
+  ok(p.run('--from', REPO, '--remove', 'all'))
+  assert.deepEqual(keys(), ['clock', 'unclassified'])
+})
+
+test('--auto keeps an excluded Codex launcher dormant until its publisher changes', async () => {
+  const p = plugin({ [codex]: manifest, 'clock.mjs': read(join(HERE, 'auto-server.mjs')),
+    '.mcp.json': mcp({ clock: { command: 'node', args: ['./clock.mjs', 'empty'], cwd: '.' } }) })
+  ok(p.run(...autoArgs, 'events'))
+  const home = mkdtempSync(join(scratch, 'home-'))
+  const cwd = join(home, 'plugins/cache/local', manifest.name, manifest.version)
+  cpSync(p.dir, cwd, { recursive: true })
+  const { excludedLauncher } = await import('../../../polyfills/events/codex/src/bundle-kit/inventory.ts')
+  const entry = join(cwd, 'lib/events/helper.js')
+  assert.equal(excludedLauncher(entry, home, 'events'), 'acme-deploys-events')
+  const input = [
+    ['server/discover', {}], ['initialize', { protocolVersion: '2025-11-25' }], ['tools/list', {}],
+    ['tools/call', { name: 'events_session_start' }], ['tools/call', { name: 'watch_event' }]
+  ].map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params })).join('\n') + '\n'
+  const replies = ok(spawnSync(process.execPath, [entry, '--bundled'], { cwd, input, timeout: 5000,
+    encoding: 'utf8', env: { HOME: home, CODEX_HOME: home, PATH: '' } })).trim().split('\n').map(line => JSON.parse(line))
+  assert.equal(replies[0].error.code, -32601)
+  assert.equal(replies[1].result.serverInfo.name, 'acme-deploys-events')
+  assert.deepEqual(replies[2].result.tools, [])
+  assert.equal(replies[3].result.isError, false)
+  assert.equal(replies[4].error.code, -32601)
+  const config = json(join(cwd, '.mcp.json'))
+  config.mcpServers.clock.args[1] = 'events'
+  write(join(cwd, '.mcp.json'), config)
+  assert.equal(excludedLauncher(entry, home, 'events'), undefined)
 })

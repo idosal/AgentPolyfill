@@ -12,7 +12,7 @@ const outdir = process.argv[2] ? resolve(process.argv[2]) : resolve(root, 'plugi
 // A fixed working directory and a pinned esbuild keep paths and output stable.
 await build({
     absWorkingDir: root,
-    entryPoints: ['src/helper.ts'],
+    entryPoints: { helper: 'src/launch.ts' },
     entryNames: '[name]',
     outdir,
     platform: 'node',

@@ -8,7 +8,8 @@ const discover = 'ard_copy_discover'
 const search = 'ard_copy_search'
 type Tool = Parameters<BundleHost['tool']['register']>[0]
 type Answer = { result: string } | { deny: string }
-const members = new Map<string, { folder: string; tools: Tool[] }>()
+const members = new Map<string, string>()
+let specs: Tool[] = []
 const running = new Set<Promise<unknown>>()
 let revision = 0
 
@@ -24,28 +25,31 @@ async function reader<T>($: BundleHost, request: object): Promise<T> {
   } finally { running.delete(process) }
 }
 
-function tools() {
-  const unique = new Map<string, Tool>()
-  for (const member of members.values()) for (const tool of member.tools) unique.set(tool.name, tool)
-  return [...unique.values()]
+// The reader applies the same origin union and registry cap as prepare and run.
+async function refresh($: BundleHost) {
+  const before = revision
+  const next = members.size ? await reader<Tool[]>($, { folders: [...members.values()], action: 'tools' }) : []
+  if (before === revision) specs = next
 }
 
 const copy = createBundle(ard, {
-  layout, moduleDir, toolNames: [discover, search],
+  layout, moduleDir, refreshDescriptions: true, toolNames: [discover, search],
   questionDetail: owner => `Claude Code can look up origins listed by ${owner} and send search words to its registries after you approve each search.`,
-  async start($, member) {
-    const specs = await reader<Tool[]>($, { folders: [member.folder], action: 'tools' })
-    members.set(member.name, { folder: member.folder, tools: specs })
+  async start($, member, _, batch) {
+    members.set(member.name, member.folder)
     revision++
+    if (member === batch[batch.length - 1]) await refresh($)
   },
-  async stop(_, member) {
+  async stop($, member) {
     members.delete(member.name)
     revision++
+    specs = []
+    if (!copy.ended && members.size) await refresh($).catch(() => {})
     await Promise.allSettled([...running])
   },
-  tools,
+  tools: () => specs,
   async call($, tool, event) {
-    const folders = [...members.values()].map(member => member.folder)
+    const folders = [...members.values()]
     const { query, domain } = event
     const args = tool === discover ? { domain } : { query, ...('registry' in event && { registry: event.registry }) }
     let approvedQuestion: string | undefined
@@ -72,23 +76,16 @@ export function registerHooks(on: On) {
     if (e.approver === undefined) return { decision: 'deny' as const, reason: 'Nobody can approve this ARD search.' }
     // The host keeps its own verdict. The read-only client also needs the person's exact-search answer at run time.
     return verdict
-  })
-  // Releasing an owner can remove just one of the two tools from a combined copy.
-  on('tool.list', {}, async (_, e, next) => {
-    const listed = await next(e)
-    if (!listed.value || !copy.active) return listed
-    const names = new Set(tools().map(tool => tool.name))
-    return { value: listed.value.filter(tool => {
-      const own = copy.toolNames.get(tool.name)
-      return !own || names.has(own)
-    }) }
+  }).catch(($, e, next) => {
+    if (e.tool !== 'mcp__' + $.plugin.name + '__' + search) return next(e)
+    return { decision: 'deny' as const, reason: 'Could not check approval for this ARD search.' }
   })
 }
-export function sessionPlugins(names: readonly string[]) { copy.sessionPlugins(names) }
+export function sessionPlugins(names: readonly string[], inventory?: import('./kit/bundle').StartupInventory) { copy.sessionPlugins(names, inventory) }
 export function register(on: On) {
   registerHooks(on)
   on('engine.*', {}, (_, e, next) => {
     if (next.is('engine.create', e)) sessionPlugins(e.plugins)
     return next(e)
-  })
+  }).catch((_, e, next) => next(e))
 }

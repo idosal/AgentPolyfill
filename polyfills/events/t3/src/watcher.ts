@@ -13,6 +13,7 @@
 // configuration when it started: after changing that configuration, stop it, and the
 // next call starts it again with the new one.
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -40,7 +41,7 @@ export function isSelf(arg: string, self: string = process.argv[1] ?? ''): boole
 }
 /** Tests only (MCP_EVENTS_DEV=1): how long the watcher waits, with nothing watched, before it ends. */
 const idleExitMs = (env: NodeJS.ProcessEnv) => (env.MCP_EVENTS_DEV === '1' && Number(env.MCP_EVENTS_WATCHER_IDLE_MS) > 0 ? Number(env.MCP_EVENTS_WATCHER_IDLE_MS) : IDLE_EXIT_MS);
-const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+const PROBE_TTL_MS = 60_000;
 
 export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<void> {
     configureHost(T3_CODE);
@@ -129,18 +130,21 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
         return out;
     };
 
+    const rechecks = new EventRechecks(unavailable);
     let discovery: Promise<void> | undefined;
     const discover = (): Promise<void> =>
         (discovery ??= (async () => {
             const watched = new Set(saved().flatMap((t) => t.servers));
             await Promise.all(
-                Object.entries(table.servers).map(async ([name, cfg]) => {
+                Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, cfg, async (key, defer, retry) => {
+                    if (stopping) return;
                     const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                     c.log = log;
-                    if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+                    if (!retry && !watched.has(name) && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
                     try {
                         await c.connect(timeout);
                     } catch {
+                        if (retry) defer();
                         if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
                         log(`${name}: not connected: ${c.error}`);
                         return;
@@ -150,20 +154,22 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
                         if (why) {
                             unavailable.push({ name, why });
                             log(`${name}: ${why}`);
-                        } else remember(c.fingerprint, false);
+                        } else { defer(); remember(key, false); }
                         await c.close();
                         return;
                     }
                     try {
                         await c.list();
-                        remember(c.fingerprint, true);
+                        remember(key, true);
+                        if (stopping) return c.close();
                         connections.set(name, c);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
+                        if (retry) defer();
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
-                })
+                }))
             );
         })());
 
@@ -206,6 +212,7 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
         const s = sessionFor(req.thread);
         if (!s.manager.owner) s.start();
         const args = typeof req.args === 'object' && req.args !== null && !Array.isArray(req.args) ? req.args : {};
+        await rechecks.refresh(req.name, args);
         return s.call(req.name, args);
     };
 

@@ -7,15 +7,22 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 
-const defaultHelper = fileURLToPath(new URL('../claude-code/mod/helper/helper.mjs', import.meta.url));
+function defaultHelper() {
+    const source = fileURLToPath(new URL('../claude-code/mod/helper/helper.mjs', import.meta.url));
+    if (existsSync(source) && !rendererSetupMessage(source)) return source;
+    // A clean root installation already has the portable viewer, beside the Pi entry point.
+    const portable = fileURLToPath(new URL('./bundle/renderer/helper.mjs', import.meta.url));
+    return existsSync(portable) && existsSync(join(dirname(portable), 'playwright/index.mjs')) ? portable : source;
+}
 
 // The root Pi package installs without npm dependencies. Check the renderer
 // from its own module location before the session negotiates Apps support.
-export function rendererSetupMessage(helper = defaultHelper) {
+export function rendererSetupMessage(helper = defaultHelper()) {
     // The portable package ships the compiled helper and its local browser driver.
     if (existsSync(join(dirname(helper), 'playwright/index.mjs')) && existsSync(helper)) return;
     const resolve = createRequire(helper).resolve;
     try {
+        if (!existsSync(helper)) return `Reinstall the Pi package to restore the Apps viewer. For a source checkout, restore ${helper} and run npm ci --omit=dev --ignore-scripts in its directory.`;
         resolve('@modelcontextprotocol/sdk/client/index.js');
         resolve('playwright-core');
         return undefined;
@@ -34,7 +41,7 @@ export function originalMcpResult(result) {
 }
 
 /** @param {any} options */
-export async function openRenderer({ helper = defaultHelper, nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true }) {
+export async function openRenderer({ helper = defaultHelper(), nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true, canNotifyCancellation = isCurrent }) {
     const { decodeRows } = await import('../claude-code/mod/helper/row-frames.mjs');
     const lifetime = new AbortController();
     const signal = callerSignal ? AbortSignal.any([callerSignal, lifetime.signal]) : lifetime.signal;
@@ -146,7 +153,8 @@ export async function openRenderer({ helper = defaultHelper, nodeExecutable = pr
         }
         if (!openingResult && native.outcome) {
             void native.outcome.then(outcome => {
-                if (!isCurrent() || !native.current() || signal?.aborted) return;
+                if (signal?.aborted || !native.current()) return;
+                if (outcome.result ? !isCurrent() : !canNotifyCancellation()) return;
                 return outcome.result ? enqueue('/result', {result:outcome.result}) : enqueue('/cancel', {reason:outcome.cancelled});
             }).catch(() => {});
         }

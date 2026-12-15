@@ -194,6 +194,8 @@ test('the question is a required choice, written as the revision writes one', ()
     assert.deepEqual(old.properties.decision.enumNames, ['Start it']);
     assert.ok(declaresTasks({ extensions: { 'io.modelcontextprotocol/tasks': {} } }));
     assert.ok(!declaresTasks({ extensions: {} }));
+    for (const invalid of [false, null, 1, 'yes', []])
+        assert.equal(declaresTasks({ extensions: { 'io.modelcontextprotocol/tasks': invalid } }), false);
 });
 
 test('Codex\'s config: what is skipped, and Codex\'s own tool rules', () => {

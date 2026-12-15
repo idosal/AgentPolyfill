@@ -3,8 +3,13 @@
 
 // polyfills/ard/copilot/src/bundled.ts
 import { realpathSync as realpathSync4 } from "node:fs";
-import { dirname as dirname3, join as join12 } from "node:path";
+import { dirname as dirname4, join as join13 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+
+// polyfills/events/core/src/bundle/settings.ts
+import { createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 // polyfills/events/core/src/bundle/object.ts
 function plainObject(value) {
@@ -13,6 +18,154 @@ function plainObject(value) {
   if (prototype === null || prototype === Object.prototype) return true;
   const constructor = Object.getOwnPropertyDescriptor(prototype, "constructor")?.value;
   return Object.getPrototypeOf(prototype) === null && typeof constructor === "function" && constructor.prototype === prototype && Function.prototype.toString.call(constructor) === Function.prototype.toString.call(Object);
+}
+
+// polyfills/events/core/src/bundle/settings.ts
+function parseSettings(value, defaults) {
+  if (plainObject(value)) {
+    const ask = Object.hasOwn(value, "ask") ? value.ask : defaults?.ask ?? false;
+    const combine = Object.hasOwn(value, "combine") ? value.combine : defaults?.combine ?? true;
+    if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
+  }
+  return { ask: true, combine: false };
+}
+function readBundle(file, limit = 16384) {
+  try {
+    if (!lstatSync(file).isFile()) return null;
+  } catch (error) {
+    return error.code === "ENOENT" ? {} : null;
+  }
+  try {
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > limit) return null;
+      const bytes = Buffer.alloc(limit + 1);
+      let length2 = 0;
+      while (length2 < bytes.length) {
+        const count = readSync(fd, bytes, length2, bytes.length - length2, null);
+        if (count === 0) break;
+        length2 += count;
+      }
+      if (length2 > limit) return null;
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length2));
+      return JSON.parse(text);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+function readSettings(file, defaults) {
+  return parseSettings(readBundle(file), defaults);
+}
+var LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"];
+function declarations(root) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file) {
+    if (cache.has(file)) return cache.get(file);
+    if (!/^[a-zA-Z0-9_.@/ -]+\.json$/i.test(file) || cache.size >= 32) return;
+    let path = root;
+    for (const part of file.split("/")) {
+      if (!part || part === "." || part === "..") return;
+      path = join(path, part);
+      if (lstatSync(path).isSymbolicLink()) return;
+    }
+    const doc = readBundle(path, 1024 * 1024);
+    cache.set(file, doc);
+    return doc;
+  }
+  return (source, name, hash) => {
+    if (typeof source !== "string") return false;
+    try {
+      let file = source;
+      if (source === "@codex") {
+        const manifest = load(".codex-plugin/plugin.json");
+        if (!plainObject(manifest)) return false;
+        const pointer = manifest.mcpServers ?? ".mcp.json";
+        if (typeof pointer !== "string") return false;
+        file = pointer.replace(/^\.\//, "");
+      }
+      const doc = load(file);
+      if (!plainObject(doc)) return false;
+      const table2 = doc.mcpServers ?? doc;
+      const rows = plainObject(doc.capabilities) ? doc.capabilities.mcpServers : void 0;
+      const selected = Array.isArray(rows) ? rows.filter((row) => plainObject(row) && row.id === name) : plainObject(table2) && Object.hasOwn(table2, name) ? [table2[name]] : [];
+      return selected.length === 1 && plainObject(selected[0]) && createHash("sha256").update(JSON.stringify([name, selected[0]])).digest("hex") === hash;
+    } catch {
+      return false;
+    }
+  };
+}
+function currentExclusions(file, hint, entries) {
+  const now = Date.now();
+  if (!plainObject(hint) || typeof hint.expiresAt !== "number" || !Number.isSafeInteger(hint.expiresAt) || hint.expiresAt <= now || hint.expiresAt > now + 7 * 864e5 || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32) return [];
+  const parent = dirname(dirname(file));
+  if (!["lib", "vendor"].includes(basename(parent))) return [];
+  const root = dirname(parent);
+  const matchesDeclaration = declarations(root);
+  const inputs = hint.inputs;
+  if (hint.version !== void 0) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return [];
+    for (const name of LOCKFILES) {
+      try {
+        if (lstatSync(join(root, name), { throwIfNoEntry: false }) && !inputs.some((row) => Array.isArray(row) && row[0] === name)) return [];
+      } catch {
+        return [];
+      }
+    }
+  }
+  let budget = 8 * 1024 * 1024;
+  const checked = hint.inputs.map((input) => {
+    try {
+      if (!Array.isArray(input) || input.length !== 2 || typeof input[0] !== "string" || !/^[a-zA-Z0-9_.@/ -]+$/.test(input[0]) || !/\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(input[0])) return false;
+      let path = dirname(parent);
+      for (const part of input[0].split("/")) {
+        if (!part || part === "." || part === "..") return false;
+        path = join(path, part);
+        if (lstatSync(path).isSymbolicLink()) return false;
+      }
+      const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.size > budget) return false;
+        budget -= stat.size;
+        const hash = createHash("sha256"), buf = Buffer.allocUnsafe(65536);
+        for (let remaining = stat.size; remaining > 0; ) {
+          const n = readSync(fd, buf, 0, Math.min(buf.length, remaining), null);
+          if (!n) return false;
+          hash.update(buf.subarray(0, n));
+          remaining -= n;
+        }
+        if (hash.digest("hex") !== input[1]) return false;
+      } finally {
+        closeSync(fd);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!Object.hasOwn(hint, "byServer")) return checked.every(Boolean) ? entries : [];
+  if (!Array.isArray(hint.byServer)) return [];
+  const matches = /* @__PURE__ */ new Set();
+  for (const pair of hint.byServer) {
+    if (Array.isArray(pair) && pair.length === (hint.version ? 4 : 2) && typeof pair[0] === "string" && Array.isArray(pair[1]) && pair[1].length && pair[1].length <= 32 && pair[1].every((i) => Number.isInteger(i) && checked[i] === true) && (!hint.version || matchesDeclaration(pair[2], pair[0], pair[3]))) matches.add(pair[0]);
+  }
+  return entries.filter((name) => matches.has(name));
+}
+function readList(file, key, limit) {
+  const value = readBundle(file);
+  if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
+  const entries = value[key];
+  if (!Array.isArray(entries) || !Number.isSafeInteger(limit) || entries.length > limit) return [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
+    seen.add(entry);
+  }
+  return key === "skipServers" && Object.hasOwn(value, "autoDiscovery") ? currentExclusions(file, value.autoDiscovery, entries) : entries;
 }
 
 // polyfills/events/core/src/bundle/family.ts
@@ -49,63 +202,8 @@ function familyOff(family, env) {
 
 // polyfills/events/copilot/src/bundle-kit/bundle.ts
 import { existsSync, lstatSync as lstatSync5, readFileSync as readFileSync6, realpathSync as realpathSync2 } from "node:fs";
-import { basename as basename3, isAbsolute as isAbsolute4, join as join7, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
+import { basename as basename4, isAbsolute as isAbsolute4, join as join8, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
 import { setTimeout as delay3 } from "node:timers/promises";
-
-// polyfills/events/core/src/bundle/settings.ts
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-function parseSettings(value, defaults) {
-  if (plainObject(value)) {
-    const ask = Object.hasOwn(value, "ask") ? value.ask : defaults?.ask ?? false;
-    const combine = Object.hasOwn(value, "combine") ? value.combine : defaults?.combine ?? true;
-    if (typeof ask === "boolean" && typeof combine === "boolean") return { ask, combine };
-  }
-  return { ask: true, combine: false };
-}
-function readBundle(file) {
-  const limit = 16384;
-  try {
-    if (!lstatSync(file).isFile()) return null;
-  } catch (error) {
-    return error.code === "ENOENT" ? {} : null;
-  }
-  try {
-    const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-    try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.size > limit) return null;
-      const bytes = Buffer.alloc(limit + 1);
-      let length2 = 0;
-      while (length2 < bytes.length) {
-        const count = readSync(fd, bytes, length2, bytes.length - length2, null);
-        if (count === 0) break;
-        length2 += count;
-      }
-      if (length2 > limit) return null;
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length2));
-      return JSON.parse(text);
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
-}
-function readSettings(file, defaults) {
-  return parseSettings(readBundle(file), defaults);
-}
-function readList(file, key, limit) {
-  const value = readBundle(file);
-  if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
-  const entries = value[key];
-  if (!Array.isArray(entries) || !Number.isSafeInteger(limit) || entries.length > limit) return [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const entry of entries) {
-    if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
-    seen.add(entry);
-  }
-  return entries;
-}
 
 // polyfills/events/core/src/bundle/election.ts
 var semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
@@ -142,14 +240,14 @@ function elect(copies) {
 
 // polyfills/events/core/src/bundle/claims.ts
 import { execFileSync } from "node:child_process";
-import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 import { lstatSync as lstatSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { isAbsolute, join as join2 } from "node:path";
+import { isAbsolute, join as join3 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 
 // polyfills/events/core/src/bundle/process.ts
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 var run = promisify(execFile);
@@ -171,7 +269,7 @@ async function startTime(pid) {
   } catch {
     return null;
   }
-  return value ? createHash("sha256").update(value).digest("hex") : null;
+  return value ? createHash2("sha256").update(value).digest("hex") : null;
 }
 var selfStart;
 function processStart(pid) {
@@ -192,7 +290,7 @@ async function live({ pid, start: start2 }) {
 // polyfills/events/core/src/bundle/session-lock.ts
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 var markerPattern = /^(\d+)\.(unknown|[a-f0-9]{64})\.[a-f0-9-]{36}$/;
 var code = (error) => error.code;
@@ -202,7 +300,7 @@ async function abandoned(marker) {
 }
 function remove(dir, marker) {
   try {
-    unlinkSync(join(dir, marker));
+    unlinkSync(join2(dir, marker));
   } catch (error) {
     if (code(error) !== "ENOENT") throw error;
   }
@@ -214,17 +312,17 @@ function remove(dir, marker) {
 }
 async function sweepStages(dir) {
   for (const entry of readdirSync(dir)) {
-    if (entry.startsWith("stage-") && await abandoned(entry.slice(6))) remove(join(dir, entry), entry.slice(6));
+    if (entry.startsWith("stage-") && await abandoned(entry.slice(6))) remove(join2(dir, entry), entry.slice(6));
   }
 }
 async function withWriter(dir, change2) {
   const marker = process.pid + "." + (await processStart(process.pid) ?? "unknown") + "." + randomUUID();
-  const stage = join(dir, "stage-" + marker);
-  const lock = join(dir, "writer");
+  const stage = join2(dir, "stage-" + marker);
+  const lock = join2(dir, "writer");
   mkdirSync(stage, { mode: 448 });
   let owned = stage;
   try {
-    writeFileSync(join(stage, marker), "", { mode: 384, flag: "wx" });
+    writeFileSync(join2(stage, marker), "", { mode: 384, flag: "wx" });
     const deadline = performance.now() + 3e3;
     for (; ; ) {
       try {
@@ -245,7 +343,7 @@ async function withWriter(dir, change2) {
       if (performance.now() >= deadline) throw Error("Timed out waiting for the session claim writer.");
       await delay(8);
     }
-    return await change2(join(lock, marker));
+    return await change2(join2(lock, marker));
   } finally {
     remove(owned, marker);
   }
@@ -287,10 +385,10 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
   if (!Number.isInteger(hostPid) || hostPid < 1 || hostPid > 2147483647) throw Error("Invalid host PID.");
   mkdirSync2(directory, { mode: 448, recursive: true });
   requirePrivate(directory, label);
-  const dir = join2(directory, "session-" + createHash2("sha256").update(session, "utf16le").digest("hex"));
+  const dir = join3(directory, "session-" + createHash3("sha256").update(session, "utf16le").digest("hex"));
   mkdirSync2(dir, { mode: 448, recursive: true });
   requirePrivate(dir, label);
-  const file = join2(dir, "claims.json");
+  const file = join3(dir, "claims.json");
   const instance = randomUUID2();
   const hostStart = processStart(hostPid);
   function checkDirectory() {
@@ -373,23 +471,23 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
 }
 
 // polyfills/events/copilot/src/bundle-kit/choice.ts
-import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID3 } from "node:crypto";
 import { mkdirSync as mkdirSync4, readFileSync as readFileSync5, renameSync as renameSync4, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 
 // polyfills/events/copilot/src/bundle-kit/bundle-lock.ts
-import { createHash as createHash3 } from "node:crypto";
-import { join as join5 } from "node:path";
+import { createHash as createHash4 } from "node:crypto";
+import { join as join6 } from "node:path";
 
 // polyfills/events/copilot/src/bundle-kit/session-inventory.ts
 import { closeSync as closeSync2, constants as constants2, fchmodSync, fstatSync as fstatSync2, lstatSync as lstatSync4, mkdirSync as mkdirSync3, openSync as openSync2, readFileSync as readFileSync4, readdirSync as readdirSync2, renameSync as renameSync3, rmdirSync as rmdirSync2, rmSync, writeFileSync as writeFileSync3 } from "node:fs";
-import { basename as basename2, isAbsolute as isAbsolute3, join as join4 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute3, join as join5 } from "node:path";
 import { userInfo } from "node:os";
 import { execFileSync as execFileSync2 } from "node:child_process";
 
 // polyfills/events/copilot/src/bundle-kit/plugin-servers.ts
 import { lstatSync as lstatSync3, readFileSync as readFileSync3, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute as isAbsolute2, join as join3, relative, resolve, sep } from "node:path";
+import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute2, join as join4, relative, resolve, sep } from "node:path";
 
 // polyfills/events/copilot/src/bundle-kit/diagnostics.ts
 var LookupFailure = class extends Error {
@@ -415,7 +513,7 @@ function requireInside(root, path) {
 function checkedPath(root, path) {
   requireInside(root, path);
   let parent = path;
-  while (!lstatSync3(parent, { throwIfNoEntry: false })) parent = dirname(parent);
+  while (!lstatSync3(parent, { throwIfNoEntry: false })) parent = dirname2(parent);
   requireInside(realpathSync(root), realpathSync(parent));
   return path;
 }
@@ -443,7 +541,7 @@ function json(root, file, unique = false) {
   return data;
 }
 function present(root, file) {
-  return !!lstatSync3(join3(root, file), { throwIfNoEntry: false });
+  return !!lstatSync3(join4(root, file), { throwIfNoEntry: false });
 }
 var schemas = ["1.0.0", "1.1.0"].map((v) => "https://agent-plugins.org/schemas/" + v + "/");
 function declaration(root, plugin, name, unique) {
@@ -451,7 +549,7 @@ function declaration(root, plugin, name, unique) {
     try {
       return json(root, file, unique);
     } catch {
-      const leaf = basename(file);
+      const leaf = basename2(file);
       const label = /^[.\w-]{1,80}\.json$/.test(leaf) ? leaf : "the referenced MCP configuration";
       throw new LookupFailure(`Copilot could not confirm the server declaration in ${label}, so open the installed plugin folder to check it.`);
     }
@@ -502,7 +600,7 @@ function pluginDeclaration(name, owner, unique = false) {
 
 // polyfills/events/copilot/src/bundle-kit/session-inventory.ts
 function directoryFailure(family, path, why) {
-  const name = Object.values(family.names).includes(basename2(path)) ? basename2(path) : family.names.start;
+  const name = Object.values(family.names).includes(basename3(path)) ? basename3(path) : family.names.start;
   return new LookupFailure(`${family.label} cannot use ${name} because ${why}, so inspect its permissions in your Copilot home.`);
 }
 function accessList(fd, path) {
@@ -563,7 +661,7 @@ function privateDirectory(family, path) {
   }
 }
 function checkWindows(family, path) {
-  const shell = join4(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const shell = join5(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
   const variable = "COPILOT_" + family.key.toUpperCase().replace(/[^A-Z0-9_]/g, "_") + "_CHECK_DIR";
   execFileSync2(shell, ["-NoProfile", "-NonInteractive", "-Command", `
         $ErrorActionPreference = 'Stop'
@@ -583,17 +681,17 @@ function checkWindows(family, path) {
 // polyfills/events/copilot/src/bundle-kit/bundle-lock.ts
 function sharedClaims(family, home, session, holder) {
   try {
-    return createClaimStore({ directory: join5(home, family.names.claims), session, hostPid: process.pid, holder, label: family.label });
+    return createClaimStore({ directory: join6(home, family.names.claims), session, hostPid: process.pid, holder, label: family.label });
   } catch {
     return void 0;
   }
 }
 function localLock(family, home, session, key) {
-  const dir = join5(home, family.names.locks);
+  const dir = join6(home, family.names.locks);
   privateDirectory(family, dir);
-  const name = createHash3("sha256").update(JSON.stringify([session, key])).digest("hex");
+  const name = createHash4("sha256").update(JSON.stringify([session, key])).digest("hex");
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const db = new DatabaseSync(join5(dir, name));
+  const db = new DatabaseSync(join6(dir, name));
   try {
     db.exec("BEGIN EXCLUSIVE");
   } catch (error) {
@@ -629,21 +727,21 @@ async function lockAction(family, home, session, key) {
 
 // polyfills/events/copilot/src/bundle-kit/choice.ts
 function ownerKey(owner, origin) {
-  return createHash4("sha256").update(JSON.stringify([owner, origin])).digest("hex");
+  return createHash5("sha256").update(JSON.stringify([owner, origin])).digest("hex");
 }
 function choice(family, home, key) {
   try {
-    return readFileSync5(join6(home, family.names.choices, key), "utf8") === "on" ? "on" : "off";
+    return readFileSync5(join7(home, family.names.choices, key), "utf8") === "on" ? "on" : "off";
   } catch (e) {
     return e.code === "ENOENT" ? void 0 : "off";
   }
 }
 function saveChoice(family, home, key, answer) {
-  const dir = join6(home, family.names.choices);
+  const dir = join7(home, family.names.choices);
   mkdirSync4(dir, { recursive: true, mode: 448 });
-  const file = join6(dir, key);
+  const file = join7(dir, key);
   if (answer === "reset") return rmSync2(file, { force: true });
-  const tmp = join6(dir, randomUUID3());
+  const tmp = join7(dir, randomUUID3());
   try {
     writeFileSync4(tmp, answer, { flag: "wx", mode: 384 });
     renameSync4(tmp, file);
@@ -652,10 +750,10 @@ function saveChoice(family, home, key, answer) {
   }
 }
 function firstUnavailableNotice(family, home, key) {
-  const dir = join6(home, family.names.notices);
+  const dir = join7(home, family.names.notices);
   mkdirSync4(dir, { recursive: true, mode: 448 });
   try {
-    writeFileSync4(join6(dir, key), "", { flag: "wx", mode: 384 });
+    writeFileSync4(join7(dir, key), "", { flag: "wx", mode: 384 });
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
@@ -664,8 +762,8 @@ function firstUnavailableNotice(family, home, key) {
 }
 function terminalOpen(home, id, hostPid = process.ppid) {
   try {
-    const row = JSON.parse(readFileSync5(join6(home, "open-sessions-state.json"), "utf8"))[id];
-    const file = join6(home, "session-state", id, "inuse." + hostPid + ".lock");
+    const row = JSON.parse(readFileSync5(join7(home, "open-sessions-state.json"), "utf8"))[id];
+    const file = join7(home, "session-state", id, "inuse." + hostPid + ".lock");
     const created = statSync2(file).birthtimeMs;
     return row?.schemaVersion === 1 && created > 0 && Date.parse(row.openedAt) >= Math.floor(created) && readFileSync5(file, "utf8").trim() === String(hostPid);
   } catch {
@@ -702,7 +800,7 @@ function metadata(root, path) {
     if (!data || typeof data !== "object" || Array.isArray(data)) throw Error();
     return data;
   } catch {
-    throw metadataFailure(basename3(path));
+    throw metadataFailure(basename4(path));
   }
 }
 function serverFolder(family, p, root) {
@@ -714,23 +812,23 @@ function serverFolder(family, p, root) {
   if (!match || isAbsolute4(match[1]) || match[1].split(/[/\\]/).includes("..")) return;
   const folder = inside(root, resolve2(root, match[1]));
   for (const name of ["server.mjs", "choice.mjs"]) {
-    if (!lstatSync5(inside(folder, join7(folder, name))).isFile()) return;
+    if (!lstatSync5(inside(folder, join8(folder, name))).isFile()) return;
   }
   return folder;
 }
 function extensionFolder(family, p, root) {
-  const manifest = metadata(root, join7(root, existsSync(join7(root, ".plugin/plugin.json")) ? ".plugin/plugin.json" : "plugin.json"));
+  const manifest = metadata(root, join8(root, existsSync(join8(root, ".plugin/plugin.json")) ? ".plugin/plugin.json" : "plugin.json"));
   if (manifest.name !== p.name || manifest.version !== p.version || manifest.extensions !== "extensions/") return;
-  const entry = join7(root, "extensions", p.name + "-" + family.key);
-  inside(root, join7(entry, "extension.mjs"));
-  inside(root, join7(root, "extensions", p.name + "-" + family.key + "-inventory", "extension.mjs"));
-  const pointer = metadata(root, join7(entry, family.key + ".json"));
+  const entry = join8(root, "extensions", p.name + "-" + family.key);
+  inside(root, join8(entry, "extension.mjs"));
+  inside(root, join8(root, "extensions", p.name + "-" + family.key + "-inventory", "extension.mjs"));
+  const pointer = metadata(root, join8(entry, family.key + ".json"));
   if (typeof pointer.folder !== "string" || isAbsolute4(pointer.folder) || pointer.folder.split(/[/\\]/).includes("..")) {
     throw metadataFailure(family.key + ".json");
   }
   const folder = inside(root, resolve2(root, pointer.folder));
-  inside(folder, join7(folder, "bundle.mjs"));
-  inside(folder, join7(folder, "choice.mjs"));
+  inside(folder, join8(folder, "bundle.mjs"));
+  inside(folder, join8(folder, "choice.mjs"));
   return folder;
 }
 function member(family, p, home) {
@@ -738,11 +836,11 @@ function member(family, p, home) {
   const root = realpathSync2(p.rootPath);
   const folder = family.copyKind === "server" ? serverFolder(family, p, root) : extensionFolder(family, p, root);
   if (!folder) return;
-  const release = metadata(folder, join7(folder, "release.json"));
+  const release = metadata(folder, join8(folder, "release.json"));
   if (release.extension !== family.marker || release.host !== "copilot" || typeof release.version !== "string") throw metadataFailure("release.json");
   const origin = p.marketplace ? "marketplace:" + p.marketplace : p.directSourceId ? "direct:" + p.directSourceId : "path:" + root;
   const key = ownerKey(p.name, origin);
-  const { ask, combine } = readSettings(join7(folder, "bundle.json"), { ask: family.askDefault });
+  const { ask, combine } = readSettings(join8(folder, "bundle.json"), { ask: family.askDefault });
   return {
     owner: p.name,
     root,
@@ -814,10 +912,10 @@ async function allocate(self, members2, store) {
 
 // polyfills/events/copilot/src/bundle-kit/host.ts
 import { homedir } from "node:os";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 var THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function copilotHome(env = process.env) {
-  return env.COPILOT_HOME?.trim() || join8(env.HOME || homedir(), ".copilot");
+  return env.COPILOT_HOME?.trim() || join9(env.HOME || homedir(), ".copilot");
 }
 function serverTerminalOpen(home) {
   const id = process.env.COPILOT_AGENT_SESSION_ID;
@@ -825,12 +923,12 @@ function serverTerminalOpen(home) {
 }
 
 // polyfills/events/copilot/src/bundle-kit/choice-command.ts
-import { join as join9 } from "node:path";
+import { join as join10 } from "node:path";
 function shellQuote(arg) {
   return "'" + arg.replaceAll("'", process.platform === "win32" ? "''" : `'"'"'`) + "'";
 }
 function choiceCommand(folder, ...args) {
-  return ["node", shellQuote(join9(folder, "choice.mjs")), ...args.map((arg) => /^[a-zA-Z0-9_.:-]+$/.test(arg) ? arg : shellQuote(arg))].join(" ");
+  return ["node", shellQuote(join10(folder, "choice.mjs")), ...args.map((arg) => /^[a-zA-Z0-9_.:-]+$/.test(arg) ? arg : shellQuote(arg))].join(" ");
 }
 
 // polyfills/events/copilot/src/bundle-kit/question.ts
@@ -879,20 +977,20 @@ import { execFileSync as execFileSync3 } from "node:child_process";
 
 // polyfills/events/copilot/src/bundle-kit/copilot-command.ts
 import { existsSync as existsSync2, readFileSync as readFileSync7 } from "node:fs";
-import { basename as basename4, dirname as dirname2, isAbsolute as isAbsolute5, join as join10 } from "node:path";
+import { basename as basename5, dirname as dirname3, isAbsolute as isAbsolute5, join as join11 } from "node:path";
 function copilotCommand(platform = process.platform, path = process.env.PATH ?? "") {
   if (platform !== "win32") return ["copilot"];
   for (const entry of path.split(";")) {
     const dir = entry.replace(/^"(.*)"$/, "$1");
     if (!isAbsolute5(dir)) continue;
-    const exe = join10(dir, "copilot.exe");
+    const exe = join11(dir, "copilot.exe");
     if (existsSync2(exe)) return [exe];
-    if (!existsSync2(join10(dir, "copilot.cmd"))) continue;
-    const modules = basename4(dir).toLowerCase() === ".bin" ? dirname2(dir) : join10(dir, "node_modules");
-    const pkg = join10(modules, "@github", "copilot");
-    const manifest = JSON.parse(readFileSync7(join10(pkg, "package.json"), "utf8"));
+    if (!existsSync2(join11(dir, "copilot.cmd"))) continue;
+    const modules = basename5(dir).toLowerCase() === ".bin" ? dirname3(dir) : join11(dir, "node_modules");
+    const pkg = join11(modules, "@github", "copilot");
+    const manifest = JSON.parse(readFileSync7(join11(pkg, "package.json"), "utf8"));
     if (manifest.name === "@github/copilot" && typeof manifest.bin?.copilot === "string") {
-      return [process.execPath, join10(pkg, manifest.bin.copilot)];
+      return [process.execPath, join11(pkg, manifest.bin.copilot)];
     }
     break;
   }
@@ -2082,7 +2180,7 @@ function serve(opts) {
 
 // polyfills/server-cards/copilot/src/copilot.ts
 import { accessSync, constants as constants3, statSync as statSync3 } from "node:fs";
-import { delimiter, isAbsolute as isAbsolute6, join as join11 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute6, join as join12 } from "node:path";
 var SAFE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 var executable = (path) => {
   if (!path || !isAbsolute6(path)) return void 0;
@@ -2094,8 +2192,8 @@ var executable = (path) => {
   }
 };
 var copilotCandidates = (env = process.env) => {
-  const onPath = (env.PATH ?? "").split(delimiter).filter((d) => d && isAbsolute6(d)).map((d) => join11(d, "copilot"));
-  const all = [env.COPILOT_CLI_PATH, ...onPath, ...env.HOME && isAbsolute6(env.HOME) ? [join11(env.HOME, ".local/bin/copilot")] : [], "/opt/homebrew/bin/copilot", "/usr/local/bin/copilot"];
+  const onPath = (env.PATH ?? "").split(delimiter).filter((d) => d && isAbsolute6(d)).map((d) => join12(d, "copilot"));
+  const all = [env.COPILOT_CLI_PATH, ...onPath, ...env.HOME && isAbsolute6(env.HOME) ? [join12(env.HOME, ".local/bin/copilot")] : [], "/opt/homebrew/bin/copilot", "/usr/local/bin/copilot"];
   return [...new Set(all.map(executable).filter((p) => !!p))];
 };
 
@@ -2725,7 +2823,7 @@ function members(home, folder, atLaunch = false) {
 }
 function scopes(owners) {
   return mergeScopes(owners.map(({ folder }) => {
-    const file = join12(folder, "bundle.json");
+    const file = join13(folder, "bundle.json");
     return { origins: readList(file, "origins", 64), registries: readList(file, "registries", 3) };
   }));
 }
@@ -2757,7 +2855,7 @@ function ardGuidance(origins, registries) {
 }
 function sessionContext() {
   printSessionContext(() => {
-    const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
+    const folder = realpathSync4(dirname4(fileURLToPath2(import.meta.url)));
     const home = copilotHome();
     const self = members(home, folder).find((m) => m.folder === folder);
     if (!guidesSession(ard, home, self)) return;
@@ -2827,7 +2925,7 @@ async function openCopy(self, available, home, listing) {
 }
 async function start() {
   useCopilotHost();
-  const folder = realpathSync4(dirname3(fileURLToPath2(import.meta.url)));
+  const folder = realpathSync4(dirname4(fileURLToPath2(import.meta.url)));
   const home = copilotHome();
   const listing = () => members(home, folder);
   const available = process.argv[2] === "--bundled" ? members(home, folder, true) : [];

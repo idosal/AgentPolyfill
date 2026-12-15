@@ -89,16 +89,14 @@ try {
         { name: owner, source: { source: 'local', path: './' + owner }, category: 'Developer Tools', policy: { installation: 'AVAILABLE' } }
     ] });
     json(join(plugin, '.codex-plugin/plugin.json'), { name: owner, version: '1.0.0', description: 'Garden guides', mcpServers: './.mcp.json' });
-    json(join(plugin, 'scenario.json'), scenarioOf([skill('guide')]));
+    json(join(plugin, 'scenario.json'), { ...scenarioOf([skill('guide')]), rejectToolsList: true });
     copyFileSync(join(repo, 'polyfills/skills/core/test-fixtures/fixture-skills-server.ts'), join(plugin, 'publisher.mts'));
     copyFileSync(join(repo, 'polyfills/events/claude-code/test/fixture-events-server.ts'), join(plugin, 'alerts.mts'));
     json(join(plugin, '.mcp.json'), { mcpServers: {
         docs: { command: 'node', args: ['./publisher.mts'], cwd: '.', env: { FIXTURE_SCENARIO: 'scenario.json' } },
         alerts: { command: 'node', args: ['./alerts.mts'], cwd: '.', env: { FIXTURE_UPSTREAM: join(dir, 'alerts.jsonl') } }
     } });
-    for (const family of ['events', 'skills']) {
-        exec(process.execPath, [join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', plugin, '--host', 'codex', family]);
-    }
+    exec(process.execPath, [join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', plugin, '--host', 'codex', 'events', 'skills', '--auto']);
     console.log(exec(binary, ['--version']).trim());
     exec(binary, ['plugin', 'marketplace', 'add', market]);
     exec(binary, ['plugin', 'add', owner + '@local-skills']);

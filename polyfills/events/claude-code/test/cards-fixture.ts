@@ -24,7 +24,7 @@ export function register(on: On) {
   eventsHooks(on)
   cardsHooks(on)
   on('engine.*', {}, (_, e, next) => {
-    if (next.is('engine.create', e)) { eventsPlugins(e.plugins); cardsPlugins(e.plugins) }
+    if (next.is('engine.create', e)) { const inventory = {}; eventsPlugins(e.plugins, inventory); cardsPlugins(e.plugins, inventory) }
     return next(e)
   })
 }
@@ -65,7 +65,7 @@ const copy = createBundle(family, {
   call: () => ({ result: JSON.stringify(Object.fromEntries(owners)) }),
 })
 export function registerHooks(on: On) { registerBundle(on, copy) }
-export function sessionPlugins(names: readonly string[]) { copy.sessionPlugins(names) }
+export function sessionPlugins(names: readonly string[], inventory?: import('./kit/bundle').StartupInventory) { copy.sessionPlugins(names, inventory) }
 export function register(on: On) {
   registerHooks(on)
   on('engine.*', {}, (_, e, next) => {

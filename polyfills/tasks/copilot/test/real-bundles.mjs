@@ -26,7 +26,7 @@ try {
             COPILOT_OFFLINE: 'true', COPILOT_TELEMETRY: 'false', COPILOT_PROVIDER_BASE_URL: 'http://127.0.0.1:1/v1',
             COPILOT_PROVIDER_API_KEY: 'none', COPILOT_MODEL: 'gpt-4.1', MCP_TASKS_FALLBACK: fallback ? '1' : '' };
         const binary = process.env.COPILOT_BIN || 'copilot';
-        assert.match(execFileSync(binary, ['--binary-version'], { env, cwd: dir, encoding: 'utf8', timeout: 5000 }), /Copilot binary version: 1\.0\.121\b/);
+        if (!process.env.COPILOT_CLI_DIST_DIR) assert.match(execFileSync(binary, ['--binary-version'], { env, cwd: dir, encoding: 'utf8', timeout: 5000 }), /Copilot binary version: 1\.0\.121\b/);
         const cli = new CopilotClient({ mode: 'coding-agent', github: { useLoggedInUser: false },
             runtime: RuntimeConnection.forSpawnedStdio({ path: join(runtime, 'index.js'), workingDirectory: dir,
                 baseDirectory: home, args: ['--experimental', '--no-auto-update', '--disable-client-telemetry'], env }) });
@@ -58,13 +58,9 @@ try {
             for (const id of ids) {
                 const entry = extensions.find(ext => ext.id === id);
                 assert.ok(entry, id);
-                if (!fallback || id !== 'plugin:beta:beta-tasks') assert.equal(entry.status, 'running', JSON.stringify(extensions));
+                assert.equal(entry.status, 'running', JSON.stringify(extensions));
             }
             assert.equal(names.filter(n => n.startsWith('alpha_events_')).length, 6);
-            if (fallback) {
-                const follower = extensions.find(ext => ext.id === 'plugin:beta:beta-tasks');
-                console.log('Non-serving beta extension status after election: ' + follower.status + '.');
-            }
             const tools = names.filter(n => /^(alpha|beta)_tasks_/.test(n)).sort();
             if (!fallback) {
                 assert.deepEqual(tools, []);

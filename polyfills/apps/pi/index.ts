@@ -3,10 +3,11 @@ import { copyToClipboard, getPackageDir, VERSION } from '@earendil-works/pi-codi
 import type { TextContent, ImageContent } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { getCapabilities, parseKey, truncateToWidth, type OverlayHandle, type TuiMouseEvent } from '@earendil-works/pi-tui';
-import { piRunsMcp, readPiEntries } from '../../events/pi/src/pi-config.ts';
+import { viewEvent, type ViewOffer } from '../../events/pi/src/task-output.ts';
+import { parseEntry, piRunsMcp, readPiEntries } from '../../events/pi/src/pi-config.ts';
 import { announceFull } from '../../events/pi/src/bundle-kit/family.ts';
 import { appsFamily } from './src/family.ts';
-import type { nativeBridge } from './native.mjs';
+import { resourceUri, type nativeBridge } from './native.mjs';
 import { protectModelCatalog, refreshNativeConnections } from './visibility.mjs';
 import { reviewMessage } from './policy.mjs';
 import { AppSurface } from './surface.ts';
@@ -24,9 +25,9 @@ function displayError(error: unknown) {
 
 export default function apps(pi: ExtensionAPI) {
     if (process.env.MCP_APPS_OFF === '1') return;
-    const { session } = announceFull<ExtensionContext>(pi, appsFamily);
     const setup = rendererSetupMessage();
     if (setup) {
+        pi.events.on('agentpolyfill.apps.pi.setup.v1', data => { (data as { pending: boolean }).pending = true; });
         pi.registerCommand('mcp-app', {
             description: 'Set up the MCP Apps renderer',
             handler: async (_args, ctx) => ctx.ui.notify(setup, 'info')
@@ -46,6 +47,7 @@ export default function apps(pi: ExtensionAPI) {
         if (entry && entry.config.enabled !== false) return entry;
     };
     const viewer = createViewer(pi, bridge, snapshot);
+    const { session } = announceFull<ExtensionContext>(pi, appsFamily);
     let registered = false;
     function start(ctx: ExtensionContext) {
         viewer.start(ctx);
@@ -56,8 +58,8 @@ export default function apps(pi: ExtensionAPI) {
         }
     }
     pi.registerCommand('mcp-app', {
-        description: 'Open the most recent MCP tool result in an interactive view',
-        handler: (_args, ctx) => viewer.open(ctx)
+        description: 'Choose an MCP App result, or reopen one by ID or with last',
+        handler: (args, ctx) => viewer.open(ctx, undefined, undefined, args.trim())
     });
     pi.on('session_start', (_event, ctx) => start(ctx));
     pi.on('session_shutdown', () => viewer.stop());
@@ -74,19 +76,54 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
         children.add(closed);
         void closed.then(() => children.delete(closed));
     };
-    let recent: { server: string; tool: string; input: unknown; result: unknown; config: string; session: string; native: NonNullable<ReturnType<typeof nativeBridge.take>> } | undefined;
+    type View = { task?: string; id: string; server: string; tool: string; input: unknown; result: unknown; config: string; session: string; native: NonNullable<ReturnType<typeof nativeBridge.take>> };
+    const history = new Map<string, View>();
+    let last: string | undefined;
+    const sameOrigin = (item: View, ctx: ExtensionContext) => item.native.current() &&
+        item.session === ctx.sessionManager.getSessionId() && JSON.stringify(snapshot(item.server, ctx)) === item.config &&
+        item.native.matchesConfig(snapshot(item.server, ctx)?.config, ctx.isProjectTrusted());
+    const validResult = (item: View, ctx: ExtensionContext) => history.get(item.id) === item && sameOrigin(item, ctx);
     let controller: AbortController | undefined;
     const remember = (native: NonNullable<ReturnType<typeof nativeBridge.take>>, ctx: ExtensionContext) => {
         const config = snapshot(native.server, ctx);
         if (!config || !native.matchesConfig(config.config, ctx.isProjectTrusted())) return;
-        recent = {server:native.server, tool:native.name, native, input:native.args, result:native.result,
+        for (const item of history.values()) if (item.native === native) return item;
+        const id = randomUUID().slice(0, 8);
+        const item: View = {id, server:native.server, tool:native.name, native, input:native.args, result:native.result,
             config:JSON.stringify(config), session:ctx.sessionManager.getSessionId()};
+        history.set(id, item);
+        if (history.size > 12) history.delete(history.keys().next().value!);
+        void native.outcome.then((outcome: {cancelled?: string}) => {
+            if (outcome.cancelled) history.delete(id);
+        });
+        return item;
     };
+    const command = prefix ? prefix + 'open_mcp_app' : '/mcp-app';
+    let offView: (() => void) | undefined;
     function start(ctx: ExtensionContext) {
+        offView?.();
+        offView = pi.events.on(viewEvent, data => {
+            const offer = data as ViewOffer;
+            if (ctx.mode !== 'tui' || offer.view || offer.session !== ctx.sessionManager.getSessionId()) return;
+            const entry = snapshot(offer.server, ctx);
+            if (!entry || offer.owner !== entry.owner) return;
+            const config = parseEntry(offer.server, entry.config, {env:process.env, cwd:ctx.cwd, runCommand:() => undefined});
+            if (!config || 'skip' in config || !offer.matches(config)) return;
+            offer.view = ({task, tool, uri, args, result}) => {
+                const native = bridge.completed?.(offer.server, tool, uri, args, result);
+                if (!native) return;
+                const previous = task && [...history.values()].find(item => item.task === task &&
+                    item.server === offer.server && item.tool === tool && resourceUri(item.native.tool) === uri && validResult(item, ctx));
+                const item = previous || remember(native, ctx);
+                if (!item) return;
+                item.task = task;
+                return command + ' ' + item.id;
+            };
+        });
         bridge.interactive = ctx.mode === 'tui';
         bridge.started = (receipt: NonNullable<ReturnType<typeof nativeBridge.take>>) => remember(receipt, ctx);
     }
-    function stop() { bridge.interactive = false; bridge.started = undefined; recent = undefined; controller?.abort(); }
+    function stop() { offView?.(); offView = undefined; bridge.interactive = false; bridge.started = undefined; history.clear(); last = undefined; controller?.abort(); }
     const offContext = pi.on('context', (event, ctx) => {
         const latest = new Map<string, {server:string; content:ChatContent}>();
         for (const entry of ctx.sessionManager.getBranch()) {
@@ -115,13 +152,26 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
         const native = bridge.take(content);
         const { server, tool } = event.details as { server?: string; tool?: string } ?? {};
         if (native && native.server === server && native.name === tool) {
-            if (recent?.native !== native) remember(native, ctx);
+            const item = remember(native, ctx);
+            if (item && validResult(item, ctx)) ctx.ui.notify('Open app · ' + command + ' ' + item.id, 'info');
         }
     });
-    async function open(ctx: ExtensionContext, nested?: ExtensionToolContext, signal?: AbortSignal) {
-        const item = recent;
-        if (ctx.mode !== 'tui' || !item || !item.native.current() || item.session !== ctx.sessionManager.getSessionId()) {
+    async function open(ctx: ExtensionContext, nested?: ExtensionToolContext, signal?: AbortSignal, requested?: string) {
+        const choices = [...history.values()].reverse().filter(item => validResult(item, ctx));
+        if (ctx.mode !== 'tui' || !choices.length) {
             ctx.ui.notify('Run an MCP tool with an app in this Pi terminal session first.', 'info'); return;
+        }
+        let id = requested === 'last' ? last : requested;
+        if (!requested && choices.length > 1) {
+            const labels = choices.map(item => `${item.id} · ${JSON.stringify(item.server + '/' + item.tool).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '').slice(0, 110)}${item.id === last ? ' · last opened' : ''}`);
+            const selected = await ctx.ui.select('Open MCP App · newest first', labels, {signal});
+            if (!selected) return;
+            id = choices[labels.indexOf(selected)]?.id;
+            if (!id) return;
+        }
+        const item = !requested && !id ? choices[0] : choices.find(entry => entry.id === id);
+        if (!item || !validResult(item, ctx)) {
+            ctx.ui.notify('That app result is no longer available in this session.', 'warning'); return;
         }
         const config = snapshot(item.server, ctx);
         if (!config || JSON.stringify(config) !== item.config) {
@@ -130,7 +180,7 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
         const source = JSON.stringify({ server: item.server, tool: item.tool });
         if (source.length > 1000 || /[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(source)) return;
         if (!await ctx.ui.confirm('Inspect MCP App?', 'Connect to this server to read its app and review the access it requests? ' + source, lifetime && {signal:lifetime.signal})) return;
-        if (JSON.stringify(snapshot(item.server, ctx)) !== item.config || recent !== item) return;
+        if (!validResult(item, ctx) || signal?.aborted) return;
         controller?.abort();
         const active = controller = new AbortController();
         const abort = () => active.abort();
@@ -150,8 +200,7 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                 let theme = ctx.ui.theme.appearance;
                 const counts = new Map<string, number>();
                 const logs: string[] = [];
-                const valid = () => !active.signal.aborted && item.native.current() &&
-                    item.session === ctx.sessionManager.getSessionId() && JSON.stringify(snapshot(item.server, ctx)) === item.config;
+                const valid = () => !active.signal.aborted && validResult(item, ctx);
                 const actions = hostActions({
                     confirm: async (title: string, body: string) => {
                         if (!valid() || inspecting) return false;
@@ -201,6 +250,8 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                     try { return new URL(config.config.url as string).origin; } catch { return 'https://unresolved.invalid'; }
                 })()} : {command:'stdio'};
                 const renderer = openRenderer({ ...item, helper, onChild:lifetime && track, config:policyConfig, native:item.native, theme, trueColor, kittyGraphics:protocol === 'kitty', modes:true, images:ctx.model?.input.includes('image'), isCurrent:valid,
+                    // A cancelled call is removed from history immediately. Only the open view gets its terminal notice.
+                    canNotifyCancellation:() => !active.signal.aborted && sameOrigin(item, ctx),
                     hover:tui.mode === 'fullscreen', onRequest: actions.request,
                     onLog: (line: string) => { logs.push(line); if (logs.length > 50) logs.shift(); },
                     audit: (method: string) => {
@@ -217,8 +268,9 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                         }
                         if (active.signal.aborted) return false;
                         const accepted = await ctx.ui.confirm('Open MCP App?', reviewMessage(item.server, item.tool, csp, review), {signal:reviewSignal});
-                        return accepted && !active.signal.aborted && recent === item &&
-                            item.session === ctx.sessionManager.getSessionId() && JSON.stringify(snapshot(item.server, ctx)) === item.config;
+                        if (!accepted || !valid()) return false;
+                        last = item.id;
+                        return true;
                     },
                     allowTool: async (name: string, args: Record<string, unknown>) => {
                         return valid() && actions.approve('Call this MCP tool?', JSON.stringify({server:item.server, tool:name, arguments:args}, null, 2));
@@ -320,11 +372,12 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
     }
     const tool: ToolDefinition = {
         name: 'open_mcp_app', label: 'Open MCP App',
-        description: 'Offer to open the most recent MCP tool result in an interactive view for the user.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false } as never,
+        description: 'Open a previous interactive result without running the tool again. Omit result to let the user choose.',
+        parameters: { type: 'object', properties: {result:{type:'string', pattern:'^(last|[a-f0-9]{8})$', description:'Result ID or last for the last opened view.'}}, additionalProperties: false } as never,
         reachesTools: () => 'all', executionMode: 'sequential',
         async execute(_id, _args, signal, _update, ctx) {
-            await open(ctx, ctx, signal);
+            const result = (_args as {result?: string})?.result;
+            await open(ctx, ctx, signal, result);
             return { content: [{ type: 'text', text: 'The MCP App viewer is closed.' }], details: {} };
         }
     };

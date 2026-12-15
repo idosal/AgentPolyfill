@@ -16,6 +16,7 @@
 // plugin watches any event type it is asked to, by whichever mode the SEP's
 // order picks, and points the model at automations as the alternative for push.
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { stateDir } from './state.ts';
 import { ownerKey, ownerLabel } from './bundle-settings.ts';
@@ -182,6 +183,7 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
 
+    const rechecks = new EventRechecks(unavailable);
     let discovery: Promise<void> | undefined;
     const discover = (): Promise<void> =>
         (discovery ??= (async () => {
@@ -215,30 +217,39 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                 } else secrets.add(...Object.values(cfg.env ?? {}));
             }
             await Promise.all(
-                Object.entries(table.servers).map(async ([name, cfg]) => {
+                Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, cfg, async (key, defer, retry) => {
+                    if (!active()) return;
+                    if (retry) {
+                        const current = await servers.table();
+                        if (!active() || JSON.stringify(current.servers[name]) !== JSON.stringify(cfg)) return;
+                    }
                     const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                     c.log = log;
                     try {
                         await c.connect(timeout);
                     } catch {
+                        if (retry) defer();
                         if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
                         log(`${name}: not connected: ${c.error}`);
                         return;
                     }
                     if (!c.declaration) {
+                        if (!c.outsideTheSpec) defer();
                         if (c.outsideTheSpec) unavailable.push({ name, why: c.outsideTheSpec });
                         await c.close();
                         return;
                     }
                     try {
                         await c.list();
+                        if (!active()) return c.close();
                         connections.set(name, c);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);
                     } catch (e) {
+                        if (retry) defer();
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
-                })
+                }))
             );
         })());
 
@@ -282,8 +293,9 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
         const s = sessionFor(call.sessionID);
         if (!s.manager.owner) s.start();
         const p = (typeof input === 'object' && input !== null && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+        await rechecks.refresh(name, p);
         if (name === 'watch_event' && typeof p.server === 'string' && typeof p.event === 'string') {
-            const type = connections.get(p.server)?.eventTypes.find((t) => t.name === p.event);
+            const type = connections.get(p.server)?.knownEventTypes.find((t) => t.name === p.event);
             const problem = watchTextProblem(p);
             if (problem) return `Error: ${problem}. Nothing was watched.`;
             if (scope && !connections.has(p.server) && Object.hasOwn(skipped, p.server)) return `Error: ${skipped[p.server]}`;

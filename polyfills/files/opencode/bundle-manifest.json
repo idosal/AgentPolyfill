@@ -12,12 +12,12 @@
     {
       "from": "bundle/bundled.mjs",
       "to": "bundled.mjs",
-      "sha256": "793378fd5cbfaa15ca843871aed5e76a15394875469240a3b7a044e8cc31fc6f"
+      "sha256": "d01c405d4ad96109d3139e22bc87b3191683ad99de8d9d220147f603b78a9c46"
     },
     {
       "from": "bundle/terminal.mjs",
       "to": "terminal.mjs",
-      "sha256": "cf03890877dcb974f1341bcd161b3d9ff3cef62d2e08948d8ec35219f2235580"
+      "sha256": "5e7f414b8c2397ab107929b708c088396933d439faa6a02f6ff214bc0c9bd5bf"
     },
     {
       "from": "bundle/version.json",

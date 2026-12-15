@@ -18,7 +18,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Check shipped files and cold and warm discovery budgets
+        run: |
+          node tools/bundle-manifest.mjs --check
+          npm install -g --no-audit --no-fund @openai/codex@0.172.0
+          node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs
+          node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs --auto
+          node examples/plugin-with-polyfill/test/real-hosts/codex-performance.mjs
   publish:
+    needs: benchmark
     runs-on: ubuntu-latest
     defaults:
       run:

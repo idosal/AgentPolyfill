@@ -2,6 +2,7 @@
 // and running `codex queue`.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -204,4 +205,36 @@ describe('the MCP server Codex starts', () => {
             for (const arg of Object.keys((t.inputSchema as { properties: object }).properties)) assert.match(tools, new RegExp(`p\\.${arg}\\b`), `${t.name} reads ${arg}`);
         }
     });
+});
+
+test('warm watch listings do not rescan saved watches belonging to other sessions', () => {
+    const home = temp(), thread = newThread();
+    const other = join(home, 'threads', newThread());
+    mkdirSync(other, { recursive: true });
+    const watched = join(other, 'watches.json');
+    writeFileSync(watched, '{"watches":[]}');
+    const module = new URL('../src/runtime.ts', import.meta.url);
+    const script = [
+        "import assert from 'node:assert/strict'",
+        "import fs from 'node:fs'",
+        "import { syncBuiltinESMExports } from 'node:module'",
+        "const read = fs.readFileSync; let scans = 0",
+        "fs.readFileSync = (file, ...args) => { if (file === process.argv[1]) scans++; return read(file, ...args) }",
+        "syncBuiltinESMExports()",
+        "const {runtime} = await import(" + JSON.stringify(module.href) + ")",
+        "const server = runtime(undefined, undefined, {servers:{}, skipped:{}})",
+        "assert.ok(scans > 0, 'startup pruning examined the fixture')",
+        "scans = 0", // Only startup pruning needs a cross-session scan.
+        "for (let i=0; i<3; i++) {",
+        "  const result = await server.call('list_watches', {}, {threadId: process.argv[2]})",
+        "  assert.ok(!result.isError, result.text)",
+        "  assert.equal(scans, 0)",
+        "}",
+        "server.onClose()"
+    ].join('\n');
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, watched, thread], {
+        env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, MCP_EVENTS_STATE: home, MCP_EVENTS_RELAY: 'off' },
+        encoding: 'utf8', timeout: 10000
+    });
+    assert.equal(result.status, 0, result.stderr);
 });

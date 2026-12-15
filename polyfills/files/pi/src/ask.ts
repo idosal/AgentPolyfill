@@ -12,7 +12,9 @@ const NO = 'Do not call it';
 const MORE = 'Show the rest';
 
 export function askPi(ctx: ExtensionContext, signal?: AbortSignal): AskForm {
-    return async (message) => {
+    return async (message, _schema, kind) => {
+        const accept = kind === 'confirm' ? 'Save files' : YES;
+        const decline = kind === 'confirm' ? 'Skip' : NO;
         if (!ctx.hasUI) return { unavailable: 'Pi has no one to ask in this mode (print or JSON)' };
         let left = secrets.scrub(message);
         for (;;) {
@@ -22,10 +24,10 @@ export function askPi(ctx: ExtensionContext, signal?: AbortSignal): AskForm {
             const tui = ctx.mode === 'tui';
             if (tui && (columns < 40 || rows < 16)) return { unavailable: 'the window is too small to show the question' };
             const [part, ...more] = tui ? pages(left, columns - 4, rows - 12) : [left];
-            const choice = more.length ? MORE : YES;
-            const picked = signal?.aborted ? undefined : await ctx.ui.select(more.length ? `${part}\n(more follows)` : part!, [NO, choice], { signal, blockedKind: 'permission' });
+            const choice = more.length ? MORE : accept;
+            const picked = signal?.aborted ? undefined : await ctx.ui.select(more.length ? `${part}\n(more follows)` : part!, [decline, choice], { signal, blockedKind: 'permission' });
             if (signal?.aborted) return { unavailable: 'the call was cancelled' };
-            if (picked !== choice) return { action: picked === NO ? 'decline' : 'cancel' };
+            if (picked !== choice) return { action: picked === decline ? 'decline' : 'cancel' };
             if (!more.length) return { action: 'accept', content: { decision: 'call' } };
             left = more.join('\n');
         }

@@ -1,4 +1,6 @@
 // The elected copy passes the members' current declarations over the private helper pipe.
+import { partialStatus } from '../../core/src/discovery.ts';
+import { waitForDiscovery } from '../../../events/core/src/bundle/discovery.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -79,18 +81,25 @@ async function handle(method: string, p: Json) {
         store = new Store(String(p.state), Date.now, bundle.identity);
         app = new App({ table: bundle.merged.table, store, client: { name: bundle.identity.clientName, version: VERSION },
             signInNote: SIGN_IN, connectTimeoutMs: Number(process.env.MCP_SKILLS_CONNECT_TIMEOUT_MS ?? 10_000) });
-        await app.start();
+        void app.start().catch(() => { active = false; });
         return {sources: Object.fromEntries(Object.keys(bundle.merged.table.servers).map(n => [n, bundle.merged.sourceOf(n)]))};
     }
     if (!app || !active) throw new RpcError(-32002, 'The Skills helper is inactive.');
     if (method === 'shutdown') { setImmediate(() => void stop()); return {}; }
-    await app.settled;
-    if (method === 'stubs') return { stubs: listing() };
+    if (method === 'stubs') {
+        await waitForDiscovery(app.settled);
+        return { stubs: listing() };
+    }
     const args = (p.arguments ?? p) as Json;
     const server = String(args.server ?? ''), uri = String(args.uri ?? ''), session = String(p.session ?? '');
-    if (method === 'catalog') return catalogText(server, session, new Set(p.registered as string[]));
+    if (method === 'catalog') {
+        await app.refresh(server || undefined);
+        return partialStatus(catalogText(server, session, new Set(p.registered as string[])), app.progress(server || undefined));
+    }
     const key = JSON.stringify([session, server, uri]);
     if (method === 'prepare_load' || method === 'preview') {
+        try { await app.ready(server); }
+        catch { return { refuse: 'This server is unavailable.' }; }
         const source = bundle.merged.sourceOf(server);
         const conn = app.conns.get(server);
         if (!conn || !source) return { refuse: 'This server is unavailable.' };

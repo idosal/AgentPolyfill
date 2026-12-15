@@ -194,8 +194,9 @@ for (const ask of [true, false]) test('the terminal saves both answers and respe
         ui: {
             slot: (s: { render(): void }) => s.render(), toast: { show() {} },
             dialog: { select: async (q: { title: string; current: string; options: { value: string }[] }) => {
-                assert.match(q.title, /Turn on Skills for consent/);
-                assert.equal(q.current, 'Not now');
+                if (ask && !dialogs) assert.match(q.title, /^Turn on Skills for consent/);
+                else assert.ok(q.title.startsWith('Skills for consent · ' + (dialogs ? 'Off' : 'On')));
+                assert.equal(q.current, !ask && !dialogs ? 'Turn on' : 'Not now');
                 assert.deepEqual(q.options.map(o => o.value), ['Not now', 'Turn on']);
                 return ++dialogs === 1 ? 'Not now' : 'Turn on';
             } }

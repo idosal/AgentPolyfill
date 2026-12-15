@@ -23,9 +23,15 @@ export function inspect(c, full) {
     if (full) command(process.execPath, [c.bin, 'install', join(repo, 'polyfills/tasks/pi/extension')]);
     c.note(command('python3', ['-B', join(here, 'pi-terminal.py'), process.execPath, c.bin, c.observer, c.report, c.phase, owner]).trim());
     const data = json(c.report);
-    if (!full && !data.consent) c.problem('Pi did not present the ARD question: ' + data.screen);
+    if (c.phase === 'bundled' && !data.consent) c.problem('Pi did not present the ARD question: ' + data.screen);
+    if (c.phase === 'recovery' && data.consent) c.problem('recovery: repeated a previously answered ARD prompt');
     if (data.consent) console.log('Pi answered Turn on to the native ARD question.');
     for (const error of data.errors) c.problem(error);
     c.unique('command', data.commands); c.unique('server', data.servers);
+    if (!full && data.tools.some(name => tools.tasks.includes(name))) c.problem('full Tasks tools remained after removal');
     scoped(c, data.tools, f => short(f) + '_' + owner + '_', full && takeover, '', tools.tasks);
+}
+
+export function restore(c) {
+    command(process.execPath, [c.bin, 'remove', join(repo, 'polyfills/tasks/pi/extension')]);
 }

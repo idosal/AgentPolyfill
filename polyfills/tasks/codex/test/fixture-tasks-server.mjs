@@ -33,9 +33,11 @@ import { writeFileSync } from 'node:fs';
 
 const EXT = 'io.modelcontextprotocol/tasks';
 const LOG = process.env.FIXTURE_LOG;
+if (process.env.FIXTURE_PIDS) appendFileSync(process.env.FIXTURE_PIDS, String(process.pid) + '\n');
 const TASK_MS = Number(process.env.FIXTURE_TASK_MS ?? 600);
 const POLL_MS = Number(process.env.FIXTURE_POLL_MS ?? 200);
 const tasks = new Map();
+let listings = 0;
 const now = () => new Date().toISOString();
 let send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const log = (m, headers) => LOG && appendFileSync(LOG, JSON.stringify({ at: Date.now(), method: m.method, params: m.params, ...(headers ? { headers } : {}) }) + '\n');
@@ -44,6 +46,7 @@ const TOOLS = ['echo', 'slow', 'fail', 'ask', 'ask2', 'confirm', 'sample', 'long
 
 function caps() {
     const c = { tools: {} };
+    if (process.env.FIXTURE_NOTIFY) c.tools.listChanged = true;
     if (process.env.FIXTURE_OLD_FORM === '1') c.tasks = { list: {}, cancel: {}, requests: { tools: { call: {} } } };
     else if (process.env.FIXTURE_NO_TASKS !== '1') c.extensions = { [EXT]: {} };
     return c;
@@ -93,14 +96,44 @@ function handle(m, headers) {
     if (id === undefined) return;
     const ok = (result) => send({ id, result: { resultType: 'complete', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fixture-tasks', version: '1.0.0' } }, ...result } });
     const err = (code, message) => send({ id, error: { code, message } });
+    if (method === 'server/discover' && process.env.FIXTURE_LEGACY === 'strict') process.exit(1);
     if (method === 'server/discover' && process.env.FIXTURE_LEGACY === '1') return err(-32601, 'Method not found');
     if (method === 'server/discover') return ok({ supportedVersions: ['2026-07-28'], capabilities: caps(), ttlMs: 0, cacheScope: 'private' });
     if (method === 'initialize') return send({ id, result: { protocolVersion: '2025-11-25', capabilities: process.env.FIXTURE_LEGACY === '1' ? { tools: {}, extensions: { [EXT]: {} } } : caps(), serverInfo: { name: 'fixture-tasks', version: '1.0.0' } } });
+    if (method === 'subscriptions/listen' && process.env.FIXTURE_NOTIFY && params.notifications?.toolsListChanged) {
+        const _meta = { 'io.modelcontextprotocol/subscriptionId': id };
+        send({ method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta } });
+        setTimeout(() => send({ method: 'notifications/tools/list_changed', params: { _meta } }), 350);
+        return;
+    }
     if (method === 'tools/list' && process.env.FIXTURE_LEGACY === '1') return send({ id, result: { tools: TOOLS } });
-    if (method === 'tools/list') return ok({ tools: TOOLS, ttlMs: 0, cacheScope: 'private' });
+    if (method === 'tools/list') {
+        listings++;
+        const dynamic = process.env.FIXTURE_CATALOG;
+        const page = dynamic === 'loop' || dynamic === 'change' ? [{ ...TOOLS[0], name: 'page' + listings }] : TOOLS;
+        const tools = dynamic === 'replace' && listings > 1 ? TOOLS.map(t => ({...t, description: 'changed'})) : page;
+        return ok({ tools, ttlMs: Number(process.env.FIXTURE_TTL ?? 0), cacheScope: 'private',
+            ...(dynamic === 'loop' && { nextCursor: 'loop' }) });
+    }
     if (method === 'tools/call') {
         const name = params.name;
         const args = params.arguments ?? {};
+        const prompt = process.env.FIXTURE_PREFLIGHT;
+        if (prompt) {
+            const first = params.requestState === undefined || prompt === 'repeat';
+            const key = first ? 'city' : 'date';
+            if (!first) {
+                const previous = params.requestState === ' state/1 ' ? 'city' : 'date';
+                const answers = params.inputResponses ?? {};
+                if (Object.keys(answers).length !== 1 || answers[previous]?.content?.value !== previous + '-answer') return err(-1, 'wrong answers');
+            }
+            if (first || params.requestState !== 'state/2') return send({ id, result: {
+                resultType: 'input_required', requestState: first ? ' state/1 ' : 'state/2',
+                inputRequests: { [key]: { method: prompt === 'roots' ? 'roots/list' : 'elicitation/create', params: {
+                    mode: 'form', message: key + '?', requestedSchema: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }
+                } } }
+            } });
+        }
         if (name === 'echo' || !declared(params) || process.env.FIXTURE_NO_TASKS === '1') return ok({ content: [{ type: 'text', text: `echo: ${args.text ?? ''}${headers?.authorization ? ` (you sent ${headers.authorization})` : ''}` }], isError: false });
         if (name === 'bad_create') return send({ id, result: { resultType: 'task', status: 'working', createdAt: now(), lastUpdatedAt: now(), ttlMs: null } });
         const t = create(name, args);

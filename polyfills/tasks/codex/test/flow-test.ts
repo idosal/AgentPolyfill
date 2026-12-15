@@ -1,6 +1,7 @@
 // The whole flow, through the helper as Codex runs it, against the fixture server.
 
 import assert from 'node:assert/strict';
+import { ToolCatalog } from '../../core/src/catalog.ts';
 import { after, test } from 'node:test';
 import { choose, FakeCodex, idOf, newThread, stopServers, waitFor, world, type World } from './harness.ts';
 
@@ -255,4 +256,90 @@ test('a second window leaves the polling to the first, and takes it over when th
     open.splice(open.indexOf(a), 1);
     await waitFor(() => w.wakes()[0], 20000, 'the wake from the second window');
     assert.equal((await b.call('get_task_result', { task: id }, thread)).content[0]?.text, 'done: two');
+});
+
+test('creation answers two input rounds on the same connection and keeps continuation state out of tool results', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_PREFLIGHT: 'two' } });
+    const h = await started(w);
+    h.respond = p => String(p.message).startsWith('Start a task') ? choose('start')() :
+        { action: 'accept', content: { value: String(p.message).includes('city?') ? 'city-answer' : 'date-answer' } };
+    const r = await h.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'original' } }, newThread());
+    assert.ok(idOf(r.text), r.text);
+    const attempts = calls(w, 'tools/call').map(row => row.params as Record<string, unknown>);
+    assert.deepEqual(attempts.map(a => a.requestState), [undefined, ' state/1 ', 'state/2']);
+    assert.deepEqual(attempts.map(a => a.arguments), Array(3).fill({ text: 'original' }));
+    assert.equal(calls(w, 'server/discover').length, 1);
+    assert.equal(calls(w, 'tasks/update').length, 0);
+    assert.doesNotMatch(JSON.stringify(r), /state\/|city-answer|date-answer/);
+});
+
+for (const mode of ['cancel', 'repeat', 'roots', 'invalid']) test('creation stops on ' + mode + ' without replaying the operation', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_PREFLIGHT: mode } });
+    const h = await started(w);
+    h.respond = p => String(p.message).startsWith('Start a task') ? choose('start')() :
+        mode === 'cancel' ? { action: 'cancel' } : { action: 'accept', content: { value: mode === 'invalid' ? 0 : 'city-answer' } };
+    const result = await h.call('start_task', { server: 'jobs', tool: 'slow' }, newThread());
+    assert.doesNotMatch(result.text, /Started task/);
+    assert.equal(h.asked.length, mode === 'roots' ? 1 : 2);
+    assert.equal(calls(w, 'tools/call').length, mode === 'repeat' ? 2 : 1);
+});
+
+test('an expired catalog refreshes on a live session, a positive TTL reuses the negotiated listing', async () => {
+    for (const ttl of ['0', '30000']) {
+        const w = await world({ fixtureEnv: { FIXTURE_CATALOG: 'change', FIXTURE_TTL: ttl } });
+        const h = await started(w), thread = newThread();
+        assert.match((await h.call('list_task_servers', {}, thread)).text, /page1/);
+        assert.match((await h.call('list_task_servers', {}, thread)).text, ttl === '0' ? /page2/ : /page1/);
+        assert.equal(calls(w, 'server/discover').length, 1);
+    }
+});
+
+test('a changed definition during approval stops dispatch even inside a positive TTL', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_CATALOG: 'replace', FIXTURE_TTL: '60000' } });
+    const h = await started(w);
+    h.respond = choose('start');
+    assert.match((await h.call('start_task', { server: 'jobs', tool: 'slow' }, newThread())).text, /changed/);
+    assert.equal(calls(w, 'tools/call').length, 0);
+});
+
+test('a repeating tools cursor is rejected on the second page even with changing contents', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_CATALOG: 'loop' } });
+    const h = await started(w);
+    const r = await h.call('list_task_servers', {}, newThread());
+    assert.doesNotMatch(r.text, /page1/);
+    assert.equal(calls(w, 'tools/list').length, 2);
+});
+
+test('a list change invalidates cached and in-flight catalogs only on its own connection', async () => {
+    const transport = () => ({ send: async () => {}, onmessage: (_: unknown) => {} });
+    const a = transport(), b = transport();
+    let calls = 0;
+    const load = async () => ({ ttlMs: 60000, tools: [{ name: 't' + ++calls }] });
+    const first = new ToolCatalog(a as never, load), second = new ToolCatalog(b as never, load);
+    const change = () => a.onmessage({ method: 'notifications/tools/list_changed' });
+    assert.equal((await second.read())[0]?.name, 't1');
+    const pending = first.read();
+    change();
+    assert.equal((await pending)[0]?.name, 't3');
+    assert.equal((await first.read())[0]?.name, 't3');
+    change();
+    const read = first.read();
+    const checked = first.read(true);
+    assert.equal((await read)[0]?.name, 't4');
+    assert.equal((await checked)[0]?.name, 't5');
+    assert.equal((await second.read())[0]?.name, 't1');
+});
+
+test('a negotiated change stream invalidates a live catalog without executing a tool', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_CATALOG: 'change', FIXTURE_TTL: '30000', FIXTURE_NOTIFY: '1' } });
+    const h = await started(w), thread = newThread();
+    const list = async () => (await h.call('list_task_servers', {}, thread)).text;
+    assert.match(await list(), /page1/);
+    await waitFor(() => calls(w, 'subscriptions/listen').length === 1);
+    await new Promise(resolve => setTimeout(resolve, 65));
+    assert.match(await list(), /page2/);
+    assert.match(await list(), /page2/);
+    await waitFor(async () => (await list()).includes('page3'));
+    assert.equal(calls(w, 'subscriptions/listen').length, 1);
+    assert.equal(calls(w, 'tools/call').length, 0);
 });

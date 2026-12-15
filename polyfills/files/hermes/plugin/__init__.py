@@ -160,7 +160,7 @@ MODEL_TOOLS = (
     {"name": "list_file_servers", "description": (
         "List the configured Files servers and their permitted tools. To get the user a file from an MCP server "
         "(an export, a download, a report or document to keep), call this before any tool of that server."),
-     "parameters": {"type": "object", "properties": {}}},
+     "parameters": {"type": "object", "properties": {"server": {"type": "string", "description": "Check only this MCP server."}}}},
     {"name": "describe_file_tool", "description": "Show the tool's arguments, including localPath inputs for files.",
      "parameters": {"type": "object", "properties": {"server": {"type": "string"}, "tool": {"type": "string"}},
                     "required": ["server", "tool"]}},

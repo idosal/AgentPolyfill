@@ -11,7 +11,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const helper = resolve(root, '../claude-code/mod/helper');
 const modules = process.env.PI_APPS_BUILD_MODULES ?? join(helper, 'node_modules');
 const bundler = resolve(root, '../../events/pi');
-const {build} = createRequire(join(bundler, 'package.json'))('esbuild');
+const {build, transform} = createRequire(join(bundler, 'package.json'))('esbuild');
 const check = process.argv.includes('--check');
 const read = path => readFileSync(path, 'utf8');
 const json = value => JSON.stringify(value, null, 2) + '\n';
@@ -47,7 +47,15 @@ for (const name of ['cell-frame','strips-worker']) {
 const pw = join(modules, 'playwright-core');
 for (const file of ['index.js','index.mjs','package.json','browsers.json','lib/bootstrap.js','lib/coreBundle.js',
     'lib/utilsBundle.js','lib/utilsBundle.js.LICENSE','ThirdPartyNotices.txt']) {
-    outputs.set('renderer/playwright/' + file, readFileSync(join(pw, file)));
+    const bytes = readFileSync(join(pw, file));
+    // Minify only the two prebuilt driver modules. Preserve function/class
+    // names, CommonJS paths, notices and the lazy renderer process boundary.
+    const shrink = file === 'lib/coreBundle.js' || file === 'lib/utilsBundle.js';
+    const source = shrink ? (await transform(bytes, {
+        target: 'node22', platform: 'node', minify: true, keepNames: true,
+        charset: 'utf8', legalComments: 'eof',
+    })).code : bytes;
+    outputs.set('renderer/playwright/' + file, source);
 }
 notes.add('playwright-core');
 const host = read(join(helper, 'host/host.js'));
@@ -59,7 +67,7 @@ const scratch = mkdtempSync(join(tmpdir(), 'apps-pi-notices-'));
 try {
     // The notice generator reads esbuild inputs. Include the packages already
     // compiled into the browser host and the separately loaded driver as well.
-    symlinkSync(resolve(modules), join(scratch, 'node_modules'), 'dir');
+    symlinkSync(resolve(modules), join(scratch, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     const imports = [];
     for (const name of [...notes].sort()) {
         const file = 'node_modules/' + name + '/package.json';

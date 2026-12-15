@@ -5,7 +5,7 @@ import type { BundleHost } from './kit/host'
 
 const moduleDir = (import.meta as ImportMeta & { dir?: string }).dir
 type Tool = Parameters<BundleHost['tool']['register']>[0]
-// Members whose bundle.json lists origins. The one tool covers all of them.
+// The reader validates each member’s origins and builds one description for the group.
 const members = new Map<string, string>()
 let tool: Tool | undefined
 const running = new Set<Promise<unknown>>()
@@ -19,23 +19,16 @@ async function helper<T>($: BundleHost, folders: string[], domain?: string): Pro
 }
 
 const copy = createBundle(cards, {
-  layout, moduleDir, toolNames: ['cards_discover_mcp_servers'],
+  layout, moduleDir, refreshDescriptions: true, toolNames: ['cards_discover_mcp_servers'],
   questionDetail: owner => `Claude Code can read Server Cards from the origins listed by ${owner} and show commands to add those servers.`,
-  async start($, member) {
-    const [own] = await helper<Tool[]>($, [member.folder])
-    if (!own) return
-    // The description names the listed sites, so it is built from every member's list.
-    // A failed read leaves the members and the tool as they were.
-    const next = new Map(members).set(member.name, member.folder)
-    const [merged] = next.size === 1 ? [own] : await helper<Tool[]>($, [...next.values()])
+  async start($, member, _, batch) {
     members.set(member.name, member.folder)
-    tool = merged ?? own
+    if (member === batch[batch.length - 1]) [tool] = await helper<Tool[]>($, [...members.values()])
   },
-  async stop(_, member) {
+  async stop($, member) {
     members.delete(member.name)
-    // A stop never starts the reader, so it cannot fail and keep the claim. Claude registers the
-    // tool once; a lookup on a site only a stopped member listed is refused by the reader.
-    if (!members.size) tool = undefined
+    tool = undefined
+    if (members.size && !copy.ended) [tool] = await helper<Tool[]>($, [...members.values()]).catch(() => [])
     // Lookups that already include this member finish before the kit releases its claim.
     await Promise.allSettled([...running])
   },
@@ -52,15 +45,15 @@ const copy = createBundle(cards, {
 
 export function registerHooks(on: On) {
   // An empty member can retain a claim after the last member with origins turns off.
-  registerBundle(on, { ...copy, get active() { return copy.active && members.size > 0 } })
+  registerBundle(on, { ...copy, get active() { return copy.active && !!tool } })
 }
 
-export function sessionPlugins(names: readonly string[]) { copy.sessionPlugins(names) }
+export function sessionPlugins(names: readonly string[], inventory?: import('./kit/bundle').StartupInventory) { copy.sessionPlugins(names, inventory) }
 
 export function register(on: On) {
   registerHooks(on)
   on('engine.*', {}, (_, e, next) => {
     if (next.is('engine.create', e)) sessionPlugins(e.plugins)
     return next(e)
-  })
+  }).catch((_, e, next) => next(e))
 }

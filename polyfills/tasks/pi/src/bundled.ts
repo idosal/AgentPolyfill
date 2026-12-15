@@ -10,9 +10,10 @@ import * as piConfig from '../../../events/pi/src/pi-config.ts';
 import { TaskApp, TOOLS, type WakeResult } from '../../core/src/app.ts';
 import { DEFAULT_TOOL_NAMES } from '../../core/src/identity.ts';
 import { isHttp, mergeServerTables } from '../../core/src/upstream.ts';
-import { secrets } from '../../core/src/untrusted.ts';
+import { Redactor, secrets } from '../../core/src/untrusted.ts';
 import marker from '../bundle/version.json' with { type: 'json' };
 import { claimStore } from './bundle-store.ts';
+import { progress, present, resultHandlers } from './handoff.ts';
 import { askPi } from './forms.ts';
 import { asPiResult } from './bundle-result.ts';
 
@@ -48,7 +49,13 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
     const channel = prefix.slice(0, -1);
     const toolNames = Object.fromEntries(Object.keys(DEFAULT_TOOL_NAMES).map(name => [name, prefix + name]));
     const pending = new Map<string, (result: WakeResult) => void>();
+    const route = (label: string) => {
+        const source = sourceOf(label);
+        if (source && table.servers[label]) return {name:source.name, owner:byName.get(source.owner)!.id, config:table.servers[label]!};
+    };
     const app = new TaskApp({
+        resultHandlers: resultHandlers(pi, ctx, route),
+        onProgress: progress(pi, route),
         host: 'Pi', base, table, requireOwner: true,
         identity: { displayName: publisher.name + '-tasks', toolNames, storeBase: base },
         clientInfo: { name: channel, version: marker.version },
@@ -112,8 +119,8 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
         const local = spec.name.slice(prefix.length);
         return {
             name: local, label: spec.title ?? local, description: spec.description, parameters: spec.inputSchema as never,
-            ...(local === 'list_task_servers' || local === 'start_task' ? { reachesTools: () => 'all' as const } : {}),
-            ...(local === 'start_task' || local === 'provide_task_input' ? { executionMode: 'sequential' as const } : {}),
+            ...(local === 'list_task_servers' || local === 'get_task_result' || local === 'start_task' ? { reachesTools: () => 'all' as const } : {}),
+            ...(local === 'start_task' || local === 'provide_task_input' || local === 'get_task_result' ? { executionMode: 'sequential' as const } : {}),
             async execute(_id, args, signal, _update, context) {
                 if (context.sessionManager.getSessionId() !== session || !piConfig.piRunsMcp(pi.getCommands())) {
                     return asPiResult({ text: 'Tasks is unavailable in this Pi session.', isError: true });
@@ -121,7 +128,9 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
                 resume();
                 if (!release) return asPiResult({ text: 'Another window is handling tasks for this session.', isError: true });
                 const lifetime = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
+                const targets = new Redactor();
                 return asPiResult(await app.call(spec.name, (args ?? {}) as Record<string, unknown>, {
+                    onResult: present(pi, context, lifetime, route, targets),
                     ask: askPi(context, lifetime), signal: lifetime, meta: {}, revision: '2026-07-28',
                     toolAllowed(label, tool) {
                         const server = sourceOf(label)!.name;
@@ -130,7 +139,7 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
                         return pi.getAllTools().some(t => t.name === name && t.sourceInfo.path === 'builtin:mcp' &&
                             t.namespace?.aliases?.includes(server) && t.exposure !== 'hidden') && context.tools.some(t => t.name === name);
                     },
-                }, session));
+                }, session), targets);
             },
         };
     });

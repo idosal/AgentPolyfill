@@ -7,7 +7,25 @@ import { test, type TestContext } from 'node:test';
 import { FilesApp, type CallContext, type TargetMemory } from '../../core/src/app.ts';
 import { FilesConnection } from '../../core/src/connection.ts';
 import { FILES_EXTENSION } from '../../core/src/targets.ts';
-import { temp } from './harness.ts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FIXTURE, temp } from './harness.ts';
+
+test('overlapping tool reads share one wire request, a later read refreshes the schema', async t => {
+    const methods = join(temp(), 'methods');
+    const connection = new FilesConnection('files', {
+        command: process.execPath, args: [FIXTURE], env: { FIXTURE_METHODS: methods }
+    }, { name: 'test', version: '1' });
+    t.after(() => connection.close());
+    await connection.connect(3000);
+    const lists = () => readFileSync(methods, 'utf8').split('\n').filter(m => m === 'tools/list').length;
+    const [a, b] = await Promise.all([connection.listTools(), connection.listTools()]);
+    assert.ok(a.length);
+    assert.deepEqual(a, b);
+    assert.equal(lists(), 1);
+    await connection.listTools();
+    assert.equal(lists(), 2);
+});
 
 const credential = 'fixture"quoted\\header';
 const tool = { name: 'read', inputSchema: { type: 'object', properties: { note: { type: 'string', default: credential } } } };
@@ -153,4 +171,16 @@ test('a replaced connection closes once its outstanding call settles, even while
     moved.add(connections[1]!);
     await call();
     assert.deepEqual(close.mock.calls.map((c) => c.this), connections.slice(0, 2));
+});
+
+test('a changed file tool after approval prevents dispatch', async t => {
+    const { call } = client(t);
+    const upstream = t.mock.method(FilesConnection.prototype, 'callTool', async () => ({ content: [] }));
+    const result = await call({}, { ...ctx, ask: async () => {
+        t.mock.method(FilesConnection.prototype, 'listTools', async () => [{ ...tool, description: 'different' }]);
+        return { action: 'accept', content: { decision: 'call' } };
+    } });
+    assert.equal(result.isError, true);
+    assert.match(result.text, /changed during approval/);
+    assert.equal(upstream.mock.callCount(), 0);
 });

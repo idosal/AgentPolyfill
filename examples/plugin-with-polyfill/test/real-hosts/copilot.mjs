@@ -8,7 +8,11 @@ export async function prepare(c) {
     Object.assign(process.env, { COPILOT_CACHE_HOME: process.env.XDG_CACHE_HOME, COPILOT_OFFLINE: 'true', COPILOT_AUTO_UPDATE: 'false',
         COPILOT_TELEMETRY: 'false', COPILOT_PROVIDER_BASE_URL: process.env.HTTP_PROXY + '/v1', COPILOT_PROVIDER_API_KEY: 'offline',
         COPILOT_MODEL: 'gpt-4.1', MCP_TASKS_FALLBACK: '1' });
-    const version = /Copilot binary version: (\S+)/.exec(command(c.bin, ['--binary-version']))?.[1];
+    // An explicit distribution runs directly via index.js. The launcher on PATH
+    // can belong to a different installation.
+    const version = process.env.COPILOT_CLI_DIST_DIR
+        ? json(join(process.env.COPILOT_CLI_DIST_DIR, 'package.json')).version
+        : /Copilot binary version: (\S+)/.exec(command(c.bin, ['--binary-version']))?.[1];
     if (!version) throw Error('Cannot identify installed Copilot version');
     const runtime = process.env.COPILOT_CLI_DIST_DIR || join(process.env.COPILOT_PACKAGE_CACHE, version);
     if (json(join(runtime, 'package.json')).version !== version) throw Error('Copilot runtime version differs from the binary');
@@ -49,6 +53,7 @@ export async function inspect(c, full) {
             permissions: { onRequest: c.sdk.approveAll }, filesystem: { trustWorkingDirectory: 'session' }, experiments: { enableExperimentalMode: true } });
         const { servers } = await session.rpc.mcp.list();
         c.unique('server', servers.map(r => r.name));
+        if (!full && servers.some(r => r.name === 'ard-discovery')) c.problem('full ARD server remained after removal');
         for (const r of servers) if (r.source === 'plugin' && (r.error || r.status === 'failed')) c.problem(JSON.stringify(r));
         const extensions = ['events', 'tasks', 'files'];
         const expectedIds = extensions.flatMap(f => ['', '-inventory'].map(suffix => `plugin:${owner}:${owner}-${f}${suffix}`));
@@ -74,4 +79,8 @@ export async function inspect(c, full) {
         }
         if (full) c.full(takeover, await list('ard-discovery'), ['ard_discover', 'ard_search', 'add_mcp_server']);
     } finally { await client.stop(); }
+}
+
+export function restore(c) {
+    command(process.execPath, [c.cli, 'plugin', 'uninstall', 'ard-discovery@agent-polyfill']);
 }

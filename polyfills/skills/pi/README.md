@@ -139,8 +139,9 @@ Checked in Pi 1.6.0 against Hugging Face's server.
   servers Pi connects (`mcp.json` in Pi's agent directory, the project's
   `.pi/mcp.json` once you trust the project, and servers other extensions
   register), keeps the ones that declare the extension, and asks each for its
-  list of skills. No file is fetched. A server found not to serve skills isn't
-  connected to again for a day.
+  list of skills. No file is fetched. For a server without Skills, the next
+  request can check again after a minute. Repeated misses increase the wait
+  to at most five minutes. No checks run while idle.
 - **Listing.** For each skill, the extension writes a short `SKILL.md` of its
   own, a stub, into its state folder, and hands Pi that folder when Pi asks
   extensions for skill folders (`resources_discover`). The stub holds the

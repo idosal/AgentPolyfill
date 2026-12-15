@@ -44,12 +44,16 @@ function stillAllowed(name: string, old: UpstreamConfig) {
 // The generic Tasks client discovers a fixed host catalog. Here names can change inside an open chat.
 class DirectoryTasks extends App {
     private opening = new Map<string, Promise<TasksConnection | undefined>>();
-    override async connection(name: string): Promise<TasksConnection | undefined> {
-        const inFlight = this.opening.get(name);
-        if (inFlight) return inFlight;
-        const open = this.current(name);
-        this.opening.set(name, open);
-        try { return await open; } finally { this.opening.delete(name); }
+    override async connection(name: string, refresh = false): Promise<TasksConnection | undefined> {
+        let open = this.opening.get(name);
+        if (!open) {
+            open = this.current(name).finally(() => this.opening.delete(name));
+            this.opening.set(name, open);
+        }
+        const conn = await open;
+        if (!conn || !conn.connected || !this.active || !stillAllowed(name, conn.cfg)) return;
+        // Populate the shared Tasks catalog for delegation. Polls only need the connection.
+        return refresh ? super.connection(name, true) : conn;
     }
     private async current(name: string) {
         const cfg = config(name);

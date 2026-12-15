@@ -2,6 +2,8 @@
 
 Bundle `./index.ts` with the adapter. It imports only Node built-ins and reads no environment at import time. Checked on Node 22.23.1, macOS 15.4.1.
 
+The Tasks, Skills, Files and Events clients import [local-opening.ts](local-opening.ts) directly. It owns the stdio pipe during SDK negotiation and closes it on timeout or shutdown. A peer that closes during discovery can receive a fresh legacy handshake within the original deadline.
+
 ## Family and copy declarations
 
 `defineFamily(value)` returns a frozen `Family` with a frozen copy of its state folder names. Invalid values throw an error naming the field.

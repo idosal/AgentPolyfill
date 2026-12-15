@@ -8,6 +8,8 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync,
 import { join } from 'node:path';
 import { oneLine, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
+import { takeOverTasks } from '../../core/src/takeover.ts';
+import { kit } from './bundle-inventory.ts';
 import { App, PLUGIN } from './app.ts';
 import { codexHome, readCodexServers } from './codex-config.ts';
 import { pluginServers, refreshPluginServers } from './plugin-inventory.ts';
@@ -45,8 +47,9 @@ const log = (s: string) => {
 process.on('unhandledRejection', (e) => log(`unexpected failure (${e instanceof Error ? e.message : String(e)})`));
 log(`mcp-tasks ${VERSION} for Codex started${off ? ' (MCP_TASKS_OFF=1: doing nothing)' : ''}`);
 
+const origins = new Map<string, string>();
 const sources = (rows: unknown[]) => readCodexServers(env, log, {
-    pluginServers: (home, env, personal) => pluginServers(home, env, personal, rows)
+    pluginServers: (home, env, personal) => pluginServers(home, env, personal, rows, origins)
 });
 const table = off ? { servers: {}, skipped: {} } : sources([]);
 function protect(servers: typeof table.servers) {
@@ -60,7 +63,12 @@ protect(table.servers);
 const codex = findCodex(env);
 if (!off && !codex) log(`${codexNotFound()}; tasks are followed, but a session can't be woken`);
 
+const home = codexHome(env);
 const app = new App({
+    takeOver: (thread, dir) => takeOverTasks({
+        host: 'codex', origins, table, bundled: join(home, 'bundled-tasks'),
+        allowed: id => kit.choice(kit.choiceFile(home, id)) !== 'off',
+    }, thread, dir),
     table,
     base,
     clientInfo: { name: `${PLUGIN}-codex`, version: VERSION },

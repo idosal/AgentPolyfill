@@ -6,9 +6,11 @@
 // (pi-config.ts). Watches run in this process for as long as the session is
 // open; their events wake the session through `pi.sendMessage` (session.ts).
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { progressEvent, type Progress } from './task-output.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -20,6 +22,9 @@ import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
 import { agentDir, mayUseOAuth, piRunsMcp, readPiServers } from './pi-config.ts';
 import { familyOff } from '../../core/src/bundle/family.ts';
 import { announceFull, fullChannel, inventoryChannel } from './bundle-kit/family.ts';
+import { takeOverWatches } from '../../core/src/bundle/watch-takeover.ts';
+import { piOrigins } from './bundle-kit/origins.ts';
+import { saved } from './bundle-kit/choices.ts';
 import { eventsFamily } from './events-family.ts';
 import type { WakeBudget } from '../../core/src/wake.ts';
 import { PiSession } from './session.ts';
@@ -28,14 +33,14 @@ import { WAKE_HEADER, CUSTOM_TYPE, inPisWords, PI, TOOLS, unshowable, VERSION, w
 const SECTION = 'mcp_events';
 /** How long the first prompt of a session waits for the servers to be looked at. */
 const FIRST_PROMPT_WAIT_MS = 10_000;
-/** A server found not to offer events is not connected to again by this extension for a day. */
-const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+const PROBE_TTL_MS = 60_000;
 
 type Running = {
     session: PiSession;
     connections: Map<string, EventsConnection>;
     unavailable: Unavailable[];
     discovery: Promise<void>;
+    rechecks: EventRechecks;
     abort: AbortController;
     tick: NodeJS.Timeout;
 };
@@ -108,7 +113,10 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
                 if (!running) return text('mcp-events has not started in this session yet.', true);
                 await waitForServers(FIRST_PROMPT_WAIT_MS + 5000);
                 if (!running) return text('This session has closed.', true);
-                const { session } = running;
+                const current = running;
+                await current.rechecks.refresh(spec.name, params);
+                if (current !== running || current.abort.signal.aborted) return text('This session has closed.', true);
+                const { session } = current;
                 if (!session.manager.owner) session.start();
                 const p = (params ?? {}) as Record<string, unknown>;
                 if (spec.name === 'watch_event') {
@@ -202,7 +210,9 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         const id = ctx.sessionManager.getSessionId();
         log(`mcp-events ${VERSION} for Pi started in session ${id.slice(0, 8)}`);
         const trusted = ctx.isProjectTrusted();
-        const table = owner ? owner.table() : readPiServers({ env, cwd: ctx.cwd, trusted, registered: pi.getMcpServers() });
+        // Bind discovery and watch adoption to the same host inventory.
+        const registered = owner ? [] : pi.getMcpServers();
+        const table = owner ? owner.table() : readPiServers({ env, cwd: ctx.cwd, trusted, registered });
         secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
         for (const cfg of Object.values(table.servers)) {
             if (isHttp(cfg)) {
@@ -218,6 +228,26 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         const connections = new Map<string, EventsConnection>();
         const unavailable: Unavailable[] = [];
         const abort = new AbortController();
+        // Progress is local UI state. It never enters an event spool or starts a model turn.
+        if (ctx.hasUI && ctx.ui.setStatus) {
+            const keys = new Set<string>();
+            const off = pi.events.on(progressEvent, data => {
+                const event = data as Progress;
+                if (event.session !== id || (owner && owner.key !== event.owner) ||
+                    !Object.hasOwn(table.servers, event.server) || !/^t-[a-f0-9]{6}$/.test(event.id)) return;
+                const key = 'mcp-progress-' + (event.owner ?? '') + event.id;
+                if (event.message) keys.add(key); else keys.delete(key);
+                ctx.ui.setStatus(key, event.message ? oneLine(event.server, 32) + ' · ' + event.id + ' · ' + oneLine(event.message, 100) : undefined);
+            });
+            abort.signal.addEventListener('abort', () => { off(); for (const key of keys) ctx.ui.setStatus(key, undefined); }, {once:true});
+        }
+        if (!owner) {
+            try {
+                takeOverWatches(id, { host: 'pi', base, bundled: join(base, 'bundled'), servers: table.servers,
+                    origins: piOrigins({ env, cwd: ctx.cwd, trusted, registered }),
+                    allowed: key => saved(join(agentDir(env), eventsFamily.names.choices, key, 'choice')) !== false });
+            } catch { log('Could not import watches from the bundled installation.'); }
+        }
         const session = new PiSession(id, {
             base,
             connections,
@@ -230,7 +260,8 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
             // conversation without one, where the user sees it at once and the model with the next turn.
             send: (text, o) => pi.sendMessage({ customType: owner ? prefix + CUSTOM_TYPE : CUSTOM_TYPE, content: owner ? text.replace(WAKE_HEADER, () => WAKE_HEADER + ' ' + label.trim()) + '\nRead these events with ' + prefix + 'get_event and plugin ' + JSON.stringify(owner.name) + '.' : text, display: true }, o.wake ? { triggerTurn: true, deliverAs: 'followUp' } : {})
         });
-        const discovery = discover({ table, connections, unavailable, signal: abort.signal, log }).then(() => {
+        const rechecks = new EventRechecks(unavailable);
+        const discovery = discover({ rechecks, table, connections, unavailable, signal: abort.signal, log }).then(() => {
             if (!abort.signal.aborted) session.start();
         });
         try {
@@ -244,10 +275,10 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
             if (!session.manager.owner && session.start()) log('the process that ran this session\'s watches has gone; this one runs them now');
         }, 5000);
         tick.unref();
-        return { session, connections, unavailable, discovery, abort, tick };
+        return { session, connections, unavailable, discovery, abort, tick, rechecks };
     }
 
-    async function discover(o: { table: ServerTable; connections: Map<string, EventsConnection>; unavailable: Unavailable[]; signal: AbortSignal; log: (s: string) => void }): Promise<void> {
+    async function discover(o: { rechecks: EventRechecks; table: ServerTable; connections: Map<string, EventsConnection>; unavailable: Unavailable[]; signal: AbortSignal; log: (s: string) => void }): Promise<void> {
         const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
         const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
         const probeFile = join(base, 'servers-without-events.json');
@@ -268,14 +299,15 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         };
         for (const [name, why] of Object.entries(o.table.skipped)) o.unavailable.push({ name, why });
         await Promise.all(
-            Object.entries(o.table.servers).map(async ([name, cfg]) => {
+            Object.entries(o.table.servers).map(([name, cfg]) => o.rechecks.start(name, cfg, async (key, defer, retry) => {
                 if (o.signal.aborted) return;
                 const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                 c.log = o.log;
-                if (typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+                if (!retry && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
                 try {
                     await c.connect(timeout);
                 } catch {
+                    if (retry) defer();
                     // A server Pi signs in to with OAuth (no Authorization header) is out of reach of a connection of this extension's own.
                     const why = c.needsSignIn && mayUseOAuth(cfg) ? PI.signIn! : (c.error ?? 'it could not be connected to');
                     o.unavailable.push({ name, why });
@@ -287,19 +319,20 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
                     try {
                         await c.list();
                     } catch (e) {
+                        if (retry) defer();
                         o.unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         return void (await c.close());
                     }
                     if (o.signal.aborted) return void (await c.close());
                     o.connections.set(name, c);
-                    remember(c.fingerprint, true);
+                    remember(key, true);
                     return o.log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);
                 }
                 const why = c.outsideTheSpec;
                 if (why) o.unavailable.push({ name, why });
-                else remember(c.fingerprint, false);
+                else { defer(); remember(key, false); }
                 await c.close();
-            })
+            }))
         );
     }
 }

@@ -1,4 +1,5 @@
 // Recurring Muse watches use the shared Events store. Only the user-prompt hook advances delivery.
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
@@ -85,10 +86,7 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
 
-    // A server that turned out not to offer events is not connected to again in every session (for a
-    // local server that means starting it a second time): the answer is kept for a day, by how the
-    // server is reached. A server a saved watch names is always asked.
-    const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+    const PROBE_TTL_MS = 60_000;
     const probeFile = join(base, 'servers-without-events.json');
     const without: Record<string, number> = (() => {
         try {
@@ -128,19 +126,22 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
     };
 
     let stopping = false;
+    const rechecks = new EventRechecks(unavailable);
     let discovery: Promise<void> | undefined;
     /** Connects to each configured server once, the first time a tool is called, and keeps those that offer events. */
     const discover = (): Promise<void> =>
         (discovery ??= (async () => {
             const watched = watchedServers();
             await Promise.all(
-                Object.entries(table.servers).map(async ([name, cfg]) => {
+                Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, [cfg, grants.get(name)?.id], async (key, defer, retry) => {
+                    if (stopping) return;
                     const c = new EventsConnection(name, cfg, { preStandard: preStandard(name), publisherAccess:grants.get(name) });
                     c.log = log;
-                    if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+                    if (!retry && !watched.has(name) && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
                     try {
                         await c.connect(timeout);
                     } catch {
+                        if (retry) defer();
                         if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
                         log(`${name}: not connected: ${c.error}`);
                         return;
@@ -150,21 +151,22 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
                         if (why) {
                             unavailable.push({ name, why });
                             log(`${name}: ${why}`);
-                        } else remember(c.fingerprint, false);
+                        } else { defer(); remember(key, false); }
                         await c.close();
                         return;
                     }
                     try {
                         await c.list();
-                        remember(c.fingerprint, true);
+                        remember(key, true);
                         if (stopping) { await c.close(); return; }
                         connections.set(name, c);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
+                        if (retry) defer();
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
-                })
+                }))
             );
         })());
 
@@ -212,6 +214,7 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
             if (!thread) return { text: 'mcp-events needs Muse to say which session this is (MUSE_SESSION_ID in its environment), and it did not. Muse 1.4.25 or newer says so.', isError: true };
             // A tool called while the servers are still being looked at waits for them, within reason.
             await Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
+            await rechecks.refresh(name, args);
             if (stopping) return { text: 'Events is stopping.', isError: true };
             const s = sessionFor(thread);
             if (!s.manager.owner && !s.start()) return { text: 'This session already has an Events helper handling its watches. Retry in that session.', isError: true };
@@ -222,7 +225,7 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
                 if (!conn) return { text: `The watch is not started: no MCP server by that name offers events. Known: ${[...connections.keys()].join(', ') || 'none'}`, isError: true };
                 try { conn.publisherAccess?.check(); }
                 catch { return {text:'Access to this publisher was disabled.',isError:true}; }
-                if (!conn.eventTypes.some((t) => t.name === args.event)) return { text: `The watch is not started: server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`, isError: true };
+                if (!conn.knownEventTypes.some((t) => t.name === args.event)) return { text: `The watch is not started: server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`, isError: true };
                 const asked = { server: String(args.server), event: String(args.event), arguments: args.arguments, note: typeof args.note === 'string' ? args.note : undefined, maxAgeMs: typeof args.maxAgeMs === 'number' ? args.maxAgeMs : undefined };
                 const why = unshowable(asked);
                 if (why) return { text: `The watch is not started: ${why}.`, isError: true };

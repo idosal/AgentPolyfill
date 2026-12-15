@@ -38,6 +38,6 @@ await build({ ...options, entryPoints: ['src/helper.ts'], outdir });
 await writeFile(join(outdir, 'package.json'), '{ "type": "module" }\n');
 
 const copy = process.argv[2] ? join(outdir, 'bundle') : join(root, 'bundle');
-await build({ ...options, entryPoints: ['src/bundled.ts'], outfile: join(copy, 'helper.js') });
+await build({ ...options, entryPoints: ['src/launch.ts'], outfile: join(copy, 'helper.js') });
 const { name, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 await writeFile(join(copy, 'package.json'), JSON.stringify({ name, version, type: 'module' }, null, 2) + '\n');

@@ -102,6 +102,19 @@ test('installed plugin servers use their effective name, transport and configura
     assert.deepEqual(Object.keys(read().servers).sort(), ['myCopy', 'personal']);
 });
 
+test('a disabled personal command shadows the same publisher behind a Skills startup relay', () => {
+    const x = installation();
+    const relay = './lib/skills/stdio.mjs';
+    const root = x.add('handbook', { docs: { ...x.stdio, args: [relay, 'node', './serve.js'] } });
+    mkdirSync(dirname(join(root, relay)), { recursive: true });
+    writeFileSync(join(root, relay), '');
+    x.save();
+    const read = () => readCodexConfig(x.home, x.env, { managedFiles: [] }).table.servers;
+    assert.ok(Object.hasOwn(read(), 'docs'));
+    appendFileSync(join(x.home, 'config.toml'), '\n[mcp_servers.private]\ncommand = "node"\nargs = ["./serve.js"]\ncwd = ' + JSON.stringify(root) + '\nenabled = false\n');
+    assert.equal(Object.hasOwn(read(), 'docs'), false);
+});
+
 test('plugin discovery skips a bundled copy and serves the ordinary local server beside it', () => {
     const x = installation();
     const helper = './lib/events-2/helper.js';

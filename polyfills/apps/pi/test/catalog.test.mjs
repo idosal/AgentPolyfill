@@ -30,6 +30,12 @@ test('a dependency-free Pi install points at its own renderer directory for setu
     const message = rendererSetupMessage();
     assert.ok(message.includes(join(root, 'apps', 'claude-code', 'mod', 'helper')));
     assert.ok(message.includes('npm ci --omit=dev --ignore-scripts'));
+    const portable = join(extension, 'bundle', 'renderer');
+    await mkdir(join(portable, 'playwright'), {recursive:true});
+    await writeFile(join(portable, 'helper.mjs'), '');
+    assert.ok(rendererSetupMessage(), 'a partial portable install cannot take over');
+    await writeFile(join(portable, 'playwright', 'index.mjs'), '');
+    assert.equal(rendererSetupMessage(), undefined);
 });
 
 test('an unrecognized runtime can still load in Pi with Apps disabled', async t => {

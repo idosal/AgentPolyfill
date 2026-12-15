@@ -220,4 +220,8 @@ export function serve(o: ServeOptions): { done: Promise<void>; toolsChanged(): v
 }
 
 /** Whether a client says it serves MCP skills itself (how a host would declare the extension). */
-export const declaresSkills = (caps: Json): boolean => typeof caps.extensions === 'object' && caps.extensions !== null && SKILLS_EXTENSION in (caps.extensions as Json);
+export function declaresSkills(caps: Json): boolean {
+    if (!caps.extensions || typeof caps.extensions !== 'object' || !Object.hasOwn(caps.extensions, SKILLS_EXTENSION)) return false;
+    const declaration = (caps.extensions as Json)[SKILLS_EXTENSION];
+    return !!declaration && typeof declaration === 'object' && !Array.isArray(declaration);
+}

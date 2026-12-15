@@ -4,6 +4,20 @@ runChecks(import.meta.dirname, [
   ["bounded.cfg", "SessionTasks.tla", "holds"],
   ["control.cfg", "SessionTasks.tla", "SessionIsolation"],
   ["witness.cfg", "SessionTasks.tla", "NoResult"],
+  ["pair.cfg", "PairedTools.tla", "holds"],
+  ["pair-server.cfg", "PairedTools.tla", "OnlyOwnServer"],
+  ["pair-form.cfg", "PairedTools.tla", "OnlyLiveApproval"],
+  ["pair-withdraw.cfg", "PairedTools.tla", "OnlyLiveApproval"],
+  ["pair-witness.cfg", "PairedTools.tla", "NoBoth"],
+  ["creation.cfg", "Creation.tla", "holds"],
+  ["creation-tool.cfg", "Creation.tla", "ApprovedOnlyOnce"],
+  ["creation-session.cfg", "Creation.tla", "ApprovedOnlyOnce"],
+  ["creation-retry.cfg", "Creation.tla", "ApprovedOnlyOnce"],
+  ["creation-witness.cfg", "Creation.tla", "NoTwoRoundCompletion"],
+  ["polling.cfg", "Polling.tla", "holds"],
+  ["poll-control.cfg", "Polling.tla", "CancelledStaysCancelled"],
+  ["stop-control.cfg", "Polling.tla", "NoLateWake"],
+  ["poll-witness.cfg", "Polling.tla", "NoCompletion"],
 ]);
 
 if (process.argv.slice(2).every(arg => arg === '--trace')) {

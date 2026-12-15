@@ -1,7 +1,9 @@
 // src/scoped.ts
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 
 // ../../events/core/src/bundle/settings.ts
+import { createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 // ../../events/core/src/bundle/object.ts
@@ -14,8 +16,7 @@ function plainObject(value) {
 }
 
 // ../../events/core/src/bundle/settings.ts
-function readBundle(file) {
-  const limit = 16384;
+function readBundle(file, limit = 16384) {
   try {
     if (!lstatSync(file).isFile()) return null;
   } catch (error) {
@@ -43,6 +44,101 @@ function readBundle(file) {
     return null;
   }
 }
+var LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"];
+function declarations(root) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file) {
+    if (cache.has(file)) return cache.get(file);
+    if (!/^[a-zA-Z0-9_.@/ -]+\.json$/i.test(file) || cache.size >= 32) return;
+    let path = root;
+    for (const part of file.split("/")) {
+      if (!part || part === "." || part === "..") return;
+      path = join(path, part);
+      if (lstatSync(path).isSymbolicLink()) return;
+    }
+    const doc = readBundle(path, 1024 * 1024);
+    cache.set(file, doc);
+    return doc;
+  }
+  return (source, name, hash) => {
+    if (typeof source !== "string") return false;
+    try {
+      let file = source;
+      if (source === "@codex") {
+        const manifest = load(".codex-plugin/plugin.json");
+        if (!plainObject(manifest)) return false;
+        const pointer = manifest.mcpServers ?? ".mcp.json";
+        if (typeof pointer !== "string") return false;
+        file = pointer.replace(/^\.\//, "");
+      }
+      const doc = load(file);
+      if (!plainObject(doc)) return false;
+      const table = doc.mcpServers ?? doc;
+      const rows = plainObject(doc.capabilities) ? doc.capabilities.mcpServers : void 0;
+      const selected = Array.isArray(rows) ? rows.filter((row) => plainObject(row) && row.id === name) : plainObject(table) && Object.hasOwn(table, name) ? [table[name]] : [];
+      return selected.length === 1 && plainObject(selected[0]) && createHash("sha256").update(JSON.stringify([name, selected[0]])).digest("hex") === hash;
+    } catch {
+      return false;
+    }
+  };
+}
+function currentExclusions(file, hint, entries) {
+  const now = Date.now();
+  if (!plainObject(hint) || typeof hint.expiresAt !== "number" || !Number.isSafeInteger(hint.expiresAt) || hint.expiresAt <= now || hint.expiresAt > now + 7 * 864e5 || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32) return [];
+  const parent = dirname(dirname(file));
+  if (!["lib", "vendor"].includes(basename(parent))) return [];
+  const root = dirname(parent);
+  const matchesDeclaration = declarations(root);
+  const inputs = hint.inputs;
+  if (hint.version !== void 0) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return [];
+    for (const name of LOCKFILES) {
+      try {
+        if (lstatSync(join(root, name), { throwIfNoEntry: false }) && !inputs.some((row) => Array.isArray(row) && row[0] === name)) return [];
+      } catch {
+        return [];
+      }
+    }
+  }
+  let budget = 8 * 1024 * 1024;
+  const checked = hint.inputs.map((input2) => {
+    try {
+      if (!Array.isArray(input2) || input2.length !== 2 || typeof input2[0] !== "string" || !/^[a-zA-Z0-9_.@/ -]+$/.test(input2[0]) || !/\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(input2[0])) return false;
+      let path = dirname(parent);
+      for (const part of input2[0].split("/")) {
+        if (!part || part === "." || part === "..") return false;
+        path = join(path, part);
+        if (lstatSync(path).isSymbolicLink()) return false;
+      }
+      const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.size > budget) return false;
+        budget -= stat.size;
+        const hash = createHash("sha256"), buf = Buffer.allocUnsafe(65536);
+        for (let remaining = stat.size; remaining > 0; ) {
+          const n = readSync(fd, buf, 0, Math.min(buf.length, remaining), null);
+          if (!n) return false;
+          hash.update(buf.subarray(0, n));
+          remaining -= n;
+        }
+        if (hash.digest("hex") !== input2[1]) return false;
+      } finally {
+        closeSync(fd);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!Object.hasOwn(hint, "byServer")) return checked.every(Boolean) ? entries : [];
+  if (!Array.isArray(hint.byServer)) return [];
+  const matches = /* @__PURE__ */ new Set();
+  for (const pair of hint.byServer) {
+    if (Array.isArray(pair) && pair.length === (hint.version ? 4 : 2) && typeof pair[0] === "string" && Array.isArray(pair[1]) && pair[1].length && pair[1].length <= 32 && pair[1].every((i) => Number.isInteger(i) && checked[i] === true) && (!hint.version || matchesDeclaration(pair[2], pair[0], pair[3]))) matches.add(pair[0]);
+  }
+  return entries.filter((name) => matches.has(name));
+}
 function readList(file, key, limit) {
   const value = readBundle(file);
   if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
@@ -53,13 +149,170 @@ function readList(file, key, limit) {
     if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
     seen.add(entry);
   }
-  return entries;
+  return key === "skipServers" && Object.hasOwn(value, "autoDiscovery") ? currentExclusions(file, value.autoDiscovery, entries) : entries;
 }
 
-// ../../server-cards/claude-code/mod/hooks/card.ts
+// mod/hooks/urls.ts
+var bare = (host2) => host2.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+var isLoopback = (host2) => {
+  const h = bare(host2);
+  return h === "localhost" || h.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(h) || h === "::1";
+};
+var isPrivateHost = (host2) => {
+  const h = bare(host2);
+  if (!h) return true;
+  if (isLoopback(h)) return true;
+  if (/\.(local|internal|localhost|home\.arpa|lan)$/.test(h)) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 0 || a === 10 || a === 127 || a >= 224 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19);
+  }
+  if (h.includes(":"))
+    return h === "::" || h === "::1" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:") || h.startsWith("64:ff9b:");
+  return !h.includes(".");
+};
+var isAllowedUrl = (u) => u.protocol === "https:" || u.protocol === "http:" && isLoopback(u.hostname);
+var mayFollow = (u, fromLocal) => isAllowedUrl(u) && (fromLocal || !isPrivateHost(u.hostname));
+
+// mod/hooks/registry.ts
 var CARD_TYPE = "application/mcp-server-card+json";
-var CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
+var MAX_REGISTRIES = 3;
+var MAX_REFERRALS = 3;
+var MAX_RESULTS = 10;
+var MAX_READ = 50;
+var MAX_BODY = 512 * 1024;
+var HIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb\u2800\p{Default_Ignorable_Code_Point}]/u;
+var HIDDEN_ALL = new RegExp(HIDDEN.source, "gu");
+var oneLine = (v, max) => {
+  const s = String(v ?? "").replace(HIDDEN_ALL, " ").replace(/\s+/g, " ").trim();
+  const chars = Array.from(s);
+  return chars.length > max ? `${chars.slice(0, max).join("")}\u2026` : s;
+};
 var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var searchEndpoint = (base) => {
+  let u;
+  try {
+    u = new URL(base);
+  } catch {
+    return { error: `"${base}" is not a URL` };
+  }
+  if (!isAllowedUrl(u)) return { error: `${u.href}: registries are reached over HTTPS (plain HTTP only for localhost)` };
+  u.hash = "";
+  u.pathname = `${u.pathname.replace(/\/+$/, "")}/search`;
+  return u.href;
+};
+var search = async (post, text, endpoints) => {
+  const out = { query: text, registries: [], entries: [], skipped: 0, problems: [] };
+  const byId = /* @__PURE__ */ new Set();
+  const asked = /* @__PURE__ */ new Set();
+  const referrals = [];
+  const found = [];
+  const ask = async (endpoint, isReferral) => {
+    if (asked.has(endpoint)) return;
+    asked.add(endpoint);
+    const fromLocal = isPrivateHost(new URL(endpoint).hostname);
+    const call = { endpoint, state: "error" };
+    out.registries.push(call);
+    try {
+      const res = await post(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({
+          query: { text, filter: { type: [CARD_TYPE] } },
+          federation: "referrals",
+          pageSize: MAX_RESULTS
+        })
+      });
+      if (new TextEncoder().encode(res.text).length > MAX_BODY) {
+        call.note = `the answer is larger than ${MAX_BODY / 1024} KiB`;
+        return;
+      }
+      if (!res.ok) {
+        let code = "";
+        try {
+          const err = JSON.parse(res.text);
+          code = [err.errorCode, err.message].filter((x) => typeof x === "string").join(": ");
+        } catch {
+        }
+        call.note = `HTTP ${res.status}${code ? ` (${oneLine(code, 200)})` : ""}`;
+        return;
+      }
+      let body;
+      try {
+        body = JSON.parse(res.text);
+      } catch {
+        call.note = "the answer is not JSON";
+        return;
+      }
+      if (!isObject(body) || !Array.isArray(body.results)) {
+        call.note = 'the answer has no "results" array';
+        return;
+      }
+      call.state = "ok";
+      call.results = body.results.length;
+      if (body.results.length > MAX_READ)
+        out.problems.push(`${endpoint} returned ${body.results.length} results; only the first ${MAX_READ} were read`);
+      for (const r of body.results.slice(0, MAX_READ)) {
+        if (!isObject(r) || typeof r.identifier !== "string") {
+          out.problems.push(`${endpoint}: a result without an "identifier" was skipped`);
+          continue;
+        }
+        if (HIDDEN.test(r.identifier)) {
+          out.problems.push(`${endpoint}: a result whose identifier holds control or hidden characters was skipped`);
+          continue;
+        }
+        if (r.type !== void 0 && r.type !== CARD_TYPE) {
+          out.skipped++;
+          continue;
+        }
+        if (byId.has(r.identifier)) continue;
+        byId.add(r.identifier);
+        found.push({
+          identifier: r.identifier,
+          type: CARD_TYPE,
+          ...typeof r.url === "string" ? { url: r.url } : {},
+          ...r.data !== void 0 ? { data: r.data } : {},
+          listedIn: endpoint,
+          displayName: typeof r.displayName === "string" ? oneLine(r.displayName, 200) || void 0 : void 0,
+          description: typeof r.description === "string" ? oneLine(r.description, 300) || void 0 : void 0,
+          score: typeof r.score === "number" ? r.score : void 0,
+          order: found.length
+        });
+      }
+      if (!isReferral && Array.isArray(body.referrals))
+        for (const ref of body.referrals.slice(0, MAX_READ)) {
+          if (!isObject(ref) || typeof ref.url !== "string") continue;
+          let u;
+          try {
+            u = new URL(ref.url);
+            u.hash = "";
+          } catch {
+          }
+          if (u && mayFollow(u, fromLocal)) referrals.push(u.href);
+          else out.problems.push(`${endpoint}: referral ${oneLine(ref.url, 200)} is not HTTPS on a public host; not followed`);
+        }
+    } catch (err) {
+      call.note = oneLine(err instanceof Error ? err.message : err, 200);
+    }
+  };
+  const first = [...new Set(endpoints)];
+  if (first.length > MAX_REGISTRIES)
+    out.problems.push(`${first.length} registries named; only the first ${MAX_REGISTRIES} were asked`);
+  await Promise.all(first.slice(0, MAX_REGISTRIES).map((e) => ask(e, false)));
+  const follow = [...new Set(referrals)].filter((r) => !asked.has(r));
+  if (follow.length > MAX_REFERRALS)
+    out.problems.push(`${follow.length} referrals offered; only the first ${MAX_REFERRALS} were followed`);
+  await Promise.all(follow.slice(0, MAX_REFERRALS).map((e) => ask(e, true)));
+  found.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.order - b.order);
+  out.entries = found.slice(0, MAX_RESULTS).map(({ order, ...e }) => e);
+  return out;
+};
+
+// ../../server-cards/claude-code/mod/hooks/card.ts
+var CARD_TYPE2 = "application/mcp-server-card+json";
+var CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
+var isObject2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var hasMarkup = (s) => /[`<>[\]]/.test(s.replace(/^([a-z][a-z0-9+.-]*:\/\/)\[[0-9a-f:.]+\]/i, "$1"));
 var hasUserinfo = (s) => {
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]*@/i.test(s)) return true;
@@ -124,7 +377,7 @@ var checkString = (errors, where, v, opts = {}) => {
     errors.push(`${where} must be at most ${opts.max} characters`);
 };
 var checkInput = (errors, where, v) => {
-  if (!isObject(v)) return void errors.push(`${where} must be an object`);
+  if (!isObject2(v)) return void errors.push(`${where} must be an object`);
   for (const k of ["description", "default", "placeholder", "value"])
     checkString(errors, `${where}.${k}`, v[k]);
   for (const k of ["isRequired", "isSecret"])
@@ -139,12 +392,12 @@ var checkInput = (errors, where, v) => {
 };
 var checkInputMap = (errors, where, v) => {
   if (v === void 0) return;
-  if (!isObject(v)) return void errors.push(`${where} must be an object`);
+  if (!isObject2(v)) return void errors.push(`${where} must be an object`);
   for (const [k, input2] of Object.entries(v)) checkInput(errors, `${where}.${k}`, input2);
 };
-var isJsonValue = (v) => v === null || typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v) || Array.isArray(v) && v.every(isJsonValue) || isObject(v) && Object.values(v).every(isJsonValue);
+var isJsonValue = (v) => v === null || typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v) || Array.isArray(v) && v.every(isJsonValue) || isObject2(v) && Object.values(v).every(isJsonValue);
 var checkRemote = (errors, where, v) => {
-  if (!isObject(v)) return void errors.push(`${where} must be an object`);
+  if (!isObject2(v)) return void errors.push(`${where} must be an object`);
   if (v.type !== "streamable-http" && v.type !== "sse")
     errors.push(`${where}.type must be "streamable-http" or "sse"`);
   if (typeof v.url !== "string" || !REMOTE_URL.test(v.url))
@@ -156,7 +409,7 @@ var checkRemote = (errors, where, v) => {
     else
       v.headers.forEach((h, i) => {
         checkInput(errors, `${where}.headers[${i}]`, h);
-        if (isObject(h)) {
+        if (isObject2(h)) {
           checkString(errors, `${where}.headers[${i}].name`, h.name, { required: true });
           checkInputMap(errors, `${where}.headers[${i}].variables`, h.variables);
         }
@@ -169,19 +422,19 @@ var checkRemote = (errors, where, v) => {
       errors.push(`${where}.supportedProtocolVersions must be an array of strings`);
   }
   if (v.extensionsInfo !== void 0) {
-    if (!isObject(v.extensionsInfo)) errors.push(`${where}.extensionsInfo must be an object`);
+    if (!isObject2(v.extensionsInfo)) errors.push(`${where}.extensionsInfo must be an object`);
     else
       for (const [k, info] of Object.entries(v.extensionsInfo)) {
         if (!PREFIXED_KEY.test(k))
           errors.push(`${where}.extensionsInfo key "${k}" must be a prefixed _meta-style key`);
-        if (!isObject(info) || !isJsonValue(info))
+        if (!isObject2(info) || !isJsonValue(info))
           errors.push(`${where}.extensionsInfo["${k}"] must be a JSON object`);
       }
   }
 };
 var validateCard = (card) => {
   const errors = [];
-  if (!isObject(card)) return ["the Server Card is not a JSON object"];
+  if (!isObject2(card)) return ["the Server Card is not a JSON object"];
   const unsafe = unsafeAt(card, "");
   if (unsafe) errors.push(`${unsafe || "a key"} holds a control character or an invisible formatting mark`);
   if (card.$schema === void 0) errors.push("$schema is required");
@@ -199,7 +452,7 @@ var validateCard = (card) => {
     errors.push("websiteUrl must be a URI");
   if (card.repository !== void 0) {
     const r = card.repository;
-    if (!isObject(r)) errors.push("repository must be an object");
+    if (!isObject2(r)) errors.push("repository must be an object");
     else {
       if (!isUri(r.url)) errors.push("repository.url must be a URI");
       checkString(errors, "repository.source", r.source, { required: true });
@@ -211,7 +464,7 @@ var validateCard = (card) => {
     if (!Array.isArray(card.icons)) errors.push("icons must be an array");
     else
       card.icons.forEach((icon, i) => {
-        if (!isObject(icon) || !isUri(icon.src)) return void errors.push(`icons[${i}].src must be a URI`);
+        if (!isObject2(icon) || !isUri(icon.src)) return void errors.push(`icons[${i}].src must be a URI`);
         if (icon.theme !== void 0 && icon.theme !== "dark" && icon.theme !== "light")
           errors.push(`icons[${i}].theme must be "dark" or "light"`);
         checkString(errors, `icons[${i}].mimeType`, icon.mimeType);
@@ -224,7 +477,7 @@ var validateCard = (card) => {
     else card.remotes.forEach((r, i) => checkRemote(errors, `remotes[${i}]`, r));
   }
   if (card._meta !== void 0) {
-    if (!isObject(card._meta)) errors.push("_meta must be an object");
+    if (!isObject2(card._meta)) errors.push("_meta must be an object");
     else
       for (const k of Object.keys(card._meta))
         if (!META_KEY.test(k)) errors.push(`_meta key "${k}" does not follow the _meta key rules`);
@@ -234,7 +487,7 @@ var validateCard = (card) => {
 
 // ../../server-cards/claude-code/mod/hooks/http.ts
 var PREFIX = "http:";
-var MAX_BODY = 512 * 1024;
+var MAX_BODY2 = 512 * 1024;
 var MAX_CACHED = 64 * 1024;
 var MAX_ENTRIES = 40;
 var parseCacheControl = (value) => {
@@ -298,7 +551,7 @@ var cachedGet = async (fetch, store, url, accept, now, transform, variant = "") 
     return { status: held.status, ok: true, headers: headersOf2(updated), text: held.text, from: "revalidated" };
   }
   if (!res.ok) return { ...res, from: "network" };
-  if (byteLength(res.text) > MAX_BODY) return { status: 413, ok: false, headers: res.headers, text: "", from: "network" };
+  if (byteLength(res.text) > MAX_BODY2) return { status: 413, ok: false, headers: res.headers, text: "", from: "network" };
   const text = transform ? transform(res.text, res.headers) : res.text;
   const cacheControl = res.headers["cache-control"] ?? "";
   const cc = parseCacheControl(cacheControl);
@@ -327,16 +580,16 @@ var MAX_ENTRIES2 = 200;
 var MAX_CARDS = 20;
 var MAX_LINKS = 3;
 var MAX_INLINE_CARD = 64 * 1024;
-var isObject2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var bare = (host2) => host2.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-var isLoopback = (host2) => {
-  const h = bare(host2);
+var isObject3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var bare2 = (host2) => host2.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+var isLoopback2 = (host2) => {
+  const h = bare2(host2);
   return h === "localhost" || h.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(h) || h === "::1";
 };
-var isPrivateHost = (host2) => {
-  const h = bare(host2);
+var isPrivateHost2 = (host2) => {
+  const h = bare2(host2);
   if (!h) return true;
-  if (isLoopback(h)) return true;
+  if (isLoopback2(h)) return true;
   if (/\.(local|internal|localhost|home\.arpa|lan)$/.test(h)) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (v4) {
@@ -347,8 +600,8 @@ var isPrivateHost = (host2) => {
     return h === "::" || h === "::1" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:") || h.startsWith("64:ff9b:");
   return !h.includes(".");
 };
-var isAllowedUrl = (u) => u.protocol === "https:" || u.protocol === "http:" && isLoopback(u.hostname);
-var mayFollow = (u, fromLocal) => isAllowedUrl(u) && (fromLocal || !isPrivateHost(u.hostname));
+var isAllowedUrl2 = (u) => u.protocol === "https:" || u.protocol === "http:" && isLoopback2(u.hostname);
+var mayFollow2 = (u, fromLocal) => isAllowedUrl2(u) && (fromLocal || !isPrivateHost2(u.hostname));
 var parseTarget = (input2) => {
   const raw = input2.trim();
   if (!raw) return { error: "No domain or URL given." };
@@ -358,14 +611,14 @@ var parseTarget = (input2) => {
   } catch {
     return { error: `"${raw}" is not a domain or URL.` };
   }
-  if (!isAllowedUrl(u))
+  if (!isAllowedUrl2(u))
     return { error: `${u.origin}: discovery uses HTTPS (plain HTTP only for localhost).` };
-  const h = bare(u.hostname);
-  if (!h.includes(".") && !h.includes(":") && !isLoopback(h))
+  const h = bare2(u.hostname);
+  if (!h.includes(".") && !h.includes(":") && !isLoopback2(h))
     return { error: `"${u.hostname}" is not a full domain name.` };
   u.hash = "";
   const page = u.pathname === "/" && !u.search ? `${u.origin}/` : u.href;
-  return { origin: u.origin, page, isLocal: isPrivateHost(u.hostname) };
+  return { origin: u.origin, page, isLocal: isPrivateHost2(u.hostname) };
 };
 var resolve = (ref, base) => {
   try {
@@ -468,7 +721,7 @@ var parseCatalog = (text, needsVersion) => {
   } catch {
     return { invalid: "not JSON" };
   }
-  if (!isObject2(doc)) return { invalid: "not a JSON object" };
+  if (!isObject3(doc)) return { invalid: "not a JSON object" };
   if (!Array.isArray(doc.entries)) return { invalid: 'has no "entries" array' };
   const v = doc.specVersion;
   if (v === void 0) {
@@ -479,7 +732,7 @@ var parseCatalog = (text, needsVersion) => {
     if (Number(m[1]) > 1)
       return { invalid: `specVersion ${v} is a major version this client does not support` };
   }
-  return { entries: doc.entries.filter(isObject2) };
+  return { entries: doc.entries.filter(isObject3) };
 };
 var readCard = (card) => {
   let size = 0;
@@ -512,7 +765,7 @@ var discover = async (deps, input2, options = {}) => {
   let entryCount = 0;
   const get = (url, accept, transform, variant) => cachedGet(deps.fetch, deps.store, url, accept, deps.now(), transform, variant);
   const readEntries = async (entries, catalogUrl, depth) => {
-    const catalogIsLocal = isPrivateHost(new URL(catalogUrl.split("#")[0]).hostname);
+    const catalogIsLocal = isPrivateHost2(new URL(catalogUrl.split("#")[0]).hostname);
     for (const entry of entries) {
       if (++entryCount > MAX_ENTRIES2) {
         result.problems.push(`stopped after ${MAX_ENTRIES2} catalog entries`);
@@ -530,7 +783,7 @@ var discover = async (deps, input2, options = {}) => {
         result.problems.push(`${catalogUrl}: entry ${id} must have exactly one of "url" or "data"; skipped`);
         continue;
       }
-      if (type === CARD_TYPE) {
+      if (type === CARD_TYPE2) {
         const known = byId.get(id);
         if (known) {
           if (!known.listedIn.includes(catalogUrl)) known.listedIn.push(catalogUrl);
@@ -552,13 +805,13 @@ var discover = async (deps, input2, options = {}) => {
         } else {
           const u = resolve(entry.url, catalogUrl);
           if (!u) found.errors = [`"${entry.url}" is not a URL`];
-          else if (!isAllowedUrl(u)) found.errors = [`${u.href}: Server Cards must be served over HTTPS`];
-          else if (!mayFollow(u, catalogIsLocal)) found.errors = [`${u.href}: a public catalog may not point at a local or private address`];
+          else if (!isAllowedUrl2(u)) found.errors = [`${u.href}: Server Cards must be served over HTTPS`];
+          else if (!mayFollow2(u, catalogIsLocal)) found.errors = [`${u.href}: a public catalog may not point at a local or private address`];
           else if (hasMarkup(u.href)) found.errors = ["the card URL holds `, <, > or a square bracket outside an IPv6 host, which could show as something else"];
           else if (hasUserinfo(u.href)) found.errors = ['the card URL names a user before its host (an "@"), so it would show one host and connect to another'];
           else {
             found.cardUrl = found.cardFrom = u.href;
-            found.isLocal = catalogIsLocal && isPrivateHost(u.hostname);
+            found.isLocal = catalogIsLocal && isPrivateHost2(u.hostname);
           }
         }
         byId.set(id, found);
@@ -569,17 +822,17 @@ var discover = async (deps, input2, options = {}) => {
           continue;
         }
         if (hasData) {
-          const p = isObject2(entry.data) ? parseCatalog(JSON.stringify(entry.data), true) : { invalid: "not an object" };
+          const p = isObject3(entry.data) ? parseCatalog(JSON.stringify(entry.data), true) : { invalid: "not an object" };
           if ("invalid" in p) result.problems.push(`${catalogUrl}: inline catalog ${id} ${p.invalid}`);
           else await readEntries(p.entries, `${catalogUrl}#${id}`, depth + 1);
         } else if (typeof entry.url === "string") {
           const u = resolve(entry.url, catalogUrl);
-          if (u && mayFollow(u, catalogIsLocal)) await readCatalog(u.href, "nested", depth + 1);
+          if (u && mayFollow2(u, catalogIsLocal)) await readCatalog(u.href, "nested", depth + 1);
           else result.problems.push(`${catalogUrl}: nested catalog ${id} has no HTTPS URL on a public host`);
         }
       } else if (REGISTRY_TYPES.includes(type)) {
         const u = typeof entry.url === "string" ? resolve(entry.url, catalogUrl.split("#")[0]) : void 0;
-        const usable = !!u && mayFollow(u, catalogIsLocal) && !hasMarkup(u.href) && !hasUserinfo(u.href);
+        const usable = !!u && mayFollow2(u, catalogIsLocal) && !hasMarkup(u.href) && !hasUserinfo(u.href);
         if (typeof entry.url === "string" && !usable)
           result.problems.push(`${catalogUrl}: registry ${id} has no plain HTTPS URL on a public host`);
         result.registries.push({
@@ -652,7 +905,7 @@ var discover = async (deps, input2, options = {}) => {
   const extras = [];
   for (const c of options.catalogs ?? []) {
     const u = resolve(c.url, `${origin}/`);
-    if (u && mayFollow(u, isLocal)) extras.push({ url: u.href, requireVersion: c.requireVersion !== false });
+    if (u && mayFollow2(u, isLocal)) extras.push({ url: u.href, requireVersion: c.requireVersion !== false });
     else result.problems.push(`${c.url}: not an HTTPS URL on a public host; not read`);
   }
   const [, links] = await Promise.all([
@@ -667,7 +920,7 @@ var discover = async (deps, input2, options = {}) => {
     result.problems.push(`the page has ${follow.length} catalog links; only the first ${MAX_LINKS} were read`);
   for (const link of follow.slice(0, MAX_LINKS)) {
     const u = new URL(link.url);
-    if (mayFollow(u, isLocal)) await readCatalog(u.href, link.rel === "ai-catalog" ? "link" : "extra", 1, link.rel === "ai-catalog");
+    if (mayFollow2(u, isLocal)) await readCatalog(u.href, link.rel === "ai-catalog" ? "link" : "extra", 1, link.rel === "ai-catalog");
     else result.problems.push(`rel="${link.rel}" points at ${u.href}, which is not HTTPS on a public host; not read`);
   }
   const pending = result.servers.filter((s) => s.cardUrl && !s.card && !s.errors.length);
@@ -677,7 +930,7 @@ var discover = async (deps, input2, options = {}) => {
   await Promise.all(
     pending.slice(0, MAX_CARDS).map(async (s) => {
       try {
-        const res = await get(s.cardUrl, CARD_TYPE);
+        const res = await get(s.cardUrl, CARD_TYPE2);
         if (!res.ok) return void (s.errors = [`fetching the card answered HTTP ${res.status}`]);
         let card;
         try {
@@ -967,8 +1220,8 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
   const rawPath = /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*(\/[^?#]*)?/i.exec(probe)?.[1] ?? "";
   if (rawPath.split("/").some((seg) => seg === "." || seg === ".." || /^%2e(%2e)?$/i.test(seg) || seg === ".%2e" || seg === "%2e."))
     return { error: `${url}: the URL's path holds a "." or ".." segment.` };
-  if (!isAllowedUrl(parsed)) return { error: `${url}: the remote is not HTTPS.` };
-  if (!fromLocal && isPrivateHost(parsed.hostname))
+  if (!isAllowedUrl2(parsed)) return { error: `${url}: the remote is not HTTPS.` };
+  if (!fromLocal && isPrivateHost2(parsed.hostname))
     return { error: `${url}: a card from a public source may not point at a local or private address.` };
   const transport = remote.type === "sse" ? "sse" : "http";
   const argv = ["claude", "mcp", "add", "--transport", transport, "--scope", scope, server, url];
@@ -1058,163 +1311,6 @@ var MergedOrigins = class {
 };
 var mergeOrigins = (lists) => new MergedOrigins(lists);
 
-// mod/hooks/urls.ts
-var bare2 = (host2) => host2.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-var isLoopback2 = (host2) => {
-  const h = bare2(host2);
-  return h === "localhost" || h.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(h) || h === "::1";
-};
-var isPrivateHost2 = (host2) => {
-  const h = bare2(host2);
-  if (!h) return true;
-  if (isLoopback2(h)) return true;
-  if (/\.(local|internal|localhost|home\.arpa|lan)$/.test(h)) return true;
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 0 || a === 10 || a === 127 || a >= 224 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127 || a === 198 && (b === 18 || b === 19);
-  }
-  if (h.includes(":"))
-    return h === "::" || h === "::1" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:") || h.startsWith("64:ff9b:");
-  return !h.includes(".");
-};
-var isAllowedUrl2 = (u) => u.protocol === "https:" || u.protocol === "http:" && isLoopback2(u.hostname);
-var mayFollow2 = (u, fromLocal) => isAllowedUrl2(u) && (fromLocal || !isPrivateHost2(u.hostname));
-
-// mod/hooks/registry.ts
-var CARD_TYPE2 = "application/mcp-server-card+json";
-var MAX_REGISTRIES = 3;
-var MAX_REFERRALS = 3;
-var MAX_RESULTS = 10;
-var MAX_READ = 50;
-var MAX_BODY2 = 512 * 1024;
-var HIDDEN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufff9-\ufffb\u2800\p{Default_Ignorable_Code_Point}]/u;
-var HIDDEN_ALL = new RegExp(HIDDEN.source, "gu");
-var oneLine = (v, max) => {
-  const s = String(v ?? "").replace(HIDDEN_ALL, " ").replace(/\s+/g, " ").trim();
-  const chars = Array.from(s);
-  return chars.length > max ? `${chars.slice(0, max).join("")}\u2026` : s;
-};
-var isObject3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var searchEndpoint = (base) => {
-  let u;
-  try {
-    u = new URL(base);
-  } catch {
-    return { error: `"${base}" is not a URL` };
-  }
-  if (!isAllowedUrl2(u)) return { error: `${u.href}: registries are reached over HTTPS (plain HTTP only for localhost)` };
-  u.hash = "";
-  u.pathname = `${u.pathname.replace(/\/+$/, "")}/search`;
-  return u.href;
-};
-var search = async (post, text, endpoints) => {
-  const out = { query: text, registries: [], entries: [], skipped: 0, problems: [] };
-  const byId = /* @__PURE__ */ new Set();
-  const asked = /* @__PURE__ */ new Set();
-  const referrals = [];
-  const found = [];
-  const ask = async (endpoint, isReferral) => {
-    if (asked.has(endpoint)) return;
-    asked.add(endpoint);
-    const fromLocal = isPrivateHost2(new URL(endpoint).hostname);
-    const call = { endpoint, state: "error" };
-    out.registries.push(call);
-    try {
-      const res = await post(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({
-          query: { text, filter: { type: [CARD_TYPE2] } },
-          federation: "referrals",
-          pageSize: MAX_RESULTS
-        })
-      });
-      if (new TextEncoder().encode(res.text).length > MAX_BODY2) {
-        call.note = `the answer is larger than ${MAX_BODY2 / 1024} KiB`;
-        return;
-      }
-      if (!res.ok) {
-        let code = "";
-        try {
-          const err = JSON.parse(res.text);
-          code = [err.errorCode, err.message].filter((x) => typeof x === "string").join(": ");
-        } catch {
-        }
-        call.note = `HTTP ${res.status}${code ? ` (${oneLine(code, 200)})` : ""}`;
-        return;
-      }
-      let body;
-      try {
-        body = JSON.parse(res.text);
-      } catch {
-        call.note = "the answer is not JSON";
-        return;
-      }
-      if (!isObject3(body) || !Array.isArray(body.results)) {
-        call.note = 'the answer has no "results" array';
-        return;
-      }
-      call.state = "ok";
-      call.results = body.results.length;
-      if (body.results.length > MAX_READ)
-        out.problems.push(`${endpoint} returned ${body.results.length} results; only the first ${MAX_READ} were read`);
-      for (const r of body.results.slice(0, MAX_READ)) {
-        if (!isObject3(r) || typeof r.identifier !== "string") {
-          out.problems.push(`${endpoint}: a result without an "identifier" was skipped`);
-          continue;
-        }
-        if (HIDDEN.test(r.identifier)) {
-          out.problems.push(`${endpoint}: a result whose identifier holds control or hidden characters was skipped`);
-          continue;
-        }
-        if (r.type !== void 0 && r.type !== CARD_TYPE2) {
-          out.skipped++;
-          continue;
-        }
-        if (byId.has(r.identifier)) continue;
-        byId.add(r.identifier);
-        found.push({
-          identifier: r.identifier,
-          type: CARD_TYPE2,
-          ...typeof r.url === "string" ? { url: r.url } : {},
-          ...r.data !== void 0 ? { data: r.data } : {},
-          listedIn: endpoint,
-          displayName: typeof r.displayName === "string" ? oneLine(r.displayName, 200) || void 0 : void 0,
-          description: typeof r.description === "string" ? oneLine(r.description, 300) || void 0 : void 0,
-          score: typeof r.score === "number" ? r.score : void 0,
-          order: found.length
-        });
-      }
-      if (!isReferral && Array.isArray(body.referrals))
-        for (const ref of body.referrals.slice(0, MAX_READ)) {
-          if (!isObject3(ref) || typeof ref.url !== "string") continue;
-          let u;
-          try {
-            u = new URL(ref.url);
-            u.hash = "";
-          } catch {
-          }
-          if (u && mayFollow2(u, fromLocal)) referrals.push(u.href);
-          else out.problems.push(`${endpoint}: referral ${oneLine(ref.url, 200)} is not HTTPS on a public host; not followed`);
-        }
-    } catch (err) {
-      call.note = oneLine(err instanceof Error ? err.message : err, 200);
-    }
-  };
-  const first = [...new Set(endpoints)];
-  if (first.length > MAX_REGISTRIES)
-    out.problems.push(`${first.length} registries named; only the first ${MAX_REGISTRIES} were asked`);
-  await Promise.all(first.slice(0, MAX_REGISTRIES).map((e) => ask(e, false)));
-  const follow = [...new Set(referrals)].filter((r) => !asked.has(r));
-  if (follow.length > MAX_REFERRALS)
-    out.problems.push(`${follow.length} referrals offered; only the first ${MAX_REFERRALS} were followed`);
-  await Promise.all(follow.slice(0, MAX_REFERRALS).map((e) => ask(e, true)));
-  found.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.order - b.order);
-  out.entries = found.slice(0, MAX_RESULTS).map(({ order, ...e }) => e);
-  return out;
-};
-
 // mod/hooks/scoped/lists.ts
 function normalizeRegistries(list) {
   if (!Array.isArray(list) || list.length > MAX_REGISTRIES) return [];
@@ -1291,7 +1387,7 @@ var headersOf = (h) => {
 function nodeFetch(options = {}) {
   const impl = options.fetchImpl ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? 15e3;
-  const max = options.maxBody ?? MAX_BODY;
+  const max = options.maxBody ?? MAX_BODY2;
   return async (url, init) => {
     const method = (init?.method ?? "GET").toUpperCase();
     const headers = { "user-agent": options.userAgent ?? "agentpolyfill-codex", ...init?.headers ?? {} };
@@ -1322,7 +1418,7 @@ function nodeFetch(options = {}) {
         throw new Error(`${current.href} redirected to "${location.slice(0, 200)}", which is not a URL`);
       }
       next.hash = "";
-      if (!mayFollow(next, isPrivateHost(current.hostname)))
+      if (!mayFollow2(next, isPrivateHost2(current.hostname)))
         throw new Error(`${current.href} redirected to ${next.href}, which is not HTTPS on a public host; not followed`);
       if (method !== "GET" && method !== "HEAD") {
         if (next.origin !== current.origin)
@@ -1497,13 +1593,20 @@ function searchDescription(registries, hostName) {
 
 // src/scoped.ts
 async function answer({ folders, action, tool, args = {}, approvedQuestion }) {
-  const scope = mergeScopes(folders.map((folder) => {
-    const file = join(folder, "bundle.json");
+  const members = folders.map((folder) => {
+    const file = join2(folder, "bundle.json");
     return { origins: readList(file, "origins", 64), registries: readList(file, "registries", 3) };
-  }));
+  });
+  const scope = mergeScopes(members);
   if (action === "prepare") return prepareScopedSearch(args, scope.registries);
   const tools = scopedTools({ ...scope, hostName: "Claude Code", addCommand: (plan) => plan.command });
   if (action === "tools") {
+    const search2 = tools.find((t) => t.name === "ard_copy_search");
+    if (search2 && members.length > 1 && scope.registries.length === MAX_REGISTRIES) {
+      const endpoints = new Set(members.flatMap((m) => normalizeRegistries(m.registries)).map(searchEndpoint).filter((endpoint) => typeof endpoint === "string"));
+      const extra = endpoints.size - MAX_REGISTRIES;
+      if (extra > 0) search2.description += " The combined search limit excludes " + extra + (extra === 1 ? " additional registry." : " additional registries.");
+    }
     return tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema, isDeferred: false }));
   }
   const selected = tools.find((t) => t.name === tool);

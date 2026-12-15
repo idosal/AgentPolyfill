@@ -32,6 +32,30 @@ export function checkDispatch(owner, client, name, args) {
 export const nativeBridge = {
     interactive: false,
     started: /** @type {((receipt: ReturnType<typeof bind>) => void) | undefined} */ (undefined),
+    connected(owner, client) {
+        if (!Object.hasOwn(this, 'servers')) this.servers = new Map();
+        const previous = this.servers.get(owner.entry.name);
+        if (previous?.owner.deref() === owner && previous.client.deref() === client) return;
+        this.servers.set(owner.entry.name, {owner:new WeakRef(owner), client:new WeakRef(client)});
+    },
+    // Bind an already completed task to Pi's live catalog. Never replay the originating call.
+    completed(server, name, uri, args, result) {
+        const record = this.servers?.get(server);
+        const owner = record?.owner.deref(), client = record?.client.deref();
+        if (!this.interactive || !owner || !client) return;
+        const tool = definition(client, name);
+        if (!tool || !modelVisible(tool) || resourceUri(tool) !== uri || !uri?.startsWith('ui://')) return;
+        const owns = active => {
+            if (this.servers?.get(server) !== record || (this.owns && !this.owns(active))) return false;
+            const live = definition(client, name);
+            const config = active.entry.config;
+            return !!live && modelVisible(live) && (Object.hasOwn(config.toolExposure ?? {}, name)
+                ? config.toolExposure[name] : config.exposure) !== 'hidden';
+        };
+        const receipt = bind({openTool:this.openTool, owns, owner, client, name, tool, args,
+            state:{result}, outcome:Promise.resolve({result}), nested:false});
+        if (receipt.current()) return receipt;
+    },
     capabilities() {
         return this.interactive ? { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } } : {};
     },

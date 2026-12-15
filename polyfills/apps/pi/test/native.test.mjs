@@ -55,3 +55,30 @@ test('host actions apply the reviewed value, await the action and report refusal
     assert.deepEqual(prompts.at(-1),['Save to your Downloads folder?','report.txt (8 bytes)']);
     assert.deepEqual(await request('ui/request-display-mode',{mode:'pip'}),{mode:'inline'});
 });
+
+test('a completed task loses resource access when Pi hides its tool or replaces the server', async () => {
+    const bridge = Object.assign(Object.create(nativeBridge), {interactive:true});
+    const uri = 'ui://jobs/report';
+    const client = {connectionState:'connected', async readResource() { assert.fail('revoked resource read'); }};
+    const owner = {entry:{name:'jobs', config:{}}, client};
+    const tool = {name:'report', _meta:{ui:{resourceUri:uri}}};
+    bridge.connected(owner, client);
+    bridge.catalog(client, [tool]);
+    const bind = () => bridge.completed('jobs','report',uri,{}, {content:[]});
+    const item = bind();
+    bridge.connected(owner, client);
+    bridge.catalog(client, [tool]);
+    assert.ok(item.current());
+    bridge.catalog(client, [{...tool, _meta:{ui:{resourceUri:uri,visibility:['app']}}}]);
+    assert.equal(bind(), undefined);
+    assert.equal(item.current(), false);
+    await assert.rejects(item.resource('resources/read', {uri}), /changed/);
+    bridge.catalog(client, [tool]);
+    owner.entry.config.toolExposure = {report:'hidden'};
+    assert.equal(bind(), undefined);
+    delete owner.entry.config.toolExposure;
+    const second = bind();
+    const replacement = {...client};
+    bridge.connected({...owner, client:replacement}, replacement);
+    assert.equal(second.current(), false);
+});

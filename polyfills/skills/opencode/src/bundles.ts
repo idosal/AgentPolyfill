@@ -80,8 +80,10 @@ function surface(): BundleSurface {
             });
             member.current = { runtime, table };
             if (member.scope.active()) {
-                try { await runtime.app.start(table); }
-                catch (error) { await stop(member); throw error; }
+                void runtime.app.start(table).catch(error => {
+                    makeLog(member.scope.base)(String(error));
+                    return serial(async () => { if (member.current?.runtime === runtime) await stop(member); });
+                });
             }
         }
         return merged;
@@ -126,12 +128,12 @@ function surface(): BundleSurface {
             const source = typeof server === 'string' ? merged.sourceOf(server) : undefined;
             if (server !== undefined && !source) return 'No participating plugin declares this server.';
             if (!source && name !== 'list_skills') return 'A server from list_skills is required.';
-            const answers = [];
+            const answers: Promise<string>[] = [];
             for (const [i, scope] of scopes.entries()) {
                 if (!scope.active() || (source && source.owner !== scope.owner)) continue;
-                answers.push(await services[i]!.execute(name, input, call));
+                answers.push(services[i]!.execute(name, input, call));
             }
-            return answers.join('\n\n') || 'This copy is inactive.';
+            return (await Promise.all(answers)).join('\n\n') || 'This copy is inactive.';
         }
     };
 }

@@ -19,8 +19,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { Transport } from '@modelcontextprotocol/client';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { LocalOpening, watchCapabilities } from '../../../events/core/src/bundle/local-opening.ts';
 import * as z from 'zod';
 import { isHttp, type HeadersHelper, type UpstreamConfig } from './upstream.ts';
 import { describeError, errorCode, LocalError, secrets } from './untrusted.ts';
@@ -159,6 +159,9 @@ export type ConnectionOptions = {
     fetch?: typeof fetch;
 };
 
+// Probe and serve on the same pipe. LocalOpening owns it during negotiation.
+class LocalTransport extends StdioClientTransport {}
+
 export class Connection implements Wire {
     readonly label: string;
     readonly cfg: UpstreamConfig;
@@ -169,6 +172,7 @@ export class Connection implements Wire {
     error?: string;
     needsSignIn = false;
     #rawCaps?: Json;
+    readonly #opening = new LocalOpening();
     #closed = false;
     #timeoutMs = 10_000;
 
@@ -190,32 +194,6 @@ export class Connection implements Wire {
         return !!this.client && !this.#closed;
     }
 
-    /**
-     * Reads the capabilities straight off the server's own answers (`initialize` or
-     * `server/discover`): the SDK keeps only the keys it knows, and an extension's
-     * settings are not among them. Each read of `onmessage` returns a wrapper bound to
-     * the handler set at that moment, so the SDK can read and chain its handlers.
-     */
-    #watchCapabilities(transport: Transport): Transport {
-        let inner: Transport['onmessage'];
-        Object.defineProperty(transport, 'onmessage', {
-            configurable: true,
-            get: () => {
-                const bound = inner;
-                if (!bound) return undefined;
-                return (msg: Parameters<NonNullable<Transport['onmessage']>>[0], extra?: unknown) => {
-                    const caps = (msg as { result?: { capabilities?: unknown } }).result?.capabilities;
-                    if (caps && typeof caps === 'object' && !Array.isArray(caps)) this.#rawCaps = caps as Json;
-                    bound(msg, extra as never);
-                };
-            },
-            set: (fn: Transport['onmessage']) => {
-                inner = fn;
-            }
-        });
-        return transport;
-    }
-
     async connect(timeoutMs: number): Promise<void> {
         this.#timeoutMs = timeoutMs;
         this.error = undefined;
@@ -227,6 +205,10 @@ export class Connection implements Wire {
                 // What the helper prints goes over a static header of the same name, as in Claude Code.
                 headers = { ...(cfg.headers ?? {}), ...(cfg.headersHelper ? await runHeadersHelper(cfg.headersHelper, this.label, cfg.url) : {}) };
                 secrets.add(...Object.values(headers));
+            }
+            if (!isHttp(cfg)) {
+                await this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, headers, remaining));
+                return;
             }
             try {
                 await this.#open('auto', headers, timeoutMs);
@@ -250,7 +232,7 @@ export class Connection implements Wire {
         const cfg = this.cfg;
         const transport = isHttp(cfg)
             ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) })
-            : new StdioClientTransport({
+            : new LocalTransport({
                   command: cfg.command,
                   args: cfg.args ?? [],
                   // Not this process's whole environment: the small set the MCP SDK passes by
@@ -260,23 +242,22 @@ export class Connection implements Wire {
                   stderr: 'ignore',
                   maxBufferSize: 2 * MAX_RESPONSE_BYTES
               });
+        if (!isHttp(cfg)) this.#opening.own(transport);
         let timer: NodeJS.Timeout | undefined;
         this.#rawCaps = undefined;
+        watchCapabilities(transport, caps => { this.#rawCaps = caps; });
+        const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
+        });
         try {
-            await Promise.race([
-                client.connect(this.#watchCapabilities(transport)),
-                new Promise((_, reject) => {
-                    timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
-                })
-            ]);
+            await Promise.race([client.connect(transport), deadline]);
             this.client = client;
             this.#closed = false;
             client.onclose = () => {
                 this.#closed = true;
             };
-            // On 2026-07-28 over stdio the SDK learns the capabilities from a probe on a sibling
-            // process, whose raw answer never passes here: ask once more on this connection.
-            if (!this.#rawCaps && (this.revision ?? '') >= '2026-07-28') await client.discover().catch(() => undefined);
+            // If the handshake supplied no raw capabilities, request them on the established session.
+            if (!this.#rawCaps && (this.revision ?? '') >= '2026-07-28') await Promise.race([client.discover().catch(() => undefined), deadline]);
         } catch (e) {
             await client.close().catch(() => {});
             throw e;
@@ -287,6 +268,7 @@ export class Connection implements Wire {
 
     async close(): Promise<void> {
         this.#closed = true;
+        await this.#opening.cancel();
         await this.client?.close().catch(() => {});
     }
 

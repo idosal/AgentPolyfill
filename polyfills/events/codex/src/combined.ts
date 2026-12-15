@@ -2,8 +2,7 @@
 // shared client's process-wide settings, redaction and webhook receivers.
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import type { ServerTable } from '../../core/src/upstream.ts';
-import { eventsLauncherEnv } from './events-family.ts';
-import { onNotice } from './bundle-choice.ts';
+import { eventsBundle, eventsLauncherEnv } from './events-family.ts';
 import { bundleResults } from './bundle-results.ts';
 import { readCodexServers } from './codex-config.ts';
 import { loginTool } from './publisher-form.ts';
@@ -48,7 +47,7 @@ export async function runOwner(): Promise<void> {
 
 // A literal in the serving launcher's env belongs to that launcher. A peer
 // can use its own data settings, but cannot select this helper's executable.
-function environmentFor(leader: Plugin, owner: Plugin): NodeJS.ProcessEnv {
+export function environmentFor(leader: Plugin, owner: Plugin): NodeJS.ProcessEnv {
     const env = { ...process.env };
     if (owner.id === leader.id) return env;
     const launcher = (p: Plugin) => p.servers[p.name + '-events'] as Launcher;
@@ -58,7 +57,11 @@ function environmentFor(leader: Plugin, owner: Plugin): NodeJS.ProcessEnv {
         /^MCP_EVENTS_(?:STATE|SERVERS|SKIP|PRE_STANDARD|BATCH_MS|WAKE_GAP_S|WAKES_PER_HOUR|WAKE_VALUES|MIN_POLL_MS|CONNECT_TIMEOUT_MS|RELAY|RELAY_URL|RELAY_ACCESS_KEY|RELAY_FILE|PUBLIC_URL|RECEIVER_PORT)$/.test(key)
         || key === receiver + 'PUBLIC_URL' || key === receiver + 'RECEIVER_PORT';
     const control = new Set(['PATH', 'HOME', 'CODEX_HOME', ...eventsLauncherEnv]);
-    for (const key of Object.keys(launcher(leader).env ?? {})) if (!control.has(key)) delete env[key];
+    const serving = launcher(leader);
+    for (const key of Object.keys(serving.env ?? {})) if (!control.has(key)) delete env[key];
+    for (const key of serving.env_vars ?? []) {
+        if (!control.has(key) && !transportEnv.env_vars?.includes(key)) delete env[key];
+    }
     for (const key of Object.keys(env)) {
         if (dataSetting(key) && !transportEnv.env_vars?.includes(key)) delete env[key];
     }
@@ -122,12 +125,8 @@ function client(job: Job, env: NodeJS.ProcessEnv) {
 export function combined(leader: Plugin, members: BundleMember[], loadRows: () => Promise<unknown[]>, claims: ServiceClaims): ServerOptions {
     const buildClients = (rows: unknown[]) => members.map(owner => {
         const env = environmentFor(leader, owner);
-        const launcher = owner.servers[owner.name + '-events'] as Launcher;
-        // A peer can use only variables forwarded to its launcher and its own literal values.
-        const httpEnv = owner.id === leader.id ? env : {
-            ...Object.fromEntries((launcher.env_vars ?? []).map(key => [key, env[key]])), ...launcher.env
-        };
-        const table = readCodexServers(env, undefined, { pluginScope: owner, inventoryRows: rows, httpEnv });
+        const upstreamEnv = eventsBundle.memberEnvironment(env, leader, owner);
+        const table = readCodexServers(env, undefined, { pluginScope: owner, inventoryRows: rows, upstreamEnv });
         return client({ owner, serving: leader.name, table }, env);
     });
     const names = members.map(p => p.name);
@@ -172,14 +171,8 @@ export function combined(leader: Plugin, members: BundleMember[], loadRows: () =
             if (tool === 'get_event' || tool === 'unwatch_event' || (tool === 'recent_events' && args.watch !== undefined)) {
                 if (targets.length !== 1) return error('Supply the plugin that owns this ID.');
             }
-            const notices: string[] = [];
-            for (const { owner } of targets) {
-                if (owner.defaultEntry && !notified.has(owner.id)) {
-                    notices.push(onNotice(owner.name, owner.defaultEntry));
-                    notified.add(owner.id);
-                }
-            }
-            if (notices.length) setNotice?.(notices.join('\n'));
+            const notice = setNotice && eventsBundle.noticesFor(targets.map(c => c.owner), notified);
+            if (notice) setNotice?.(notice);
             const results = await Promise.all(targets.map(async c => ({ plugin: c.owner.name, ...await c.call(tool, args, meta, ask) })));
             return bundleResults(tool, results);
         }

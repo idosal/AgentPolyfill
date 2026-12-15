@@ -29,6 +29,6 @@ await writeFile(join(outdir, 'package.json'), '{ "type": "module" }\n');
 
 // A separately built entry keeps the standalone plugin independent of an owner's launcher.
 const bundle = process.argv[2] ? join(outdir, 'bundle') : join(root, 'bundle');
-await build({ ...options, entryPoints: ['src/bundled.ts'], outfile: join(bundle, 'helper.js') });
+await build({ ...options, entryPoints: ['src/launch.ts'], outfile: join(bundle, 'helper.js') });
 const { name, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 await writeFile(join(bundle, 'package.json'), JSON.stringify({ name, version, type: 'module' }, null, 2) + '\n');

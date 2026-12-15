@@ -7,6 +7,7 @@
 // Each server is reached over a connection of this extension's own, built from
 // Pi's MCP configuration (pi-config.ts): Pi doesn't give extensions its own.
 
+import { SkillChecks, discoveryKey, partialStatus, RECHECK_MS } from '../../core/src/discovery.ts';
 import { declarationOf, manifestHash, rootOf, SkillsHost, type Listed } from '../../core/src/skills.ts';
 import { describeError, LocalError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
@@ -40,11 +41,12 @@ export type AppOptions = {
     now?: () => number;
 };
 
-/** A server found not to serve skills is not connected to again for this long: a day. */
-export const RECHECK_MS = 24 * 60 * 60 * 1000;
+export { RECHECK_MS };
 const SIGN_IN = "it needs a sign-in, which Pi holds for its own connection (/mcp) and doesn't give extensions: give the server an Authorization header in mcp.json (a ${VARIABLE} or a !command value works), or see \"Servers that need sign-in\" in the README";
 
 export class App {
+    readonly #checks = new SkillChecks();
+    #closed = false;
     readonly conns = new Map<string, Connection>();
     readonly unavailable: ServerNote[] = [];
     readonly without: string[] = [];
@@ -95,7 +97,8 @@ export class App {
             return (!settings.servers || settings.servers.includes(name)) && !(settings.skip ?? []).includes(name);
         };
         for (const [name, why] of Object.entries(this.#o.table.skipped)) if (wanted(name)) this.unavailable.push({ name, why });
-        await Promise.all(Object.keys(this.#o.table.servers).filter(wanted).map((name) => this.#look(name)));
+        for (const name of Object.keys(this.#o.table.servers).filter(wanted)) this.#checks.eligible.add(name);
+        await Promise.all([...this.#checks.eligible].map(name => this.#checks.run(name, () => this.#look(name))));
         this.#writeStubs();
         this.#settled();
     }
@@ -114,7 +117,7 @@ export class App {
         } catch {
             return { why: c.error ?? 'it could not be connected to' };
         }
-        if (this.#o.lifetime?.aborted) {
+        if (this.#closed || this.#o.lifetime?.aborted) {
             await c.close();
             return undefined;
         }
@@ -122,11 +125,14 @@ export class App {
     }
 
     async #look(name: string): Promise<void> {
-        const place = fingerprintOf(this.#o.table.servers[name]!);
+        const place = discoveryKey(this.#o.table.servers[name]!);
+        if (this.#closed || this.#o.lifetime?.aborted || this.#checks.retry.blocked(name, place, this.#now())) return;
+        this.#checks.clearNotes(name, this);
         const source = this.#source(name);
         if (!this.#known.has(source.store)) this.#known.set(source.store, source.store.known());
         const known = this.#known.get(source.store)![source.name];
-        if (known && !known.declares && known.fingerprint === place && this.#now() - known.at < RECHECK_MS) {
+        if (known && !known.declares && known.fingerprint === place && this.#now() >= known.at && this.#now() - known.at < RECHECK_MS) {
+            this.#checks.retry.miss(name, place, known.at);
             this.skipped.push(name);
             return;
         }
@@ -139,11 +145,13 @@ export class App {
         const d = declarationOf(c);
         source.store.learn(source.name, { fingerprint: place, declares: d.declared, at: this.#now() });
         if (!d.declared) {
+            this.#checks.retry.miss(name, place, this.#now());
             if (d.reason) this.unavailable.push({ name, why: d.reason });
             else this.without.push(name);
             this.#log(`${name}: no Skills extension${d.reason ? ` (${d.reason})` : ''}`);
             return c.close();
         }
+        this.#checks.retry.clear(name);
         this.conns.set(name, c);
         try {
             const { skills, refused } = await this.#list(name);
@@ -161,6 +169,7 @@ export class App {
 
     /** A connection of this extension's own that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
+        if (!this.conns.has(label) && this.#checks.eligible.has(label)) await this.#checks.run(label, () => this.#look(label));
         const c = this.conns.get(label);
         if (!c) throw new LocalError(`no MCP server named ${JSON.stringify(label)} serves skills in this session`);
         if (c.connected) return;
@@ -178,21 +187,26 @@ export class App {
     /** Reads a server's listing again once its own freshness hint (`ttlMs`) has run out, and not more than every ten seconds. */
     async refresh(only?: string): Promise<boolean> {
         let changed = false;
-        for (const name of this.conns.keys()) {
-            if (only !== undefined && name !== only) continue;
+        await this.#checks.list(only, async name => {
+            if (this.#closed || this.#o.lifetime?.aborted || !Object.hasOwn(this.#o.table.servers, name)) return;
             const last = this.#listedAt.get(name);
-            if (last && this.#now() - last.at < Math.max(last.ttlMs, 10_000)) continue;
+            if (this.conns.has(name) && last && this.#now() - last.at < Math.max(last.ttlMs, 10_000)) return;
             const before = this.#signature(name);
             try {
-                await this.#ensure(name);
-                await this.#list(name);
+                if (!this.conns.has(name)) await this.#look(name);
+                else {
+                    await this.#ensure(name);
+                    await this.#list(name);
+                }
             } catch (e) {
-                this.#log(`${name}: skills/list failed (${describeError(e)})`);
+                this.#log(name + ': skills/list failed (' + describeError(e) + ')');
                 this.#listedAt.set(name, { at: this.#now(), ttlMs: 0 });
             }
-            if (this.#signature(name) !== before) changed = true;
-        }
-        if (changed && this.#writeStubs()) this.onStubsChanged?.();
+            if (this.#signature(name) !== before) {
+                changed = true;
+                if (this.#writeStubs()) this.onStubsChanged?.();
+            }
+        });
         return changed;
     }
 
@@ -224,6 +238,7 @@ export class App {
         const offered = this.host.listed().filter((l) => only === undefined || l.label === only);
         const names = stubNames(this.host.listed().filter((l) => !l.declined).slice(0, MAX_STUBS), this.#o.prefix);
         return statusText({
+            only,
             skills: offered,
             refused: this.host.refused(only),
             loaded: this.host.held().map((x) => ({ label: x.label, uri: x.entry.uri })),
@@ -234,8 +249,8 @@ export class App {
                     return { name, skills: offered.filter((l) => l.label === name).length, disabled: 0, directoryRead: d.declared && d.directoryRead };
                 }),
             unavailable: only === undefined ? this.unavailable : this.unavailable.filter((u) => u.name === only),
-            without: only === undefined ? this.without : [],
-            skipped: only === undefined ? this.skipped : [],
+            without: only === undefined ? this.without : this.without.filter(name => name === only),
+            skipped: only === undefined ? this.skipped : this.skipped.filter(name => name === only),
             names,
             omitted: only === undefined ? this.#omitted : 0
         }, this.#o.prefix);
@@ -253,12 +268,18 @@ export class App {
             return v.trim();
         };
         try {
-            await Promise.race([this.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
+            if (typeof p.server === 'string' && name !== 'list_skills') await this.#checks.pending.get(p.server);
             switch (name) {
                 case 'list_skills': {
-                    const only = typeof p.server === 'string' && p.server ? p.server : undefined;
+                    const only = p.server === undefined ? undefined : text('server');
+                    if (only !== undefined && !this.#checks.eligible.has(only) && !this.unavailable.some(u => u.name === only)) {
+                        // Never rewrite an identifier. Even "mcp__docs" can be a real, distinct publisher.
+                        const label = only.startsWith('mcp__') ? only.slice(5) : '';
+                        const hint = label && this.conns.has(label) ? ` Did you mean ${JSON.stringify(label)}?` : '';
+                        throw new LocalError(`no matching skill server.${hint} Call ${this.#o.prefix ?? ''}list_skills({}) for exact server names and URIs.`);
+                    }
                     await this.refresh(only);
-                    return { text: this.status(only) };
+                    return { text: partialStatus(this.status(only), this.#checks.progress(only)) };
                 }
                 case 'load_skill': {
                     const [server, uri] = [text('server'), text('uri')];
@@ -363,6 +384,7 @@ export class App {
     }
 
     async stop(): Promise<void> {
+        this.#closed = true;
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }
 }

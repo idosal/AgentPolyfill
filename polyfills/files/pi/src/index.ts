@@ -9,6 +9,8 @@ import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, PLUGIN, TOOLS, type TargetMemory } from '../../core/src/app.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
+import { filesEvent, type FileOffer } from '../../../events/pi/src/task-output.ts';
+import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { askPi } from './ask.ts';
 import { isUsable } from './tools.ts';
 
@@ -100,6 +102,18 @@ export default function mcpFiles(pi: ExtensionAPI): void {
         return isUsable(server, tool, listed, (name) => known.some((t) => t.name === name) && ctx.tools.some((t) => t.name === name));
     };
 
+    let session: ExtensionContext | undefined;
+    pi.events.on(filesEvent, data => {
+        const offer = data as FileOffer<ExtensionToolContext>;
+        const allowed = () => !!session && session.sessionManager.getSessionId() === offer.session &&
+            piRunsMcp(pi.getCommands()) && offer.matches(servers(session).servers[offer.server]);
+        if (offer.owner || offer.save || !allowed()) return;
+        offer.save = ({context: ctx, tool, result, claim, signal}) => appFor(ctx).saveTaskFiles(offer.server, tool, result, claim, {
+            ask:askPi(ctx, signal), signal, meta:{}, revision:'2025-11-25',
+            toolAllowed:toolAllowed(ctx), serverAllowed:allowed
+        });
+    });
+
     for (const tool of TOOLS) {
         pi.registerTool({
             name: tool.name,
@@ -129,9 +143,11 @@ export default function mcpFiles(pi: ExtensionAPI): void {
     }
 
     pi.on('session_start', (_event, ctx) => {
+        session = ctx;
         loaded = new Map([...entries(ctx)].map(([name, { config }]) => [name, placeOf(ctx, name, config)]));
     });
     pi.on('session_shutdown', async () => {
+        session = undefined;
         current = undefined;
         await Promise.all([...apps].map((app) => app.stop()));
         apps.clear();

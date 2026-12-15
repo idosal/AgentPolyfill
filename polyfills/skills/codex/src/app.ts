@@ -4,6 +4,7 @@
 // (stubs.ts), and serve the four tools. Loading a skill is put to the person
 // first, unless they approved it before as it is now.
 
+import { SkillChecks, discoveryKey, partialStatus, RECHECK_MS } from '../../core/src/discovery.ts';
 import type { Approval, PublisherLogin } from '../../grok-bot/owner-login/publisher.mjs';
 import { DEFAULT_IDENTITY, type Identity } from '../../core/src/identity.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
@@ -37,6 +38,8 @@ export type ToolAnswer = { text: string; isError?: boolean };
 export type AppOptions = {
     table: ServerTable;
     logins?: Map<string, PublisherLogin>;
+    /** Resolve an alias to its declaring publisher's approval store and original server name. */
+    approvalSource?: (server: string) => { store: Store; name: string };
     /** With a stub home, the app chooses the folder named by its identity. */
     stubHome?: string;
     canWriteStubs?: StubWriter;
@@ -52,13 +55,13 @@ export type AppOptions = {
     signInNote?: string;
 } & ({ store: Store; stateHome?: never; identity?: never } | { store?: never; stateHome: string; identity?: Partial<Identity> });
 
-/** A server found not to serve skills is not connected to again for this long: a day. */
-export const RECHECK_MS = 24 * 60 * 60 * 1000;
+export { RECHECK_MS };
 const SIGN_IN = 'it requires authorization and did not offer a supported separate sign-in. Check the server’s configured credentials';
 /** Threads a load is held for at once; the oldest is let go past this. */
 const MAX_THREADS = 32;
 
 export class App {
+    readonly #checks = new SkillChecks();
     readonly conns = new Map<string, Connection>();
     readonly unavailable: ServerNote[] = [];
     readonly without: string[] = [];
@@ -77,7 +80,6 @@ export class App {
     readonly #known: Record<string, Known>;
     #omitted = 0;
     /** Servers whose first look is still under way. */
-    readonly #pending = new Set<string>();
     #stubTimer?: NodeJS.Timeout;
     #standingDown = false;
     #settled!: () => void;
@@ -143,14 +145,8 @@ export class App {
     /** Looks at every configured server once, and writes the stubs. Resolves when all have been looked at. */
     async start(names = Object.keys(this.#o.table.servers)): Promise<void> {
         if (this.#standingDown) return;
-        for (const name of names) this.#pending.add(name);
-        await Promise.all(
-            names.map(async (name) => {
-                await this.#look(name);
-                this.#pending.delete(name);
-                this.#scheduleStubs();
-            })
-        );
+        for (const name of names) this.#checks.eligible.add(name);
+        await Promise.all(names.map(name => this.#checks.run(name, () => this.#look(name)).then(() => this.#scheduleStubs())));
         this.#writeStubs();
         this.#settled();
     }
@@ -173,9 +169,12 @@ export class App {
 
     async #look(name: string): Promise<void> {
         const cfg = this.#o.table.servers[name]!;
-        const fingerprint = fingerprintOf(cfg);
+        const fingerprint = discoveryKey(cfg);
+        if (this.#standingDown || this.#checks.retry.blocked(name, fingerprint, this.#now())) return;
+        this.#checks.clearNotes(name, this);
         const known = this.#known[name];
-        if (known && !known.declares && known.fingerprint === fingerprint && this.#now() - known.at < RECHECK_MS) {
+        if (known && !known.declares && known.fingerprint === fingerprint && this.#now() >= known.at && this.#now() - known.at < RECHECK_MS) {
+            this.#checks.retry.miss(name, fingerprint, known.at);
             this.skipped.push(name);
             return;
         }
@@ -187,14 +186,17 @@ export class App {
             this.unavailable.push({ name, why: login?.notice ?? c.error ?? 'it could not be connected to' });
             return this.#log(`${name}: not connected: ${c.error}`);
         }
+        if (this.#standingDown || this.#o.table.servers[name] !== cfg || discoveryKey(cfg) !== fingerprint) return c.close();
         const d = declarationOf(c);
         this.#store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
         if (!d.declared) {
+            this.#checks.retry.miss(name, fingerprint, this.#now());
             if (d.reason) this.unavailable.push({ name, why: d.reason });
             else this.without.push(name);
             this.#log(`${name}: no Skills extension${d.reason ? ` (${d.reason})` : ''}`);
             return c.close();
         }
+        this.#checks.retry.clear(name);
         this.conns.set(name, c);
         try {
             const { skills, refused } = await this.#list(name);
@@ -212,6 +214,7 @@ export class App {
 
     /** A connection that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
+        if (!this.conns.has(label) && this.#checks.eligible.has(label)) await this.#checks.run(label, () => this.#look(label));
         const c = this.conns.get(label);
         const notice = this.#o.logins?.get(label)?.notice;
         if (notice) throw new LocalError(notice);
@@ -233,22 +236,29 @@ export class App {
     }
 
     /** Reads a server's listing again once its own freshness hint (`ttlMs`) has run out, and not more than every ten seconds. */
-    async #refresh(only?: string): Promise<void> {
+    async refresh(only?: string): Promise<void> {
         let changed = false;
-        for (const name of this.conns.keys()) {
-            if (only !== undefined && name !== only) continue;
+        await this.#checks.list(only, async name => {
+            if (this.#standingDown || !Object.hasOwn(this.#o.table.servers, name)) return;
             const last = this.#listedAt.get(name);
-            if (last && this.#now() - last.at < Math.max(last.ttlMs, 10_000)) continue;
+            if (this.conns.has(name) && last && this.#now() - last.at < Math.max(last.ttlMs, 10_000)) return;
             const before = this.#signature(name);
             try {
-                await this.#ensure(name);
-                await this.#list(name);
+                if (!this.conns.has(name)) await this.#look(name);
+                else {
+                    await this.#ensure(name);
+                    await this.#list(name);
+                }
             } catch (e) {
-                this.#log(`${name}: skills/list failed (${describeError(e)})`);
+                this.#log(name + ': skills/list failed (' + describeError(e) + ')');
                 this.#listedAt.set(name, { at: this.#now(), ttlMs: 0 });
             }
-            if (this.#signature(name) !== before) changed = true;
-        }
+            if (this.#signature(name) !== before) {
+                changed = true;
+                // Covers completions after the partial listing was returned.
+                this.#scheduleStubs();
+            }
+        });
         if (changed) this.#writeStubs();
     }
 
@@ -296,7 +306,7 @@ export class App {
     }
 
     #scheduleStubs(): void {
-        if (this.#stubTimer || !this.#stubRoot) return;
+        if (this.#standingDown || this.#stubTimer || !this.#stubRoot) return;
         this.#stubTimer = setTimeout(() => {
             this.#stubTimer = undefined;
             this.#writeStubs();
@@ -312,7 +322,7 @@ export class App {
         const offered = this.offered;
         const listed = new Map<string, Listed[]>([...this.conns.keys()].map((name) => [name, offered.filter((l) => l.label === name)]));
         // A server still being looked at keeps the stubs it had, as one not reachable now does.
-        const keep = new Set(this.unavailable.filter((u) => this.#o.table.servers[u.name] !== undefined).map((u) => u.name).concat(this.skipped, [...this.#pending]));
+        const keep = new Set(this.unavailable.filter((u) => this.#o.table.servers[u.name] !== undefined).map((u) => u.name).concat(this.skipped, [...this.#checks.pending.keys()]));
         try {
             const r = syncStubs(this.#stubRoot, { listed, keep }, { identity: this.identity, canWrite: this.#o.canWriteStubs });
             this.#omitted = r.omitted;
@@ -321,6 +331,13 @@ export class App {
             this.#log(`stubs could not be written (${describeError(e)}); the tools still work`);
         }
     }
+
+    async ready(server: string) {
+        await this.#checks.pending.get(server);
+        await this.#ensure(server);
+    }
+
+    progress(only?: string) { return this.#checks.progress(only); }
 
     status(only?: string): string {
         const offered = this.offered.filter((l) => only === undefined || l.label === only);
@@ -361,8 +378,7 @@ export class App {
             return v.trim();
         };
         try {
-            // A call that arrives while the servers are still being looked at waits for them, within reason.
-            await Promise.race([this.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
+            if (typeof p.server === 'string' && name !== this.identity.listSkills) await this.#checks.pending.get(p.server);
             if (this.#standingDown) throw new LocalError('Codex serves MCP skills itself now, so this plugin does nothing: use Codex\'s own way of loading them');
             if (name === this.identity.loadSkill || name === this.identity.readSkillFile || name === this.identity.listSkillDirectory) this.#refuseDisabled(text('server'), text(name === this.identity.loadSkill ? 'uri' : 'skill'));
             if (name === 'publisher_login' && this.#o.logins) {
@@ -376,15 +392,18 @@ export class App {
                 this.catalog.forget(label);
                 for (const host of this.#threads.values()) host.forget(label);
                 for (let i = this.unavailable.length - 1; i >= 0; i--) if (this.unavailable[i]!.name === label) this.unavailable.splice(i, 1);
-                await this.#look(label);
+                this.#checks.retry.clear(label);
+                delete this.#known[label];
+                this.#listedAt.delete(label);
+                await this.#checks.run(label, () => this.#look(label));
                 this.#writeStubs();
                 return result;
             }
             switch (name) {
                 case this.identity.listSkills: {
                     const only = typeof p.server === 'string' && p.server ? p.server : undefined;
-                    await this.#refresh(only);
-                    return { text: this.status(only) };
+                    await this.refresh(only);
+                    return { text: partialStatus(this.status(only), this.#checks.progress(only)) };
                 }
                 case this.identity.loadSkill:
                     return await this.#load(text('server'), text('uri'), ctx);
@@ -431,15 +450,22 @@ export class App {
         if (ctx.expect && !(ctx.expect.dynamic ? hash === undefined : hash !== undefined && hash === ctx.expect.hash))
             throw new LocalError('this skill is not the version the user was asked about (the server changed it in between), so it is not loaded: load it again, and the user is asked about it as it is now');
         const fingerprint = fingerprintOf(this.conns.get(server)!.cfg);
-        const approval = hash === undefined ? undefined : { server, fingerprint, uri: entry.uri, hash };
+        const source = this.#o.approvalSource?.(server);
+        const store = source?.store ?? this.#store;
+        const name = source?.name ?? server;
+        const approval = hash === undefined ? undefined : { server: name, fingerprint, uri: entry.uri, hash };
+        // Older bundles kept approvals in the exact group. A newer decision for
+        // this source supersedes that record, even if the content changes back.
+        const prior = source && !store.wasApproved(name, entry.uri) ? this.#store : store;
+        const priorName = prior === store ? name : server;
         let asked = false;
         let shown = false;
-        if (!approval || !this.#store.isApproved(approval)) {
+        if (!approval || !prior.isApproved({ ...approval, server: priorName })) {
             asked = true;
             const files = entry.resources === 'dynamic' ? [] : entry.resources;
             const root = rootOf(entry.uri)!;
             const outer = this.catalog.listed(server).find((l) => l.entry.uri !== entry.uri && root.startsWith(`${rootOf(l.entry.uri)}/`));
-            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: this.#store.wasApproved(server, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
+            let answer = await ctx.ask(questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: prior.wasApproved(priorName, entry.uri), nestedIn: outer?.entry.frontmatter.name }), ['no', 'show', 'load']);
             if ('decision' in answer && answer.decision === 'show') {
                 // Kept for the load: a generated skill, which no digest holds to this text, is loaded from this read.
                 const read = await host.preview(server, uri, { keep: true });
@@ -457,7 +483,7 @@ export class App {
         // What is loaded is what the person was asked about: the same files (the manifest hash), and
         // where they were shown the text first, that text.
         const loaded = await host.load(server, uri, { expect: hash, shown });
-        if (approval && asked && !this.#store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
+        if (approval && asked && !store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
         this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked ? '' : ' (approved earlier)'}`);
         return { text: loadedText(loaded, { asked }, this.identity) };
     }

@@ -66,7 +66,7 @@ export type TuiContext = {
     data: { location: { default(): Location } };
     client: {
         rpc?(definition: ReturnType<typeof diagnosticRpc>): {
-            status?(input: { includeServers: boolean }, options: { location: Location }): Promise<{ reasons: string[] }>;
+            status?(input: { includeServers: boolean }, options: { location: Location }): Promise<{ reasons: string[]; ready?: number }>;
         };
         plugin: { list(input: unknown): Promise<{ location: { directory: string }; data: { id: string; state: { status: string } }[] }> };
     };
@@ -119,14 +119,27 @@ export function withTerminal(family: Family, options: BundleOptions, previous: T
             async function reasons(includeServers: boolean) {
                 const rpc = ctx.client.rpc?.(diagnosticRpc(family, owner));
                 const answer = await rpc?.status?.({ includeServers }, { location }).catch(() => undefined);
-                return answer?.reasons ?? [];
+                const lines = answer?.reasons ?? [];
+                if (includeServers && Number.isSafeInteger(answer?.ready))
+                    return [`${answer!.ready} configured · ${lines.length} skipped`, ...lines];
+                return lines;
             }
             async function ask(reverse = false) {
                 if (!(await eligible(reverse))) return;
                 const lines = reverse ? await reasons(true) : [];
-                await offer(family, options, file, owner, q => ctx.ui.dialog.select(
-                    lines.length ? { ...q, title: [q.title, ...lines].join('\n') } : q
-                ), reverse, eligible);
+                const changed = await offer(family, options, file, owner, q => {
+                    if (!reverse) return ctx.ui.dialog.select(q);
+                    const current = readChoice(file) ?? !bundleSettings(family, copyFolder(options)).ask;
+                    const name = ownerLabel(owner);
+                    const title = [`${family.label} for ${name} · ${current ? 'On' : 'Off'}`, options.explain(name),
+                        ...lines.slice(0, 4), ...(lines.length > 4 ? [`And ${lines.length - 4} more`] : [])].join('\n');
+                    return ctx.ui.dialog.select({
+                        title, current: current ? 'Turn on' : 'Not now',
+                        options: [{ title: 'Off', value: 'Not now' }, { title: 'On', value: 'Turn on' }]
+                    });
+                }, reverse, eligible);
+                if (reverse && changed && !closed)
+                    ctx.ui.toast.show({ message: `${family.label} for ${ownerLabel(owner)} is ${readChoice(file) ? 'on' : 'off'}.`, variant: 'info' });
             }
             // Each local terminal presents one selection dialog at a time.
             const key = Symbol.for(`org.agentpolyfill.${family.key}.opencode.terminal.v1`);

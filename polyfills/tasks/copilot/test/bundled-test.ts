@@ -127,6 +127,18 @@ test('optional setup asks once in the terminal, keeps both answers, and leaves a
     }
 });
 
+test('a capability hint excludes only its publisher in a combined Copilot catalog', async t => {
+    const { alpha, beta, launch } = setup(t);
+    write(join(beta.rootPath, 'lib/tasks/bundle.json'), { skipServers: ['beta-queue'] });
+    const id = newSession();
+    launch(beta, id);
+    const leader = launch(alpha, id);
+    await waitFor(() => leader.service.published.length);
+    const list = await leader.service.call('alpha_tasks_list_task_servers');
+    assert.match(list.text, /alpha-queue: offers Tasks/);
+    assert.doesNotMatch(list.text, /beta-queue/);
+});
+
 test('the default-on leader and Events coexist, exclude personal and unrelated servers, and respect a member switching off', async t => {
     const { w, alpha, beta, listing, launch, choice, release } = setup(t);
     release(beta, '0.1.0');
@@ -141,7 +153,7 @@ test('the default-on leader and Events coexist, exclude personal and unrelated s
     const alerts = await events.service.call('alpha_events_list_event_types');
     assert.match(alerts.text, /alerts.*ticket.created/s);
     for (const answer of [alerts, list]) assert.doesNotMatch(answer.text, /other-queue|tickets:|alpha-events|alpha-tasks/);
-    await quiet(follower.service);
+    assert.deepEqual((await follower.service.joined).tools, []);
     assert.deepEqual(leader.inspector.asked, []);
     assert.deepEqual(leader.service.published.map(t => t.name).sort(), toolNames('alpha_tasks_'));
     assert.equal(leader.service.published.find(t => t.name === 'alpha_tasks_start_task')?.skipPermission, false);
@@ -168,7 +180,7 @@ test('copies elect by version then name, and a noncombining copy has an owner-pr
         const list = await leader.service.call(p.name + '_tasks_list_task_servers');
         assert.match(list.text, /alpha-queue: offers Tasks/);
         assert.match(list.text, /beta-queue: offers Tasks/);
-        await quiet(other.service);
+        assert.deepEqual((await other.service.joined).tools, []);
         await stop();
     }
     write(join(beta.rootPath, 'lib/tasks/bundle.json'), { combine: false });

@@ -159,7 +159,8 @@ export async function installedRows(rpc: DiscoveryRpc | undefined) {
 }
 
 export async function declaredServers(label: string, full: string, rpc: DiscoveryRpc | undefined, owner: InstalledPlugin,
-    home: string, env: NodeJS.ProcessEnv, skipped: Record<string, string> = {}): Promise<Record<string, CopilotUpstream>> {
+    home: string, env: NodeJS.ProcessEnv, skipped: Record<string, string> = {},
+    excluded = new Set<string>()): Promise<Record<string, CopilotUpstream>> {
     const servers: Record<string, CopilotUpstream> = Object.create(null);
     try {
         const configured = await configuredRows(rpc, () => {
@@ -170,7 +171,7 @@ export async function declaredServers(label: string, full: string, rpc: Discover
         const ambiguous = ambiguousNames(configured);
         for (const row of configured) {
             if (!row.enabled || row.source !== 'plugin' || row.sourcePlugin !== owner.name ||
-                typeof row.name !== 'string' || !SERVER_NAME.test(row.name)) continue;
+                typeof row.name !== 'string' || !SERVER_NAME.test(row.name) || excluded.has(row.name)) continue;
             if (ambiguous.has(row.name)) {
                 skipped[row.name] = ambiguousServer(row.name);
                 continue;

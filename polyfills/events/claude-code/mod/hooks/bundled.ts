@@ -291,17 +291,21 @@ function ensureHelper($: BundleHost, isAsked = false, state = services.values().
       // It stopped. By its own choice (nothing to do) or with the session: nothing more. Otherwise
       // watches may be running, so it is started again, a few times at most.
       if (!current || !state.enabled || state.isEnded || state.isStandingBy) return
-      const now = await $.clock.now()
+      // The engine can unload a hook before its child stream closes. At that
+      // point clock calls are refused and there is no session to restart in.
+      let now: number
+      try { now = await $.clock.now() } catch { return }
+      if (!state.enabled || state.isEnded || state.helper || state.isStandingBy) return
       state.restarts = state.restarts.filter((at) => now - at < 10 * 60 * 1000)
       if (state.restarts.length >= 5) return debug($, 'the helper keeps stopping; not starting it again until a tool is called')
       state.restarts.push(now)
       // After a moment: at exit Claude Code stops the helper before it says the session has ended.
       $.clock.after(1000 * 2 ** (state.restarts.length - 1), () => {
-        if (!state.enabled || state.isEnded) return
+        if (!state.enabled || state.isEnded || state.helper || state.isStandingBy) return
         debug($, 'the helper stopped by itself; starting it again')
         void ensureHelper($, false, state).catch(() => {})
       })
-    })()
+    })().catch(reject)
   })
   state.helper = starting
   // A helper that never became ready is forgotten, so the next call tries again.
@@ -539,7 +543,7 @@ const bundle = createBundle(events, {
 })
 
 export function registerHooks(on: On) { registerBundle(on, bundle) }
-export function sessionPlugins(names: readonly string[]) { bundle.sessionPlugins(names) }
+export function sessionPlugins(names: readonly string[], inventory?: import('./kit/bundle').StartupInventory) { bundle.sessionPlugins(names, inventory) }
 
 /** Single-copy entry, equivalent to registerEvents(on, 'bundled') in the owner's plugin. */
 export function register(on: On, _options?: PluginOptions) {
@@ -547,7 +551,7 @@ export function register(on: On, _options?: PluginOptions) {
   on('engine.*', {}, (_, e, next) => {
     if (next.is('engine.create', e)) sessionPlugins(e.plugins)
     return next(e)
-  })
+  }).catch((_, e, next) => next(e))
 }
 
 export function registerEvents(on: On, scope: 'full' | 'bundled') {

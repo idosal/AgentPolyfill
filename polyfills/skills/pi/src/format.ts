@@ -33,9 +33,9 @@ export function relativeTo(skillUri: string, fileUri: string): string {
 export type ServerNote = { name: string; why: string };
 
 /** Every served skill, for `list_skills`. */
-export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }, prefix = ''): string {
+export function statusText(o: { only?: string; skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }, prefix = ''): string {
     const out: string[] = [];
-    if (!o.servers.length) out.push('None of your MCP servers serves skills over the MCP Skills extension (or none could be connected to for it).');
+    if (!o.servers.length && o.only === undefined) out.push('None of your MCP servers serves skills over the MCP Skills extension (or none could be connected to for it).');
     for (const s of o.servers) {
         const mine = o.skills.filter((l) => l.label === s.name);
         out.push(`MCP server ${q(s.name)}: ${mine.length} skill${mine.length === 1 ? '' : 's'}${s.directoryRead ? ', lists directories' : ''}.`);
@@ -56,7 +56,7 @@ export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { 
     }
     if (o.omitted) out.push(`Pi's skill list holds the first ${o.skills.length - o.omitted} of these; the others are loaded the same way, by server and uri.`);
     if (o.without.length) out.push(`Connected, and not serving skills over the extension: ${o.without.map(q).join(', ')}.`);
-    if (o.skipped.length) out.push(`Not looked at this time, because they did not serve skills when last checked (within a day): ${o.skipped.map(q).join(', ')}.`);
+    if (o.skipped.length) out.push(`Not looked at this time, because they did not serve skills when last checked (retry on demand): ${o.skipped.map(q).join(', ')}.`);
     for (const u of o.unavailable) out.push(`Not used: ${q(u.name)}: ${u.why}.`);
     if (o.servers.length) out.push(`Load a skill with the ${prefix}load_skill tool, giving its server and uri; the user is asked first. A skill a server does not list can be loaded by the URI of its SKILL.md too.`);
     return out.join('\n');

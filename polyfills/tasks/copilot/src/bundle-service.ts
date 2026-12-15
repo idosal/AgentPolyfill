@@ -93,9 +93,9 @@ export async function serveTasks({ home, session, leader, owners, onStop }: Cont
 
     class ScopedTasks extends TaskApp {
         // Polls and cancellations also reuse connections between Copilot tool calls.
-        override async connection(name: string) {
+        override async connection(name: string, refreshTools = false) {
             await refresh();
-            return this.active ? super.connection(name) : undefined;
+            return this.active ? super.connection(name, refreshTools) : undefined;
         }
     }
 

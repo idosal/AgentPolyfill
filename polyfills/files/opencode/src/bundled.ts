@@ -148,7 +148,7 @@ export const withFiles = kit.withServer({
         const args = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
         const snapshot = await catalog(scopes, process.env);
         const source = snapshot.sourceOf(String(args.server));
-        const owner = name === toolNames.list || !source ? scopes[0] : scopes.find(s => s.owner === source.owner);
+        const owner = !source ? scopes[0] : scopes.find(s => s.owner === source.owner);
         if (!owner?.active()) return 'This copy is inactive.';
         const runtime = await owner.service();
         if (!owner.active()) return 'This copy is inactive.';

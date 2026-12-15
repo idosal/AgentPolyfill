@@ -32,7 +32,7 @@ await writeFile(join(outdir, 'package.json'), '{ "type": "module" }\n');
 // A single output argument builds only the full plugin, as when checking its shipped files.
 if (!process.argv[2] || process.argv[3]) {
     const copy = process.argv[3] ? resolve(process.argv[3]) : join(root, 'bundle');
-    await build({ ...options, entryPoints: { helper: 'src/bundled.ts' }, outdir: copy });
+    await build({ ...options, entryPoints: { helper: 'src/launch.ts' }, outdir: copy });
     const { name, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
     await writeFile(join(copy, 'package.json'), JSON.stringify({ name, version, type: 'module' }, null, 2) + '\n');
 }

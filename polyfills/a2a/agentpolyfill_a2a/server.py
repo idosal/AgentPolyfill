@@ -50,6 +50,8 @@ class Adapter:
                 context TEXT NOT NULL, created TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS answers (
                 handle TEXT, question TEXT, PRIMARY KEY(handle, question));
+            CREATE TABLE IF NOT EXISTS unconfirmed (
+                handle TEXT, question TEXT, PRIMARY KEY(handle, question));
         """)
 
         self.foreground = Foreground(self) if antigravity else None
@@ -86,55 +88,58 @@ class Adapter:
             self.db.execute("INSERT INTO tasks VALUES (:handle,:endpoint,:remote,:context,:created)", record)
         return {**snapshot(task, record, self.agent.structured), "resultType": "task"}
 
-    async def update(self, record, responses, *, claim_before_send=False):
+    async def update(self, record, responses, *, reject_replay=False):
         if not isinstance(responses, dict):
             raise AdapterError("Expected inputResponses.")
-        # Different stdio processes can back the same session after a restart.
-        # Serialize the fresh read, reply and receipt across those processes.
+        task = await self.agent.get(record["remote"])
+        if task.id != record["remote"] or task.context_id != record["context"]:
+            raise AdapterError("The agent returned a different task or context.")
+        if task.status.state not in (a2a.TASK_STATE_INPUT_REQUIRED, a2a.TASK_STATE_AUTH_REQUIRED):
+            if reject_replay:
+                raise AdapterError("The agent is no longer waiting for this reply.")
+            return {}
+        q = question(task, self.agent.structured)
+        receipt = (record["handle"], q.key)
+        # A restarted helper can share this database. Claim just this question
+        # before sending, without holding a writer lock across remote requests.
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            task = await self.agent.get(record["remote"])
-            if task.id != record["remote"] or task.context_id != record["context"]:
-                raise AdapterError("The agent returned a different task or context.")
-            if task.status.state not in (a2a.TASK_STATE_INPUT_REQUIRED, a2a.TASK_STATE_AUTH_REQUIRED):
-                if claim_before_send:
-                    raise AdapterError("The agent is no longer waiting for this reply.")
-                return {}
-            q = question(task, self.agent.structured)
-            receipt = (record["handle"], q.key)
-            if (
-                q.key not in responses
-                or self.db.execute("SELECT 1 FROM answers WHERE handle=? AND question=?", receipt).fetchone()
-            ):
-                if claim_before_send:
+            if q.key not in responses or self.db.execute(
+                "SELECT 1 FROM answers WHERE handle=? AND question=?", receipt
+            ).fetchone():
+                if reject_replay:
                     raise AdapterError("The question changed or this answer was already attempted. Check the delegation.")
+                if q.key in responses and self.db.execute(
+                    "SELECT 1 FROM unconfirmed WHERE handle=? AND question=?", receipt
+                ).fetchone():
+                    raise AdapterError("This reply was already attempted but is unconfirmed. Check the delegation.")
                 return {}
             if not isinstance(responses[q.key], dict):
                 raise AdapterError("Expected an elicitation response.")
             reply = q.reply(task, responses[q.key])
-            if reply is not None:
-                if claim_before_send:
-                    # Grok can retry a tool call after a disconnect. Keep the receipt even
-                    # if the peer accepted the reply and its acknowledgement was lost.
-                    self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
-                    self.db.commit()
-                result = await self.agent.send(reply)
-                kind = result.WhichOneof("payload")
-                if kind == "task":
-                    matches = result.task.id == task.id and result.task.context_id == task.context_id
-                elif kind == "message":
-                    matches = result.message.task_id in ("", task.id) and result.message.context_id in (
-                        "",
-                        task.context_id,
-                    )
-                else:
-                    matches = False
-                if not matches:
-                    raise AdapterError(
-                        "The agent did not acknowledge the continuation on the original task.", -32603
-                    )
-            if not claim_before_send or reply is None:
-                self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
+            self.db.execute("INSERT INTO answers VALUES (?,?)", receipt)
+            if reply is None:
+                return {}
+            self.db.execute("INSERT INTO unconfirmed VALUES (?,?)", receipt)
+
+        # A lost acknowledgement is not permission to replay the reply.
+        result = await self.agent.send(reply)
+        kind = result.WhichOneof("payload")
+        if kind == "task":
+            matches = result.task.id == task.id and result.task.context_id == task.context_id
+        elif kind == "message":
+            matches = result.message.task_id in ("", task.id) and result.message.context_id in (
+                "",
+                task.context_id,
+            )
+        else:
+            matches = False
+        if not matches:
+            raise AdapterError(
+                "The agent did not acknowledge the continuation on the original task.", -32603
+            )
+        with self.db:
+            self.db.execute("DELETE FROM unconfirmed WHERE handle=? AND question=?", receipt)
         return {}
 
     async def dispatch(self, method, params):

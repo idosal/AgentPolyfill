@@ -241,7 +241,7 @@ Each owner has its own private files:
   whether its latest call came from Codex's own app (`threads/<session id>/`);
 - each session's events (`sessions/<session id>/`), removed two weeks after
   the last one;
-- the servers found to have no events, for a day;
+- hashed server configurations with a recent negative Events check, reused for one minute;
 - a log, with secrets taken out.
 
 ## What it does not protect against

@@ -1,7 +1,7 @@
 // Codex does not report which plugin supplied an effective MCP server.
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, relative, sep } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { refreshRows } from '../../../events/codex/src/bundle-kit/account.ts';
 import { cachedServerNames, localPluginRows, refusal, type Listing } from '../../../events/codex/src/bundle-kit/inventory.ts';
@@ -109,9 +109,16 @@ export function transportFor(candidate: Candidate, env: NodeJS.ProcessEnv): Tabl
 // A personal copy keeps its name and policy, including an explicit disable.
 export function personalCopy(personal: Table, expected: Table, home: string): boolean {
     if (expected.type === 'streamable_http') return Object.values(personal).some(server => table(server) && server.url === expected.url);
+    // The Codex startup relay must not turn an existing personal declaration
+    // (including a disabled one) into a second, independently eligible server.
+    const args = expected.args;
+    const wrapped = expected.command === 'node' && strings(args) && args.length >= 2 &&
+        typeof expected.cwd === 'string' && resolve(expected.cwd, args[0]!).endsWith(sep + join('lib', 'skills', 'stdio.mjs'));
     return Object.values(personal).some(server => {
-        if (!table(server) || server.command !== expected.command || typeof server.cwd !== 'string' || !server.cwd) return false;
-        if (!isDeepStrictEqual(server.args ?? [], expected.args) || !isDeepStrictEqual(table(server.env) ? { ...server.env } : server.env ?? {}, expected.env)
+        if (!table(server) || typeof server.cwd !== 'string' || !server.cwd) return false;
+        const matches = server.command === expected.command && isDeepStrictEqual(server.args ?? [], args);
+        if (!matches && !(wrapped && server.command === args[1] && isDeepStrictEqual(server.args ?? [], args.slice(2)))) return false;
+        if (!isDeepStrictEqual(table(server.env) ? { ...server.env } : server.env ?? {}, expected.env)
             || !isDeepStrictEqual(server.env_vars ?? [], expected.env_vars)) return false;
         try {
             return realpathSync.native(fromDirectory(home, server.cwd)) === expected.cwd;

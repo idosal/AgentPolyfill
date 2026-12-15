@@ -2,13 +2,13 @@
 // id and the turn's trigger in `_meta`, with Codex's side of elicitation answered by a script. The
 // server it reaches is test/fixture-tasks-server.mjs, written by hand from the specification. The
 // `codex` it would run to wake a session is test/fake-codex.mjs, which records what it was told.
-// Nothing here can find a real Codex or gh: PATH holds only Node's own folder, and HOME is a temp folder.
+// Nothing here can find a real Codex or gh: PATH holds a private directory containing only Node, and HOME is a temp folder.
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, copyFileSync, symlinkSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -22,11 +22,14 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const made: string[] = [];
 export const children: ChildProcess[] = [];
 
-/** The only PATH a test process gets: Node's own folder. */
-export const TEST_PATH = dirname(process.execPath);
+// Global CLI installs can live beside Node. Never expose that directory to a test server.
+export const TEST_PATH = mkdtempSync(join(tmpdir(), 'mcp-tasks-node-'));
+made.push(TEST_PATH);
+if (process.platform === 'win32') copyFileSync(process.execPath, join(TEST_PATH, 'node.exe'));
+else symlinkSync(process.execPath, join(TEST_PATH, 'node'));
 /** No program a test runs can find the owner's agent CLIs or gh: checked, not assumed. */
 export function assertNoOwnersTools(path = TEST_PATH): void {
-    for (const dir of path.split(':'))
+    for (const dir of path.split(delimiter))
         for (const tool of ['codex', 'gh', 'claude', 'copilot', 'opencode', 'pi', 'grok', 'muse'])
             try {
                 accessSync(join(dir, tool), constants.X_OK);

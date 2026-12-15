@@ -10,6 +10,8 @@ import { FilesApp, mergeServerTables, TOOLS, type TargetMemory } from '../../cor
 import { DEFAULT_TOOL_NAMES } from '../../core/src/identity.ts';
 import { keepSecret, settings } from '../../core/src/settings.ts';
 import marker from '../bundle/version.json' with { type: 'json' };
+import { filesEvent, type FileOffer } from '../../../events/pi/src/task-output.ts';
+import type { ExtensionToolContext } from '@earendil-works/pi-coding-agent';
 import { askPi } from './ask.ts';
 import { isUsable } from './tools.ts';
 
@@ -93,6 +95,29 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], context: Extensi
         return app;
     }
 
+    const offFiles = pi.events.on(filesEvent, data => {
+        const offer = data as FileOffer<ExtensionToolContext>;
+        const owner = owners.find(o => o.id === offer.owner);
+        if (!owner || offer.save || offer.session !== context.sessionManager.getSessionId()) return;
+        const name = Object.keys(table.servers).find(label => {
+            const source = sourceOf(label);
+            return source?.owner === owner.name && source.name === offer.server;
+        });
+        if (!name) return;
+        const allowed = () => !stopped.signal.aborted && piConfig.piRunsMcp(pi.getCommands()) &&
+            offer.matches(ownerTable(owner, context).servers[name]);
+        if (!allowed()) return;
+        offer.save = ({context: ctx, tool, result, claim, signal: caller}) => {
+            const signal = caller ? AbortSignal.any([caller, stopped.signal]) : stopped.signal;
+            return appFor(owner, ownerTable(owner, ctx)).saveTaskFiles(name, tool, result, claim, {
+                ask:askPi(ctx, signal), signal, meta:{}, revision:'2025-11-25', serverAllowed:allowed,
+                toolAllowed(_, tool, listed) {
+                    const known = pi.getAllTools().filter(t => t.sourceInfo.path === 'builtin:mcp' && t.exposure !== 'hidden' && t.namespace?.aliases?.includes(offer.server));
+                    return isUsable(offer.server, tool, listed, key => known.some(t => t.name === key) && ctx.tools.some(t => t.name === key));
+                }
+            });
+        };
+    });
     const specs = appFor(owners[0]!, ownerTable(owners[0]!, context)).tools();
     const tools: ToolDefinition[] = specs.map(spec => ({
         name: spec.name.slice(prefix.length), label: spec.title ?? spec.name, description: spec.description,
@@ -116,7 +141,7 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], context: Extensi
                         isDeepStrictEqual(ownerTable(owner, ctx).servers[server], scoped.servers[server])
                 });
             };
-            if (spec.name === names.list) {
+            if (spec.name === names.list && args.server === undefined) {
                 return present(await Promise.all(owners.map(async owner => {
                     const answer = await call(owner);
                     return { ...answer, text: owner.name + '\n' + answer.text };
@@ -129,6 +154,7 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], context: Extensi
         }
     }));
     return { tools, async stop() {
+        offFiles();
         stopped.abort();
         await Promise.all([...apps].map(app => app.stop()));
     } };

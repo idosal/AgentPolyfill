@@ -49,6 +49,7 @@ async function session(home: string, owner: string, {
     const hash = createHash('sha256').update(owner + '@local').digest('hex').slice(0, 12);
     const save = () => writeFileSync(join(storeDir, owner + '_local-' + hash + '.json'), JSON.stringify(Object.fromEntries(store)));
     const procEnv = { CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: String(process.pid) };
+    let listings = 0;
     const host = {
         ...fake.host, plugin: { name: owner, root }, env: { get: async (key: string) => env[key] },
         fs: {
@@ -65,6 +66,7 @@ async function session(home: string, owner: string, {
         process: { ...fake.host.process, hookEnv: async () => procEnv,
             async run(argv: string[], init?: { stdin?: string; cwd?: string }) {
                 if (argv[0] === 'claude') {
+                    listings++;
                     const rows = readdirSync(home).filter(n => existsSync(join(home, n, '.claude-plugin/plugin.json')))
                         .map(n => ({ id: n + '@local', enabled: true, installPath: join(home, n) }));
                     return { exitCode: 0, stdout: JSON.stringify(rows) };
@@ -102,7 +104,7 @@ async function session(home: string, owner: string, {
         const answer = await dispatch('tool.run', { tool: 'mcp__' + owner + '__describe_card' }) as { result: string };
         return JSON.parse(answer.result);
     };
-    return { ...fake, hooks, dispatch, command, start, end, settled, cardCall, store, data };
+    return { ...fake, listings: () => listings, hooks, dispatch, command, start, end, settled, cardCall, store, data };
 }
 
 test('the consumer command checks missing, modified and extra files without changing the copy', t => {
@@ -149,6 +151,7 @@ test('both copies serve their own tools and commands under the shared observer',
     }
     await both.start();
     await Promise.all([both.settled(), both.command('events', '')]);
+    assert.equal(both.listings(), 1);
     assert.equal(both.registered.length, 7);
     assert.deepEqual(both.commands.sort(), ['weather-cards', 'weather-events']);
     // The kit joins with / as Claude Code's hook runtime does.

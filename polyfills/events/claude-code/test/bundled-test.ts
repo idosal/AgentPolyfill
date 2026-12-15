@@ -242,6 +242,7 @@ test('missing settings and ask false serve immediately without a question', asyn
         const host = await consentSession('weather', settings, new Map());
         assert.equal(host.questions.length, 0);
         assert.equal(host.registered.length, 6);
+        assert.deepEqual([...host.visibility.values()], Array(6).fill(undefined));
     }
 });
 
@@ -336,11 +337,22 @@ test('only a person can reopen the question and reverse the saved choice', async
     const unattended = await consentSession('ships', '{"ask":true}', store, { interactive: false });
     assert.deepEqual([unattended.questions.length, unattended.registered.length, unattended.spawned.length], [0, 0, 0]);
     await next.change('bridge');
-    next.answer('Not now');
+    assert.deepEqual(next.questions.at(-1)!.options, ['Turn off', 'Turn on']);
+    next.answer('Turn off');
     await next.flush();
     assert.ok(next.routes.includes('/stop'), 'reversing approval stops the running helper');
 
     assert.equal((await consentSession('ships', '{"ask":true}', store)).registered.length, 0);
+});
+
+test('a default-on publisher also has an interactive preference command', async () => {
+    const host = await consentSession('ships', '{}', new Map());
+    assert.equal(host.questions.length, 0);
+    await host.change('composer');
+    assert.deepEqual(host.questions[0]!.options, ['Turn off', 'Turn on']);
+    host.answer('Turn off');
+    await host.flush();
+    assert.ok(host.routes.includes('/stop'));
 });
 
 test('a failed preference write cannot start Events or prevent a local shutdown', async () => {
@@ -356,9 +368,13 @@ test('a failed preference write cannot start Events or prevent a local shutdown'
     host.answer('Turn on');
     await host.flush();
     assert.equal(host.spawned.length, 1);
-    fail = true;
     await host.change('composer');
     host.dismiss();
+    await host.flush();
+    assert.ok(!host.routes.includes('/stop'), 'closing the dialog keeps the existing preference');
+    fail = true;
+    await host.change('composer');
+    host.answer('Turn off');
     await host.flush();
     assert.ok(host.routes.includes('/stop'));
 });

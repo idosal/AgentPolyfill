@@ -57,8 +57,9 @@ function serve(pi: ExtensionAPI, scopes: readonly OwnerScope[], ctx: ExtensionCo
     const viewer = createViewer(pi, group.bridge, snapshot, prefix, helper);
     viewer.start(ctx);
     const off = pi.on('input', async (event, ctx) => {
-        if (ctx.mode === 'tui' && event.source !== 'extension' && event.text.trim() === prefix + viewer.tool.name) {
-            await viewer.open(ctx);
+        const [name, id, extra] = event.text.trim().split(/\s+/);
+        if (ctx.mode === 'tui' && event.source !== 'extension' && name === prefix + viewer.tool.name && !extra && (!id || /^(last|[a-f0-9]{8})$/.test(id))) {
+            await viewer.open(ctx, undefined, undefined, id);
             return {action:'handled'};
         }
     });
@@ -85,6 +86,9 @@ export function registerAppsCopy(pi: ExtensionAPI, entry: string, load: () => Ro
         }
         if (!router) return; // A released full extension already owns the runtime.
         pi.on('session_start', () => {
+            const setup = { pending: false };
+            pi.events.emit('agentpolyfill.apps.pi.setup.v1', setup);
+            if (setup.pending) return;
             // An older full registers its command during loading and its tool later in startup.
             if (pi.getCommands().some(cmd => cmd.name === 'mcp-app' && packageOf(cmd.sourceInfo.path)?.name === appsFamily.full)) {
                 announceFull<ExtensionContext>(pi, appsFamily);

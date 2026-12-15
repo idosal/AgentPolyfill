@@ -1,7 +1,7 @@
 // The choice belongs to the installed owner across versions and state overrides.
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readSync, mkdirSync, mkdtempSync, lstatSync, readdirSync, renameSync, unlinkSync, rmdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { readSettings } from '../../../core/src/bundle/settings.ts';
 import type { Family } from '../../../core/src/bundle/family.ts';
 import { stateDirectories } from './state.ts';
@@ -39,6 +39,24 @@ export function choiceForm(message: string, modernForm: boolean, confirm = 'Turn
 export function createChoices(family: Family) {
     function onNotice(name: string, entry: string): string {
         return `${family.label} is on for ${name}. To turn it off, run ${choiceCommand(entry, 'off')}.`;
+    }
+
+    /** One actionable line per layout, without repeating local cache paths for every owner. */
+    function noticesFor(members: {id: string; name: string; root: string; defaultEntry?: string}[], notified: Set<string>): string {
+        const groups = new Map<string, string[]>();
+        for (const {id, name, root, defaultEntry} of members) {
+            if (!defaultEntry || notified.has(id)) continue;
+            notified.add(id);
+            const path = relative(root, defaultEntry);
+            const command = path.split(sep).every(p => /^[a-zA-Z0-9_.-]+$/.test(p) && p !== '..')
+                ? 'In the installed plugin folder, run ' + choiceCommand(path, 'off')
+                : 'Run ' + choiceCommand(defaultEntry, 'off');
+            const names = groups.get(command) ?? [];
+            names.push(name);
+            groups.set(command, names);
+        }
+        return [...groups].map(([command, names]) =>
+            `${family.label} is on for ${names.join(', ')}. ${command} to disable it there.`).join('\n');
     }
 
     function bundleSettings(entry: string): { ask: boolean; combine: boolean } {
@@ -165,5 +183,5 @@ export function createChoices(family: Family) {
         };
     }
 
-    return { bundleSettings, choiceFile, choice, setChoice, resetChoice, requestChoice, onNotice, pendingChoice };
+    return { bundleSettings, choiceFile, choice, setChoice, resetChoice, requestChoice, onNotice, noticesFor, pendingChoice };
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,6 +10,16 @@ import { openRenderer } from '../renderer.mjs';
 
 test('every shipped file and the manifest match a fresh build', () => {
     execFileSync(process.execPath, [fileURLToPath(new URL('../build.mjs', import.meta.url)),'--check']);
+});
+
+test('the portable driver stays compact and can initialize offline in a fresh process', () => {
+    const driver = new URL('../bundle/renderer/playwright/', import.meta.url);
+    const bytes = ['coreBundle.js', 'utilsBundle.js'].reduce((n, name) =>
+        n + statSync(new URL('lib/' + name, driver)).size, 0);
+    assert.ok(bytes <= 4.25 * 1024 * 1024, 'Playwright driver size: ' + bytes);
+    const code = 'const {chromium} = await import(' + JSON.stringify(new URL('index.mjs', driver).href) +
+        '); console.log(chromium.name()); if (!chromium.executablePath()) process.exitCode = 1';
+    assert.equal(execFileSync(process.execPath, ['--input-type=module', '-e', code], {encoding:'utf8'}).trim(), 'chromium');
 });
 
 test('the relocated helper and its Playwright driver render a reviewed frame with local Chrome', async t => {

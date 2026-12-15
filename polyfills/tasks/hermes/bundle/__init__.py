@@ -8,13 +8,14 @@ TASK_ACTIONS = {"servers": "list_task_servers", "list": "list_tasks", "start": "
                 "get": "get_task", "result": "get_task_result", "input": "provide_task_input", "cancel": "cancel_task"}
 _TASK = {"type": "object", "properties": {"task": {"type": "string", "description": "This session's task ID (t-…)."}},
          "required": ["task"]}
+_SERVERS = {"type": "object", "properties": {"server": {"type": "string", "description": "Check only this MCP server."}}}
 _EMPTY = {"type": "object", "properties": {}}
 _START = {"type": "object", "properties": {
     "server": {"type": "string", "description": "The configured MCP server name."},
     "tool": {"type": "string", "description": "The server tool to start."},
     "arguments": {"type": "object", "description": "Arguments for the server tool."}}, "required": ["server", "tool"]}
 TASK_TOOLS = (
-    ("list_task_servers", "List MCP servers that offer Tasks, their tools, and why other servers were skipped.", _EMPTY),
+    ("list_task_servers", "List MCP servers that offer Tasks, their tools, and why other servers were skipped.", _SERVERS),
     ("start_task", "Ask the user to approve the server, tool and arguments, then start the tool. Returns its immediate result or a local task ID.", _START),
     ("list_tasks", "List tasks started in this session and their latest status.", _EMPTY),
     ("get_task", "Check a task's status and whether it needs input.", _TASK),
@@ -208,7 +209,7 @@ class Member(kit.Member):
             publication.tasks.resume(key)
 
     def slash(self, raw_args, **turn):
-        if not raw_args.strip():
+        if raw_args.strip() in ("", "status", "preference"):
             return super().slash(raw_args, **turn)
         if self.group is None:
             return self.unavailable_reason()

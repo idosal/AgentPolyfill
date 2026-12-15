@@ -15,6 +15,7 @@ export type RunnerOptions = {
     connection: (server: string) => Promise<TasksConnection | undefined>;
     /** Something changed that the session should be told about (a record's `announce` is set). */
     onAnnounce: (t: TaskRecord) => void;
+    onChange?: (record: TaskRecord) => void;
     log?: (s: string) => void;
     now?: () => number;
     minPollMs?: number;
@@ -31,6 +32,7 @@ export class TaskRunner {
     readonly #o: RunnerOptions;
     readonly #timers = new Map<string, NodeJS.Timeout>();
     readonly #failures = new Map<string, number>();
+    readonly #polls = new Map<string, Promise<TaskRecord | undefined>>();
     #stopped = false;
 
     constructor(o: RunnerOptions) {
@@ -65,13 +67,29 @@ export class TaskRunner {
     stopPolling(id: string): void {
         clearTimeout(this.#timers.get(id));
         this.#timers.delete(id);
+        this.#polls.delete(id);
+        this.#failures.delete(id);
     }
 
     /** One `tasks/get` for a task, and what follows from the answer. */
-    async poll(id: string): Promise<TaskRecord | undefined> {
-        if (this.#stopped) return;
+    poll(id: string): Promise<TaskRecord | undefined> {
+        if (this.#stopped) return Promise.resolve(undefined);
+        const pending = this.#polls.get(id);
+        if (pending) return pending;
+        clearTimeout(this.#timers.get(id));
         this.#timers.delete(id);
+        // A cancellation or shutdown can invalidate the read while either request is pending.
+        const current = (): boolean => this.#polls.get(id) === poll;
+        const poll = Promise.resolve().then(() => this.#read(id, current)).finally(() => {
+            if (current()) this.#polls.delete(id);
+        });
+        this.#polls.set(id, poll);
+        return poll;
+    }
+
+    async #read(id: string, current: () => boolean): Promise<TaskRecord | undefined> {
         const store = this.#o.store;
+        if (!current()) return store.get(id);
         store.reload();
         const t = store.get(id);
         if (!t || t.outcome !== 'open') return t;
@@ -81,8 +99,15 @@ export class TaskRunner {
             log('its time to live has passed with no result');
             return this.#finish(t, 'expired');
         }
+        const stillOpen = () => {
+            if (!current()) return false;
+            store.reload();
+            const latest = store.get(id);
+            return latest?.outcome === 'open' && latest.taskId === t.taskId &&
+                latest.server === t.server && latest.startedAt === t.startedAt && latest.fingerprint === t.fingerprint;
+        };
         const conn = await this.#o.connection(t.server);
-        if (this.#stopped) return;
+        if (!stillOpen()) return store.get(id);
         if (!conn) return this.#retry(t, 'the server could not be reached');
         // The task belongs to the server it started on: if that name now leads somewhere else, the task id
         // (which may be a bearer token) is not sent there.
@@ -94,14 +119,14 @@ export class TaskRunner {
         try {
             answer = await conn.getTask(t.taskId, t.status);
         } catch (e) {
-            if (this.#stopped) return;
+            if (!stillOpen()) return store.get(id);
             if (e instanceof ServerError && e.code === -32602) {
                 log('the server no longer knows this task');
                 return this.#finish(t, 'gone');
             }
             return this.#retry(t, describeError(e));
         }
-        if (this.#stopped) return;
+        if (!stillOpen()) return store.get(id);
         this.#failures.delete(id);
         if ('invalid' in answer) {
             log(`refused the server's answer: ${answer.invalid}`);
@@ -112,6 +137,7 @@ export class TaskRunner {
             return this.#finish(t, 'refused', 'its questions were larger than this plugin takes (256 KB)');
         }
         const before = t.status;
+        const message = t.statusMessage;
         let told = false;
         const updated = store.update(id, (r) => {
             r.status = answer.status;
@@ -138,6 +164,7 @@ export class TaskRunner {
             }
         })!;
         if (before !== updated.status) log(`${before} \u2192 ${updated.status}`);
+        if (before !== updated.status || message !== updated.statusMessage) this.#o.onChange?.(updated);
         if (told) this.#o.onAnnounce(updated);
         if (updated.outcome === 'open') this.schedule(id);
         return updated;
@@ -159,6 +186,7 @@ export class TaskRunner {
             x.checkedAt = new Date(this.#now).toISOString();
             if (why) x.refused = why;
         })!;
+        this.#o.onChange?.(r);
         this.#o.onAnnounce(r);
         return r;
     }
@@ -167,6 +195,8 @@ export class TaskRunner {
         this.#stopped = true;
         for (const t of this.#timers.values()) clearTimeout(t);
         this.#timers.clear();
+        this.#polls.clear();
+        this.#failures.clear();
     }
 }
 

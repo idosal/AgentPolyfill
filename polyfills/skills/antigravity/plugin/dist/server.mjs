@@ -8057,6 +8057,10 @@ var VerificationError = class extends LocalError {
   }
 };
 var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function checkCursor(seen, cursor) {
+  if (cursor.length > 8192 || seen.has(cursor)) throw new LocalError("The server returned an oversized or repeated Skills cursor.");
+  seen.add(cursor);
+}
 function declarationOf(wire) {
   const caps = wire.capabilities;
   const ext = isObject(caps?.extensions) ? caps.extensions[SKILLS_EXTENSION] : void 0;
@@ -8265,6 +8269,18 @@ var SkillsHost = class {
     this.#wire = wire;
     this.#o = { now: Date.now, maxPages: 64, maxEntries: 2e3, cacheBytes: 64 * 1024 * 1024, requestTimeoutMs: 6e4, ...options };
   }
+  // A label may be reconnected, including to the very same Wire after sign-in.
+  // Check both identities before publishing an asynchronous result.
+  #epochs = /* @__PURE__ */ new Map();
+  #listing = /* @__PURE__ */ new Map();
+  #guard(label, wire) {
+    const epoch = this.#epochs.get(label) ?? {};
+    this.#epochs.set(label, epoch);
+    return () => {
+      if (this.#epochs.get(label) !== epoch || this.#wire(label) !== wire)
+        throw new LocalError("The Skills connection changed. List its skills again.");
+    };
+  }
   #declared(label) {
     const wire = this.#wire(label);
     if (!wire) throw new LocalError(`no MCP server named ${JSON.stringify(label)} is connected for skills`);
@@ -8283,6 +8299,17 @@ var SkillsHost = class {
   async list(label) {
     const wire = this.#wire(label);
     if (!wire || !declarationOf(wire).declared) return { skills: [], refused: [] };
+    const pending = this.#listing.get(label);
+    if (pending?.wire === wire) return pending.result;
+    const result = this.#list(label, wire).finally(() => {
+      if (this.#listing.get(label)?.result === result) this.#listing.delete(label);
+    });
+    this.#listing.set(label, { wire, result });
+    return result;
+  }
+  async #list(label, wire) {
+    const check = this.#guard(label, wire);
+    const seen = /* @__PURE__ */ new Set();
     const now = this.#o.now();
     const raw = [];
     let ttlMs = 0;
@@ -8290,13 +8317,16 @@ var SkillsHost = class {
     let more = false;
     for (let page = 0; page < this.#o.maxPages; page++) {
       const r = await this.#request(wire, "skills/list", cursor === void 0 ? {} : { cursor });
+      check();
       if (r.resultType !== void 0 && r.resultType !== "complete") throw new LocalError("the server answered skills/list with something other than a complete result");
       if (!Array.isArray(r.skills)) throw new LocalError("the server answered skills/list without a list of skills");
-      raw.push(...r.skills);
+      const remaining = this.#o.maxEntries - raw.length;
+      raw.push(...r.skills.slice(0, remaining));
       if (page === 0) ttlMs = typeof r.ttlMs === "number" && r.ttlMs >= 0 ? r.ttlMs : 0;
       cursor = typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : void 0;
-      more = cursor !== void 0;
-      if (!more || raw.length >= this.#o.maxEntries) break;
+      more = cursor !== void 0 || r.skills.length > remaining;
+      if (!cursor || raw.length >= this.#o.maxEntries) break;
+      checkCursor(seen, cursor);
     }
     const refused = [];
     const checked = raw.slice(0, this.#o.maxEntries).map(checkEntry);
@@ -8322,6 +8352,8 @@ var SkillsHost = class {
   }
   /** Forgets a server: its registry entries, held entries and cached files. */
   forget(label) {
+    this.#epochs.delete(label);
+    this.#listing.delete(label);
     for (const map of [this.#registry, this.#held]) for (const key of [...map.keys()]) if (key.startsWith(`${label}
 `)) map.delete(key);
     for (const [key, kept] of [...this.#cache]) {
@@ -8337,6 +8369,7 @@ var SkillsHost = class {
   /** "Getting a Skill": the current entry for one skill by the URI of its `SKILL.md`, listed or not. */
   async get(label, uri) {
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (rootOf(uri) === void 0) throw new LocalError("that is not the URI of a SKILL.md");
     let r;
     try {
@@ -8346,6 +8379,7 @@ var SkillsHost = class {
       throw new LocalError(`the skill's entry could not be read from ${JSON.stringify(label)}: ${describeError(e)}`);
     }
     if (r.resultType !== void 0 && r.resultType !== "complete") throw new LocalError("the server answered skills/get with something other than a complete result");
+    check();
     const c = checkEntry(r.skill);
     if ("invalid" in c) throw new LocalError(`the server's entry for that skill is not valid (${c.invalid}), so it is not loaded`);
     if (c.entry.uri !== uri) throw new LocalError("the server answered skills/get with the entry of another skill");
@@ -8369,8 +8403,11 @@ ${resource.uri}
 ${resource.digest}`;
     const kept = this.#cache.get(cacheKey);
     if (kept) return kept;
+    const check = this.#guard(wire.label, wire);
     const content = await this.#read(wire, resource.uri);
     await verifyFile(resource, content.bytes);
+    check();
+    if (this.#cache.has(cacheKey)) return content;
     if (content.bytes.length <= this.#o.cacheBytes) {
       while (this.#cached + content.bytes.length > this.#o.cacheBytes) {
         const oldest = this.#cache.entries().next().value;
@@ -8413,6 +8450,7 @@ ${resource.digest}`;
    */
   async load(label, uri, o = {}) {
     const { wire, directoryRead } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (rootOf(uri) === void 0) throw new LocalError("that is not the URI of a SKILL.md; a skill is loaded by the URI of its SKILL.md");
     const key = keyOf(label, uri);
     const kept = this.#shown?.key === key ? this.#shown : void 0;
@@ -8431,20 +8469,25 @@ ${resource.digest}`;
       if (o.expect !== void 0 && await manifestHash(l.entry) !== o.expect) throw new LocalError(CHANGED_SINCE_ASKED);
     };
     await approved(listed);
+    check();
     let loaded;
     try {
       loaded = await this.#loadFrom(wire, listed);
     } catch (e) {
+      check();
       if (!(e instanceof VerificationError) || listed !== known) throw e;
       listed = await this.get(label, uri).catch(() => {
         throw e;
       });
       await approved(listed);
+      check();
       loaded = await this.#loadFrom(wire, listed);
     }
     if (o.shown && (!loaded.isVerified || await manifestHash(listed.entry) !== o.expect)) throw new LocalError(NOT_AS_SHOWN);
+    const hash2 = await manifestHash(listed.entry);
+    check();
     this.#held.set(key, { label, entry: listed.entry, loadedAt: this.#o.now(), retrieved: loaded.retrieved });
-    return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash: await manifestHash(listed.entry) };
+    return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash: hash2 };
   }
   /**
    * The current entry for a skill, to put it to the user before it is loaded: from the registry
@@ -8464,9 +8507,13 @@ ${resource.digest}`;
    */
   async preview(label, uri, o = {}) {
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     const listed = await this.entry(label, uri);
+    check();
     const loaded = await this.#loadFrom(wire, listed);
-    if (o.keep) this.#shown = { key: keyOf(label, uri), hash: await manifestHash(listed.entry), listed, loaded: loaded.isVerified ? void 0 : loaded };
+    const hash2 = o.keep ? await manifestHash(listed.entry) : void 0;
+    check();
+    if (o.keep) this.#shown = { key: keyOf(label, uri), hash: hash2, listed, loaded: loaded.isVerified ? void 0 : loaded };
     return { entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified };
   }
   /** The skills this session is acting on, each with the entry it was loaded from. */
@@ -8493,6 +8540,7 @@ ${resource.digest}`;
   async readFile(label, skillUri, ref) {
     const held = this.#heldEntry(label, skillUri);
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     const { entry } = held;
     const target = resolveRef(entry.uri, ref);
     if (target === rootOf(entry.uri)) throw new LocalError("that is the skill's directory, not a file");
@@ -8500,6 +8548,7 @@ ${resource.digest}`;
     if (entry.resources === "dynamic") {
       if (held.retrieved >= LIMITS.bytes) throw new LocalError(`no more of this skill is read: ${LIMITS.bytes} bytes of it have been retrieved, the most a skill may hold`);
       const content2 = await this.#read(wire, target);
+      check();
       held.retrieved += content2.bytes.length;
       if (held.retrieved > LIMITS.bytes) throw new LocalError(`this file is not used: with it, more than ${LIMITS.bytes} bytes of the skill would have been retrieved, the most a skill may hold`);
       return { label, skillUri, uri: target, mimeType: content2.mimeType, text: textOf(content2), size: content2.bytes.length, isVerified: false, isNestedSkill };
@@ -8510,6 +8559,7 @@ ${resource.digest}`;
       throw new VerificationError("unlisted", target, `${shown(target)} is not a file of this skill as it was loaded. If the skill refers to it, the skill has changed on the server since: load the skill again to use its current version`);
     }
     const content = await this.#verified(wire, matches[0]);
+    check();
     return { label, skillUri, uri: matches[0].uri, mimeType: content.mimeType, text: textOf(content), size: content.bytes.length, isVerified: true, isNestedSkill };
   }
   /**
@@ -8538,8 +8588,10 @@ ${resource.digest}`;
       return { uri: dir, children: [...children2.values()], fromEntry: true };
     }
     const { wire, directoryRead } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (!directoryRead) throw new LocalError(`the MCP server ${JSON.stringify(label)} has not declared that it lists directories, and this skill publishes no list of its files, so its directories cannot be listed`);
     const children = [];
+    const seen = /* @__PURE__ */ new Set();
     let cursor;
     for (let page = 0; page < this.#o.maxPages; page++) {
       let r;
@@ -8548,6 +8600,7 @@ ${resource.digest}`;
       } catch (e) {
         throw new LocalError(errorCode(e) === -32602 ? "the server says that is not a directory it serves" : `the directory could not be read: ${describeError(e)}`);
       }
+      check();
       if (!Array.isArray(r.resources)) throw new LocalError("the server answered the directory read without a list");
       for (const c of r.resources) {
         if (!isObject(c) || typeof c.uri !== "string" || !c.uri.startsWith(`${dir}/`) || c.uri.slice(dir.length + 1).includes("/") || c.uri.length > 2048 || NOT_URI_TEXT.test(c.uri)) continue;
@@ -8556,6 +8609,7 @@ ${resource.digest}`;
       }
       cursor = typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : void 0;
       if (cursor === void 0 || children.length >= 2e3) break;
+      checkCursor(seen, cursor);
     }
     return { uri: dir, children, fromEntry: false };
   }
@@ -8929,12 +8983,85 @@ async function runStop(dir) {
   process.exitCode = 0;
 }
 
+// polyfills/events/core/src/bundle/discovery.ts
+import { createHash as createHash2 } from "node:crypto";
+function discoveryKey(config2) {
+  return createHash2("sha256").update(JSON.stringify(config2)).digest("hex");
+}
+var DiscoveryRetry = class {
+  #records = /* @__PURE__ */ new Map();
+  blocked(name, identity, now = performance.now()) {
+    const record2 = this.#records.get(name);
+    if (!record2) return false;
+    if (record2.identity !== identity || now < record2.at) {
+      this.clear(name);
+      return false;
+    }
+    return now - record2.at < record2.wait;
+  }
+  miss(name, identity, at = performance.now()) {
+    const prior = this.#records.get(name);
+    const wait = prior?.identity === identity && at >= prior.at ? Math.min(3e5, prior.wait * 2) : 6e4;
+    this.#records.set(name, { identity, at, wait });
+  }
+  clear(name) {
+    this.#records.delete(name);
+  }
+};
+async function waitForDiscovery(work, budget = 1500) {
+  let timer;
+  try {
+    await Promise.race([work, new Promise((resolve2) => {
+      timer = setTimeout(resolve2, budget);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// polyfills/skills/core/src/discovery.ts
+var RECHECK_MS = 6e4;
+var SkillChecks = class {
+  eligible = /* @__PURE__ */ new Set();
+  pending = /* @__PURE__ */ new Map();
+  retry = new DiscoveryRetry();
+  run(name, fn) {
+    const joining = this.pending.get(name);
+    if (joining) return joining;
+    const work = Promise.resolve().then(fn).finally(() => this.pending.delete(name));
+    this.pending.set(name, work);
+    return work;
+  }
+  async list(only, fn) {
+    const names2 = only === void 0 ? [...this.eligible] : this.eligible.has(only) ? [only] : [];
+    const work = Promise.all(names2.map((name) => this.run(name, () => fn(name))));
+    if (only !== void 0) await work;
+    else await waitForDiscovery(work);
+    return this.progress(only);
+  }
+  progress(only) {
+    const names2 = [...this.pending.keys()].filter((name) => only === void 0 || name === only);
+    return names2.length ? "Still checking " + names2.map((name) => JSON.stringify(name)).join(", ") + ". List skills again for updates." : "";
+  }
+  clearNotes(name, app) {
+    for (const list of [app.without, app.skipped ?? []]) {
+      const i = list.indexOf(name);
+      if (i >= 0) list.splice(i, 1);
+    }
+    for (let i = app.unavailable.length - 1; i >= 0; i--) if (app.unavailable[i].name === name) app.unavailable.splice(i, 1);
+  }
+};
+function partialStatus(status, pending) {
+  if (!pending) return status;
+  return [status.replace(/^None of your (?:configured )?MCP servers[^\n]*\n?/, ""), pending].filter(Boolean).join("\n");
+}
+
 // polyfills/skills/antigravity/src/app.ts
 import { join as join9 } from "node:path";
 
 // polyfills/skills/core/src/wire.ts
 import { spawn as spawn2 } from "node:child_process";
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 
 // polyfills/skills/core/node_modules/@modelcontextprotocol/client/dist/chunk-DYPzFuB5.mjs
 var __create2 = Object.create;
@@ -33279,6 +33406,61 @@ var StdioClientTransport = class {
   }
 };
 
+// polyfills/events/core/src/bundle/local-opening.ts
+var LocalOpening = class {
+  #pipe;
+  #cancelled = false;
+  own(pipe2) {
+    this.#pipe = pipe2;
+  }
+  async cancel() {
+    this.#cancelled = true;
+    await this.#dispose();
+  }
+  async #dispose() {
+    const pipe2 = this.#pipe;
+    this.#pipe = void 0;
+    await pipe2?.close().catch(() => {
+    });
+  }
+  async run(timeoutMs, open2) {
+    this.#cancelled = false;
+    const until = performance.now() + timeoutMs;
+    try {
+      try {
+        await open2("auto", timeoutMs);
+      } catch (error2) {
+        await this.#dispose();
+        const remaining = Math.floor(until - performance.now());
+        if (this.#cancelled || remaining <= 0 || !(error2 instanceof Error) || !("code" in error2) || error2.code !== "ERA_NEGOTIATION_FAILED" || !error2.message.startsWith("Version negotiation failed: the connection closed during the server/discover probe")) throw error2;
+        await open2("legacy", remaining);
+      }
+      if (this.#cancelled) throw Error("The connection was closed during startup.");
+      this.#pipe = void 0;
+    } finally {
+      if (this.#pipe) await this.#dispose();
+    }
+  }
+};
+function watchCapabilities(transport2, capture) {
+  let inner = transport2.onmessage;
+  Object.defineProperty(transport2, "onmessage", {
+    configurable: true,
+    get() {
+      const bound = inner;
+      if (!bound) return void 0;
+      return (msg, extra) => {
+        const caps = msg.result?.capabilities;
+        if (caps && typeof caps === "object" && !Array.isArray(caps)) capture(caps);
+        bound(msg, extra);
+      };
+    },
+    set(fn) {
+      inner = fn;
+    }
+  });
+}
+
 // polyfills/skills/core/src/upstream.ts
 function isHttp(cfg) {
   return typeof cfg.url === "string";
@@ -33361,8 +33543,10 @@ async function runHeadersHelper(helper, name, url2, env = process.env) {
 }
 function fingerprintOf(cfg) {
   const id = isHttp(cfg) ? { url: cfg.url } : { command: cfg.command, args: cfg.args ?? [], cwd: cfg.cwd ?? null };
-  return createHash2("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 24);
+  return createHash3("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 24);
 }
+var LocalTransport = class extends StdioClientTransport {
+};
 var Connection = class {
   label;
   cfg;
@@ -33373,6 +33557,7 @@ var Connection = class {
   error;
   needsSignIn = false;
   #rawCaps;
+  #opening = new LocalOpening();
   #closed = false;
   #timeoutMs = 1e4;
   constructor(label, cfg, options) {
@@ -33389,31 +33574,6 @@ var Connection = class {
   get connected() {
     return !!this.client && !this.#closed;
   }
-  /**
-   * Reads the capabilities straight off the server's own answers (`initialize` or
-   * `server/discover`): the SDK keeps only the keys it knows, and an extension's
-   * settings are not among them. Each read of `onmessage` returns a wrapper bound to
-   * the handler set at that moment, so the SDK can read and chain its handlers.
-   */
-  #watchCapabilities(transport2) {
-    let inner;
-    Object.defineProperty(transport2, "onmessage", {
-      configurable: true,
-      get: () => {
-        const bound = inner;
-        if (!bound) return void 0;
-        return (msg, extra) => {
-          const caps = msg.result?.capabilities;
-          if (caps && typeof caps === "object" && !Array.isArray(caps)) this.#rawCaps = caps;
-          bound(msg, extra);
-        };
-      },
-      set: (fn) => {
-        inner = fn;
-      }
-    });
-    return transport2;
-  }
   async connect(timeoutMs) {
     this.#timeoutMs = timeoutMs;
     this.error = void 0;
@@ -33424,6 +33584,10 @@ var Connection = class {
       if (isHttp(cfg)) {
         headers = { ...cfg.headers ?? {}, ...cfg.headersHelper ? await runHeadersHelper(cfg.headersHelper, this.label, cfg.url) : {} };
         secrets.add(...Object.values(headers));
+      }
+      if (!isHttp(cfg)) {
+        await this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, headers, remaining));
+        return;
       }
       try {
         await this.#open("auto", headers, timeoutMs);
@@ -33441,7 +33605,7 @@ var Connection = class {
   async #open(mode, headers, timeoutMs) {
     const client = new Client({ ...this.options.client }, { capabilities: {}, versionNegotiation: { mode } });
     const cfg = this.cfg;
-    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) }) : new StdioClientTransport({
+    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) }) : new LocalTransport({
       command: cfg.command,
       args: cfg.args ?? [],
       // Not this process's whole environment: the small set the MCP SDK passes by
@@ -33451,21 +33615,23 @@ var Connection = class {
       stderr: "ignore",
       maxBufferSize: 2 * MAX_RESPONSE_BYTES
     });
+    if (!isHttp(cfg)) this.#opening.own(transport2);
     let timer;
     this.#rawCaps = void 0;
+    watchCapabilities(transport2, (caps) => {
+      this.#rawCaps = caps;
+    });
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
+    });
     try {
-      await Promise.race([
-        client.connect(this.#watchCapabilities(transport2)),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
-        })
-      ]);
+      await Promise.race([client.connect(transport2), deadline]);
       this.client = client;
       this.#closed = false;
       client.onclose = () => {
         this.#closed = true;
       };
-      if (!this.#rawCaps && (this.revision ?? "") >= "2026-07-28") await client.discover().catch(() => void 0);
+      if (!this.#rawCaps && (this.revision ?? "") >= "2026-07-28") await Promise.race([client.discover().catch(() => void 0), deadline]);
     } catch (e) {
       await client.close().catch(() => {
       });
@@ -33476,6 +33642,7 @@ var Connection = class {
   }
   async close() {
     this.#closed = true;
+    await this.#opening.cancel();
     await this.client?.close().catch(() => {
     });
   }
@@ -33505,7 +33672,7 @@ var Connection = class {
 import { randomBytes as randomBytes2 } from "node:crypto";
 
 // polyfills/skills/codex/src/stubs.ts
-import { createHash as createHash3, randomUUID } from "node:crypto";
+import { createHash as createHash4, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, renameSync as renameSync3, rmdirSync, rmSync as rmSync2, statSync as statSync2, unlinkSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { dirname, join as join3 } from "node:path";
 var MAX_STUBS = 100;
@@ -33634,7 +33801,7 @@ function directoryText(label, skillName, dir, skillUri) {
 }
 
 // polyfills/skills/antigravity/src/stubs.ts
-import { createHash as createHash4, randomBytes as randomBytes3 } from "node:crypto";
+import { createHash as createHash5, randomBytes as randomBytes3 } from "node:crypto";
 import { lstatSync as lstatSync3, mkdirSync as mkdirSync4, readdirSync as readdirSync3, readFileSync as readFileSync6, renameSync as renameSync4, rmdirSync as rmdirSync2, rmSync as rmSync3, statSync as statSync4, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join6 } from "node:path";
 
@@ -33996,7 +34163,7 @@ function serverTable(personal, plugins, settings = {}, self = SERVER) {
 // polyfills/skills/antigravity/src/stubs.ts
 var plain2 = (s, max) => plain(secrets.scrub(plain(s, 1e6)), max);
 var SHAPE = /^mcp-skills-served--[a-z0-9][a-z0-9_-]{0,19}-[0-9a-f]{6}--[0-9a-f]{16}$/;
-var hash = (s, n) => createHash4("sha256").update(s).digest("hex").slice(0, n);
+var hash = (s, n) => createHash5("sha256").update(s).digest("hex").slice(0, n);
 var full = { prefix: "mcp-skills-served", plugin: NAME, server: SERVER };
 var prefix = (label, id) => `${id.prefix}--${label.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, id === full ? 20 : 12)}-${hash(label, 6)}--`;
 var stubName = (label, uri, id = full) => `${prefix(label, id)}${hash(uri, 16)}`;
@@ -34098,10 +34265,10 @@ function syncStubs(root, listed, keep = /* @__PURE__ */ new Set(), id = full) {
 }
 
 // polyfills/skills/antigravity/src/held.ts
-import { createHash as createHash5 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 import { mkdirSync as mkdirSync5, readFileSync as readFileSync7 } from "node:fs";
 import { join as join7 } from "node:path";
-var fileOf = (dir, conversationId) => join7(dir, "held", `${createHash5("sha256").update(conversationId).digest("hex")}.json`);
+var fileOf = (dir, conversationId) => join7(dir, "held", `${createHash6("sha256").update(conversationId).digest("hex")}.json`);
 function heldServers(dir, conversationId) {
   try {
     const v = JSON.parse(readFileSync7(fileOf(dir, conversationId), "utf8")).servers;
@@ -34254,6 +34421,7 @@ var App = class {
   #off = false;
   #omitted = 0;
   #started;
+  #checks = new SkillChecks();
   constructor(o) {
     this.#o = o;
     this.store = o.store;
@@ -34290,39 +34458,47 @@ var App = class {
   start() {
     return this.#started ??= this.#start();
   }
-  async #start() {
-    if (isOff(this.#o.env, this.store)) {
-      await this.standDown();
-      return;
-    }
+  #start() {
+    if (isOff(this.#o.env, this.store)) return this.standDown();
     this.#table = this.#read(this.#pluginNames);
     this.unavailable.push(...Object.entries(this.#table.skipped).map(([name, why]) => ({ name, why })));
     const known = this.store.known();
-    await Promise.all(Object.entries(this.#table.servers).map(async ([name, cfg]) => {
-      const fingerprint = this.#fingerprint(name, cfg), k = known[name];
-      if (k && !k.declares && k.fingerprint === fingerprint && this.#now() - k.at < 864e5) {
-        this.skipped.push(name);
+    for (const name of Object.keys(this.#table.servers)) this.#checks.eligible.add(name);
+    return Promise.all([...this.#checks.eligible].map((name) => this.#checks.run(name, () => this.#probe(name, known[name])))).then(() => {
+      if (!this.#off) this.#sync();
+    });
+  }
+  async #probe(name, known) {
+    const cfg = this.#table.servers[name];
+    if (!cfg || this.#off) return;
+    const fingerprint = discoveryKey([this.#fingerprint(name, cfg), cfg]);
+    if (this.#checks.retry.blocked(name, fingerprint, this.#now())) return;
+    this.#checks.clearNotes(name, this);
+    if (known && !known.declares && known.fingerprint === fingerprint && this.#now() >= known.at && this.#now() - known.at < RECHECK_MS) {
+      this.#checks.retry.miss(name, fingerprint, known.at);
+      this.skipped.push(name);
+      return;
+    }
+    const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
+    try {
+      await c.connect(8e3);
+      if (this.#off || JSON.stringify(this.#table.servers[name]) !== JSON.stringify(cfg)) return c.close();
+      const d = declarationOf(c);
+      this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
+      if (!d.declared) {
+        this.#checks.retry.miss(name, fingerprint, this.#now());
+        if (d.reason) this.unavailable.push({ name, why: d.reason });
+        else this.without.push(name);
+        await c.close();
         return;
       }
-      const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
-      try {
-        await c.connect(8e3);
-        const d = declarationOf(c);
-        this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
-        if (!d.declared) {
-          if (d.reason) this.unavailable.push({ name, why: d.reason });
-          else this.without.push(name);
-          await c.close();
-          return;
-        }
-        this.conns.set(name, c);
-        await this.#list(name);
-      } catch (e) {
-        this.unavailable.push({ name, why: c.error ?? describeError(e) });
-        if (!this.conns.has(name)) await c.close();
-      }
-    }));
-    this.#sync();
+      this.#checks.retry.clear(name);
+      this.conns.set(name, c);
+      await this.#list(name);
+    } catch (e) {
+      this.unavailable.push({ name, why: c.error ?? describeError(e) });
+      if (!this.conns.has(name)) await c.close();
+    }
   }
   async #list(name) {
     const r = await this.catalog.list(name);
@@ -34367,34 +34543,47 @@ var App = class {
   }
   async call(tool, args, grant) {
     try {
-      await this.start();
+      const started = this.start();
+      if (tool !== "list_skills" && typeof args.server === "string") await this.#checks.pending.get(args.server);
+      if (this.#off) await started;
       if (this.#off || isOff(this.#o.env, this.store)) {
         await this.standDown();
         throw new LocalError(this.store.identity.pluginName + " is turned off");
       }
       if (tool === "list_skills") {
-        if (this.#pluginNames.size) {
-          this.#table = this.#read();
-          for (const name2 of this.#pluginNames) {
-            const c2 = this.conns.get(name2);
-            if (c2 && !this.#table.servers[name2]) {
-              this.conns.delete(name2);
-              this.catalog.forget(name2);
-              for (const host2 of this.#threads.values()) host2.forget(name2);
-              await c2.close();
+        const only = typeof args.server === "string" && args.server ? args.server : void 0;
+        this.#table = this.#read(this.#pluginNames);
+        for (const name2 of Object.keys(this.#table.servers)) this.#checks.eligible.add(name2);
+        for (const name2 of this.#checks.eligible) {
+          const c2 = this.conns.get(name2);
+          if (c2 && JSON.stringify(c2.cfg) !== JSON.stringify(this.#table.servers[name2])) {
+            this.conns.delete(name2);
+            this.catalog.forget(name2);
+            for (const host2 of this.#threads.values()) host2.forget(name2);
+            await c2.close();
+          }
+          if (!this.#table.servers[name2]) {
+            this.#checks.eligible.delete(name2);
+            this.#checks.clearNotes(name2, this);
+          }
+        }
+        let returned = false;
+        const pending = await this.#checks.list(only, async (name2) => {
+          const last = this.#listedAt.get(name2);
+          if (!this.conns.has(name2)) await this.#probe(name2);
+          else if (!last || this.#now() - last.at >= Math.max(last.ttl, 1e4)) {
+            try {
+              await this.#ensure(name2);
+              await this.#list(name2);
+            } catch (error2) {
+              this.unavailable.push({ name: name2, why: describeError(error2) });
             }
           }
-        }
-        for (const name2 of this.conns.keys()) {
-          if (typeof args.server === "string" && args.server && args.server !== name2) continue;
-          const last = this.#listedAt.get(name2);
-          if (!last || this.#now() - last.at >= Math.max(last.ttl, 1e4)) {
-            await this.#ensure(name2);
-            await this.#list(name2);
-          }
-        }
-        this.#sync();
-        return { text: secrets.scrub(this.status(typeof args.server === "string" ? args.server : void 0)) };
+          if (returned && !this.#off) this.#sync();
+        });
+        returned = true;
+        if (!this.#off) this.#sync();
+        return { text: secrets.scrub(partialStatus(this.status(only), pending)) };
       }
       if (!["load_skill", "read_skill_file", "list_skill_directory"].includes(tool)) throw new LocalError("unknown tool");
       const server = textArg(args, "server"), uri = textArg(args, tool === "load_skill" ? "uri" : "skill");
@@ -34456,12 +34645,13 @@ var App = class {
       for (const r of this.catalog.refused(name)) out.push(`- left out: ${r.reason}`);
     }
     for (const u of this.unavailable) if (!only || only === u.name) out.push(`Not used: ${JSON.stringify(u.name)}: ${u.why}.`);
-    if (this.without.length) out.push(`No Skills extension: ${this.without.join(", ")}.`);
-    if (this.skipped.length) out.push(`No Skills extension when checked within a day: ${this.skipped.join(", ")}.`);
+    if (!only && this.without.length) out.push(`No Skills extension: ${this.without.join(", ")}.`);
+    if (!only && this.skipped.length) out.push(`No Skills extension on the last check: ${this.skipped.join(", ")}.`);
     if (this.#omitted) out.push(`${this.#omitted} past the 100-stub limit; load them by server and URI.`);
     return out.join("\n") || "None of your configured MCP servers serves skills.";
   }
   async stop() {
+    this.#off = true;
     await Promise.all([...this.conns.values()].map((c) => c.close()));
   }
 };

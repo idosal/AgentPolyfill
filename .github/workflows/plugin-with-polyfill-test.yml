@@ -2,8 +2,7 @@
 # (examples/plugin-with-polyfill/<host>): the tests of the file each host's
 # plugin authors copy, and of the script that sets a plugin up for every host,
 # on Linux and macOS, on any change in the folder or in an adapter's bundle
-# manifest. They reach no network
-# beyond installing the pinned hosts, and take a few seconds each.
+# manifest. Real host sessions use local publishers and isolated profiles.
 
 name: "plugin-with-polyfill: tests"
 
@@ -13,6 +12,10 @@ on:
     paths:
       - "examples/plugin-with-polyfill/**"
       - "polyfills/**/bundle-manifest.json"
+      - "polyfills/events/core/src/**"
+      - "polyfills/tasks/core/src/**"
+      - "polyfills/skills/core/src/**"
+      - "polyfills/files/core/src/**"
       - ".github/workflows/plugin-with-polyfill-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see each job's `if`), so each change runs once.
@@ -20,6 +23,10 @@ on:
     paths:
       - "examples/plugin-with-polyfill/**"
       - "polyfills/**/bundle-manifest.json"
+      - "polyfills/events/core/src/**"
+      - "polyfills/tasks/core/src/**"
+      - "polyfills/skills/core/src/**"
+      - "polyfills/files/core/src/**"
       - ".github/workflows/plugin-with-polyfill-test.yml"
 
 permissions:
@@ -62,6 +69,89 @@ jobs:
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
         run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Check installation, full-plugin takeover and recovery in Claude Code and OpenCode
+        if: runner.os == 'macOS'
+        env:
+          POLYFILL_BENCHMARK_JSON: ${{ runner.temp }}/host-inventories.json
+        run: |
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const results = JSON.parse(readFileSync(process.env.POLYFILL_BENCHMARK_JSON, 'utf8'));
+          for (const host of ['claude-code', 'opencode']) {
+            if (!results.some(row => row.host === host && row.outcome === 'passed')) throw Error(host + ' did not pass');
+          }
+          JS
+
+  benchmark:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install the test dependencies
+        run: |
+          npm ci --prefix polyfills/events/core --ignore-scripts
+          npm ci --prefix polyfills/tasks/core --ignore-scripts
+          npm ci --prefix polyfills/skills/core --ignore-scripts
+          npm ci --prefix polyfills/files/core --ignore-scripts
+          npm ci --prefix polyfills/events/claude-code --ignore-scripts
+          npm ci --prefix polyfills/events/codex --ignore-scripts
+          npm ci --prefix polyfills/skills/codex --ignore-scripts
+          npm ci --prefix polyfills/tasks/opencode --ignore-scripts
+          npm install -g --no-audit --no-fund @openai/codex@0.172.0
+      - name: Exercise two publishers on every installer
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap --test-name-pattern='updates capability hints|a capability inventory|--auto|--unified' examples/plugin-with-polyfill/test/add-polyfill.test.mjs | tee "$RUNNER_TEMP/publisher-matrix.tap"
+      - name: Check capability changes, pagination, concurrent replies and recovery
+        run: node --test examples/plugin-with-polyfill/test/{discovery,takeover}.test.mjs
+      - name: Measure discovery, approvals and cancellation in Codex
+        run: |
+          set -o pipefail
+          node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs | tee "$RUNNER_TEMP/codex-benchmark.json"
+          node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs --auto | tee "$RUNNER_TEMP/codex-auto.json"
+          node examples/plugin-with-polyfill/test/real-hosts/codex-performance.mjs | tee "$RUNNER_TEMP/codex-performance.json"
+      - name: Exercise host adapters with local publishers
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --test-reporter=tap --test-timeout=60000 \
+            --test-name-pattern='paired |capability hint|valid native Events|overlapping startup|native Tasks|a saved off|a start needs approval|a successor follows|settings, native approvals|a newer copy checks|a newer joining copy resumes|task approval, wake|session hooks recover|withdrawal during approval|palette answers|full takeover|default settings|the session continues while|the elected copy' \
+            polyfills/events/claude-code/test/bundled-test.ts \
+            polyfills/events/codex/test/{bundle-kit-test,bundled-test}.ts \
+            polyfills/tasks/{codex,copilot,opencode,pi}/test/bundled-test.ts \
+            polyfills/tasks/muse/test/bundle.test.ts | tee "$RUNNER_TEMP/adapter-tests.tap"
+      - name: Check Antigravity approvals and takeover
+        working-directory: polyfills/events/antigravity
+        run: |
+          set -o pipefail
+          node build.mjs --tests
+          node --test --test-reporter=tap test/.build/bundle-kit.test.mjs | tee "$RUNNER_TEMP/antigravity.tap"
+      - name: Check Hermes revocation and handoff
+        working-directory: polyfills/tasks/hermes/test
+        run: |
+          set -o pipefail
+          python3 -B -m unittest -v \
+            test_tasks_bundle.BundledTasks.test_revocation_while_approval_is_open_prevents_the_start \
+            test_tasks_bundle.BundledTasks.test_handle_survives_handoff_and_private_and_other_sessions_cannot_read_it \
+            2>&1 | tee "$RUNNER_TEMP/hermes.log"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: publisher-benchmarks
+          path: |
+            ${{ runner.temp }}/publisher-matrix.tap
+            ${{ runner.temp }}/codex-benchmark.json
+            ${{ runner.temp }}/codex-auto.json
+            ${{ runner.temp }}/codex-performance.json
+            ${{ runner.temp }}/adapter-tests.tap
+            ${{ runner.temp }}/antigravity.tap
+            ${{ runner.temp }}/hermes.log
 
   # Codex, Copilot CLI, OpenCode, Antigravity and Muse Code: each file runs
   # against stand-ins for the host's command and its question, so no host is

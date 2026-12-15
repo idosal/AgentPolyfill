@@ -1,3 +1,4 @@
+import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { command, here, json, owner, scoped } from './common.mjs';
 export const takeover = 'ard';
@@ -14,5 +15,11 @@ export function inspect(c, full) {
     for (const f of commands) c.family(f, data.commands.filter(n => n === owner + '-' + f), [owner + '-' + f]);
     const prefixes = { events: 'ev', skills: 'sk', 'server-cards': 'sc', ard: 'ard' };
     const fullNames = ['ard_discover', 'ard_search', 'ard_add_mcp_server', 'ard_remove_mcp_server'];
+    if (!full && data.tools.some(n => fullNames.includes(n))) c.problem('full ARD tools remained after removal');
     scoped({ ...c, families: c.families.filter(f => !commands.includes(f)) }, data.tools, f => prefixes[f] + '_' + owner + '_', full && takeover, '', fullNames);
+}
+
+export function restore(c) {
+    // This fixture installs Hermes plugins directly into its private gateway profile.
+    renameSync(join(c.root, 'hermes-profile/hermes/plugins/ard-discovery'), join(c.root, 'removed-ard'));
 }

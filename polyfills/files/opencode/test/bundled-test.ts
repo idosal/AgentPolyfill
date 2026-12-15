@@ -149,8 +149,9 @@ for (const ask of [false, true]) test('transfer tools follow both saved palette 
         },
         keymap: { layer: (cb: () => { commands: (typeof command)[] }) => { [command] = cb().commands as [typeof command]; } },
         ui: { slot: (s: { render(): unknown }) => s.render(), dialog: { select(q: { title: string; current: string; options: { value: string }[] }) {
-            assert.match(q.title, /Turn on Files for acme/);
-            assert.equal(q.current, 'Not now');
+            if (ask && !count) assert.match(q.title, /^Turn on Files for acme/);
+            else assert.ok(q.title.startsWith('Files for acme · ' + (count ? 'Off' : 'On')));
+            assert.equal(q.current, !ask && !count ? 'Turn on' : 'Not now');
             assert.deepEqual(q.options.map(o => o.value), ['Not now', 'Turn on']);
             return ++count === 1 ? 'Not now' : 'Turn on';
         } }, toast: { show() {} } }

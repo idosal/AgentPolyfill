@@ -10,9 +10,14 @@ expected = json.loads(desired)
 root = Path(directory)
 log = root / (phase + '.log')
 
+visibility = []
+
 def snapshot():
+    global visibility
     trace = log.read_text(errors='replace') if log.exists() else ''
     snapshots = re.findall(r'\): BUNDLE_INVENTORY (\[.*\])', trace)
+    flags = re.findall(r'\): BUNDLE_VISIBILITY (\[.*\])', trace)
+    visibility = json.loads(flags[-1]) if flags else []
     return json.loads(snapshots[-1]) if snapshots else []
 
 
@@ -26,4 +31,4 @@ trace = log.read_text(errors='replace') if log.exists() else ''
 errors = [line for line in trace.splitlines() if (owner in line or 'register-polyfills' in line) and re.search(r'hook skipped|did not load|failed to load|\[ERROR\]|duplicate command', line, re.I)]
 commands = re.findall(r'\$\.command\.register \(' + re.escape(owner) + r'\): (\S+)', trace)
 registrations = re.findall(r'\$\.tool\.register \(' + re.escape(owner) + r'\): (mcp__\S+) visible after \d+ms', trace)
-(root / 'claude-inventory.json').write_text(json.dumps(dict(tools=tools, registrations=registrations, commands=commands, errors=errors, consent=consent, screen=screen[-600:])))
+(root / 'claude-inventory.json').write_text(json.dumps(dict(tools=tools, visibility=visibility, registrations=registrations, commands=commands, errors=errors, consent=consent, screen=screen[-600:])))

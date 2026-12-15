@@ -150,7 +150,7 @@ function slim(e: Occurrence): Occurrence {
 
 async function check(conn: EventsConnection, w: Watch): Promise<Result> {
     const host = new URL(w.server).host;
-    const type = conn.eventTypes.find((t) => t.name === w.event);
+    const type = conn.knownEventTypes.find((t) => t.name === w.event);
     if (!type) return { watch: w.id, problem: `${host} has no event "${w.event}". It offers: ${conn.eventTypes.map((t) => t.name).slice(0, 20).join(', ') || 'none'}.` };
     if (!type.delivery.includes('poll')) return { watch: w.id, problem: `${host} doesn't deliver "${w.event}" when asked, so it can't be watched here.` };
     const events: Occurrence[] = [];

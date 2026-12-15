@@ -152,6 +152,8 @@ class GatewayBundles(unittest.TestCase):
         self.assertIn("ev_alpha_get_event", tools)
         self.assertEqual({n for n in tools if n.startswith(("tk_", "tkx_"))},
                          {"tk_beta_" + n for n in TOOL_NAMES})
+        self.assertIn("Tasks for alpha is on.", command("alpha-tasks status"))
+        self.assertIn("1 configured", command("beta-tasks status"))
         self.assertIn("/beta-tasks", command("alpha-tasks servers"))
         listed = command("beta-tasks servers")
         self.assertEqual({row.partition(":")[0] for row in listed.splitlines() if row.startswith("- ")},

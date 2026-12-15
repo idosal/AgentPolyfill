@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { Helper } from '../../../events/codex/test/harness'
+import { Helper, waitFor } from '../../../events/codex/test/harness'
 import { localWeb } from './harness'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -184,6 +184,18 @@ for (const decision of ['no', 'on']) {
   })
 }
 
+test('a refreshable Cards backup returns when the combined leader exits', async t => {
+  const x = installation(t, ['alpha', 'beta'])
+  writeFileSync(join(x.home, 'config.toml'), '[features]\nmcp_tool_list_changed = true\n')
+  for (const name of ['alpha', 'beta']) x.settings(name, { origins: ['https://' + name + '.example'] })
+  const leader = x.start('alpha')
+  const backup = x.start('beta', 'server-cards', { FAKE_REFRESH: 'true' })
+  assert.deepEqual(await names(leader), [discover])
+  await waitFor(async () => (await names(backup)).length === 0)
+  await leader.stop()
+  await waitFor(async () => (await names(backup)).includes(discover))
+})
+
 for (const newest of ['beta', 'alpha']) {
   test('combined origins are served by ' + (newest === 'beta' ? 'the newer version' : 'name on a version tie'), async t => {
     const x = installation(t, ['beta', 'alpha'])
@@ -199,7 +211,8 @@ for (const newest of ['beta', 'alpha']) {
     assert.match((await backup.initialize()).result.instructions, new RegExp('Use ' + newest + '-cards first'))
     const result = await leader.call(discover, { domain: web.origin }, thread)
     assert.equal(result.isError, false, result.text)
-    assert.match(result.notice!, new RegExp('Server Cards is on for ' + follower))
+    assert.ok(result.notice?.startsWith(`Server Cards is on for ${newest}, ${follower}. `), result.notice)
+    assert.match(result.notice!, /--choice off/)
     const count = web.requests.length
     assert.ok(count > 0)
     assert.match((await backup.call(discover, { domain: web.origin }, thread)).text, new RegExp('Use ' + newest + '-cards'))

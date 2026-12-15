@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, LINE_PREFIX, PLUGIN, TOOLS, TaskApp, wakeText, type AppOptions, type Identity } from '../../core/src/app.ts';
+import { TasksConnection } from '../../core/src/connection.ts';
 import type { CallContext } from '../../core/src/host.ts';
 import { TaskStore, type TaskRecord } from '../../core/src/store.ts';
 import { mergeServerTables } from '../../core/src/upstream.ts';
@@ -154,4 +155,112 @@ test('merged tables preserve exact names, configs, skip reasons and their origin
     ]);
     assert.equal(sourceOf('jobs'), undefined);
     assert.throws(() => mergeServerTables([a, b, { owner: 'c', table: { servers: {}, skipped: { 'a/jobs': 'off' } } }]), /Ambiguous Tasks server name: a\/jobs/);
+});
+
+test('local task history and results never start discovery', async t => {
+    const app = new TaskApp(options());
+    t.after(() => app.stop());
+    app.discover = async () => { assert.fail('opened upstream for a local read'); };
+    const session = newThread();
+    app.session(session).store.add(finished('t-abcdef'));
+    assert.match((await app.call('list_tasks', {}, ctx, session)).text, /completed/);
+    assert.match(JSON.stringify((await app.call('get_task_result', { task: 't-abcdef' }, ctx, session)).content), /done/);
+    assert.match((await app.call('get_task', { task: 't-abcdef' }, ctx, session)).text, /completed/);
+});
+
+for (const action of ['cancel', 'stop', 'complete']) test('concurrent task reads share one poll across ' + action, async t => {
+    const o = options(), app = new TaskApp(o), session = newThread();
+    t.after(() => app.stop());
+    const task = finished('t-abcdef');
+    const store = app.session(session).store;
+    store.add({ ...task, status: 'working', outcome: 'open', result: undefined, announce: undefined });
+    let release!: () => void, polls = 0;
+    const gate = new Promise<void>(done => { release = done; });
+    app.connection = async () => ({
+        async getTask() { polls++; await gate; return task; },
+        async cancelTask() {}
+    } as unknown as import('../../core/src/connection.ts').TasksConnection);
+    const read = () => app.call('get_task', { task: task.id }, ctx, session);
+    const pending = [read(), read()];
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(polls, 1);
+    if (action === 'cancel') assert.match((await app.call('cancel_task', { task: task.id }, ctx, session)).text, /acknowledged/);
+    if (action === 'stop') await app.stop();
+    release();
+    await Promise.all(pending);
+    const saved = new TaskStore(o.base, session).get(task.id)!;
+    assert.equal(saved.outcome, action === 'cancel' ? 'cancel-requested' : action === 'stop' ? 'open' : 'completed');
+    assert.equal(saved.announce, action === 'complete' ? 'finished' : undefined);
+});
+
+for (const legacy of ['0', '1', 'strict']) test('stdio negotiates on one pipe unless discovery closes it, legacy=' + legacy, async t => {
+    const root = temp(), log = join(root, 'log'), pids = join(root, 'pids');
+    const connection = new TasksConnection('jobs', {
+        command: process.execPath, args: [FIXTURE], env: { FIXTURE_LOG: log, FIXTURE_PIDS: pids, FIXTURE_LEGACY: legacy }
+    }, { name: 'test', version: '1' });
+    t.after(() => connection.close());
+    await connection.connect(3000);
+    assert.equal(connection.revision, legacy === '0' ? '2026-07-28' : '2025-11-25');
+    assert.equal(connection.offersTasks, legacy === '0');
+    assert.equal(readFileSync(pids, 'utf8').trim().split('\n').length, legacy === 'strict' ? 2 : 1);
+    const methods = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line).method);
+    assert.equal(methods.filter(m => m === 'server/discover').length, 1);
+});
+
+test('a timeout closes the opening stdio pipe and cannot trigger legacy fallback', async t => {
+    const path = join(temp(), 'log');
+    const child = [
+        "const log = msg => require('node:fs').appendFileSync(process.argv[1], msg + '\\n');",
+        "process.stdin.on('data', b => log(JSON.parse(b.toString()).method));",
+        "process.stdin.on('end', () => { log('closed'); process.exit(); });",
+        "setTimeout(() => { log('expired'); process.exit(); }, 4000);"
+    ].join('\n');
+    const connection = new TasksConnection('silent', { command: process.execPath, args: ['-e', child, path] }, { name: 'test', version: '1' });
+    t.after(() => connection.close());
+    await assert.rejects(connection.connect(600), /no answer/);
+    await connection.close();
+    assert.deepEqual(readFileSync(path, 'utf8').trim().split('\n'), ['server/discover', 'closed']);
+});
+
+test('named discovery shares the handshake, stays local and recovers from a transient exit', async t => {
+    const o = options();
+    const log = join(o.base, 'pids');
+    const other = join(o.base, 'other');
+    const script = `import fs from 'node:fs';
+        if (!fs.existsSync(process.env.FIXTURE_PIDS)) process.exit(1);
+        await import(${JSON.stringify(pathToFileURL(FIXTURE).href)})`;
+    o.table.servers = {
+        jobs: {command:process.execPath, args:['--input-type=module', '-e', script], env:{FIXTURE_PIDS:log}},
+        unrelated: {command:process.execPath, args:[FIXTURE], env:{FIXTURE_PIDS:other}}
+    };
+    const app = new TaskApp(o);
+    t.after(() => app.stop());
+    assert.equal(await app.connection('constructor'), undefined);
+    assert.equal(await app.connection('jobs'), undefined);
+    writeFileSync(log, '');
+    const [a, b] = await Promise.all([app.connection('jobs'), app.connection('jobs')]);
+    assert.ok(a?.connected);
+    assert.equal(a, b);
+    assert.equal(app.left.length, 0);
+    assert.equal(readFileSync(log, 'utf8').trim().split('\n').length, 1);
+    assert.equal(existsSync(other), false);
+});
+
+test('a partial Tasks catalog returns available names while another probe continues', async t => {
+    const o = options();
+    const stalled = join(o.base, 'stalled');
+    o.table.servers = {
+        ready: { command:process.execPath, args:[FIXTURE] },
+        stalled: { command:process.execPath, args:['-e', "require('fs').appendFileSync(process.argv[1], '1');process.stdin.resume()", stalled] }
+    };
+    const app = new TaskApp(o);
+    t.after(() => app.stop());
+    const thread = newThread();
+    const list = () => app.call('list_task_servers', {}, ctx, thread);
+    const [first, second] = await Promise.all([list(), list()]);
+    for (const result of [first, second]) {
+        assert.match(result.text, /ready: offers Tasks/);
+        assert.match(result.text, /Still checking stalled/);
+    }
+    assert.equal(readFileSync(stalled, 'utf8'), '1');
 });

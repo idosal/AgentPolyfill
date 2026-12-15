@@ -15,6 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Transport } from '@modelcontextprotocol/client';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { LocalOpening, watchCapabilities } from './bundle/local-opening.ts';
 import * as z from 'zod';
 import { isHttp, type HeadersHelper, type UpstreamConfig } from './upstream.ts';
 import { routingHeaders, scanHeaders, type HeaderDeclaration } from './routing-headers.ts';
@@ -173,6 +174,9 @@ export function fingerprintOf(cfg: UpstreamConfig, grantId?: string): string {
     return createHash('sha256').update(JSON.stringify(grantId ? {id, grantId} : id)).digest('hex').slice(0, 24);
 }
 
+// Probe and serve on the same pipe. LocalOpening owns it during negotiation.
+class LocalTransport extends StdioClientTransport {}
+
 export class EventsConnection {
     readonly publisherAccess?: PublisherAccess;
     readonly httpSession?: {fetch: typeof fetch; readonly active: boolean};
@@ -185,14 +189,67 @@ export class EventsConnection {
     /** Capabilities exactly as the server sent them. */
     rawCaps?: Json;
     eventTypes: EventType[] = [];
+    // Keep the visible page separate. Only already-sanitized definitions from
+    // this connection can be selected from earlier pages of the same catalog.
+    #history = new Map<string, { type: EventType; bytes: number }>();
+    #historyBytes = 0;
+    get knownEventTypes(): EventType[] {
+        return this.#history.size ? this.eventTypes.concat(Array.from(this.#history.values(), item => item.type)) : this.eventTypes;
+    }
+    #clearTypes() {
+        this.eventTypes = [];
+        this.#history.clear();
+        this.#historyBytes = 0;
+    }
+    #advance(out: EventType[]) {
+        const remove = (name: string) => {
+            this.#historyBytes -= this.#history.get(name)?.bytes ?? 0;
+            this.#history.delete(name);
+        };
+        for (const type of this.eventTypes) {
+            const bytes = Buffer.byteLength(JSON.stringify(type));
+            remove(type.name);
+            if (bytes > 4 * 1024 * 1024) continue;
+            this.#history.set(type.name, { type, bytes });
+            this.#historyBytes += bytes;
+            while (this.#history.size > 1024 || this.#historyBytes > 4 * 1024 * 1024) {
+                remove(this.#history.keys().next().value!);
+            }
+        }
+        for (const type of out) remove(type.name);
+    }
+    // The server cursor may be sensitive. Only a random, connection-local
+    // handle reaches the model. Keep at most one partly consumed response.
+    #next?: { token: string; cursor?: string; rest?: z.infer<typeof ListResult>; seen: Set<string> };
+    #page?: Promise<EventType[]>;
+    #generation = 0;
+    #watchHeaders = new Map<string, HeaderDeclaration[]>();
+    get nextCursor() { return this.#next?.token; }
+    listWarning?: string;
+    rememberHeaders(type: EventType) {
+        if (type.headers.length) this.#watchHeaders.set(type.name, type.headers);
+    }
+    forgetHeaders(event: string) { this.#watchHeaders.delete(event); }
+    #resetCatalog() {
+        clearTimeout(this.#relistTimer);
+        this.#relistTimer = undefined;
+        this.#generation++;
+        this.#clearTypes();
+        this.#next = undefined;
+        this.#page = undefined;
+        this.listWarning = undefined;
+        this.#watchHeaders.clear();
+    }
     log: (s: string) => void = () => {};
     /** Called after the list of event types was read again because the server said it changed. */
     onListChanged?: () => void;
     #listening?: { close: () => Promise<void> };
     #relisting = false;
     #relistAgain = false;
+    #relistTimer?: NodeJS.Timeout;
     #listeners = new Map<string | number, (method: string, params: Json) => void>();
     #keys = new Map<string, (id: string | number) => void>();
+    readonly #opening = new LocalOpening();
     #closed = false;
 
     /**
@@ -296,25 +353,8 @@ export class EventsConnection {
             }
             return send(message, options);
         };
-        // Read raw capabilities off responses (the SDK drops keys it doesn't know). Each read
-        // of `onmessage` returns a wrapper bound to the handler set at that moment, so the
-        // SDK can read and chain its handlers without looping back into a later one.
-        let inner: Transport['onmessage'];
-        Object.defineProperty(transport, 'onmessage', {
-            configurable: true,
-            get: () => {
-                const bound = inner;
-                if (!bound) return undefined;
-                return (msg: Parameters<NonNullable<Transport['onmessage']>>[0], extra?: unknown) => {
-                    const caps = (msg as { result?: { capabilities?: unknown } }).result?.capabilities;
-                    if (caps && typeof caps === 'object') this.rawCaps = caps as Json;
-                    bound(msg, extra as never);
-                };
-            },
-            set: (fn: Transport['onmessage']) => {
-                inner = fn;
-            }
-        });
+        this.rawCaps = undefined;
+        watchCapabilities(transport, caps => { this.rawCaps = caps; });
         return transport;
     }
 
@@ -340,9 +380,15 @@ export class EventsConnection {
     }
 
     async connect(timeoutMs: number): Promise<void> {
+        if (isHttp(this.cfg)) return this.#open('auto', timeoutMs);
+        return this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, remaining));
+    }
+
+    async #open(mode: 'auto' | 'legacy', timeoutMs: number): Promise<void> {
+        this.error = undefined;
         const client = new Client(
             { ...host.client },
-            { capabilities: { extensions: { [EVENTS_EXTENSION]: {} } } as never, versionNegotiation: { mode: 'auto' } }
+            { capabilities: { extensions: { [EVENTS_EXTENSION]: {} } } as never, versionNegotiation: { mode } }
         );
         const cfg = this.cfg;
         let headers: Record<string, string> = {};
@@ -357,8 +403,8 @@ export class EventsConnection {
             secrets.add(...Object.values(headers));
         }
         const transport = isHttp(cfg)
-            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? this.httpSession?.fetch ?? fetch, (event) => this.eventTypes.find((t) => t.name === event)?.headers) })
-            : new StdioClientTransport({
+            ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, this.publisherAccess?.fetch ?? this.httpSession?.fetch ?? fetch, (event) => this.#watchHeaders.get(event) ?? this.eventTypes.find((t) => t.name === event)?.headers ?? this.#history.get(event)?.type.headers) })
+            : new LocalTransport({
                   command: cfg.command,
                   args: cfg.args ?? [],
                   // Not this process's whole environment (which holds the plugin's own settings and whatever
@@ -368,26 +414,26 @@ export class EventsConnection {
                   cwd: cfg.cwd,
                   stderr: 'ignore'
               });
+        if (!isHttp(cfg)) this.#opening.own(transport);
         let timer: NodeJS.Timeout | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
+        });
         try {
-            await Promise.race([
-                client.connect(this.#wrap(transport)),
-                new Promise((_, reject) => {
-                    timer = setTimeout(() => reject(new LocalError(`no answer within ${timeoutMs} ms`)), timeoutMs);
-                })
-            ]);
+            await Promise.race([client.connect(this.#wrap(transport)), deadline]);
             this.#tap(transport);
             this.client = client;
             this.#closed = false;
             client.onclose = () => {
+                if (this.client !== client) return;
+                this.#resetCatalog();
                 this.#closed = true;
                 // The opt-in to change notices went with the connection: it is made again on the next one.
                 this.#listening = undefined;
             };
-            // On 2026-07-28 over stdio the SDK learns the capabilities from a probe on a sibling
-            // process, whose raw response never passes here: ask once more on this connection.
+            // If the handshake supplied no raw capabilities, request them on the established session.
             if (!this.declaration && (client.getNegotiatedProtocolVersion?.() ?? '') >= FIRST_REVISION) {
-                await client.discover().catch(() => undefined);
+                await Promise.race([client.discover().catch(() => undefined), deadline]);
             }
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
@@ -402,7 +448,9 @@ export class EventsConnection {
     }
 
     async close(): Promise<void> {
+        this.#resetCatalog();
         this.#closed = true;
+        await this.#opening.cancel();
         this.#listening = undefined;
         await this.client?.close().catch(() => {});
     }
@@ -422,22 +470,25 @@ export class EventsConnection {
 
     /** `notifications/events/list_changed`: read the event types again. */
     async #relist(): Promise<void> {
-        // A notice that arrives while the list is being read means the list may be stale again.
-        if (this.#relisting) {
+        if (!this.connected) return;
+        if (this.#relisting || this.#relistTimer) {
             this.#relistAgain = true;
             return;
         }
         this.#relisting = true;
+        this.#relistAgain = false;
         try {
-            do {
-                this.#relistAgain = false;
-                await this.list();
-                this.onListChanged?.();
-            } while (this.#relistAgain);
+            await this.list();
+            this.onListChanged?.();
         } catch (e) {
             this.log(`${this.name}: events/list failed after a change notice (${describeError(e)})`);
         } finally {
             this.#relisting = false;
+            // Coalesce bursts, including a server notifying on each read.
+            if (this.connected) this.#relistTimer = setTimeout(() => {
+                this.#relistTimer = undefined;
+                if (this.#relistAgain) void this.#relist();
+            }, 1000).unref();
         }
     }
 
@@ -460,14 +511,40 @@ export class EventsConnection {
             : sent;
     }
 
-    /** `events/list`, every page. A client MUST NOT send it unless the server declared Events. */
+    /** Initial discovery or an explicit refresh. Supersedes outstanding pages. */
     async list(): Promise<EventType[]> {
+        this.#clearTypes();
         if (!this.declaration) return [];
+        this.#next = undefined;
+        this.#page = undefined;
+        const out = await this.#readPage(++this.#generation);
+        void this.#listenForChanges();
+        return out;
+    }
+
+    async continueList(token: string): Promise<EventType[]> {
+        if (!this.connected || !this.#next || token !== this.#next.token) throw new LocalError('That page is no longer available for this server. List its event types again.');
+        this.publisherAccess?.check();
+        if (!this.#page) {
+            const generation = this.#generation;
+            this.#page = this.#readPage(generation, this.#next).finally(() => {
+                if (this.#generation === generation) this.#page = undefined;
+            });
+        }
+        return this.#page;
+    }
+
+    async #readPage(generation: number, resume?: { cursor?: string; rest?: z.infer<typeof ListResult>; seen: Set<string> }) {
         const out: EventType[] = [];
-        let cursor: string | undefined;
+        const seen = new Set(resume?.seen);
+        let cursor = resume?.cursor, rest = resume?.rest;
+        let warning: string | undefined;
         for (let page = 0; page < 20; page++) {
-            const r = await this.#req('events/list', cursor ? { cursor } : {}, ListResult);
-            for (const e of r.events) {
+            const r = rest ?? await this.#req('events/list', cursor ? { cursor } : {}, ListResult);
+            if (generation !== this.#generation || !this.connected) throw new LocalError('The event catalog changed. List its event types again.');
+            this.publisherAccess?.check();
+            rest = undefined;
+            for (const [index, e] of r.events.entries()) {
                 const delivery = (e.delivery as string[]).filter((d): d is DeliveryMode => d === 'poll' || d === 'push' || d === 'webhook');
                 // A name is any text of a reasonable length with no control characters in it.
                 // eslint-disable-next-line no-control-regex
@@ -481,13 +558,26 @@ export class EventsConnection {
                     continue;
                 }
                 out.push({ name: e.name, description: typeof e.description === 'string' ? secrets.scrub(e.description).slice(0, 2000) : undefined, delivery: [...new Set(delivery)], inputSchema: secrets.scrubDeep(tameSchema(e.inputSchema)), payloadSchema: secrets.scrubDeep(tameSchema(e.payloadSchema)), headers: scan.declarations });
-                if (out.length >= 200) break;
+                if (out.length === 200) {
+                    if (index + 1 < r.events.length) rest = { events: r.events.slice(index + 1), nextCursor: r.nextCursor };
+                    break;
+                }
             }
-            if (!r.nextCursor) break;
+            cursor = undefined;
+            if (rest || !r.nextCursor) break;
+            if (r.nextCursor.length > 4096 || seen.size >= 512 || seen.has(r.nextCursor)) {
+                warning = 'The server returned a repeated cursor or exceeded the pagination limit.';
+                break;
+            }
+            seen.add(r.nextCursor);
             cursor = r.nextCursor;
+            if (out.length === 200) break;
         }
+        this.#next = rest || cursor ? { token: randomUUID(), cursor, rest, seen } : undefined;
+        this.listWarning = warning;
+        for (const type of out) if (this.#watchHeaders.has(type.name)) this.#watchHeaders.set(type.name, type.headers);
+        if (resume) this.#advance(out);
         this.eventTypes = out;
-        void this.#listenForChanges();
         return out;
     }
 

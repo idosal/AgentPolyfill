@@ -159,8 +159,10 @@ for (const ask of [false, true]) test('palette answers remove and restore an own
         },
         keymap: { layer: (get: () => { commands: [typeof command] }) => { [command] = get().commands; } },
         ui: { slot: (s: { render(): unknown }) => s.render(), toast: { show() {} },
-            dialog: { select(q: { current: string; options: { value: string }[] }) {
-                assert.equal(q.current, 'Not now');
+            dialog: { select(q: { title: string; current: string; options: { value: string }[] }) {
+                if (ask && !count) assert.match(q.title, /^Turn on Tasks for alpha/);
+                else assert.ok(q.title.startsWith('Tasks for alpha · ' + (count ? 'Off' : 'On')));
+                assert.equal(q.current, !ask && !count ? 'Turn on' : 'Not now');
                 assert.deepEqual(q.options.map(o => o.value), ['Not now', 'Turn on']);
                 return ++count === 1 ? 'Not now' : 'Turn on';
             } }

@@ -1,9 +1,11 @@
 """Exercise the adapter against the official SDK's JSON-RPC transport."""
 
+import asyncio
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -104,6 +106,40 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
 
     async def start(self):
         return await self.call("tools/call", name="delegate", arguments={"message": "Read two swatches."})
+
+    async def test_a_slow_reply_does_not_block_another_handle_or_allow_a_replay(self):
+        first, second = (await self.start())["taskId"], (await self.start())["taskId"]
+        self.remote.ask(1)
+        (key,) = (await self.call("tasks/get", taskId=first))["inputRequests"]
+        answers = {key: {"action": "accept", "content": {"option": "once"}}}
+        original = self.adapter
+        self.reconnect()
+        self.adapter.db.execute("PRAGMA busy_timeout = 100")
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def slow_send(message):
+            started.set()
+            await resume.wait()
+            raise TimeoutError
+
+        with patch.object(original.agent, "send", slow_send):
+            pending = asyncio.create_task(original.dispatch(
+                "tasks/update", {"_meta": META, "taskId": first, "inputResponses": answers}
+            ))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                self.assertFalse(original.db.in_transaction)
+                await self.call("tasks/update", taskId=second, inputResponses=answers)
+                with self.assertRaisesRegex(AdapterError, "unconfirmed"):
+                    await self.call("tasks/update", taskId=first, inputResponses=answers)
+            finally:
+                resume.set()
+                with self.assertRaises(TimeoutError):
+                    await pending
+        self.reconnect()
+        with self.assertRaisesRegex(AdapterError, "unconfirmed"):
+            await self.call("tasks/update", taskId=first, inputResponses=answers)
+        self.assertEqual(len(self.remote.messages), 3)
 
     async def test_two_questions_replay_and_artifact(self):
         created = await self.start()

@@ -242,9 +242,10 @@ restart. What doesn't, and what in Codex would close each:
 - **No servers you signed in to through Codex.** A local server runs twice.
   - *Would close it:* the same changes 1 and 4.
 - **A task is followed only while Codex runs the session's plugin.** Codex
-  starts it with the session, ends it about a minute after the session closes,
-  and for a resumed session starts it only at the first call of one of its
-  tools. A task that finishes in between is noticed when the plugin next runs.
+  can resume polling for a bundled copy through a trusted SessionStart hook.
+  Otherwise call `list_tasks` to reconnect. The hook checks for pending work in
+  this thread and leaves pending permission questions for an interactive call.
+  A task that finishes while the helper is closed is noticed when it next runs.
   - *Would close it:* starting a resumed session's plugin servers when it
     opens, or a supported background service for plugins.
 - **Questions the plugin can't put to you are refused.** A request to use your
@@ -252,9 +253,12 @@ restart. What doesn't, and what in Codex would close each:
   doesn't declare those to the server, doesn't answer them, and tells Codex.
   The task may wait; `cancel_task` stops it. This is what a client that
   doesn't offer them does.
-- **Input before a task exists.** A server may ask for input on the first call,
-  before it creates a task (the core protocol's multi round-trip requests).
-  The plugin doesn't answer those yet: it says so and starts nothing.
+- **Input before a task exists.** After approval, the server can request
+  forms before creating the task. The plugin sends each round of answers
+  back on the same connection with the original arguments and the server's
+  continuation state. It stops on dismissal, an unsupported or repeated
+  request, a changed tool or an uncertain reply. The limit is five rounds
+  and twelve questions in total.
 - **No push.** The plugin polls; it doesn't subscribe to the server's task
   notifications (`subscriptions/listen`). The spec makes that optional.
 - **Arguments that hold a secret from your config aren't sent,** and arguments

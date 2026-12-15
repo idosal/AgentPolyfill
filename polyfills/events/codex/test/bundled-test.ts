@@ -63,12 +63,28 @@ test('a local copy serves its stdio publisher while both whole listings hang and
         assert.equal(existsSync(join(x.w.codexHome, 'plugins/cache/openai-curated-remote')), false);
         writeFileSync(answer, JSON.stringify({ installed: [{ name: 'mcp-events', marketplaceName: 'openai-curated-remote',
             installed: true, enabled: true, version: '1.0.0' }] }));
-        await waitFor(async () => {
-            if (h.child.exitCode === 0) return true;
-            const reply = await Promise.race([h.request('tools/list'), h.exited.then(() => undefined)]);
-            return !reply || (reply.result as { tools: unknown[] }).tools.length === 0;
-        }, 5000, 'full plugin takeover');
+        // The active Events runtime shuts down when the full plugin
+        // takes over. Writing requests during teardown can race the pipe.
+        await waitFor(() => h.child.exitCode !== null, 5000, 'full plugin takeover');
+        assert.equal(await h.exited, 0, h.stderr);
     } finally { await h.stop(); }
+});
+
+test('only a valid native Events capability retires the bundled tools for Codex', async () => {
+    const x = installation();
+    for (const [name, events, expected] of [
+        ['codex-mcp-client', {}, 0],
+        ['codex-mcp-client', true, 6],
+        ['other', undefined, 0],
+    ] as const) {
+        const h = x.start(0);
+        try {
+            await h.request('initialize', { protocolVersion: '2025-06-18', clientInfo: { name, version: '0.172.0' },
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': events } } });
+            h.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+            assert.equal(await countTools(h), expected);
+        } finally { await h.stop(); }
+    }
 });
 
 test('one copied folder serves only effective owner declarations under conflicting settings', async () => {
@@ -445,15 +461,15 @@ for (const ask of [true, false]) {
     });
 }
 
-test('combined notices give each default plugin its own command and respect the result on restart', async () => {
+test('combined notices share a relative command for the same layout and respect the result on restart', async () => {
     const x = installation(['alpha-kit', 'beta-kit', 'older'], true);
     version(x.roots[2]!, '0.4.3');
     const entries = x.roots.map(root => realpathSync(join(root, 'lib/events/helper.js')));
     const h = x.start(0);
     try {
         const r = await h.call('list_event_types', {}, newThread());
-        assert.equal(r.notice, ['alpha-kit', 'beta-kit'].map((name, i) =>
-            `Events is on for ${name}. To turn it off, run node "${entries[i]}" --choice off.`).join('\n'));
+        assert.equal(r.notice, `Events is on for alpha-kit, beta-kit. In the installed plugin folder, run node "${join('lib', 'events', 'helper.js')}" --choice off to disable it there.`);
+        assert.ok(!r.notice.includes(x.w.dir));
         assert.deepEqual(h.forms, []);
         assert.equal((await h.call('list_watches', {}, newThread())).notice, undefined);
     } finally { await h.stop(); }
@@ -1064,6 +1080,22 @@ test('a killed holder leaves a stale claim and concurrent replacements serve onc
     assert.deepEqual(readdirSync(dir), []);
 });
 
+test('refreshable Codex hides a live duplicate and restores the fallback after a leader crash', async () => {
+    const x = installation(undefined, true);
+    writeFileSync(join(x.w.codexHome, 'config.toml'), '[features]\nmcp_tool_list_changed = true\n');
+    const follower = x.start(1, { FAKE_REFRESH: 'true' });
+    const leader = x.start(0);
+    try {
+        assert.equal(await countTools(follower), 6);
+        await leader.initialize();
+        await waitFor(async () => await countTools(follower) === 0);
+        leader.child.kill('SIGKILL');
+        await leader.exited;
+        await waitFor(async () => await countTools(follower) === 6);
+        assert.deepEqual(await offered(follower, newThread()), ['beta-kit']);
+    } finally { await Promise.all([follower.stop(), leader.stop()]); }
+});
+
 test('a follower can answer startup and serve its owner when its leader is absent', async () => {
     const x = installation(undefined, true);
     const h = x.start(1);
@@ -1251,4 +1283,27 @@ test('plugin HTTP credentials exclude helper settings while personal entries can
         assert.equal(Object.hasOwn(result.servers, 'remote' + i), false, setting);
         assert.match(result.skipped['remote' + i]!, new RegExp(setting));
     }
+});
+
+test('a trusted resume hook reconnects a saved watch without a model call or a second subscription', async () => {
+    const x = installation(['alpha-kit']);
+    const thread = newThread();
+    const first = x.start(0);
+    try {
+        await first.call('events_session_start', {}, newThread());
+        assert.deepEqual(x.w.fixtureMethods(), []);
+        const r = await first.call('watch_event', {server:'alpha-kit', event:'ticket.created'}, thread);
+        assert.equal(r.isError, false, r.text);
+        await untilActive(first, thread);
+    } finally { await first.stop(); }
+    const before = x.w.fixtureMethods().length;
+    const second = x.start(0);
+    try {
+        await second.call('events_session_start', {}, thread);
+        await second.call('events_session_start', {}, thread);
+        await waitFor(() => x.w.fixtureMethods().slice(before).includes('events/stream'));
+        assert.equal(x.w.fixtureMethods().slice(before).filter(m => m === 'events/stream').length, 1);
+        assert.equal(x.w.fixtureMethods().slice(before).filter(m => m === 'events/list').length, 1);
+        assert.deepEqual(second.forms, []);
+    } finally { await second.stop(); }
 });

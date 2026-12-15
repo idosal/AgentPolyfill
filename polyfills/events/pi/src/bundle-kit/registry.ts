@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { BundleContext, PiHost, Registrations } from './host.ts';
 import { familyOff, type Family } from '../../../core/src/bundle/family.ts';
+import { readList } from '../../../core/src/bundle/settings.ts';
 import { elect } from '../../../core/src/bundle/election.ts';
 import { bundleSettings, choose, saved, type ChoiceOptions } from './choices.ts';
 import { inventoryChannel, fullChannel, type FullArrival } from './family.ts';
@@ -55,6 +56,7 @@ export function registerCopy<T, Extra extends object, C extends BundleContext>(p
     // in the exclusion across families, irrespective of the order Pi loads them in.
     pi.events.on(copyPaths, data => { (data as Set<string>).add(entryPath); });
     if (familyOff(family, process.env)) return;
+    const skipped = new Set(readList(join(dirname(entryPath), 'bundle.json'), 'skipServers', 4096));
     const self: Member<T, Extra, C> = {
         pkg, version: marker.version, settings: bundleSettings(family, dirname(entryPath)), stateKey: hash(pkg.name + '\0' + pkg.root),
         folder: dirname(entryPath),
@@ -62,7 +64,7 @@ export function registerCopy<T, Extra extends object, C extends BundleContext>(p
         ownRows: rows => {
             const paths = new Set<string>();
             pi.events.emit(copyPaths, paths);
-            return rows.filter(row => packageOf(row.extensionPath, false, paths)?.root === pkg.root);
+            return rows.filter(row => !skipped.has(row.name) && packageOf(row.extensionPath, false, paths)?.root === pkg.root);
         },
         serve: options.open, publish: options.publish,
     };
@@ -240,8 +242,20 @@ async function start<T, Extra extends object, C extends BundleContext>(pi: PiHos
     });
     await refresh();
     if (!ctx.hasUI || signal.aborted) return;
+    // Families are bundled separately but Pi can show only one foreground picker.
+    // Share the queue on this Pi bus. Each family still owns its choices and deadlines.
+    const channel = 'agentpolyfill.pi.choice-queue.v1';
+    type Queue = { tail: Promise<void> };
+    const request: { queue?: Queue } = {};
+    pi.events.emit(channel, request);
+    const queue = request.queue ?? { tail: Promise.resolve() };
+    const offQueue = pi.events.on(channel, data => { (data as typeof request).queue ??= queue; });
+    signal.addEventListener('abort', offQueue, { once: true });
     async function updateChoice(owner: Peer, context: C, change = false) {
-        await choose(options, choiceFile(owner), memberLabel(owner), context, signal, change);
+        if (!change && saved(choiceFile(owner)) !== undefined) return;
+        const dialog = queue.tail.then(() => choose(options, choiceFile(owner), memberLabel(owner), context, signal, change));
+        queue.tail = dialog.catch(() => {});
+        await dialog;
         const on = allowed(owner);
         if (signal.aborted || (!change && on === permitted.has(owner))) return;
         if (on) permitted.add(owner);
@@ -255,9 +269,34 @@ async function start<T, Extra extends object, C extends BundleContext>(pi: PiHos
             if (owner.settings.ask) await updateChoice(owner, ctx);
         }
     })();
+    // One Pi picker for all active families. Changes still go through the
+    // owning family's normal preference dialog, queue and claim checks.
+    const preferences = 'agentpolyfill.pi.preferences.v1';
+    type Preference = { label: string; change: (context: C) => Promise<void> };
+    const offPreferences = pi.events.on(preferences, data => {
+        if (signal.aborted) return;
+        for (const owner of members) {
+            const state = allowed(owner) ? 'On' : 'Off';
+            (data as Preference[]).push({
+                label: `${memberLabel(owner)} · ${family.label} · ${state}`,
+                change(context) { return updateChoice(owner, context, true); }
+            });
+        }
+    });
+    signal.addEventListener('abort', offPreferences, { once: true });
     pi.on('input', async (event, inputCtx) => {
         if (event.source === 'extension' || !inputCtx.hasUI || signal.aborted) return;
         const text = event.text.trim();
+        if (text === 'polyfill preferences') {
+            const items: Preference[] = [];
+            pi.events.emit(preferences, items);
+            items.sort((a, b) => a.label.localeCompare(b.label));
+            const picker = queue.tail.then(() => inputCtx.ui.select('MCP extensions', items.map(item => item.label), { signal }));
+            queue.tail = picker.then(() => {}, () => {});
+            const label = await picker.catch(() => undefined);
+            if (label && !signal.aborted) await items.find(item => item.label === label)?.change(inputCtx);
+            return { action: 'handled' };
+        }
         if (!text.startsWith(command) || (text.length > command.length && !/\s/.test(text[command.length]!))) return;
         const owner = members.find(m => text === command + ' ' + memberLabel(m));
         if (!owner) {

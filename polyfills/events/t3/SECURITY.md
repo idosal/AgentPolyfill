@@ -137,7 +137,7 @@ readable only by you:
   (`threads/<thread>/`);
 - each thread's events (`sessions/<thread>/`), removed two weeks after the last
   one;
-- the servers found to have no events, for a day;
+- hashed server configurations with a recent negative Events check, reused for one minute;
 - a log, with secrets taken out.
 
 ## What it does not protect against

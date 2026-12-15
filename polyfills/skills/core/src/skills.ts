@@ -45,6 +45,11 @@ export class VerificationError extends LocalError {
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+function checkCursor(seen: Set<string>, cursor: string) {
+    if (cursor.length > 8192 || seen.has(cursor)) throw new LocalError('The server returned an oversized or repeated Skills cursor.');
+    seen.add(cursor);
+}
+
 // ---- Capability Negotiation -------------------------------------------------------
 
 export type Declaration = { declared: true; directoryRead: boolean } | { declared: false; reason?: string };
@@ -389,6 +394,20 @@ export class SkillsHost {
         this.#o = { now: Date.now, maxPages: 64, maxEntries: 2000, cacheBytes: 64 * 1024 * 1024, requestTimeoutMs: 60_000, ...options };
     }
 
+    // A label may be reconnected, including to the very same Wire after sign-in.
+    // Check both identities before publishing an asynchronous result.
+    readonly #epochs = new Map<string, object>();
+    readonly #listing = new Map<string, { wire: Wire; result: Promise<{ skills: Listed[]; refused: Refused[] }> }>();
+
+    #guard(label: string, wire: Wire) {
+        const epoch = this.#epochs.get(label) ?? {};
+        this.#epochs.set(label, epoch);
+        return () => {
+            if (this.#epochs.get(label) !== epoch || this.#wire(label) !== wire)
+                throw new LocalError('The Skills connection changed. List its skills again.');
+        };
+    }
+
     #declared(label: string): { wire: Wire; directoryRead: boolean } {
         const wire = this.#wire(label);
         if (!wire) throw new LocalError(`no MCP server named ${JSON.stringify(label)} is connected for skills`);
@@ -410,6 +429,18 @@ export class SkillsHost {
     async list(label: string): Promise<{ skills: Listed[]; refused: Refused[] }> {
         const wire = this.#wire(label);
         if (!wire || !declarationOf(wire).declared) return { skills: [], refused: [] };
+        const pending = this.#listing.get(label);
+        if (pending?.wire === wire) return pending.result;
+        const result = this.#list(label, wire).finally(() => {
+            if (this.#listing.get(label)?.result === result) this.#listing.delete(label);
+        });
+        this.#listing.set(label, { wire, result });
+        return result;
+    }
+
+    async #list(label: string, wire: Wire) {
+        const check = this.#guard(label, wire);
+        const seen = new Set<string>();
         const now = this.#o.now();
         const raw: unknown[] = [];
         let ttlMs = 0;
@@ -417,15 +448,18 @@ export class SkillsHost {
         let more = false;
         for (let page = 0; page < this.#o.maxPages; page++) {
             const r = await this.#request(wire, 'skills/list', cursor === undefined ? {} : { cursor });
+            check();
             // The standard result shape; anything else (a task, a request for input) is not a listing.
             if (r.resultType !== undefined && r.resultType !== 'complete') throw new LocalError('the server answered skills/list with something other than a complete result');
             if (!Array.isArray(r.skills)) throw new LocalError('the server answered skills/list without a list of skills');
             // An entry is atomic: it is never split across pages.
-            raw.push(...r.skills);
+            const remaining = this.#o.maxEntries - raw.length;
+            raw.push(...r.skills.slice(0, remaining));
             if (page === 0) ttlMs = typeof r.ttlMs === 'number' && r.ttlMs >= 0 ? r.ttlMs : 0;
             cursor = typeof r.nextCursor === 'string' && r.nextCursor ? r.nextCursor : undefined;
-            more = cursor !== undefined;
-            if (!more || raw.length >= this.#o.maxEntries) break;
+            more = cursor !== undefined || r.skills.length > remaining;
+            if (!cursor || raw.length >= this.#o.maxEntries) break;
+            checkCursor(seen, cursor);
         }
         const refused: Refused[] = [];
         const checked = raw.slice(0, this.#o.maxEntries).map(checkEntry);
@@ -454,6 +488,8 @@ export class SkillsHost {
 
     /** Forgets a server: its registry entries, held entries and cached files. */
     forget(label: string): void {
+        this.#epochs.delete(label);
+        this.#listing.delete(label);
         for (const map of [this.#registry, this.#held] as Map<string, unknown>[]) for (const key of [...map.keys()]) if (key.startsWith(`${label}\n`)) map.delete(key);
         for (const [key, kept] of [...this.#cache]) {
             if (!key.startsWith(`${label}\n`)) continue;
@@ -467,6 +503,7 @@ export class SkillsHost {
     /** "Getting a Skill": the current entry for one skill by the URI of its `SKILL.md`, listed or not. */
     async get(label: string, uri: string): Promise<Listed> {
         const { wire } = this.#declared(label);
+        const check = this.#guard(label, wire);
         if (rootOf(uri) === undefined) throw new LocalError('that is not the URI of a SKILL.md');
         let r: Json;
         try {
@@ -476,6 +513,7 @@ export class SkillsHost {
             throw new LocalError(`the skill's entry could not be read from ${JSON.stringify(label)}: ${describeError(e)}`);
         }
         if (r.resultType !== undefined && r.resultType !== 'complete') throw new LocalError('the server answered skills/get with something other than a complete result');
+        check();
         const c = checkEntry(r.skill);
         if ('invalid' in c) throw new LocalError(`the server's entry for that skill is not valid (${c.invalid}), so it is not loaded`);
         if (c.entry.uri !== uri) throw new LocalError('the server answered skills/get with the entry of another skill');
@@ -500,9 +538,12 @@ export class SkillsHost {
         const cacheKey = `${wire.label}\n${resource.uri}\n${resource.digest}`;
         const kept = this.#cache.get(cacheKey);
         if (kept) return kept;
+        const check = this.#guard(wire.label, wire);
         const content = await this.#read(wire, resource.uri);
         // Unverified content is not used: a failure here leaves nothing behind.
         await verifyFile(resource, content.bytes);
+        check();
+        if (this.#cache.has(cacheKey)) return content;
         if (content.bytes.length <= this.#o.cacheBytes) {
             while (this.#cached + content.bytes.length > this.#o.cacheBytes) {
                 const oldest = this.#cache.entries().next().value;
@@ -550,6 +591,7 @@ export class SkillsHost {
      */
     async load(label: string, uri: string, o: { expect?: string; shown?: boolean } = {}): Promise<Loaded> {
         const { wire, directoryRead } = this.#declared(label);
+        const check = this.#guard(label, wire);
         if (rootOf(uri) === undefined) throw new LocalError('that is not the URI of a SKILL.md; a skill is loaded by the URI of its SKILL.md');
         const key = keyOf(label, uri);
         // What was kept of this skill is used by this load or by none.
@@ -575,22 +617,27 @@ export class SkillsHost {
             if (o.expect !== undefined && (await manifestHash(l.entry)) !== o.expect) throw new LocalError(CHANGED_SINCE_ASKED);
         };
         await approved(listed);
+        check();
         let loaded: { body: string; isVerified: boolean; retrieved: number };
         try {
             loaded = await this.#loadFrom(wire, listed);
         } catch (e) {
+            check();
             if (!(e instanceof VerificationError) || listed !== known) throw e;
             // If the entry cannot be read again, the failure that stands is the verification failure.
             listed = await this.get(label, uri).catch(() => {
                 throw e;
             });
             await approved(listed);
+            check();
             loaded = await this.#loadFrom(wire, listed);
         }
         // Past the checks above this cannot be: said once more where the entry would be held.
         if (o.shown && (!loaded.isVerified || (await manifestHash(listed.entry)) !== o.expect)) throw new LocalError(NOT_AS_SHOWN);
+        const hash = await manifestHash(listed.entry);
+        check();
         this.#held.set(key, { label, entry: listed.entry, loadedAt: this.#o.now(), retrieved: loaded.retrieved });
-        return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash: await manifestHash(listed.entry) };
+        return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash };
     }
 
     /**
@@ -612,9 +659,13 @@ export class SkillsHost {
      */
     async preview(label: string, uri: string, o: { /** The user is shown this to decide about a load that follows: see `load`'s `shown`. */ keep?: boolean } = {}): Promise<{ entry: SkillEntry; body: string; isVerified: boolean }> {
         const { wire } = this.#declared(label);
+        const check = this.#guard(label, wire);
         const listed = await this.entry(label, uri);
+        check();
         const loaded = await this.#loadFrom(wire, listed);
-        if (o.keep) this.#shown = { key: keyOf(label, uri), hash: await manifestHash(listed.entry), listed, loaded: loaded.isVerified ? undefined : loaded };
+        const hash = o.keep ? await manifestHash(listed.entry) : undefined;
+        check();
+        if (o.keep) this.#shown = { key: keyOf(label, uri), hash, listed, loaded: loaded.isVerified ? undefined : loaded };
         return { entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified };
     }
 
@@ -646,6 +697,7 @@ export class SkillsHost {
     async readFile(label: string, skillUri: string, ref: string): Promise<ReadFile> {
         const held = this.#heldEntry(label, skillUri);
         const { wire } = this.#declared(label);
+        const check = this.#guard(label, wire);
         const { entry } = held;
         const target = resolveRef(entry.uri, ref);
         if (target === rootOf(entry.uri)) throw new LocalError('that is the skill\'s directory, not a file');
@@ -655,6 +707,7 @@ export class SkillsHost {
             // actually retrieves and MAY stop loading the skill once that limit is reached."
             if (held.retrieved >= LIMITS.bytes) throw new LocalError(`no more of this skill is read: ${LIMITS.bytes} bytes of it have been retrieved, the most a skill may hold`);
             const content = await this.#read(wire, target);
+            check();
             held.retrieved += content.bytes.length;
             if (held.retrieved > LIMITS.bytes) throw new LocalError(`this file is not used: with it, more than ${LIMITS.bytes} bytes of the skill would have been retrieved, the most a skill may hold`);
             return { label, skillUri, uri: target, mimeType: content.mimeType, text: textOf(content), size: content.bytes.length, isVerified: false, isNestedSkill };
@@ -665,6 +718,7 @@ export class SkillsHost {
             throw new VerificationError('unlisted', target, `${shown(target)} is not a file of this skill as it was loaded. If the skill refers to it, the skill has changed on the server since: load the skill again to use its current version`);
         }
         const content = await this.#verified(wire, matches[0]!);
+        check();
         return { label, skillUri, uri: matches[0]!.uri, mimeType: content.mimeType, text: textOf(content), size: content.bytes.length, isVerified: true, isNestedSkill };
     }
 
@@ -694,9 +748,11 @@ export class SkillsHost {
             return { uri: dir, children: [...children.values()], fromEntry: true };
         }
         const { wire, directoryRead } = this.#declared(label);
+        const check = this.#guard(label, wire);
         // "Clients MUST NOT call resources/directory/read against a server that has not declared directoryRead: true."
         if (!directoryRead) throw new LocalError(`the MCP server ${JSON.stringify(label)} has not declared that it lists directories, and this skill publishes no list of its files, so its directories cannot be listed`);
         const children: DirectoryChild[] = [];
+        const seen = new Set<string>();
         let cursor: string | undefined;
         for (let page = 0; page < this.#o.maxPages; page++) {
             let r: Json;
@@ -705,6 +761,7 @@ export class SkillsHost {
             } catch (e) {
                 throw new LocalError(errorCode(e) === -32602 ? 'the server says that is not a directory it serves' : `the directory could not be read: ${describeError(e)}`);
             }
+            check();
             if (!Array.isArray(r.resources)) throw new LocalError('the server answered the directory read without a list');
             for (const c of r.resources) {
                 // A direct child of the directory asked about, and nothing else.
@@ -714,6 +771,7 @@ export class SkillsHost {
             }
             cursor = typeof r.nextCursor === 'string' && r.nextCursor ? r.nextCursor : undefined;
             if (cursor === undefined || children.length >= 2000) break;
+            checkCursor(seen, cursor);
         }
         return { uri: dir, children, fromEntry: false };
     }

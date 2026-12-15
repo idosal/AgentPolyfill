@@ -95,7 +95,7 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 if (native || !registration.tools.includes(name)) return unavailable();
                 const view = refresh();
                 if (!view.routes.length) return unavailable();
-                if (name === DEFAULT_TOOL_NAMES.list) {
+                if (name === DEFAULT_TOOL_NAMES.list && args.server === undefined) {
                     const lists = await Promise.all(view.routes.map(async route => {
                         const result = await appFor(route).call(name, args, {...ctx, nativeDownloads});
                         return [route.owner, result.text, ...Object.values(route.skipped)].join('\n');
@@ -107,7 +107,14 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 if (!route || !source) return unavailable();
                 const app = appFor(route);
                 const qualified = 'plugin:' + route.owner + ':' + source.name;
-                let ready: number | undefined;
+                // A typed approval belongs to this invocation. The file client checks policy
+                // repeatedly before dispatch, but only the approval step may spend the permit.
+                let approved = false;
+                const policy = () => {
+                    const latest = snapshot().routes.find(r => r.owner === route.owner);
+                    if (!latest) return 'off';
+                    return latest.binding === route.binding ? 'current' : 'changed';
+                };
                 let fileBinding = '';
                 return app.call(name, args, {
                     ...ctx, nativeDownloads, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
@@ -118,14 +125,11 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                         if ('pending' in result) return {
                             waiting: displayRequest(message, result.reference)
                         };
-                        ready = result.ready;
+                        approved = session !== undefined && consume(route.base, session, result.ready, policy);
+                        if (!approved) return { unavailable: 'the typed approval is no longer valid' };
                         return { action: 'accept', content: { decision: 'call' } };
                     },
-                    serverAllowed: () => ready !== undefined && consume(route.base, session, ready, () => {
-                        const latest = snapshot().routes.find(r => r.owner === route.owner);
-                        if (!latest) return 'off';
-                        return latest.binding === route.binding ? 'current' : 'changed';
-                    })
+                    serverAllowed: () => approved && policy() === 'current'
                 });
             },
             input: process.stdin, output: process.stdout, scrub: text => secrets.scrub(text),

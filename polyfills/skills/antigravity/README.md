@@ -139,8 +139,9 @@ starting with a letter or digit. The inventory excludes unresolved plugin declar
 
 Only servers declaring the extension and the resources capability receive
 Skills requests. Discovery reads all listing pages within the core's bounds.
-A server that does not declare Skills is not probed again for a day, unless
-its location changes. Listings refresh when their `ttlMs` runs out, no more
+For servers without Skills, another listing can check again after a minute.
+Repeated misses increase the delay to five minutes. A configuration change
+resets the delay. Listings refresh when their `ttlMs` runs out, no more
 often than every ten seconds, on `list_skills`. Load checks always obtain
 current metadata. A skill missing from a listing can still load by URI.
 
