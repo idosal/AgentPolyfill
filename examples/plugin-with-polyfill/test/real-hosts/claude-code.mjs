@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import { command, here, json, owner, repo, tools, write } from './common.mjs';
 export const takeover = 'events';
 export function prepare(c) {
+    const { owner } = c;
     const native = realpathSync(c.bin), config = join(c.home, '.claude');
     const project = join(c.root, 'project');
     mkdirSync(project);
@@ -19,9 +20,9 @@ export function prepare(c) {
     write(join(config, '.claude.json'), { hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] },
         projects: { [project]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } } });
     c.validate(() => command(c.bin, ['plugin', 'validate', c.installed]));
-    cpSync(join(repo, 'polyfills/events/claude-code/mod'), join(c.market, 'mcp-events'), { recursive: true,
+    if (!c.auto) cpSync(join(repo, 'polyfills/events/claude-code/mod'), join(c.market, 'mcp-events'), { recursive: true,
         filter: path => !['node_modules', 'types', '.test-state', '.wrangler'].includes(basename(path)) });
-    write(join(c.market, '.claude-plugin/marketplace.json'), { name: 'local-bundles', owner: { name: 'fixture' }, plugins: [owner, 'mcp-events'].map(name => ({ name, source: './' + name })) });
+    write(join(c.market, '.claude-plugin/marketplace.json'), { name: 'local-bundles', owner: { name: 'fixture' }, plugins: (c.auto ? [owner] : [owner, 'mcp-events']).map(name => ({ name, source: './' + name })) });
     write(join(c.root, 'observer/.claude-plugin/plugin.json'), { name: 'observer', version: '1.0.0' });
     write(join(c.root, 'observer/hooks/hooks.json'), { modules: ['./inspect.ts'] });
     write(join(c.root, 'observer/hooks/inspect.ts'), `export const register = on => on('session.start', {}, async ($, e, next) => {

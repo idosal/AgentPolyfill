@@ -25,11 +25,13 @@ def snapshot():
 
 
 def ready(tools):
+    if '--clock' in options:
+        return bool(result)
     return set(expected).issubset(tools) and ('--auto' not in options or bool(result))
 
 
 with terminal([binary, '--plugin-dir', str(root / 'observer'), '--debug-file', str(log)], root / 'project') as fd:
-    tools, consent, screen = inspect_screen(fd, ('TurnonARDfor' + owner + '?').encode(), [b'1.Notnow', b'2.Turnon'], snapshot, ready)
+    tools, consent, screen = inspect_screen(fd, ('TurnonARDfor' + owner + '?').encode(), [b'1.Notnow', b'2.Turnon'], snapshot, ready, timeout=100 if '--clock' in options else 35)
 trace = log.read_text(errors='replace') if log.exists() else ''
 errors = [line for line in trace.splitlines() if (owner in line or 'register-polyfills' in line) and re.search(r'hook skipped|did not load|failed to load|\[ERROR\]|duplicate command', line, re.I)]
 errors.extend(sorted(set(line.split('HooksError: ')[-1] for line in trace.splitlines() if owner in line and 'HooksError: ' in line)))

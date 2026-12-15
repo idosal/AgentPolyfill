@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { here, repo, owner, manifest, fixture, command, tree, write, json } from './common.mjs';
+import { here, repo, owner as defaultOwner, manifest, fixture, command, tree, write, json } from './common.mjs';
 
 const [host, root, bin, mode] = process.argv.slice(2);
-const auto = mode === '--auto';
+const clockTest = mode === '--clock' ? await import('./clock.mjs') : undefined;
+const auto = !!clockTest || mode === '--auto';
+const owner = clockTest ? 'minute-clock' : defaultOwner;
 const plugin = join(root, 'source', owner), market = join(root, 'market'), installed = join(market, owner);
 const metrics = {};
 const starts = join(root, 'fixture-starts');
@@ -15,7 +17,7 @@ function counters() {
     return { publisherProcesses: lines(starts).length, toolExecutions: calls.filter(c => c.method === 'tools/call').length };
 }
 const row = { host, metrics, setup: [], listed: [], takeover: auto ? '—' : 'unchecked', recovered: auto ? '—' : 'unchecked', restored: 'unchecked', errors: [] };
-const c = { host, root, bin, plugin, market, installed, home: process.env.HOME, families: [], auto,
+const c = { host, owner, clock: !!clockTest, root, bin, plugin, market, installed, home: process.env.HOME, families: [], auto,
     expect(label, text, pattern) {
         assert.equal(typeof text, 'string', label + ' did not return text');
         assert.doesNotMatch(text, /refresh_view/, label + ' exposed an app-only tool');
@@ -79,13 +81,15 @@ function automatic() {
         assert.equal(b.files, 'ok', b.form);
         assert.equal(b.discovery, 'automatic', b.form);
     }
-    assert.equal(counters().publisherProcesses, 1, 'expected exactly one publisher probe');
-    const methods = lines(requests).map(line => JSON.parse(line).method);
-    assert.deepEqual(methods, ['pi', 'claude-code'].includes(host) ? ['server/discover', 'tools/list'] : ['server/discover']);
+    if (!clockTest) {
+        assert.equal(counters().publisherProcesses, 1, 'expected exactly one publisher probe');
+        const methods = lines(requests).map(line => JSON.parse(line).method);
+        assert.deepEqual(methods, ['pi', 'claude-code'].includes(host) ? ['server/discover', 'tools/list'] : ['server/discover']);
+    }
     setup('check');
-    assert.equal(counters().publisherProcesses, 1, 'check started the publisher');
+    if (!clockTest) assert.equal(counters().publisherProcesses, 1, 'check started the publisher');
     assert.match(setup('update', '--auto', '--check', ...flags), /Everything matches/);
-    assert.equal(counters().publisherProcesses, 2, 'refresh must only probe the original publisher once');
+    if (!clockTest) assert.equal(counters().publisherProcesses, 2, 'refresh must only probe the original publisher once');
     if (npmPlugin) {
         // A directory install can hide missing vendor files in the published tarball.
         mkdirSync(installed, { recursive: true });
@@ -151,10 +155,15 @@ function publisher() {
 try {
     if ([plugin, market, starts, requests].some(path => existsSync(path))) throw Error('Expected a fresh host profile');
     const adapter = await import('./' + host + '.mjs');
-    publisher();
+    if (clockTest) clockTest.publish(c);
+    else publisher();
     const list = /^\s*Can bundle: ([^\n]+)\.$/m.exec(setup('--list'));
     if (!list || list[1] === 'none') throw Error('No bundleable families on the Can bundle line');
     c.families = list[1].split(', ').filter(f => !auto || !['ard', 'server-cards'].includes(f));
+    if (clockTest) {
+        assert.ok(c.families.includes('events'));
+        c.families = ['events'];
+    }
     c.unique('family', c.families);
     const before = tree(plugin);
     try {
@@ -179,12 +188,16 @@ try {
             c.seen = new Set();
             try {
                 if (phase === 'recovery') await adapter.restore(c);
-                await adapter.inspect(c, full);
+                if (clockTest) await clockTest.inspect(c);
+                else await adapter.inspect(c, full);
             } catch (e) { c.problem(c.phase + ': ' + e.message); }
-            measurement.inventoryMs = Math.round(performance.now() - clock);
-            const after = counters();
-            for (const key of Object.keys(before)) measurement[key] = after[key] - before[key];
-            if (measurement.toolExecutions) c.problem(c.phase + ': inventory executed a publisher tool');
+            if (clockTest) measurement.sessionMs = Math.round(performance.now() - clock);
+            else {
+                measurement.inventoryMs = Math.round(performance.now() - clock);
+                const after = counters();
+                for (const key of Object.keys(before)) measurement[key] = after[key] - before[key];
+                if (measurement.toolExecutions) c.problem(c.phase + ': inventory executed a publisher tool');
+            }
             if (auto && lines(requests).some(line => JSON.parse(line).method === 'resources/read')) c.problem('unapproved resource read');
             if (auto && host === 'pi' && !lines(requests).some(line => {
                 const entry = JSON.parse(line);

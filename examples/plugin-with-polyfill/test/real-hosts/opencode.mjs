@@ -8,6 +8,7 @@ import { command, hash, here, json, owner, repo, scoped, short, tools } from './
 export const takeover = 'tasks';
 const standalone = join(repo, 'polyfills/tasks/opencode/plugin');
 export function prepare(c) {
+    const { owner } = c;
     process.env.OPENCODE_BIN = c.bin;
     c.plugins = [c.installed];
     if (c.auto) {
@@ -22,6 +23,7 @@ export function prepare(c) {
         }
         c.note('Verified installed server and terminal exports for ' + c.families.join(', '));
         // The API harness uses a second home. Load the bytes installed by the CLI.
+        if (c.clock) return; // Use the CLI's own user configuration for the live clock.
         c.plugins = roots;
     }
     c.world = new World({ plugins: c.plugins, env: {
@@ -61,7 +63,8 @@ export async function inspect(c, full) {
             await waitFor(async () => {
                 ({ output: { ids, servers } } = await world.api('POST', '/api/rpc/orchard/inventory' + location, { input: {} }));
                 // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
-                return (!c.auto || ids.includes('feed_harvest')) &&
+                // A wrapper can be ready before OpenCode has connected the publisher.
+                return servers.some(s => s.name === 'feed') && (!c.auto || ids.includes('feed_harvest')) &&
                     c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))))
                     && !(full && ids.some(n => n.startsWith(prefix(takeover))));
             }, 15000, 'publisher tools');
