@@ -1,13 +1,23 @@
-name: Record the Hugging Face plugin across three hosts
+name: Capture Hugging Face Skills in interactive terminals
 on:
   push:
     branches: [codex/verify-huggingface-skills-021]
 permissions:
   contents: read
 jobs:
-  live:
+  film:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [codex, pi, opencode]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 22
+    env:
+      HOST_APP: ${{ matrix.host }}
+      MODEL: qwen3:4b-instruct
+      OLLAMA_CONTEXT_LENGTH: 32768
+      OLLAMA_NUM_PARALLEL: 1
+      OLLAMA_NO_CLOUD: 1
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -16,18 +26,30 @@ jobs:
         with:
           node-version: 24
       - run: |
+          set -eo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -qy xterm tmux xvfb ffmpeg fonts-dejavu-core xdotool zstd > /dev/null
+          mkdir -p "$RUNNER_TEMP/ai"
+          curl -fsSL --retry 3 https://ollama.com/download/ollama-linux-amd64.tar.zst | tar --zstd -xf - -C "$RUNNER_TEMP/ai" bin/ollama lib/ollama
+          export PATH="$RUNNER_TEMP/ai/bin:$PATH"
+          ollama serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          sleep 3
+          (ollama pull "$MODEL" > "$RUNNER_TEMP/pull.log" 2>&1 || (tail -c 350 "$RUNNER_TEMP/pull.log"; exit 1)) &
+          pull=$!
           npm ci --prefix polyfills/events/pi --ignore-scripts --no-audit --no-fund
-          npm install -g --no-audit --no-fund @openai/codex@0.172.0
-          codex --version
           npm ci --prefix tools/opencode --no-audit --no-fund
-          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts agentpolyfill@0.2.2
-          export HF_CLI="$RUNNER_TEMP/cli/node_modules/.bin/agentpolyfill"
-          test "$("$HF_CLI" version)" = 0.2.2
-          export NO_COLOR=1
-          script -qefc "node .github/record.mjs" -O "$RUNNER_TEMP/session.txt" -T "$RUNNER_TEMP/timing.txt"
+          npm install -g --no-audit --no-fund @openai/codex@0.172.0 agentpolyfill@0.2.2
+          export HF_CLI="$(which agentpolyfill)"
+          node .github/film.mjs
+          wait "$pull"
+          ollama list
+          xvfb-run -a -s '-screen 0 1728x1000x24' python3 -u .github/shoot.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
         with:
-          name: terminal-session
-          path: |
-            ${{ runner.temp }}/session.txt
-            ${{ runner.temp }}/timing.txt
+          name: screen-${{ matrix.host }}
+          path: ${{ runner.temp }}/capture/
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/capture"
+          if [ -f "$HOST_APP.mp4" ]; then sha256sum *.mp4; base64 -w 3200 "$HOST_APP.mp4" | sed 's/^/FRAME:/'; fi

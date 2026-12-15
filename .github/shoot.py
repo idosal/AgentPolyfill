@@ -1,0 +1,117 @@
+import os,sys,json,subprocess as sp,time,signal,re,shlex,hashlib
+from pathlib import Path
+r=Path.cwd()
+tmp=Path(os.environ['RUNNER_TEMP'])
+market=tmp/'hf-market'
+plugin=market/'hfhub'
+out=tmp/'capture'
+out.mkdir()
+name=os.environ['HOST_APP']
+model=os.environ['MODEL']
+home=tmp/'viewer'
+project=home/'demo'
+project.mkdir(parents=True)
+os.chdir(project)
+def fingerprint():
+ return hashlib.sha256(b''.join(p.read_bytes() for p in sorted(plugin.rglob('*')) if p.is_file())).hexdigest()
+before=fingerprint()
+print('Bundle digest',before)
+os.environ.update(HOME=str(home),CODEX_HOME=str(home/'.codex'),PI_CODING_AGENT_DIR=str(home/'.pi/agent'),PI_SKIP_VERSION_CHECK='1',OPENCODE_DISABLE_AUTOUPDATE='1',OPENCODE_DISABLE_FILEWATCHER='1',OPENCODE_DISABLE_FFF='1',OPENCODE_DB=':memory:',COLORTERM='truecolor',LANG='C.UTF-8')
+def put(p,v):
+ p.parent.mkdir(parents=True,exist_ok=True)
+ p.write_text(v if isinstance(v,str) else json.dumps(v))
+url='http://127.0.0.1:11434/v1'
+if name=='codex':
+ put(home/'.codex/config.toml',f'''check_for_update_on_startup = false
+model_provider = "localdemo"
+model = "{model}"
+model_context_window = 32768
+sandbox_mode = "read-only"
+[projects."{project}"]
+trust_level = "trusted"
+[model_providers.localdemo]
+name="Ollama"
+base_url="{url}"
+wire_api="responses"
+requires_openai_auth=false
+''')
+ sp.run(['codex','plugin','marketplace','add',market],check=True)
+ sp.run(['codex','plugin','add','hfhub@hf-market'],check=True)
+ cmd=['codex','--no-alt-screen']
+elif name=='pi':
+ pi=r/'polyfills/events/pi/node_modules/.bin/pi'
+ put(home/'.pi/agent/models.json',{'providers':{'ollama':{'baseUrl':url,'api':'openai-completions','apiKey':'ollama','models':[{'id':model,'name':'Qwen 3','contextWindow':32768,'maxTokens':2048,'compat':{'supportsDeveloperRole':False,'supportsStore':False}}]}}})
+ sp.run([pi,'install',plugin],check=True)
+ cmd=[str(pi),'--no-session','--provider','ollama','--model',model]
+else:
+ exe=r/'tools/opencode/node_modules/@opencode/cli/bin/opencode.exe'
+ put(project/'opencode.json',{'plugins':[str(plugin)],'model':'opencode/big-pickle'})
+ cmd=[str(exe),'--standalone']
+prompt="I have an index.html. How do I publish it as a static Hugging Face Space? Use the relevant Hugging Face skill and give me three short steps. Don't change anything."
+def tm(*args):
+ return sp.run(['tmux',*args],capture_output=True,text=True).stdout
+def key(*args):
+ tm('send-keys','-t','demo',*args)
+def screen():
+ return tm('capture-pane','-t','demo','-p').strip()
+put(home/'tmux.conf','set -g status off\nset -g default-terminal "tmux-256color"\nset -g escape-time 10\nset -g remain-on-exit on\n')
+proc=sp.Popen(['xterm','-fa','DejaVu Sans Mono','-fs','16','-geometry','110x33+0+0','-bg','#11151c','-fg','#e4e8ef','-xrm','XTerm*allowWindowOps: true','-b','18','-e','tmux','-f',str(home/'tmux.conf'),'new-session','-s','demo',shlex.join(cmd)])
+time.sleep(1.2)
+win=sp.check_output(['xdotool','search','--class','XTerm'],text=True).splitlines()[-1]
+geo=dict(x.split('=') for x in sp.check_output(['xdotool','getwindowgeometry','--shell',win],text=True).splitlines() if '=' in x)
+print(geo)
+w,h=[min(int(geo[k]),cap)//2*2 for k,cap in [('WIDTH',1728),('HEIGHT',1000)]]
+film=sp.Popen(['ffmpeg','-nostdin','-loglevel','error','-f','x11grab','-framerate','8','-draw_mouse','0','-video_size',f'{w}x{h}','-i',os.environ['DISPLAY']+'.0','-c:v','libx264','-threads','1','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',str(out/(name+'.mp4'))])
+start=time.time()
+last=''
+sent=False
+approved=False
+events=[]
+def log(k):
+ t=round(time.time()-start,1)
+ events.append([t,k])
+ print('T',t,k[:1250])
+try:
+ while time.time()-start<400:
+  time.sleep(.6)
+  now=time.time()-start
+  s=screen()
+  if s!=last:
+   if not last or now<15 or abs(len(s)-len(last))>75 or 'Load it' in s: log(s[-1650:])
+   last=s
+   change=now
+  if not s:continue
+  low=s.lower()
+  if not sent:
+   if 'trust project folder?' in low or 'trust this folder' in low or 'trust this directory' in low or 'trust this project' in low:
+    key('Enter');time.sleep(2);continue
+   if now<10:continue
+   log('PROMPT')
+   for word in prompt.split(' '):
+    key('-l',word+' ');time.sleep(.07)
+   time.sleep(1.6);key('Enter');sent=time.time()-start
+   continue
+  if not approved and 'Load it' in s and 'skill' in low:
+   log('LOAD DIALOG '+s)
+   time.sleep(2.3)
+   if name=='pi':
+    for n in range(5):
+     if re.search(r'→\s*Load it',screen()):break
+     key('Down');time.sleep(.4)
+    if re.search(r'→\s*Load it',screen()):key('Enter');approved=now
+   elif name=='codex':
+    if '3.' in s and re.search(r'3\.\s*Load it',s):key('3');time.sleep(.6);key('Enter');approved=now
+   continue
+  if name=='opencode' and 'allow once' in low and 'skill' in low and not approved:
+   log('LOAD DIALOG '+s);time.sleep(2.2);key('Enter');approved=now;continue
+  if now-sent>24 and now-change>12 and (approved or any(x in low for x in ['error','failed','denied','steps','sdk:','static space','space sdk'])):break
+  if now-sent>55 and now-change>40 and not (tmp/'server.log').read_text().count('/v1/'):break
+  if now-sent>75 and now-change>60 and 'load it' in low:break
+ time.sleep(3)
+ log('FINAL '+screen())
+finally:
+ film.send_signal(signal.SIGINT);film.wait(timeout=30)
+ put(out/(name+'.json'),events)
+ print('unchanged',fingerprint()==before)
+ print((tmp/'server.log').read_text()[-1000:])
+ proc.terminate()
