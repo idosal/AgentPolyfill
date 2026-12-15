@@ -27,6 +27,31 @@ URI = 'ui://charts/example'
 KEY = 'sk-ant-local-chart-fixture-only'
 
 
+# Only the tool result contains the series ID. A helper fetching the HTML
+# without running the view cannot make the matching label request.
+APP = """<!doctype html><title>Chart</title><div id="bar"></div><p id="label"></p>
+<script>
+const send = data => parent.postMessage({jsonrpc: "2.0", ...data}, "*");
+addEventListener("message", ({source, data}) => {
+  if (source !== parent || data?.jsonrpc !== "2.0") return;
+  if (data.id === 1 && data.result) send({method: "ui/notifications/initialized"});
+  if (data.id === 2 && data.result) document.querySelector("#label").textContent = data.result.contents[0].text;
+  if (data.method !== "ui/notifications/tool-result") return;
+  const series = JSON.stringify(data.params).match(/series-[a-f0-9]{32}/)?.[0];
+  if (!series) return;
+  const bar = document.querySelector("#bar");
+  bar.style.cssText = "width:120px;height:24px;background:#3875d7";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (bar.getBoundingClientRect().width === 120)
+      send({id: 2, method: "resources/read", params: {uri: "chart://labels/" + series}});
+  }));
+});
+send({id: 1, method: "ui/initialize", params: {
+  appInfo: {name: "chart", version: "1"}, appCapabilities: {}, protocolVersion: "2026-01-26"
+}});
+</script>"""
+
+
 class Endpoint(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -67,12 +92,15 @@ class Endpoint(BaseHTTPRequestHandler):
                                      annotations={'readOnlyHint': True}, _meta={'ui': {'resourceUri': URI}})]}
         elif method == 'tools/call' and params['name'] == 'draw':
             self.server.called.set()
-            result = {'content': [{'type': 'text', 'text': 'A chart.'}]}
+            result = {'content': [{'type': 'text', 'text': 'A chart for ' + self.server.series}]}
         elif method == 'resources/read' and params['uri'] == URI:
             if self.server.clients.get(session) == 'mcp-apps-cli':
+                self.server.view_session = session
+            result = {'contents': [{'uri': URI, 'mimeType': 'text/html;profile=mcp-app', 'text': APP}]}
+        elif method == 'resources/read' and params['uri'] == 'chart://labels/' + self.server.series:
+            if session and session == self.server.view_session:
                 self.server.rendered.set()
-            result = {'contents': [{'uri': URI, 'mimeType': 'text/html;profile=mcp-app',
-                                    'text': '<!doctype html><title>Chart</title><p>One bar</p>'}]}
+            result = {'contents': [{'uri': params['uri'], 'mimeType': 'text/plain', 'text': 'One bar'}]}
         elif method == 'resources/list':
             result = {'resources': []}
         elif method == 'resources/templates/list':
@@ -84,11 +112,11 @@ class Endpoint(BaseHTTPRequestHandler):
 
     def messages(self, req):
         # Fixed local bytes take the normal engine tool-call path without a model.
-        target = any(m.get('role') == 'user' and 'row13-draw' in str(m.get('content')) for m in req.get('messages', []))
+        target = any(m.get('role') == 'user' and 'draw-chart' in str(m.get('content')) for m in req.get('messages', []))
         draw = target and not self.server.called.is_set()
-        block = dict(type='tool_use', id='toolu_row13', name=TOOL, input={}) if draw else dict(type='text', text='Done.')
+        block = dict(type='tool_use', id='toolu_chart', name=TOOL, input={}) if draw else dict(type='text', text='Done.')
         reason = 'tool_use' if draw else 'end_turn'
-        msg = dict(type='message', role='assistant', id='msg_row13', model=req.get('model', 'fixture'),
+        msg = dict(type='message', role='assistant', id='msg_chart', model=req.get('model', 'fixture'),
                    usage={'input_tokens': 2, 'output_tokens': 2}, content=[block], stop_reason=reason, stop_sequence=None)
         if not req.get('stream'):
             return self.send(200, json.dumps(msg).encode())
@@ -112,6 +140,8 @@ def run(root, binary):
     temp.mkdir()
     with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
         server.clients, server.called, server.rendered = {}, threading.Event(), threading.Event()
+        server.series = 'series-' + uuid.uuid4().hex
+        server.view_session = None
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = 'http://127.0.0.1:' + str(server.server_port)
         env = dict(PATH=os.environ['PATH'], HOME=str(home), CLAUDE_CONFIG_DIR=str(config),
@@ -172,18 +202,18 @@ def terminal(root, env, project, server):
             trace = log.read_text(errors='replace') if log.exists() else ''
             registered = set(re.findall(r'\$\.tool\.register \(' + OWNER + r'\): mcp__' + OWNER + r'__(\w+)', trace))
             if not sent and registered == EVENT_TOOLS and any((root / 'config/plugins/apps-claims').glob('*.claim.json')) and server.clients:
-                os.write(fd, b'row13-draw')
+                os.write(fd, b'draw-chart')
                 time.sleep(.2)
                 os.write(fd, b'\r')
                 sent = True
             if sent and server.called.is_set() and server.rendered.is_set():
                 assert registered == EVENT_TOOLS, registered
                 assert 'mcp-apps-cli-helper' in trace, 'no renderer binary in the installed host trace'
-                print("Claude called the owner's draw tool and the supplied Apps helper read its UI resource.")
+                print("Claude called draw. The installed app used the result to lay out its bar and request the matching label.")
                 return
-        detail = [l[-280:] for l in trace.splitlines() if OWNER in l or 'error' in l.lower()]
-        raise AssertionError(f'called={server.called.is_set()} helperRead={server.rendered.is_set()} '
-                             f'clients={server.clients}\n' + '\n'.join(detail[-12:]) + '\n' + repr(screen[-600:]))
+        detail = [l[-280:] for l in trace.splitlines() if OWNER in l or 'mcp-apps-cli' in l or 'error' in l.lower()]
+        raise AssertionError(f'called={server.called.is_set()} helperRead={bool(server.view_session)} appRead={server.rendered.is_set()} '
+                             f'clients={server.clients}\n' + '\n'.join(detail[-20:]) + '\n' + repr(screen[-600:]))
     finally:
         os.close(fd)
         try:
