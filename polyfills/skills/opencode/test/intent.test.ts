@@ -41,7 +41,7 @@ test('only a plain user turn and the host skill instruction source can supply a 
     message.role = 'tool';
     assert.equal(suggestion(event), undefined);
     message.role = 'user';
-    for (const prefix of ['Do not use tools. ', 'Without any skills, ', 'Without using tools, ', 'Call skill {"id":"one"} ', 'No MCP tools. ', '<skill_content>']) {
+    for (const prefix of ['Do not use tools. ', 'Without any skills, ', 'Read skill://space-static/SKILL.md. ', 'Without using tools, ', 'Call skill {"id":"one"} ', 'No MCP tools. ', '<skill_content>']) {
         part.text = prefix + task;
         assert.equal(suggestion(event), undefined);
     }

@@ -304,11 +304,12 @@ test('a bundled owner suggests a visible skill and waits for native selection an
         messages: [{ id: 'msg', role: 'user', content: [{ type: 'text', text: task }] }]
     };
     const run = (overrides: Partial<SessionContextHook> = {}) => {
-        const request = { ...structuredClone(event), ...overrides };
+        const original = { ...event, ...overrides };
+        const request = structuredClone(original);
         for (const cb of w.contexts) cb(request);
-        assert.deepEqual(request.system, overrides.system ?? event.system);
-        assert.deepEqual(request.messages[0]!.content[0], event.messages[0]!.content[0]);
-        return request.messages[0]!.content.slice(1).map(s => s.text).join('');
+        assert.deepEqual(request.messages, original.messages);
+        assert.deepEqual(request.system.slice(0, original.system.length), original.system);
+        return request.system.slice(original.system.length).map(s => s.text).join('');
     };
     assert.equal(run({ sessionID: 'ses_other' }), '');
     assert.equal(run({ tools: { skill: {} } }), '');

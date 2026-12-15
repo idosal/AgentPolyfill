@@ -377,7 +377,9 @@ test('OpenCode presents a relevant skill on the first uncued request without loa
         const request = w.llmRequests().find(r => r.tools?.length && JSON.stringify(r.messages).includes(task));
         assert.ok(request, 'primary request reached the model');
         const user = request.messages.filter(m => m.role === 'user');
-        assert.match(JSON.stringify(user), /OpenCode MCP Skills suggestion.*mcp-skills:huggingface:hf-space-static/);
+        assert.doesNotMatch(JSON.stringify(user), /OpenCode MCP Skills suggestion/);
+        const system = request.messages.filter(m => m.role === 'system');
+        assert.match(JSON.stringify(system), /OpenCode MCP Skills suggestion.*mcp-skills:huggingface:hf-space-static/);
         assert.doesNotMatch(JSON.stringify(request), /Body of hf-space-static/);
         assert.doesNotMatch(JSON.stringify(await w.messages(session)), /OpenCode MCP Skills suggestion/);
         assert.equal(hf.requests('resources/read').length, 0);
