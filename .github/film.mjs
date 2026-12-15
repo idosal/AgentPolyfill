@@ -43,4 +43,24 @@ export default function register(pi) {
  write(join(cwd,'terminal.mjs'),"export default {id:'hfhub',setup(){}}")
 
  write(join(cwd,'package.json'),{...json(join(cwd,'package.json')),exports:{'.':'./own.mjs','./tui':'./terminal.mjs'}})
+ page('Bundle once')
+ say('$ cat dev.json')
+ say(JSON.stringify(config))
+ const flags=['--host','codex,pi,opencode','--probe-config','dev.json']
+ say('$ npx agentpolyfill@0.2.2 add --auto \\')
+ say('    '+flags.join(' '))
+ const output=command('npx',['--yes','agentpolyfill@0.2.2','add','--auto',...flags],{cwd,timeout:150000})
+ console.log(output)
+ for(const host of ['codex','pi','opencode']){
+ const report=JSON.parse(command(cli,['doctor','--json','--host',host],{cwd}))[0]
+ const f=report.bundles.find(b=>b.form==='skills')
+ assert(f&&f.discovery==='automatic'&&f.files==='ok')
+ say('  +',host.padEnd(12),f.form.padEnd(10),f.discovery.padEnd(15),'files',f.files)
+ }
 cpSync(cwd,installed,{recursive:true})
+rmSync(join(installed,'dev.json'))
+const before=tree(installed)
+
+const fingerprint=hash(JSON.stringify(before))
+say('Plugin',fingerprint.slice(0,16))
+write(join(market,'.agents/plugins/marketplace.json'),{name:'hf-market',plugins:[{name:pkg.name,source:{source:'local',path:'./hfhub'},category:'Developer Tools',policy:{installation:'AVAILABLE'}}]})

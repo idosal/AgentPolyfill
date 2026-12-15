@@ -21,9 +21,56 @@ def put(p,v):
  p.parent.mkdir(parents=True,exist_ok=True)
  p.write_text(v if isinstance(v,str) else json.dumps(v))
 url='http://127.0.0.1:11434/v1'
-os.chdir(plugin)
-os.environ.update(PS1='hfhub $ ',npm_config_yes='true')
-cmd=['bash','--noprofile','--norc','-i']
+if name=='codex':
+ import http.server,http.client,threading
+ class Inspect(http.server.BaseHTTPRequestHandler):
+  def do_POST(self):
+   b=self.rfile.read(int(self.headers['Content-Length']))
+   data=json.loads(b)
+   print('INFERENCE',self.path,len(b),[(t.get('type'),t.get('name')) for t in data.get('tools',[])],str(data).count('hf-space-static'))
+   conn=http.client.HTTPConnection('127.0.0.1',11434,timeout=1700)
+   conn.request('POST',self.path,b,{'Content-Type':'application/json'})
+   res=conn.getresponse()
+   self.send_response(res.status)
+   self.send_header('Content-Type',res.getheader('Content-Type','text/event-stream'))
+   self.end_headers()
+   for line in res:
+    if b'function_call' in line or b'error' in line:print('MODEL',line[:350])
+    self.wfile.write(line)
+    self.wfile.flush()
+   conn.close()
+ observer=http.server.ThreadingHTTPServer(('127.0.0.1',11435),Inspect)
+ threading.Thread(target=observer.serve_forever,daemon=True).start()
+ url='http://127.0.0.1:11435/v1'
+ put(home/'assistant.md','You are a helpful assistant. Use available tools as requested. Do not modify files or publish anything.')
+ put(home/'.codex/config.toml',f'''check_for_update_on_startup = false
+model_provider = "localdemo"
+model = "{model}"
+model_context_window = 32768
+model_instructions_file = "{home}/assistant.md"
+sandbox_mode = "read-only"
+[projects."{project}"]
+trust_level = "trusted"
+[model_providers.localdemo]
+name="Ollama"
+base_url="{url}"
+wire_api="responses"
+requires_openai_auth=false
+''')
+ sp.run(['codex','plugin','marketplace','add',market],check=True)
+ sp.run(['codex','plugin','add','hfhub@hf-market'],check=True)
+ cmd=['codex','--no-alt-screen','--disable','skill_search','--disable','mcp_lazy_stdio_startup','--disable','incremental_tools']
+elif name=='pi':
+ pi=r/'polyfills/events/pi/node_modules/.bin/pi'
+ put(home/'.pi/agent/settings.json',{'retry':{'provider':{'timeoutMs':1500000}}})
+ put(home/'.pi/agent/models.json',{'providers':{'ollama':{'baseUrl':url,'api':'openai-completions','apiKey':'ollama','models':[{'id':model,'name':'Qwen 3','contextWindow':32768,'maxTokens':2048,'compat':{'supportsDeveloperRole':False,'supportsStore':False}}]}}})
+ sp.run([pi,'install',plugin],check=True)
+ cmd=[str(pi),'--no-session','--provider','ollama','--model',model]
+else:
+ exe=r/'tools/opencode/node_modules/@opencode/cli/bin/opencode.exe'
+ put(project/'opencode.json',{'plugins':[str(plugin)],'model':'opencode/big-pickle'})
+ cmd=[str(exe),'--standalone']
+prompt="I have an index.html. How do I publish it as a static Hugging Face Space? First load the relevant MCP skill from Hugging Face, then give me three short steps. Don't change anything."
 def tm(*args):
  return sp.run(['tmux',*args],capture_output=True,text=True).stdout
 def key(*args):
@@ -48,23 +95,57 @@ def log(k):
  events.append([t,k])
  print('T',t,k[:1250])
 try:
- time.sleep(1)
- for c in ['cat dev.json','npx agentpolyfill@0.2.2 add --auto --host codex,pi,opencode --probe-config dev.json','agentpolyfill doctor --host codex,pi,opencode']:
-  for ch in c:
-   key('-l',ch)
-   time.sleep(.05)
-  time.sleep(1.6)
-  key('Enter')
-  time.sleep(1)
-  for n in range(180):
-   if screen().endswith('$'):break
-   time.sleep(.5)
-  log(screen())
-  time.sleep(3)
+ while time.time()-start<1820:
+  time.sleep(.6)
+  now=time.time()-start
+  s=screen()
+  if s!=last:
+   if not last or now<15 or abs(len(s)-len(last))>75 or 'Load it' in s: log(s[-1650:])
+   last=s
+   change=now
+  if not s:continue
+  low=s.lower()
+  if not sent:
+   if 'trust project folder?' in low or 'trust this folder' in low or 'trust this directory' in low or 'trust this project' in low:
+    key('Enter');time.sleep(2);continue
+   if now<10:continue
+   if not events or not any(k=='SESSION' for _,k in events):
+    log('SESSION');key('-l','/new');time.sleep(1);key('Enter');time.sleep(5);continue
+   log('PROMPT')
+   for word in prompt.split(' '):
+    key('-l',word+' ');time.sleep(.07)
+   time.sleep(1.6);key('Enter');sent=time.time()-start
+   continue
+  if not approved and 'Load it' in s and 'skill' in low:
+   log('LOAD DIALOG '+s)
+   time.sleep(2.3)
+   if name=='pi':
+    for n in range(5):
+     if re.search(r'→\s*Load it',screen()):break
+     key('Down');time.sleep(.4)
+    if re.search(r'→\s*Load it',screen()):key('Enter');approved=now
+   elif name=='codex':
+    if 'Load it' in s:
+     if not re.search(r'[›❯→>]\s*(3\.\s*)?Load it',s):key('Down');time.sleep(.25);key('Down');time.sleep(.4)
+     log('Selected '+screen()[-650:]);key('Enter');time.sleep(.8)
+     if 'submit' in screen().lower() and 'Load it' in screen():key('Enter')
+     approved=now
+   continue
+  if name=='opencode' and 'allow once' in low and 'skill' in low and not approved:
+   log('LOAD DIALOG '+s);time.sleep(2.2);key('Enter');approved=now;continue
+  if name=='codex' and 'your answer' in low and 'skill' in low and 'load it' not in low and not approved:
+   log('Selection form '+s);time.sleep(2);key('Enter');time.sleep(2);continue
+  if now-sent>24 and now-change>18 and not re.search(r'working \(|esc to (interrupt|cancel)|thinking|generating',low) and (approved or any(x in low for x in ['error','failed','denied','steps','sdk:','static space','space sdk'])):break
+  if now-sent>100 and now-change>70 and ('timed out' in low or 'sign in to' in low):break
+  if now-sent>60 and now-change>40 and not re.search(r'working |esc to interrupt',low):break
+  if now-sent>120 and now-change>60 and 'load it' in low:break
+  if 'allow' in low and 'skill' in low and re.search('yes, proceed|yes, allow|yes, just this once',low) and 'load it' not in low:
+   log('MCP consent '+s);time.sleep(2);key('Enter');time.sleep(2)
  time.sleep(3)
+ log('FINAL '+screen())
 finally:
  film.send_signal(signal.SIGINT);film.wait(timeout=30)
  put(out/(name+'.json'),events)
- (plugin/'dev.json').unlink()
- print('After bundling',fingerprint())
+ print('unchanged',fingerprint()==before)
+ print((tmp/'server.log').read_text()[-1000:])
  proc.terminate()
