@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { rootOf } from '../../core/src/skills.ts';
 import { oneLine, secrets } from '../../core/src/untrusted.ts';
 import { App } from './app.ts';
+import { registerSuggestions } from './intent.ts';
 import { askByDefault, askByDefaultOff } from './consent.ts';
 import type { Context, ToolCallContext } from './opencode.ts';
 import { FULL_NAMES, stubContent, stubDescription, type Names } from './words.ts';
@@ -142,10 +143,10 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, option
 
     app.onListed = () => {
         log(`OpenCode lists ${app.offered.length} served skill(s)`);
-        void ctx.skill.reload().catch((e) => log(`OpenCode's skill list could not be rebuilt (${String(e)})`));
+        return ctx.skill.reload().catch((e) => log(`OpenCode's skill list could not be rebuilt (${String(e)})`));
     };
 
-    const askFor = (call: ToolCallContext) => async (action: string, resource: string, o: { save: boolean; metadata: Record<string, unknown> }) => {
+    const askFor = (call: Omit<ToolCallContext, 'signal'>) => async (action: string, resource: string, o: { save: boolean; metadata: Record<string, unknown> }) => {
         if (!active()) throw Error('This copy is inactive.');
         await ctx.permission.assert({ sessionID: call.sessionID, agent: call.agent, source: { type: 'tool', messageID: call.messageID, id: call.id }, action, resources: [resource], save: o.save ? [resource] : [], metadata: o.metadata });
         if (!active()) throw Error('This copy is inactive.');
@@ -153,7 +154,7 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, option
         if (!active()) throw Error('This copy is inactive.');
     };
 
-    async function execute(name: string, input: unknown, call: ToolCallContext) {
+    async function execute(name: string, input: unknown, call: Omit<ToolCallContext, 'signal'>) {
         if (!active()) return 'This copy is inactive.';
         if (!SESSION_ID.test(call.sessionID)) return names.prefix + ' needs to know which OpenCode session this call is from, and this call did not say.';
         const answer = await app.call(name, input, { ask: askFor(call), session: call.sessionID });
@@ -198,11 +199,15 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, option
         throw error;
     });
 
+    const stopSuggestions = env.MCP_SKILLS_SUGGEST === '0' ? undefined : await registerSuggestions({
+        ctx, app, names, active, log, load: (input, event) => execute('load_skill', input, event)
+    });
+
     return {
         app, execute,
         async stop() {
             stopped = true;
-            await Promise.all([guard.dispose(), skill.dispose(), consent(), app.stop()]);
+            await Promise.all([stopSuggestions?.(), guard.dispose(), skill.dispose(), consent(), app.stop()]);
         }
     };
 }

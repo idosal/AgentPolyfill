@@ -62,7 +62,7 @@ export class App {
     #settled!: () => void;
     readonly settled = new Promise<void>((r) => (this.#settled = r));
     /** Called when the listed skills changed, so OpenCode's skill list is rebuilt. */
-    onListed?: () => void;
+    onListed?: () => void | Promise<void>;
     /** Called when a session loaded a skill of a server, before its text is handed over (X8 keeps it). */
     onLoaded?: (session: string, server: string, skillUri: string) => Promise<void>;
 
@@ -120,9 +120,13 @@ export class App {
         }
         this.#servers = table.servers;
         for (const name of Object.keys(table.servers)) this.#checks.eligible.add(name);
-        await Promise.all([...this.#checks.eligible].map(name => this.#checks.run(name, () => this.#look(name))));
-        this.#settled();
-        this.onListed?.();
+        try {
+            await Promise.all([...this.#checks.eligible].map(async name => {
+                await this.#checks.run(name, () => this.#look(name));
+                // A slow peer must not hide another server's ready skills.
+                if (this.#active() && this.catalog.listed(name).length) await this.onListed?.();
+            }));
+        } finally { this.#settled(); }
     }
 
     async #look(name: string): Promise<void> {
@@ -335,6 +339,7 @@ export class App {
 
     async stop(): Promise<void> {
         this.#closed = true;
+        this.#settled();
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }
 }

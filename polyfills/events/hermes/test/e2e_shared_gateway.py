@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT.parents[2] / "tools" / "hermes"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness import World, hermes_paths, wait_for  # noqa: E402
 from shared_gateway import SharedGateway  # noqa: E402
-from e2e_test import ENV, emit, fixture_methods, fixture_server  # noqa: E402
+from e2e_test import ENV, WAKE_EVENT_ID, emit, fixture_methods, fixture_server  # noqa: E402
 
 
 def main() -> int:
@@ -39,7 +39,7 @@ def main() -> int:
         w.rules(
             {"when": {"last_role": "user", "contains": "watch new tickets"},
              "reply": {"tool": "watch_event", "args": {"server": "tickets", "event": "ticket.created", "note": "tell me"}}},
-            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": r"\b(e\d+)\b"}}},
+            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": WAKE_EVENT_ID}}},
             {"when": {"last_role": "tool", "contains": "Crash on save"}, "reply": {"text": "A new ticket: Crash on save."}},
         )
         n = len(gw.events)

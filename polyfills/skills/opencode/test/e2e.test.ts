@@ -362,3 +362,29 @@ describe('mcp-skills keeps an "Allow always" to the project it was given in', ()
         await turn(world, await sessionIn(other), `CALL mcp_skills_load_skill {"server":"docs","uri":"${guide.uri}"}`, 'reject', (p) => assert.equal(p.action, 'mcp_skills_load'));
     });
 });
+
+test('OpenCode presents a relevant skill on the first uncued request without loading it', async () => {
+    const hf = fixture([
+        skill('hf-space-static', 'Publish a static HTML website on Hugging Face Spaces.'),
+        skill('hf-share-trace', 'Share an agent trace on Hugging Face.')
+    ]);
+    const w = new World({ plugins: [PLUGIN], mcp: { huggingface: hf.config } });
+    const task = 'I have an index.html. How do I publish it as a static Hugging Face Space?';
+    try {
+        await w.start();
+        const session = await w.createSession();
+        await turn(w, session, task);
+        const request = w.llmRequests().find(r => r.tools?.length && JSON.stringify(r.messages).includes(task));
+        assert.ok(request, 'primary request reached the model');
+        const user = request.messages.filter(m => m.role === 'user');
+        assert.match(JSON.stringify(user), /OpenCode MCP Skills suggestion.*mcp-skills:huggingface:hf-space-static/);
+        assert.doesNotMatch(JSON.stringify(request), /Body of hf-space-static/);
+        assert.doesNotMatch(JSON.stringify(await w.messages(session)), /OpenCode MCP Skills suggestion/);
+        assert.equal(hf.requests('resources/read').length, 0);
+        assert.deepEqual(await w.permissions(session), []);
+        await turn(w, session, 'What is the capital of Italy?');
+        assert.doesNotMatch(w.lastSeen().join('\n'), /OpenCode MCP Skills suggestion/);
+    } finally {
+        await w.stop();
+    }
+});

@@ -1,7 +1,6 @@
 // The part of OpenCode's V2 server plugin API (`@opencode/plugin`, 2.4.1) this
 // plugin uses, written out so the plugin needs nothing from OpenCode at run
-// time. Each shape was checked against the package's own declarations
-// (dist/promise/*.d.ts) and against a running OpenCode 2.4.1.
+// time. See the package's promise declarations for the full interfaces.
 
 export type Json = Record<string, unknown>;
 export type Registration = { dispose(): Promise<void> };
@@ -70,7 +69,20 @@ export type SkillEditor = {
 /** A tool call about to run (`ctx.tool.hook("execute.before")`); `tool` is its effective name. */
 export type ToolExecuteBefore = { tool: string; readonly info?: { name?: string; options?: { namespace?: string } }; readonly sessionID: string; readonly agent: string; readonly messageID: string; readonly id: string; input: unknown };
 
+export type ToolExecuteAfter = ToolExecuteBefore & { readonly codemode: boolean } & (
+    | { status: 'error' }
+    | { status: 'completed'; result: { content: unknown; output?: { content?: unknown; directory?: unknown }; metadata?: Json } }
+);
+
 export type SessionPromptHook = { readonly sessionID: string; readonly messageID: string; prompt: { text: string } };
+
+/** Primary request only. OpenCode keeps the sources of its system instructions in metadata. */
+export type SessionContextHook = {
+    readonly sessionID: string;
+    tools: Record<string, unknown>;
+    system: { type: 'text'; text: string; metadata?: { experimental?: { instructions?: { key: string; text: string }[] } } }[];
+    messages: { id?: string; role: string; content: { type: string; text?: string }[] }[];
+};
 
 export type Context = {
     app: { version: string };
@@ -84,6 +96,7 @@ export type Context = {
     tool: {
         list(): Promise<readonly { id: string }[]>;
         transform(callback: (editor: ToolEditor) => void): Promise<Registration>;
+        hook(name: 'execute.after', callback: (event: ToolExecuteAfter) => void | Promise<void>): Promise<Registration>;
         hook(name: 'execute.before', callback: (event: ToolExecuteBefore) => void | Promise<void>): Promise<Registration>;
     };
     skill: {
@@ -100,6 +113,7 @@ export type Context = {
     session: {
         get(input: { sessionID: string }): Promise<{ parentID?: string } | { data?: { parentID?: string } }>;
         synthetic(input: SyntheticInput): Promise<{ id: string }>;
+        hook(name: 'context', callback: (event: SessionContextHook) => void | Promise<void>): Promise<Registration>;
         hook(name: 'prompt', callback: (event: SessionPromptHook) => void | Promise<void>): Promise<Registration>;
     };
 };

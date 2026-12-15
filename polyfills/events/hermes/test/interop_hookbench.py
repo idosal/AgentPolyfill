@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parents[2] / "tools" / "hermes"))
+from e2e_test import WAKE_EVENT_ID  # noqa: E402
 from gateway import PASSED  # noqa: E402
 from harness import World, wait_for  # noqa: E402
 
@@ -77,7 +78,7 @@ def main() -> int:
              "reply": {"tool": "watch_event", "args": {"server": "hookbench", "event": "build.finished", "arguments": {"branch": "main"}, "note": "say which build"}}},
             {"when": {"last_role": "user", "contains": "watch tickets"},
              "reply": {"tool": "watch_event", "args": {"server": "hookbench", "event": "ticket.created", "arguments": {"priority": "high"}}}},
-            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": r"\b(e\d+)\b"}}, "sticky": True},
+            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": WAKE_EVENT_ID}}, "sticky": True},
             {"when": {"last_role": "user", "contains": "status"}, "reply": {"tool": "list_watches", "args": {}}, "sticky": True},
             {"when": {"last_role": "user", "contains": "recent events"}, "reply": {"tool": "recent_events", "args": {}}, "sticky": True},
         )

@@ -19,23 +19,35 @@ In your plugin's folder, name the polyfill your plugin uses:
 npx agentpolyfill add events
 ```
 
-The polyfills are `events`, `skills`, `tasks`, `apps`, `server-cards`, `ard`
-and `files`. The guided setup lists Files for each host that has a copy.
+If you trust the plugin's servers, you can let the command choose copies
+based on the capabilities each server advertises.
 
-Where the host can carry a copy, the command puts it in your plugin.
-“Can only offer” means the host can offer to install the full polyfill and
-has no copy to bundle.
+```sh
+npx agentpolyfill add --auto --check
+npx agentpolyfill add --auto
+```
 
-| Host | Can bundle | Can bundle after its release | Can only offer | Built into the host |
-| --- | --- | --- | --- | --- |
-| [Claude Code](#claude-code) | Events, Server Cards, ARD | Apps | — | Skills (2.1.332 and later), Tasks, [Files for directory connectors (beta)](./files#claude-code) |
-| [Codex](#codex) | Events, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
-| [Copilot CLI](#copilot-cli) | Events, Tasks, Files, Server Cards, ARD | — | — | Skills |
-| [Pi](#pi) | Events, Apps, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
-| [OpenCode](#opencode) | Events, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
-| [Hermes](#hermes) | Events, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
-| [Antigravity](#antigravity) | Events, Skills, Files, Server Cards, ARD | — | — | Apps, in the App |
-| [Muse Code](#muse-code) | Events, Skills, Tasks, Files, Server Cards, ARD | — | — | — |
+Both commands run configured stdio servers and contact Streamable HTTP
+endpoints. The preview exits 1 if it would change files. Neither command
+calls a tool. Automatic setup can detect Events, Apps, Skills, Tasks and
+Files. Add Server Cards and ARD explicitly with
+`npx agentpolyfill add server-cards ard`. For a server that needs credentials, name the polyfills
+yourself or supply a capability manifest. See the
+[discovery options](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill#choose-bundles-from-server-capabilities).
+
+Ship the generated files with your plugin. People who install it get the
+bundled copies without a separate AgentPolyfill install.
+
+| Host | Can bundle | Built into the host |
+| --- | --- | --- |
+| [Claude Code](#claude-code) | Events, Apps, Server Cards, ARD | Skills (2.1.332 and later), Tasks, [Files for directory connectors (beta)](./files#claude-code) |
+| [Codex](#codex) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
+| [Copilot CLI](#copilot-cli) | Events, Tasks, Files, Server Cards, ARD | Skills |
+| [Pi](#pi) | Events, Apps, Skills, Tasks, Files, Server Cards, ARD | — |
+| [OpenCode](#opencode) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
+| [Hermes](#hermes) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
+| [Antigravity](#antigravity) | Events, Skills, Files, Server Cards, ARD | Apps, in the App |
+| [Muse Code](#muse-code) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
 
 The command needs Node.js 18 or later. It prints what it did for each host,
 file by file, and where it cannot make an edit safely it prints the lines for
@@ -318,8 +330,7 @@ Use `--offer` when you want the host to offer the full install. Pi can offer
 Events, Apps, Skills, Tasks and Server Cards, which make up the Pi package. Files is
 experimental and left out of that package, so on Pi it can only be bundled. OpenCode can offer Events,
 Files, Skills, Server Cards and ARD. On the other hosts, you can offer any family
-with a plugin for that host, including Apps on Claude Code
-while it awaits release.
+with a plugin for that host, including Apps on Claude Code.
 
 The offer asks once for each missing polyfill. Claude Code can also
 install an optional dependency from a marketplace the person already added.
@@ -382,7 +393,7 @@ where a server is declared.
 | Events | `vendor/events/` | No by default | — |
 | Server Cards | `vendor/server-cards/` | No by default | `--origin` |
 | ARD | `vendor/ard/` | Always | `--origin`, `--registry`, or both |
-| Apps (after release) | `vendor/apps/` | No by default | — |
+| Apps | `vendor/apps/` | No by default | — |
 
 Claude Code loads one hooks module. When you bundle several families or also
 set up an offer, the command writes `hooks/register-polyfills.ts` and names it
@@ -390,11 +401,10 @@ in `hooks/hooks.json`. If you have your own module, it prints the imports and
 registration lines to add there. Run `claude plugin validate .` to check the
 manifest and hooks.
 
-Apps needs the helper program for each platform from the matching
-`mcp-apps-cli` release. Until that release is published the command refuses
-the copy, names the release and leaves the plugin as it was. In the meantime,
-`npx agentpolyfill add apps@claude-code --offer` offers the full install.
-Once the release is available, `--assets` reads its files from a local folder.
+Run `npx agentpolyfill add apps@claude-code` to include the five platform
+helpers from the matching `mcp-apps-cli` release. The command verifies each
+download against the bundle manifest. Use `--assets <folder>` to read the
+release files from a local folder, or `--offer` to offer a separate install.
 
 Events serves the stdio and Streamable HTTP servers your plugin declares in
 `.mcp.json` or `plugin.json`, once Claude Code reports them connected. If your
