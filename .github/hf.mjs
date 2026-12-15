@@ -105,7 +105,8 @@ async function test(host){
  }else{
   command(process.execPath,[PI_BIN,'install',installed],{cwd:home,env})
   const rules=['list_skills','load_skill'].map((tool,i)=>({when:'^'+tool+'$',call:{name:'skills_hfhub_'+tool,args:i?loadArgs:{}}}))
-  rules.push({when:'^lookup Pi({agentDir:env.PI_CODING_AGENT_DIR,cwd:home,extensions:[],rules,env:{HOME:home},answer:q=>{
+  rules.push({when:'^lookup$',call:{name:'mcp__huggingface__hub_repo_details',args:input}})
+  const pi=new Pi({agentDir:env.PI_CODING_AGENT_DIR,cwd:home,extensions:[],rules,env:{HOME:home},answer:q=>{
    console.log('Pi approval',q.method,q.title?.slice(0,100))
    if(q.method==='select'&&q.options?.includes('Load it'))return 'Load it'
   }})
@@ -117,27 +118,6 @@ async function test(host){
       const r=pi.toolResults(rule.call.name).at(-1)
       if(!r)throw Error(pi.stderr.slice(-900)||'no tool result')
       if(tool==='lookup'){console.log('Pi native',r.text.slice(0,380));assert(r.text.includes(model))}else verify(host,tool,r.text)
-      assert(!r.isError)
-    }
-  }finally{await pi.stop()}
- }
- console.log('PASS',host,checks[host])
-}
-for(const host of ['codex','pi'])try{await test(host)}catch(e){console.log(host,e.stack.slice(0,1100));process.exitCode=1}
-assert(checks.codex&&checks.codex===checks.pi)
-,call:{name:'mcp__huggingface__hub_repo_details',args:input}})
-  const pi=new Pi({agentDir:env.PI_CODING_AGENT_DIR,cwd:home,extensions:[],rules,env:{HOME:home},answer:q=>{
-   console.log('Pi approval',q.method,q.title)
-   if(q.method==='select'&&q.options?.includes('Load it'))return 'Load it'
-  }})
-  try{
-    await pi.ready()
-    for(const rule of rules){
-      const tool=rule.when.slice(1,-1)
-      await pi.prompt(tool)
-      const r=pi.toolResults(rule.call.name).at(-1)
-      if(!r)throw Error(pi.stderr.slice(-900)||'no tool result')
-      verify(host,tool,r.text)
       assert(!r.isError)
     }
   }finally{await pi.stop()}
