@@ -9,9 +9,13 @@ Events client, which every form shares, in [`../core`](../core).
 
 ## The model
 
-An event is data from an MCP server you configured. The Events extension asks
-that it be handled with "the same caution as tool results". The plugin does
-that in two parts:
+Treat events as untrusted data. **Native automations** include event data in
+the prompt, marked as untrusted by OpenCode. This puts server content in the
+conversation without a `get_event` call. OpenCode owns the automation, its
+storage and its delivery policy. Plugin wake limits and `MCP_EVENTS_OFF`
+do not control it. Use `/automation` to pause or delete it.
+
+**Plugin watches** handle events in two steps by default.
 
 - What the server sent (the payload) reaches the model only as a tool result,
   when it reads it with `mcp_events_get_event` or `mcp_events_recent_events`.
@@ -29,8 +33,8 @@ it does about one goes through OpenCode's permission rules, as for any turn.
 The other difference from a tool result is timing. An event arrives without
 anyone asking, and wakes an idle session. Under OpenCode's shipped default,
 which allows every action, an event from a server can lead to actions without
-a prompt, as a tool result from the same server could. How often is bounded
-(below), not prevented.
+a prompt, as a tool result from the same server could. The limits below
+apply to plugin wakes.
 
 ## What the plugin does
 
@@ -63,7 +67,7 @@ a prompt, as a tool result from the same server could. How often is bounded
   `MCP_EVENTS_WAKE_VALUES=1`, those few fields go into the wake message too:
   that's yours to choose, and it puts text a server wrote into the
   conversation.
-- **Events wake a session only so often.** A watch can start a wake at most
+- **Plugin wakes have limits.** A watch can start a wake at most
   once a minute. A session is woken at most 30 times in an hour. Past that,
   it's told once that events are waiting, and it isn't woken again until you
   write to it (OpenCode's `prompt` hook, which a synthetic message doesn't
@@ -72,13 +76,13 @@ a prompt, as a tool result from the same server could. How often is bounded
 - **Webhooks are verified.** Only deliveries signed with the watch's secret
   are taken, and only from a subscription on a connection that carries your
   credentials, as in the other forms.
-- **Push beside OpenCode's automations.** An event type offered by push is
-  watched by push, on the plugin's own connection. OpenCode's automations, and
-  OpenCode Console's `console_watch` tools for a signed-in workspace, can take
-  events too. The plugin tells the model to use one or the other for an event
-  type, and nothing more: it can't see an automation, so with both set up an
-  event wakes the session twice. Each wake still counts toward the limits
-  above, and what follows still goes through OpenCode's rules.
+- **Native push requires both permission checks.** A request through
+  `watch_event` must pass `mcp_events_watch` for the server and event type.
+  The plugin rechecks the effective server after approval. OpenCode then
+  checks `opencode_watch_mcp_event` for the server when it creates the
+  automation. The target is the calling session. If the request is denied
+  or a create response is lost, the plugin does not start another watch.
+  Check `/automation` before retrying after an uncertain result.
 - **No sign-in of its own.** The plugin connects with what your OpenCode
   configuration holds (a command, a URL, headers). It never reads OpenCode's
   stored credentials, OAuth tokens included, though OpenCode's plugin API
@@ -101,7 +105,7 @@ Combining trusts the elected copy with each participating owner's server
 configuration, watch secrets, stored events and session wake capability.
 The receiver still verifies incoming deliveries. Watch and unwatch still
 use the full installation's permission actions and exact server and event
-resources. An Events opt-in grants neither permission. A wake names its
+resources. An Events opt-in grants neither permission. A plugin wake names its
 declaring owner and carries event IDs. Payloads remain tool results under
 the default wake settings.
 
@@ -118,7 +122,7 @@ without copying or renaming those files.
 
 ## What is stored
 
-State is in `$XDG_DATA_HOME/opencode/mcp-events` (or `MCP_EVENTS_STATE`), readable only by
+Plugin state is in `$XDG_DATA_HOME/opencode/mcp-events` (or `MCP_EVENTS_STATE`), readable only by
 you:
 
 - each session's watches, with their cursors, webhook secrets and the project
