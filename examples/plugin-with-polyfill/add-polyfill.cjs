@@ -176,7 +176,7 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
   --no-combine        keep this plugin's servers with its own bundled copy
   --combine           let bundled copies share one process again (the default)
                       These four options can name polyfills, as in --ask=ard,skills.
-  --auto              run trusted local MCP servers to choose bundles (also
+  --auto              probe trusted stdio and HTTP servers for bundles (also
                       with --check). Never calls a tool. Use only in your plugin.
   --unified           share one Codex helper for Tasks and Files on a single local server
   --no-unified        restore independent Codex launchers
@@ -387,7 +387,7 @@ async function discover(exchange, notify, legacy, inspectApps) {
   if (legacy) {
     const { result } = await exchange('initialize', { protocolVersion: '2025-11-25', clientInfo, capabilities })
     if (!['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'].includes(result?.protocolVersion)) return
-    notify('notifications/initialized', {})
+    await notify('notifications/initialized', {})
     caps = result.capabilities
   } else {
     if (!Array.isArray(reply.result?.supportedVersions) || !reply.result.supportedVersions.includes(version)) return
@@ -474,7 +474,81 @@ function probeEnvironment() {
 
 const CLOSED_BEFORE_DISCOVERY = Symbol('closed before discovery')
 
+// Each probe owns its protocol negotiation and session. Never import a host's
+// auth context or follow redirects from a publisher's endpoint.
+function httpTarget(server) {
+  if (!probeObject(server) || server.enabled === false || server.disabled ||
+      server.command !== undefined || (server.url !== undefined && server.serverUrl !== undefined)) return
+  for (const kind of [server.transport, server.type]) {
+    if (kind !== undefined && !['http', 'streamable-http', 'streamableHttp', 'remote'].includes(kind)) return
+  }
+  const value = server.url ?? server.serverUrl
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\\\s$\x00-\x1f{}#]/.test(value)) return
+  const url = new URL(value)
+  if (!secureUrl(url) || url.username || url.password) return
+  return url.href
+}
+
+async function probeHttp(url, inspectApps) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  let session, version = '2026-07-28', next = 0, remaining = 4 * 1024 * 1024
+  async function post(method, params, id) {
+    const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-method': method }
+    if (method !== 'initialize') headers['mcp-protocol-version'] = version
+    if (session) headers['mcp-session-id'] = session
+    const res = await fetch(url, { method: 'POST', headers, redirect: 'error', credentials: 'omit',
+      signal: controller.signal, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })
+    if (method === 'server/discover' && [400, 406, 415, 426].includes(res.status)) {
+      await res.body?.cancel()
+      return { error: { code: -32601 } }
+    }
+    if (!res.ok) throw Error('HTTP probe failed')
+    if (id === undefined) { await res.body?.cancel(); return }
+    if (method === 'initialize') session = res.headers.get('mcp-session-id')
+    const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+    const sse = type === 'text/event-stream'
+    if (!sse && type !== 'application/json') throw Error('Unexpected media type')
+    const decoder = new TextDecoder('utf-8', { fatal: true })
+    let buffer = ''
+    for await (const chunk of res.body) {
+      remaining -= chunk.length
+      if (remaining < 0) throw Error('Oversize discovery response')
+      buffer += decoder.decode(chunk, { stream: true })
+      if (!sse) continue
+      const frames = buffer.split(/\r?\n\r?\n/)
+      buffer = frames.pop()
+      for (const frame of frames) {
+        const data = frame.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('\n')
+        if (!data.trim()) continue
+        const msg = JSON.parse(data)
+        if (msg?.jsonrpc === '2.0' && msg.id === undefined && msg.method === 'notifications/message') continue
+        return msg
+      }
+    }
+    if (sse) throw Error('Missing discovery result')
+    return JSON.parse(buffer + decoder.decode())
+  }
+  async function exchange(method, params) {
+    const id = ++next
+    const msg = await post(method, params, id)
+    if (method === 'server/discover' && msg?.error && [-32601, -32600].includes(msg.error.code)) return { error: { code: -32601 } }
+    if (msg?.jsonrpc !== '2.0' || msg.id !== id || msg.method !== undefined ||
+        (msg.error !== undefined) === (msg.result !== undefined) ||
+        (msg.result?.resultType !== undefined && msg.result.resultType !== 'complete')) throw Error('Unexpected HTTP reply')
+    if (method === 'initialize') version = msg.result?.protocolVersion
+    return msg
+  }
+  try {
+    return await discover(exchange, post, false, inspectApps)
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
 async function probeServer(launch, inspectApps = true) {
+  if (launch.url) return probeHttp(launch.url, inspectApps)
   const deadline = Date.now() + 10000
   try {
     return await probePipe(launch, inspectApps, false, deadline)
@@ -906,7 +980,10 @@ async function autoCapabilities(contexts, override) {
     })
     for (const [name, server] of servers) {
       let launch
-      try { launch = probeLaunch(ctx, name, server, override) } catch { /* Needs host configuration. */ }
+      try {
+        const url = httpTarget(server)
+        launch = url ? { url, owner: ctx.id, name } : probeLaunch(ctx, name, server, override)
+      } catch { /* Needs host configuration. */ }
       // A shared manifest or several aliases can name the same process.
       const key = launch && JSON.stringify(launch)
       if (launch && !jobs.has(key)) jobs.set(key, { launch, inspectApps: false })
@@ -915,7 +992,8 @@ async function autoCapabilities(contexts, override) {
     }
   }
   if (!rows.length) throw Error('No servers to inspect. Name the families without --auto to install them directly.')
-  if (jobs.size) console.error('--auto starts trusted MCP server commands in this plugin, including in preview mode.')
+  if ([...jobs.values()].some(j => j.launch.url)) console.error('--auto contacts configured HTTP servers without host credentials, including in preview mode.')
+  if ([...jobs.values()].some(j => !j.launch.url)) console.error('--auto starts trusted MCP server commands in this plugin, including in preview mode.')
   const queue = jobs.values()
   async function worker() {
     for (const job of queue) {
@@ -936,7 +1014,7 @@ async function autoCapabilities(contexts, override) {
       if (id === 'codex' && !override && result.noTools && result.found.has('skills')) profile.noTools.add(name)
     } else {
       profile.incomplete = true
-      console.error(label + (result?.dynamic ? 'catalog can change' : job ? 'discovery incomplete' : 'no static stdio command') +
+      console.error(label + (result?.dynamic ? 'catalog can change' : job ? 'discovery incomplete' : 'no static stdio command or supported HTTP URL') +
         '. Runtime discovery stays on for installed families. Name any additional families explicitly.')
     }
   }
