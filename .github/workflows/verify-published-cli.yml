@@ -1,0 +1,206 @@
+name: Verify published agentpolyfill 0.2.0
+
+on:
+  push:
+    branches: ['codex/verify-published-cli-0.2.0']
+    paths:
+      - '.github/check-published.mjs'
+      - '.github/check-apps.py'
+      - '.github/workflows/verify-published-cli.yml'
+
+permissions:
+  contents: read
+
+env:
+  DISABLE_TELEMETRY: "1"
+  DISABLE_AUTOUPDATER: "1"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+
+jobs:
+  distribution:
+    name: Check npm and reproduce the release package
+    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-published-cli-0.2.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    outputs:
+      package: ${{ steps.verify.outputs.package }}
+      digest: ${{ steps.pack.outputs.digest }}
+      integrity: ${{ steps.pack.outputs.integrity }}
+    env:
+      TAG: cli-v0.2.0
+      FILE: agentpolyfill-0.2.0.tgz
+      URL: https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.0/agentpolyfill-0.2.0.tgz
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 99504894ccb8c37bbb3b79c02be1c5c8234e4ec9
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - name: Compare the release package to the original publish run
+        id: pack
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "99504894ccb8c37bbb3b79c02be1c5c8234e4ec9"
+          test "$(git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/$TAG | cut -f1)" = "99504894ccb8c37bbb3b79c02be1c5c8234e4ec9"
+          npm view agentpolyfill dist-tags versions --json
+          echo "latest=$(npm view agentpolyfill@latest version)" >> "$GITHUB_OUTPUT"
+          cd examples/plugin-with-polyfill
+          echo 'd22e24af04a2cb15c35e01b40cd139af51c6f02f45f06ac766f29bea510ace59  add-polyfill.cjs' | sha256sum -c
+          test "$(node -p 'require("./package.json").version')" = "0.2.0"
+          npm pkg set "setupRef=$TAG"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json | tee "$RUNNER_TEMP/pack.json"
+          cd "$RUNNER_TEMP"
+          echo "198153b18873b7b65c85a0e1cafe45efab736bf8  $FILE" | sha1sum -c
+          jq -e '.[0].files | map(.path) | sort == ["LICENSE","README.md","add-polyfill.cjs","package.json"]' pack.json
+          jq -e '.[0].integrity | startswith("sha512-NiuRsfF78A4qQ") and endswith("PNbgrwiuqdSvQ==")' pack.json
+          echo "integrity=$(jq -r '.[0].integrity' pack.json)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$FILE" | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
+      - name: Attach only the verified package if npm is still at 0.1.0
+        if: steps.pack.outputs.latest == '0.1.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/idosal/AgentPolyfill/releases/tags/$TAG --jq .id)" = "483242139"
+          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "99504894ccb8c37bbb3b79c02be1c5c8234e4ec9"
+          available=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          if ! grep -Fxq "$FILE" <<<"$available"; then
+            gh release upload "$TAG" "$RUNNER_TEMP/$FILE"
+          fi
+      - name: Fetch the public bytes and execute the documented npx command
+        id: verify
+        env:
+          LATEST: ${{ steps.pack.outputs.latest }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          case "$LATEST" in
+            0.1.0) spec=$URL; curl --retry 5 --retry-all-errors -fsSL --proto '=https' "$URL" -o downloaded.tgz ;;
+            0.2.0) spec=agentpolyfill@latest; curl -fsSL --proto '=https' https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.0.tgz -o downloaded.tgz ;;
+            *) echo "Unexpected npm version $LATEST"; exit 1 ;;
+          esac
+          cmp "$FILE" downloaded.tgz
+          mkdir smoke && cd smoke
+          npm_config_ignore_scripts=true npm_config_cache="$RUNNER_TEMP/npx" npx --yes "$spec" version
+          echo "package=$spec" | tee -a "$GITHUB_OUTPUT"
+      - name: Point the GitHub instructions to the tested download
+        if: steps.pack.outputs.latest == '0.1.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.pack.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh api repos/idosal/AgentPolyfill/releases/483242139 --jq .body > "$RUNNER_TEMP/old"
+          sed -i 's/\r$//' "$RUNNER_TEMP/old"
+          grep -Fq "npx --yes $URL add --auto" "$RUNNER_TEMP/old" && exit 0
+          cat > "$RUNNER_TEMP/expected" <<'NOTES'
+          Plugin authors can run `npx agentpolyfill@0.2.0 add --auto` to detect supported MCP extensions and bundle the copies each host needs. Run it only in a plugin you trust. Discovery starts its configured local server commands.
+
+          This version pins setup files to `cli-v0.2.0` and includes the verified helper hashes for [MCP Apps CLI 0.1.8](https://github.com/idosal/AgentPolyfill/releases/tag/mcp-apps-cli-v0.1.8). Apps from plugin-owned servers require Claude Code 2.1.332 or later.
+
+          [Plugin author guide](https://agentpolyfill.com/guide/plugin-authors)
+          NOTES
+          cmp "$RUNNER_TEMP/old" "$RUNNER_TEMP/expected"
+          sed "s|npx agentpolyfill@0.2.0 add --auto|npx --yes $URL add --auto|" "$RUNNER_TEMP/old" > "$RUNNER_TEMP/new"
+          printf '\nSHA-256 for `%s` is `%s`.\n' "$FILE" "$DIGEST" >> "$RUNNER_TEMP/new"
+          gh api --method PATCH repos/idosal/AgentPolyfill/releases/483242139 -F body=@"$RUNNER_TEMP/new" --jq .html_url
+
+  public-install:
+    needs: distribution
+    env:
+      PUBLIC_PACKAGE: ${{ needs.distribution.outputs.package }}
+      EXPECTED_INTEGRITY: ${{ needs.distribution.outputs.integrity }}
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: 'Marketplace and chart', os: ubuntu-latest }
+          - { target: 'Setup for six hosts', os: ubuntu-latest }
+          - { target: 'Claude Code and OpenCode', os: macos-latest }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Check release identity and manifest files
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/cli-v0.2.0 'refs/tags/cli-v0.2.0^{}' | tail -1 | cut -f1)" = "99504894ccb8c37bbb3b79c02be1c5c8234e4ec9"
+          node tools/bundle-manifest.mjs --check
+      - name: Install the public release with a cold cache
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/author"
+          cd "$RUNNER_TEMP/author"
+          echo '{"private":true}' > package.json
+          export npm_config_cache="$RUNNER_TEMP/npm-cold"
+          npm install --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org "$PUBLIC_PACKAGE"
+          node <<'NODE'
+          const assert = require('node:assert/strict')
+          const pkg = require('./node_modules/agentpolyfill/package.json')
+          assert.equal(pkg.name, 'agentpolyfill')
+          assert.equal(pkg.version, '0.2.0')
+          assert.equal(pkg.setupRef, 'cli-v0.2.0')
+          const dist = require('./package-lock.json').packages['node_modules/agentpolyfill']
+          assert.equal(dist.integrity, process.env.EXPECTED_INTEGRITY)
+          const url = process.env.PUBLIC_PACKAGE === 'agentpolyfill@latest'
+            ? 'https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.0.tgz' : process.env.PUBLIC_PACKAGE
+          assert.equal(dist.resolved, url)
+          console.log(pkg.name, pkg.version, pkg.setupRef, dist.resolved, dist.integrity)
+          NODE
+          cmp node_modules/agentpolyfill/add-polyfill.cjs "$GITHUB_WORKSPACE/examples/plugin-with-polyfill/add-polyfill.cjs"
+          if [[ "$PUBLIC_PACKAGE" = "agentpolyfill@latest" ]]; then
+            npm view agentpolyfill@0.2.0 dist.attestations dist.integrity
+          fi
+          npx --no-install agentpolyfill version
+          echo "PUBLISHED_CLI=$PWD/node_modules/.bin/agentpolyfill" >> "$GITHUB_ENV"
+      - name: Install Claude Code
+        if: matrix.target != 'Setup for six hosts'
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.341
+          claude --version
+          echo "CLAUDE_BIN=$(command -v claude)" >> "$GITHUB_ENV"
+      - name: Install from the public marketplace and compare all five native helpers
+        if: matrix.target == 'Marketplace and chart'
+        run: python3 -B .github/check-apps.py marketplace
+      - name: Render the publisher chart and check the app-to-server response
+        if: "!cancelled() && matrix.target == 'Marketplace and chart' && env.PUBLISHED_CLI != ''"
+        run: python3 -B .github/check-apps.py render
+      - name: Install, refresh and remove through the public CLI
+        if: matrix.target == 'Setup for six hosts'
+        run: |
+          failed=0
+          for host in codex copilot pi hermes antigravity muse; do
+            node .github/check-published.mjs "$host" setup || failed=1
+          done
+          exit "$failed"
+      - name: Install OpenCode 2.5.1
+        if: runner.os == 'macOS'
+        run: |
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          binary="$GITHUB_WORKSPACE/tools/opencode/node_modules/opencode-2.5/bin/opencode.exe"
+          "$binary" --version
+          echo "OPENCODE_BIN=$binary" >> "$GITHUB_ENV"
+      - name: Install and inspect publishers in isolated terminals
+        if: runner.os == 'macOS'
+        run: |
+          failed=0
+          node .github/check-published.mjs claude-code auto || failed=1
+          node .github/check-published.mjs opencode auto || failed=1
+          exit "$failed"
+      - name: Read the live clock, watch a minute boundary and unsubscribe
+        if: "!cancelled() && runner.os == 'macOS' && env.OPENCODE_BIN != ''"
+        run: |
+          failed=0
+          node .github/check-published.mjs claude-code clock || failed=1
+          node .github/check-published.mjs opencode clock || failed=1
+          exit "$failed"
