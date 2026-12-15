@@ -65,6 +65,9 @@ jobs:
       - name: Point the package at this tag's setup files
         if: steps.npm.outputs.published != 'true'
         run: npm pkg set "setupRef=$GITHUB_REF_NAME"
+      - name: Install the packed CLI against its tag and verify all published helpers
+        if: steps.npm.outputs.published != 'true'
+        run: python3 -B ../../polyfills/apps/claude-code/package/verify_publisher.py --published
       # A version with a suffix, such as 0.2.0-beta.1, goes out as "next" and leaves "latest" where it is.
       - name: Publish
         if: steps.npm.outputs.published != 'true'

@@ -437,6 +437,8 @@ async function discoverApps(exchange, base, found) {
     if (!Array.isArray(result?.tools)) return false
     for (const tool of result.tools) {
       if (typeof tool?.name !== 'string' || !tool.name) return false
+      const visibility = tool._meta?.ui?.visibility
+      if (visibility !== undefined && !(Array.isArray(visibility) && visibility.includes('model'))) continue
       const uri = tool._meta?.ui?.resourceUri ?? tool._meta?.['ui/resourceUri']
       if (typeof uri === 'string' && uri.startsWith('ui://')) found.add('apps')
     }
@@ -576,6 +578,12 @@ function probeEntries(ctx, override, origins) {
       source = read(file)
     }
     for (const [name, server] of table(source)) {
+      if (id === 'copilot') {
+        // Exclude only an unchanged helper installed in this exact server map.
+        const keys = origin === manifest.file || source.mcpServers ? ['mcpServers', name] : [name]
+        if (edits.some(edit => edit.file === relative(origin) && isDeepStrictEqual(edit.path, keys) &&
+            isDeepStrictEqual(edit.value, server))) continue
+      }
       if (id === 'antigravity' && (edits.some(edit => edit.path?.[0] === 'mcpServers' && edit.path[1] === name) ||
           (name === 'deps' && isDeepStrictEqual(server, antigravityOffer(manifest.value.name).deps)))) continue
       origins?.set(name, relative(origin))
@@ -599,7 +607,8 @@ function probeLaunch({ id, dir, state }, name, server, override) {
   if (server.env_vars?.length) return
   const expand = value => {
     if (typeof value !== 'string') throw Error('Expected a string')
-    const expanded = value.replace(/\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g, () => root)
+    const roots = id === 'copilot' ? /\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}/g : /\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g
+    const expanded = value.replace(roots, () => root)
     if (/\0|\$[{(a-zA-Z_]|\{(?:env|file):|^!/.test(expanded)) throw Error('Requires host expansion')
     return expanded
   }
@@ -1465,6 +1474,10 @@ async function main(input = process.argv.slice(2)) {
     if (ctx.state.ref && !opts.from && !opts.remove) lines.push(`  The files come from AgentPolyfill at ${ctx.state.ref}.`)
     else if (source.packageDefault && !opts.remove) lines.push(source.packageDefault)
     if (id === 'claude-code' && (bundledLines.length || names.length && Object.keys(bundles()).length)) claudeReport = { lines, index: lines.length }
+    if (id === 'copilot' && bundledLines.length && ['events', 'tasks', 'files'].some(f => bundles()[f])) {
+      lines.push('  Start Copilot CLI with --experimental to load plugin extensions.')
+      if (bundles().tasks) lines.push('  Copilot handles Tasks natively in this mode. Set MCP_TASKS_FALLBACK=1 only if native Tasks is unavailable.')
+    }
     lines.push(...done.lines())
     if (done.size) changed = true
     else lines.push('Nothing changed.')

@@ -4302,6 +4302,31 @@ test('--auto reads paginated Apps metadata after legacy initialization and ignor
   assert.equal(read(log), 'server/discover\ninitialize\nnotifications/initialized\ntools/list\ntools/list\n')
 })
 
+test('--auto ignores app-only actions when detecting Apps', () => {
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({ feed: autoServer('app-only') }) })
+  const run = p.run(...autoArgs, '--probe-config', 'dev.json')
+  assert.match(ok(run), /events bundled/)
+  assert.doesNotMatch(run.stdout, /apps bundled/)
+})
+
+test('--auto refresh separates Copilot publisher commands from installed discovery helpers', () => {
+  const server = { type: 'local', tools: ['*'], command: 'node', args: ['${COPILOT_PLUGIN_ROOT}/feed.mjs', 'events'] }
+  for (const source of [{ '.mcp.json': mcp({ feed: server }) }, { '.mcp.json': { feed: server } },
+    { 'plugin.json': { ...manifest, mcpServers: { feed: server } } }]) {
+    const p = plugin({ ...ownerFiles.copilot, ...source, 'feed.mjs': read(join(HERE, 'auto-server.mjs')) })
+    const args = ['--from', REPO, '--host', 'copilot']
+    ok(p.run(...args, 'ard', '--origin', 'http://127.0.0.1:9'))
+    const result = p.run(...args, '--auto')
+    assert.match(ok(result), /events bundled/)
+    assert.match(result.stdout, /Copilot CLI with --experimental/)
+    assert.doesNotMatch(result.stderr, /no static stdio|discovery incomplete/)
+    again(p, ...args, '--auto')
+    const [report] = JSON.parse(ok(spawnSync(process.execPath, [SCRIPT, 'doctor', '--host', 'copilot', '--explain', '--json'],
+      { cwd: p.dir, encoding: 'utf8' })))
+    assert.deepEqual(report.bundles.find(b => b.form === 'events').servers.map(s => s.server), ['feed'])
+  }
+})
+
 test('--auto separates the same server name on two hosts and ignores installed helpers on refresh', () => {
   const p = plugin({ [claude]: { ...manifest, mcpServers: ['./claude.json'] }, 'claude.json': { feed: autoServer('events'), local: autoServer('empty') },
     [codex]: { ...manifest, mcpServers: { feed: autoServer('empty'), local: autoServer('events') } } })

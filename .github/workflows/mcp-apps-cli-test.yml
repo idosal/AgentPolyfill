@@ -1,8 +1,7 @@
 # The Apps polyfill (polyfills/apps/claude-code, plugin mcp-apps-cli): its
 # hooks module's tests (claude plugin test) and the Node helper's tests, on
-# any change in its folder. They take a minute on one Linux machine. The Rust
-# helper is built and checked on every platform by mcp-apps-cli-release.yml,
-# which runs only when the helper or what goes into it changes.
+# any change in its folder. The live check also builds the Rust helper on
+# Linux. The release workflow checks every supported platform.
 
 name: "mcp-apps-cli: tests"
 
@@ -15,6 +14,7 @@ on:
       - "polyfills/events/claude-code/**"
       - "polyfills/events/core/src/bundle/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/add-polyfill.cjs"
       - ".github/workflows/mcp-apps-cli-test.yml"
   # Pull requests from forks; a branch of this repository is checked by its
   # pushes (see the job's `if`), so each change runs once.
@@ -25,6 +25,7 @@ on:
       - "polyfills/events/claude-code/**"
       - "polyfills/events/core/src/bundle/**"
       - "tools/bundle-notices.mjs"
+      - "examples/plugin-with-polyfill/add-polyfill.cjs"
       - ".github/workflows/mcp-apps-cli-test.yml"
 
 permissions:
@@ -85,3 +86,24 @@ jobs:
         run: node build.mjs --check
       - name: Test the bundled hooks and release assets
         run: node --test "test/*.test.mjs"
+      - name: Exercise the publisher release gate with damaged and complete fixtures
+        run: python3 -B test/test_release.py
+
+  installed-app:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: polyfills/apps/claude-code
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install Claude Code and build the local helper
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
+          helper-rs/build-into-plugin.sh
+      - name: Install the publisher and open its chart in Claude Code
+        run: python3 -B test/bundled-host.py --helper mod/helper/bin/linux-x64/mcp-apps-cli-helper

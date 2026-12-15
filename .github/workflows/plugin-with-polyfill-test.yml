@@ -43,6 +43,26 @@ env:
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
 
 jobs:
+  installed-plugins:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: macos-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install the two hosts
+        run: |
+          npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          echo "OPENCODE_BIN=$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe" >> "$GITHUB_ENV"
+      - name: Exercise the packaged publisher in Claude Code and OpenCode
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
+      - name: Read the clock and receive a live minute.started event
+        if: ${{ !cancelled() }}
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs --clock claude-code opencode
+
   # Claude Code: the hooks module (claude plugin test) and the setup script.
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository

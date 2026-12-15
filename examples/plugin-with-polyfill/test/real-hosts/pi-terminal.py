@@ -8,7 +8,7 @@ import sys
 import time
 from terminal import terminal
 
-node, binary, observer, report, phase, owner = sys.argv[1:]
+node, binary, observer, report, phase, owner, *options = sys.argv[1:]
 file = Path(report)
 file.unlink(missing_ok=True)
 
@@ -18,7 +18,12 @@ def snapshot():
 
 
 def ready(data):
-    return all(any(n.startswith(p + '_' + owner + '_') for n in data['tools']) for p in ['apps', 'events', 'skills', 'cards', 'ard', 'files']) and (
+    prefixes = ['apps', 'events', 'skills', 'files']
+    if '--auto' not in options:
+        prefixes.extend(['cards', 'ard'])
+    elif 'mcp__feed__preview' not in data['tools']:
+        return False
+    return all(any(n.startswith(p + '_' + owner + '_') for n in data['tools']) for p in prefixes) and (
         ('start_task' if phase == 'takeover' else 'tasks_' + owner + '_start_task') in data['tools'])
 
 

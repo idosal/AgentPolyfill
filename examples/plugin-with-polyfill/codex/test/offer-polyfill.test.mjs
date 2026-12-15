@@ -406,9 +406,23 @@ test('the example serves a tool and a pollable minute event', async t => {
   }
   const init = await call('initialize', { protocolVersion: protocol, capabilities: {} })
   assert.ok(init.capabilities.extensions['io.modelcontextprotocol/events'])
-  const { tools } = await call('tools/list', {})
-  assert.equal(tools[0].name, 'current_minute')
-  assert.match((await call('tools/call', { name: 'current_minute', arguments: {} })).content[0].text, /UTC/)
+  const legacy = await call('tools/list', {})
+  assert.equal(legacy.resultType, undefined)
+  assert.equal(legacy.tools[0].name, 'current_minute')
+  const read = { name: 'current_minute', arguments: {} }
+  assert.match((await call('tools/call', read)).content[0].text, /UTC/)
+  const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' }
+  const discovery = await call('server/discover', { _meta })
+  const listing = await call('tools/list', { _meta })
+  const result = await call('tools/call', { ...read, _meta })
+  for (const response of [discovery, listing, result]) {
+    assert.equal(response.resultType, 'complete')
+    assert.deepEqual(response._meta['io.modelcontextprotocol/serverInfo'], init.serverInfo)
+  }
+  assert.deepEqual(listing.tools, legacy.tools)
+  assert.equal(listing.ttlMs, 0)
+  assert.equal(listing.cacheScope, 'private')
+  assert.match(result.content[0].text, /UTC/)
   const { events } = await call('events/list', {})
   const first = await call('events/poll', { name: events[0].name, cursor: null })
   assert.deepEqual(first.events, [])

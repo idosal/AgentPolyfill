@@ -210,7 +210,7 @@ jobs:
           if-no-files-found: error
 
   # Packs the zip on every run that built all five, tag or not, so a branch
-  # proves the release would pack; only a tag publishes it (next job).
+  # checks the same files as a release. Only a tag or a main version bump publishes.
   pack:
     needs: [platforms, build]
     if: needs.platforms.outputs.all == 'true'
@@ -220,6 +220,9 @@ jobs:
         working-directory: polyfills/apps/claude-code
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
       - name: The plugin's version
         run: |
           version=$(sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' mod/.claude-plugin/plugin.json | head -1)
@@ -237,6 +240,15 @@ jobs:
           done
       - name: Pack the plugin
         run: package/package.sh --require-all --url "https://github.com/$GITHUB_REPOSITORY/releases/download/mcp-apps-cli-v$VERSION/mcp-apps-cli-$VERSION.zip"
+      - name: Check all five helpers in the ZIP and a publisher using the packed setup CLI
+        run: python3 -B package/verify_publisher.py --staged package/dist
+      - name: Render a chart in Claude Code using the Linux release helper
+        env:
+          DISABLE_AUTOUPDATER: '1'
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
+          python3 -B test/bundled-host.py --helper package/dist/mcp-apps-cli-helper-linux-x64
       - name: What was packed
         run: |
           unzip -l "package/dist/mcp-apps-cli-$VERSION.zip"

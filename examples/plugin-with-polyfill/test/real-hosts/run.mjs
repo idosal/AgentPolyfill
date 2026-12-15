@@ -1,19 +1,26 @@
 // One local plugin carries every available family. Each real host lists its copies
 // before installation, during full-plugin takeover and after uninstalling it.
 // Removing the publisher bundles must also restore the original source tree.
-// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [host ...].
+// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [--auto | --clock] [host ...].
+// --clock exercises the shipped minute clock across the next UTC minute in Claude Code and OpenCode.
 // A host is found on PATH or through its variable: CLAUDE_BIN, CODEX_BIN, COPILOT_BIN, HERMES_BIN, AGY_BIN,
 // MUSE_BIN, OPENCODE_BIN, and PI_TEST_CLI for Pi's cli.js. A host that isn't installed is skipped.
 // Each host runs in a scratch home with the network limited to this machine. No model, key or account is used.
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { here, repo, hash, json } from './common.mjs';
 
 const hosts = { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot', pi: 'pi', hermes: 'hermes', antigravity: 'agy', muse: 'muse', opencode: 'opencode' };
-const args = process.argv.slice(2);
+const clock = process.argv.includes('--clock');
+const auto = clock || process.argv.includes('--auto');
+const args = process.argv.slice(2).filter(arg => !['--auto', '--clock'].includes(arg));
+if (clock) {
+    if (!args.length) args.push('claude-code', 'opencode');
+    if (args.some(h => !['claude-code', 'opencode'].includes(h))) throw Error('The clock runs in Claude Code and OpenCode');
+}
 if (args.some(h => !Object.hasOwn(hosts, h))) throw Error('Expected host names from ' + Object.keys(hosts).join(', '));
 const home = homedir();
 const protectedDirs = ['.claude', '.codex', '.copilot', '.pi', '.gemini', '.hermes', '.local/share/opencode', '.local/share/muse'].map(d => join(home, d));
@@ -22,6 +29,10 @@ function binary(host) {
     const variable = { 'claude-code': 'CLAUDE_BIN', antigravity: 'AGY_BIN', pi: 'PI_TEST_CLI' }[host] ?? host.toUpperCase() + '_BIN';
     if (process.env[variable]) return resolve(process.env[variable]);
     if (host === 'pi') return join(repo, 'polyfills/events/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js');
+    if (host === 'opencode') {
+        const local = join(repo, 'tools/opencode/node_modules/@opencode', 'cli-' + process.platform + '-' + process.arch, 'bin/opencode');
+        if (existsSync(local)) return local;
+    }
     return search.map(p => join(p, hosts[host])).find(existsSync);
 }
 // The OpenCode copies use the plugin format of OpenCode 2.4.
@@ -46,9 +57,28 @@ function mtimes() {
     }
     return entries;
 }
+// Host processes cannot fetch release assets. Let the regular installer
+// verify published helpers before entering isolation, then pass only those
+// files to the worker. The worker verifies the manifest again during setup.
+function prepareApps(root) {
+    const { files } = json(join(repo, 'polyfills/apps/claude-code/bundle-manifest.json'));
+    const helpers = files.filter(f => f.url);
+    if (helpers.some(f => !f.sha256)) return;
+    const plugin = join(root, 'prefetch');
+    mkdirSync(join(plugin, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'prefetch', version: '1.0.0' }));
+    const local = process.env.AGENTPOLYFILL_TEST_ASSETS;
+    execFileSync(process.execPath, [join(here, '../../add-polyfill.cjs'), 'add', 'apps', '--plugin', plugin,
+        '--from', repo, '--host', 'claude-code', ...(local ? ['--assets', resolve(local)] : [])], { timeout: 300000 });
+    const assets = join(root, 'assets');
+    mkdirSync(assets);
+    for (const { to, url } of helpers) copyFileSync(join(plugin, 'vendor/apps', to), join(assets, basename(url)));
+    rmSync(plugin, { recursive: true, force: true });
+}
 async function check(host, bin) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'bundles-' + host + '-')));
     try {
+        if (host === 'claude-code' && !clock) prepareApps(root);
         const scratchHome = join(root, 'home'), temp = join(root, 'tmp');
         for (const dir of [scratchHome, temp]) mkdirSync(dir);
         const proxy = 'http://127.0.0.1:1';
@@ -64,7 +94,7 @@ async function check(host, bin) {
         // The host, its plugin helpers and their children inherit the same network fence.
         const policy = ['(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))',
             ...[...protectedDirs, repo].map(p => '(deny file-write* (subpath ' + JSON.stringify(p) + '))')].join('\n');
-        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin];
+        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin, ...(clock ? ['--clock'] : auto ? ['--auto'] : [])];
         const linux = ['--user', '--map-root-user', '--net', 'sh', '-ec', 'ip link set lo up; exec "$@"', 'worker'];
         const [exe, params] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', policy, ...argv]] : ['unshare', [...linux, ...argv]];
         const worker = spawn(exe, params, { cwd: root, env, detached: true, stdio: 'inherit' });
@@ -118,8 +148,9 @@ for (const row of rows) {
 if (process.env.POLYFILL_BENCHMARK_JSON) {
     writeFileSync(process.env.POLYFILL_BENCHMARK_JSON, JSON.stringify(rows.map(row => ({
         host: row.host, outcome: row.skip ? 'skipped' : row.errors.length ? 'failed' : 'passed',
+        ...(auto && { mode: clock ? 'clock' : 'auto', setup: row.setup, listed: row.listed, errors: row.errors, skip: row.skip }),
         metrics: row.metrics, restored: row.restored, takeover: row.takeover, recovered: row.recovered,
     })), null, 2) + '\n');
 }
 // Other live sessions may update a child of a protected folder during a run.
-process.exitCode = Number(directoriesChanged.length > 0 || rows.some(r => r.errors.length));
+process.exitCode = Number(directoriesChanged.length > 0 || rows.some(r => r.errors.length || (args.length && r.skip)) || rows.every(r => r.skip));

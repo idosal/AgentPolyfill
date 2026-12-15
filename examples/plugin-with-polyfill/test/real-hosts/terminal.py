@@ -33,10 +33,10 @@ def terminal(argv, cwd):
             os.waitpid(pid, 0)
 
 
-def inspect_screen(fd, question, choices, snapshot, ready):
+def inspect_screen(fd, question, choices, snapshot, ready, timeout=35):
     screen = b''
     consent = False
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if select.select([fd], [], [], .15)[0]:
             part = os.read(fd, 65536)

@@ -8,7 +8,7 @@ const expected = { ...tools, events: [...tools.events, 'list_events', 'wait_for_
 export function prepare(c) {
     c.validate(() => command(c.bin, ['plugins', 'validate', c.installed]));
     command(c.bin, ['plugins', 'install', c.installed]); command(c.bin, ['plugins', 'approve', owner]);
-    console.log('Muse ARD serves discovery only.');
+    if (!c.auto) console.log('Muse ARD serves discovery only.');
 }
 export async function inspect(c, full) {
     if (full) {
@@ -32,6 +32,15 @@ export async function inspect(c, full) {
         for (const f of c.families) c.family(f, names(key(f)), full && f === takeover ? [] : expected[f]);
         if (!full && names('plugin:mcp-files:files').length) c.problem('full Files tools remained after removal');
         if (full) c.full(takeover, names('plugin:mcp-files:files'), expected.files);
+        if (c.auto) {
+            let skills = [];
+            do {
+                skills = JSON.parse(command(c.bin, ['skills', 'list', '--json'])).skills.map(skill => skill.name);
+                if (skills.some(s => s.startsWith('skills-copy:plugin:' + owner + ':feed:'))) break;
+                await delay(250);
+            } while (Date.now() < deadline);
+            c.expect('native skill listing', skills.filter(s => s.startsWith('skills-copy:plugin:' + owner + ':feed:')).join('\n'), /planting/);
+        }
     });
 }
 

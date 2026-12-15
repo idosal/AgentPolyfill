@@ -1,8 +1,10 @@
-"""Assemble a Claude plugin directly from the two adapter manifests."""
+"""Build the Apps and Events publisher for the Claude Code host check."""
 import hashlib
 import json
 import platform
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 ADAPTER = Path(__file__).resolve().parents[1]
@@ -14,26 +16,6 @@ def put(path, value):
     path.write_text(json.dumps(value))
 
 
-def install_copy(plugin, adapter, helper=None):
-    manifest = json.loads((adapter / 'bundle-manifest.json').read_text())
-    folder = plugin / manifest['folder']
-    for item in manifest['files']:
-        dest = folder / item['to']
-        if 'url' in item:
-            # Leave release assets absent unless exercising the native helper.
-            if not helper or dest.parent.name != platform_key():
-                continue
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(helper, dest)
-            dest.chmod(0o755)
-        else:
-            source = adapter / item['from']
-            assert hashlib.sha256(source.read_bytes()).hexdigest() == item['sha256'], source
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, dest)
-    return manifest['entry']['claudeHook']['file'].replace('{folder}', manifest['folder'])
-
-
 def platform_key():
     os_name = {'Darwin': 'darwin', 'Linux': 'linux', 'Windows': 'win32'}[platform.system()]
     cpu = 'arm64' if platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
@@ -41,27 +23,57 @@ def platform_key():
 
 
 def fixture(plugin, helper=None, endpoint=None):
-    entries = [install_copy(plugin, adapter, helper) for adapter in (ADAPTER, EVENTS)]
-    manifest = {'name': plugin.name, 'version': '1.0.0', 'description': 'Loopback app fixture'}
-    manifest.update(author={'name': 'Fixture'}, license='Apache-2.0')
-    shutil.copyfile(ADAPTER / 'bundle/README.md', plugin / 'README.md')
+    plugin.mkdir(parents=True, exist_ok=True)
+    manifest = dict(name=plugin.name, version='1.0.0', description='Loopback app fixture',
+                    author={'name': 'Fixture'}, license='Apache-2.0')
     if endpoint:
         manifest['mcpServers'] = {'charts': {'type': 'http', 'url': endpoint}}
     put(plugin / '.claude-plugin/plugin.json', manifest)
-    put(plugin / 'hooks/hooks.json', {'modules': ['./register.ts']})
-    imports = [f"import {{ registerHooks as {name}, sessionPlugins as {name}Plugins }} from '../{Path(file).with_suffix('')}'"
-               for name, file in zip(('apps', 'events'), entries)]
-    (plugin / 'hooks/register.ts').write_text('\n'.join(imports) + """
-import type { On } from 'claude-code'
-export function register(on: On) {
-  apps(on)
-  events(on)
-  on('engine.*', {}, (_, e, next) => {
-    if (next.is('engine.create', e)) {
-      appsPlugins(e.plugins)
-      eventsPlugins(e.plugins)
-    }
-    return next(e)
-  })
-}
-""")
+    shutil.copyfile(ADAPTER / 'bundle/README.md', plugin / 'README.md')
+
+    # Stage the same inputs as a release, restricted to the platform under
+    # test. The validation-only mode ships just the hooks and no executable.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        source, assets = root / 'source', root / 'assets'
+        cli = ADAPTER.parents[2] / 'examples/plugin-with-polyfill'
+        (source / 'examples/plugin-with-polyfill/claude-code').mkdir(parents=True)
+        assets.mkdir()
+        for adapter in [ADAPTER, EVENTS]:
+            target = source / 'polyfills' / adapter.parent.name / 'claude-code'
+            bundle = json.loads((adapter / 'bundle-manifest.json').read_text())
+            for item in bundle['files']:
+                if 'from' in item:
+                    dest = target / item['from']
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(adapter / item['from'], dest)
+            if adapter == ADAPTER:
+                binaries = [f for f in bundle['files'] if 'url' in f and Path(f['to']).parent.name == platform_key()]
+                bundle['files'] = [f for f in bundle['files'] if 'from' in f]
+                if helper:
+                    asset, = binaries
+                    dest = root / 'stage' / asset['to']
+                    dest.parent.mkdir(parents=True)
+                    shutil.copyfile(helper, dest)
+                    subprocess.run(['node', adapter / 'package/bundle-assets.mjs', adapter / 'bundle-manifest.json',
+                                    root / 'stage', assets, bundle['version']], check=True)
+                    stamped = json.loads((assets / 'bundle-manifest.json').read_text())
+                    file, = [f for f in stamped['files'] if f.get('url') == asset['url']]
+                    assert file['sha256'] == hashlib.sha256(helper.read_bytes()).hexdigest()
+                    bundle['files'].append(file)
+            put(target / 'bundle-manifest.json', bundle)
+
+        def run(*args):
+            return subprocess.check_output(args, cwd=root, text=True, timeout=60)
+
+        put(root / 'package.json', {'private': True})
+        archive, = json.loads(run('npm', 'pack', cli, '--ignore-scripts', '--offline', '--json'))
+        run('npm', 'install', '--offline', '--no-audit', '--no-fund', '--ignore-scripts', root / archive['filename'])
+        installer = root / 'node_modules/.bin/agentpolyfill'
+        flags = ['--plugin', plugin, '--from', source, '--assets', assets, '--host', 'claude-code']
+        run(installer, 'add', 'apps', 'events', *flags)
+        run(installer, 'check', *flags)
+        if helper:
+            installed = plugin / 'vendor/apps' / asset['to']
+            assert installed.read_bytes() == helper.read_bytes() and installed.stat().st_mode & 0o111
+        print('The packed CLI bundled Apps and Events and verified the installed files.', flush=True)

@@ -62,7 +62,7 @@ the app appears under the call, sized to fit the screen.
 
 ## Servers shipped by plugins
 
-Version 0.1.7 supports installed, enabled plugin servers on Claude Code
+Version 0.1.8 supports installed, enabled plugin servers on Claude Code
 2.1.332 and later. Apps use the connected name `plugin:<plugin>:<server>`
 and the same permission rules and consent prompts as your other servers.
 When Claude uses a personal configuration entry for the same server, the
