@@ -15,6 +15,7 @@
 // them (C0). Over Streamable HTTP, `tasks/get`, `tasks/update` and `tasks/cancel` carry
 // `Mcp-Name: <taskId>` and `Mcp-Method: <method>` (C16).
 
+import { TaskSubscriptions } from './subscriptions.ts';
 import { TOOL_DEFINITION, ToolCatalog } from './catalog.ts';
 import { createHash } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -115,6 +116,7 @@ export class TasksConnection {
     needsSignIn = false;
     log: (s: string) => void = () => {};
     #transport?: Transport;
+    #subscriptions?: TaskSubscriptions;
     #catalog?: ToolCatalog<ToolInfo>;
     #clientInfo: Json;
     readonly #capabilities: Json;
@@ -206,7 +208,9 @@ export class TasksConnection {
             this.rawCaps = undefined;
             watchCapabilities(transport, caps => { this.rawCaps = caps; });
             await Promise.race([client.connect(transport), deadline]);
-            this.#tap(transport);
+            const subscriptions = new TaskSubscriptions(transport, isHttp(cfg));
+            this.#subscriptions = subscriptions;
+            this.#tap(transport, subscriptions);
             this.#catalog = new ToolCatalog(transport, async () => {
                 const r = await client.listTools(undefined, { cacheMode: 'bypass' });
                 const tools = r.tools.map(t => {
@@ -221,6 +225,8 @@ export class TasksConnection {
             this.client = client;
             this.#closed = false;
             client.onclose = () => {
+                subscriptions.shutdown();
+                if (this.client !== client) return;
                 this.#closed = true;
                 for (const done of this.#waiting.values()) done({ error: { code: -32000, message: 'closed' }, local: 'the connection to the server closed' });
                 this.#waiting.clear();
@@ -238,9 +244,10 @@ export class TasksConnection {
     }
 
     /** Takes the responses to this client's own framed requests off the transport, before the SDK sees them. */
-    #tap(transport: Transport): void {
+    #tap(transport: Transport, subscriptions: TaskSubscriptions): void {
         const inner = transport.onmessage;
         transport.onmessage = (msg, extra) => {
+            if (subscriptions.receive(msg)) return;
             const m = msg as { id?: unknown; method?: unknown; result?: { capabilities?: unknown } };
             if (m.method === undefined && typeof m.id === 'string' && m.id.startsWith(this.#idPrefix)) {
                 const done = this.#waiting.get(m.id);
@@ -252,17 +259,26 @@ export class TasksConnection {
         };
     }
 
+    #meta(extra: Json = {}): Json {
+        return {
+            ...extra,
+            'io.modelcontextprotocol/protocolVersion': this.revision ?? FIRST_REVISION,
+            'io.modelcontextprotocol/clientInfo': this.#clientInfo,
+            'io.modelcontextprotocol/clientCapabilities': this.#capabilities
+        };
+    }
+
+    listenTask(taskId: string, update: (state: TaskState) => void, disconnected: () => void) {
+        if (!this.connected || !this.offersTasks) return;
+        return this.#subscriptions?.listen(taskId, this.#meta(), update, disconnected);
+    }
+
     /** One request, framed with the 2026-07-28 envelope and the extension declared, sent on the connection's transport. */
     async request(method: string, params: Json, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Json> {
         const transport = this.#transport;
         if (!transport || !this.connected) throw new LocalError('not connected to the server');
         const id = `${this.#idPrefix}${this.#next++}`;
-        const meta = {
-            ...(isObject(params._meta) ? params._meta : {}),
-            'io.modelcontextprotocol/protocolVersion': this.revision ?? FIRST_REVISION,
-            'io.modelcontextprotocol/clientInfo': this.#clientInfo,
-            'io.modelcontextprotocol/clientCapabilities': this.#capabilities
-        };
+        const meta = this.#meta(isObject(params._meta) ? params._meta : {});
         const answer = await new Promise<Json>((done, fail) => {
             const timer = setTimeout(() => {
                 this.#waiting.delete(id);
@@ -313,6 +329,7 @@ export class TasksConnection {
 
     async close(): Promise<void> {
         this.#closed = true;
+        this.#subscriptions?.shutdown();
         await this.#opening.cancel();
         await this.client?.close().catch(() => {});
     }

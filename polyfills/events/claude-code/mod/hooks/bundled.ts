@@ -3,6 +3,7 @@
 // The helper owns the MCP connections and the watch and event stores.
 
 import type { CommandRunInput, On, PluginOptions } from 'claude-code'
+import { webhooksOnly } from './bundle-host'
 import type { BundleHost } from './kit/host'
 import { BUN, SetupError, unsupportedPlatform } from './runtime'
 import { createBundle, debug, memberData, plain, registerBundle, RuntimeUnavailable as NoHelper, type Member } from './kit/bundle'
@@ -232,7 +233,7 @@ function ensureHelper($: BundleHost, isAsked = false, state = services.values().
       let failure: unknown = new Error('the helper exited before it was ready')
       try {
         const [argv, hookEnv] = await Promise.all([runtime($), $.process.hookEnv()])
-        const env = { ...hookEnv }
+        const env = { ...hookEnv, MCP_EVENTS_NATIVE_WEBHOOKS_ONLY: webhooksOnly ? '1' : '0' }
         if (!state.enabled) throw new Error('Events are off.')
         const bundled = isBundled($)
         if (bundled && !moduleDir) throw new Error('Claude Code did not supply the Events module directory')
@@ -431,6 +432,7 @@ async function deactivate($: BundleHost, state: Service) {
 }
 
 function toolSpec($: BundleHost, spec: ToolSpec) {
+  if (webhooksOnly) spec = { ...spec, description: 'For webhook-only events. Use McpEvents for push or poll. ' + spec.description }
   if (!isBundled($)) return spec
   const schema = spec.inputSchema
   return { ...spec, description: spec.description.replace('the mcp-events plugin', 'the declaring plugin') +

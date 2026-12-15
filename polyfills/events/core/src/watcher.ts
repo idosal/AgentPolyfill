@@ -405,6 +405,13 @@ export class WatchManager {
             this.#status(w, 'error', 'its server is not available in this session');
             return;
         }
+        // Restored watches bypass watch() and may predate native host support.
+        // Keep their cursors on disk for the next session that needs the fallback.
+        if (conn.acceptDelivery && (!conn.acceptDelivery([w.mode]) ||
+            !conn.knownEventTypes.some(type => type.name === w.event))) {
+            this.#status(w, 'elsewhere');
+            return;
+        }
         if (conn.fingerprint !== w.fingerprint) {
             this.#fail(w, `the server named "${w.server}" now points somewhere else; watch it again to confirm`);
             return;

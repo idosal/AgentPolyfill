@@ -16,12 +16,29 @@ input. Muse Code and Grok Bot can start, check and cancel a job. Ask for its
 status to get the result. Muse can collect a typed answer in the same chat.
 Grok can collect a single-choice preference when the connector enables it.
 
+### How updates arrive
+
+The shared client requests status updates for each open task through
+`subscriptions/listen`. These [Tasks notifications](https://modelcontextprotocol.io/extensions/tasks/overview)
+work independently of MCP Events. Hosts that wake a session keep a backup
+poll in case the server misses an update. If the server declines or closes
+the stream, they resume normal polling. Muse and Grok use the latest update
+when you ask for status. Answering a question still requires a fresh check.
+
 ## Install
 
 ### Claude Code
 
 No plugin is needed. Claude Code supports MCP Tasks itself in eligible
 profiles. [Anthropic’s requirements and UI limits](https://code.claude.com/docs/en/mcp#mcp-tasks-in-vs-code-and-the-desktop-app).
+
+If your server offers both [Events](./events.md#native-events-in-claude-code) and Tasks,
+you can ask Claude to connect the two. For example, “When `build.finished`
+arrives for my branch, run `analyze_build` on that build and tell me what
+failed.” The event wakes Claude. The tool call goes through the session’s
+usual permissions. If the tool returns a task, Claude tracks it and handles
+questions, cancellation and completion. The plugin never starts a tool
+solely because an event arrived.
 
 ### Codex
 

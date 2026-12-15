@@ -72,6 +72,21 @@ test('automatic copy beside Events lists only its own server and dispatches star
     assert.ok(existsSync(p.claimsDir));
 });
 
+test('a bundled task buffers a pushed completion until the owner asks for it', async t => {
+    const { p, install, start } = copies(t);
+    await install('alpha');
+    const file = join(p.rows.get('alpha').record.cache_path, 'feed.mjs');
+    writeFileSync(file, "process.env.FIXTURE_STREAM = 'repeat'; process.env.FIXTURE_POLL_MS = '30000';\n" + readFileSync(file, 'utf8'));
+    const h = start('alpha');
+    const job = value(await call(h, 'run_task', { source: 'feed', tool: 'slow', arguments: { text: 'orchard' } }));
+    const log = () => readFileSync(join(p.data('alpha'), 'requests'), 'utf8').trim().split('\n').map(s => JSON.parse(s).method);
+    await waitFor(() => log().includes('notifications/cancelled'), 5000, 'the completed task to release its subscription');
+    const result = value(await call(h, 'check_task', { handle: job.handle }));
+    assert.equal(result.status, 'completed');
+    assert.equal(result.result.content[0].text, 'done: orchard');
+    assert.ok(!log().includes('tasks/get'));
+});
+
 test('ask uses the Muse terminal, remembers both answers and leaves Events independent', async t => {
     const { p, install, listed, say } = copies(t);
     await install('alpha', { settings: { ask: true } });

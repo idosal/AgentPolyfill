@@ -136,6 +136,8 @@ Select a host adapter for its install commands, examples and limits.
 
 Agentic Resource Discovery (ARD) is a separate draft protocol. Its plugin asks before sending your query to a registry.
 
+Claude Code handles [Tasks](site/guide/tasks.md#claude-code) in eligible sessions. When its built-in `McpEvents` tool is available, the [Events plugin](site/guide/events.md#native-events-in-claude-code) stays idle unless you configure webhooks.
+
 Claude Code 2.1.332+ includes native Skills in beta. [Migrating from the older plugin](site/guide/skills.md#migrate-from-the-retired-plugin).
 The Antigravity App renders MCP Apps natively, and so does OpenCode Desktop 2.5 with its experimental MCP Apps flag. Copilot CLI advertises Skills and its VS Code integration enables Apps. [Copilot compatibility notes](polyfills/events/copilot/README.md#skills-and-apps-in-copilot).
 

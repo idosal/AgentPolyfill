@@ -1,4 +1,6 @@
-# MCP Events in Claude Code: what works today, and what is missing
+# MCP Events in Claude Code 2.1.329
+
+This design note predates [native Events support](../README.md#native-events-in-claude-code).
 
 As of 24 November 2026, against SEP-3415 (Final) and Claude Code 2.1.329
 (mod API types of 2.1.330). This page is for people who work on Claude Code

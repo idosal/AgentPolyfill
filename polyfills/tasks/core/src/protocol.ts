@@ -31,6 +31,14 @@ export type TaskState = {
     error?: Json;
 };
 
+/** Replayed status frames must not keep postponing the next safety read. */
+export function repeatsOpenState(current: TaskState, incoming: TaskState): boolean {
+    return !TERMINAL.has(incoming.status) && current.status === incoming.status &&
+        current.lastUpdatedAt === incoming.lastUpdatedAt && current.statusMessage === incoming.statusMessage &&
+        current.pollIntervalMs === incoming.pollIntervalMs && current.ttlMs === incoming.ttlMs &&
+        JSON.stringify(current.inputRequests) === JSON.stringify(incoming.inputRequests);
+}
+
 /** What `tools/call` came back as (C1): a plain result, a task, or something this client refuses. */
 export type CallOutcome =
     | { kind: 'result'; result: Json }

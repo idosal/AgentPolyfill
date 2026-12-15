@@ -16,8 +16,8 @@ Also available for Codex, Pi and OpenCode: [mcp-events for Codex](../codex/READM
 
 This mod implements the client side of the MCP Events extension,
 [SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)
-(Final), which Claude Code doesn't support by itself yet. Details are in
-[Spec and conformance](#spec-and-conformance).
+(Final). When [native Events](#native-events-in-claude-code) is available,
+the mod stays idle unless you enable webhooks. See [Spec and conformance](#spec-and-conformance).
 
 ## Install
 
@@ -618,7 +618,8 @@ Settings are environment variables, for example in the `env` block of
 
 | Variable | What it does |
 |---|---|
-| `MCP_EVENTS_OFF=1` | Installed, and doing nothing. |
+| `MCP_EVENTS_OFF=1` | Disable the plugin, including webhook delivery. |
+| `MCP_EVENTS_WEBHOOK_FALLBACK=1` | Enable webhook tools alongside native Events even before a relay is configured. |
 | `MCP_EVENTS_RUNTIME` | What runs the helper: the full path of a Node 20+ or a Bun (nothing else is then tried), or `private` for only the copy of Bun `/mcp-events setup` fetched. Default: whatever is found ([The mod's own runtime](#the-mods-own-runtime)). |
 | `MCP_EVENTS_PRE_STANDARD` | Servers that advertise events only in the form from before the standard are used by default. `off` refuses them all, which is exactly the SEP. A comma-separated list of server names allows that form for those servers only. |
 | `MCP_EVENTS_SERVERS` / `MCP_EVENTS_SKIP` | Only these server names, or never these (comma-separated). |
@@ -634,18 +635,33 @@ Settings are environment variables, for example in the `env` block of
 | `MCP_EVENTS_PUBLIC_URL` | A public https forwarder of your own to the helper's local receiver (port: `MCP_EVENTS_RECEIVER_PORT`), instead of a relay. |
 | `MCP_EVENTS_STATE` | State directory for the full plugin. Defaults to its plugin data folder. |
 
-### When Claude Code supports Events itself
+### Native Events in Claude Code
 
-This mod is a stopgap. Once Claude Code handles Events natively, uninstall it
-(`/plugin uninstall mcp-events`) or set `MCP_EVENTS_OFF=1`. Running both would
-show each event twice. The mod can't stand down by itself, because a mod has
-no way to see what Claude Code's own MCP client supports.
+To try [Claude Code’s Events beta](https://code.claude.com/docs/en/mcp#mcp-events)
+in an eligible terminal session, start Claude Code 2.1.345 or later with
+`CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`.
+
+At startup the plugin checks whether the session offers `McpEvents`. If the
+tool is available, Claude handles push and polling. With no webhook configuration
+the plugin stays idle, skips the setup prompt and starts no helper. If the
+tool is unavailable, the plugin offers all three delivery methods, even if
+the beta flag is set.
+
+A configured relay or public callback URL keeps webhook delivery available,
+including for a bundled server with its own relay. Set
+`MCP_EVENTS_WEBHOOK_FALLBACK=1` to enable the webhook tools before configuring
+delivery. You still need a public endpoint to receive events. The plugin lists
+only events that require webhooks. Claude handles events with multiple delivery
+methods if they support push or polling.
+
+Saved push and poll watches stay paused with their cursors intact. Ask Claude
+to recreate those watches with its native tool.
+
+Set `MCP_EVENTS_OFF=1` to disable the plugin completely in either mode.
 
 ## Limits
 
-What Claude Code would need to change for this not to be a mod is in
-[`docs/claude-code-and-mcp-events.md`](docs/claude-code-and-mcp-events.md).
-The changes both hosts would need are in
+For background on the fallback, see the [original mod design](docs/claude-code-and-mcp-events.md) and
 [What hosts would need to change](../../../docs/host-changes.md).
 
 - **No interactive OAuth** ([Servers that need sign-in](#servers-that-need-sign-in)).
@@ -732,6 +748,7 @@ npm install
 npm test             # the helper and the Events client (Node 22.18+ runs the TypeScript tests)
 npm run test:mod     # the hooks module, with Claude Code's own test runner
 python3 test/bundled-host.py  # installed bundled plugins in an isolated Claude Code terminal
+python3 test/native-tasks-host.py  # a fixture event and a real Claude Code task in an offline terminal
 npm run typecheck
 npm run build        # mod/dist/helper.js; a test fails when it is stale
 npm run validate     # claude plugin validate mod

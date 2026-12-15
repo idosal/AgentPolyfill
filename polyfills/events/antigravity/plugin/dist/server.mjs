@@ -27775,6 +27775,8 @@ var EventsConnection = class {
   needsSignIn = false;
   /** Capabilities exactly as the server sent them. */
   rawCaps;
+  /** A partial host fallback can leave native delivery modes to the host. */
+  acceptDelivery;
   eventTypes = [];
   // Keep the visible page separate. Only already-sanitized definitions from
   // this connection can be selected from earlier pages of the same catalog.
@@ -28107,6 +28109,7 @@ var EventsConnection = class {
       rest = void 0;
       for (const [index, e] of r.events.entries()) {
         const delivery = e.delivery.filter((d) => d === "poll" || d === "push" || d === "webhook");
+        if (this.acceptDelivery && !this.acceptDelivery(delivery)) continue;
         if (!delivery.length || typeof e.name !== "string" || !e.name.length || e.name.length > 128 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(e.name)) continue;
         if (secrets.scrub(e.name) !== e.name) continue;
         const scan = scanHeaders(e.inputSchema);
@@ -28678,6 +28681,10 @@ var WatchManager = class {
     const conn = this.connections.get(w.server);
     if (!conn) {
       this.#status(w, "error", "its server is not available in this session");
+      return;
+    }
+    if (conn.acceptDelivery && (!conn.acceptDelivery([w.mode]) || !conn.knownEventTypes.some((type) => type.name === w.event))) {
+      this.#status(w, "elsewhere");
       return;
     }
     if (conn.fingerprint !== w.fingerprint) {

@@ -343,3 +343,46 @@ test('a negotiated change stream invalidates a live catalog without executing a 
     assert.equal(calls(w, 'subscriptions/listen').length, 1);
     assert.equal(calls(w, 'tools/call').length, 0);
 });
+
+test('C17: a subscribed result wakes once before the first poll and cancels only its stream', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_STREAM: 'repeat', FIXTURE_POLL_MS: '30000' } });
+    const c = await started(w);
+    c.respond = choose('start');
+    const thread = newThread();
+    const id = idOf((await c.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'status stream' } }, thread)).text);
+    await waitFor(() => w.wakes()[0]);
+    assert.equal(calls(w, 'tasks/get').length, 0);
+    const [listen] = calls(w, 'subscriptions/listen');
+    assert.ok(listen && declared(listen));
+    assert.equal(calls(w, 'notifications/cancelled').length, 1);
+    assert.equal(calls(w, 'tasks/cancel').length, 0);
+    assert.equal(w.wakes().length, 1);
+    assert.equal((await c.call('get_task_result', { task: id }, thread)).content[0]?.text, 'done: status stream');
+});
+
+for (const mode of ['decline', 'drop', 'silent']) test('C17: polling recovers after ' + mode, async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_STREAM: mode, FIXTURE_TASK_MS: '65', FIXTURE_POLL_MS: '300' } });
+    const c = await started(w);
+    c.respond = choose('start');
+    await c.call('start_task', { server: 'jobs', tool: 'slow', arguments: {} }, newThread());
+    await waitFor(() => w.wakes()[0]);
+    assert.equal(calls(w, 'subscriptions/listen').length, 1);
+    assert.ok(calls(w, 'tasks/get').length);
+    assert.equal(w.wakes().length, 1);
+});
+
+test('C17: repeated input notifications ask once, revalidate before answering, and deliver the result', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_STREAM: 'repeat', FIXTURE_POLL_MS: '30000' } });
+    const c = await started(w);
+    const thread = newThread();
+    c.respond = choose('start');
+    const id = idOf((await c.call('start_task', { server: 'jobs', tool: 'ask' }, thread)).text)!;
+    await waitFor(() => w.wakes()[0]);
+    assert.equal(calls(w, 'tasks/get').length, 0);
+    c.respond = () => ({ action: 'accept', content: { name: 'Ada' } });
+    await c.call('provide_task_input', { task: id }, thread, { trigger: 'queue' });
+    await waitFor(() => w.wakes().length === 2);
+    assert.equal(calls(w, 'tasks/update').length, 1);
+    assert.equal(calls(w, 'tasks/get').length, 1);
+    assert.equal((await c.call('get_task_result', { task: id }, thread)).content[0]?.text, 'Hello, Ada!');
+});

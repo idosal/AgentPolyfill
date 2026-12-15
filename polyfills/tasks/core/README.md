@@ -10,7 +10,8 @@ lists the supported hosts and explains how each one collects approval and task i
 | `src/connection.ts` | A connection of the polyfill's own to one server, on revision 2026-07-28, declaring the extension on every request. `tools/call` and `tasks/*` are framed here, because MCP SDK 2.4.0 rejects a task result; over Streamable HTTP they carry `Mcp-Name: <taskId>`. |
 | `src/catalog.ts` | Per-connection Tasks and Files tool lists. Overlapping reads share work. A positive server TTL is capped at 30 seconds. Change notifications invalidate the list. Approval always triggers a fresh comparison of the selected definition. |
 | `src/protocol.ts` | The wire shapes, and the checks made on everything a server sends. |
-| `src/runner.ts` | Polls open tasks at the server's interval until each is terminal or cancelled, and says when a task finishes, vanishes, expires or asks for input. |
+| `src/subscriptions.ts` | Requests status for one task per `subscriptions/listen` stream. Checks the acknowledgement, subscription ID and task ID. Each connection allows up to 32 streams and waits up to five seconds for an acknowledgement. Other tasks use polling. |
+| `src/runner.ts` | Applies notifications and poll results to the same task record. Announces completion, expiry, disappearance or a new question once. Restores ordinary polling if the stream ends. |
 | `src/store.ts` | Each session's tasks on disk, private to the user. |
 | `src/headers-helper.ts` | A server's `http_headers_helper`, run as Codex runs it. |
 | `src/untrusted.ts` | How server text is shown, and secrets taken out of logs and answers. |

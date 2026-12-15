@@ -1,11 +1,12 @@
-// Polls a session's open tasks until each reaches a terminal status or is cancelled (C5, C6), at the
-// interval the server last gave (C5: never more often; a floor of a second guards against a server
-// that asks for none). Each answer is checked (protocol.ts) before it is kept. When a task finishes,
+// Follow open tasks by subscription when possible (C17), with polling for
+// recovery (C5, C6). Both paths validate the task and share one transition
+// and wake decision. When a task finishes,
 // vanishes, expires, or asks for input not seen before (C11), the session is told, through
 // `onAnnounce`; what it is told is the host's business (a wake, in Codex).
 
 import { ServerError, type TasksConnection } from './connection.ts';
-import { TERMINAL, type TaskStatus } from './protocol.ts';
+import type { TaskStream } from './subscriptions.ts';
+import { repeatsOpenState, TERMINAL, type TaskState, type TaskStatus } from './protocol.ts';
 import type { TaskRecord, TaskStore } from './store.ts';
 import { describeError } from './untrusted.ts';
 
@@ -15,6 +16,7 @@ export type RunnerOptions = {
     connection: (server: string) => Promise<TasksConnection | undefined>;
     /** Something changed that the session should be told about (a record's `announce` is set). */
     onAnnounce: (t: TaskRecord) => void;
+    accepts?: (conn: TasksConnection) => boolean;
     onChange?: (record: TaskRecord) => void;
     log?: (s: string) => void;
     now?: () => number;
@@ -33,6 +35,7 @@ export class TaskRunner {
     readonly #timers = new Map<string, NodeJS.Timeout>();
     readonly #failures = new Map<string, number>();
     readonly #polls = new Map<string, Promise<TaskRecord | undefined>>();
+    readonly #listeners = new Map<string, { conn: TasksConnection; stream?: TaskStream }>();
     #stopped = false;
 
     constructor(o: RunnerOptions) {
@@ -48,12 +51,64 @@ export class TaskRunner {
         for (const t of this.#o.store.all()) if (t.outcome === 'open') this.schedule(t.id, 0);
     }
 
+    /** Attach before waiting for the first poll. Keep that poll to cover the gap
+     * between creation and acknowledgement, then use infrequent safety reads. */
+    follow(id: string, conn: TasksConnection): void {
+        const t = this.#o.store.get(id);
+        if (this.#stopped || t?.outcome !== 'open') return;
+        this.schedule(id);
+        this.#listen(t, conn);
+    }
+
+    #listen(t: TaskRecord, conn: TasksConnection): void {
+        const { id } = t;
+        const previous = this.#listeners.get(id);
+        if (previous?.conn === conn) return;
+        previous?.stream?.close();
+        if ((t.fingerprint && conn.fingerprint !== t.fingerprint) || !conn.connected ||
+            this.#o.accepts?.(conn) === false || TERMINAL.has(t.status)) return;
+        // One attempt per task per connection. Declines never turn into a retry loop.
+        const entry: { conn: TasksConnection; stream?: TaskStream } = { conn };
+        this.#listeners.set(id, entry);
+        const current = () => this.#listeners.get(id) === entry && !this.#stopped;
+        const fallback = () => {
+            if (!current()) return;
+            entry.stream?.close();
+            entry.stream = undefined;
+            const latest = this.#o.store.get(id);
+            if (latest?.outcome !== 'open' || this.#polls.has(id)) return;
+            const elapsed = this.#now - Date.parse(latest.checkedAt ?? latest.startedAt);
+            this.schedule(id, Math.max(0, this.interval(latest) - elapsed));
+        };
+        entry.stream = conn.listenTask(t.taskId, state => {
+            if (!current()) return;
+            const store = this.#o.store;
+            store.reload();
+            const latest = store.get(id);
+            if (latest?.outcome !== 'open' || latest.taskId !== t.taskId || latest.startedAt !== t.startedAt ||
+                latest.fingerprint !== t.fingerprint || latest.server !== t.server) return this.stopPolling(id);
+            if (!conn.connected || this.#o.accepts?.(conn) === false ||
+                Date.parse(state.createdAt) !== Date.parse(t.createdAt) ||
+                (state.inputRequests && JSON.stringify(state.inputRequests).length > MAX_INPUT_BYTES)) return fallback();
+            if (Date.parse(state.lastUpdatedAt) < Date.parse(latest.lastUpdatedAt) || repeatsOpenState(latest, state)) return;
+            // Invalidate an older read in flight. It must not undo a delivered
+            // question, completion or cancellation when its response arrives.
+            this.#polls.delete(id);
+            this.#failures.delete(id);
+            this.#apply(latest, state);
+        }, fallback);
+    }
+
     schedule(id: string, delayMs?: number): void {
         if (this.#stopped) return;
         clearTimeout(this.#timers.get(id));
         const t = this.#o.store.get(id);
         if (!t || t.outcome !== 'open') return;
-        const wait = Math.min(MAX_TIMER_MS, delayMs ?? this.interval(t));
+        const normal = this.interval(t);
+        // Keep a safety read before expiry, subject to the minimum polling interval.
+        const expiry = t.ttlMs === null ? Infinity : Date.parse(t.createdAt) + t.ttlMs;
+        const safety = Math.max(normal, Math.min(30000, expiry - this.#now));
+        const wait = Math.min(MAX_TIMER_MS, delayMs ?? (this.#listeners.get(id)?.stream?.acknowledged ? safety : normal));
         const timer = setTimeout(() => void this.poll(id).catch((e) => this.#o.log?.(`[${id}] poll failed (${describeError(e)})`)), wait);
         timer.unref?.();
         this.#timers.set(id, timer);
@@ -65,6 +120,9 @@ export class TaskRunner {
     }
 
     stopPolling(id: string): void {
+        const listener = this.#listeners.get(id);
+        this.#listeners.delete(id);
+        listener?.stream?.close();
         clearTimeout(this.#timers.get(id));
         this.#timers.delete(id);
         this.#polls.delete(id);
@@ -92,7 +150,7 @@ export class TaskRunner {
         if (!current()) return store.get(id);
         store.reload();
         const t = store.get(id);
-        if (!t || t.outcome !== 'open') return t;
+        if (!t || t.outcome !== 'open') { this.stopPolling(id); return t; }
         const log = (s: string) => this.#o.log?.(`[${id}] ${s}`);
         // The TTL backstop: past createdAt + ttlMs, a task that still hasn't finished may be considered unusable.
         if (t.ttlMs !== null && this.#now > Date.parse(t.createdAt) + t.ttlMs + this.interval(t)) {
@@ -115,11 +173,19 @@ export class TaskRunner {
             log('the server of that name is now reached in another way; the task is left alone');
             return this.#finish(t, 'refused', `the server named ${t.server} in your config is no longer the one the task started on`);
         }
+        const permitted = () => this.#o.accepts?.(conn) !== false;
+        const withdrawn = () => {
+            this.stopPolling(id);
+            return this.#retry(t, 'the connection is no longer available');
+        };
+        if (!permitted()) return withdrawn();
+        this.#listen(t, conn);
         let answer;
         try {
             answer = await conn.getTask(t.taskId, t.status);
         } catch (e) {
             if (!stillOpen()) return store.get(id);
+            if (!permitted()) return withdrawn();
             if (e instanceof ServerError && e.code === -32602) {
                 log('the server no longer knows this task');
                 return this.#finish(t, 'gone');
@@ -127,15 +193,28 @@ export class TaskRunner {
             return this.#retry(t, describeError(e));
         }
         if (!stillOpen()) return store.get(id);
+        if (!permitted()) return withdrawn();
         this.#failures.delete(id);
         if ('invalid' in answer) {
             log(`refused the server's answer: ${answer.invalid}`);
             return this.#finish(t, 'refused', answer.invalid);
         }
+        if (Date.parse(answer.createdAt) !== Date.parse(t.createdAt))
+            return this.#finish(t, 'refused', 'the server reused this task ID for a different task');
         if (answer.inputRequests && JSON.stringify(answer.inputRequests).length > MAX_INPUT_BYTES) {
             log('its questions were larger than this plugin takes');
             return this.#finish(t, 'refused', 'its questions were larger than this plugin takes (256 KB)');
         }
+        if (Date.parse(answer.lastUpdatedAt) < Date.parse(t.lastUpdatedAt)) {
+            this.schedule(id);
+            return t;
+        }
+        return this.#apply(t, answer);
+    }
+
+    #apply(t: TaskRecord, answer: TaskState): TaskRecord {
+        const { id } = t;
+        const store = this.#o.store;
         const before = t.status;
         const message = t.statusMessage;
         let told = false;
@@ -163,7 +242,8 @@ export class TaskRunner {
                 }
             }
         })!;
-        if (before !== updated.status) log(`${before} \u2192 ${updated.status}`);
+        if (updated.outcome !== 'open') this.stopPolling(id);
+        if (before !== updated.status) this.#o.log?.(`${before} \u2192 ${updated.status}`);
         if (before !== updated.status || message !== updated.statusMessage) this.#o.onChange?.(updated);
         if (told) this.#o.onAnnounce(updated);
         if (updated.outcome === 'open') this.schedule(id);
@@ -180,6 +260,7 @@ export class TaskRunner {
     }
 
     #finish(t: TaskRecord, outcome: 'expired' | 'gone' | 'refused', why?: string): TaskRecord {
+        this.stopPolling(t.id);
         const r = this.#o.store.update(t.id, (x) => {
             x.outcome = outcome;
             x.announce = 'finished';
@@ -193,6 +274,8 @@ export class TaskRunner {
 
     stop(): void {
         this.#stopped = true;
+        for (const entry of this.#listeners.values()) entry.stream?.close();
+        this.#listeners.clear();
         for (const t of this.#timers.values()) clearTimeout(t);
         this.#timers.clear();
         this.#polls.clear();
