@@ -7,7 +7,7 @@ export const takeover = 'ard';
 export async function prepare(c) {
     Object.assign(process.env, { COPILOT_CACHE_HOME: process.env.XDG_CACHE_HOME, COPILOT_OFFLINE: 'true', COPILOT_AUTO_UPDATE: 'false',
         COPILOT_TELEMETRY: 'false', COPILOT_PROVIDER_BASE_URL: process.env.HTTP_PROXY + '/v1', COPILOT_PROVIDER_API_KEY: 'offline',
-        COPILOT_MODEL: 'gpt-4.1', MCP_TASKS_FALLBACK: '1' });
+        COPILOT_MODEL: 'gpt-4.1', ...(!c.auto && { MCP_TASKS_FALLBACK: '1' }) });
     // An explicit distribution runs directly via index.js. The launcher on PATH
     // can belong to a different installation.
     const version = process.env.COPILOT_CLI_DIST_DIR
@@ -29,6 +29,7 @@ export async function prepare(c) {
     const listing = JSON.parse(command(process.execPath, [c.cli, 'plugin', 'list', '--json']));
     const entry = (listing.plugins ?? listing).find(p => p.name === owner);
     if (!entry) throw Error(JSON.stringify(listing));
+    if (c.auto) return;
     const client = connect(c);
     try {
         await client.start();
@@ -56,6 +57,7 @@ export async function inspect(c, full) {
         if (!full && servers.some(r => r.name === 'ard-discovery')) c.problem('full ARD server remained after removal');
         for (const r of servers) if (r.source === 'plugin' && (r.error || r.status === 'failed')) c.problem(JSON.stringify(r));
         const extensions = ['events', 'tasks', 'files'];
+        const active = extensions.filter(f => !c.auto || f !== 'tasks');
         const expectedIds = extensions.flatMap(f => ['', '-inventory'].map(suffix => `plugin:${owner}:${owner}-${f}${suffix}`));
         let ext = [], names = [];
         const deadline = Date.now() + 15000;
@@ -63,7 +65,7 @@ export async function inspect(c, full) {
             ext = (await session.rpc.extensions.list()).extensions;
             await session.rpc.tools.initializeAndValidate();
             names = (await session.rpc.tools.getCurrentMetadata()).tools.map(t => t.name);
-            if (expectedIds.every(id => ext.some(e => e.id === id && e.status !== 'starting')) && extensions.every(f => names.some(n => n.startsWith(owner + '_' + f + '_')))) break;
+            if (expectedIds.every(id => ext.some(e => e.id === id && e.status !== 'starting')) && active.every(f => names.some(n => n.startsWith(owner + '_' + f + '_')))) break;
             await delay(200);
         } while (Date.now() < deadline);
         c.unique('extension ID', ext.map(e => e.id)); c.unique('extension name', ext.map(e => e.name)); c.unique('tool', names);
@@ -74,10 +76,17 @@ export async function inspect(c, full) {
         const list = async name => (await session.rpc.mcp.listTools({ serverName: name })).tools.map(t => t.name);
         for (const f of c.families) {
             const prefix = owner + '_' + f + '_';
-            if (extensions.includes(f)) c.family(f, names.filter(n => n.startsWith(prefix)), tools[f].map(n => prefix + n));
+            if (extensions.includes(f)) c.family(f, names.filter(n => n.startsWith(prefix)), active.includes(f) ? tools[f].map(n => prefix + n) : []);
             else c.family(f, await list(owner + '-' + short(f)), full && f === takeover ? [] : tools[f]);
         }
         if (full) c.full(takeover, await list('ard-discovery'), ['ard_discover', 'ard_search', 'add_mcp_server']);
+        if (c.auto) {
+            c.note('Checking stock experimental Copilot with native Tasks and no fallback override.');
+            for (const [name, expected] of [['events_list_event_types', /harvest\.ready/], ['files_list_file_servers', /feed: tools: harvest/]]) {
+                const result = await session.rpc.tools.execute({ name: owner + '_' + name, arguments: {} });
+                c.expect(name, result.textResultForLlm, expected);
+            }
+        }
     } finally { await client.stop(); }
 }
 
