@@ -1,4 +1,4 @@
-name: Verify published agentpolyfill 0.2.1
+name: Confirm agentpolyfill 0.2.1 from the public npm registry
 
 on:
   push:
@@ -22,7 +22,7 @@ env:
 
 jobs:
   distribution:
-    name: Verify the published archive and select the current source
+    name: Verify npm latest matches the published archive
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -40,12 +40,23 @@ jobs:
           echo 'e8fd6463449a5b5b0918d197e008eaf2c7b789ff90996e81bb810904c874ebf2  public.tgz' | sha256sum -c
           echo "integrity=sha512-$(openssl dgst -sha512 -binary public.tgz | openssl base64 -A)" >> "$GITHUB_OUTPUT"
           npm view agentpolyfill dist-tags versions --json
-          if [ "$(npm view agentpolyfill@latest version)" = "0.2.1" ]; then
-            spec=agentpolyfill@latest
-          else
-            spec=$URL
-          fi
-          echo "package=$spec" | tee -a "$GITHUB_OUTPUT"
+          export npm_config_registry=https://registry.npmjs.org npm_config_prefer_online=true
+          for i in {1..15}; do
+            if [ "$(npm view agentpolyfill@latest version)" = "0.2.1" ]; then break; fi
+            sleep 6
+          done
+          test "$(npm view agentpolyfill@latest version)" = "0.2.1"
+          npm view agentpolyfill@latest dist --json > dist.json
+          jq -e '.shasum == "9c4ed1b43a60ccff85939fe778b81bf833dfce54" and .tarball == "https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.1.tgz"' dist.json
+          curl -fsSL --retry 4 --retry-all-errors --proto '=https' "$(jq -r '.tarball' dist.json)" -o registry.tgz
+          cmp public.tgz registry.tgz
+          echo 'The npm release matches the GitHub artifact byte for byte'
+          mkdir "$RUNNER_TEMP/provenance"
+          cd "$RUNNER_TEMP/provenance"
+          printf '%s\n' '{"name":"public-verification","version":"1.0.0","private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund agentpolyfill@0.2.1
+          npm audit signatures
+          echo "package=agentpolyfill@latest" >> "$GITHUB_OUTPUT"
 
   public-install:
     needs: distribution
@@ -60,7 +71,7 @@ jobs:
       matrix:
         include:
           - { target: 'Marketplace and chart', os: ubuntu-latest }
-          - { target: 'Setup for six hosts', os: ubuntu-latest }
+          - { target: 'Setup for eight hosts', os: ubuntu-latest }
           # The macOS terminal and clock checks run separately in the original release run.
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -100,9 +111,10 @@ jobs:
             npm view agentpolyfill@0.2.1 dist.attestations dist.integrity
           fi
           npx --no-install agentpolyfill version
+          test "$(npm_config_cache="$RUNNER_TEMP/clean-exec" npx --yes agentpolyfill@latest version)" = "0.2.1"
           echo "PUBLISHED_CLI=$PWD/node_modules/.bin/agentpolyfill" >> "$GITHUB_ENV"
       - name: Install Claude Code
-        if: matrix.target != 'Setup for six hosts'
+        if: matrix.target != 'Setup for eight hosts'
         run: |
           npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.347
           claude --version
@@ -124,31 +136,10 @@ jobs:
             fi
           done
       - name: Install, refresh and remove through the public CLI
-        if: matrix.target == 'Setup for six hosts'
+        if: matrix.target == 'Setup for eight hosts'
         run: |
           failed=0
-          for host in codex copilot pi hermes antigravity muse; do
+          for host in claude-code opencode codex copilot pi hermes antigravity muse; do
             node .github/check-published.mjs "$host" setup || failed=1
           done
-          exit "$failed"
-      - name: Install OpenCode 2.5.1
-        if: runner.os == 'macOS'
-        run: |
-          npm ci --prefix tools/opencode --no-audit --no-fund
-          binary="$GITHUB_WORKSPACE/tools/opencode/node_modules/opencode-2.5/bin/opencode.exe"
-          "$binary" --version
-          echo "OPENCODE_BIN=$binary" >> "$GITHUB_ENV"
-      - name: Install and inspect publishers in isolated terminals
-        if: runner.os == 'macOS'
-        run: |
-          failed=0
-          node .github/check-published.mjs claude-code auto || failed=1
-          node .github/check-published.mjs opencode auto || failed=1
-          exit "$failed"
-      - name: Read the live clock, watch a minute boundary and unsubscribe
-        if: "!cancelled() && runner.os == 'macOS' && env.OPENCODE_BIN != ''"
-        run: |
-          failed=0
-          node .github/check-published.mjs claude-code clock || failed=1
-          node .github/check-published.mjs opencode clock || failed=1
           exit "$failed"
