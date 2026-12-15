@@ -533,8 +533,11 @@ describe('delivery mode', () => {
 });
 
 test('webhook fallback excludes native and mixed modes on discovery and refresh', async t => {
-    const w = world();
-    const c = new EventsConnection('tickets', JSON.parse(readFileSync(w.config, 'utf8')).mcpServers.tickets);
+    const upstream = join(temp(), 'upstream.jsonl');
+    writeFileSync(upstream, '');
+    const c = new EventsConnection('tickets', {
+        command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_UPSTREAM: upstream }
+    });
     t.after(() => c.close());
     await c.connect(5000);
     assert.ok((await c.list()).some(e => e.name === 'ticket.created'));
