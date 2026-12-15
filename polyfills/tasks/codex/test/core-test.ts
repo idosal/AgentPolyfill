@@ -69,12 +69,45 @@ function record(store: TaskStore, o: Partial<TaskRecord> = {}): TaskRecord {
     return t;
 }
 
+test('C17: duplicate working frames cannot postpone the safety poll on an acknowledged stream', async test => {
+    test.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+    const store = new TaskStore(temp(), 'thread');
+    const t = record(store, { ttlMs: null });
+    let notify!: (state: TaskState) => void;
+    let polls = 0;
+    const conn = {
+        connected: true,
+        listenTask(_: string, receive: typeof notify) {
+            notify = receive;
+            return { acknowledged: true, close() {} };
+        },
+        async getTask() {
+            return ++polls === 1 ? t : { ...t, status: 'completed', result: { content: [] } };
+        }
+    } as unknown as TasksConnection;
+    const runner = new TaskRunner({ store, connection: async () => conn, onAnnounce() {} });
+    test.after(() => runner.stop());
+    runner.follow(t.id, conn);
+    const tick = async (ms: number) => {
+        test.mock.timers.tick(ms);
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await tick(2000);
+    assert.equal(polls, 1, 'initial read');
+    await tick(29999);
+    assert.equal(polls, 1, 'spare the server routine reads');
+    notify(t);
+    await tick(1);
+    assert.equal(polls, 2);
+    assert.equal(store.get(t.id)?.outcome, 'completed');
+});
+
 test('C5: the server\'s interval is used, as it changes, with a floor', async () => {
     const store = new TaskStore(temp(), 'th');
     const now = new Date().toISOString();
     const { conn } = scripted([readTask(task({ createdAt: now, pollIntervalMs: 7000 })) as TaskState]);
     const r = new TaskRunner({ store, connection: async () => conn, onAnnounce: () => {}, minPollMs: 1000 });
-    const t = record(store);
+    const t = record(store, { createdAt: now });
     assert.equal(r.interval(t), 2000);
     await r.poll(t.id);
     assert.equal(r.interval(store.get(t.id)!), 7000);
@@ -85,16 +118,39 @@ test('C5: the server\'s interval is used, as it changes, with a floor', async ()
 
 test('C6: a task that reaches a terminal status is not polled again', async () => {
     const store = new TaskStore(temp(), 'th');
-    const { conn, asked } = scripted([readTask(task({ status: 'completed', result: { content: [] }, createdAt: new Date().toISOString() })) as TaskState]);
+    const t = record(store);
+    const { conn, asked } = scripted([readTask(task({ status: 'completed', result: { content: [] }, createdAt: t.createdAt })) as TaskState]);
     const told: string[] = [];
     const r = new TaskRunner({ store, connection: async () => conn, onAnnounce: (x) => told.push(x.announce!) });
-    const t = record(store);
     await r.poll(t.id);
     await r.poll(t.id);
     assert.equal(asked(), 1);
     assert.deepEqual(told, ['finished']);
     assert.equal(store.get(t.id)!.outcome, 'completed');
     r.stop();
+});
+
+test('C17: polling cannot accept a reused task ID after a rejected stream update', async () => {
+    const store = new TaskStore(temp(), 'th');
+    const t = record(store);
+    const other = { ...t, status: 'completed' as const, createdAt: new Date(Date.parse(t.createdAt) + 1000).toISOString(), result: { content: [] } };
+    let notify!: (state: TaskState) => void;
+    const conn = {
+        connected: true,
+        listenTask(_: string, receive: typeof notify) {
+            notify = receive;
+            return { acknowledged: true, close() {} };
+        },
+        getTask: async () => other
+    } as unknown as TasksConnection;
+    const runner = new TaskRunner({ store, connection: async () => conn, onAnnounce() {} });
+    runner.follow(t.id, conn);
+    notify(other);
+    assert.equal(store.get(t.id)?.outcome, 'open');
+    await runner.poll(t.id);
+    assert.equal(store.get(t.id)?.outcome, 'refused');
+    assert.equal(store.get(t.id)?.result, undefined);
+    runner.stop();
 });
 
 test('C8: past createdAt + ttlMs with no result, the task is considered unusable', async () => {
@@ -131,7 +187,7 @@ test('C11: the same input request is announced once across polls', async () => {
     const { conn } = scripted([ir, ir, ir]);
     let told = 0;
     const r = new TaskRunner({ store, connection: async () => conn, onAnnounce: () => told++ });
-    const t = record(store);
+    const t = record(store, { createdAt: ir.createdAt });
     for (let i = 0; i < 3; i++) await r.poll(t.id);
     assert.equal(told, 1);
     assert.deepEqual(store.get(t.id)!.seenKeys, ['k1']);
@@ -205,3 +261,41 @@ test('Codex\'s config: what is skipped, and Codex\'s own tool rules', () => {
     assert.ok('skip' in (parseServer('a', { url: 'http://x', bearer_token_env_var: 'MISSING' }, env, '/h') as object));
     assert.deepEqual(parseServer('a', { url: 'http://x', bearer_token_env_var: 'TOKEN', enabled_tools: ['t1'], disabled_tools: ['t2'], http_headers_helper: 'echo {}' }, env, '/h'), { url: 'http://x', headers: { Authorization: 'Bearer abc' }, headersHelper: { command: 'echo {}', cwd: '/h' }, enabledTools: ['t1'], disabledTools: ['t2'] });
 });
+
+for (const action of ['finish', 'stop', 'cancel', 'withdraw'] as const) {
+    test('C17: late push and poll replies after ' + action + ' cannot revive a task', async () => {
+        const store = new TaskStore(temp(), 'thread');
+        const t = record(store);
+        let notify!: (task: TaskState) => void;
+        let reply!: (task: TaskState) => void;
+        let closed = 0, announced = 0, allowed = true;
+        const conn = {
+            connected: true,
+            listenTask: (_: string, receive: typeof notify) => {
+                notify = receive;
+                return { acknowledged: true, close: () => closed++ };
+            },
+            getTask: () => new Promise<TaskState>(resolve => { reply = resolve; })
+        } as unknown as TasksConnection;
+        const runner = new TaskRunner({ store, connection: async () => conn, accepts: () => allowed, onAnnounce: () => announced++ });
+        runner.follow(t.id, conn);
+        const pending = runner.poll(t.id);
+        await new Promise(resolve => setImmediate(resolve));
+        const done: TaskState = { ...t, lastUpdatedAt: t.createdAt, status: 'completed', result: { content: [] } };
+        if (action === 'finish') notify(done);
+        if (action === 'stop') runner.stop();
+        if (action === 'cancel') {
+            runner.stopPolling(t.id);
+            store.update(t.id, record => { record.outcome = 'cancel-requested'; });
+        }
+        if (action === 'withdraw') allowed = false;
+        notify(done);
+        reply({ ...done, status: 'input_required', inputRequests: { stale: { method: 'elicitation/create', params: {} } } });
+        await pending;
+        runner.stop();
+        assert.equal(closed, 1);
+        assert.equal(announced, action === 'finish' ? 1 : 0);
+        assert.equal(store.get(t.id)?.outcome, action === 'finish' ? 'completed' : action === 'cancel' ? 'cancel-requested' : 'open');
+        assert.equal(store.get(t.id)?.inputRequests, undefined);
+    });
+}

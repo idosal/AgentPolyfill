@@ -277,7 +277,7 @@ for (const answer of ['Turn on', 'Not now', 'dismiss']) {
 }
 
 test('an unattended run, full takeover and the off switch leave an unanswered owner untouched', async () => {
-    for (const options of [{ interactive: false }, { full: true }, { off: true }]) {
+    for (const options of [{ interactive: false }, { full: true }, { off: true }, { native: true }]) {
         const store = new Map<string, unknown>();
         const host = await consentSession('weather', '{"ask":true}', store, options);
         assert.deepEqual([host.questions.length, host.registered.length, host.spawned.length, store.size], [0, 0, 0, 0]);
@@ -526,4 +526,13 @@ test('status clears the missing runtime instructions when Events starts again', 
     await host.flush();
     assert.equal(host.spawned.length, 1);
     assert.equal(await host.command(''), 'Events are on for ships. When on, its servers can notify Claude Code and start a turn in this session. Use /ships-events off or /ships-events on.');
+});
+
+test('native Events skips a bundled helper before consent unless a publisher has a webhook relay', async () => {
+    const host = await consentSession('weather', undefined, new Map(), { native: true });
+    assert.deepEqual([host.registered, host.spawned, host.commands, host.allocations], [[], [], [], []]);
+    const webhook = await consentSession('weather', '{"relays":["https://relay.example"]}', new Map(), { native: true });
+    assert.equal(webhook.spawned.length, 1);
+    const disabled = await consentSession('weather', '{"relays":["https://relay.example"]}', new Map(), { native: true, off: true });
+    assert.equal(disabled.spawned.length, 0);
 });

@@ -1,3 +1,4 @@
+import { pendingStatus } from './status.ts';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { museSession } from '../../../events/muse/src/bundle-kit/session.ts';
@@ -91,7 +92,7 @@ async function connect(source: string) {
     throw Error('This source does not offer SEP-2663 on a supported revision.');
 }
 
-type RecordEntry = { source: string; wire: TasksConnection; state: TaskState; expires: number; next: number; busy: boolean; choices?: ChatChoices };
+type RecordEntry = { take: ReturnType<typeof pendingStatus>; source: string; wire: TasksConnection; state: TaskState; expires: number; next: number; busy: boolean; choices?: ChatChoices };
 const entries = new Map<string, RecordEntry>();
 let starting = 0;
 function result(handle: string, entry: RecordEntry) {
@@ -143,7 +144,7 @@ async function startJob(label: string, name: string, argumentsObject: unknown) {
         if (outcome.kind === 'result') return text({ source: label, status: 'completed', result: outcome.result });
         if (outcome.kind !== 'task') throw Error('The tool returned an unsupported response. Do not automatically retry.');
         const handle = randomUUID();
-        const entry = { source: label, wire, state: outcome.task, expires: Date.now() + 3600000, next: 0, busy: false,
+        const entry = { source: label, wire, take: pendingStatus(wire, outcome.task), state: outcome.task, expires: Date.now() + 3600000, next: 0, busy: false,
             choices: chatChoices || (native && inbox) ? new ChatChoices([], native ? inbox : undefined, chatChoices) : undefined };
         remember(entry, outcome.task);
         entries.set(handle, entry);
@@ -189,6 +190,7 @@ const source = labels.length ? { type: 'string', enum: labels }
     : openMode ? { ...stringField, description: 'The publisher: its public https MCP URL, as the user named it.' } : stringField;
 const directJobs = (await Promise.all(labels.map(jobTools))).flat();
 async function refresh(e: RecordEntry) {
+    e.take(e.state); // Discard buffered data before revalidating a question.
     const state = await e.wire.getTask(e.state.taskId, e.state.status);
     if ('invalid' in state) throw Error('The publisher returned invalid task state.');
     if (Date.parse(state.createdAt) !== Date.parse(e.state.createdAt)) {
@@ -248,7 +250,10 @@ launch('mcp-task-monitor', instructions, [
         inputSchema: schema({ handle: stringField }), annotations: { readOnlyHint: true },
         async run(args) {
             const handle = String(args.handle), e = lookup(handle);
-            if (e.busy || TERMINAL.has(e.state.status) || Date.now() < e.next) return result(handle, e);
+            if (e.busy || TERMINAL.has(e.state.status)) return result(handle, e);
+            const pushed = e.take(e.state);
+            if (pushed) remember(e, pushed);
+            if (pushed || Date.now() < e.next) return result(handle, e);
             e.busy = true;
             e.next = Date.now() + Math.max(250, e.state.pollIntervalMs ?? 1000);
             try {

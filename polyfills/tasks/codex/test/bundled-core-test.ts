@@ -176,10 +176,14 @@ for (const action of ['cancel', 'stop', 'complete']) test('concurrent task reads
     store.add({ ...task, status: 'working', outcome: 'open', result: undefined, announce: undefined });
     let release!: () => void, polls = 0;
     const gate = new Promise<void>(done => { release = done; });
-    app.connection = async () => ({
+    const connection = {
+        name: task.server,
+        async close() {},
         async getTask() { polls++; await gate; return task; },
         async cancelTask() {}
-    } as unknown as import('../../core/src/connection.ts').TasksConnection);
+    } as unknown as TasksConnection;
+    app.conns.set(task.server, connection);
+    app.connection = async () => connection;
     const read = () => app.call('get_task', { task: task.id }, ctx, session);
     const pending = [read(), read()];
     await new Promise(resolve => setImmediate(resolve));
@@ -191,6 +195,31 @@ for (const action of ['cancel', 'stop', 'complete']) test('concurrent task reads
     const saved = new TaskStore(o.base, session).get(task.id)!;
     assert.equal(saved.outcome, action === 'cancel' ? 'cancel-requested' : action === 'stop' ? 'open' : 'completed');
     assert.equal(saved.announce, action === 'complete' ? 'finished' : undefined);
+});
+
+test('C17: completion while a form is open retires the question before tasks/update', async t => {
+    const app = new TaskApp(options()), session = newThread();
+    t.after(() => app.stop());
+    const task = finished('t-abcdef');
+    const store = app.session(session).store;
+    const inputRequests = { k1: { method: 'elicitation/create', params: {
+        mode: 'form', message: 'Name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } }
+    } } };
+    store.add({ ...task, inputRequests, status: 'input_required', outcome: 'open', result: undefined, announce: undefined });
+    let updates = 0;
+    const conn = {
+        name: task.server, connected: true, async close() {},
+        async getTask() { return store.get(task.id); },
+        async updateTask() { updates++; }
+    } as unknown as TasksConnection;
+    app.conns.set(task.server, conn);
+    const reply = await app.call('provide_task_input', { task: task.id }, { ...ctx, ask: async () => {
+        store.update(task.id, r => Object.assign(r, task, { inputRequests: undefined }));
+        return { action: 'accept', content: { name: 'Ada' } };
+    } }, session);
+    assert.match(reply.text, /No answers were sent/);
+    assert.equal(updates, 0);
+    assert.equal(store.get(task.id)?.outcome, 'completed');
 });
 
 for (const legacy of ['0', '1', 'strict']) test('stdio negotiates on one pipe unless discovery closes it, legacy=' + legacy, async t => {

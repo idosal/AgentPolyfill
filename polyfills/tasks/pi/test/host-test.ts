@@ -16,7 +16,7 @@ const rules: Rule[] = [
     { when: '^list$', call: { name: 'list_task_servers', args: {} } }
 ];
 
-function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; pattern?: boolean; preflight?: boolean } = {}) {
+function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; pattern?: boolean; preflight?: boolean; stream?: boolean } = {}) {
     const dir = temp('pi-tasks-');
     const agentDir = join(dir, 'agent');
     mkdirSync(agentDir);
@@ -24,6 +24,7 @@ function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; patt
     writeFileSync(join(agentDir, 'mcp.json'), JSON.stringify({ mcpServers: { jobs: {
         command: process.execPath, args: [fixture], env: {
             FIXTURE_LOG: log, FIXTURE_TASK_MS: '1400', ...(opts.old ? { FIXTURE_OLD_FORM: '1' } : {}),
+            ...(opts.stream ? { FIXTURE_STREAM: 'repeat', FIXTURE_POLL_MS: '30000' } : {}),
             ...(opts.preflight ? { FIXTURE_PREFLIGHT: 'two' } : {}),
             ...(opts.pattern ? { FIXTURE_PATTERN_FORM: '1' } : {})
         },
@@ -40,8 +41,9 @@ function launch(w: ReturnType<typeof world>, options: Partial<PiOptions> = {}) {
     });
 }
 
-test('Pi RPC shows the exact start arguments, runs the task, and wakes the idle session to retrieve the result', { timeout: 30000 }, async () => {
-    const w = world();
+for (const stream of [false, true]) test('Pi RPC shows the start arguments and wakes the idle session with ' +
+    (stream ? 'a duplicated task notification' : 'polling'), { timeout: 30000 }, async () => {
+    const w = world({ stream });
     const pi = launch(w);
     try {
         await pi.ready();
@@ -53,6 +55,8 @@ test('Pi RPC shows the exact start arguments, runs the task, and wakes the idle 
         assert.match(pi.toolResults('start_task')[0]?.text ?? '', /Started task t-/);
         const result = await waitFor(() => pi.toolResults('get_task_result')[0], 15000, 'the idle wake and result');
         assert.match(result.text, /done: approved payload/);
+        assert.equal(pi.messages('custom').filter(m => m.customType === 'mcp-tasks').length, 1);
+        assert.equal(w.requests().some(r => r.method === 'tasks/get'), !stream);
         const wake = pi.messages('custom').find((message) => message.customType === 'mcp-tasks');
         assert.ok(wake);
         assert.doesNotMatch(String(wake.content), /approved payload/);

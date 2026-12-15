@@ -188,6 +188,8 @@ export class EventsConnection {
     needsSignIn = false;
     /** Capabilities exactly as the server sent them. */
     rawCaps?: Json;
+    /** A partial host fallback can leave native delivery modes to the host. */
+    acceptDelivery?: (modes: DeliveryMode[]) => boolean;
     eventTypes: EventType[] = [];
     // Keep the visible page separate. Only already-sanitized definitions from
     // this connection can be selected from earlier pages of the same catalog.
@@ -546,6 +548,7 @@ export class EventsConnection {
             rest = undefined;
             for (const [index, e] of r.events.entries()) {
                 const delivery = (e.delivery as string[]).filter((d): d is DeliveryMode => d === 'poll' || d === 'push' || d === 'webhook');
+                if (this.acceptDelivery && !this.acceptDelivery(delivery)) continue;
                 // A name is any text of a reasonable length with no control characters in it.
                 // eslint-disable-next-line no-control-regex
                 if (!delivery.length || typeof e.name !== 'string' || !e.name.length || e.name.length > 128 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(e.name)) continue;

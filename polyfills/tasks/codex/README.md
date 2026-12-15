@@ -96,10 +96,12 @@ local task state is in `~/.codex/mcp-tasks/`.
 
 The plugin keeps each session's tasks on disk, in
 `~/.codex/mcp-tasks/threads/<session>/tasks.json`, readable only by you. It
-polls each open task at the interval the server gives, never faster, with a
-floor of one second. After a restart it carries on from there. One process
-polls a session's tasks; a second window of the same session leaves them to the
-first, and takes over if the first goes.
+asks for `notifications/tasks` through `subscriptions/listen`. With an
+acknowledged stream, the plugin keeps a first poll to cover startup and then
+checks about every 30 seconds, sooner near expiry. Polling respects the
+server's minimum interval and a one-second floor. If the server declines or
+the stream ends, normal polling resumes. One process follows each session's
+tasks. Another window can take over when that process exits.
 
 Close older plugin windows before upgrading. If an older helper crashed and
 left an empty `owner.pid` or an empty `owner.pid.reclaim/` in that session's
@@ -259,8 +261,6 @@ restart. What doesn't, and what in Codex would close each:
   continuation state. It stops on dismissal, an unsupported or repeated
   request, a changed tool or an uncertain reply. The limit is five rounds
   and twelve questions in total.
-- **No push.** The plugin polls; it doesn't subscribe to the server's task
-  notifications (`subscriptions/listen`). The spec makes that optional.
 - **Arguments that hold a secret from your config aren't sent,** and arguments
   longer than 6000 characters as the question shows them aren't sent either:
   the question shows every argument exactly as it would be sent, each

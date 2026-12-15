@@ -1,3 +1,4 @@
+import { pendingStatus } from './status.ts';
 import { TextInbox } from './text-inbox.ts';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -55,7 +56,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         ] satisfies Tool[];
     }
     const handles = new Handles(base, session);
-    const live = new Map<string, { wire: TasksConnection; choices?: ChatChoices }>();
+    const live = new Map<string, { take: ReturnType<typeof pendingStatus>; wire: TasksConnection; choices?: ChatChoices }>();
     const inbox = (p: Publisher) => new TextInbox(join(scopes.find(s => s.owner === p.owner)!.state, 'text-replies'), session);
     const busy = new Set<string>();
     let closed = false;
@@ -117,7 +118,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             const job = { publisher: p.native, fingerprint: wire.fingerprint, state: outcome.task, next: 0, expires: Date.now() + 3600000 };
             const choices = new ChatChoices([], inbox(p));
             remember(id, job, outcome.task, choices);
-            if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices });
+            if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices, take: pendingStatus(wire, job.state) });
             saved = true;
             return result(id, p, job);
         } finally {
@@ -140,7 +141,9 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         if (TERMINAL.has(job.state.status)) return result(id, p, job);
         if (busy.has(id)) return failure('A task request is in progress.');
         const cancel = tool === 'cancel_task';
-        if (!reply && !cancel && Date.now() < job.next) return result(id, p, job);
+        const pending = entry?.take(job.state);
+        const pushed = !cancel && !reply ? pending : undefined;
+        if (!pushed && !reply && !cancel && Date.now() < job.next) return result(id, p, job);
         busy.add(id);
         try {
             if (cancel) {
@@ -150,7 +153,11 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             }
             if (!entry?.wire.connected) {
                 const wire = await connect(p);
-                entry = { wire, choices: job.attempted === null ? undefined : new ChatChoices(job.attempted, inbox(p)) };
+                if (!permitted(p) || wire.fingerprint !== job.fingerprint) {
+                    await wire.close();
+                    return unavailable();
+                }
+                entry = { wire, take: pendingStatus(wire, job.state), choices: job.attempted === null ? undefined : new ChatChoices(job.attempted, inbox(p)) };
                 live.set(id, entry);
             }
             const { wire, choices } = entry;
@@ -158,7 +165,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             // Reconnect only to the original publisher. Verify task identity before cancelling as well as polling.
             job.next = Date.now() + Math.max(250, job.state.pollIntervalMs ?? 1000);
             handles.save(id, job);
-            const state = await wire.getTask(job.state.taskId, job.state.status);
+            const state = pushed ?? await wire.getTask(job.state.taskId, job.state.status);
             if ('invalid' in state || Date.parse(state.createdAt) !== Date.parse(job.state.createdAt)) {
                 handles.drop(id);
                 live.delete(id);

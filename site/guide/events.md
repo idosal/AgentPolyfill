@@ -18,7 +18,7 @@ authenticated webhook, then push (`events/stream`), then polling
 
 The forms fill these gaps:
 
-- **Claude Code:** no native Events support yet; the polyfill is a mod (plugin).
+- **Claude Code** uses [native Events](#native-events-in-claude-code) when available. The plugin fills in webhook delivery or handles all events when the native tool is absent.
 - **Codex:** no Events support for your own servers; the polyfill is a plugin.
 - **T3 Code:** the plugin delivers events to the thread that set the watch.
   [T3 Code setup](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/t3/README.md).
@@ -704,7 +704,8 @@ Environment variables, for example in the `env` block of
 
 | Variable | What it does |
 |---|---|
-| `MCP_EVENTS_OFF=1` | Installed, and doing nothing. |
+| `MCP_EVENTS_OFF=1` | Disable the plugin, including webhook delivery. |
+| `MCP_EVENTS_WEBHOOK_FALLBACK=1` | Enable webhook tools alongside native Events even before a relay is configured. |
 | `MCP_EVENTS_RUNTIME` | What runs the helper: the full path of a Node 20+ or a Bun, or `private` for only the copy of Bun `/mcp-events setup` fetched. |
 | `MCP_EVENTS_PRE_STANDARD` | Servers that advertise events only in the form from before the standard are used by default. `off` refuses servers that advertise events only in the form from before the standard, which is exactly the SEP; a comma-separated list of server names allows that form for those servers only. |
 | `MCP_EVENTS_SERVERS` / `MCP_EVENTS_SKIP` | Only these server names, or never these (comma-separated). |
@@ -1007,12 +1008,29 @@ neither. On a machine with none, `/mcp-events setup` fetches one:
 **Not checked as one sequence.** The download, the check and the unpacking
 each have tests; the download itself has not been checked from this mod.
 
-## When Claude Code supports Events itself
+## Native Events in Claude Code
 
-This mod is a stopgap. Once Claude Code handles Events natively, uninstall it
-(`/plugin uninstall mcp-events`) or set `MCP_EVENTS_OFF=1`; running both would
-show each event twice. It cannot stand down by itself, because a mod has no way
-to see what Claude Code's own MCP client supports.
+To try [Claude Code’s Events beta](https://code.claude.com/docs/en/mcp#mcp-events)
+in an eligible terminal session, start Claude Code 2.1.345 or later with
+`CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude`.
+
+At startup the plugin checks whether the session offers `McpEvents`. If the
+tool is available, Claude handles push and polling. With no webhook configuration
+the plugin stays idle, skips the setup prompt and starts no helper. If the
+tool is unavailable, the plugin offers all three delivery methods, even if
+the beta flag is set.
+
+A configured relay or public callback URL keeps webhook delivery available,
+including for a bundled server with its own relay. Set
+`MCP_EVENTS_WEBHOOK_FALLBACK=1` to enable the webhook tools before configuring
+delivery. You still need a public endpoint to receive events. The plugin lists
+only events that require webhooks. Claude handles events with multiple delivery
+methods if they support push or polling.
+
+Saved push and poll watches stay paused with their cursors intact. Ask Claude
+to recreate those watches with its native tool.
+
+Set `MCP_EVENTS_OFF=1` to disable the plugin completely in either mode.
 
 ## In T3 Code
 

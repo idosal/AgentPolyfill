@@ -292,7 +292,9 @@ export class TaskApp {
         s.owner = claimSessionOwner(s.store.dir, this.#identity);
         if (!s.owner) return;
         this.#importTasks(s);
-        s.runner = new TaskRunner({ store: s.store, connection: (n) => this.connection(n), onAnnounce: () => this.#announceSoon(s), onChange: task => this.#progress(s.id, task), log: (x) => this.#log(`[${s.id.slice(0, 8)}] ${x}`), minPollMs: this.#o.minPollMs });
+        s.runner = new TaskRunner({ store: s.store, connection: (n) => this.connection(n),
+            accepts: c => this.active && this.conns.get(c.name) === c && this.#o.serverAllowed?.(c.name, c.cfg) !== false,
+            onAnnounce: () => this.#announceSoon(s), onChange: task => this.#progress(s.id, task), log: (x) => this.#log(`[${s.id.slice(0, 8)}] ${x}`), minPollMs: this.#o.minPollMs });
         s.runner.start();
         // What waited to be told before this process took over.
         if (s.store.all().some((t) => t.announce)) this.#announceSoon(s);
@@ -593,7 +595,7 @@ export class TaskApp {
         s.store.add({ id, server, tool, appUri, resultScope, args: toolArgs, fingerprint: conn.fingerprint, taskId: task.taskId, status: task.status, outcome: 'open', createdAt: task.createdAt, lastUpdatedAt: task.lastUpdatedAt, ttlMs: task.ttlMs, pollIntervalMs: task.pollIntervalMs, statusMessage: task.statusMessage, startedAt: now, checkedAt: now, seenKeys: [], answeredKeys: [] });
         if (!s.owner) this.#claim(s);
         this.#progress(s.id, s.store.get(id)!);
-        s.runner?.schedule(id);
+        s.runner?.follow(id, conn);
         this.#log(`[${s.id.slice(0, 8)}] started ${id} on ${server}`);
         return { text: `Started task ${id} on ${server} (tool ${tool}); the server says it is ${task.status}. The session will be told when it finishes or needs input. ${this.#identity.toolNames.get_task} ${id} reads its status.` };
     }
@@ -645,7 +647,9 @@ export class TaskApp {
     async #provideInputOnce(s: Session, t0: TaskRecord, ctx: CallContext): Promise<ToolAnswer> {
         // What another call or process answered meanwhile counts.
         s.store.reload();
-        const t = s.store.get(t0.id) ?? t0;
+        const t = s.store.get(t0.id);
+        if (!t || t.outcome !== 'open' || t.taskId !== t0.taskId || t.startedAt !== t0.startedAt)
+            return { text: 'The task is no longer available for input.' };
         const conn = await this.#connectionFor(t);
         if ('refused' in conn) return { text: conn.refused, isError: true };
         let latest;
@@ -655,6 +659,8 @@ export class TaskApp {
             return { text: `Could not read the task (${describeError(e)}).`, isError: true };
         }
         if ('invalid' in latest) return { text: `${t.server}'s answer was refused: ${latest.invalid}.`, isError: true };
+        if (Date.parse(latest.createdAt) !== Date.parse(t.createdAt) || Date.parse(latest.lastUpdatedAt) < Date.parse(t.lastUpdatedAt))
+            return { text: 'The server returned a different or outdated task. No answers were sent.', isError: true };
         if (latest.status !== 'input_required' || !latest.inputRequests) return { text: `Task ${t.id} isn't waiting for input (it is ${latest.status}).` };
         const responses: Record<string, Json> = {};
         const notes: string[] = [];
@@ -667,6 +673,19 @@ export class TaskApp {
         const keys = Object.keys(responses);
         if (!this.active || ctx.signal?.aborted || this.#o.serverAllowed?.(t.server, conn.cfg) === false) return { text: 'The call was cancelled or the server configuration changed. No answers were sent.' };
         if (keys.length) {
+            // A notification can replace the question or finish the task while
+            // a person is filling in the form. Never forward a stale answer.
+            s.store.reload();
+            const current = s.store.get(t.id);
+            const changed = current && (current.status !== t.status || current.lastUpdatedAt !== t.lastUpdatedAt ||
+                !isDeepStrictEqual(current.inputRequests, t.inputRequests));
+            if (this.conns.get(t.server) !== conn || current?.outcome !== 'open' ||
+                current.taskId !== t.taskId || current.startedAt !== t.startedAt || current.fingerprint !== t.fingerprint ||
+                current.server !== t.server || keys.some(k => current.answeredKeys.includes(k)) ||
+                (changed && Date.parse(current.lastUpdatedAt) >= Date.parse(latest.lastUpdatedAt) &&
+                    !isDeepStrictEqual(current.inputRequests, latest.inputRequests))) {
+                return { text: 'The task or its questions changed. No answers were sent. Check the task again.' };
+            }
             try {
                 await conn.updateTask(t.taskId, responses);
             } catch (e) {

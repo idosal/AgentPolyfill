@@ -33,7 +33,7 @@ import type { AddressInfo } from 'node:net';
 import { isAbsolute, join, resolve } from 'node:path';
 import { discoverServers, isHttp, type InstalledPlugin } from './config.ts';
 import { Delivery, type Batch } from './delivery.ts';
-import { EventsConnection, preStandardPolicy } from './events-client.ts';
+import { EventsConnection, preStandardPolicy, webhookOnly } from './events-client.ts';
 import { oneLine } from './format.ts';
 import { readRelaySettings, withPluginRelay } from './relay.ts';
 import { ProjectState, pruneSessions, sessionId, Spool, stateDir } from './store.ts';
@@ -47,6 +47,8 @@ import { WatchManager } from './watcher.ts';
 import { events as eventsFamily } from '../mod/hooks/family.js';
 
 const env = process.env;
+const webhooksOnly = env.MCP_EVENTS_NATIVE_WEBHOOKS_ONLY === '1';
+delete env.MCP_EVENTS_NATIVE_WEBHOOKS_ONLY;
 const [, , mode, name, root, ...args] = process.argv;
 const copyFolder = args[0] === '--copy-folder' ? args.splice(0, 2)[1] : undefined;
 const [serving, instance] = args;
@@ -434,7 +436,7 @@ const remember = (fingerprint: string, has: boolean) => {
 };
 
 let catalogSent = false;
-const catalog = () => ({ text: tools.instructions(), eventTypes: conns.reduce((n, c) => n + c.eventTypes.length, 0), watches: manager.watches.filter((w) => w.status !== 'ended').length });
+const catalog = () => ({ text: (webhooksOnly ? 'Use this plugin only for webhook-only events. Claude Code handles push and poll through McpEvents. ' : '') + tools.instructions(), eventTypes: conns.reduce((n, c) => n + c.eventTypes.length, 0), watches: manager.watches.filter((w) => w.status !== 'ended').length });
 const sendCatalog = () => {
     catalogSent = true;
     emit({ t: 'catalog', ...catalog() });
@@ -461,6 +463,7 @@ void Promise.all(
             return;
         }
         const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
+        if (webhooksOnly) c.acceptDelivery = webhookOnly;
         c.log = log;
         if (!retry && knownWithout(name, key) && Date.now() >= without[key]!) return defer(without[key]);
         try {

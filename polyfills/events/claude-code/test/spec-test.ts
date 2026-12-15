@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { boundedFetch, EventsConnection, EVENTS_EXTENSION, preStandardPolicy } from '../src/events-client.ts';
+import { boundedFetch, EventsConnection, EVENTS_EXTENSION, preStandardPolicy, webhookOnly } from '../src/events-client.ts';
 import { encodeHeaderValue, paramHeaders, routingHeaders, scanHeaders } from '../src/routing-headers.ts';
 import { ProjectState, Spool, type Watch } from '../src/store.ts';
 import { LocalError } from '../src/untrusted.ts';
@@ -530,4 +530,30 @@ describe('delivery mode', () => {
         assert.equal(await pick({ mode: 'poll', delivery: ['poll', 'push', 'webhook'], env: relay, authenticated: false }), 'push');
         assert.match(await pick({ mode: 'poll', delivery: ['webhook'], env: relay, authenticated: false }), /needs a connection that carries your credentials/);
     });
+});
+
+test('webhook fallback excludes native and mixed modes on discovery and refresh', async t => {
+    const w = world();
+    const c = new EventsConnection('tickets', JSON.parse(readFileSync(w.config, 'utf8')).mcpServers.tickets);
+    t.after(() => c.close());
+    await c.connect(5000);
+    assert.ok((await c.list()).some(e => e.name === 'ticket.created'));
+    c.acceptDelivery = webhookOnly;
+    for (let i = 0; i < 2; i++) {
+        assert.deepEqual((await c.list()).map(t => t.name), ['deploy.finished']);
+        assert.deepEqual(c.knownEventTypes.map(t => t.name), ['deploy.finished']);
+    }
+});
+
+test('webhook fallback preserves saved cursors without reviving native or mixed-mode watches', async t => {
+    for (const mode of ['push', 'poll', 'webhook'] as const) {
+        const r = rig({ mode, cursor: 'c0' });
+        t.after(() => r.m.stop());
+        Object.assign(r.conn, { acceptDelivery: webhookOnly, knownEventTypes: [] });
+        r.m.start();
+        assert.equal(r.watch()?.status, 'elsewhere');
+        assert.equal(r.watch()?.cursor, 'c0');
+        assert.deepEqual(r.polls, []);
+        assert.deepEqual(r.streams, []);
+    }
 });

@@ -12,17 +12,18 @@ declare const setTimeout: (fn: () => void, ms: number) => unknown
 type Call = { route: string; body: Record<string, unknown>; authorization: string | undefined }
 
 /** Stands in for the engine and for a helper that says the lines in `says`, one batch per step. */
-function standIn(on: On, o: { node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean; connect?: (server: string) => Awaited<ReturnType<EngineInterface['mcp']['connect']>> }) {
+function standIn(on: On, o: { native?: boolean; webhook?: boolean; node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean; connect?: (server: string) => Awaited<ReturnType<EngineInterface['mcp']['connect']>> }) {
   const seen = { registered: [] as { name: string; isDeferred?: unknown }[], spawned: [] as string[][], calls: [] as Call[], submitted: [] as string[], order: [] as string[] }
   let step: () => void = () => {}
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('env.get', (_, e) => ({ value: o.off && e.name === 'MCP_EVENTS_OFF' ? '1' : undefined }))
+  if (o.native) on('tool.list', () => ({ value: [{ name: 'McpEvents' }] }) as never)
   on('tool.register', (_, e) => {
     seen.registered.push({ name: e.name, isDeferred: e.isDeferred })
     return { value: { tool: `mcp__mcp-events__${e.name}` } }
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }) as never)
-  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: 's', CLAUDE_CODE_SESSION_ATTENDED: o.attended === false ? '0' : '1' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: 's', MCP_EVENTS_WEBHOOK_FALLBACK: o.webhook ? '1' : '0', CLAUDE_CODE_SESSION_ATTENDED: o.attended === false ? '0' : '1' } }))
   on('process.run', (_, e) => {
     const found = e.argv[0] === 'node' && o.node !== undefined
     // Only the fields the mod reads; the rest of the engine's record is left out.
@@ -153,6 +154,22 @@ test('an unattended run starts the helper only when a tool is called', async ($,
   await settle()
   expect(seen.spawned.length).toBe(0)
   await $.tool.call({ tool: 'mcp__mcp-events__list_watches' })
+  expect(seen.spawned.length).toBe(1)
+})
+
+test('native McpEvents leaves the plugin idle without a webhook route', async ($, on) => {
+  const { seen } = standIn(on, { node: 'v22.3.0', says: [[READY]], native: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(seen.registered).toEqual([])
+  expect(seen.spawned).toEqual([])
+})
+
+test('native McpEvents still permits the webhook fallback', async ($, on) => {
+  const { seen } = standIn(on, { node: 'v22.3.0', says: [[READY]], native: true, webhook: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(seen.registered.length).toBe(6)
   expect(seen.spawned.length).toBe(1)
 })
 

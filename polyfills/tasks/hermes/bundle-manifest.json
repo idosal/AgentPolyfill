@@ -42,7 +42,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "08db60d87f3ccbda236ec28aca34f0700f7cec32062d30761f4991416d0b1661"
+      "sha256": "31036fd5e76d26b21e3db1c034f79dd451b7d3c428ccc71b212170078227e180"
     },
     {
       "from": "bundle/version.json",

@@ -37,6 +37,14 @@ if (process.env.FIXTURE_PIDS) appendFileSync(process.env.FIXTURE_PIDS, String(pr
 const TASK_MS = Number(process.env.FIXTURE_TASK_MS ?? 600);
 const POLL_MS = Number(process.env.FIXTURE_POLL_MS ?? 200);
 const tasks = new Map();
+const streams = new Map();
+function publish(t) {
+    for (const [id, taskId] of streams) if (taskId === t.id) {
+        const update = { method: 'notifications/tasks', params: { ...view(t), _meta: { 'io.modelcontextprotocol/subscriptionId': id } } };
+        send(update);
+        if (process.env.FIXTURE_STREAM === 'repeat') send(update);
+    }
+}
 let listings = 0;
 const now = () => new Date().toISOString();
 let send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -68,6 +76,7 @@ function view(t) {
 
 function set(t, status, extra = {}) {
     Object.assign(t, { status, lastUpdatedAt: now() }, extra);
+    if (process.env.FIXTURE_STREAM !== 'silent') publish(t);
 }
 
 function create(tool, args) {
@@ -93,6 +102,7 @@ function create(tool, args) {
 function handle(m, headers) {
     log(m, headers);
     const { id, method, params = {} } = m;
+    if (method === 'notifications/cancelled') streams.delete(params.requestId);
     if (id === undefined) return;
     const ok = (result) => send({ id, result: { resultType: 'complete', _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'fixture-tasks', version: '1.0.0' } }, ...result } });
     const err = (code, message) => send({ id, error: { code, message } });
@@ -100,6 +110,16 @@ function handle(m, headers) {
     if (method === 'server/discover' && process.env.FIXTURE_LEGACY === '1') return err(-32601, 'Method not found');
     if (method === 'server/discover') return ok({ supportedVersions: ['2026-07-28'], capabilities: caps(), ttlMs: 0, cacheScope: 'private' });
     if (method === 'initialize') return send({ id, result: { protocolVersion: '2025-11-25', capabilities: process.env.FIXTURE_LEGACY === '1' ? { tools: {}, extensions: { [EXT]: {} } } : caps(), serverInfo: { name: 'fixture-tasks', version: '1.0.0' } } });
+    if (method === 'subscriptions/listen' && params.notifications?.taskIds && process.env.FIXTURE_STREAM) {
+        const mode = process.env.FIXTURE_STREAM;
+        const [taskId] = params.notifications.taskIds;
+        if (!declared(params) || !tasks.has(taskId)) return err(-32602, 'Unknown task');
+        const _meta = { 'io.modelcontextprotocol/subscriptionId': id };
+        send({ method: 'notifications/subscriptions/acknowledged', params: { notifications: { taskIds: mode === 'decline' ? [] : [taskId] }, _meta } });
+        if (mode === 'drop') return ok({});
+        if (mode !== 'decline') streams.set(id, taskId);
+        return;
+    }
     if (method === 'subscriptions/listen' && process.env.FIXTURE_NOTIFY && params.notifications?.toolsListChanged) {
         const _meta = { 'io.modelcontextprotocol/subscriptionId': id };
         send({ method: 'notifications/subscriptions/acknowledged', params: { notifications: { toolsListChanged: true }, _meta } });

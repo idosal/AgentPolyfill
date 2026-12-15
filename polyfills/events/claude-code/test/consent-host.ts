@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 export type ConsentOptions = {
+    native?: boolean;
     interactive?: boolean;
     full?: boolean;
     off?: boolean;
@@ -34,7 +35,7 @@ export function consentHost(owner: string, settings: string | undefined, store: 
         env: { get: async (name: string) => options.off && name === 'MCP_EVENTS_OFF' ? '1' : name === 'MCP_EVENTS_RUNTIME' ? options.namedRuntime : undefined },
         fs: {
             exists: async () => false,
-            stat: async (path: string) => ({ realPath: path.replace('/hooks/..', '') }),
+            stat: async (path: string) => ({ kind: 'file', size: settings?.length ?? 0, realPath: path.replace('/hooks/..', '') }),
             list: async (path: string) => {
                 const root = '/plugins/' + owner;
                 if (path === root) return (options.duplicate ? ['custom', '.example'] : ['custom']).map(name => ({ name, kind: 'dir' }));
@@ -102,7 +103,7 @@ export function consentHost(owner: string, settings: string | undefined, store: 
                 return new Promise<string | undefined>((resolve, reject) => { answer = resolve; dismiss = () => reject(new Error('dismissed')); });
             }, log(text: string, { to }: { to: string }) { logs.push({ text, to }); }, toast(text: string) { notices.push(text); }
         },
-        tool: { register: async ({ name, isDeferred }: { name: string; isDeferred?: boolean }) => {
+        tool: { list: async () => options.native ? [{ name: 'McpEvents' }] : [], register: async ({ name, isDeferred }: { name: string; isDeferred?: boolean }) => {
             registered.push(name);
             visibility.set(name, isDeferred);
             return { tool: 'mcp__' + owner + '__' + name };
