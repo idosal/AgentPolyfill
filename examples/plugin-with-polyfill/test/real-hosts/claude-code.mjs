@@ -27,6 +27,7 @@ export function prepare(c) {
     write(join(c.root, 'observer/hooks/inspect.ts'), `export const register = on => on('session.start', {}, async ($, e, next) => {
         const started = await next(e);
         let checkPublisher = ${c.auto};
+        let connecting = 0;
         const observe = async () => {
             const inventory = (await $.tool.list()).filter(t => t.name.startsWith('mcp__'));
             // Only count explicit flags. Older engines may omit isDeferred.
@@ -37,10 +38,12 @@ export function prepare(c) {
             if (checkPublisher && inventory.some(t => t.name === tool)) {
                 checkPublisher = false;
                 try {
-                    const result = await $.tool.call({ tool });
+                    const result = await $.mcp.call('orchard', 'list_event_types', {});
                     $.ui.log('BUNDLE_RESULT ' + JSON.stringify(result), { to: 'debug' });
                 } catch (error) {
-                    $.ui.log('BUNDLE_RESULT ' + String(error), { to: 'debug' });
+                    // The MCP connection can still be opening when the tool first appears.
+                    if (String(error).includes('no connected MCP tool') && connecting++ < 20) checkPublisher = true;
+                    else $.ui.log('BUNDLE_RESULT ' + String(error), { to: 'debug' });
                 }
             }
             $.clock.after(450, observe);

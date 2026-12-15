@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { TOOL_DEFINITION, ToolCatalog } from '../../../polyfills/tasks/core/src/catalog.ts'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { TaskApp } from '../../../polyfills/tasks/core/src/app.ts'
@@ -440,4 +442,40 @@ test('Events recovers from a transient recheck failure without retaining stale d
   now += 300000
   await checks.refresh('list_event_types', {})
   assert.equal(retries, 2)
+})
+
+test('Tasks and Files omit app-only tools and reject direct calls before approval', async t => {
+  const base = mkdtempSync(join(tmpdir(), 'app-only-'))
+  const log = join(base, 'requests.jsonl')
+  const feed = { command: process.execPath, args: [fileURLToPath(new URL('./real-hosts/publisher.mjs', import.meta.url))],
+    env: { FIXTURE_LOG: log } }
+  const config = { table: { servers: { feed }, skipped: {} }, clientInfo: { name: 'fixture', version: '1' } }
+  const tasks = new TaskApp({ ...config, base })
+  const files = new FilesApp({ ...config, host: 'test', downloads: base, ownCheck: () => '' })
+  t.after(async () => { await Promise.all([tasks.stop(), files.stop()]); rmSync(base, { recursive: true, force: true }) })
+  const ctx = { ask: () => assert.fail('asked about an app-only tool') }
+  const task = (name, args) => tasks.call(name, args, ctx, '537c3766-4f49-4d13-a11e-dd3d599d2034')
+  for (const listed of [await task('list_task_servers', { server: 'feed' }),
+    await files.call('list_file_servers', { server: 'feed' }, ctx)]) {
+    assert.match(listed.text, /tools: harvest, preview/)
+    assert.doesNotMatch(listed.text, /refresh_view/)
+  }
+  const args = { server: 'feed', tool: 'refresh_view', arguments: {} }
+  for (const result of [await task('start_task', args), await files.call('describe_file_tool', args, ctx),
+    await files.call('call_file_tool', args, ctx)]) {
+    assert.equal(result.isError, true)
+    assert.match(result.text, /no tool named refresh_view/)
+  }
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /tools\/call|resources\/read/)
+})
+
+test('visibility changes invalidate an approval and filtering never masks duplicate tool names', async () => {
+  const tool = (name, visibility) => ({ name, [TOOL_DEFINITION]: { _meta: { ui: { visibility } } } })
+  let tools = [tool('both', ['model', 'app']), tool('empty', []), tool('malformed', 'model'), tool('plain', ['model'])]
+  const catalog = new ToolCatalog({ send() {} }, async () => ({ tools, ttlMs: 60000 }))
+  assert.deepEqual((await catalog.read()).map(t => t.name), ['both', 'plain'])
+  tools = [tool('both', ['app'])]
+  assert.deepEqual(await catalog.read(true), [])
+  tools.push(tool('both', ['model']))
+  await assert.rejects(catalog.read(true), /Duplicate tool/)
 })

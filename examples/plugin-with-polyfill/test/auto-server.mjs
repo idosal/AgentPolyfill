@@ -43,7 +43,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (meta[prefix + 'protocolVersion'] !== '2026-07-28' || !meta[prefix + 'clientCapabilities'].extensions[prefix + 'events']) throw Error()
     reply.result = { supportedVersions: ['2026-07-28'], capabilities }
   } else if (method === 'tools/list') {
-    if (mode === 'loop' || (legacy && !params.cursor)) reply.result = { tools: [], nextCursor: 'next' }
+    if (mode === 'app-only') reply.result = { tools: [
+      { name: 'refresh', _meta: { ui: { resourceUri: 'ui://example/report', visibility: ['app'] } } },
+    ] }
+    else if (mode === 'loop' || (legacy && !params.cursor)) reply.result = { tools: [], nextCursor: 'next' }
     else if (legacy && params.cursor === 'next') {
       reply.result = { tools: [{ name: 'view', inputSchema: { type: 'object' }, _meta: { 'ui/resourceUri': 'ui://example/report' } }] }
     } else reply.result = { tools: [] }

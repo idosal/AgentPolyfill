@@ -26,6 +26,12 @@ A run with no arguments offers the same guide on first setup and refreshes a con
 
 The npm package reads setup files from its release by default. Use `--from` for a local checkout, `--ref` to pin a tag, branch or commit, and `--no-ref` to clear the plugin's pin.
 
+For a bundled feature, ship the generated files with the publisher plugin.
+Users install that plugin once through their host. Copilot CLI loads plugin
+extensions with `--experimental`. Hermes requires permission before Events
+can start a turn. Use `/<plugin>-events` to see the permission command for
+the active profile.
+
 Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) for the host manifests and setup options. The [command's folder](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill) in the repository also has an example plugin for each host.
 
 
@@ -311,11 +317,18 @@ plugin and the return of the bundled tools in a fresh session after removal.
 Status inspection can launch a second set of helpers, counted separately in
 the cumulative status sample. Schema bytes measure serialized JSON size.
 
-The final command runs installed hosts in isolated profiles. It measures
+To test automatic discovery through the packed CLI and the native plugin
+installers, run `node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode`
+on a machine that permits loopback connections. Claude Code must return the
+publisher's event type. OpenCode must list the publisher's tasks, files,
+events and skills. Both checks reject app-only actions in listings and
+compare the publisher source before setup and after removal.
+
+The final command in the code block runs installed hosts in isolated profiles. It measures
 inventory before and after installing one standalone family per host, checks
 for duplicate registrations and unexpected publisher calls, and verifies
 removal. Identifier bytes count names only. A missing host is reported as
-skipped. Pass host names after `run.mjs` to limit the run.
+skipped unless explicitly requested. Pass host names after `run.mjs` to require those hosts.
 
 The [single-process launcher example](prototype/README.md) is available for
 development in this checkout.
