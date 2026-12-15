@@ -2,11 +2,12 @@
 // The scripted model requests only watch_event. A model cannot perform the
 // handoff for the plugin or fabricate an automation in these tests.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { World, sleep, waitFor } from '../../../../tools/opencode/harness.ts';
+import { World, sleep, waitFor, openCodeBin } from '../../../../tools/opencode/harness.ts';
 import { installCopy } from './install-copy.ts';
 import { ownerKey } from '../src/bundle-settings.ts';
 
@@ -47,7 +48,13 @@ for (const { release, version } of versions) for (const bundled of [false, true]
         const wire = () => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
         const streams = () => wire().filter(x => x.dir === 'in' && x.m.method === 'events/stream');
         await world.start();
-        assert.ok(world.log().includes('version=' + version), 'expected the real OpenCode ' + version + ' startup log');
+        const binary: (release: typeof versions[number]['release']) => string = openCodeBin;
+        const actual = execFileSync(binary(release), ['--version'], { env: world.env, cwd: world.project, encoding: 'utf8' }).trim();
+        t.diagnostic('Tested ' + actual);
+        assert.ok(actual.includes(version), actual);
+        t.after(() => {
+            if (existsSync(log)) t.diagnostic('MCP methods: ' + wire().filter(x => x.dir === 'in').map(x => x.m.method).slice(0, 22).join(', '));
+        });
         const session = await world.createSession();
         const prefix = bundled ? 'events_' + ownerKey('publisher').slice(0, 20) : 'mcp_events';
         async function turn(name: string, input: object) {
@@ -60,6 +67,11 @@ for (const { release, version } of versions) for (const bundled of [false, true]
         }
         const request = { server: 'fixture', event: event.name, arguments: { branch: 'main' }, note: 'Report the build status.' };
         const result = await turn('watch_event', request);
+        if (!result.includes('created automation')) {
+            t.diagnostic('MCP traffic: ' + JSON.stringify(wire().map(x => [x.pid, x.m.method]).slice(0, 24)));
+            t.diagnostic('Host tools: ' + JSON.stringify(world.llmRequests().at(-1)?.tools?.map(t => t.function?.name).filter(n => /event|automation/.test(n ?? ''))));
+            t.diagnostic('Host: ' + world.log().split('\n').filter(l => /event type|automation|level=ERROR/.test(l)).slice(-4).map(l => l.slice(0, 320)).join('\n'));
+        }
         assert.match(result, /OpenCode created automation aut_/, result);
         const id = /aut_[A-Za-z0-9_-]+/.exec(result)![0];
         await waitFor(() => wire().some(x => x.m.method === 'notifications/events/active'), 15000, 'native stream active');
@@ -79,7 +91,7 @@ for (const { release, version } of versions) for (const bundled of [false, true]
         await world.idle(session, before, 25000);
         await sleep(700);
         const messages = await world.messages(session);
-        const wakes = messages.filter(m => m.id.startsWith('msg_' + id + '_'));
+        const wakes = messages.filter(m => m.id?.startsWith('msg_' + id + '_'));
         assert.equal(wakes.length, 1, JSON.stringify(messages.map(m => m.type)));
         assert.match(JSON.stringify(wakes), /Report the build status/);
         assert.doesNotMatch(JSON.stringify(messages), /build-ignored|\[mcp-events\]/);
