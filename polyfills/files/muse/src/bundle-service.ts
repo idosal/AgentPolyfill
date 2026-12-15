@@ -95,7 +95,7 @@ export function fileService(scopes: OwnerScope[], session: string, version: stri
                 if (native || !registration.tools.includes(name)) return unavailable();
                 const view = refresh();
                 if (!view.routes.length) return unavailable();
-                if (name === DEFAULT_TOOL_NAMES.list) {
+                if (name === DEFAULT_TOOL_NAMES.list && args.server === undefined) {
                     const lists = await Promise.all(view.routes.map(async route => {
                         const result = await appFor(route).call(name, args, {...ctx, nativeDownloads});
                         return [route.owner, result.text, ...Object.values(route.skipped)].join('\n');

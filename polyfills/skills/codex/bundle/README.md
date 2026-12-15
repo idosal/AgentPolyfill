@@ -14,6 +14,11 @@ eligible HTTP server using its declared credentials. Other plugins carrying Skil
 can share this helper. Discovery starts automatically unless the publisher chose to
 ask first. With the full `mcp-skills` plugin enabled, the copy stands down.
 
+For a publisher without tools, the plugin may also run `stdio.mjs` between
+Codex and that publisher. It returns an empty list if the server advertises
+no tools and rejects the startup tool listing as an unknown method. Each
+connection has its own relay. It does not add tools or grant permissions.
+
 In your Codex home (`~/.codex`, or `CODEX_HOME`), `skills-claims/` records which
 helper serves a plugin or writes its skill listings. The helper may run `ps` on
 macOS or PowerShell on Windows to identify a previous writer. Your choice lives

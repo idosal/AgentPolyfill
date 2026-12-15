@@ -15,6 +15,7 @@
 // same version (else nothing is loaded). The helper also says which servers' skills a session
 // has loaded (`held`), so the hook can ask before a read of another server's resource (X8).
 
+import { partialStatus } from '../../core/src/discovery.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -99,7 +100,7 @@ function writeStubs(): Stub[] {
 /** The approval for one load: what Hermes shows the user, and the rule key that names this version of the skill. */
 async function prepareLoad(session: string, server: string, uri: string): Promise<Json> {
     if (!app || !store) throw new RpcError(-32002, 'not initialized');
-    await Promise.race([app.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
+    await app.ready(server);
     const conn = app.conns.get(server);
     if (!conn) throw new LocalError(`no MCP server named ${JSON.stringify(server)} serves skills here`);
     const listed = await app.catalog.entry(server, uri);
@@ -128,7 +129,7 @@ async function prepareLoad(session: string, server: string, uri: string): Promis
 /** A skill's SKILL.md for the person to read before a load (`/mcp-skills show`): checked against its digest, never seen by the model. */
 async function preview(server: string, uri: string): Promise<string> {
     if (!app) throw new RpcError(-32002, 'not initialized');
-    await Promise.race([app.settled, new Promise((r) => setTimeout(r, 20_000).unref())]);
+    await app.ready(server);
     if (!app.conns.get(server)) throw new LocalError(`no MCP server named ${JSON.stringify(server)} serves skills here`);
     const listed = await app.catalog.entry(server, uri);
     if (listed.declined) throw new LocalError(`this skill can't be loaded: ${listed.declined}`);
@@ -196,7 +197,7 @@ function statusFor(session: string, only?: string): string {
         names,
         omitted: only === undefined ? Math.max(0, app.offered.filter((l) => !l.declined).length - MAX_STUBS) : 0
     });
-    return text.replaceAll("Codex's skill list", "Hermes's skill list");
+    return partialStatus(text.replaceAll("Codex's skill list", "Hermes's skill list"), app.progress(only));
 }
 
 const names = new Set<string>(TOOLS.map((t) => t.name));

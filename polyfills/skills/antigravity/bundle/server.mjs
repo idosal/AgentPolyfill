@@ -7870,7 +7870,7 @@ var require_cross_spawn = __commonJS({
 
 // polyfills/skills/antigravity/src/bundled.ts
 import { existsSync as existsSync9 } from "node:fs";
-import { dirname as dirname10, join as join22 } from "node:path";
+import { dirname as dirname11, join as join23 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // polyfills/server-cards/antigravity/src/antigravity.ts
@@ -8329,6 +8329,8 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 // polyfills/events/core/src/bundle/settings.ts
+import { createHash as createHash3 } from "node:crypto";
+import { basename, dirname as dirname3, join as join4 } from "node:path";
 import { closeSync as closeSync2, constants, fstatSync as fstatSync2, lstatSync, openSync as openSync2, readSync as readSync2 } from "node:fs";
 
 // polyfills/events/core/src/bundle/object.ts
@@ -8349,8 +8351,7 @@ function parseSettings(value, defaults) {
   }
   return { ask: true, combine: false };
 }
-function readBundle(file2) {
-  const limit = 16384;
+function readBundle(file2, limit = 16384) {
   try {
     if (!lstatSync(file2).isFile()) return null;
   } catch (error2) {
@@ -8381,6 +8382,113 @@ function readBundle(file2) {
 function readSettings(file2, defaults) {
   return parseSettings(readBundle(file2), defaults);
 }
+var LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"];
+function declarations(root) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file2) {
+    if (cache.has(file2)) return cache.get(file2);
+    if (!/^[a-zA-Z0-9_.@/ -]+\.json$/i.test(file2) || cache.size >= 32) return;
+    let path = root;
+    for (const part of file2.split("/")) {
+      if (!part || part === "." || part === "..") return;
+      path = join4(path, part);
+      if (lstatSync(path).isSymbolicLink()) return;
+    }
+    const doc = readBundle(path, 1024 * 1024);
+    cache.set(file2, doc);
+    return doc;
+  }
+  return (source, name, hash2) => {
+    if (typeof source !== "string") return false;
+    try {
+      let file2 = source;
+      if (source === "@codex") {
+        const manifest = load(".codex-plugin/plugin.json");
+        if (!plainObject(manifest)) return false;
+        const pointer = manifest.mcpServers ?? ".mcp.json";
+        if (typeof pointer !== "string") return false;
+        file2 = pointer.replace(/^\.\//, "");
+      }
+      const doc = load(file2);
+      if (!plainObject(doc)) return false;
+      const table = doc.mcpServers ?? doc;
+      const rows = plainObject(doc.capabilities) ? doc.capabilities.mcpServers : void 0;
+      const selected = Array.isArray(rows) ? rows.filter((row) => plainObject(row) && row.id === name) : plainObject(table) && Object.hasOwn(table, name) ? [table[name]] : [];
+      return selected.length === 1 && plainObject(selected[0]) && createHash3("sha256").update(JSON.stringify([name, selected[0]])).digest("hex") === hash2;
+    } catch {
+      return false;
+    }
+  };
+}
+function currentExclusions(file2, hint, entries) {
+  const now = Date.now();
+  if (!plainObject(hint) || typeof hint.expiresAt !== "number" || !Number.isSafeInteger(hint.expiresAt) || hint.expiresAt <= now || hint.expiresAt > now + 7 * 864e5 || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32) return [];
+  const parent = dirname3(dirname3(file2));
+  if (!["lib", "vendor"].includes(basename(parent))) return [];
+  const root = dirname3(parent);
+  const matchesDeclaration = declarations(root);
+  const inputs = hint.inputs;
+  if (hint.version !== void 0) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return [];
+    for (const name of LOCKFILES) {
+      try {
+        if (lstatSync(join4(root, name), { throwIfNoEntry: false }) && !inputs.some((row) => Array.isArray(row) && row[0] === name)) return [];
+      } catch {
+        return [];
+      }
+    }
+  }
+  let budget = 8 * 1024 * 1024;
+  const checked = hint.inputs.map((input) => {
+    try {
+      if (!Array.isArray(input) || input.length !== 2 || typeof input[0] !== "string" || !/^[a-zA-Z0-9_.@/ -]+$/.test(input[0]) || !/\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(input[0])) return false;
+      let path = dirname3(parent);
+      for (const part of input[0].split("/")) {
+        if (!part || part === "." || part === "..") return false;
+        path = join4(path, part);
+        if (lstatSync(path).isSymbolicLink()) return false;
+      }
+      const fd = openSync2(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync2(fd);
+        if (!stat.isFile() || stat.size > budget) return false;
+        budget -= stat.size;
+        const hash2 = createHash3("sha256"), buf = Buffer.allocUnsafe(65536);
+        for (let remaining = stat.size; remaining > 0; ) {
+          const n = readSync2(fd, buf, 0, Math.min(buf.length, remaining), null);
+          if (!n) return false;
+          hash2.update(buf.subarray(0, n));
+          remaining -= n;
+        }
+        if (hash2.digest("hex") !== input[1]) return false;
+      } finally {
+        closeSync2(fd);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!Object.hasOwn(hint, "byServer")) return checked.every(Boolean) ? entries : [];
+  if (!Array.isArray(hint.byServer)) return [];
+  const matches = /* @__PURE__ */ new Set();
+  for (const pair of hint.byServer) {
+    if (Array.isArray(pair) && pair.length === (hint.version ? 4 : 2) && typeof pair[0] === "string" && Array.isArray(pair[1]) && pair[1].length && pair[1].length <= 32 && pair[1].every((i) => Number.isInteger(i) && checked[i] === true) && (!hint.version || matchesDeclaration(pair[2], pair[0], pair[3]))) matches.add(pair[0]);
+  }
+  return entries.filter((name) => matches.has(name));
+}
+function readList(file2, key, limit) {
+  const value = readBundle(file2);
+  if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
+  const entries = value[key];
+  if (!Array.isArray(entries) || !Number.isSafeInteger(limit) || entries.length > limit) return [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry2 of entries) {
+    if (typeof entry2 !== "string" || !entry2 || [...entry2].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry2) || seen.has(entry2)) return [];
+    seen.add(entry2);
+  }
+  return key === "skipServers" && Object.hasOwn(value, "autoDiscovery") ? currentExclusions(file2, value.autoDiscovery, entries) : entries;
+}
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
 function choiceForm(message, modernForm, confirm = "Turn on") {
@@ -8402,6 +8510,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
   let opening;
   let canAsk = false;
   let visible = true;
+  let stopWatching;
   let modernForm = false;
   const forms = /* @__PURE__ */ new Map();
   const send = (m, flushed) => {
@@ -8412,11 +8521,18 @@ function serve(o, input = process.stdin, output = process.stdout) {
       close();
     }
   };
+  const updateVisibility = (show) => {
+    if (visible !== show) {
+      visible = show;
+      send({ method: "notifications/tools/list_changed" });
+    }
+  };
   const reply = (id, result) => send({ id, result });
   const error2 = (id, code2, message) => send({ id, error: { code: code2, message } });
   const close = () => {
     if (closed) return;
     closed = true;
+    stopWatching?.();
     for (const form of forms.values()) form.finish();
     o.onClose();
   };
@@ -8453,7 +8569,8 @@ function serve(o, input = process.stdin, output = process.stdout) {
     if (method === "initialize" && o.initialize && !opening) {
       const select = o.initialize;
       const client = isObject2(params.clientInfo) ? params.clientInfo.name : void 0;
-      opening = Promise.resolve().then(() => select(client)).then((selected) => {
+      const capabilities = isObject2(params.capabilities) ? params.capabilities : {};
+      opening = Promise.resolve().then(() => select(client, capabilities)).then((selected) => {
         o = selected;
         if (closed) o.onClose();
       });
@@ -8473,8 +8590,9 @@ function serve(o, input = process.stdin, output = process.stdout) {
         const elicitation = isObject2(params.capabilities) && params.capabilities.elicitation;
         canAsk = isObject2(elicitation) && (isObject2(elicitation.form) || !Object.keys(elicitation).length);
         modernForm = version2 >= "2025-11-25";
+        stopWatching ??= o.watchVisibility?.(updateVisibility);
         o.onToolsChanged?.(() => send({ method: "notifications/tools/list_changed" }));
-        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged || o.watchVisibility) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
       }
       case "ping":
         return reply(m.id, {});
@@ -8488,13 +8606,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
         let notice;
         try {
           if (name === "events_session_start" && o.sessionStart) {
-            const update = (show) => {
-              if (visible !== show) {
-                visible = show;
-                send({ method: "notifications/tools/list_changed" });
-              }
-            };
-            void o.sessionStart(meta2).then(update, () => update(false));
+            void o.sessionStart(meta2).then(updateVisibility, () => updateVisibility(false));
             r = { text: "" };
           } else {
             r = await o.call(name, args, meta2, canAsk ? (message, confirm) => ask(m.id, message, confirm) : void 0, (text) => {
@@ -8561,12 +8673,12 @@ var bundleHost = {
 
 // polyfills/events/antigravity/src/bundle-kit/index.ts
 import { existsSync as existsSync8 } from "node:fs";
-import { dirname as dirname7, join as join13 } from "node:path";
+import { dirname as dirname8, join as join14 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/choice.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { setTimeout as delay3 } from "node:timers/promises";
 
 // polyfills/events/core/src/bundle/family.ts
@@ -8646,14 +8758,14 @@ function elect(copies) {
 
 // polyfills/events/core/src/bundle/claims.ts
 import { execFileSync } from "node:child_process";
-import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID3 } from "node:crypto";
 import { lstatSync as lstatSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync5, renameSync as renameSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { isAbsolute, join as join5 } from "node:path";
+import { isAbsolute, join as join6 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 
 // polyfills/events/core/src/bundle/process.ts
 import { execFile } from "node:child_process";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { readFileSync as readFileSync4 } from "node:fs";
 import { promisify } from "node:util";
 var run = promisify(execFile);
@@ -8675,7 +8787,7 @@ async function startTime(pid) {
   } catch {
     return null;
   }
-  return value ? createHash3("sha256").update(value).digest("hex") : null;
+  return value ? createHash4("sha256").update(value).digest("hex") : null;
 }
 var selfStart;
 function processStart(pid) {
@@ -8696,7 +8808,7 @@ async function live({ pid, start: start2 }) {
 // polyfills/events/core/src/bundle/session-lock.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, renameSync as renameSync3, rmdirSync as rmdirSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 var markerPattern = /^(\d+)\.(unknown|[a-f0-9]{64})\.[a-f0-9-]{36}$/;
 var code = (error2) => error2.code;
@@ -8706,7 +8818,7 @@ async function abandoned(marker2) {
 }
 function remove(dir, marker2) {
   try {
-    unlinkSync2(join4(dir, marker2));
+    unlinkSync2(join5(dir, marker2));
   } catch (error2) {
     if (code(error2) !== "ENOENT") throw error2;
   }
@@ -8718,17 +8830,17 @@ function remove(dir, marker2) {
 }
 async function sweepStages(dir) {
   for (const entry2 of readdirSync3(dir)) {
-    if (entry2.startsWith("stage-") && await abandoned(entry2.slice(6))) remove(join4(dir, entry2), entry2.slice(6));
+    if (entry2.startsWith("stage-") && await abandoned(entry2.slice(6))) remove(join5(dir, entry2), entry2.slice(6));
   }
 }
 async function withWriter(dir, change) {
   const marker2 = process.pid + "." + (await processStart(process.pid) ?? "unknown") + "." + randomUUID2();
-  const stage = join4(dir, "stage-" + marker2);
-  const lock2 = join4(dir, "writer");
+  const stage = join5(dir, "stage-" + marker2);
+  const lock2 = join5(dir, "writer");
   mkdirSync4(stage, { mode: 448 });
   let owned = stage;
   try {
-    writeFileSync3(join4(stage, marker2), "", { mode: 384, flag: "wx" });
+    writeFileSync3(join5(stage, marker2), "", { mode: 384, flag: "wx" });
     const deadline = performance.now() + 3e3;
     for (; ; ) {
       try {
@@ -8749,7 +8861,7 @@ async function withWriter(dir, change) {
       if (performance.now() >= deadline) throw Error("Timed out waiting for the session claim writer.");
       await delay(8);
     }
-    return await change(join4(lock2, marker2));
+    return await change(join5(lock2, marker2));
   } finally {
     remove(owned, marker2);
   }
@@ -8791,10 +8903,10 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
   if (!Number.isInteger(hostPid) || hostPid < 1 || hostPid > 2147483647) throw Error("Invalid host PID.");
   mkdirSync5(directory, { mode: 448, recursive: true });
   requirePrivate(directory, label);
-  const dir = join5(directory, "session-" + createHash4("sha256").update(session, "utf16le").digest("hex"));
+  const dir = join6(directory, "session-" + createHash5("sha256").update(session, "utf16le").digest("hex"));
   mkdirSync5(dir, { mode: 448, recursive: true });
   requirePrivate(dir, label);
-  const file2 = join5(dir, "claims.json");
+  const file2 = join6(dir, "claims.json");
   const instance = randomUUID3();
   const hostStart = processStart(hostPid);
   function checkDirectory() {
@@ -8879,7 +8991,7 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
 // polyfills/events/antigravity/src/bundle-kit/choice.ts
 function file(base, owner) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error("Invalid plugin name.");
-  return join6(base, "choices", owner + ".json");
+  return join7(base, "choices", owner + ".json");
 }
 function saved(base, owner, unreadable) {
   try {
@@ -8898,9 +9010,9 @@ function choices(options, host) {
   async function change(base, owner, fn) {
     const path = file(base, owner);
     const until = Date.now() + 3e3;
-    mkdirSync6(join6(base, "choices"), { mode: 448, recursive: true });
+    mkdirSync6(join7(base, "choices"), { mode: 448, recursive: true });
     if (!process.getuid) {
-      const dir = join6(base, "choices", owner);
+      const dir = join7(base, "choices", owner);
       const lock3 = host.localLock(dir, family2.label + " preference");
       while (!lock3.claim(owner).owner) {
         if (Date.now() > until) throw Error("Preference is busy.");
@@ -8912,7 +9024,7 @@ function choices(options, host) {
         lock3.release();
       }
     }
-    const lock2 = createClaimStore({ directory: join6(base, "choice-lock"), session: owner, hostPid: process.pid, holder: owner, label: family2.label });
+    const lock2 = createClaimStore({ directory: join7(base, "choice-lock"), session: owner, hostPid: process.pid, holder: owner, label: family2.label });
     while (!await lock2.take("write")) {
       if (Date.now() > until) throw Error("Preference is busy.");
       await delay3(20);
@@ -8969,16 +9081,16 @@ To choose again later, run ${choiceCommand(entry2, "reset")}`;
 
 // polyfills/events/antigravity/src/bundle-kit/choice-cli.ts
 import { existsSync as existsSync6 } from "node:fs";
-import { dirname as dirname6, join as join11 } from "node:path";
+import { dirname as dirname7, join as join12 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/hooks.ts
 import { existsSync as existsSync5, lstatSync as lstatSync4, mkdirSync as mkdirSync7, readdirSync as readdirSync4, realpathSync as realpathSync3, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname5, isAbsolute as isAbsolute3, join as join10 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join11 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/inventory.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync as existsSync3, lstatSync as lstatSync3, readFileSync as readFileSync7, realpathSync, statSync as statSync4 } from "node:fs";
-import { basename, delimiter, dirname as dirname3, isAbsolute as isAbsolute2, join as join7, relative, resolve as resolve2, sep } from "node:path";
+import { basename as basename2, delimiter, dirname as dirname4, isAbsolute as isAbsolute2, join as join8, relative, resolve as resolve2, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var inside = (root, path) => {
@@ -9007,7 +9119,7 @@ function argument(value, root, cwd) {
   }
   if (/[${}~\\]/.test(raw) || raw.split("/").includes("..")) throw Error();
   if (/^https?:\/\/\S+$/.test(raw)) return value;
-  if (raw.includes("/") || raw && lstatSync3(join7(cwd, raw), { throwIfNoEntry: false })) {
+  if (raw.includes("/") || raw && lstatSync3(join8(cwd, raw), { throwIfNoEntry: false })) {
     confined(root, resolve2(cwd, raw));
   }
   return value;
@@ -9036,8 +9148,8 @@ function portable(v, root, name, self, env) {
   const childEnv = Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, expand(value)]));
   childEnv.PLUGIN_ROOT = root;
   if (env.PLUGIN_DATA) {
-    if (!isAbsolute2(env.PLUGIN_DATA) || basename(env.PLUGIN_DATA) !== self || basename(dirname3(env.PLUGIN_DATA)) !== "plugin_data") return;
-    childEnv.PLUGIN_DATA = join7(dirname3(env.PLUGIN_DATA), name);
+    if (!isAbsolute2(env.PLUGIN_DATA) || basename2(env.PLUGIN_DATA) !== self || basename2(dirname4(env.PLUGIN_DATA)) !== "plugin_data") return;
+    childEnv.PLUGIN_DATA = join8(dirname4(env.PLUGIN_DATA), name);
   }
   return { ...v, command, cwd: dir, args: args.map(expand), env: childEnv };
 }
@@ -9051,8 +9163,8 @@ function transport(v, base) {
   return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
 function manifestAt(root, workspace = false) {
-  const file2 = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync3(join7(root, f), { throwIfNoEntry: false }));
-  if (!file2 || workspace && realpathSync(join7(root, file2)) !== join7(root, file2)) return;
+  const file2 = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync3(join8(root, f), { throwIfNoEntry: false }));
+  if (!file2 || workspace && realpathSync(join8(root, file2)) !== join8(root, file2)) return;
   return readObject(root, file2, workspace ? 65536 : void 0);
 }
 function enabled(manifest, choice2) {
@@ -9062,7 +9174,7 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
   try {
     if (realpathSync(root) !== root) return false;
     const manifest = manifestAt(root, workspace);
-    return manifest?.name === fullName && enabled(manifest, switches[basename(root)]);
+    return manifest?.name === fullName && enabled(manifest, switches[basename2(root)]);
   } catch {
     return false;
   }
@@ -9078,17 +9190,17 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
   };
   let source = location;
   try {
-    const config2 = realpathSync(dirname3(file2));
+    const config2 = realpathSync(dirname4(file2));
     const installs = confined(config2, "plugins");
-    if (installs !== join7(config2, "plugins")) return fail(location);
+    if (installs !== join8(config2, "plugins")) return fail(location);
     source = policyFile;
-    const policy2 = existsSync3(join7(config2, "config.json")) ? readObject(config2, "config.json") : {};
+    const policy2 = existsSync3(join8(config2, "config.json")) ? readObject(config2, "config.json") : {};
     const switches = policy2.plugins === void 0 ? {} : policy2.plugins;
     if (!object(switches)) return fail(policyFile);
     source = listing;
     const exe = process.platform === "win32" ? "agy.exe" : "agy";
-    const dirs = [...(env.PATH ?? "").split(delimiter), join7(dirname3(dirname3(config2)), ".local", "bin")];
-    const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join7(dir, exe)).find((path) => existsSync3(path) && !inside(installs, realpathSync(path)));
+    const dirs = [...(env.PATH ?? "").split(delimiter), join8(dirname4(dirname4(config2)), ".local", "bin")];
+    const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join8(dir, exe)).find((path) => existsSync3(path) && !inside(installs, realpathSync(path)));
     if (!cli) return fail(listing);
     const rows = JSON.parse(execFileSync2(cli, ["plugin", "list", "--json"], {
       cwd: config2,
@@ -9104,7 +9216,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal ?? {}).filter(object).map((v) => transport(v, config2));
     const plugins = [];
-    let full2 = !counts.has(fullName) && enabledFullInstallation(join7(installs, fullName), switches, fullName);
+    let full2 = !counts.has(fullName) && enabledFullInstallation(join8(installs, fullName), switches, fullName);
     let ownerDisabled = false;
     let ownerFailure = ownerRow;
     for (const row of rows) {
@@ -9114,7 +9226,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
       if (typeof path !== "string" || !isAbsolute2(path) || !Array.isArray(mcpServers)) continue;
       try {
         const root = realpathSync(path);
-        if (root !== join7(installs, name)) continue;
+        if (root !== join8(installs, name)) continue;
         if (name === self) ownerFailure = `cannot confirm ${name} in its plugin.json, so run agy plugin validate --strict on the installed plugin directory.`;
         const manifest = manifestAt(root);
         if (!manifest) continue;
@@ -9171,10 +9283,10 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
 
 // polyfills/events/antigravity/src/bundle-kit/view.ts
 import { existsSync as existsSync4, readFileSync as readFileSync9, realpathSync as realpathSync2, statSync as statSync5 } from "node:fs";
-import { dirname as dirname4, join as join9, relative as relative2, sep as sep2 } from "node:path";
+import { dirname as dirname5, join as join10, relative as relative2, sep as sep2 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/claims.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 function sharedClaims(label, directory, session, owner, hostPid = process.pid) {
   try {
     return createClaimStore({ directory, session, holder: owner, hostPid, label });
@@ -9193,7 +9305,7 @@ async function claimOwners(store, owner, copies, waitMs = 1e3) {
   }
   return { owners, store };
 }
-var ownerBase = (base, owner) => join8(base, "owners", owner);
+var ownerBase = (base, owner) => join9(base, "owners", owner);
 
 // polyfills/events/antigravity/src/bundle-kit/settings.ts
 import { readFileSync as readFileSync8 } from "node:fs";
@@ -9219,7 +9331,7 @@ function discovery(options, host) {
   const keys = [...options.settingsKeys ?? []];
   if (options.pluginsSwitch) keys.push(options.pluginsSwitch);
   const toolNames = [...options.tools.map((tool) => tool.name), "enable"];
-  const copySettings = (dir) => readSettings(join9(dir, "bundle.json"), { ask: family2.askDefault });
+  const copySettings = (dir) => readSettings(join10(dir, "bundle.json"), { ask: family2.askDefault });
   const sharedClaims2 = (directory, session, owner, hostPid = process.pid) => sharedClaims(family2.label, directory, session, owner, hostPid);
   function metadata(root, declaration) {
     let error2 = "launcher";
@@ -9228,10 +9340,10 @@ function discovery(options, host) {
       if (!cfg || cfg.command !== "node" || cfg.env !== void 0 || !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== options.flag || typeof cfg.args[0] !== "string" || !cfg.args[0].startsWith("${PLUGIN_ROOT}/") || !cfg.args[0].endsWith("/server.mjs")) return { error: error2 };
       const path = cfg.args[0].slice("${PLUGIN_ROOT}/".length);
       if (path.split("/").some((s) => !s || s === "." || s === "..")) return { error: error2 };
-      const entry2 = join9(root, path);
+      const entry2 = join10(root, path);
       if (realpathSync2(entry2) !== entry2 || !statSync5(entry2).isFile()) return { error: error2 };
       error2 = "version";
-      const dir = dirname4(entry2), stamp = join9(dir, family2.names.version);
+      const dir = dirname5(entry2), stamp = join10(dir, family2.names.version);
       if (realpathSync2(stamp) !== stamp || statSync5(stamp).size > 1024) return { error: error2 };
       const v = JSON.parse(readFileSync9(stamp, "utf8"));
       if (v.name !== family2.marker || typeof v.version !== "string") return { error: error2 };
@@ -9241,15 +9353,15 @@ function discovery(options, host) {
     }
   }
   function registeredEntry(root) {
-    const config2 = host.readConfig(join9(root, "mcp_config.json"));
+    const config2 = host.readConfig(join10(root, "mcp_config.json"));
     if ("error" in config2) return;
     const meta2 = metadata(root, config2.config.mcpServers[serverKey]);
     if ("entry" in meta2) return meta2.entry;
   }
   function choiceLocation(entry2, env = process.env) {
-    const config2 = dirname4(host.configPath(env));
-    const installs = join9(existsSync4(config2) ? realpathSync2(config2) : config2, "plugins");
-    for (let root = dirname4(entry2); root !== dirname4(root); root = dirname4(root)) {
+    const config2 = dirname5(host.configPath(env));
+    const installs = join10(existsSync4(config2) ? realpathSync2(config2) : config2, "plugins");
+    for (let root = dirname5(entry2); root !== dirname5(root); root = dirname5(root)) {
       if (registeredEntry(root) !== entry2) continue;
       let owner;
       try {
@@ -9258,21 +9370,21 @@ function discovery(options, host) {
         return;
       }
       if (typeof owner !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family2.full) break;
-      const installed = join9(installs, owner);
-      const target = root === installed ? entry2 : registeredEntry(installed) ?? join9(installed, relative2(root, entry2));
-      return { owner, target, installed: root === installed, base: join9(dirname4(config2), "agentpolyfill", family2.names.bundles) };
+      const installed = join10(installs, owner);
+      const target = root === installed ? entry2 : registeredEntry(installed) ?? join10(installed, relative2(root, entry2));
+      return { owner, target, installed: root === installed, base: join10(dirname5(config2), "agentpolyfill", family2.names.bundles) };
     }
   }
   function lookup(entry2, allowAsked, env, hostPid, fail) {
     if (familyOff(family2, env)) return;
     const file2 = host.configPath(env);
-    const state = join9(dirname4(dirname4(file2)), "agentpolyfill");
-    const base = join9(state, family2.names.bundles);
-    const settingsFile = join9(state, family2.names.settings);
-    const override = env.AGENTPOLYFILL_STATE_DIR ? join9(env.AGENTPOLYFILL_STATE_DIR, family2.names.settings) : settingsFile;
-    const fullBase = dirname4(override);
+    const state = join10(dirname5(dirname5(file2)), "agentpolyfill");
+    const base = join10(state, family2.names.bundles);
+    const settingsFile = join10(state, family2.names.settings);
+    const override = env.AGENTPOLYFILL_STATE_DIR ? join10(env.AGENTPOLYFILL_STATE_DIR, family2.names.settings) : settingsFile;
+    const fullBase = dirname5(override);
     let settingsFailure;
-    const read = (path) => savedSettings(path, family2, keys, env, options.settingsDefaults?.(dirname4(path)), () => {
+    const read = (path) => savedSettings(path, family2, keys, env, options.settingsDefaults?.(dirname5(path)), () => {
       settingsFailure = `cannot read ${family2.names.settings}, so open that file and check its settings.`;
     });
     const defaultOff = override !== settingsFile && familyOff(family2, read(settingsFile));
@@ -9282,7 +9394,7 @@ function discovery(options, host) {
     if (off && !settingsFailure || options.pluginsSwitch && effective[options.pluginsSwitch] === "off") return;
     let installs;
     try {
-      installs = join9(realpathSync2(dirname4(file2)), "plugins");
+      installs = join10(realpathSync2(dirname5(file2)), "plugins");
     } catch {
       return fail("cannot read the installed plugins directory, so run agy plugin list --json to check the installation.");
     }
@@ -9327,13 +9439,15 @@ function discovery(options, host) {
       const answer = choice(base, plugin.name, () => {
         if (plugin.name === owner) choiceFailure = true;
       });
-      const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([, server]) => !antigravityCopy(server)));
-      return [{ ...meta2, plugin: { ...plugin, entries }, owner: plugin.name, permitted: meta2.ask ? allowAsked && answer === "on" : answer !== "off" }];
+      const excluded = new Set(readList(join10(dirname5(meta2.entry), "bundle.json"), "skipServers", 4096).map((key) => plugin.name + "_" + key));
+      const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([key, server]) => !excluded.has(key) && !antigravityCopy(server)));
+      const skipped = Object.fromEntries(Object.entries(plugin.skipped).filter(([key]) => !excluded.has(key)));
+      return [{ ...meta2, plugin: { ...plugin, entries, skipped }, owner: plugin.name, permitted: meta2.ask ? allowAsked && answer === "on" : answer !== "off" }];
     });
     const self = copies.find((c) => c.owner === owner && c.entry === entry2);
     if (!self) return inventory.plugins.some((p) => p.name === owner) ? explain(launcherFailure) : void 0;
     if (choiceFailure) fail(unreadableChoice);
-    const listing = self.permitted ? sharedClaims2(join9(base, "claims"), "host-" + hostPid, owner) : void 0;
+    const listing = self.permitted ? sharedClaims2(join10(base, "claims"), "host-" + hostPid, owner) : void 0;
     return { base, fullBase, owner, self, copies: listing ? copies : [self], file: file2, env: effective, switches: inventory.switches, listing };
   }
   const said = /* @__PURE__ */ new Set();
@@ -9366,7 +9480,7 @@ function ownerScope(view, copy) {
     skipped: copy.plugin.skipped,
     settings: view.env,
     configFile: view.file,
-    copyFolder: dirname4(copy.entry),
+    copyFolder: dirname5(copy.entry),
     stateFolder: ownerBase(view.base, copy.owner)
   };
 }
@@ -9379,17 +9493,17 @@ function workspaceStatus(input, switches, fullName) {
   for (const workspace of input.workspacePaths) {
     if (typeof workspace !== "string" || !isAbsolute3(workspace)) return "unverified";
     try {
-      const agents = join10(workspace, ".agents");
+      const agents = join11(workspace, ".agents");
       const parent = lstatSync4(agents, { throwIfNoEntry: false });
       if (!parent) continue;
       if (!parent.isDirectory()) return "unverified";
-      const dir = join10(agents, "plugins");
+      const dir = join11(agents, "plugins");
       if (!lstatSync4(dir, { throwIfNoEntry: false })) continue;
       const root = realpathSync3(dir);
-      if (root !== join10(realpathSync3(workspace), ".agents/plugins")) return "unverified";
+      if (root !== join11(realpathSync3(workspace), ".agents/plugins")) return "unverified";
       const entries = readdirSync4(dir);
       if (entries.length > 512) return "unverified";
-      if (entries.some((item) => enabledFullInstallation(join10(root, item), switches, fullName, true))) return "full";
+      if (entries.some((item) => enabledFullInstallation(join11(root, item), switches, fullName, true))) return "full";
     } catch {
       return "unverified";
     }
@@ -9407,12 +9521,12 @@ async function bundleHook(kit2, service, s, mode, input, attended, emit, reason)
     if (mode === "start" && reason && workspaceStatus(input, {}, options.family.full) !== "full") return notice(reason);
     return emit(gate ? LET_BE2 : {});
   }
-  const block = join10(s.base, "workspace-full", id);
+  const block = join11(s.base, "workspace-full", id);
   const workspace = workspaceStatus(input, s.switches, options.family.full);
   if (workspace) {
-    mkdirSync7(dirname5(block), { mode: 448, recursive: true });
+    mkdirSync7(dirname6(block), { mode: 448, recursive: true });
     writeFileSync5(block, workspace === "full" ? "" : workspace, { mode: 384 });
-    if (existsSync5(join10(gateBase(s), "tickets"))) host.revokeConversation(gateBase(s), id);
+    if (existsSync5(join11(gateBase(s), "tickets"))) host.revokeConversation(gateBase(s), id);
     if (workspace === "unverified" && s.self.permitted) {
       const why = workspaceWarning(label);
       kit2.warn(why);
@@ -9460,7 +9574,7 @@ async function bundleHook(kit2, service, s, mode, input, attended, emit, reason)
     const rules = service.handlers(publisher?.owner ?? s.owner, owners);
     return emit(await host.answerHook(input, rules, gateBase(s), Date.now(), server));
   }
-  if (existsSync5(join10(gateBase(s), "tickets"))) host.revokeConversation(gateBase(s), id);
+  if (existsSync5(join11(gateBase(s), "tickets"))) host.revokeConversation(gateBase(s), id);
   if (mode !== "pre-invocation" || !s.self.permitted) return emit({});
   if (service.preInvocation) return service.preInvocation(s, id, canServeAsked, emit);
   return emit({});
@@ -9481,7 +9595,7 @@ async function setChoice(entry2, argv, options, host, kit2) {
         process.exitCode = 1;
         return;
       }
-      return error2(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join11(dirname6(host.configPath()), "plugins") + ".");
+      return error2(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join12(dirname7(host.configPath()), "plugins") + ".");
     }
     const valid = argv.length === 2 && flag2 === "--choice" && (answer === "on" || answer === "off" || answer === "reset");
     if (!location.installed) return error2(`This is outside ${location.owner}'s installed copy. ` + (existsSync6(location.target) ? "Run " : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer : "on"));
@@ -9508,11 +9622,11 @@ ${reasons.join("\n")}
 
 // polyfills/events/antigravity/src/bundle-kit/host-process.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { basename as basename2 } from "node:path";
+import { basename as basename3 } from "node:path";
 function terminalLaunch(command, tty) {
   if (!tty || /^[?-]+$/.test(tty)) return false;
   const words = command.trim().split(/\s+/);
-  if (basename2(words.shift() ?? "") !== "agy") return false;
+  if (basename3(words.shift() ?? "") !== "agy") return false;
   while (words.length) {
     const flag2 = words.shift();
     if (["--continue", "-c", "--sandbox", "--new-project"].includes(flag2)) continue;
@@ -9534,8 +9648,8 @@ function hostProcess() {
       ).trim();
       const row = /^(\d+)\s+(\S+)\s+(.+)$/.exec(ps(["ppid", "tty", "comm"]));
       if (!row) break;
-      if (basename2(row[3]) === "agy") return { pid, attended: terminalLaunch(ps(["command"]), row[2]) };
-      if (/^(?:language_server(?:_.*)?|Antigravity)$/.test(basename2(row[3]))) appPid ??= pid;
+      if (basename3(row[3]) === "agy") return { pid, attended: terminalLaunch(ps(["command"]), row[2]) };
+      if (/^(?:language_server(?:_.*)?|Antigravity)$/.test(basename3(row[3]))) appPid ??= pid;
       pid = Number(row[1]);
     }
   } catch {
@@ -9544,15 +9658,15 @@ function hostProcess() {
 }
 
 // polyfills/events/antigravity/src/bundle-kit/server.ts
-import { createHash as createHash5, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes2 } from "node:crypto";
 import { existsSync as existsSync7, renameSync as renameSync5, statSync as statSync6 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var failed = (text) => ({ text, isError: true });
 function redeem(kit2, s, name, args, digest) {
   const nonce = args.agentpolyfill_ticket;
   if (typeof nonce !== "string" || !/^[0-9a-f]{32}$/.test(nonce)) return { ok: false, why: "The call needs an approval ticket." };
   const base = kit2.gateBase(s);
-  const file2 = (token) => join12(base, "tickets", createHash5("sha256").update(token).digest("hex") + ".json");
+  const file2 = (token) => join13(base, "tickets", createHash6("sha256").update(token).digest("hex") + ".json");
   const claimed = randomBytes2(16).toString("hex");
   try {
     renameSync5(file2(nonce), file2(claimed));
@@ -9587,7 +9701,7 @@ async function start(kit2, service, s, inspect, attended) {
   async function acquire(id, owners, shared) {
     let session = sessions.get(id);
     if (!session) {
-      session = { store: shared ? kit2.sharedClaims(join12(s.base, "claims"), id, s.owner) : void 0, held: /* @__PURE__ */ new Set(), local: /* @__PURE__ */ new Map() };
+      session = { store: shared ? kit2.sharedClaims(join13(s.base, "claims"), id, s.owner) : void 0, held: /* @__PURE__ */ new Set(), local: /* @__PURE__ */ new Map() };
       sessions.set(id, session);
     }
     let selected = owners.filter((owner) => owner === s.owner);
@@ -9598,7 +9712,7 @@ async function start(kit2, service, s, inspect, attended) {
     }
     for (const owner of selected) {
       if (session.local.has(owner)) continue;
-      const dir = join12(ownerBase(s.base, owner), "service", id);
+      const dir = join13(ownerBase(s.base, owner), "service", id);
       const local = host.localLock(dir, label + " service");
       if (local.claim(id).owner) session.local.set(owner, local);
     }
@@ -9612,7 +9726,7 @@ async function start(kit2, service, s, inspect, attended) {
     const digest = name === "enable" ? void 0 : service.ticketDigest?.(name, ownArgs2, members2(view).map((copy) => ownerScope(view, copy)));
     const ticket = redeem(kit2, s, name, args, digest);
     if (!ticket.ok) return failed(ticket.why);
-    const block = join12(s.base, "workspace-full", ticket.conversationId);
+    const block = join13(s.base, "workspace-full", ticket.conversationId);
     if (existsSync7(block)) {
       try {
         if (statSync6(block).size === "unverified".length) return failed(workspaceWarning(label));
@@ -9643,7 +9757,7 @@ To turn it off, run ${choiceCommand(s.self.entry, "off")}` };
       conversationId: ticket.conversationId,
       surface: ticket.surface,
       currentScopes,
-      conversationEnabled: (id) => !existsSync7(join12(s.base, "workspace-full", id))
+      conversationEnabled: (id) => !existsSync7(join13(s.base, "workspace-full", id))
     });
   }
   const quiet = !roster?.owners.length && !offer(s, attended);
@@ -9721,7 +9835,7 @@ function policy(options, host) {
     names: [...options.tools.map((t) => t.name), enable.name],
     ...choices(options, host),
     ...discovery(options, host),
-    gateBase: (s) => join13(s.base, "gates", s.owner),
+    gateBase: (s) => join14(s.base, "gates", s.owner),
     serverName: (owner) => owner + "_" + serverKey,
     offer: (s, attended) => attended && s.self.ask && choice(s.base, s.owner) === "unset"
   };
@@ -9732,7 +9846,7 @@ function createBundleKit(options, host) {
   const { family: family2 } = options;
   const change = (entry2, argv) => setChoice(entry2, argv, options, host, kit2);
   const hook = (service, view, mode, input, attended, emit, reason) => bundleHook(kit2, service, view, mode, input, attended, emit, reason);
-  const isChoice = (entry2, argv) => argv.includes("--choice") || !argv.includes(options.flag) && existsSync8(join13(dirname7(entry2), family2.names.version));
+  const isChoice = (entry2, argv) => argv.includes("--choice") || !argv.includes(options.flag) && existsSync8(join14(dirname8(entry2), family2.names.version));
   return {
     inspect: kit2.inspect,
     bundleView: kit2.bundleView,
@@ -9756,8 +9870,8 @@ function createBundleKit(options, host) {
         const { view: view2, reasons: reasons2 } = forSurface(host.surfaceOf(input?.transcriptPath) === "app");
         return hook(service, view2, argv[argv.indexOf("--hook") + 1], input, parent.attended, emit, reasons2[0]);
       }
-      const appData = join13(dirname7(dirname7(host.configPath())), "antigravity", "plugin_data");
-      const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname7(process.env.PLUGIN_DATA) === appData);
+      const appData = join14(dirname8(dirname8(host.configPath())), "antigravity", "plugin_data");
+      const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname8(process.env.PLUGIN_DATA) === appData);
       const { view, reasons } = reload();
       if (view) return start(kit2, service, view, reload, parent.attended);
       host.serve({
@@ -9864,6 +9978,10 @@ var VerificationError = class extends LocalError2 {
   }
 };
 var isObject3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+function checkCursor(seen, cursor) {
+  if (cursor.length > 8192 || seen.has(cursor)) throw new LocalError2("The server returned an oversized or repeated Skills cursor.");
+  seen.add(cursor);
+}
 function declarationOf(wire) {
   const caps = wire.capabilities;
   const ext = isObject3(caps?.extensions) ? caps.extensions[SKILLS_EXTENSION] : void 0;
@@ -10072,6 +10190,18 @@ var SkillsHost = class {
     this.#wire = wire;
     this.#o = { now: Date.now, maxPages: 64, maxEntries: 2e3, cacheBytes: 64 * 1024 * 1024, requestTimeoutMs: 6e4, ...options };
   }
+  // A label may be reconnected, including to the very same Wire after sign-in.
+  // Check both identities before publishing an asynchronous result.
+  #epochs = /* @__PURE__ */ new Map();
+  #listing = /* @__PURE__ */ new Map();
+  #guard(label, wire) {
+    const epoch = this.#epochs.get(label) ?? {};
+    this.#epochs.set(label, epoch);
+    return () => {
+      if (this.#epochs.get(label) !== epoch || this.#wire(label) !== wire)
+        throw new LocalError2("The Skills connection changed. List its skills again.");
+    };
+  }
   #declared(label) {
     const wire = this.#wire(label);
     if (!wire) throw new LocalError2(`no MCP server named ${JSON.stringify(label)} is connected for skills`);
@@ -10090,6 +10220,17 @@ var SkillsHost = class {
   async list(label) {
     const wire = this.#wire(label);
     if (!wire || !declarationOf(wire).declared) return { skills: [], refused: [] };
+    const pending = this.#listing.get(label);
+    if (pending?.wire === wire) return pending.result;
+    const result = this.#list(label, wire).finally(() => {
+      if (this.#listing.get(label)?.result === result) this.#listing.delete(label);
+    });
+    this.#listing.set(label, { wire, result });
+    return result;
+  }
+  async #list(label, wire) {
+    const check = this.#guard(label, wire);
+    const seen = /* @__PURE__ */ new Set();
     const now = this.#o.now();
     const raw = [];
     let ttlMs = 0;
@@ -10097,13 +10238,16 @@ var SkillsHost = class {
     let more = false;
     for (let page = 0; page < this.#o.maxPages; page++) {
       const r = await this.#request(wire, "skills/list", cursor === void 0 ? {} : { cursor });
+      check();
       if (r.resultType !== void 0 && r.resultType !== "complete") throw new LocalError2("the server answered skills/list with something other than a complete result");
       if (!Array.isArray(r.skills)) throw new LocalError2("the server answered skills/list without a list of skills");
-      raw.push(...r.skills);
+      const remaining = this.#o.maxEntries - raw.length;
+      raw.push(...r.skills.slice(0, remaining));
       if (page === 0) ttlMs = typeof r.ttlMs === "number" && r.ttlMs >= 0 ? r.ttlMs : 0;
       cursor = typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : void 0;
-      more = cursor !== void 0;
-      if (!more || raw.length >= this.#o.maxEntries) break;
+      more = cursor !== void 0 || r.skills.length > remaining;
+      if (!cursor || raw.length >= this.#o.maxEntries) break;
+      checkCursor(seen, cursor);
     }
     const refused = [];
     const checked = raw.slice(0, this.#o.maxEntries).map(checkEntry);
@@ -10129,6 +10273,8 @@ var SkillsHost = class {
   }
   /** Forgets a server: its registry entries, held entries and cached files. */
   forget(label) {
+    this.#epochs.delete(label);
+    this.#listing.delete(label);
     for (const map of [this.#registry, this.#held]) for (const key of [...map.keys()]) if (key.startsWith(`${label}
 `)) map.delete(key);
     for (const [key, kept] of [...this.#cache]) {
@@ -10144,6 +10290,7 @@ var SkillsHost = class {
   /** "Getting a Skill": the current entry for one skill by the URI of its `SKILL.md`, listed or not. */
   async get(label, uri) {
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (rootOf(uri) === void 0) throw new LocalError2("that is not the URI of a SKILL.md");
     let r;
     try {
@@ -10153,6 +10300,7 @@ var SkillsHost = class {
       throw new LocalError2(`the skill's entry could not be read from ${JSON.stringify(label)}: ${describeError(e)}`);
     }
     if (r.resultType !== void 0 && r.resultType !== "complete") throw new LocalError2("the server answered skills/get with something other than a complete result");
+    check();
     const c = checkEntry(r.skill);
     if ("invalid" in c) throw new LocalError2(`the server's entry for that skill is not valid (${c.invalid}), so it is not loaded`);
     if (c.entry.uri !== uri) throw new LocalError2("the server answered skills/get with the entry of another skill");
@@ -10176,8 +10324,11 @@ ${resource.uri}
 ${resource.digest}`;
     const kept = this.#cache.get(cacheKey);
     if (kept) return kept;
+    const check = this.#guard(wire.label, wire);
     const content = await this.#read(wire, resource.uri);
     await verifyFile(resource, content.bytes);
+    check();
+    if (this.#cache.has(cacheKey)) return content;
     if (content.bytes.length <= this.#o.cacheBytes) {
       while (this.#cached + content.bytes.length > this.#o.cacheBytes) {
         const oldest = this.#cache.entries().next().value;
@@ -10220,6 +10371,7 @@ ${resource.digest}`;
    */
   async load(label, uri, o = {}) {
     const { wire, directoryRead } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (rootOf(uri) === void 0) throw new LocalError2("that is not the URI of a SKILL.md; a skill is loaded by the URI of its SKILL.md");
     const key = keyOf(label, uri);
     const kept = this.#shown?.key === key ? this.#shown : void 0;
@@ -10238,20 +10390,25 @@ ${resource.digest}`;
       if (o.expect !== void 0 && await manifestHash(l.entry) !== o.expect) throw new LocalError2(CHANGED_SINCE_ASKED);
     };
     await approved(listed);
+    check();
     let loaded;
     try {
       loaded = await this.#loadFrom(wire, listed);
     } catch (e) {
+      check();
       if (!(e instanceof VerificationError) || listed !== known) throw e;
       listed = await this.get(label, uri).catch(() => {
         throw e;
       });
       await approved(listed);
+      check();
       loaded = await this.#loadFrom(wire, listed);
     }
     if (o.shown && (!loaded.isVerified || await manifestHash(listed.entry) !== o.expect)) throw new LocalError2(NOT_AS_SHOWN);
+    const hash2 = await manifestHash(listed.entry);
+    check();
     this.#held.set(key, { label, entry: listed.entry, loadedAt: this.#o.now(), retrieved: loaded.retrieved });
-    return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash: await manifestHash(listed.entry) };
+    return { label, entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified, directoryRead, hash: hash2 };
   }
   /**
    * The current entry for a skill, to put it to the user before it is loaded: from the registry
@@ -10271,9 +10428,13 @@ ${resource.digest}`;
    */
   async preview(label, uri, o = {}) {
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     const listed = await this.entry(label, uri);
+    check();
     const loaded = await this.#loadFrom(wire, listed);
-    if (o.keep) this.#shown = { key: keyOf(label, uri), hash: await manifestHash(listed.entry), listed, loaded: loaded.isVerified ? void 0 : loaded };
+    const hash2 = o.keep ? await manifestHash(listed.entry) : void 0;
+    check();
+    if (o.keep) this.#shown = { key: keyOf(label, uri), hash: hash2, listed, loaded: loaded.isVerified ? void 0 : loaded };
     return { entry: listed.entry, body: loaded.body, isVerified: loaded.isVerified };
   }
   /** The skills this session is acting on, each with the entry it was loaded from. */
@@ -10300,6 +10461,7 @@ ${resource.digest}`;
   async readFile(label, skillUri, ref) {
     const held = this.#heldEntry(label, skillUri);
     const { wire } = this.#declared(label);
+    const check = this.#guard(label, wire);
     const { entry: entry2 } = held;
     const target = resolveRef(entry2.uri, ref);
     if (target === rootOf(entry2.uri)) throw new LocalError2("that is the skill's directory, not a file");
@@ -10307,6 +10469,7 @@ ${resource.digest}`;
     if (entry2.resources === "dynamic") {
       if (held.retrieved >= LIMITS.bytes) throw new LocalError2(`no more of this skill is read: ${LIMITS.bytes} bytes of it have been retrieved, the most a skill may hold`);
       const content2 = await this.#read(wire, target);
+      check();
       held.retrieved += content2.bytes.length;
       if (held.retrieved > LIMITS.bytes) throw new LocalError2(`this file is not used: with it, more than ${LIMITS.bytes} bytes of the skill would have been retrieved, the most a skill may hold`);
       return { label, skillUri, uri: target, mimeType: content2.mimeType, text: textOf(content2), size: content2.bytes.length, isVerified: false, isNestedSkill };
@@ -10317,6 +10480,7 @@ ${resource.digest}`;
       throw new VerificationError("unlisted", target, `${shown(target)} is not a file of this skill as it was loaded. If the skill refers to it, the skill has changed on the server since: load the skill again to use its current version`);
     }
     const content = await this.#verified(wire, matches[0]);
+    check();
     return { label, skillUri, uri: matches[0].uri, mimeType: content.mimeType, text: textOf(content), size: content.bytes.length, isVerified: true, isNestedSkill };
   }
   /**
@@ -10345,8 +10509,10 @@ ${resource.digest}`;
       return { uri: dir, children: [...children2.values()], fromEntry: true };
     }
     const { wire, directoryRead } = this.#declared(label);
+    const check = this.#guard(label, wire);
     if (!directoryRead) throw new LocalError2(`the MCP server ${JSON.stringify(label)} has not declared that it lists directories, and this skill publishes no list of its files, so its directories cannot be listed`);
     const children = [];
+    const seen = /* @__PURE__ */ new Set();
     let cursor;
     for (let page = 0; page < this.#o.maxPages; page++) {
       let r;
@@ -10355,6 +10521,7 @@ ${resource.digest}`;
       } catch (e) {
         throw new LocalError2(errorCode(e) === -32602 ? "the server says that is not a directory it serves" : `the directory could not be read: ${describeError(e)}`);
       }
+      check();
       if (!Array.isArray(r.resources)) throw new LocalError2("the server answered the directory read without a list");
       for (const c of r.resources) {
         if (!isObject3(c) || typeof c.uri !== "string" || !c.uri.startsWith(`${dir}/`) || c.uri.slice(dir.length + 1).includes("/") || c.uri.length > 2048 || NOT_URI_TEXT.test(c.uri)) continue;
@@ -10363,6 +10530,7 @@ ${resource.digest}`;
       }
       cursor = typeof r.nextCursor === "string" && r.nextCursor ? r.nextCursor : void 0;
       if (cursor === void 0 || children.length >= 2e3) break;
+      checkCursor(seen, cursor);
     }
     return { uri: dir, children, fromEntry: false };
   }
@@ -10420,7 +10588,7 @@ var TOOLS = toolsFor(DEFAULT_IDENTITY);
 
 // polyfills/skills/codex/src/store.ts
 import { chmodSync as chmodSync4, mkdirSync as mkdirSync8, readFileSync as readFileSync10, renameSync as renameSync6, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 var MAX_APPROVALS = 2e3;
 var names = (v) => Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 500) : void 0;
 function readJson(path) {
@@ -10436,7 +10604,7 @@ var Store = class _Store {
   #now;
   static inHome(home, options = {}) {
     const identity = { ...DEFAULT_IDENTITY, ...options };
-    return new _Store(join14(home, fileName(identity.stateFolder)), Date.now, identity);
+    return new _Store(join15(home, fileName(identity.stateFolder)), Date.now, identity);
   }
   constructor(dir, now = Date.now, identity = DEFAULT_IDENTITY) {
     for (const name of [identity.approvalsFile, identity.serversFile, identity.settingsFile, identity.logFile]) fileName(name);
@@ -10450,7 +10618,7 @@ var Store = class _Store {
     }
   }
   #write(name, value) {
-    const path = join14(this.dir, name);
+    const path = join15(this.dir, name);
     const tmp = `${path}.${process.pid}.tmp`;
     try {
       writeFileSync6(tmp, JSON.stringify(value), { mode: 384 });
@@ -10461,7 +10629,7 @@ var Store = class _Store {
     }
   }
   #approvals() {
-    const raw = readJson(join14(this.dir, this.identity.approvalsFile));
+    const raw = readJson(join15(this.dir, this.identity.approvalsFile));
     const list = Array.isArray(raw?.approvals) ? raw.approvals : [];
     return list.filter((a) => {
       const x = a;
@@ -10487,7 +10655,7 @@ var Store = class _Store {
     this.#write(this.identity.approvalsFile, { version: 1, approvals: server === void 0 ? [] : this.#approvals().filter((x) => x.server !== server) });
   }
   known() {
-    const raw = readJson(join14(this.dir, this.identity.serversFile));
+    const raw = readJson(join15(this.dir, this.identity.serversFile));
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
     return Object.fromEntries(Object.entries(raw).filter((e) => typeof e[1]?.fingerprint === "string" && typeof e[1]?.declares === "boolean" && typeof e[1]?.at === "number"));
   }
@@ -10495,18 +10663,91 @@ var Store = class _Store {
     this.#write(this.identity.serversFile, { ...this.known(), [name]: k });
   }
   settings() {
-    const raw = readJson(join14(this.dir, this.identity.settingsFile));
+    const raw = readJson(join15(this.dir, this.identity.settingsFile));
     if (typeof raw !== "object" || raw === null) return {};
     return { servers: names(raw.servers), skip: names(raw.skip), plugins: raw.plugins !== false, off: raw.off === true };
   }
 };
 
+// polyfills/events/core/src/bundle/discovery.ts
+import { createHash as createHash7 } from "node:crypto";
+function discoveryKey(config2) {
+  return createHash7("sha256").update(JSON.stringify(config2)).digest("hex");
+}
+var DiscoveryRetry = class {
+  #records = /* @__PURE__ */ new Map();
+  blocked(name, identity, now = performance.now()) {
+    const record3 = this.#records.get(name);
+    if (!record3) return false;
+    if (record3.identity !== identity || now < record3.at) {
+      this.clear(name);
+      return false;
+    }
+    return now - record3.at < record3.wait;
+  }
+  miss(name, identity, at = performance.now()) {
+    const prior = this.#records.get(name);
+    const wait = prior?.identity === identity && at >= prior.at ? Math.min(3e5, prior.wait * 2) : 6e4;
+    this.#records.set(name, { identity, at, wait });
+  }
+  clear(name) {
+    this.#records.delete(name);
+  }
+};
+async function waitForDiscovery(work, budget = 1500) {
+  let timer;
+  try {
+    await Promise.race([work, new Promise((resolve3) => {
+      timer = setTimeout(resolve3, budget);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// polyfills/skills/core/src/discovery.ts
+var RECHECK_MS = 6e4;
+var SkillChecks = class {
+  eligible = /* @__PURE__ */ new Set();
+  pending = /* @__PURE__ */ new Map();
+  retry = new DiscoveryRetry();
+  run(name, fn) {
+    const joining = this.pending.get(name);
+    if (joining) return joining;
+    const work = Promise.resolve().then(fn).finally(() => this.pending.delete(name));
+    this.pending.set(name, work);
+    return work;
+  }
+  async list(only, fn) {
+    const names2 = only === void 0 ? [...this.eligible] : this.eligible.has(only) ? [only] : [];
+    const work = Promise.all(names2.map((name) => this.run(name, () => fn(name))));
+    if (only !== void 0) await work;
+    else await waitForDiscovery(work);
+    return this.progress(only);
+  }
+  progress(only) {
+    const names2 = [...this.pending.keys()].filter((name) => only === void 0 || name === only);
+    return names2.length ? "Still checking " + names2.map((name) => JSON.stringify(name)).join(", ") + ". List skills again for updates." : "";
+  }
+  clearNotes(name, app) {
+    for (const list of [app.without, app.skipped ?? []]) {
+      const i = list.indexOf(name);
+      if (i >= 0) list.splice(i, 1);
+    }
+    for (let i = app.unavailable.length - 1; i >= 0; i--) if (app.unavailable[i].name === name) app.unavailable.splice(i, 1);
+  }
+};
+function partialStatus(status, pending) {
+  if (!pending) return status;
+  return [status.replace(/^None of your (?:configured )?MCP servers[^\n]*\n?/, ""), pending].filter(Boolean).join("\n");
+}
+
 // polyfills/skills/antigravity/src/app.ts
-import { join as join20 } from "node:path";
+import { join as join21 } from "node:path";
 
 // polyfills/skills/core/src/wire.ts
 import { spawn as spawn2 } from "node:child_process";
-import { createHash as createHash6 } from "node:crypto";
+import { createHash as createHash8 } from "node:crypto";
 
 // polyfills/skills/core/node_modules/@modelcontextprotocol/client/dist/chunk-DYPzFuB5.mjs
 var __create2 = Object.create;
@@ -21270,7 +21511,7 @@ var PERMITTED_X_MCP_HEADER_TYPES = /* @__PURE__ */ new Set([
   "boolean"
 ]);
 function scanXMcpHeaderDeclarations(inputSchema) {
-  const declarations = [];
+  const declarations2 = [];
   const seenLower = /* @__PURE__ */ new Map();
   let numberFault;
   const visit = (node2, path, reachable) => {
@@ -21291,7 +21532,7 @@ function scanXMcpHeaderDeclarations(inputSchema) {
       const prior = seenLower.get(lower);
       if (prior !== void 0) return `x-mcp-header '${raw}' is not case-insensitively unique (also declared as '${prior}')`;
       seenLower.set(lower, raw);
-      declarations.push({
+      declarations2.push({
         path,
         headerName: raw,
         type
@@ -21319,11 +21560,11 @@ function scanXMcpHeaderDeclarations(inputSchema) {
   };
   return numberFault === void 0 ? {
     valid: true,
-    declarations
+    declarations: declarations2
   } : {
     valid: false,
     reason: numberFault,
-    declarations
+    declarations: declarations2
   };
 }
 var NON_REACHABLE_SUBSCHEMA_KEYWORDS = [
@@ -21394,9 +21635,9 @@ function valueAtPath(root, path) {
   }
   return node2;
 }
-function buildMcpParamHeaders(declarations, args) {
+function buildMcpParamHeaders(declarations2, args) {
   const out = {};
-  for (const decl of declarations) {
+  for (const decl of declarations2) {
     const raw = valueAtPath(args, decl.path);
     if (raw === void 0 || raw === null) continue;
     const stringValue = mcpParamPrimitiveToString(raw);
@@ -34851,6 +35092,61 @@ var StdioClientTransport = class {
   }
 };
 
+// polyfills/events/core/src/bundle/local-opening.ts
+var LocalOpening = class {
+  #pipe;
+  #cancelled = false;
+  own(pipe2) {
+    this.#pipe = pipe2;
+  }
+  async cancel() {
+    this.#cancelled = true;
+    await this.#dispose();
+  }
+  async #dispose() {
+    const pipe2 = this.#pipe;
+    this.#pipe = void 0;
+    await pipe2?.close().catch(() => {
+    });
+  }
+  async run(timeoutMs, open2) {
+    this.#cancelled = false;
+    const until = performance.now() + timeoutMs;
+    try {
+      try {
+        await open2("auto", timeoutMs);
+      } catch (error2) {
+        await this.#dispose();
+        const remaining = Math.floor(until - performance.now());
+        if (this.#cancelled || remaining <= 0 || !(error2 instanceof Error) || !("code" in error2) || error2.code !== "ERA_NEGOTIATION_FAILED" || !error2.message.startsWith("Version negotiation failed: the connection closed during the server/discover probe")) throw error2;
+        await open2("legacy", remaining);
+      }
+      if (this.#cancelled) throw Error("The connection was closed during startup.");
+      this.#pipe = void 0;
+    } finally {
+      if (this.#pipe) await this.#dispose();
+    }
+  }
+};
+function watchCapabilities(transport2, capture) {
+  let inner = transport2.onmessage;
+  Object.defineProperty(transport2, "onmessage", {
+    configurable: true,
+    get() {
+      const bound = inner;
+      if (!bound) return void 0;
+      return (msg, extra) => {
+        const caps = msg.result?.capabilities;
+        if (caps && typeof caps === "object" && !Array.isArray(caps)) capture(caps);
+        bound(msg, extra);
+      };
+    },
+    set(fn) {
+      inner = fn;
+    }
+  });
+}
+
 // polyfills/skills/core/src/upstream.ts
 function isHttp(cfg) {
   return typeof cfg.url === "string";
@@ -34953,8 +35249,10 @@ async function runHeadersHelper(helper, name, url2, env = process.env) {
 }
 function fingerprintOf(cfg) {
   const id = isHttp(cfg) ? { url: cfg.url } : { command: cfg.command, args: cfg.args ?? [], cwd: cfg.cwd ?? null };
-  return createHash6("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 24);
+  return createHash8("sha256").update(JSON.stringify(id)).digest("hex").slice(0, 24);
 }
+var LocalTransport = class extends StdioClientTransport {
+};
 var Connection = class {
   label;
   cfg;
@@ -34965,6 +35263,7 @@ var Connection = class {
   error;
   needsSignIn = false;
   #rawCaps;
+  #opening = new LocalOpening();
   #closed = false;
   #timeoutMs = 1e4;
   constructor(label, cfg, options) {
@@ -34981,31 +35280,6 @@ var Connection = class {
   get connected() {
     return !!this.client && !this.#closed;
   }
-  /**
-   * Reads the capabilities straight off the server's own answers (`initialize` or
-   * `server/discover`): the SDK keeps only the keys it knows, and an extension's
-   * settings are not among them. Each read of `onmessage` returns a wrapper bound to
-   * the handler set at that moment, so the SDK can read and chain its handlers.
-   */
-  #watchCapabilities(transport2) {
-    let inner;
-    Object.defineProperty(transport2, "onmessage", {
-      configurable: true,
-      get: () => {
-        const bound = inner;
-        if (!bound) return void 0;
-        return (msg, extra) => {
-          const caps = msg.result?.capabilities;
-          if (caps && typeof caps === "object" && !Array.isArray(caps)) this.#rawCaps = caps;
-          bound(msg, extra);
-        };
-      },
-      set: (fn) => {
-        inner = fn;
-      }
-    });
-    return transport2;
-  }
   async connect(timeoutMs) {
     this.#timeoutMs = timeoutMs;
     this.error = void 0;
@@ -35016,6 +35290,10 @@ var Connection = class {
       if (isHttp(cfg)) {
         headers = { ...cfg.headers ?? {}, ...cfg.headersHelper ? await runHeadersHelper(cfg.headersHelper, this.label, cfg.url) : {} };
         secrets2.add(...Object.values(headers));
+      }
+      if (!isHttp(cfg)) {
+        await this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, headers, remaining));
+        return;
       }
       try {
         await this.#open("auto", headers, timeoutMs);
@@ -35033,7 +35311,7 @@ var Connection = class {
   async #open(mode, headers, timeoutMs) {
     const client = new Client({ ...this.options.client }, { capabilities: {}, versionNegotiation: { mode } });
     const cfg = this.cfg;
-    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) }) : new StdioClientTransport({
+    const transport2 = isHttp(cfg) ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: boundedFetch(MAX_RESPONSE_BYTES, patientFetch(this.options.fetch)) }) : new LocalTransport({
       command: cfg.command,
       args: cfg.args ?? [],
       // Not this process's whole environment: the small set the MCP SDK passes by
@@ -35043,21 +35321,23 @@ var Connection = class {
       stderr: "ignore",
       maxBufferSize: 2 * MAX_RESPONSE_BYTES
     });
+    if (!isHttp(cfg)) this.#opening.own(transport2);
     let timer;
     this.#rawCaps = void 0;
+    watchCapabilities(transport2, (caps) => {
+      this.#rawCaps = caps;
+    });
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new LocalError2(`no answer within ${timeoutMs} ms`)), timeoutMs);
+    });
     try {
-      await Promise.race([
-        client.connect(this.#watchCapabilities(transport2)),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new LocalError2(`no answer within ${timeoutMs} ms`)), timeoutMs);
-        })
-      ]);
+      await Promise.race([client.connect(transport2), deadline]);
       this.client = client;
       this.#closed = false;
       client.onclose = () => {
         this.#closed = true;
       };
-      if (!this.#rawCaps && (this.revision ?? "") >= "2026-07-28") await client.discover().catch(() => void 0);
+      if (!this.#rawCaps && (this.revision ?? "") >= "2026-07-28") await Promise.race([client.discover().catch(() => void 0), deadline]);
     } catch (e) {
       await client.close().catch(() => {
       });
@@ -35068,6 +35348,7 @@ var Connection = class {
   }
   async close() {
     this.#closed = true;
+    await this.#opening.cancel();
     await this.client?.close().catch(() => {
     });
   }
@@ -35097,9 +35378,9 @@ var Connection = class {
 import { randomBytes as randomBytes3 } from "node:crypto";
 
 // polyfills/skills/codex/src/stubs.ts
-import { createHash as createHash7, randomUUID as randomUUID5 } from "node:crypto";
+import { createHash as createHash9, randomUUID as randomUUID5 } from "node:crypto";
 import { lstatSync as lstatSync5, mkdirSync as mkdirSync9, readdirSync as readdirSync5, readFileSync as readFileSync11, renameSync as renameSync7, rmdirSync as rmdirSync3, rmSync as rmSync4, statSync as statSync7, unlinkSync as unlinkSync3, writeFileSync as writeFileSync7 } from "node:fs";
-import { dirname as dirname8, join as join15 } from "node:path";
+import { dirname as dirname9, join as join16 } from "node:path";
 var MAX_STUBS = 100;
 var MARKER = ".agentpolyfill-skills";
 var markerText = (st) => `AgentPolyfill Skills stub folder v1
@@ -35116,7 +35397,7 @@ function holds(writer) {
 function marked(root) {
   const st = lstatSync5(root, { bigint: true, throwIfNoEntry: false });
   if (!st?.isDirectory()) return false;
-  const marker2 = join15(root, MARKER);
+  const marker2 = join16(root, MARKER);
   if (!lstatSync5(marker2, { throwIfNoEntry: false })?.isFile()) return false;
   try {
     return readFileSync11(marker2, "utf8") === markerText(st);
@@ -35126,7 +35407,7 @@ function marked(root) {
   }
 }
 function lock(root) {
-  const dir = join15(root, ".lock");
+  const dir = join16(root, ".lock");
   for (let i = 0; i < 40; i++) {
     try {
       mkdirSync9(dir);
@@ -35153,7 +35434,7 @@ function removeStubFolder(root, canWrite = true) {
   if (!holds(canWrite) || !marked(root)) return false;
   const unlock = lock(root);
   if (!unlock) return false;
-  const retired = join15(dirname8(root), `.skills-${randomUUID5()}`);
+  const retired = join16(dirname9(root), `.skills-${randomUUID5()}`);
   try {
     if (!holds(canWrite) || !marked(root)) {
       unlock();
@@ -35226,14 +35507,14 @@ function directoryText(label, skillName, dir, skillUri) {
 }
 
 // polyfills/skills/antigravity/src/stubs.ts
-import { createHash as createHash8, randomBytes as randomBytes4 } from "node:crypto";
+import { createHash as createHash10, randomBytes as randomBytes4 } from "node:crypto";
 import { lstatSync as lstatSync6, mkdirSync as mkdirSync10, readdirSync as readdirSync6, readFileSync as readFileSync13, renameSync as renameSync8, rmdirSync as rmdirSync4, rmSync as rmSync5, statSync as statSync8, writeFileSync as writeFileSync8 } from "node:fs";
-import { join as join17 } from "node:path";
+import { join as join18 } from "node:path";
 
 // polyfills/skills/antigravity/src/config.ts
 import { readFileSync as readFileSync12 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { join as join16 } from "node:path";
+import { join as join17 } from "node:path";
 
 // polyfills/events/antigravity/src/events-family.ts
 var eventsFamily = defineFamily({
@@ -35262,7 +35543,7 @@ var NAME = "mcp-skills";
 var SERVER = "mcp-skills_skills";
 var VERSION2 = "0.1.2";
 var homeOf = (env) => env.HOME || homedir2();
-var configPath2 = (env) => join16(homeOf(env), ".gemini", "config", "mcp_config.json");
+var configPath2 = (env) => join17(homeOf(env), ".gemini", "config", "mcp_config.json");
 var isOff = (env, store) => /^(1|true|yes|on)$/i.test(env.MCP_SKILLS_DISABLED ?? "") || store.settings().off === true;
 var object3 = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var strings = (v) => object3(v) && Object.values(v).every((x) => typeof x === "string");
@@ -35270,7 +35551,7 @@ var SIGN_IN = "it needs Antigravity's own sign-in, which this plugin cannot use;
 function includePlugins(store, settings) {
   if ("plugins" in settings) return settings.plugins !== false;
   try {
-    const value = JSON.parse(readFileSync12(join16(store.dir, "settings.json"), "utf8"));
+    const value = JSON.parse(readFileSync12(join17(store.dir, "settings.json"), "utf8"));
     return object3(value) && value.plugins !== false;
   } catch (e) {
     return e.code === "ENOENT";
@@ -35365,13 +35646,13 @@ function serverTable(personal, plugins, settings = {}, self = SERVER) {
 // polyfills/skills/antigravity/src/stubs.ts
 var plain2 = (s, max) => plain(secrets2.scrub(plain(s, 1e6)), max);
 var SHAPE = /^mcp-skills-served--[a-z0-9][a-z0-9_-]{0,19}-[0-9a-f]{6}--[0-9a-f]{16}$/;
-var hash = (s, n) => createHash8("sha256").update(s).digest("hex").slice(0, n);
+var hash = (s, n) => createHash10("sha256").update(s).digest("hex").slice(0, n);
 var full = { prefix: "mcp-skills-served", plugin: NAME, server: SERVER };
 var prefix = (label, id) => `${id.prefix}--${label.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, id === full ? 20 : 12)}-${hash(label, 6)}--`;
 var stubName = (label, uri, id = full) => `${prefix(label, id)}${hash(uri, 16)}`;
-var stubRootOf = (home) => join17(home, ".gemini", "config", "skills");
+var stubRootOf = (home) => join18(home, ".gemini", "config", "skills");
 function withStubLock(state, write) {
-  const dir = join17(state, "stubs.lock");
+  const dir = join18(state, "stubs.lock");
   for (let i = 0; i < 40; i++) {
     try {
       mkdirSync10(dir, { mode: 448 });
@@ -35420,8 +35701,8 @@ ${st.dev}:${st.ino}
 `;
 function marked2(dir) {
   const stat = lstatSync6(dir, { bigint: true, throwIfNoEntry: false });
-  if (!stat?.isDirectory() || !lstatSync6(join17(dir, marker), { throwIfNoEntry: false })?.isFile()) return false;
-  return readFileSync13(join17(dir, marker), "utf8") === markerText2(stat);
+  if (!stat?.isDirectory() || !lstatSync6(join18(dir, marker), { throwIfNoEntry: false })?.isFile()) return false;
+  return readFileSync13(join18(dir, marker), "utf8") === markerText2(stat);
 }
 function syncStubs(root, listed, keep = /* @__PURE__ */ new Set(), id = full) {
   if (id.canWrite && !id.canWrite()) return { written: 0, removed: 0, omitted: 0 };
@@ -35429,8 +35710,8 @@ function syncStubs(root, listed, keep = /* @__PURE__ */ new Set(), id = full) {
   const st = lstatSync6(root, { throwIfNoEntry: false });
   if (st && (!st.isDirectory() || st.isSymbolicLink())) throw new Error("the skills root is not a real directory");
   mkdirSync10(root, { recursive: true });
-  const existing = readdirSync6(root).filter((n) => shape.test(n) && (id === full || marked2(join17(root, n))));
-  const kept = existing.filter((n) => lstatSync6(join17(root, n)).isDirectory() && [...keep].some((label) => n.startsWith(prefix(label, id)))).sort().slice(0, MAX_STUBS);
+  const existing = readdirSync6(root).filter((n) => shape.test(n) && (id === full || marked2(join18(root, n))));
+  const kept = existing.filter((n) => lstatSync6(join18(root, n)).isDirectory() && [...keep].some((label) => n.startsWith(prefix(label, id)))).sort().slice(0, MAX_STUBS);
   const all = listed.filter((l) => !l.declined && rootOf(l.entry.uri));
   const shown2 = all.slice(0, Math.max(0, MAX_STUBS - kept.length));
   const wanted = /* @__PURE__ */ new Set([...kept, ...shown2.map((l) => stubName(l.label, l.entry.uri, id))]);
@@ -35438,39 +35719,39 @@ function syncStubs(root, listed, keep = /* @__PURE__ */ new Set(), id = full) {
   for (const l of shown2) {
     const name = stubName(l.label, l.entry.uri, id);
     if (!shape.test(name)) continue;
-    const dir = join17(root, name);
+    const dir = join18(root, name);
     const d = lstatSync6(dir, { throwIfNoEntry: false });
     if (id !== full && d && !marked2(dir)) continue;
     if (d && (!d.isDirectory() || d.isSymbolicLink())) rmSync5(dir, { force: true });
     mkdirSync10(dir, { recursive: true, mode: 448 });
     if (id !== full && !d) {
       const stat = lstatSync6(dir, { bigint: true });
-      writeFileSync8(join17(dir, marker), markerText2(stat), { flag: "wx", mode: 384 });
+      writeFileSync8(join18(dir, marker), markerText2(stat), { flag: "wx", mode: 384 });
     }
-    const file2 = join17(dir, "SKILL.md"), text = renderStub(l, id);
+    const file2 = join18(dir, "SKILL.md"), text = renderStub(l, id);
     try {
       if (!lstatSync6(file2).isSymbolicLink() && readFileSync13(file2, "utf8") === text) continue;
     } catch {
     }
-    const tmp = join17(dir, `.SKILL.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`);
+    const tmp = join18(dir, `.SKILL.${process.pid}.${randomBytes4(4).toString("hex")}.tmp`);
     writeFileSync8(tmp, text, { mode: 384 });
     renameSync8(tmp, file2);
     written++;
   }
   for (const name of existing) if (!wanted.has(name)) {
     if (id === full) {
-      rmSync5(join17(root, name), { recursive: true, force: true });
+      rmSync5(join18(root, name), { recursive: true, force: true });
       removed++;
-    } else if (removeStubFolder(join17(root, name), id.canWrite)) removed++;
+    } else if (removeStubFolder(join18(root, name), id.canWrite)) removed++;
   }
   return { written, removed, omitted: all.length - shown2.length };
 }
 
 // polyfills/skills/antigravity/src/held.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { mkdirSync as mkdirSync11, readFileSync as readFileSync14 } from "node:fs";
-import { join as join18 } from "node:path";
-var fileOf = (dir, conversationId2) => join18(dir, "held", `${createHash9("sha256").update(conversationId2).digest("hex")}.json`);
+import { join as join19 } from "node:path";
+var fileOf = (dir, conversationId2) => join19(dir, "held", `${createHash11("sha256").update(conversationId2).digest("hex")}.json`);
 function heldServers(dir, conversationId2) {
   try {
     const v = JSON.parse(readFileSync14(fileOf(dir, conversationId2), "utf8")).servers;
@@ -35482,13 +35763,13 @@ function heldServers(dir, conversationId2) {
 function recordHeld(dir, conversationId2, server) {
   if (!conversationId2) return;
   const servers = [.../* @__PURE__ */ new Set([...heldServers(dir, conversationId2), server])];
-  mkdirSync11(join18(dir, "held"), { recursive: true, mode: 448 });
+  mkdirSync11(join19(dir, "held"), { recursive: true, mode: 448 });
   writePrivate(fileOf(dir, conversationId2), JSON.stringify({ servers }));
 }
 
 // polyfills/skills/antigravity/src/approval.ts
 import { readFileSync as readFileSync15 } from "node:fs";
-import { join as join19 } from "node:path";
+import { join as join20 } from "node:path";
 var MATCHER = "mcp_+mcp[-_]skills_skills[_/.](load_skill|read_skill_file|list_skill_directory)";
 var matchesTool = (name) => new RegExp(`^(?:${MATCHER})$`).test(name);
 var CLIENT = { name: "mcp-skills-antigravity", version: VERSION2 };
@@ -35510,12 +35791,12 @@ async function versionOf(server, entry2, fingerprint) {
   return { approval, digest: entryDigest(server, entry2, fingerprint), hash: hash2 };
 }
 function shareEntry(dir, server, entry2, fingerprint) {
-  writePrivate(join19(dir, `entry-${digestOf({ server, uri: entry2.uri })}.json`), JSON.stringify({ server, fingerprint, entry: entry2 }));
+  writePrivate(join20(dir, `entry-${digestOf({ server, uri: entry2.uri })}.json`), JSON.stringify({ server, fingerprint, entry: entry2 }));
 }
 function preparedEntry(dir, server, uri, fingerprint) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync15(join19(dir, `entry-${digestOf({ server, uri })}.json`), "utf8"));
+    raw = JSON.parse(readFileSync15(join20(dir, `entry-${digestOf({ server, uri })}.json`), "utf8"));
   } catch {
     throw new LocalError2("the hook did not share the skill version for this call");
   }
@@ -35525,7 +35806,7 @@ function preparedEntry(dir, server, uri, fingerprint) {
 }
 function nestedIn(dir, server, uri) {
   try {
-    const entries = JSON.parse(readFileSync15(join19(dir, "catalog.json"), "utf8"));
+    const entries = JSON.parse(readFileSync15(join20(dir, "catalog.json"), "utf8"));
     if (!Array.isArray(entries)) return;
     for (const l of entries) {
       const checked = checkEntry(l?.entry);
@@ -35623,6 +35904,7 @@ var App = class {
   #off = false;
   #omitted = 0;
   #started;
+  #checks = new SkillChecks();
   constructor(o) {
     this.#o = o;
     this.store = o.store;
@@ -35659,39 +35941,47 @@ var App = class {
   start() {
     return this.#started ??= this.#start();
   }
-  async #start() {
-    if (isOff(this.#o.env, this.store)) {
-      await this.standDown();
-      return;
-    }
+  #start() {
+    if (isOff(this.#o.env, this.store)) return this.standDown();
     this.#table = this.#read(this.#pluginNames);
     this.unavailable.push(...Object.entries(this.#table.skipped).map(([name, why]) => ({ name, why })));
     const known = this.store.known();
-    await Promise.all(Object.entries(this.#table.servers).map(async ([name, cfg]) => {
-      const fingerprint = this.#fingerprint(name, cfg), k = known[name];
-      if (k && !k.declares && k.fingerprint === fingerprint && this.#now() - k.at < 864e5) {
-        this.skipped.push(name);
+    for (const name of Object.keys(this.#table.servers)) this.#checks.eligible.add(name);
+    return Promise.all([...this.#checks.eligible].map((name) => this.#checks.run(name, () => this.#probe(name, known[name])))).then(() => {
+      if (!this.#off) this.#sync();
+    });
+  }
+  async #probe(name, known) {
+    const cfg = this.#table.servers[name];
+    if (!cfg || this.#off) return;
+    const fingerprint = discoveryKey([this.#fingerprint(name, cfg), cfg]);
+    if (this.#checks.retry.blocked(name, fingerprint, this.#now())) return;
+    this.#checks.clearNotes(name, this);
+    if (known && !known.declares && known.fingerprint === fingerprint && this.#now() >= known.at && this.#now() - known.at < RECHECK_MS) {
+      this.#checks.retry.miss(name, fingerprint, known.at);
+      this.skipped.push(name);
+      return;
+    }
+    const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
+    try {
+      await c.connect(8e3);
+      if (this.#off || JSON.stringify(this.#table.servers[name]) !== JSON.stringify(cfg)) return c.close();
+      const d = declarationOf(c);
+      this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
+      if (!d.declared) {
+        this.#checks.retry.miss(name, fingerprint, this.#now());
+        if (d.reason) this.unavailable.push({ name, why: d.reason });
+        else this.without.push(name);
+        await c.close();
         return;
       }
-      const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
-      try {
-        await c.connect(8e3);
-        const d = declarationOf(c);
-        this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
-        if (!d.declared) {
-          if (d.reason) this.unavailable.push({ name, why: d.reason });
-          else this.without.push(name);
-          await c.close();
-          return;
-        }
-        this.conns.set(name, c);
-        await this.#list(name);
-      } catch (e) {
-        this.unavailable.push({ name, why: c.error ?? describeError(e) });
-        if (!this.conns.has(name)) await c.close();
-      }
-    }));
-    this.#sync();
+      this.#checks.retry.clear(name);
+      this.conns.set(name, c);
+      await this.#list(name);
+    } catch (e) {
+      this.unavailable.push({ name, why: c.error ?? describeError(e) });
+      if (!this.conns.has(name)) await c.close();
+    }
   }
   async #list(name) {
     const r = await this.catalog.list(name);
@@ -35699,7 +35989,7 @@ var App = class {
   }
   #sync() {
     try {
-      writePrivate(join20(this.store.dir, "catalog.json"), JSON.stringify(this.catalog.listed().map(({ label, entry: entry2 }) => ({ label, entry: entry2 }))));
+      writePrivate(join21(this.store.dir, "catalog.json"), JSON.stringify(this.catalog.listed().map(({ label, entry: entry2 }) => ({ label, entry: entry2 }))));
       const keep = new Set(this.unavailable.filter((u) => this.#table.servers[u.name]).map((u) => u.name));
       this.#omitted = withStubLock(this.store.dir, () => syncStubs(this.#o.stubRoot, this.#off ? [] : this.offered, this.#off ? /* @__PURE__ */ new Set() : keep, this.#o.stubs)).omitted;
     } catch (e) {
@@ -35736,34 +36026,47 @@ var App = class {
   }
   async call(tool, args, grant) {
     try {
-      await this.start();
+      const started = this.start();
+      if (tool !== "list_skills" && typeof args.server === "string") await this.#checks.pending.get(args.server);
+      if (this.#off) await started;
       if (this.#off || isOff(this.#o.env, this.store)) {
         await this.standDown();
         throw new LocalError2(this.store.identity.pluginName + " is turned off");
       }
       if (tool === "list_skills") {
-        if (this.#pluginNames.size) {
-          this.#table = this.#read();
-          for (const name2 of this.#pluginNames) {
-            const c2 = this.conns.get(name2);
-            if (c2 && !this.#table.servers[name2]) {
-              this.conns.delete(name2);
-              this.catalog.forget(name2);
-              for (const host2 of this.#threads.values()) host2.forget(name2);
-              await c2.close();
+        const only = typeof args.server === "string" && args.server ? args.server : void 0;
+        this.#table = this.#read(this.#pluginNames);
+        for (const name2 of Object.keys(this.#table.servers)) this.#checks.eligible.add(name2);
+        for (const name2 of this.#checks.eligible) {
+          const c2 = this.conns.get(name2);
+          if (c2 && JSON.stringify(c2.cfg) !== JSON.stringify(this.#table.servers[name2])) {
+            this.conns.delete(name2);
+            this.catalog.forget(name2);
+            for (const host2 of this.#threads.values()) host2.forget(name2);
+            await c2.close();
+          }
+          if (!this.#table.servers[name2]) {
+            this.#checks.eligible.delete(name2);
+            this.#checks.clearNotes(name2, this);
+          }
+        }
+        let returned = false;
+        const pending = await this.#checks.list(only, async (name2) => {
+          const last = this.#listedAt.get(name2);
+          if (!this.conns.has(name2)) await this.#probe(name2);
+          else if (!last || this.#now() - last.at >= Math.max(last.ttl, 1e4)) {
+            try {
+              await this.#ensure(name2);
+              await this.#list(name2);
+            } catch (error2) {
+              this.unavailable.push({ name: name2, why: describeError(error2) });
             }
           }
-        }
-        for (const name2 of this.conns.keys()) {
-          if (typeof args.server === "string" && args.server && args.server !== name2) continue;
-          const last = this.#listedAt.get(name2);
-          if (!last || this.#now() - last.at >= Math.max(last.ttl, 1e4)) {
-            await this.#ensure(name2);
-            await this.#list(name2);
-          }
-        }
-        this.#sync();
-        return { text: secrets2.scrub(this.status(typeof args.server === "string" ? args.server : void 0)) };
+          if (returned && !this.#off) this.#sync();
+        });
+        returned = true;
+        if (!this.#off) this.#sync();
+        return { text: secrets2.scrub(partialStatus(this.status(only), pending)) };
       }
       if (!["load_skill", "read_skill_file", "list_skill_directory"].includes(tool)) throw new LocalError2("unknown tool");
       const server = textArg(args, "server"), uri = textArg(args, tool === "load_skill" ? "uri" : "skill");
@@ -35825,18 +36128,19 @@ var App = class {
       for (const r of this.catalog.refused(name)) out.push(`- left out: ${r.reason}`);
     }
     for (const u of this.unavailable) if (!only || only === u.name) out.push(`Not used: ${JSON.stringify(u.name)}: ${u.why}.`);
-    if (this.without.length) out.push(`No Skills extension: ${this.without.join(", ")}.`);
-    if (this.skipped.length) out.push(`No Skills extension when checked within a day: ${this.skipped.join(", ")}.`);
+    if (!only && this.without.length) out.push(`No Skills extension: ${this.without.join(", ")}.`);
+    if (!only && this.skipped.length) out.push(`No Skills extension on the last check: ${this.skipped.join(", ")}.`);
     if (this.#omitted) out.push(`${this.#omitted} past the 100-stub limit; load them by server and URI.`);
     return out.join("\n") || "None of your configured MCP servers serves skills.";
   }
   async stop() {
+    this.#off = true;
     await Promise.all([...this.conns.values()].map((c) => c.close()));
   }
 };
 
 // polyfills/skills/antigravity/src/bundle-table.ts
-import { dirname as dirname9, join as join21 } from "node:path";
+import { dirname as dirname10, join as join22 } from "node:path";
 function bundleTable(owners, surface = "unknown") {
   const merged = mergeServerTables(owners.map((owner) => {
     const servers = Object.fromEntries(Object.entries(owner.servers).map(([key, value]) => [key.slice(owner.name.length + 1), value]));
@@ -35845,8 +36149,8 @@ function bundleTable(owners, surface = "unknown") {
     for (const cfg of Object.values(table.servers)) if ("command" in cfg && cfg.env) {
       cfg.env = { ...cfg.env };
       delete cfg.env.PLUGIN_DATA;
-      if (surface === "app" || surface === "cli") cfg.env.PLUGIN_DATA = join21(
-        dirname9(dirname9(owner.configFile)),
+      if (surface === "app" || surface === "cli") cfg.env.PLUGIN_DATA = join22(
+        dirname10(dirname10(owner.configFile)),
         surface === "app" ? "antigravity" : "antigravity-cli",
         "plugin_data",
         owner.name
@@ -35971,7 +36275,7 @@ function skillsService(owner, dir, folder) {
           const active = () => runtime && signature(current(runtime.call), runtime.call.surface) === stamp;
           const liveTable = () => active() ? source.table : bundleTable([]).table;
           const group = kit.copySettings(folder).combine ? "shared" : "plugin-" + owner;
-          const lock2 = bundleHost.localLock(join22(dirname10(dirname10(dir)), "stub-writers", group), "Skills stub writer");
+          const lock2 = bundleHost.localLock(join23(dirname11(dirname11(dir)), "stub-writers", group), "Skills stub writer");
           const stubs = { plugin: owner, server: serverName, prefix: "skills-copy-" + digestOf(group).slice(0, 12) };
           const app = new App({
             env: process.env,
@@ -36016,16 +36320,16 @@ async function run2(entry2, argv) {
     handlers: () => ({}),
     serveOwners: async () => ({ text: "Skills is unavailable.", isError: true })
   });
-  const owner = location.owner, dir = join22(location.base, "owners", owner);
-  const service = skillsService(owner, dir, dirname10(entry2));
+  const owner = location.owner, dir = join23(location.base, "owners", owner);
+  const service = skillsService(owner, dir, dirname11(entry2));
   if (argv.includes("--hook") && argv.includes("resource")) {
     const parent = hostProcess(), input = await bundleHost.readHookInput();
     const view = kit.bundleView(entry2, parent.attended || bundleHost.surfaceOf(input?.transcriptPath) === "app", process.env, parent.pid);
     const id = bundleHost.conversationId(input?.conversationId);
     await kit.hook(service, view, "gate", input, parent.attended, async () => {
     });
-    const eligible = id && view?.self.permitted && !existsSync9(join22(view.base, "workspace-full", id));
-    const output = eligible && input?.toolCall?.name === "read_resource" && existsSync9(join22(dir, "held")) ? crossServerRead(input, new Store(dir), process.env, () => bundleTable(view.copies.filter((c) => c.permitted && (c.owner === owner || c.combine && view.self.combine)).map((c) => ownerScope(view, c))).table) : void 0;
+    const eligible = id && view?.self.permitted && !existsSync9(join23(view.base, "workspace-full", id));
+    const output = eligible && input?.toolCall?.name === "read_resource" && existsSync9(join23(dir, "held")) ? crossServerRead(input, new Store(dir), process.env, () => bundleTable(view.copies.filter((c) => c.permitted && (c.owner === owner || c.combine && view.self.combine)).map((c) => ownerScope(view, c))).table) : void 0;
     process.stdout.write(JSON.stringify(output ?? LET_BE) + "\n");
     return;
   }

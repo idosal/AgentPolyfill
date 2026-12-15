@@ -12,7 +12,7 @@
     {
       "from": "bundle/bundled.js",
       "to": "bundled.js",
-      "sha256": "b49e18a1d672418c944b8938e9d082a019f81074aa10d96f70babb7084bc3dc7"
+      "sha256": "1dfadf286e591e236dbaf532c57e4e38dcc54b2b847f45abe86059fbcc363ade"
     },
     {
       "from": "bundle/renderer/helper.mjs",
@@ -57,12 +57,12 @@
     {
       "from": "bundle/renderer/playwright/lib/coreBundle.js",
       "to": "renderer/playwright/lib/coreBundle.js",
-      "sha256": "874451b4e7acf90cda4330be42db2259c9e5036c22150f18016f04768434234c"
+      "sha256": "c9fd1d062a41bf21c33182b234fefdc0b8d95ec4bbb5e943101ad4813842cebc"
     },
     {
       "from": "bundle/renderer/playwright/lib/utilsBundle.js",
       "to": "renderer/playwright/lib/utilsBundle.js",
-      "sha256": "897440163be29ea4c73c6203ce2fc244aebb2916839d37b8591a94b72d929a0a"
+      "sha256": "148a38e412621f0ebc3e76d3caa866cf2c40ee067b71e25a67a51edf93dff739"
     },
     {
       "from": "bundle/renderer/playwright/lib/utilsBundle.js.LICENSE",

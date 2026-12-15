@@ -8,6 +8,7 @@ lists the supported hosts and explains how each one collects approval and task i
 | File | What it is |
 |---|---|
 | `src/connection.ts` | A connection of the polyfill's own to one server, on revision 2026-07-28, declaring the extension on every request. `tools/call` and `tasks/*` are framed here, because MCP SDK 2.4.0 rejects a task result; over Streamable HTTP they carry `Mcp-Name: <taskId>`. |
+| `src/catalog.ts` | Per-connection Tasks and Files tool lists. Overlapping reads share work. A positive server TTL is capped at 30 seconds. Change notifications invalidate the list. Approval always triggers a fresh comparison of the selected definition. |
 | `src/protocol.ts` | The wire shapes, and the checks made on everything a server sends. |
 | `src/runner.ts` | Polls open tasks at the server's interval until each is terminal or cancelled, and says when a task finishes, vanishes, expires or asks for input. |
 | `src/store.ts` | Each session's tasks on disk, private to the user. |

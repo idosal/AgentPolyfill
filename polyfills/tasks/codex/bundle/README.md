@@ -14,7 +14,8 @@ When the full MCP Tasks plugin is enabled, it handles Tasks.
 
 The helper polls running tasks and uses `codex queue --resume` to notify a local session.
 If you set `MCP_TASKS_CODEX_REMOTE`, the queue command uses that Codex app server.
-In a resumed session, calling `list_tasks` resumes polling on the next Tasks connection.
+A trusted Codex SessionStart hook can reconnect pending tasks when you resume the thread.
+Without the hook, call `list_tasks` to resume polling. A hook never approves or starts a task.
 
 The helper writes these files under `CODEX_HOME`, which defaults to `~/.codex`.
 

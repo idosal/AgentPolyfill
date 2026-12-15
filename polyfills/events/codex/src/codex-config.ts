@@ -31,7 +31,8 @@ export type ReadOptions = {
     /** The Codex helper can include installed plugins. Other hosts use just the personal configuration. */
     pluginScope?: Plugin | 'all';
     inventoryRows?: unknown[] | 'stdio';
-    httpEnv?: NodeJS.ProcessEnv;
+    origins?: Map<string, string>;
+    upstreamEnv?: NodeJS.ProcessEnv;
 };
 
 /** Codex's home: CODEX_HOME, else ~/.codex. */
@@ -151,14 +152,14 @@ export function readCodexServers(env: NodeJS.ProcessEnv = process.env, log: (s: 
     }
     const configured = config?.mcp_servers ?? config?.mcpServers ?? config?.servers;
     const personal = isTable(configured) ? configured : {};
-    const plugins = o.pluginScope && !override ? pluginServers(home, env, personal, owner, o.inventoryRows) : {};
+    const plugins = o.pluginScope && !override ? pluginServers(home, env, personal, owner, o.inventoryRows, o.origins, o.upstreamEnv) : {};
     // A personal entry, including an explicit disable, reserves the name.
     for (const name of Object.keys(personal)) delete plugins[name];
     const table = owner ? plugins : { ...plugins, ...personal };
     const base = override ? dirname(path) : home;
     for (const [name, value] of Object.entries(table)) {
         if (!SERVER_NAME.test(name) || !isTable(value) || (o.pluginScope && launcherFile(value))) continue;
-        const r = parseServer(name, value, typeof value.url === 'string' ? o.httpEnv ?? env : env, base, Object.hasOwn(plugins, name));
+        const r = parseServer(name, value, o.upstreamEnv ?? env, base, Object.hasOwn(plugins, name));
         if (!r) continue;
         if ('skip' in r) out.skipped[name] = r.skip;
         else out.servers[name] = r;

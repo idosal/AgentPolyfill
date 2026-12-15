@@ -21,6 +21,7 @@ export async function inspect(c, full) {
     if (full) command(c.bin, ['plugin', 'install', join(repo, 'polyfills/events/antigravity/plugin')]);
     const inventory = rows(c);
     c.unique('plugin', inventory.map(r => r.name));
+    if (!full && inventory.some(r => r.name === 'mcp-events' && r.enabled)) c.problem('full Events remained enabled after removal');
     const row = inventory.find(r => r.name === owner && r.enabled);
     if (!row) throw Error(JSON.stringify(inventory));
     c.unique('server', row.mcpServers);
@@ -37,4 +38,8 @@ export async function inspect(c, full) {
     }
     if (full) c.full(takeover, await list(inventory.find(r => r.name === 'mcp-events' && r.enabled), 'events', 'cli'), tools.events);
     c.unique('tool', all);
+}
+
+export function restore(c) {
+    command(c.bin, ['plugin', 'uninstall', 'mcp-events']);
 }

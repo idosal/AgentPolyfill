@@ -1,6 +1,6 @@
 # MCP Apps in Pi
 
-Type `/mcp-app` to open the latest app from a running or completed MCP tool call. Pi first asks to inspect the app on that server. Before the app
+Type `/mcp-app` to choose an app from a running or completed MCP tool call. Pi first asks to inspect the app on that server. Before the app
 opens, a second prompt names the tool whose input and result the app will receive,
 the server whose resources it can list and read, and any permitted external
 destinations. Declining either prompt leaves you in the conversation.
@@ -19,10 +19,7 @@ pi install git:github.com/idosal/AgentPolyfill@pi-mcp-apps-v0.1.1
 The tagged Git package includes the browser driver and prebuilt Rust cell workers for macOS and Linux on arm64 and x64, and Windows on x64. Pi selects its worker automatically. It requires a Node build of Pi listed under Compatibility and a local Chrome or Chromium browser. If you already use the full AgentPolyfill bundle, follow the bundle setup below.
 
 **Full bundle or source checkout.** Install the repository with `pi install git:github.com/idosal/AgentPolyfill`, or use
-`pi install /absolute/path/to/AgentPolyfill` for a local clone. Run `/mcp-app`
-in Pi to see the renderer directory for that installation. From that directory,
-run `npm ci --omit=dev --ignore-scripts`, then restart Pi. From a local clone
-you can run this command from the repository root instead:
+`pi install /absolute/path/to/AgentPolyfill` for a local clone. The root package uses its included portable renderer when the source helper has no dependencies installed. To work on the source renderer, run the following from the repository root and restart Pi.
 
 ```sh
 npm ci --omit=dev --ignore-scripts --prefix polyfills/apps/claude-code/mod/helper
@@ -94,7 +91,12 @@ pi
 ```
 
 Ask Pi to load the shareware game `msdos_DOOM_1993` and open its view.
-You can also open the most recent result with `/mcp-app`.
+Pi displays `/mcp-app <id>` for a specific result. Type `/mcp-app` for the
+picker or `/mcp-app last` to revisit the last view you opened. The viewer
+keeps up to 12 results in memory for the current session. Reopening uses the
+original result without running its tool again. The server, connection and
+app must still match. Pi asks before sharing the result again. Closing the
+session clears the history and the viewer does not save browser state.
 Review the server, its embedded page and the listed external destinations.
 Click the power button on the cover, choose a sound option, and start a new
 game. Use the arrow keys to move and turn, click to fire and press Tab for
@@ -190,7 +192,7 @@ only its declared servers. Pi negotiates Apps on their own connections. The
 package includes the renderer libraries and uses the person's Chrome or Chromium.
 
 For a package called alpha, the viewer tool is `apps_alpha_open_mcp_app`. A
-person can type that name in Pi to open the latest app. The newest participating
+person can type that name in Pi to choose a result or append its ID or `last`. The newest participating
 copy serves the group, with ties decided by package name. Set `"combine": false`
 in `vendor/apps/bundle.json` to serve this package separately. Set `"ask": true`
 to have Pi ask before enabling Apps. A saved **Not now** excludes that package

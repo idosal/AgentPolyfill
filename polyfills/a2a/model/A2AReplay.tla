@@ -9,7 +9,7 @@ Init == /\ pending = 1 /\ phase = "idle" /\ captured = 0
         /\ receipts = {} /\ seen = {}
         /\ effects = [q \in Q |-> 0] /\ mismatched = FALSE
 
-\* One SQLite writer may hold the adapter's fresh-read/send/receipt section.
+\* One answer per handle and question can reserve a send. Only the reservation holds the writer lock.
 \* An old or already-receipted form yields an acknowledgement without a send (stuttering).
 ReadAnswer(q) == /\ phase = "idle" /\ pending = q /\ q \notin receipts
                  /\ phase' = "checked" /\ captured' = q

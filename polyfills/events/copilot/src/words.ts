@@ -50,7 +50,7 @@ export const TOOLS: readonly ToolSpec[] = [
         name: 'list_event_types',
         description:
             'List the event types your MCP servers offer (SEP-3415 Events): name, description, delivery modes and the arguments a watch can filter on. The first call looks at the servers in your Copilot configuration, which takes a few seconds.',
-        parameters: { type: 'object', properties: { server: { type: 'string', description: 'Only this server.' } }, additionalProperties: false },
+        parameters: { type: 'object', properties: { server: { type: 'string', description: 'Only this server.' }, event: { type: 'string', description: 'Exact name for the full schema. Requires server. Use without query or cursor.' }, query: { type: 'string', description: 'Search names and descriptions on discovered pages. Narrow the query if moreMatches is present.' }, cursor: { type: 'string', description: "Use this server's nextCursor for more, or first to restart." } }, additionalProperties: false },
         reads: true
     },
     {

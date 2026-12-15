@@ -12,6 +12,7 @@
 // only the wake (session.send instead of `codex queue`) and what counts as the person writing (a
 // `user.message` with no automation source, instead of a tool call's turn metadata) differ.
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { familyOff } from '../../core/src/bundle/family.ts';
@@ -121,10 +122,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
 
-    // A server that turned out not to offer events is not connected to again in every session (for a
-    // local server that means starting it a second time): the answer is kept for a day, by how the
-    // server is reached. A server a saved watch of this session names is always asked.
-    const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+    const PROBE_TTL_MS = 60_000;
     const probeFile = join(base, 'servers-without-events.json');
     const without: Record<string, number> = (() => {
         try {
@@ -155,6 +153,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
 
     let stopping = false;
     const tableForSession = () => sessionServers(session?.rpc, env, eventsFamily.full, log, scope?.plugin);
+    const rechecks = new EventRechecks(unavailable);
     let discovery: Promise<void> | undefined;
     let discovered = false;
     /** Connects to each server Copilot uses once, and keeps those that offer events. */
@@ -177,13 +176,19 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
             }
             const watched = new Set(savedWatches(id).map((w) => w.server).filter((n): n is string => typeof n === 'string'));
             await Promise.all(
-                Object.entries(table.servers).map(async ([name, cfg]) => {
+                Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, cfg, async (key, defer, retry) => {
+                    if (stopping) return;
+                    if (retry) {
+                        const current = await tableForSession();
+                        if (stopping || (scope && !await scope.allowed()) || JSON.stringify(current.servers[name]) !== JSON.stringify(cfg)) return;
+                    }
                     const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                     c.log = log;
-                    if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+                    if (!retry && !watched.has(name) && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
                     try {
                         await c.connect(timeout);
                     } catch {
+                        if (retry) defer();
                         if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
                         log(`${name}: not connected: ${c.error}`);
                         return;
@@ -193,20 +198,22 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                         if (why) {
                             unavailable.push({ name, why });
                             log(`${name}: ${why}`);
-                        } else remember(c.fingerprint, false);
+                        } else { defer(); remember(key, false); }
                         await c.close();
                         return;
                     }
                     try {
                         await c.list();
-                        remember(c.fingerprint, true);
+                        remember(key, true);
+                        if (stopping) return c.close();
                         connections.set(name, c);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
+                        if (retry) defer();
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
-                })
+                }))
             );
             discovered = true;
             // What Copilot allows may have changed while the servers were being looked at (a server
@@ -323,6 +330,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                     // connection has its own time limit, so this ends. The session's watches start
                     // only once every connection there will be is there.
                     await discover(id);
+                    await rechecks.refresh(t.name, args);
                     await reconcile();
                     const ts = sessionFor(id);
                     if (!ts.manager.owner) ts.start();

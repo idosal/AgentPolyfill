@@ -7,7 +7,7 @@
     {
       "from": "bundle/hooks/apps-bundled.tsx",
       "to": "hooks/apps-bundled.tsx",
-      "sha256": "39fb017cbafd3c722e4868073d1a5eb57155d56fef6eae05c7f954e2ccbc63ee"
+      "sha256": "1b85f41b5dd8e3fbddb44fbc87a3615a1d5587edcf385d2df6724babd0ebe846"
     },
     {
       "from": "bundle/hooks/browser.ts",
@@ -17,7 +17,7 @@
     {
       "from": "bundle/hooks/bundle-host.ts",
       "to": "hooks/bundle-host.ts",
-      "sha256": "01b4e72100537c31d78dbe470f555554f53960c2c20041aa8323af2d77c70a4c"
+      "sha256": "515571a9873f6714439a8444498cf0af071cbdf1d039c21e4029d829f43c8da6"
     },
     {
       "from": "bundle/hooks/consent.ts",
@@ -47,7 +47,7 @@
     {
       "from": "bundle/hooks/plugin-servers.ts",
       "to": "hooks/plugin-servers.ts",
-      "sha256": "863dce0dca8ab5aa391c5cedf64057243941c2fa3e2fe8cb4c523a7d8404e0bf"
+      "sha256": "6f3f98f41f7684cd4226397ad13724f3b1bd6a84601d358dbe8a594c7b21fcac"
     },
     {
       "from": "bundle/hooks/register.tsx",
@@ -62,7 +62,7 @@
     {
       "from": "bundle/hooks/scope.ts",
       "to": "hooks/scope.ts",
-      "sha256": "e5998d8404dac3c9fc758ef700a7f7714cceb9dfef953fc57e52de6ef5ef8749"
+      "sha256": "156b36394ccb03f68e6c43481e2f6fc68a977136ab42309da565c75cc31d5d3a"
     },
     {
       "from": "bundle/hooks/settings.ts",
@@ -92,12 +92,12 @@
     {
       "from": "bundle/hooks/views.tsx",
       "to": "hooks/views.tsx",
-      "sha256": "dbb12147c01c743892bf1d5cb8c4df98edd6f3c680ae66949e7284bf39049842"
+      "sha256": "d6dd8ae3ee4dfa2fd1518da1c26d9c4cf598a2acab021682e5281491b27dc688"
     },
     {
       "from": "bundle/hooks/kit/bundle.ts",
       "to": "hooks/kit/bundle.ts",
-      "sha256": "6f2cb9d159ff6e8b32497ecd1c0228d22030df59c386358ea42109d09e1a356d"
+      "sha256": "515518777b711a15c8de0ca59b95e91ea0d24c2fe98d267680ededa10259074d"
     },
     {
       "from": "bundle/hooks/kit/discovery.ts",

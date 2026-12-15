@@ -11,6 +11,7 @@
 //
 // It ends when the plugin closes its standard input (the gateway stopped or unloaded it).
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
@@ -55,22 +56,26 @@ let servers: Record<string, UpstreamConfig> = {};
 const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
 const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
 
+const rechecks = new EventRechecks(unavailable);
 let discovery: Promise<void> | undefined;
 /** Connects to each server once, the first time it is needed, and keeps those that offer events. */
 const discover = (): Promise<void> =>
     (discovery ??= (async () => {
         await Promise.all(
-            Object.entries(servers).map(async ([name, cfg]) => {
+            Object.entries(servers).map(([name, cfg]) => rechecks.start(name, cfg, async (key, defer, retry) => {
+                if (stopping || withdrawn.has(name) || servers[name] !== cfg) return;
                 const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                 c.log = log;
                 try {
                     await c.connect(timeout);
                 } catch {
+                    if (retry) defer();
                     unavailable.push({ name, why: c.needsSignIn ? (c.error ?? 'needs sign-in') : `could not connect (${c.error ?? 'no answer'})` });
                     log(`${name}: not connected: ${c.error}`);
                     return;
                 }
                 if (!c.declaration) {
+                    if (!c.outsideTheSpec) defer();
                     const why = c.outsideTheSpec;
                     if (why) {
                         unavailable.push({ name, why });
@@ -81,13 +86,15 @@ const discover = (): Promise<void> =>
                 }
                 try {
                     await c.list();
+                    if (stopping || withdrawn.has(name)) return c.close();
                     connections.set(name, c);
                     log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                 } catch (e) {
+                    if (retry) defer();
                     unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                     await c.close();
                 }
-            })
+            }))
         );
     })());
 
@@ -211,6 +218,7 @@ async function handle(method: string, params: Json): Promise<unknown> {
             if (!key) return { text: 'mcp-events needs to know which Hermes session this call is from, and Hermes did not say. Watches belong to a session, so none can be set from here.', isError: true };
             log(`${name} from session ${sessionId(key).slice(1, 9)}`);
             await Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
+            await rechecks.refresh(name, args);
             const server = name === 'watch_event' && typeof args.server === 'string' ? args.server : undefined;
             if (server !== undefined && withdrawn.has(server)) return { text: 'This server is no longer available to the plugin.', isError: true };
             const s = sessionFor(key);

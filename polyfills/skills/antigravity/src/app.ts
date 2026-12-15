@@ -1,3 +1,4 @@
+import { SkillChecks, discoveryKey, RECHECK_MS, partialStatus } from '../../core/src/discovery.ts';
 import { join } from 'node:path';
 import { declarationOf, SkillsHost } from '../../core/src/skills.ts';
 import { Connection, fingerprintOf } from '../../core/src/wire.ts';
@@ -35,6 +36,7 @@ export class App {
     #off = false;
     #omitted = 0;
     #started?: Promise<void>;
+    readonly #checks = new SkillChecks();
     constructor(o: AppOptions) { this.#o = o; this.store = o.store; this.catalog = this.#host(); }
     #host() { return new SkillsHost(label => this.conns.get(label), { now: this.#o.now ?? Date.now }); }
     #read(names?: Set<string>) { return sourceTable(this.#o, this.#o.env, this.store, names); }
@@ -54,31 +56,44 @@ export class App {
     }
     get offered() { return this.catalog.listed(); }
     start() { return this.#started ??= this.#start(); }
-    async #start() {
-        if (isOff(this.#o.env, this.store)) { await this.standDown(); return; }
+    #start() {
+        if (isOff(this.#o.env, this.store)) return this.standDown();
         this.#table = this.#read(this.#pluginNames);
         this.unavailable.push(...Object.entries(this.#table.skipped).map(([name, why]) => ({ name, why })));
         const known = this.store.known();
-        await Promise.all(Object.entries(this.#table.servers).map(async ([name, cfg]) => {
-            const fingerprint = this.#fingerprint(name, cfg), k = known[name];
-            if (k && !k.declares && k.fingerprint === fingerprint && this.#now() - k.at < 86400000) { this.skipped.push(name); return; }
-            const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
-            try {
-                await c.connect(8000);
-                const d = declarationOf(c);
-                this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
-                if (!d.declared) {
-                    if (d.reason) this.unavailable.push({ name, why: d.reason }); else this.without.push(name);
-                    await c.close(); return;
-                }
-                this.conns.set(name, c);
-                await this.#list(name);
-            } catch (e) {
-                this.unavailable.push({ name, why: c.error ?? describeError(e) });
-                if (!this.conns.has(name)) await c.close();
+        for (const name of Object.keys(this.#table.servers)) this.#checks.eligible.add(name);
+        return Promise.all([...this.#checks.eligible].map(name => this.#checks.run(name, () => this.#probe(name, known[name]))))
+            .then(() => { if (!this.#off) this.#sync(); });
+    }
+    async #probe(name: string, known?: { fingerprint: string; declares: boolean; at: number }) {
+        const cfg = this.#table.servers[name];
+        if (!cfg || this.#off) return;
+        const fingerprint = discoveryKey([this.#fingerprint(name, cfg), cfg]);
+        if (this.#checks.retry.blocked(name, fingerprint, this.#now())) return;
+        this.#checks.clearNotes(name, this);
+        if (known && !known.declares && known.fingerprint === fingerprint && this.#now() >= known.at && this.#now() - known.at < RECHECK_MS) {
+            this.#checks.retry.miss(name, fingerprint, known.at);
+            this.skipped.push(name);
+            return;
+        }
+        const c = new Connection(name, cfg, { client: this.#o.client ?? CLIENT, signInNote: SIGN_IN });
+        try {
+            await c.connect(8000);
+            if (this.#off || JSON.stringify(this.#table.servers[name]) !== JSON.stringify(cfg)) return c.close();
+            const d = declarationOf(c);
+            this.store.learn(name, { fingerprint, declares: d.declared, at: this.#now() });
+            if (!d.declared) {
+                this.#checks.retry.miss(name, fingerprint, this.#now());
+                if (d.reason) this.unavailable.push({ name, why: d.reason }); else this.without.push(name);
+                await c.close(); return;
             }
-        }));
-        this.#sync();
+            this.#checks.retry.clear(name);
+            this.conns.set(name, c);
+            await this.#list(name);
+        } catch (e) {
+            this.unavailable.push({ name, why: c.error ?? describeError(e) });
+            if (!this.conns.has(name)) await c.close();
+        }
     }
     async #list(name: string) {
         const r = await this.catalog.list(name);
@@ -113,30 +128,40 @@ export class App {
     }
     async call(tool: string, args: Record<string, unknown>, grant?: Grant): Promise<ToolAnswer> {
         try {
-            await this.start();
+            const started = this.start();
+            if (tool !== 'list_skills' && typeof args.server === 'string') await this.#checks.pending.get(args.server);
+            if (this.#off) await started;
             if (this.#off || isOff(this.#o.env, this.store)) { await this.standDown(); throw new LocalError(this.store.identity.pluginName + ' is turned off'); }
             if (tool === 'list_skills') {
-                if (this.#pluginNames.size) {
-                    this.#table = this.#read();
-                    for (const name of this.#pluginNames) {
-                        const c = this.conns.get(name);
-                        if (c && !this.#table.servers[name]) {
-                            this.conns.delete(name);
-                            this.catalog.forget(name);
-                            for (const host of this.#threads.values()) host.forget(name);
-                            await c.close();
-                        }
+                const only = typeof args.server === 'string' && args.server ? args.server : undefined;
+                this.#table = this.#read(this.#pluginNames);
+                for (const name of Object.keys(this.#table.servers)) this.#checks.eligible.add(name);
+                for (const name of this.#checks.eligible) {
+                    const c = this.conns.get(name);
+                    if (c && JSON.stringify(c.cfg) !== JSON.stringify(this.#table.servers[name])) {
+                        this.conns.delete(name);
+                        this.catalog.forget(name);
+                        for (const host of this.#threads.values()) host.forget(name);
+                        await c.close();
+                    }
+                    if (!this.#table.servers[name]) {
+                        this.#checks.eligible.delete(name);
+                        this.#checks.clearNotes(name, this);
                     }
                 }
-                for (const name of this.conns.keys()) {
-                    if (typeof args.server === 'string' && args.server && args.server !== name) continue;
+                let returned = false;
+                const pending = await this.#checks.list(only, async name => {
                     const last = this.#listedAt.get(name);
-                    if (!last || this.#now() - last.at >= Math.max(last.ttl, 10000)) {
-                        await this.#ensure(name); await this.#list(name);
+                    if (!this.conns.has(name)) await this.#probe(name);
+                    else if (!last || this.#now() - last.at >= Math.max(last.ttl, 10000)) {
+                        try { await this.#ensure(name); await this.#list(name); }
+                        catch (error) { this.unavailable.push({ name, why: describeError(error) }); }
                     }
-                }
-                this.#sync();
-                return { text: secrets.scrub(this.status(typeof args.server === 'string' ? args.server : undefined)) };
+                    if (returned && !this.#off) this.#sync();
+                });
+                returned = true;
+                if (!this.#off) this.#sync();
+                return { text: secrets.scrub(partialStatus(this.status(only), pending)) };
             }
             if (!['load_skill', 'read_skill_file', 'list_skill_directory'].includes(tool)) throw new LocalError('unknown tool');
             const server = textArg(args, 'server'), uri = textArg(args, tool === 'load_skill' ? 'uri' : 'skill');
@@ -189,10 +214,10 @@ export class App {
             for (const r of this.catalog.refused(name)) out.push(`- left out: ${r.reason}`);
         }
         for (const u of this.unavailable) if (!only || only === u.name) out.push(`Not used: ${JSON.stringify(u.name)}: ${u.why}.`);
-        if (this.without.length) out.push(`No Skills extension: ${this.without.join(', ')}.`);
-        if (this.skipped.length) out.push(`No Skills extension when checked within a day: ${this.skipped.join(', ')}.`);
+        if (!only && this.without.length) out.push(`No Skills extension: ${this.without.join(', ')}.`);
+        if (!only && this.skipped.length) out.push(`No Skills extension on the last check: ${this.skipped.join(', ')}.`);
         if (this.#omitted) out.push(`${this.#omitted} past the 100-stub limit; load them by server and URI.`);
         return out.join('\n') || 'None of your configured MCP servers serves skills.';
     }
-    async stop() { await Promise.all([...this.conns.values()].map(c => c.close())); }
+    async stop() { this.#off = true; await Promise.all([...this.conns.values()].map(c => c.close())); }
 }

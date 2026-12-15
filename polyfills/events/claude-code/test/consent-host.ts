@@ -20,6 +20,7 @@ export type ConsentOptions = {
 export function consentHost(owner: string, settings: string | undefined, store: Map<string, unknown>, options: ConsentOptions = {}) {
     const logs: { text: string; to: string }[] = [];
     const registered: string[] = [];
+    const visibility = new Map<string, boolean | undefined>();
     const spawned: string[][] = [];
     const routes: string[] = [];
     let inCommand = false;
@@ -101,7 +102,11 @@ export function consentHost(owner: string, settings: string | undefined, store: 
                 return new Promise<string | undefined>((resolve, reject) => { answer = resolve; dismiss = () => reject(new Error('dismissed')); });
             }, log(text: string, { to }: { to: string }) { logs.push({ text, to }); }, toast(text: string) { notices.push(text); }
         },
-        tool: { register: async ({ name }: { name: string }) => { registered.push(name); return { tool: 'mcp__' + owner + '__' + name }; } },
+        tool: { register: async ({ name, isDeferred }: { name: string; isDeferred?: boolean }) => {
+            registered.push(name);
+            visibility.set(name, isDeferred);
+            return { tool: 'mcp__' + owner + '__' + name };
+        } },
         command: {
             register: async ({ name }: { name: string }) => { commands.push(name); },
             run: async ({ command, args }: { command: string; args: string }) => {
@@ -112,7 +117,7 @@ export function consentHost(owner: string, settings: string | undefined, store: 
             }
         }
     };
-    return { host, logs, questions, registered, spawned, routes, commands, notices, releases, allocations,
+    return { host, logs, questions, registered, visibility, spawned, routes, commands, notices, releases, allocations,
         setInCommand(value: boolean) { inCommand = value; },
         answer: (value: string) => answer(value), dismiss: () => dismiss() };
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -286,4 +286,64 @@ test('activating the full extension during service also renegotiates the persona
         assert.deepEqual(personalCapability, {mimeTypes:['text/html;profile=mcp-app']});
         assert.deepEqual(router.catalog(b,b.client,tools), [tools[0]]);
     } finally { a.closed = b.closed = true; await f.pi.stop(); }
+});
+
+test('the result picker preserves both parallel calls and never silently substitutes another result', async t => {
+    const f = fixture(t);
+    f.add('alpha');
+    const a = f.connection('alpha');
+    let calls = 0, inspected = 0, first;
+    a.client.callTool = async () => ({content:[], structuredContent:{value:++calls}});
+    f.pi.ctx.ui.confirm = async () => { inspected++; return false; };
+    await f.pi.start();
+    try {
+        a.catalog();
+        await Promise.all([a.call(), a.call()]);
+        f.pi.ctx.ui.select = async (_title, labels) => {
+            assert.equal(labels.length, 2);
+            first = labels[1].split(' ')[0];
+            assert.notEqual(first, labels[0].split(' ')[0]);
+            return labels[1];
+        };
+        const open = result => f.pi.registrations.get('alpha')[0].execute('id', {result}, undefined, undefined, f.pi.ctx);
+        await open();
+        assert.match(first, /^[0-9a-f]{8}$/);
+        await open('unknown');
+        assert.equal(inspected, 1);
+        await open(first);
+        assert.equal(inspected, 2);
+        await f.pi.fire('input', {text:'apps_alpha_open_mcp_app ' + first,source:'interactive'});
+        assert.equal(inspected, 3);
+        assert.equal(calls, 2);
+        a.owner.closed = true;
+        await open(first);
+        assert.equal(inspected, 3);
+    } finally { await f.pi.stop(); }
+});
+
+test('a completed task can open its original app only for a matching owner and resource', async t => {
+    const f = fixture(t);
+    const {api} = f.add('alpha');
+    const a = f.connection('alpha');
+    a.client.callTool = () => assert.fail('the task must never run a second time');
+    await f.pi.start();
+    try {
+        a.catalog();
+        const {createHash} = await import('node:crypto');
+        const id = createHash('sha256').update('alpha\0' + realpathSync(join(f.root,'alpha'))).digest('hex');
+        const offer = {session:f.pi.ctx.sessionManager.getSessionId(), server:'alpha', tool:'view', owner:id,
+            matches:config => config.command === 'fixture', uri:'ui://demo/view', args:{}, result:{content:[]}};
+        for (const invalid of [{owner:'unrelated'}, {session:'other'}, {uri:'ui://changed'}, {matches:()=>false}]) {
+            const wrong = {...offer,...invalid};
+            api.events.emit('agentpolyfill.pi.task-view.v1', wrong);
+            assert.equal(wrong.view?.(wrong), undefined);
+        }
+        api.events.emit('agentpolyfill.pi.task-view.v1', offer);
+        const command = offer.view?.(offer);
+        assert.match(command, /^apps_alpha_open_mcp_app [a-f0-9]{8}$/);
+        let seen = false;
+        f.pi.ctx.ui.confirm = async () => { seen = true; return false; };
+        await f.pi.fire('input', {text:command,source:'interactive'});
+        assert.ok(seen);
+    } finally { await f.pi.stop(); }
 });

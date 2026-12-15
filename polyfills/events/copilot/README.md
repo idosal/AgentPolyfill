@@ -175,8 +175,8 @@ Copilot ── tool calls (joinSession tools) ───────────�
   your organisation's policy) and where each comes from, but not how to reach
   them. So the first time a tool is called, the extension reads how from the
   source Copilot names for that server (personal, workspace or installed plugin), connects to each of those servers once, and keeps the ones
-  that offer events. A server found without events isn't asked again for a
-  day. If Copilot can't say which servers the session uses, the extension
+  that offer events. After a minute, the next listing can check a server without
+  Events again. Repeated misses increase the delay to five minutes. If Copilot can't say which servers the session uses, the extension
   connects to none, rather than guess at trust and policy.
 - **When Copilot stops using a server** during the session (`/mcp disable`,
   or it's gone after `/mcp reload`), the extension lets it go too: its watches

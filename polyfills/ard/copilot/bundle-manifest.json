@@ -7,12 +7,12 @@
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "711113f04d7e76fe58354ceb1c7f117a4a490b68413b75ce921eacfbd0022656"
+      "sha256": "3e7c50c10aea97e66df50c8d6dbfb1cc996407d08841d20495659151f6d19645"
     },
     {
       "from": "bundle/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "3b9a8606f070fd96d9b6e42032d970e5fac9a6547162a1a27728fe1d476bcfa5"
+      "sha256": "9b662eda662817b59f92a2ee4ba688b0c639ba25adbe9baeae05a0d836a77d58"
     },
     {
       "from": "bundle/release.json",

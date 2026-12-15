@@ -43,7 +43,7 @@ export function serverKit(family: Family, options: BundleOptions) {
                 }
                 const settings = bundleSettings(family, folder);
                 const permitted = () => readChoice(choice) ?? !settings.ask;
-                const scope = captureDeclarations(context, permitted);
+                const scope = captureDeclarations(context, permitted, folder);
                 const cleanup = await previous.setup(scope.ownerContext);
                 const ctx = hostContext(context);
                 const { group, forget } = location(ctx);
@@ -104,7 +104,7 @@ export function serverKit(family: Family, options: BundleOptions) {
                         const serving = [...group.members.values()].some(leader => members(group, leader).includes(member));
                         if (!includeServers || !serving || !scope.hasTransforms()) return { reasons: [] };
                         const table = await scope.servers.table();
-                        return { reasons: Object.values(table.skipped) };
+                        return { reasons: Object.values(table.skipped), ready: Object.keys(table.servers).length };
                     }
                 }).catch(() => undefined);
                 const refresh = () => {

@@ -12,7 +12,7 @@ export function familyHost($: EngineInterface) {
     env: { get: async (name: string) => {
       if (name === 'MCP_APPS_OFF') return $.env.get('MCP_APPS_OFF')
     } },
-    async startApps(member: AppsMember) {
+    async startApps(member: AppsMember & { folder: string }) {
       const copy = scope!
       const env = await $.process.hookEnv()
       if (!env.CLAUDE_PLUGIN_DATA || !env.CLAUDE_CODE_SESSION_ID) throw Error('Missing Apps session or data folder.')
@@ -22,7 +22,19 @@ export function familyHost($: EngineInterface) {
       copy.renderer = $.plugin.name
       copy.data = memberData(apps, env.CLAUDE_PLUGIN_DATA, copy.renderer)
       copy.session = env.CLAUDE_CODE_SESSION_ID
-      copy.members.set(member.name, { name: member.name, root })
+      const skipServers = new Set<string>()
+      try {
+        const file = (await $.fs.list(member.folder)).find(entry => entry.name === 'bundle.json')
+        if (file?.kind === 'file' && !file.isLink && file.size <= 16384) {
+          const settings = JSON.parse(await $.fs.read(member.folder + '/bundle.json'))
+          // The hook cannot verify local dependency hashes. Leave automatic
+          // detection to the host here, honoring only explicit exclusions.
+          const ids = settings?.autoDiscovery === undefined ? settings?.skipServers : undefined
+          if (Array.isArray(ids) && ids.length <= 4096 && ids.every(id => typeof id === 'string'))
+            for (const id of ids) skipServers.add(id)
+        }
+      } catch { /* Missing hints leave normal discovery in place. */ }
+      copy.members.set(member.name, { name: member.name, root, skipServers })
       if (state.isActive) {
         await loadRowsSeen($)
         await restoreViews($, member.name)

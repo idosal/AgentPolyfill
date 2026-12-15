@@ -10,11 +10,13 @@
 //
 // It ends when Codex closes its standard input (the session was closed or unloaded).
 
+import { DiscoveryRetry, discoveryKey } from '../../core/src/bundle/discovery.ts';
 import * as oauthClient from '../../core/src/oauth-client.ts';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { familyOff } from '../../core/src/bundle/family.ts';
-import { eventsFamily } from './events-family.ts';
+import { takeOverWatches } from '../../core/src/bundle/watch-takeover.ts';
+import { eventsBundle, eventsFamily } from './events-family.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
@@ -86,7 +88,9 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
 
     // ---- Which servers ----
 
-    const readTable = (rows: unknown[] | 'stdio') => readCodexServers(process.env, log, { pluginScope: owner ?? 'all', inventoryRows: rows });
+    const bundled = join(env.MCP_EVENTS_STATE || codexHome(env), eventsFamily.names.choices);
+    const origins = new Map<string, string>();
+    const readTable = (rows: unknown[] | 'stdio') => readCodexServers(process.env, log, { pluginScope: owner ?? 'all', inventoryRows: rows, origins });
     const table = off ? { servers: {}, skipped: {} } : inventory ?? readTable('stdio');
     secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
     function protect(servers: ServerTable['servers']) {
@@ -110,10 +114,10 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
     const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
     const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
 
-    // A server that turned out not to offer events is not connected to again in every session (for a
-    // local server that means starting it a second time): the answer is kept for a day, by how the
-    // server is reached. A server a saved watch names is always asked.
-    const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+    // Never suppress a saved watch. Negative discovery is keyed by publisher,
+    // server label and configuration, independently of watch identity.
+    const PROBE_TTL_MS = 60_000;
+    const retry = new DiscoveryRetry();
     const probeFile = join(base, 'servers-without-events.json');
     const without: Record<string, number> = (() => {
         try {
@@ -134,34 +138,27 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             // asked again next time
         }
     };
-    /** Servers named by a saved watch of any session: never skipped as "known without events". */
-    const watchedServers = (): Set<string> => {
+    function savedServers(thread: string): Set<string> {
         const out = new Set<string>();
         try {
-            for (const id of readdirSync(join(base, 'threads'))) {
-                try {
-                    const j = JSON.parse(readFileSync(join(base, 'threads', id, 'watches.json'), 'utf8')) as { watches?: { server?: unknown }[] };
-                    for (const w of j.watches ?? []) if (typeof w.server === 'string') out.add(w.server);
-                } catch {
-                    // no watches there
-                }
-            }
-        } catch {
-            // no threads yet
-        }
+            const state = JSON.parse(readFileSync(join(base, 'threads', thread, 'watches.json'), 'utf8'));
+            for (const w of state.watches ?? []) if (typeof w.server === 'string' && w.status !== 'ended') out.add(w.server);
+        } catch { /* The normal store handles a missing or invalid file. */ }
         return out;
-    };
+    }
 
     async function look(name: string, watched: Set<string>) {
         const cfg = table.servers[name]!;
         const login = logins.get(name);
         const c = new EventsConnection(name, cfg, { preStandard: preStandard(name), httpSession: login });
         c.log = log;
-        if (!watched.has(name) && typeof without[c.fingerprint] === 'number' && Date.now() - without[c.fingerprint]! < PROBE_TTL_MS) return;
+        const key = discoveryKey([owner?.id, name, cfg]);
+        if (!watched.has(name) && (retry.blocked(name, key) ||
+            (typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS))) return;
         try {
             await c.connect(timeout);
         } catch {
-            if (c.needsSignIn || login?.notice) unavailable.push({ name, why: login?.notice ?? c.error ?? 'needs sign-in' });
+            unavailable.push({ name, why: login?.notice ?? c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
             log(`${name}: not connected: ${c.error}`);
             return;
         }
@@ -170,24 +167,35 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             if (why) {
                 unavailable.push({ name, why });
                 log(`${name}: ${why}`);
-            } else remember(c.fingerprint, false);
+            } else {
+                retry.miss(name, key);
+                remember(key, false);
+            }
             await c.close();
             return;
         }
         try {
             await c.list();
-            remember(c.fingerprint, true);
+            retry.clear(name);
+            remember(key, true);
+            if (stopping) { await c.close(); return; }
             connections.set(name, c);
+            for (const s of sessions.values()) s.manager.resume(name);
             log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
         } catch (e) {
             unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
             await c.close();
         }
     }
-    let discovery: Promise<void> | undefined;
-    function discover() {
-        const watched = watchedServers();
-        return discovery ??= Promise.all(Object.keys(table.servers).map(name => look(name, watched))).then(() => {});
+    const probes = new Map<string, Promise<void>>();
+    function discover(name: string, watched: Set<string>) {
+        if (!Object.hasOwn(table.servers, name) || connections.has(name) || stopping) return;
+        const previous = probes.get(name);
+        if (previous) return previous;
+        for (let i = unavailable.length - 1; i >= 0; i--) if (unavailable[i]!.name === name) unavailable.splice(i, 1);
+        const pending = look(name, watched).finally(() => probes.delete(name));
+        probes.set(name, pending);
+        return pending;
     }
 
     // ---- Sessions ----
@@ -205,6 +213,7 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         if (!s) {
             s = new ThreadSession(id, { base, connections, unavailable: () => [
                 ...unavailable.filter(row => !logins.get(row.name)?.notice),
+                ...[...probes.keys()].filter(name => !connections.has(name)).map(name => ({name, why:'Still checking. Call list_event_types again for an update.'})),
                 ...[...logins].flatMap(([name, login]) => login.notice ? [{name, why:login.notice}] : [])
             ], wake, wakeHeader, log, env, connectTimeoutMs: timeout });
             sessions.set(id, s);
@@ -226,9 +235,9 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             protect(extra);
             for (const [name, login] of publisherSessions(oauthClient, codexHome(env), extra, () => 'mcp-events', v => secrets.add(v))) logins.set(name, login);
             Object.assign(table.servers, extra);
-            if (discovery && Object.keys(extra).length) {
-                const watched = watchedServers();
-                discovery = Promise.all([discovery, ...Object.keys(extra).map(name => look(name, watched))]).then(() => {});
+            for (const [id] of sessions) {
+                const saved = savedServers(id);
+                for (const name of saved) if (Object.hasOwn(extra, name)) void discover(name, saved);
             }
             localDone();
             if (!hadLogin && logins.size && await supportsListChanged(env, codex)) notifyTools?.();
@@ -251,9 +260,28 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             const trigger = (meta['x-codex-turn-metadata'] as { turn_trigger?: unknown } | undefined)?.turn_trigger;
             log(`${name} from session ${thread?.slice(0, 8) ?? '(none)'} (turn started by ${typeof trigger === 'string' ? oneLine(trigger, 40) : 'unknown'})`);
             if (!thread) return { text: `${serverName} needs Codex to say which session this call is from (\`_meta.threadId\` on the call), and this call did not. Codex 0.170 or newer says so.`, isError: true };
-            // A tool called while the servers are still being looked at waits for them, within reason.
-            await Promise.race([discover(), new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
             const label = typeof args.server === 'string' ? args.server : '';
+            // A signed-in server may arrive after local stdio discovery. Wait
+            // before the first watch-store claim only if bundles were installed.
+            if (!owner && !sessions.has(thread) && localReady && existsSync(bundled)) await localReady;
+            if (!owner && !sessions.has(thread) && origins.size) {
+                const home = codexHome(env);
+                try {
+                    takeOverWatches(thread, { host: 'codex', base, bundled,
+                        origins, servers: table.servers, allowed: key => eventsBundle.choice(eventsBundle.choiceFile(home, key)) !== 'off' });
+                } catch { log('Could not import watches from the bundled installation.'); }
+            }
+            const saved = savedServers(thread);
+            // Resume each saved cursor independently. Named operations wait only for their server.
+            const wanted = name === 'list_event_types' ? (label ? [label] : Object.keys(table.servers)) :
+                name === 'watch_event' || name === loginTool.name ? [label] : [...saved];
+            for (const server of saved) if (!wanted.includes(server)) void discover(server, saved);
+            const pending = Promise.all(wanted.map(server => discover(server, saved)));
+            let timer: NodeJS.Timeout | undefined;
+            try {
+                const budget = name === 'list_event_types' ? 1500 : timeout + 5000;
+                await Promise.race([pending, new Promise<void>(resolve => { timer = setTimeout(resolve, budget).unref(); })]);
+            } finally { clearTimeout(timer); }
             const login = logins.get(label);
             if (name === loginTool.name) {
                 if (!login) return {text:'Choose a configured HTTP server that supports separate sign-in.', isError:true};
@@ -263,8 +291,8 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
                 await connections.get(label)?.close();
                 connections.delete(label);
                 for (let i = unavailable.length - 1; i >= 0; i--) if (unavailable[i]!.name === label) unavailable.splice(i, 1);
-                await look(label, new Set([label]));
-                if (connections.has(label)) for (const s of sessions.values()) s.manager.resume(label);
+                retry.clear(label);
+                await discover(label, new Set([label]));
                 return result;
             }
             if (name === 'watch_event' && login?.notice) return {text:login.notice, isError:true};

@@ -179,7 +179,7 @@ test('two Files copies combine by newest version then owner name, and respect se
         await waitFor(() => elected.service.published.length);
         const owners = JSON.parse((await elected.service.call(leader.name + '_files_list')).text);
         assert.deepEqual(owners.map((row: { servers: string[] }) => row.servers).sort(), [['alpha-server'], ['beta-server']]);
-        await quiet(follower.service);
+        assert.deepEqual((await follower.service.joined).tools, []);
         await stop();
     }
     write(join(beta.rootPath!, files.names.copy, 'bundle.json'), { combine: false });

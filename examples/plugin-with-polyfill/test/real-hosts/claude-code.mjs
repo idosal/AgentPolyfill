@@ -27,8 +27,11 @@ export function prepare(c) {
     write(join(c.root, 'observer/hooks/inspect.ts'), `export const register = on => on('session.start', {}, async ($, e, next) => {
         const started = await next(e);
         const observe = async () => {
-            const names = (await $.tool.list()).map(t => t.name).filter(n => n.startsWith('mcp__'));
-            $.ui.log('BUNDLE_INVENTORY ' + JSON.stringify(names), { to: 'debug' });
+            const inventory = (await $.tool.list()).filter(t => t.name.startsWith('mcp__'));
+            // Only count explicit flags. Older engines may omit isDeferred.
+            const visibility = inventory.map(t => [t.name, typeof t.isDeferred === 'boolean' ? t.isDeferred : null]);
+            $.ui.log('BUNDLE_VISIBILITY ' + JSON.stringify(visibility), { to: 'debug' });
+            $.ui.log('BUNDLE_INVENTORY ' + JSON.stringify(inventory.map(t => t.name)), { to: 'debug' });
             $.clock.after(450, observe);
         };
         $.clock.after(250, observe);
@@ -41,13 +44,28 @@ export function inspect(c, full) {
     const expected = c.families.flatMap(f => tools[f].map(n => `mcp__${full && f === takeover ? 'mcp-events' : owner}__${n}`));
     c.note(command('python3', ['-B', join(here, 'claude-terminal.py'), c.bin, c.root, owner, c.phase, JSON.stringify(expected)]).trim());
     const data = json(join(c.root, 'claude-inventory.json'));
-    if (!full && !data.consent) c.problem('Claude Code did not present the ARD question: ' + data.screen);
+    if (c.phase === 'bundled' && !data.consent) c.problem('Claude Code did not present the ARD question: ' + data.screen);
+    if (c.phase === 'recovery' && data.consent) c.problem('recovery: repeated a previously answered ARD prompt');
     if (data.consent) console.log('Claude Code answered Turn on to the native ARD question.');
     for (const id of data.registrations) if (!data.tools.includes(id)) c.note(`Claude logged ${id} visible but $.tool.list() omitted it.`);
     c.unique('tool', data.tools); c.unique('command', data.commands);
     for (const error of data.errors) c.problem(error);
     const prefix = `mcp__${owner}__`;
+    const observed = new Map(data.visibility);
+    const visible = data.tools.filter(n => expected.includes(n));
+    if (visible.length) {
+        const deferred = visible.filter(n => observed.get(n) === true).length;
+        const eager = visible.filter(n => observed.get(n) === false).length;
+        c.measure({ deferred, eager, visibilityUnknown: visible.length - deferred - eager });
+        c.note('Claude Code reported ' + eager + ' eager and ' + deferred + ' deferred tools. Visibility unknown for ' +
+            (visible.length - eager - deferred) + '.');
+    }
     const ids = data.tools.filter(n => n.startsWith(prefix)).map(n => n.slice(prefix.length));
     for (const f of c.families) c.family(f, ids.filter(n => tools[f].includes(n)), full && f === takeover ? [] : tools[f]);
+    if (!full && data.tools.some(n => /^mcp__mcp[-_]events__/.test(n))) c.problem('full Events tools remained after removal');
     if (full) c.full(takeover, data.tools.filter(n => n.startsWith('mcp__mcp-events__') || n.startsWith('mcp__mcp_events__')).map(n => n.split('__').at(-1)), tools.events);
+}
+
+export function restore(c) {
+    command(c.bin, ['plugin', 'uninstall', 'mcp-events@local-bundles']);
 }

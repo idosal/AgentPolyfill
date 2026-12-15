@@ -4,16 +4,18 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BundleMember, BundlePlan } from '../../../events/codex/src/bundle-kit/index.ts';
 import { threadOf } from '../../../events/codex/src/meta.ts';
+import type { PairedFiles } from '../../../tasks/codex/src/bundle-server.ts';
 import { codexHome } from '../../../tasks/codex/src/codex-config.ts';
 import { helperEnvironment } from '../../../tasks/core/src/headers-helper.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ToolAnswer } from '../../../tasks/core/src/host.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, TOOLS, declaresDownloads, declaresNativeFiles, instructionsFor, mergeServerTables, type CallContext, type TargetMemory } from '../../core/src/app.ts';
+import { literalBlock } from '../../core/src/markup.ts';
 import { DEFAULT_TOOL_NAMES as names } from '../../core/src/identity.ts';
 import { keepSecret, settings } from '../../core/src/settings.ts';
 import { kit, memberEnvironment, memberInventory, memberTable } from './bundle-inventory.ts';
-import { serveBundle } from './bundle-transport.ts';
+import { serveBundle, type BundleServer } from './bundle-transport.ts';
 import { VERSION } from './version.ts';
 
 const entry = realpathSync(fileURLToPath(import.meta.url));
@@ -38,11 +40,12 @@ function group(plan: BundlePlan, members: BundleMember[], memory: TargetMemory, 
         keepSecret(own, given.downloads);
         apps.set(member.name, new FilesApp({ ...given, table: own, host: 'Codex', memory,
             childEnv: helperEnvironment(scoped), clientInfo: { name: identity.logBaseName, version: VERSION },
+            verifyServer: inventory.verify && (label => inventory.verify!(sourceOf(label)!.name)),
             ownCheck: server => `Codex's own approval for ${server}'s tools doesn't apply to it: this question takes its place.`,
             scrub: text => secrets.scrub(text) }));
     }
     const call = async (name: string, args: Record<string, unknown>, ctx: CallContext): Promise<ToolAnswer> => {
-        if (name === names.list) {
+        if (name === names.list && args.server === undefined) {
             const results = await Promise.all([...apps].map(async ([owner, app]) => {
                 const answer = await app.call(name, args, ctx);
                 return owner + '\n' + answer.text;
@@ -63,10 +66,28 @@ async function main() {
     if (message !== undefined) { process.stdout.write(message + '\n'); return; }
     const bundled = args[0] === '--bundled' || kit.requiresBundle(entry) || kit.requiresBundle(process.argv[1]!);
     await kit.sweepClaims(home).catch(() => {});
+    const service = filesService(bundled);
+    for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => {
+        process.stdin.destroy();
+        void service.close().finally(() => process.exit(0));
+    });
+    await serveBundle({ ...service, get name() { return service.name; }, ...kit.bundleStreams(entry, home, env, VERSION) });
+    await service.close();
+}
+
+type Service = Omit<BundleServer, 'input' | 'output'> & { close(): Promise<void> };
+
+export async function pairedFiles(startup: Parameters<typeof kit.accountElection>[3]): Promise<PairedFiles> {
+    await Promise.all([kit.accountElection(entry, home, env, startup), kit.sweepClaims(home).catch(() => {})]);
+    const service = filesService(true, startup);
+    return { ...service, get name() { return service.name; }, literalBlock };
+}
+
+function filesService(bundled: boolean, startup?: Parameters<typeof kit.accountElection>[3]): Service {
     let nativeDownloads = false;
     let initialized = false, native = false, closed = false;
     let plan: BundlePlan | undefined;
-    let loading: ReturnType<typeof memberInventory> | undefined;
+    const loading = new Map<string, ReturnType<typeof memberInventory>>();
     let claims: InstanceType<typeof kit.ServiceClaims> | undefined;
     let gate: ReturnType<typeof kit.pendingChoice> | undefined;
     const groups = new Map<string, ReturnType<typeof group>>();
@@ -77,13 +98,10 @@ async function main() {
         closed = true;
         await Promise.all([...groups.values()].flatMap(g => [...g.apps.values()].map(app => app.stop())));
     };
-    for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) process.once(signal, () => {
-        process.stdin.destroy();
-        void stop().finally(() => process.exit(0));
-    });
-    await serveBundle({
+    return {
+        close: stop,
         get name() { return plan ? plan.owner.name + '-files' : 'bundled-files'; },
-        title: 'Files', version: VERSION, ...kit.bundleStreams(entry, home, env, VERSION),
+        title: 'Files', version: VERSION,
         log: line => process.stderr.write(secrets.scrub(line) + '\n'), scrub: t => secrets.scrub(t),
         onInitialize(client) {
             if (initialized) return;
@@ -120,25 +138,25 @@ async function main() {
             if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
             const permitted = members.filter(m => held.has(m.id));
             const key = JSON.stringify([thread, ...permitted.map(m => m.id)]);
-            const inventory = await (loading ??= memberInventory(plan));
-            if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
             let serving = groups.get(key);
             if (!serving) {
+                let pending = loading.get(key);
+                if (!pending) {
+                    pending = memberInventory(plan, thread, startup).finally(() => loading.delete(key));
+                    loading.set(key, pending);
+                }
+                const inventory = await pending;
+                if (!active() || ctx.signal?.aborted) return refused('The Files call was cancelled.');
                 const memory = memories.get(thread) ?? { targets: [] };
                 memories.set(thread, memory);
-                serving = group(plan, permitted, memory, inventory);
+                serving = groups.get(key) ?? group(plan, permitted, memory, inventory);
                 groups.set(key, serving);
             }
-            for (const m of permitted) {
-                if (m.defaultEntry && !notified.has(m.id)) {
-                    notices.push(kit.onNotice(m.name, m.defaultEntry));
-                    notified.add(m.id);
-                }
-            }
+            const notice = kit.noticesFor(permitted, notified);
+            if (notice) notices.push(notice);
             const result = await serving.call(name, args, {...ctx, nativeDownloads});
             return notices.length ? { ...result, content: [...(result.content ?? []), { type: 'text', text: notices.join('\n') }] } : result;
         }
-    });
-    await stop();
+    };
 }
-main().catch(error => { process.stderr.write(secrets.scrub(String(error.message)) + '\n'); process.exitCode = 1; });
+if (process.argv[1] && realpathSync(process.argv[1]) === entry) main().catch(error => { process.stderr.write(secrets.scrub(String(error.message)) + '\n'); process.exitCode = 1; });

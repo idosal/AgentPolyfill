@@ -17,7 +17,7 @@
     {
       "from": "bundle/_bundle_kit.py",
       "to": "_bundle_kit.py",
-      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
+      "sha256": "61b07b030794d42ad63ab6cf472fa704cf9dce5d3eb6665657690f2958d27095"
     },
     {
       "from": "bundle/_bundle_choice.py",
@@ -47,7 +47,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "ec27fd2499867f2f101d0a2f5157d0c824f901838f817d462f061df79f4bbfef"
+      "sha256": "aae1fd887803157347e015bae082bc07306814130b4dea9a002a18b1ece82417"
     },
     {
       "from": "plugin/dist/words.json",

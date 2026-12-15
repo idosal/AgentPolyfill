@@ -1,8 +1,10 @@
 // polyfills/server-cards/pi/src/bundled.ts
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // polyfills/events/core/src/bundle/settings.ts
+import { createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 // polyfills/events/core/src/bundle/object.ts
@@ -23,8 +25,7 @@ function parseSettings(value, defaults) {
   }
   return { ask: true, combine: false };
 }
-function readBundle(file) {
-  const limit = 16384;
+function readBundle(file, limit = 16384) {
   try {
     if (!lstatSync(file).isFile()) return null;
   } catch (error) {
@@ -55,6 +56,101 @@ function readBundle(file) {
 function readSettings(file, defaults) {
   return parseSettings(readBundle(file), defaults);
 }
+var LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"];
+function declarations(root) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file) {
+    if (cache.has(file)) return cache.get(file);
+    if (!/^[a-zA-Z0-9_.@/ -]+\.json$/i.test(file) || cache.size >= 32) return;
+    let path = root;
+    for (const part of file.split("/")) {
+      if (!part || part === "." || part === "..") return;
+      path = join(path, part);
+      if (lstatSync(path).isSymbolicLink()) return;
+    }
+    const doc = readBundle(path, 1024 * 1024);
+    cache.set(file, doc);
+    return doc;
+  }
+  return (source, name, hash2) => {
+    if (typeof source !== "string") return false;
+    try {
+      let file = source;
+      if (source === "@codex") {
+        const manifest = load(".codex-plugin/plugin.json");
+        if (!plainObject(manifest)) return false;
+        const pointer = manifest.mcpServers ?? ".mcp.json";
+        if (typeof pointer !== "string") return false;
+        file = pointer.replace(/^\.\//, "");
+      }
+      const doc = load(file);
+      if (!plainObject(doc)) return false;
+      const table = doc.mcpServers ?? doc;
+      const rows = plainObject(doc.capabilities) ? doc.capabilities.mcpServers : void 0;
+      const selected = Array.isArray(rows) ? rows.filter((row) => plainObject(row) && row.id === name) : plainObject(table) && Object.hasOwn(table, name) ? [table[name]] : [];
+      return selected.length === 1 && plainObject(selected[0]) && createHash("sha256").update(JSON.stringify([name, selected[0]])).digest("hex") === hash2;
+    } catch {
+      return false;
+    }
+  };
+}
+function currentExclusions(file, hint, entries) {
+  const now = Date.now();
+  if (!plainObject(hint) || typeof hint.expiresAt !== "number" || !Number.isSafeInteger(hint.expiresAt) || hint.expiresAt <= now || hint.expiresAt > now + 7 * 864e5 || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32) return [];
+  const parent = dirname(dirname(file));
+  if (!["lib", "vendor"].includes(basename(parent))) return [];
+  const root = dirname(parent);
+  const matchesDeclaration = declarations(root);
+  const inputs = hint.inputs;
+  if (hint.version !== void 0) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return [];
+    for (const name of LOCKFILES) {
+      try {
+        if (lstatSync(join(root, name), { throwIfNoEntry: false }) && !inputs.some((row) => Array.isArray(row) && row[0] === name)) return [];
+      } catch {
+        return [];
+      }
+    }
+  }
+  let budget = 8 * 1024 * 1024;
+  const checked = hint.inputs.map((input) => {
+    try {
+      if (!Array.isArray(input) || input.length !== 2 || typeof input[0] !== "string" || !/^[a-zA-Z0-9_.@/ -]+$/.test(input[0]) || !/\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(input[0])) return false;
+      let path = dirname(parent);
+      for (const part of input[0].split("/")) {
+        if (!part || part === "." || part === "..") return false;
+        path = join(path, part);
+        if (lstatSync(path).isSymbolicLink()) return false;
+      }
+      const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.size > budget) return false;
+        budget -= stat.size;
+        const hash2 = createHash("sha256"), buf = Buffer.allocUnsafe(65536);
+        for (let remaining = stat.size; remaining > 0; ) {
+          const n = readSync(fd, buf, 0, Math.min(buf.length, remaining), null);
+          if (!n) return false;
+          hash2.update(buf.subarray(0, n));
+          remaining -= n;
+        }
+        if (hash2.digest("hex") !== input[1]) return false;
+      } finally {
+        closeSync(fd);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!Object.hasOwn(hint, "byServer")) return checked.every(Boolean) ? entries : [];
+  if (!Array.isArray(hint.byServer)) return [];
+  const matches = /* @__PURE__ */ new Set();
+  for (const pair of hint.byServer) {
+    if (Array.isArray(pair) && pair.length === (hint.version ? 4 : 2) && typeof pair[0] === "string" && Array.isArray(pair[1]) && pair[1].length && pair[1].length <= 32 && pair[1].every((i) => Number.isInteger(i) && checked[i] === true) && (!hint.version || matchesDeclaration(pair[2], pair[0], pair[3]))) matches.add(pair[0]);
+  }
+  return entries.filter((name) => matches.has(name));
+}
 function readList(file, key, limit) {
   const value = readBundle(file);
   if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
@@ -65,17 +161,17 @@ function readList(file, key, limit) {
     if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
     seen.add(entry);
   }
-  return entries;
+  return key === "skipServers" && Object.hasOwn(value, "autoDiscovery") ? currentExclusions(file, value.autoDiscovery, entries) : entries;
 }
 
 // polyfills/events/pi/src/bundle-kit/index.ts
-import { basename as basename2, dirname as dirname4, join as join4 } from "node:path";
+import { basename as basename3, dirname as dirname5, join as join5 } from "node:path";
 import { realpathSync as realpathSync2, statSync as statSync2 } from "node:fs";
 
 // polyfills/events/pi/src/bundle-kit/choices.ts
 import { randomUUID } from "node:crypto";
 import { closeSync as closeSync2, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, mkdirSync, openSync as openSync2, readSync as readSync2, readdirSync, rmdirSync, renameSync, fchmodSync, fsyncSync, writeFileSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname as dirname2, join as join2 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 function smallFile(path, limit) {
   let fd;
@@ -103,7 +199,7 @@ function smallFile(path, limit) {
   }
 }
 function bundleSettings(family2, folder) {
-  return readSettings(join(folder, "bundle.json"), { ask: family2.askDefault });
+  return readSettings(join2(folder, "bundle.json"), { ask: family2.askDefault });
 }
 function saved(file) {
   try {
@@ -118,14 +214,14 @@ async function choose({ family: family2, explain }, file, name, ctx, lifetime2, 
   const expires = Date.now() + 3e4;
   const deadline = AbortSignal.timeout(3e4);
   const signal = AbortSignal.any([lifetime2, deadline]);
-  const dir = dirname(file);
+  const dir = dirname2(file);
   let marker;
   try {
     while (!signal.aborted) {
       if (!change && saved(file) !== void 0) return;
       mkdirSync(dir, { recursive: true, mode: 448 });
       const ticket = "asking-" + process.pid + "-" + expires + "-" + randomUUID();
-      marker = join(dir, ticket);
+      marker = join2(dir, ticket);
       mkdirSync(marker, { mode: 448 });
       const busy = readdirSync(dir).some((entry) => {
         const match = /^asking-(\d+)-(\d+)-/.exec(entry);
@@ -139,7 +235,7 @@ async function choose({ family: family2, explain }, file, name, ctx, lifetime2, 
           }
         }
         try {
-          rmdirSync(join(dir, entry));
+          rmdirSync(join2(dir, entry));
         } catch {
         }
         return false;
@@ -188,8 +284,8 @@ async function choose({ family: family2, explain }, file, name, ctx, lifetime2, 
 }
 
 // polyfills/events/pi/src/bundle-kit/registry.ts
-import { createHash } from "node:crypto";
-import { dirname as dirname3, join as join3 } from "node:path";
+import { createHash as createHash2 } from "node:crypto";
+import { dirname as dirname4, join as join4 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // polyfills/events/core/src/bundle/family.ts
@@ -263,23 +359,23 @@ var fullChannel = (family2) => "agentpolyfill." + family2.key + ".pi.full.v1";
 
 // polyfills/events/pi/src/bundle-kit/package.ts
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname as dirname2, join as join2, matchesGlob, relative, resolve } from "node:path";
+import { basename as basename2, dirname as dirname3, join as join3, matchesGlob, relative, resolve } from "node:path";
 var packageName = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 function declares(root, entries, path) {
   if (!Array.isArray(entries) || !entries.every((e) => typeof e === "string")) return false;
   const matches = (candidate, pattern) => matchesGlob(candidate, resolve(root, pattern));
   const exact = (pattern) => resolve(root, pattern) === path;
   if (entries.some((e) => e.startsWith("-") && exact(e.slice(1)))) return false;
-  if (!entries.some((e) => e.startsWith("+") && exact(e.slice(1))) && entries.some((e) => e.startsWith("!") && (matches(path, e.slice(1)) || matchesGlob(basename(path), e.slice(1))))) return false;
+  if (!entries.some((e) => e.startsWith("+") && exact(e.slice(1))) && entries.some((e) => e.startsWith("!") && (matches(path, e.slice(1)) || matchesGlob(basename2(path), e.slice(1))))) return false;
   return entries.filter((e) => !/^[!+-]/.test(e)).some((e) => {
     if (matches(path, e)) return true;
-    for (let dir = dirname2(path); dir !== root && dir !== dirname2(dir); dir = dirname2(dir)) {
+    for (let dir = dirname3(path); dir !== root && dir !== dirname3(dir); dir = dirname3(dir)) {
       if (!matches(dir, e)) continue;
       const rel = relative(dir, path);
       if (rel.split(/[/\\]/).some((s) => s.startsWith(".") || s === "node_modules")) continue;
-      const index = ["index.ts", "index.js"].map((f) => join2(dir, f)).find(existsSync);
+      const index = ["index.ts", "index.js"].map((f) => join3(dir, f)).find(existsSync);
       if (index) return path === index;
-      return dirname2(path) === dir || dirname2(dirname2(path)) === dir && /^index\.(js|ts)$/.test(basename(path));
+      return dirname3(path) === dir || dirname3(dirname3(path)) === dir && /^index\.(js|ts)$/.test(basename2(path));
     }
     return false;
   });
@@ -288,9 +384,9 @@ function packageOf(entry, bundle = false, excluded) {
   try {
     const path = realpathSync(entry);
     if (excluded?.has(path)) return;
-    for (let dir = dirname2(path); dir !== dirname2(dir); dir = dirname2(dir)) {
-      if (basename(dir) === "node_modules") return;
-      const manifest = join2(dir, "package.json");
+    for (let dir = dirname3(path); dir !== dirname3(dir); dir = dirname3(dir)) {
+      if (basename2(dir) === "node_modules") return;
+      const manifest = join3(dir, "package.json");
       if (!existsSync(manifest)) continue;
       const stat = statSync(manifest);
       if (!stat.isFile() || stat.size > 1024 * 1024) return;
@@ -306,7 +402,7 @@ function packageOf(entry, bundle = false, excluded) {
 }
 
 // polyfills/events/pi/src/bundle-kit/registry.ts
-var hash = (value) => createHash("sha256").update(value).digest("hex");
+var hash = (value) => createHash2("sha256").update(value).digest("hex");
 var copyPaths = "agentpolyfill.pi.bundle-entries.v1";
 function oldFull(pi, { family: family2, toolNames }) {
   return pi.getAllTools().some((t) => toolNames.includes(t.name) && packageOf(t.sourceInfo.path)?.name === family2.full);
@@ -326,17 +422,18 @@ function registerCopy(pi, entry, marker, options) {
     data.add(entryPath);
   });
   if (familyOff(family2, process.env)) return;
+  const skipped = new Set(readList(join4(dirname4(entryPath), "bundle.json"), "skipServers", 4096));
   const self = {
     pkg,
     version: marker.version,
-    settings: bundleSettings(family2, dirname3(entryPath)),
+    settings: bundleSettings(family2, dirname4(entryPath)),
     stateKey: hash(pkg.name + "\0" + pkg.root),
-    folder: dirname3(entryPath),
+    folder: dirname4(entryPath),
     registrations: () => pi.getMcpServers(),
     ownRows: (rows) => {
       const paths = /* @__PURE__ */ new Set();
       pi.events.emit(copyPaths, paths);
-      return rows.filter((row) => packageOf(row.extensionPath, false, paths)?.root === pkg.root);
+      return rows.filter((row) => !skipped.has(row.name) && packageOf(row.extensionPath, false, paths)?.root === pkg.root);
     },
     serve: options.open,
     publish: options.publish
@@ -372,8 +469,8 @@ async function start(pi, copies, ctx, shutdown, options) {
   candidates.sort((a, b) => a.copy.pkg.root < b.copy.pkg.root ? -1 : a.copy.pkg.root > b.copy.pkg.root ? 1 : 0);
   const sorted = elect(candidates).combined.map((row) => row.copy);
   const members = sorted.filter((m, i) => sorted.findIndex((peer) => peer.pkg.root === m.pkg.root) === i);
-  const home = options.piConfig.agentDir(), base = options.stateDirectory?.() || join3(home, family2.names.state);
-  const choiceFile = (m) => join3(home, family2.names.choices, m.stateKey, "choice");
+  const home = options.piConfig.agentDir(), base = options.stateDirectory?.() || join4(home, family2.names.state);
+  const choiceFile = (m) => join4(home, family2.names.choices, m.stateKey, "choice");
   function allowed(owner) {
     const answer = saved(choiceFile(owner));
     return owner.settings.ask ? ctx.hasUI && answer === true : answer !== false;
@@ -441,7 +538,7 @@ async function start(pi, copies, ctx, shutdown, options) {
           name,
           prefix,
           key: owner.stateKey,
-          base: join3(base, owner.stateKey),
+          base: join4(base, owner.stateKey),
           context: ctx,
           root: owner.pkg.root,
           folder: owner.folder
@@ -521,8 +618,20 @@ async function start(pi, copies, ctx, shutdown, options) {
   });
   await refresh();
   if (!ctx.hasUI || signal.aborted) return;
+  const channel = "agentpolyfill.pi.choice-queue.v1";
+  const request = {};
+  pi.events.emit(channel, request);
+  const queue = request.queue ?? { tail: Promise.resolve() };
+  const offQueue = pi.events.on(channel, (data) => {
+    data.queue ??= queue;
+  });
+  signal.addEventListener("abort", offQueue, { once: true });
   async function updateChoice(owner, context, change = false) {
-    await choose(options, choiceFile(owner), memberLabel(owner), context, signal, change);
+    if (!change && saved(choiceFile(owner)) !== void 0) return;
+    const dialog = queue.tail.then(() => choose(options, choiceFile(owner), memberLabel(owner), context, signal, change));
+    queue.tail = dialog.catch(() => {
+    });
+    await dialog;
     const on = allowed(owner);
     if (signal.aborted || !change && on === permitted.has(owner)) return;
     if (on) permitted.add(owner);
@@ -535,9 +644,35 @@ async function start(pi, copies, ctx, shutdown, options) {
       if (owner.settings.ask) await updateChoice(owner, ctx);
     }
   })();
+  const preferences = "agentpolyfill.pi.preferences.v1";
+  const offPreferences = pi.events.on(preferences, (data) => {
+    if (signal.aborted) return;
+    for (const owner of members) {
+      const state = allowed(owner) ? "On" : "Off";
+      data.push({
+        label: `${memberLabel(owner)} \xB7 ${family2.label} \xB7 ${state}`,
+        change(context) {
+          return updateChoice(owner, context, true);
+        }
+      });
+    }
+  });
+  signal.addEventListener("abort", offPreferences, { once: true });
   pi.on("input", async (event, inputCtx) => {
     if (event.source === "extension" || !inputCtx.hasUI || signal.aborted) return;
     const text = event.text.trim();
+    if (text === "polyfill preferences") {
+      const items = [];
+      pi.events.emit(preferences, items);
+      items.sort((a, b) => a.label.localeCompare(b.label));
+      const picker = queue.tail.then(() => inputCtx.ui.select("MCP extensions", items.map((item) => item.label), { signal }));
+      queue.tail = picker.then(() => {
+      }, () => {
+      });
+      const label = await picker.catch(() => void 0);
+      if (label && !signal.aborted) await items.find((item) => item.label === label)?.change(inputCtx);
+      return { action: "handled" };
+    }
     if (!text.startsWith(command) || text.length > command.length && !/\s/.test(text[command.length])) return;
     const owner = members.find((m) => text === command + " " + memberLabel(m));
     if (!owner) {
@@ -585,9 +720,9 @@ function registerPiBundle(pi, location, options) {
   let marker;
   try {
     const path = realpathSync2(location);
-    entry = statSync2(path).isDirectory() ? realpathSync2(join4(path, options.family.names.copy, "bundled.js")) : path;
-    if (basename2(entry) !== "bundled.js") return;
-    const value = JSON.parse(smallFile(join4(dirname4(entry), "version.json"), 16384) ?? "null");
+    entry = statSync2(path).isDirectory() ? realpathSync2(join5(path, options.family.names.copy, "bundled.js")) : path;
+    if (basename3(entry) !== "bundled.js") return;
+    const value = JSON.parse(smallFile(join5(dirname5(entry), "version.json"), 16384) ?? "null");
     if (!value || typeof value.version !== "string") return;
     marker = value;
   } catch {
@@ -643,15 +778,15 @@ function registerPiBundle(pi, location, options) {
 
 // polyfills/events/pi/src/pi-config.ts
 import { homedir } from "node:os";
-import { isAbsolute, join as join5, resolve as resolve2 } from "node:path";
+import { isAbsolute, join as join6, resolve as resolve2 } from "node:path";
 function piRunsMcp(commands) {
   const mcp = commands.filter((c) => c.name === "mcp");
   return mcp.length > 0 && mcp.every((c) => c.sourceInfo?.path === "builtin:mcp");
 }
 function agentDir(env = process.env) {
   const set = env.PI_CODING_AGENT_DIR?.trim();
-  if (set) return set === "~" ? homedir() : set.startsWith("~/") ? join5(homedir(), set.slice(2)) : set;
-  return join5(env.HOME || homedir(), ".pi", "agent");
+  if (set) return set === "~" ? homedir() : set.startsWith("~/") ? join6(homedir(), set.slice(2)) : set;
+  return join6(env.HOME || homedir(), ".pi", "agent");
 }
 
 // polyfills/server-cards/claude-code/mod/hooks/card.ts
@@ -1799,7 +1934,7 @@ var addCommand = (plan) => {
 };
 function serve(owners) {
   usePiHost();
-  const origins = mergeOrigins(owners.map((owner) => readList(join6(owner.copyFolder, "bundle.json"), "origins", 64)));
+  const origins = mergeOrigins(owners.map((owner) => readList(join7(owner.copyFolder, "bundle.json"), "origins", 64)));
   const scope = { origins, hostName: "Pi", addCommand };
   const group = new AbortController();
   const tools = scopedTools(scope).map((spec) => ({

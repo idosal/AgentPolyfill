@@ -35,7 +35,7 @@ export type TaskState = {
 export type CallOutcome =
     | { kind: 'result'; result: Json }
     | { kind: 'task'; task: TaskState }
-    | { kind: 'input_required' }
+    | { kind: 'input_required'; requests: Record<string, InputRequest>; requestState?: string }
     | { kind: 'invalid'; why: string };
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -106,7 +106,21 @@ export function classify(method: string, r: unknown): CallOutcome {
         const t = readTask(r);
         return 'invalid' in t ? { kind: 'invalid', why: `the task it returned is not valid: ${t.invalid}` } : { kind: 'task', task: t };
     }
-    if (type === 'input_required') return { kind: 'input_required' };
+    if (type === 'input_required') {
+        const invalid = { kind: 'invalid', why: 'invalid or unsupported input request before task creation' } as const;
+        if (method !== 'tools/call' || !isObject(r.inputRequests) ||
+            (r.requestState !== undefined && (typeof r.requestState !== 'string' || r.requestState.length > 65536))) return invalid;
+        const entries = Object.entries(r.inputRequests);
+        if (!entries.length || entries.length > 8) return invalid;
+        const requests: Record<string, InputRequest> = Object.create(null);
+        for (const [key, req] of entries) {
+            if (!key || key.length > 256 || Object.hasOwn(Object.prototype, key) || !isObject(req) ||
+                req.method !== 'elicitation/create' || !isObject(req.params) ||
+                typeof req.params.message !== 'string' || (req.params.mode !== undefined && req.params.mode !== 'form')) return invalid;
+            requests[key] = { method: req.method, params: req.params };
+        }
+        return { kind: 'input_required', requests, ...(typeof r.requestState === 'string' && { requestState: r.requestState }) };
+    }
     if (type !== undefined && type !== 'complete') return { kind: 'invalid', why: 'its resultType is not one this client knows' };
     return { kind: 'result', result: r };
 }

@@ -487,7 +487,7 @@ The adapter sets
 | Idle wake | `codex queue --resume` | App sidecar's `agentapi send-message` |
 | Wake budget reset | Person's turn metadata or an hour | An hour; no guessed turn origin |
 | State | `$CODEX_HOME/mcp-events` | `stateDir('mcp-events')` |
-| No-Events discovery cache | One day | Once per server process; no persistent negative cache |
+| No-Events discovery cache | One minute, then adaptive retries | Once per server process; no persistent negative cache |
 | Checked in | Codex TUI | App 2.35.1 and CLI 1.5.17 |
 
 ## Spec and conformance

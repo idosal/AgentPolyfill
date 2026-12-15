@@ -171,7 +171,7 @@ test('newest copy leads, names break ties, separate copies isolate servers and a
         const text = await list(elected.service, leader);
         for (const p of [r.alpha, r.beta]) assert.match(text, new RegExp(p.name + '-shop: tools: export_orders'));
         assert.doesNotMatch(text, /bare-shop/);
-        await quiet(follower.service);
+        assert.deepEqual((await follower.service.joined).tools, []);
         await r.stop();
     }
     const settings = join(r.beta.rootPath, 'lib/files/bundle.json');

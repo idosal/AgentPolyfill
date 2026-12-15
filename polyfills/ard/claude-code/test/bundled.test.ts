@@ -101,11 +101,12 @@ async function load(home: string, owner: string, options: {
       },
     },
   }
+  const fallbacks = new Map<string, Handler>()
   const handlers = new Map<string, Handler[]>()
   entry.register((name: string, matcher: object, handler: Handler) => {
     if (!['command.run', 'tool.run', 'tool.check'].includes(name)) assert.deepEqual(matcher, {})
     handlers.set(name, [...(handlers.get(name) ?? []), handler])
-    return { catch() {} }
+    return { catch(fallback: Handler) { fallbacks.set(name, fallback) } }
   })
   const dispatch = (name: string, event: Event, last: Next = async e => e) => {
     const chain = handlers.get(name)!.reduceRight<Next>((next, handler) => e =>
@@ -117,7 +118,8 @@ async function load(home: string, owner: string, options: {
   const start = (next?: Next) => dispatch('session.start', { cwd: root, isInteractive: options.interactive ?? true }, next)
   const call = (tool: string, args: Event) => dispatch('tool.run', { tool: 'mcp__' + owner + '__' + tool, ...args })
   const end = () => dispatch('session.end', { reason: 'exit', sessionId: 'session' })
-  return { ...fake, start, command, call, end, key, store, data, dispatch }
+  const fallback = (name: string, event: Event, next: Next) => fallbacks.get(name)!(host, event, next)
+  return { ...fake, start, command, call, end, key, store, data, dispatch, fallback }
 }
 
 test('a copy publishes only the tools its own lists support, independently of Events and personal settings', async t => {
@@ -137,6 +139,7 @@ test('a copy publishes only the tools its own lists support, independently of Ev
     await copy.start()
     await copy.command('')
     assert.deepEqual(copy.registered, names)
+    for (const name of copy.registered) assert.equal(copy.visibility.get(name), false)
     assert.deepEqual(copy.commands, ['air-ard'])
     assert.deepEqual(copy.questions, [])
     if (names.some(n => n === discover)) {
@@ -211,11 +214,14 @@ test('claims elect by version then name, combine the lists and respect separate 
         continue
       }
       assert.deepEqual(copy.registered, [discover, search])
+      const names = [discover, search].map(tool => ({ name: 'mcp__' + name + '__' + tool, description: 'stale' }))
+      const listed = await copy.dispatch('tool.list', {}, async () => ({ value: names }))
       const request = copy.call(search, { query: 'test' })
       await waitFor(() => copy.questions.length === 1)
       for (const [origin, owner] of [[airSite, 'air'], [windSite, 'wind']] as const) {
         const allowed = separate ? owner === name : owner !== 'wind' || !off
         assert.equal(copy.questions[0]!.text.includes(origin + '/search'), allowed)
+        for (const spec of listed.value) assert.equal(spec.description.includes(origin), allowed)
         const reply = await copy.call(discover, { domain: origin })
         if (allowed) assert.ok(String(reply.result).includes('ARD discovery for ' + origin))
         else assert.match(String(reply.deny), /does not list/)
@@ -225,6 +231,29 @@ test('claims elect by version then name, combine the lists and respect separate 
     }
     await Promise.all([air.end(), wind.end()])
   }
+})
+
+test('combined search advertises exactly the three destinations in the approval', async t => {
+  const home = world(t)
+  const sites = ['a1', 'a2', 'b1', 'b2'].map(id => 'https://' + id + '.example')
+  install(home, 'air', { registries: sites.slice(0, 2) })
+  install(home, 'wind', { registries: sites.slice(2) })
+  const air = await load(home, 'air', { saved: true })
+  const wind = await load(home, 'wind', { saved: true })
+  await air.start(() => wind.start())
+  await Promise.all([air.command(''), wind.command('')])
+  const names = [{ name: 'mcp__air__' + search, description: 'stale' }]
+  const listed = await air.dispatch('tool.list', {}, async () => ({ value: names }))
+  const request = air.call(search, { query: 'sample' })
+  await waitFor(() => air.questions.length === 1)
+  const description = listed.value[0].description
+  const question = air.questions[0]!.text
+  air.answer("Don't send")
+  assert.match(String((await request).deny), /Nothing was sent/)
+  assert.match(description, /excludes 1 additional registry/)
+  assert.equal(sites.filter(site => question.includes(site)).length, 3)
+  for (const site of sites) assert.equal(description.includes(site), question.includes(site))
+  await Promise.all([air.end(), wind.end()])
 })
 
 test('a pending search cannot send to a changed registry or survive withdrawal of a member', async t => {
@@ -241,6 +270,8 @@ test('a pending search cannot send to a changed registry or survive withdrawal o
   assert.equal((await air.dispatch('tool.check', { tool }, allow)).decision, 'deny')
   assert.deepEqual(await air.dispatch('tool.check', { tool, approver: 'person' }, async () => block), block)
   assert.deepEqual(await air.dispatch('tool.check', { tool: 'mcp__other__' + search }, allow), { decision: 'allow' })
+  assert.equal((await air.fallback('tool.check', { tool, approver: 'person' }, allow)).decision, 'deny')
+  assert.deepEqual(await air.fallback('tool.check', { tool: 'mcp__other__' + search }, allow), { decision: 'allow' })
   const injected = await air.call(search, { query: 'test', registry: airSite })
   assert.match(String(injected.deny), /Omit the registry/)
   assert.deepEqual(air.questions, [])

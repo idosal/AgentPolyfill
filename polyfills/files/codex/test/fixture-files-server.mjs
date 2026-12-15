@@ -199,6 +199,7 @@ else if (main) {
     if (process.env.FIXTURE_PIDS) appendFileSync(process.env.FIXTURE_PIDS, `${process.pid} ${process.env.FIXTURE_ACCOUNT ?? ''}\n`);
     const log = [];
     createInterface({ input: process.stdin }).on('line', async (line) => {
+        if (process.env.FIXTURE_METHODS && line.trim()) appendFileSync(process.env.FIXTURE_METHODS, JSON.parse(line).method + '\n');
         const out = line.trim() && (await answer(JSON.parse(line), { log, origin: process.env.FIXTURE_ORIGIN, settings: { maxInlineBytes: 32 } }));
         if (out) process.stdout.write(`${JSON.stringify(out)}\n`);
     });

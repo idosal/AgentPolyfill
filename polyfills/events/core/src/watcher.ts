@@ -258,7 +258,7 @@ export class WatchManager {
         if (!this.owner) throw new LocalError(`another ${host.other} (pid ${this.holder?.pid}) runs ${host.scope} watches; watch from there, or close it`);
         const conn = this.connections.get(p.server);
         if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(', ') || 'none'}`);
-        const type = conn.eventTypes.find((t) => t.name === p.event);
+        const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event);
         if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`);
         const mode = this.#mode(conn, type.delivery);
         if (mode === 'webhook') await this.#rx(p.server); // fail now, not later, if no public URL can be had
@@ -277,6 +277,7 @@ export class WatchManager {
             status: 'starting',
             seen: []
         };
+        conn.rememberHeaders?.(type);
         this.watches.push(w);
         this.#saveNow();
         this.#run(w);
@@ -347,6 +348,8 @@ export class WatchManager {
         }
         w.status = 'ended';
         this.project.watches = this.watches.filter((x) => x.id !== id);
+        if (!this.watches.some(other => other.server === w.server && other.event === w.event))
+            this.connections.get(w.server)?.forgetHeaders?.(w.event);
         this.#saveNow();
         return w;
     }
@@ -484,7 +487,7 @@ export class WatchManager {
             const conn = this.connections.get(w.server);
             try {
                 if (conn?.connected) await conn.list();
-                const type = conn?.eventTypes.find((t) => t.name === w.event);
+                const type = (conn?.knownEventTypes ?? conn?.eventTypes)?.find((t) => t.name === w.event);
                 if (conn && type) {
                     w.mode = this.#mode(conn, type.delivery);
                     this.notice(`Watch ${w.id} (${w.server} · ${shownEvent(w.event)}): ${how} (error ${code}); the event type is still offered, so the watch starts again against it as it is now.`, w.id);

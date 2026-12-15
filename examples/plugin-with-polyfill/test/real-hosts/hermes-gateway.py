@@ -18,22 +18,25 @@ from harness import World
 source, key, venv, _ = runtime()
 full = phase == 'takeover'
 owner = Path(package).name
-world = World({'ard-discovery': repo / 'polyfills/ard/hermes/plugin'} if full else {})
+world = World({'ard-discovery': repo / 'polyfills/ard/hermes/plugin'} if full else {},
+              inventory_root=Path(report).parent / 'hermes-profile')
 errors = []
 try:
-    bind_runtime(world.hermes_home, key, venv)
     empty = world.dir / 'empty-skills'
-    empty.mkdir()
+    if phase == 'bundled':
+        bind_runtime(world.hermes_home, key, venv)
+        empty.mkdir()
     shim = world.dir / 'gateway'
     shim.write_text('#!/bin/sh\nshift\nexec ' + shlex.quote(binary) + ' --run-module "$@"\n')
     shim.chmod(0o700)
     os.environ.update(HERMES_SRC=str(source), HERMES_PYTHON=str(shim))
     plugin = world.hermes_home / 'plugins' / owner
-    shutil.copytree(package, plugin)
+    if phase == 'bundled':
+        shutil.copytree(package, plugin)
     world.write_config({**world.config, 'plugins': {'enabled': [owner] + (['ard-discovery'] if full else []),
                         'entries': {owner + '/runtime': {'allow_gateway_injection': True}}}})
     env = runtime_env(source, empty)
-    if not full:
+    if phase == 'bundled':
         for part in ['runtime', 'mcp']:
             args = [binary, 'plugins', 'validate', str(plugin / part), '--json']
             print('$', shlex.join(args), flush=True)
@@ -48,7 +51,7 @@ try:
     gateway = world.start(env)
     sid = world.session()
     answer = None
-    if not full:
+    if phase == 'bundled':
         def choose(method, params):
             question, = params['questions']
             if method != 'clarify' or question['choices'] != ['Not now', 'Turn on'] or 'ARD' not in question['question']:
@@ -61,7 +64,7 @@ try:
     if world.requests():
         errors.append('Hermes recorded a model request')
     for line in (world.dir / 'gateway-stderr.log').read_text().splitlines():
-        if owner in line and re.search(r'error|failed|duplicate|could not load', line, re.I):
+        if owner in line and re.search(r'error|failed|duplicate|could not load|\[mcp:feed\]', line, re.I):
             errors.append(line)
     Path(report).write_text(json.dumps(dict(tools=names, commands=commands, answer=answer, errors=errors)))
 finally:

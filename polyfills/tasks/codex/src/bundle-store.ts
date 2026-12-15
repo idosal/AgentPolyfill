@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { claimSessionOwner } from '../../core/src/owner.ts';
 import { KEEP_FINISHED_MS, type TaskRecord } from '../../core/src/store.ts';
 
-type Origin = { owner: string; name: string };
+type Origin = { owner: string; name: string; policy?: string };
 type Sources = Record<string, Origin>;
 type Tasks = { tasks: TaskRecord[]; wakes: number[] };
 type Stored = { origin: Origin; task: TaskRecord };
@@ -47,7 +47,22 @@ export function storeBase(home: string, group: string, thread: string) {
     return base;
 }
 
-export async function prepareGroup(home: string, thread: string, group: string, members: string[], sources: Sources) {
+/** Cheap, read-only check. The regular claim and transfer still determine ownership. */
+export function hasPendingTasks(home: string, thread: string, members: string[], combine: boolean): boolean {
+    const location = (key: string) => join(home, 'bundled-tasks', key, 'threads', thread);
+    const live = (t: TaskRecord) => t.outcome === 'open' || !!t.announce;
+    const pending = (key: string) => read<Tasks>(join(location(key), 'tasks.json'), { tasks: [], wakes: [] }).tasks.some(live);
+    if (!combine) return members.some(pending);
+    const routing = join(location('combined'), 'routing');
+    if (lstatSync(join(routing, 'transfer.json'), { throwIfNoEntry: false })) return true;
+    const index = read<Index>(join(routing, 'publishers.json'), { groups: {}, parked: [] });
+    return index.parked.some(row => members.includes(row.origin.owner) && live(row.task)) ||
+        Object.entries(index.groups).some(([key, group]) =>
+            (key === 'combined' || /^group-[a-f0-9]{64}$/.test(key)) && group.members.some(id => members.includes(id)) && pending(key));
+}
+
+export async function prepareGroup(home: string, thread: string, group: string, members: string[], sources: Sources,
+    accept?: (label: string, task: TaskRecord) => boolean) {
     const base = storeBase(home, group, thread);
     const shared = storeBase(home, 'combined', thread);
     const routing = directory(join(shared, 'threads', thread), 'routing');
@@ -106,7 +121,10 @@ export async function prepareGroup(home: string, thread: string, group: string, 
         for (const stored of incoming) {
             const label = presented.get(JSON.stringify([stored.origin.owner, stored.origin.name]));
             // Two independently issued equal handles cannot safely identify either task in the union.
-            if (!label || counts.get(stored.task.id)! > 1) { index.parked.push(stored); continue; }
+            if (!label || counts.get(stored.task.id)! > 1 || (accept && !accept(label, stored.task))) {
+                index.parked.push(stored);
+                continue;
+            }
             target.tasks.push({ ...stored.task, server: label });
         }
         target.wakes = [...new Set(target.wakes)];

@@ -112,7 +112,7 @@ class GrokConnector:
             raise AdapterError("Choose one of the displayed labels.")
         field, choices = mapped
         await self.adapter.update(record, {args["question_id"]: {"action": "accept", "content": {
-            field: choices[args["choice"]]}}}, claim_before_send=True)
+            field: choices[args["choice"]]}}}, reject_replay=True)
         return text_result({"delegation": record["handle"], "next": "Check the delegation for its current status."})
 
     def display(self, view):

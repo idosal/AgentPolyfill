@@ -217,8 +217,9 @@ Codex ── lists those SKILL.md files with its other skills ──────
 - **Finding servers.** When it starts, the plugin's MCP server
   reads `[mcp_servers.*]` in your Codex config and connects to each server
   once. It keeps the ones that declare the extension, and asks each for its
-  list of skills. No file is fetched. A server found not to serve skills isn't
-  connected to again for a day.
+  list of skills. No file is fetched. For a server without Skills, the next
+  request can check again after a minute. Repeated misses increase the wait
+  to at most five minutes. No checks run while idle.
 - **Listing.** For each skill, the plugin writes a short `SKILL.md` of its own,
   a stub, into `~/.agents/skills/mcp-skills-served` (see
   [Where it writes](#where-it-writes)). The stub holds the skill's name and the

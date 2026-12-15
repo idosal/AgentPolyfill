@@ -224,6 +224,12 @@ test('the palette explains skipped servers and the local terminal warns when it 
         t.after(() => old ? Object.defineProperty(stream, 'isTTY', old) : Reflect.deleteProperty(stream, 'isTTY'));
     }
     const root = temporary();
+    const original = process.env.MCP_EVENTS_STATE;
+    process.env.MCP_EVENTS_STATE = root;
+    t.after(() => {
+        if (original === undefined) delete process.env.MCP_EVENTS_STATE;
+        else process.env.MCP_EVENTS_STATE = original;
+    });
     const { terminal } = await installCopy(root, 'kit', 'vendor/events');
     const location = { directory: root };
     const why = 'OpenCode already defines "tickets" in project or personal configuration or an earlier plugin, so this copy skips the name (check opencode.json and run opencode mcp list).';
@@ -239,7 +245,7 @@ test('the palette explains skipped servers and the local terminal warns when it 
                 if (!readable) throw Error('private-value');
                 return { location, data: [{ id: activeId, state: { status: 'active' } }] };
             } },
-            rpc: () => ({ status: async ({ includeServers }: { includeServers: boolean }) => ({ reasons: includeServers ? [why] : [] }) })
+            rpc: () => ({ status: async ({ includeServers }: { includeServers: boolean }) => ({ ready: 2, reasons: includeServers ? [why] : [] }) })
         },
         ui: { slot: (s: { render(): null }) => s.render(), toast: { show: (v: { message: string }) => messages.push(v.message) },
             dialog: { select: async (v: { title: string }) => { titles.push(v.title); } } },
@@ -248,6 +254,7 @@ test('the palette explains skipped servers and the local terminal warns when it 
     await terminal.setup(ctx);
     await run!();
     assert.ok(titles[0]?.includes(why));
+    assert.match(titles[0]!, /Events for kit · On.*2 configured · 1 skipped/s);
     readable = false;
     await run!();
     assert.match(messages.join('\n'), /plugin.list.*opencode plugin list/);

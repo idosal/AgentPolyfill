@@ -1,3 +1,4 @@
+import { readList } from '../../../core/src/bundle/settings.ts';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
@@ -253,6 +254,8 @@ export function inventory(copy: Copy, hostApi: MuseHost, env: NodeJS.ProcessEnv,
             const skipped = (values: NodeJS.ProcessEnv) =>
                 options.skipSetting ? (values[options.skipSetting] ?? '').split(',').map(s => s.trim()) : [];
             const skip = new Set([...skipped(local), ...skipped(settings)]);
+            for (const id of readList(join(folder, 'bundle.json'), 'skipServers', 4096))
+                skip.add('plugin:' + row.owner + ':' + id);
             let only;
             try { only = serverChoice({ ...env, MUSE_PLUGIN_DATA_DIR: base }).only; }
             catch {

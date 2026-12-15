@@ -69,18 +69,22 @@ class World:
 
     def __init__(self, plugins: dict[str, Path], *, mcp_servers: Optional[dict] = None,
                  entries: Optional[dict] = None, extra_config: Optional[dict] = None,
-                 tool_search: str = "off", model: Optional[dict] = None):
-        self.dir = Path(tempfile.mkdtemp(prefix="agentpolyfill-hermes-"))
-        (self.dir / "home").mkdir()
+                 tool_search: str = "off", model: Optional[dict] = None, inventory_root: Optional[Path] = None):
+        # Inventory tests reuse one caller-owned temporary profile across gateway restarts.
+        self._temporary = inventory_root is None
+        self.dir = inventory_root if inventory_root is not None else Path(tempfile.mkdtemp(prefix="agentpolyfill-hermes-"))
+        (self.dir / "home").mkdir(parents=True, exist_ok=True)
         self.hermes_home = self.dir / "hermes"
-        (self.hermes_home / "plugins").mkdir(parents=True)
+        (self.hermes_home / "plugins").mkdir(parents=True, exist_ok=True)
         for name, src in plugins.items():
             shutil.copytree(src, self.hermes_home / "plugins" / name,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        self.model = fake_model.serve()
+        # An inventory run only reads registrations. Keep it independent of
+        # a listening port and give accidental model requests no endpoint.
+        self.model = None if inventory_root is not None else fake_model.serve()
         fake_model.RULES.clear()
         fake_model.REQUESTS.clear()
-        port = self.model.server_address[1]
+        port = self.model.server_address[1] if self.model else 1
         config = {
             # The scripted stub, unless the test passes a model of its own.
             "model": model or {"default": "scripted", "provider": "custom", "base_url": f"http://127.0.0.1:{port}/v1", "api_key": "none"},
@@ -205,9 +209,10 @@ class World:
 
     def close(self, keep: bool = False) -> None:
         self.stop()
-        self.model.shutdown()
-        self.model.server_close()
-        if not keep and not os.environ.get("AGENTPOLYFILL_KEEP"):
+        if self.model:
+            self.model.shutdown()
+            self.model.server_close()
+        if self._temporary and not keep and not os.environ.get("AGENTPOLYFILL_KEEP"):
             shutil.rmtree(self.dir, ignore_errors=True)
 
 

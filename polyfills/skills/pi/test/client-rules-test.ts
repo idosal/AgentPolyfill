@@ -39,6 +39,32 @@ function stubs(root: string): { dir: string; text: string; fm: Record<string, un
 }
 
 describe('Capability Negotiation', () => {
+    test('a Pi namespace is only a hint, and an exact publisher with that name wins', async () => {
+        const guide = skill('guide');
+        const docs = new Fixture(scenarioOf([guide]));
+        const st = await startApp({ docs });
+        const before = methods(docs);
+        await fails(st, 'list_skills', { server: 'mcp__docs' }, /Did you mean "docs".*list_skills\(\{\}\)/);
+        await fails(st, 'list_skills', { server: 'missing' }, /No matching skill server/);
+        await fails(st, 'list_skills', { server: '' }, /required/);
+        await fails(st, 'load_skill', { server: 'mcp__docs', uri: guide.uri }, /no MCP server named/i);
+        assert.deepEqual(st.questions, []);
+        assert.deepEqual(methods(docs), before);
+        const literal = new Fixture(scenarioOf([skill('other-guide')]));
+        const both = await startApp({ docs, mcp__docs: literal });
+        const listing = await ok(both, 'list_skills', { server: 'mcp__docs' });
+        assert.match(listing, /MCP server "mcp__docs".*1 skill/);
+        assert.match(listing, /other-guide/);
+        assert.doesNotMatch(listing, /"docs"|skill:\/\/guide\//);
+    });
+
+    test('a filtered negative does not report the whole catalog empty', async () => {
+        const st = await startApp({ active: new Fixture(scenarioOf([skill('guide')])), empty: new Fixture(scenarioOf([], { caps: 'none' })) });
+        const text = await ok(st, 'list_skills', { server: 'empty' });
+        assert.match(text, /not serving skills.*"empty"/);
+        assert.doesNotMatch(text, /None of your|active|guide/);
+    });
+
     test('C1: skills/list and skills/get are sent only to a server that declared the extension (and the resources capability)', async () => {
         const s = skill('git-workflow');
         for (const [caps, extra] of [['none', {}], ['toplevel', {}], ['not-object', {}], ['no-resources', {}], ['none', { revision: 'legacy' }]] as const) {
@@ -115,6 +141,25 @@ describe('Capability Negotiation', () => {
         const st = await startApp({ docs: f });
         assert.equal(f.requests('skills/list').length, 3);
         assert.equal(stubs(st.stubRoot).length, 7);
+    });
+
+    test('Skills discovery checks only the requested negative server after cooldown and joins retries', async () => {
+        let now = 1_000_000;
+        const docs = new Fixture(scenarioOf([skill('notes')], { caps: 'none' }));
+        const other = new Fixture(scenarioOf([skill('peer')], { caps: 'none' }));
+        const st = await startApp({ docs, other }, { now: () => now });
+        const requests = other.requests().length;
+        docs.change(sc => { delete sc.caps; });
+        now += 59_999;
+        await ok(st, 'list_skills', { server: 'docs' });
+        assert.equal(docs.requests('skills/list').length, 0);
+        now++;
+        const answers = await Promise.all([1, 2, 3].map(() => ok(st, 'list_skills', { server: 'docs' })));
+        for (const text of answers) assert.match(text, /notes/);
+        assert.equal(docs.requests('skills/list').length, 1);
+        assert.equal(other.requests().length, requests);
+        assert.equal(docs.requests('resources/read').length, 0);
+        assert.equal(stubs(st.stubRoot).length, 1);
     });
 
     test('S4: the listing is read again only after its ttlMs has run out', async () => {

@@ -102,6 +102,10 @@ for (const [betaVersion, winner] of [['1.10.0', 'beta'], ['1.2.0', 'alpha']]) {
             assert.match(combined, /alphadocs/);
             assert.match(combined, /betadocs/);
             assert.doesNotMatch(combined, /gammadocs/);
+            const miss = await tool(r, 'skills_' + winner + '_list_skills')({ server: 'mcp__gammadocs' });
+            assert.equal(miss.isError, true);
+            assert.ok(miss.content[0].text.includes('skills_' + winner + '_list_skills({})'));
+            assert.doesNotMatch(miss.content[0].text, /gammadocs|None of your/);
             const separate = (await tool(r, 'skills_gamma_list_skills')()).content[0].text;
             assert.match(separate, /gammadocs/);
             assert.doesNotMatch(separate, /alphadocs|betadocs/);
@@ -186,6 +190,15 @@ test('the native load dialog gates content and approval, and full takeover remov
         const listing = await tool(first, 'skills_alpha_list_skills')();
         assert.match(listing.content[0].text, /skills-alpha-docs-field-guide/);
         assert.match(listing.content[0].text, /skills_alpha_load_skill/);
+        const sections: Record<string, string> = {};
+        await first.fire('before_agent_start', { systemPromptOptions: { sections } });
+        assert.match(sections.skills_alpha_!, /"name":"skills_alpha_list_skills","arguments":\{\}/);
+        assert.match(sections.skills_alpha_!, /Skill servers include docs/);
+        assert.doesNotMatch(sections.skills_alpha_!, /field-guide|Field notes/);
+        const miss = await tool(first, 'skills_alpha_list_skills')({ server: 'mcp__docs' });
+        assert.equal(miss.isError, true);
+        assert.match(miss.content[0].text, /Did you mean "docs".*skills_alpha_list_skills\(\{\}\)/);
+        assert.deepEqual(f.requests('resources/read'), []);
         await tool(peer, 'skills_alpha_list_skills')();
         const paths = stubFolders(root);
         assert.equal(paths.length, 2);

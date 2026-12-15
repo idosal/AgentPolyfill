@@ -68,6 +68,7 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
   const notified = new Set<string>()
   return {
     ...inactive, name: owner.name + '-cards',
+    watchVisibility: claims.watchGroup(plan.members.map(m => m.id), () => kit.supportsListChanged(process.env)),
     instructions: plan.follower ? 'Use ' + plan.members[0].name + '-cards first.' : description,
     tools: () => [{ name, description, annotations, inputSchema }],
     async call(called, args, meta, ask, setNotice) {
@@ -81,14 +82,8 @@ async function bundleOptions(entry: string, home: string): Promise<ServerOptions
       if (!describe) return { text: 'The plugins served here list no origins.', isError: true }
       const denied = permission && await permission(meta, ask, setNotice)
       if (denied) return { text: denied, isError: true }
-      const notices = []
-      for (const member of allowed) {
-        if (member.defaultEntry && !notified.has(member.id)) {
-          notices.push(kit.onNotice(member.name, member.defaultEntry))
-          notified.add(member.id)
-        }
-      }
-      if (notices.length) setNotice?.(notices.join('\n'))
+      const notice = kit.noticesFor(allowed, notified)
+      if (notice) setNotice?.(notice)
       const result = await describe(typeof args.domain === 'string' ? args.domain : '')
       return 'text' in result ? { text: result.text } : { text: result.error, isError: true }
     },

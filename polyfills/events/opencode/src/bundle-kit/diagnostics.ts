@@ -21,7 +21,7 @@ export const diagnosticRpc = (family: Family, owner: string) => ({
     id: family.key + '-' + ownerKey(owner).slice(0, 20) + '-status',
     methods: { status: {
         input: { type: 'object', properties: { includeServers: { type: 'boolean' } }, required: ['includeServers'], additionalProperties: false },
-        output: { type: 'object', properties: { reasons: { type: 'array', items: { type: 'string' } } }, required: ['reasons'], additionalProperties: false },
+        output: { type: 'object', properties: { ready: { type: 'integer' }, reasons: { type: 'array', items: { type: 'string' } } }, required: ['reasons'], additionalProperties: false },
         errors: {}
     } }, events: {}
 } as const);

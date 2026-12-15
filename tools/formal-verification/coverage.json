@@ -449,6 +449,9 @@
   },
   "tasks": {
     "suites": {
+      "handoff": {
+        "directory": "model/handoff"
+      },
       "sessions": {
         "directory": "model",
         "observations": "SessionTasks"
@@ -498,9 +501,9 @@
         "realHostRegression": "opencode/test/real-bundles.ts"
       },
       "pi": {
-        "suite": ["sessions", "bundled"],
-        "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
-        "regression": ["pi/test/host-test.ts", "pi/test/bundled-test.ts"],
+        "suite": ["sessions", "bundled", "handoff"],
+        "source": ["pi/src/index.ts", "pi/src/bundled.ts", "pi/src/handoff.ts"],
+        "regression": ["pi/test/host-test.ts", "pi/test/bundled-test.ts", "../../examples/plugin-with-polyfill/test/pi-workflow.test.mjs"],
         "realHostRegression": "pi/test/real-bundles.ts"
       },
       "t3": {

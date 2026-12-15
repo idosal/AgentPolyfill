@@ -40,13 +40,22 @@ async function answer(scopes: readonly OwnerScope[], name: string, input: unknow
     if (!targets.length) return 'No participating plugin declares this server.';
     if (targets.length > 1 && !['list_event_types', 'list_watches', 'recent_events'].includes(name))
         return 'Pass plugin with this call to select the declaring plugin.';
-    const responses = [];
-    for (const m of targets) {
-        if (!m.active()) return 'This copy is inactive.';
-        const runtime = await m.service();
-        if (!m.active()) return 'This copy is inactive.';
-        responses.push(`[${ownerLabel(m.owner)}] ${await runtime.execute(name, args, call)}`);
+    // Mutations have one target. Fan out only the read-only listings above,
+    // keeping replies in publisher order and discarding a revoked scope.
+    const responses: string[] = [];
+    let cursor = 0;
+    async function read() {
+        while (cursor < targets.length) {
+            const index = cursor++;
+            const m = targets[index]!;
+            if (!m.active()) return;
+            const runtime = await m.service();
+            if (!m.active()) return;
+            responses[index] = '[' + ownerLabel(m.owner) + '] ' + await runtime.execute(name, args, call);
+        }
     }
+    await Promise.all(Array.from({ length: Math.min(4, targets.length) }, read));
+    if (targets.some((m, index) => !m.active() || responses[index] === undefined)) return 'This copy is inactive.';
     return responses.join('\n\n');
 }
 

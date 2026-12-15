@@ -120,6 +120,8 @@ off, including when an interactive session previously approved it. An RPC
 client can answer Pi's native selector. Other approved owners keep working
 while the question is open.
 
+Type **`polyfill preferences`** to choose a publisher and family in one picker.
+
 Type **`events preference alpha`** in Pi, replacing `alpha` with the package name.
 This opens the selector even for a package that starts Events automatically.
 Closing this selector leaves the saved answer as it was.
@@ -335,8 +337,8 @@ The changes hosts would need are in
   connection, and speak protocol revision 2026-07-28.
 - **A second connection.** The extension opens its own connection to each
   server that offers events, so a local (stdio) server runs twice, once for
-  Pi and once for the extension. To save starting servers again at every
-  session, a server found not to offer events isn't looked at again for a day.
+  Pi and once for the extension. A negative check is reused for one minute.
+  Further checks run on demand, with up to five minutes between retries.
 - **It needs an open session.** Nothing starts Pi when an event arrives and
   no session is open. Events that arrive while it's closed are collected when
   it's resumed, for poll and relay watches, from where they stopped.

@@ -54,7 +54,9 @@ export function createRouter(full = nativeBridge) {
             return bridge?.capabilities() ?? {};
         },
         catalog(owner, client, tools) {
-            return select(owner)?.catalog(client, tools) ?? tools;
+            const bridge = select(owner);
+            if (bridge) bridge.connected?.(owner, client);
+            return bridge?.catalog(client, tools) ?? tools;
         },
         call(owner, client, name, args, options) {
             checkDispatch(owner, client, name, args);

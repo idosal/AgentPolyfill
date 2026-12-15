@@ -62,6 +62,7 @@ async function load(home: string, owner: string, options: {
   const save = () => put(join(home, 'plugins/store', owner + '_local-' + hash + '.json'), Object.fromEntries(store))
   save()
   const env = { HOME: home, CLAUDE_CONFIG_DIR: home, CLAUDE_PID: String(process.pid), CLAUDE_CODE_SESSION_ID: 'session', CLAUDE_PLUGIN_DATA: data }
+  let listings = 0
   const host = {
     ...fake.host, plugin: { name: owner, root }, env: { get: async (k: string) => options.env?.[k] },
     fs: {
@@ -91,6 +92,7 @@ async function load(home: string, owner: string, options: {
         assert.equal(argv[0], 'node')
         assert.equal(argv.length, 2)
         assert.ok(['claims.js', 'describe.js'].some(file => realpathSync(argv[1]!) === join(folder, 'dist', file)), argv.join(' '))
+        if (argv[1]!.endsWith('/describe.js') && JSON.parse(opts!.stdin!).domain === undefined) listings++
         // Allow both claim processes to run while the follower waits for its leader.
         return await new Promise((resolve, reject) => {
           const child = execFile('node', argv.slice(1), { env: { ...process.env, ...env } }, (error, stdout) =>
@@ -114,7 +116,7 @@ async function load(home: string, owner: string, options: {
   const start = (next?: Next) => dispatch('session.start', { cwd: root, isInteractive: options.interactive ?? true }, next)
   const call = (domain: string) => dispatch('tool.run', { tool: 'mcp__' + owner + '__' + discover, domain })
   const end = () => dispatch('session.end', { reason: 'exit', sessionId: 'session' })
-  return { ...fake, start, command, call, end, key, store, data, dispatch }
+  return { ...fake, start, command, call, end, key, store, data, dispatch, listings: () => listings }
 }
 
 test('only nonempty author origins expose the namespaced tool, independently of Events', async t => {
@@ -130,6 +132,7 @@ test('only nonempty author origins expose the namespaced tool, independently of 
     await copy.start()
     await copy.command('')
     assert.deepEqual(copy.registered, serves ? [discover] : [])
+    for (const name of copy.registered) assert.equal(copy.visibility.get(name), false)
     assert.deepEqual(copy.commands, ['air-cards'])
     assert.deepEqual(copy.questions, [])
     if (serves) {
@@ -202,6 +205,7 @@ test('real claims elect by version and name, exclude saved-off peers and respect
         continue
       }
       assert.deepEqual(copy.registered, [discover])
+      assert.equal(copy.listings(), 1, 'one helper invocation describes all origins')
       for (const [origin, owner] of [[airSite, 'air'], [windSite, 'wind']]) {
         const allowed = separate ? owner === name : owner !== 'wind' || !off
         const reply = await copy.call(origin!)

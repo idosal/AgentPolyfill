@@ -15,10 +15,12 @@
 // them (C0). Over Streamable HTTP, `tasks/get`, `tasks/update` and `tasks/cancel` carry
 // `Mcp-Name: <taskId>` and `Mcp-Method: <method>` (C16).
 
+import { TOOL_DEFINITION, ToolCatalog } from './catalog.ts';
 import { createHash } from 'node:crypto';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { Transport } from '@modelcontextprotocol/client';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { LocalOpening, watchCapabilities } from '../../../events/core/src/bundle/local-opening.ts';
 import { classify, FIRST_REVISION, readGetResult, TASK_METHODS, TASKS_EXTENSION, type CallOutcome, type InputResponse, type TaskState, type TaskStatus } from './protocol.ts';
 import { mergeHeaders, runHeadersHelper } from './headers-helper.ts';
 import { isHttp, type UpstreamConfig } from './upstream.ts';
@@ -42,7 +44,7 @@ export class ServerError extends Error {
     }
 }
 
-export type ToolInfo = { name: string; description?: string; inputSchema?: unknown; annotations?: Json };
+export type ToolInfo = { name: string; appUri?: string; description?: string; inputSchema?: unknown; annotations?: Json };
 
 /** The capabilities this client declares: Tasks, and form elicitation (for a task's inputRequests). Never sampling or roots. */
 export const CLIENT_CAPABILITIES: Json = { extensions: { [TASKS_EXTENSION]: {} }, elicitation: { form: {} } };
@@ -101,6 +103,9 @@ export function tasksFetch(inner: typeof fetch = fetch, limit = MAX_RESPONSE_BYT
     };
 }
 
+// Probe and serve on the same pipe. LocalOpening owns it during negotiation.
+class LocalTransport extends StdioClientTransport {}
+
 export class TasksConnection {
     readonly name: string;
     readonly cfg: UpstreamConfig;
@@ -110,17 +115,29 @@ export class TasksConnection {
     needsSignIn = false;
     log: (s: string) => void = () => {};
     #transport?: Transport;
+    #catalog?: ToolCatalog<ToolInfo>;
     #clientInfo: Json;
+    readonly #capabilities: Json;
     readonly #idPrefix: string;
     #next = 1;
     #waiting = new Map<string, (m: Json) => void>();
+    readonly #opening = new LocalOpening();
     #closed = false;
 
-    constructor(name: string, cfg: UpstreamConfig, clientInfo: { name: string; version: string }, identity?: Identity) {
+    constructor(name: string, cfg: UpstreamConfig, clientInfo: { name: string; version: string }, identity?: Identity, outputs?: { apps: boolean; files: boolean }) {
         this.name = name;
         this.cfg = cfg;
         this.fingerprint = fingerprintOf(cfg);
         this.#clientInfo = clientInfo;
+        // Preserve the original capabilities on hosts without an active result handler.
+        this.#capabilities = outputs?.apps || outputs?.files ? {
+            ...CLIENT_CAPABILITIES,
+            extensions: {
+                [TASKS_EXTENSION]: {},
+                ...(outputs.files && { 'io.modelcontextprotocol/files': { download: {} } }),
+                ...(outputs.apps && { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } })
+            }
+        } : CLIENT_CAPABILITIES;
         this.#idPrefix = `${identity?.displayName ?? PLUGIN}-`;
     }
 
@@ -156,7 +173,13 @@ export class TasksConnection {
     }
 
     async connect(timeoutMs: number): Promise<void> {
-        const client = new Client({ ...this.#clientInfo } as never, { capabilities: CLIENT_CAPABILITIES as never, versionNegotiation: { mode: 'auto' } });
+        if (isHttp(this.cfg)) return this.#open('auto', timeoutMs);
+        return this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, remaining));
+    }
+
+    async #open(mode: 'auto' | 'legacy', timeoutMs: number): Promise<void> {
+        this.error = undefined;
+        const client = new Client({ ...this.#clientInfo } as never, { capabilities: this.#capabilities as never, versionNegotiation: { mode } });
         const cfg = this.cfg;
         let timer: NodeJS.Timeout | undefined;
         // One limit for all of it: the headers helper, then the connection.
@@ -178,9 +201,22 @@ export class TasksConnection {
             }
             const transport: Transport = isHttp(cfg)
                 ? new StreamableHTTPClientTransport(new URL(cfg.url), { requestInit: { headers }, fetch: tasksFetch() })
-                : new StdioClientTransport({ command: cfg.command, args: cfg.args ?? [], env: { ...getDefaultEnvironment(), ...(cfg.env ?? {}) }, cwd: cfg.cwd, stderr: 'ignore', maxBufferSize: MAX_RESPONSE_BYTES });
+                : new LocalTransport({ command: cfg.command, args: cfg.args ?? [], env: { ...getDefaultEnvironment(), ...(cfg.env ?? {}) }, cwd: cfg.cwd, stderr: 'ignore', maxBufferSize: MAX_RESPONSE_BYTES });
+            if (!isHttp(cfg)) this.#opening.own(transport);
+            this.rawCaps = undefined;
+            watchCapabilities(transport, caps => { this.rawCaps = caps; });
             await Promise.race([client.connect(transport), deadline]);
             this.#tap(transport);
+            this.#catalog = new ToolCatalog(transport, async () => {
+                const r = await client.listTools(undefined, { cacheMode: 'bypass' });
+                const tools = r.tools.map(t => {
+                    const meta = t._meta as Json | undefined;
+                    const uri = (isObject(meta?.ui) ? meta.ui.resourceUri : undefined) ?? meta?.['ui/resourceUri'];
+                    const appUri = typeof uri === 'string' && uri.startsWith('ui://') && uri.length <= 2048 ? uri : undefined;
+                    return { [TOOL_DEFINITION]: t, name: t.name, appUri, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations as Json | undefined };
+                });
+                return { tools, ttlMs: r.ttlMs };
+            }, client);
             this.#transport = transport;
             this.client = client;
             this.#closed = false;
@@ -189,9 +225,7 @@ export class TasksConnection {
                 for (const done of this.#waiting.values()) done({ error: { code: -32000, message: 'closed' }, local: 'the connection to the server closed' });
                 this.#waiting.clear();
             };
-            // Over stdio the SDK may have learnt the capabilities from a probe of its own: ask once more here.
-            // The capabilities as sent are read off the answer here (the first answer passed before the tap).
-            if ((this.revision ?? '') >= FIRST_REVISION) await client.discover().catch(() => undefined);
+            if (!this.rawCaps && (this.revision ?? '') >= FIRST_REVISION) await Promise.race([client.discover().catch(() => undefined), deadline]);
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             this.needsSignIn = !(e instanceof LocalError) && /401|unauthori[sz]ed|invalid_token|www-authenticate/i.test(msg);
@@ -208,7 +242,6 @@ export class TasksConnection {
         const inner = transport.onmessage;
         transport.onmessage = (msg, extra) => {
             const m = msg as { id?: unknown; method?: unknown; result?: { capabilities?: unknown } };
-            if (isObject(m.result?.capabilities)) this.rawCaps = m.result.capabilities;
             if (m.method === undefined && typeof m.id === 'string' && m.id.startsWith(this.#idPrefix)) {
                 const done = this.#waiting.get(m.id);
                 this.#waiting.delete(m.id);
@@ -228,7 +261,7 @@ export class TasksConnection {
             ...(isObject(params._meta) ? params._meta : {}),
             'io.modelcontextprotocol/protocolVersion': this.revision ?? FIRST_REVISION,
             'io.modelcontextprotocol/clientInfo': this.#clientInfo,
-            'io.modelcontextprotocol/clientCapabilities': CLIENT_CAPABILITIES
+            'io.modelcontextprotocol/clientCapabilities': this.#capabilities
         };
         const answer = await new Promise<Json>((done, fail) => {
             const timer = setTimeout(() => {
@@ -252,22 +285,16 @@ export class TasksConnection {
     }
 
     /** The server's tools (with the extension declared, through the SDK, which frames these itself). */
-    async listTools(): Promise<ToolInfo[]> {
-        if (!this.client) throw new LocalError('not connected to the server');
-        const out: ToolInfo[] = [];
-        let cursor: string | undefined;
-        for (let page = 0; page < 20; page++) {
-            const r = await this.client.listTools(cursor ? { cursor } : undefined);
-            for (const t of r.tools) out.push({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations as Json | undefined });
-            cursor = r.nextCursor;
-            if (!cursor) break;
-        }
-        return out;
+    async listTools(force = false): Promise<ToolInfo[]> {
+        if (!this.connected || !this.#catalog) throw new LocalError('not connected to the server');
+        return this.#catalog.read(force);
     }
 
     /** `tools/call` with the extension declared: a plain result or a task (C1). */
-    async callTool(name: string, args: Json, timeoutMs = 5 * 60 * 1000): Promise<CallOutcome> {
-        return classify('tools/call', await this.request('tools/call', { name, arguments: args }, timeoutMs));
+    async callTool(name: string, args: Json, timeoutMs = 5 * 60 * 1000, continuation?: {
+        inputResponses: Record<string, InputResponse>; requestState?: string;
+    }): Promise<CallOutcome> {
+        return classify('tools/call', await this.request('tools/call', { name, arguments: args, ...continuation }, timeoutMs));
     }
 
     async getTask(taskId: string, previous?: TaskStatus): Promise<TaskState | { invalid: string }> {
@@ -286,6 +313,7 @@ export class TasksConnection {
 
     async close(): Promise<void> {
         this.#closed = true;
+        await this.#opening.cancel();
         await this.client?.close().catch(() => {});
     }
 }

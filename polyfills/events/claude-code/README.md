@@ -581,8 +581,8 @@ an IDE. If you try it there, an issue saying how it went is welcome.
   (`~/.claude/plugins/data/mcp-events-mcp-events/`). Tokens from your
   configuration are removed from it.
 - `claude --debug` shows the hooks module's side.
-- A server that has just gained events support is noticed within a day, or at
-  once if you delete `servers-without-events.json` in the data folder.
+- If a server adds Events support, list event types again after one minute.
+  The delay increases after repeated misses, up to five minutes.
 
 For bugs and questions, [open an issue](https://github.com/idosal/AgentPolyfill/issues)
 that names `mcp-events`, with your Claude Code version, your operating system
@@ -664,7 +664,7 @@ The changes both hosts would need are in
   [settings](#settings) change the numbers.
 - **A second connection.** The helper opens its own connection to each server
   that offers events, so a local (stdio) server runs twice. Servers without
-  events are disconnected at once and not asked again for a day.
+  events are disconnected immediately and checked again only on demand.
 - **Webhook needs credentials.** The extension requires `events/subscribe` to
   come from an authenticated caller. So webhook delivery is used only for a
   server whose configuration carries a header or a `headersHelper`.

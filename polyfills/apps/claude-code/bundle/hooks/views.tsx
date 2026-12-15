@@ -247,10 +247,10 @@ function inputPanel($: EngineInterface, {Box, Button, Input, Text}: ViewElements
     view.inputPanel = undefined
     $.ui.invalidate('ui.render')
   }
-  const cancel = Button({key:'cancel-input-' + view.id, label:'cancel', onPress:done})
+  const cancel = Button({key:elementKey('cancel-input-' + view.id), label:'cancel', onPress:done})
   if (panel.kind === 'insert') {
     return Box({flexDirection:'column', children:[
-      Input({key:'text-' + view.id, rows:3, autoFocus:true, label:'Text for the focused app field',
+      Input({key:elementKey('text-' + view.id), rows:3, autoFocus:true, label:'Text for the focused app field',
         submitLabel:'insert', onSubmit:value => {
           if (!current()) return
           send($, view, '/input', {viewId:view.id, event:{kind:'text', text:value}})
@@ -265,10 +265,10 @@ function inputPanel($: EngineInterface, {Box, Button, Input, Text}: ViewElements
     }).catch(() => {}).finally(done)
   }
   return Box({flexDirection:'column', children:[
-    Input({key:'filter-' + view.id, value:panel.filter, label:'Find a control', autoFocus:true, submitLabel:'focus',
+    Input({key:elementKey('filter-' + view.id), value:panel.filter, label:'Find a control', autoFocus:true, submitLabel:'focus',
       onInput:value => { if (current()) { panel.filter = value; $.ui.invalidate('ui.render') } },
       onSubmit:value => focus(panel.choices.find(c => (c.name + ' ' + c.role).toLowerCase().includes(value.toLowerCase())))}),
-    ...matches.slice(0, 8).map(c => Button({key:'focus-' + view.id + '-' + c.id, label:c.role + ' · ' + c.name,
+    ...matches.slice(0, 8).map(c => Button({key:elementKey('focus-' + view.id + '-' + c.id), label:c.role + ' · ' + c.name,
       onPress:() => focus(c)})),
     Text({dimColor:true, children:[panel.loading ? 'Reading controls…' : matches.length > 8 ? 'Type to narrow the list' : matches.length ? '' : 'No matching controls']}), cancel]})
 }
@@ -356,8 +356,8 @@ function viewBlock($: EngineInterface, elements: ViewElements, view: View, fulls
         use,
         reopen,
         esc,
-        active && view.status === 'live' ? Button({key:'controls-' + view.id, label:'controls', plain:true, onPress:() => void showControls($, view)}) : null,
-        active && view.status === 'live' ? Button({key:'insert-' + view.id, label:'insert text', plain:true,
+        active && view.status === 'live' ? Button({key:elementKey('controls-' + view.id), label:'controls', plain:true, onPress:() => void showControls($, view)}) : null,
+        active && view.status === 'live' ? Button({key:elementKey('insert-' + view.id), label:'insert text', plain:true,
           onPress:() => {view.inputPanel = {kind:'insert'}; $.ui.invalidate('ui.render')}}) : null,
         view.display !== 'inline' && view.status === 'live' ? control('inline', 'back to the chat') : null,
         offers('fullscreen') ? control('fullscreen', 'fullscreen') : null,

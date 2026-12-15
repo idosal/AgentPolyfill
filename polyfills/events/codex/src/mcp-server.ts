@@ -18,10 +18,11 @@ export type ServerOptions = {
     title: string;
     version: string;
     instructions: string;
-    initialize?: (clientName: unknown) => Promise<ServerOptions> | ServerOptions;
+    initialize?: (clientName: unknown, capabilities: Json) => Promise<ServerOptions> | ServerOptions;
     endAfterList?: boolean;
     onToolsChanged?: (send: () => void) => void;
     sessionStart?: (meta: Json) => Promise<boolean>;
+    watchVisibility?: (show: (visible: boolean) => void) => () => void;
     tools: () => readonly ToolSpec[];
     call: (name: string, args: Json, meta: Json, ask?: Ask, setNotice?: (text: string) => void) => Promise<CallResult>;
     /** The client went away (end of standard input). */
@@ -40,6 +41,7 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
     let opening: Promise<void> | undefined;
     let canAsk = false;
     let visible = true;
+    let stopWatching: (() => void) | undefined;
     let modernForm = false;
     const forms = new Map<string, { call: unknown; finish: (result?: Json) => void; cancel: () => void }>();
     const send = (m: Json, flushed?: () => void) => {
@@ -50,11 +52,18 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
             close();
         }
     };
+    const updateVisibility = (show: boolean) => {
+        if (visible !== show) {
+            visible = show;
+            send({ method: 'notifications/tools/list_changed' });
+        }
+    };
     const reply = (id: unknown, result: Json) => send({ id, result });
     const error = (id: unknown, code: number, message: string) => send({ id, error: { code, message } });
     const close = () => {
         if (closed) return;
         closed = true;
+        stopWatching?.();
         for (const form of forms.values()) form.finish();
         o.onClose();
     };
@@ -93,7 +102,8 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
         if (method === 'initialize' && o.initialize && !opening) {
             const select = o.initialize;
             const client = isObject(params.clientInfo) ? params.clientInfo.name : undefined;
-            opening = Promise.resolve().then(() => select(client)).then(selected => {
+            const capabilities = isObject(params.capabilities) ? params.capabilities : {};
+            opening = Promise.resolve().then(() => select(client, capabilities)).then(selected => {
                 o = selected;
                 if (closed) o.onClose();
             });
@@ -110,8 +120,9 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                 const elicitation = isObject(params.capabilities) && params.capabilities.elicitation;
                 canAsk = isObject(elicitation) && (isObject(elicitation.form) || !Object.keys(elicitation).length);
                 modernForm = version >= '2025-11-25';
+                stopWatching ??= o.watchVisibility?.(updateVisibility);
                 o.onToolsChanged?.(() => send({ method: 'notifications/tools/list_changed' }));
-                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+                return reply(m.id, { protocolVersion: version, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged || o.watchVisibility) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
             }
             case 'ping':
                 return reply(m.id, {});
@@ -125,14 +136,8 @@ export function serve(o: ServerOptions, input: Readable = process.stdin, output:
                 let notice: string | undefined;
                 try {
                     if (name === 'events_session_start' && o.sessionStart) {
-                        const update = (show: boolean) => {
-                            if (visible !== show) {
-                                visible = show;
-                                send({ method: 'notifications/tools/list_changed' });
-                            }
-                        };
                         // Codex can start the turn while a backup waits for its owner.
-                        void o.sessionStart(meta).then(update, () => update(false));
+                        void o.sessionStart(meta).then(updateVisibility, () => updateVisibility(false));
                         r = { text: '' };
                     } else {
                         r = await o.call(name, args, meta, canAsk ? (message, confirm) => ask(m.id, message, confirm) : undefined, text => { notice = text; });

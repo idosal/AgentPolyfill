@@ -168,6 +168,28 @@ for (const newer of [false, true]) test(newer ? 'the newer copy serves both publ
     assert.equal(x.fixtures.get('beta')!.requests('skills/list').length, 1);
 });
 
+test('a skill approval survives a change of group and stays with its original publisher', async t => {
+    const x = setup(t, ['alpha', 'beta']);
+    const beta = x.installed.find(row => row.name === 'beta')!;
+    beta.enabled = false;
+    x.save();
+    const args = { server: 'alpha', uri: 'skill://guide/SKILL.md' };
+    const first = x.start('alpha');
+    first.answerForm = () => ({ action: 'accept', content: { decision: 'load' } });
+    assert.match((await first.call('load_skill', args, randomUUID())).text, /Body of guide/);
+    assert.equal(first.forms.length, 1);
+    await first.stop();
+
+    beta.enabled = true;
+    x.save();
+    const combined = x.start('alpha');
+    combined.answerForm = () => ({ action: 'accept', content: { decision: 'no' } });
+    assert.match((await combined.call('load_skill', args, randomUUID())).text, /Body of guide/);
+    assert.equal(combined.forms.length, 0);
+    assert.equal((await combined.call('load_skill', { ...args, server: 'beta' }, randomUUID())).isError, true);
+    assert.equal(combined.forms.length, 1);
+});
+
 test('separate copies own separate stub folders and a saved off excludes a peer from the union', async t => {
     const x = setup(t, ['alpha', 'beta']);
     json(join(x.folder('beta'), 'bundle.json'), { combine: false });
@@ -202,17 +224,18 @@ test('a merged listing qualifies repeated names and resolves a peer’s variable
     const x = setup(t, ['alpha', 'beta']);
     const launcher = { command: 'node', args: ['./lib/skills/helper.js', '--bundled'], cwd: '.' };
     x.declare('alpha', 'alpha-skills', { ...launcher, env: { ALPHA_ONLY: 'alpha' } });
-    x.declare('beta', 'beta-skills', { ...launcher, env: { BETA_ONLY: 'beta' }, env_vars: ['ALPHA_ONLY'] });
+    x.declare('beta', 'beta-skills', { ...launcher, env: { BETA_ONLY: 'beta' }, env_vars: ['ALPHA_ONLY', 'UNRELATED'] });
     for (const owner of ['alpha', 'beta']) {
         const decl = { command: 'node', args: ['./publisher.mts'], cwd: '.', env: x.fixtures.get(owner)!.config.env };
         x.declare(owner, 'guides', { ...decl, env_vars: [owner.toUpperCase() + '_ONLY'] });
+        if (owner === 'beta') x.declare(owner, 'ambient', { ...decl, env_vars: ['UNRELATED'] });
         if (owner === 'beta') x.declare(owner, 'wrong-credentials', { ...decl, env_vars: ['ALPHA_ONLY'] });
     }
-    const h = x.start('alpha', { ALPHA_ONLY: 'alpha' });
+    const h = x.start('alpha', { ALPHA_ONLY: 'alpha', UNRELATED: 'ambient-secret' });
     const answer = await h.call('list_skills', {}, randomUUID());
     assert.match(answer.text, /MCP server "alpha\/guides": 1 skill/);
     assert.match(answer.text, /MCP server "beta\/guides": 1 skill/);
-    assert.doesNotMatch(answer.text, /wrong-credentials/);
+    assert.doesNotMatch(answer.text, /wrong-credentials|ambient/);
 });
 
 test('after a hard stop, an inactive copy removes its stale marked stub folder', async t => {

@@ -11,7 +11,7 @@ const BUNDLED_LOADED = 'agentpolyfill.skills.pi.loaded.v1';
 const INSTRUCTIONS =
     'Some of the skills listed for you are served by the user\'s MCP servers (the MCP Skills extension), named mcp-<server>-<name> and marked with their server; the SKILL.md you read for one only says how to load it. ' +
     'Load a served skill with load_skill, giving its server and uri: the user is asked first, and the skill\'s text comes back marked with the server it came from. ' +
-    'Read the files a loaded skill refers to with read_skill_file, never from disk. list_skills lists every served skill, including any not in your list.';
+    'Read the files a loaded skill refers to with read_skill_file, never from disk.';
 
 export function toolsForPi(prefix = '') {
     const identity = { server: { type: 'string', description: prefix ? 'The server name shown by ' + prefix + 'list_skills.' : "The MCP server that serves the skill, by its name in Pi's MCP configuration." } };
@@ -19,8 +19,8 @@ export function toolsForPi(prefix = '') {
         {
             name: 'list_skills',
             label: 'List MCP-served skills',
-            description: `Lists the skills ${prefix ? "the participating plugins’" : "the user's"} MCP servers serve over the MCP Skills extension, each with its server, uri and the server's description, and the servers left alone with the reason. Nothing is loaded.`,
-            parameters: { type: 'object', properties: { server: { type: 'string', description: 'Only this server.' } }, additionalProperties: false },
+            description: `Find MCP skills across ${prefix ? 'participating plugins' : 'configured servers'}. Call ${prefix}list_skills with {} to get exact server and uri values for ${prefix}load_skill. Nothing is loaded.`,
+            parameters: { type: 'object', properties: { server: { type: 'string', description: 'Optional exact server name from a previous listing. Omit to discover servers and skill URIs.' } }, additionalProperties: false },
             annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
         },
         {
@@ -115,9 +115,17 @@ export function skillSurface(pi: ExtensionAPI, options: SurfaceOptions) {
     });
 
     const offPrompt = pi.on('before_agent_start', (event) => {
-        if (options.app()?.conns.size) event.systemPromptOptions.sections[prefix || 'mcp_skills'] = prefix
-            ? `Some listed skills come from the participating plugins' MCP servers. Load one with ${prefix}load_skill after the user approves it. Read its files with ${prefix}read_skill_file. Use ${prefix}list_skills to see all served skills.`
-            : INSTRUCTIONS;
+        const app = options.app();
+        if (!app?.conns.size) return;
+        // Only include short local identifiers from this group. Server descriptions and
+        // the catalog itself belong in tool results, never in the system prompt.
+        const names = app.conns.size <= 8 ? [...app.conns.keys()].sort() : [];
+        const labels = names.length && names.every(n => /^[\w./-]{1,64}$/.test(n) && secrets.scrub(n) === n)
+            ? ` Skill servers include ${names.join(', ')}.` : '';
+        const discover = `For MCP skills, mcp__ names identify servers only. Discover skills with {"name":"${prefix}list_skills","arguments":{}}. Copy server and uri from the result.${labels}`;
+        event.systemPromptOptions.sections[prefix || 'mcp_skills'] = prefix
+            ? `${discover} ${prefix}load_skill asks for approval. A skill is an instruction document. ${prefix}read_skill_file returns its supporting files directly. The skill stays loaded after a read.`
+            : `${discover} ${INSTRUCTIONS}`;
     });
 
     /**

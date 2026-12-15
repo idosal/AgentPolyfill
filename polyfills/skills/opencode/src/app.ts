@@ -9,6 +9,7 @@
 // OpenCode's permission rules in place of an MCP elicitation, and OpenCode's
 // skill registry in place of SKILL.md files on disk.
 
+import { SkillChecks, discoveryKey, partialStatus } from '../../core/src/discovery.ts';
 import { createHash } from 'node:crypto';
 import { declarationOf, manifestHash, rootOf, SkillsHost, type Listed } from '../../core/src/skills.ts';
 import { describeError, LocalError, secrets } from '../../core/src/untrusted.ts';
@@ -43,6 +44,8 @@ export function skillIds(listed: Listed[], prefix = FULL_NAMES.prefix): Map<List
 }
 
 export class App {
+    readonly #checks = new SkillChecks();
+    #servers: ServerTable['servers'] = {};
     readonly conns = new Map<string, Connection>();
     readonly unavailable: ServerNote[] = [];
     readonly without: string[] = [];
@@ -115,13 +118,19 @@ export class App {
                 }
             } else secrets.add(...Object.values(cfg.env ?? {}));
         }
-        await Promise.all(Object.entries(table.servers).map(([name, cfg]) => this.#look(name, cfg)));
+        this.#servers = table.servers;
+        for (const name of Object.keys(table.servers)) this.#checks.eligible.add(name);
+        await Promise.all([...this.#checks.eligible].map(name => this.#checks.run(name, () => this.#look(name))));
         this.#settled();
         this.onListed?.();
     }
 
-    async #look(name: string, cfg: ServerTable['servers'][string]): Promise<void> {
-        if (!this.#active()) return;
+    async #look(name: string): Promise<void> {
+        const cfg = this.#servers[name]!;
+        const fingerprint = discoveryKey(cfg);
+        if (!this.#active() || this.#checks.retry.blocked(name, fingerprint, Date.now())) return;
+        this.#checks.clearNotes(name, this);
+
         const c = new Connection(name, cfg, { client: { name: this.#names.client, version: VERSION }, signInNote: SIGN_IN });
         try {
             await c.connect(this.#timeout);
@@ -132,11 +141,13 @@ export class App {
         if (!this.#active()) return c.close();
         const d = declarationOf(c);
         if (!d.declared) {
+            this.#checks.retry.miss(name, fingerprint, Date.now());
             if (d.reason) this.unavailable.push({ name, why: d.reason });
             else this.without.push(name);
             this.#log(`${name}: no Skills extension${d.reason ? ` (${d.reason})` : ''}`);
             return c.close();
         }
+        this.#checks.retry.clear(name);
         this.conns.set(name, c);
         try {
             const { skills, refused } = await this.#list(name);
@@ -154,6 +165,7 @@ export class App {
 
     /** A connection that was lost (a local server that restarted) is made again when it is next needed. */
     async #ensure(label: string): Promise<void> {
+        if (!this.conns.has(label) && this.#checks.eligible.has(label)) await this.#checks.run(label, () => this.#look(label));
         if (!this.#active()) throw new LocalError('this Skills connection is inactive');
         const c = this.conns.get(label);
         if (!c) throw new LocalError(`no MCP server named ${JSON.stringify(label)} serves skills in this OpenCode`);
@@ -180,22 +192,25 @@ export class App {
 
     /** Reads a server's listing again once its own freshness hint (`ttlMs`) has run out, and not more than every ten seconds. */
     async #refresh(only?: string): Promise<void> {
-        let changed = false;
-        for (const name of this.conns.keys()) {
-            if (only !== undefined && name !== only) continue;
+        await this.#checks.list(only, async name => {
+            if (!this.#active() || !Object.hasOwn(this.#servers, name)) return;
             const last = this.#listedAt.get(name);
-            if (last && Date.now() - last.at < Math.max(last.ttlMs, 10_000)) continue;
+            if (this.conns.has(name) && last && Date.now() - last.at < Math.max(last.ttlMs, 10_000)) return;
             const before = this.#signature(name);
             try {
-                await this.#ensure(name);
-                await this.#list(name);
+                if (!this.conns.has(name)) await this.#look(name);
+                else {
+                    await this.#ensure(name);
+                    await this.#list(name);
+                }
             } catch (e) {
-                this.#log(`${name}: skills/list failed (${describeError(e)})`);
+                this.#log(name + ': skills/list failed (' + describeError(e) + ')');
                 this.#listedAt.set(name, { at: Date.now(), ttlMs: 0 });
             }
-            if (this.#signature(name) !== before) changed = true;
-        }
-        if (changed) this.onListed?.();
+            if (this.#signature(name) !== before) {
+                this.onListed?.();
+            }
+        });
     }
 
     #signature(name: string): string {
@@ -244,12 +259,12 @@ export class App {
             return v.trim();
         };
         try {
-            await Promise.race([this.settled, new Promise((r) => setTimeout(r, 20_000).unref?.())]);
+            if (typeof p.server === 'string' && name !== 'list_skills') await this.#checks.pending.get(p.server);
             switch (name) {
                 case 'list_skills': {
                     const only = typeof p.server === 'string' && p.server ? p.server : undefined;
                     await this.#refresh(only);
-                    return { text: this.status(ctx.session, only) };
+                    return { text: partialStatus(this.status(ctx.session, only), this.#checks.progress(only)) };
                 }
                 case 'load_skill':
                     return await this.#load(text('server'), text('uri'), ctx);

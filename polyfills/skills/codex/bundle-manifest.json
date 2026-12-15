@@ -4,11 +4,12 @@
   "version": "0.1.10",
   "folder": "lib/skills",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "484ce2261882a43a9089dbaff298fbe73485741f21413e5da7743bf7d8cdda9a" },
+    { "from": "src/stdio.mjs", "to": "stdio.mjs", "sha256": "5c0d8edfe94c7974c0037fdbf09cddfac116661016429e36e8d53b06d850887a" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "7b9cc1500e14f33aa8edc2f0659bd1d8a7254b048516e134218bea6aa72c4aa8" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "16adf80edb7a3761f50e29940d4d201fe567b84f160a67c0ab7f40276af0a3ce" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "aa5143dc86c32c39ea447ee4b33622740bbf570637a7156e047925f413b46180" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
-    { "from": "bundle/README.md", "to": "README.md", "sha256": "d521114fab7900d2ce13d1fb1cd5d6d756af6ff5fd8d69e59423eaaf43715861" }
+    { "from": "bundle/README.md", "to": "README.md", "sha256": "14a83d3b826d9b2dc87fa894c043f7e80250e14d327c33d9747c8cb9a20e635b" }
   ],
   "entry": {
     "codexServers": {

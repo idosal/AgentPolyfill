@@ -110,7 +110,7 @@ test('a manifest-only copy serves only its declaring plugins, preserves watch co
     const r = rig(); t.after(async () => { await r.stop(); rmSync(r.w.dir, { recursive: true, force: true }); });
     const session = newSession();
     const follower = r.launch(r.beta, session), leader = r.launch(r.alpha, session);
-    await toolsOn(leader, ['alpha', 'beta']); await quiet(follower);
+    await toolsOn(leader, ['alpha', 'beta']); assert.deepEqual((await follower.joined).tools, []);
     const all = await leader.call('alpha_events_list_event_types');
     assert.match(all.text, /alpha-server/); assert.match(all.text, /beta-server/);
     const list = await leader.call('alpha_events_list_event_types', { plugin: 'beta' });
@@ -205,7 +205,7 @@ test('three copies elect by version then owner; separate, unanswered and refused
         const children = [r.alpha, r.beta, gamma].map(p => r.launch(p, session));
         const win = versions[1] === '1.10.0' ? 1 : 0;
         await toolsOn(children[win]!, ['alpha', 'beta', 'gamma']);
-        for (const [i, c] of children.entries()) if (i !== win) await quiet(c);
+        for (const [i, c] of children.entries()) if (i !== win) assert.deepEqual((await c.joined).tools, []);
         await r.stop();
     }
     write(file(r.beta, 'bundle.json'), { combine: false });
@@ -263,11 +263,11 @@ for (const noUid of [false, true]) test('separate service with ' + (noUid ? 'no 
         assert.doesNotMatch(result.text, child === a ? /beta-server|bare-server|tickets/ : /alpha-server|bare-server|tickets/);
     }
     const duplicate = r.launch(r.alpha, id, { noUid });
-    await quiet(duplicate);
+    assert.deepEqual((await duplicate.joined).tools, []);
     if (!noUid) {
         const directory = join(r.w.copilotHome, 'events-claims');
         chmodSync(directory, 0o700);
-        await quiet(r.launch(r.alpha, id));
+        assert.deepEqual((await r.launch(r.alpha, id).joined).tools, []);
         chmodSync(directory, 0o755);
     }
     await r.stop();
@@ -377,7 +377,7 @@ test('mount registration prunes dead records and each inspector removes its own 
     await waitFor(() => readdirSync(dir).some(name => join(dir, name) !== stale));
     assert.equal(existsSync(stale), false);
     const next = r.launch(mount, id, options);
-    await quiet(next);
+    assert.deepEqual((await next.joined).tools, []);
     await waitFor(() => readdirSync(dir).length === 2);
     await first.inspector.stop();
     assert.equal(readdirSync(dir).length, 1);
@@ -408,7 +408,7 @@ test('a newer peer leads two owners; a disabled full installation does not suppr
     write(file(r.beta, 'release.json'), { extension: 'events', host: 'copilot', version: '1.10.0' });
     const rows = [...r.rows, { ...r.beta, enabled: false, name: 'mcp-events' }];
     const session = newSession(), a = r.launch(r.alpha, session, { rows }), b = r.launch(r.beta, session, { rows });
-    await quiet(a); await toolsOn(b, ['alpha', 'beta']);
+    assert.deepEqual((await a.joined).tools, []); await toolsOn(b, ['alpha', 'beta']);
 });
 
 test('split views preserve exclusivity in either startup order and a live holder cannot be displaced', async () => {

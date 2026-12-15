@@ -11,10 +11,8 @@ export class App extends TaskApp {
         if (!this.active) return;
         const extra = Object.fromEntries(Object.entries(servers).filter(([name]) => !Object.hasOwn(table.servers, name)));
         if (!Object.keys(extra).length) return;
-        await this.discover();
-        if (!this.active) return;
         Object.assign(table.servers, extra);
-        await this.discoverServers(extra);
+        this.retryTakeOver();
     }
 
     override call(name: string, args: Record<string, unknown>, ctx: CallContext, thread: string | undefined) {

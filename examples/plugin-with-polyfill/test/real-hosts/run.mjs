@@ -1,12 +1,13 @@
 // One local plugin carries every available family. Each real host lists its copies
-// before and after full-plugin installation. Removal must restore the original tree.
+// before installation, during full-plugin takeover and after uninstalling it.
+// Removing the publisher bundles must also restore the original source tree.
 // Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [host ...].
 // A host is found on PATH or through its variable: CLAUDE_BIN, CODEX_BIN, COPILOT_BIN, HERMES_BIN, AGY_BIN,
 // MUSE_BIN, OPENCODE_BIN, and PI_TEST_CLI for Pi's cli.js. A host that isn't installed is skipped.
 // Each host runs in a scratch home with the network limited to this machine. No model, key or account is used.
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { here, repo, hash, json } from './common.mjs';
@@ -87,7 +88,7 @@ const cardManifest = join(repo, 'polyfills/server-cards/opencode/bundle-manifest
 let cardHash = args.length && !args.includes('opencode') ? null : hash(readFileSync(cardManifest));
 for (const host of Object.keys(hosts).filter(h => !args.length || args.includes(h))) {
     const bin = binary(host);
-    let row = { host, setup: [], listed: [], takeover: '—', restored: '—', errors: [] };
+    let row = { host, setup: [], listed: [], takeover: '—', recovered: '—', restored: '—', errors: [] };
     try {
         if (!bin || !existsSync(bin)) row.skip = 'missing binary ' + (bin || hosts[host]);
         else if ((row.skip = tooOld(host, bin))) ;
@@ -108,10 +109,17 @@ const drift = [...new Set([...Object.keys(before), ...Object.keys(after)])].filt
 const directoriesChanged = drift.filter(p => protectedDirs.includes(p));
 console.log('Personal home directory mtimes (8 checked):', directoriesChanged.length ? directoriesChanged.join(', ') : 'unchanged');
 if (drift.length) console.log('Changes during the run:', drift.map(p => `${p} ${before[p]} -> ${after[p]}`).join(', '));
-console.log('Host | Result | Families set up | Families listed | Full takeover | Removal restored');
+console.log('Host | Result | Families set up | Families listed | Full takeover | Tools recovered | Source restored');
 for (const row of rows) {
-    console.log([row.host, row.skip ? 'SKIP' : row.errors.length ? 'FAIL' : 'PASS', row.setup.join(', '), row.listed.join(', '), row.takeover, row.restored].join(' | '));
+    console.log([row.host, row.skip ? 'SKIP' : row.errors.length ? 'FAIL' : 'PASS', row.setup.join(', '), row.listed.join(', '), row.takeover, row.recovered, row.restored].join(' | '));
+    if (row.metrics) console.log('  ' + JSON.stringify(row.metrics));
     for (const msg of row.skip ? [row.skip] : row.errors) console.log('  ' + msg);
+}
+if (process.env.POLYFILL_BENCHMARK_JSON) {
+    writeFileSync(process.env.POLYFILL_BENCHMARK_JSON, JSON.stringify(rows.map(row => ({
+        host: row.host, outcome: row.skip ? 'skipped' : row.errors.length ? 'failed' : 'passed',
+        metrics: row.metrics, restored: row.restored, takeover: row.takeover, recovered: row.recovered,
+    })), null, 2) + '\n');
 }
 // Other live sessions may update a child of a protected folder during a run.
 process.exitCode = Number(directoriesChanged.length > 0 || rows.some(r => r.errors.length));

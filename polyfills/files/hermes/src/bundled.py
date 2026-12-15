@@ -29,7 +29,7 @@ class Member(kit.Member):
         self.offer_tool = show and answer is None and not self.picker_marker.exists()
 
     def slash(self, raw_args, **turn):
-        if not raw_args.strip():
+        if raw_args.strip() in ("", "status", "preference"):
             return super().slash(raw_args, **turn)
         if self.group is None:
             return self.unavailable_reason()

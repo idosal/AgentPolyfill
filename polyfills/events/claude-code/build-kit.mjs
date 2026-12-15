@@ -55,7 +55,7 @@ export async function buildKit(root) {
         platform: 'neutral', format: 'esm', target: 'es2022', bundle: true, write: false,
         // Only the pure settings parser is reachable from a hook. Node's file readers stay in the CLI.
         plugins: [{ name: 'unused-core-file-readers', setup(build) {
-            build.onResolve({ filter: /^node:fs$/ }, () => ({ path: 'node:fs', external: true, sideEffects: false }));
+            build.onResolve({ filter: /^node:(fs|crypto|path)$/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
         } }],
     });
     const declarations = await Promise.all([core, policy].map(async file => {

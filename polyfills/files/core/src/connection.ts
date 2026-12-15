@@ -10,6 +10,8 @@
 import { Client, SdkError, SdkErrorCode, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { JSONRPCResponse, Transport } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { TOOL_DEFINITION, ToolCatalog } from '../../../tasks/core/src/catalog.ts';
+import { LocalOpening } from '../../../events/core/src/bundle/local-opening.ts';
 import { MAX_RESPONSE_BYTES, tasksFetch as boundedFetch } from '../../../tasks/core/src/connection.ts';
 import { helperEnvironment, mergeHeaders, runHeadersHelper } from '../../../tasks/core/src/headers-helper.ts';
 import { describeError, errorCode, LocalError, secrets } from '../../../tasks/core/src/untrusted.ts';
@@ -115,7 +117,9 @@ export class FilesConnection {
     #clientInfo: { name: string; version: string };
     #env: Record<string, string>;
     #client?: FilesClient;
+    #catalog?: ToolCatalog<Tool>;
     #transport?: Transport;
+    readonly #opening = new LocalOpening();
     #closed = false;
     #address?: Address;
     #authorization?: string;
@@ -142,7 +146,13 @@ export class FilesConnection {
     }
 
     async connect(timeoutMs: number): Promise<void> {
-        const client = new FilesClient({ ...this.#clientInfo }, { capabilities: CLIENT_CAPABILITIES as never, versionNegotiation: { mode: 'auto' }, inputRequired: { autoFulfill: false } });
+        if (isHttp(this.cfg)) return this.#open('auto', timeoutMs);
+        return this.#opening.run(timeoutMs, (mode, remaining) => this.#open(mode, remaining));
+    }
+
+    async #open(mode: 'auto' | 'legacy', timeoutMs: number): Promise<void> {
+        this.error = undefined;
+        const client = new FilesClient({ ...this.#clientInfo }, { capabilities: CLIENT_CAPABILITIES as never, versionNegotiation: { mode }, inputRequired: { autoFulfill: false } });
         const cfg = this.cfg;
         let timer: NodeJS.Timeout | undefined;
         let local: LocalError | undefined;
@@ -171,25 +181,31 @@ export class FilesConnection {
                 });
             } else transport = new LocalTransport({ command: cfg.command, args: cfg.args ?? [], env: { ...this.#env, ...(cfg.env ?? {}) }, cwd: cfg.cwd, stderr: 'ignore', maxBufferSize: MAX_RESPONSE_BYTES });
             this.#transport = transport;
+            if (!isHttp(cfg)) this.#opening.own(transport);
             await Promise.race([client.connect(transport), deadline]);
             client.onclose = () => (this.#closed = true);
             if (this.#address) this.#address.opened = true;
             this.#client = client;
+            this.#catalog = new ToolCatalog(transport, async () => {
+                const r = await client.listTools(undefined, { cacheMode: 'bypass' });
+                return { ttlMs: r.ttlMs, tools: r.tools.map(t =>
+                    ({ [TOOL_DEFINITION]: t, name: t.name, description: t.description, inputSchema: t.inputSchema as Json })) };
+            }, client);
         } catch (e) {
             const known = e instanceof LocalError ? e : local;
             const text = e instanceof Error ? e.message : String(e);
             this.error = known?.message ?? (/401|unauthori[sz]ed|invalid_token|www-authenticate/i.test(text) ? 'it needs a sign-in this plugin cannot use' : describeError(e));
-            await this.close();
+            if (isHttp(cfg)) await this.close();
+            else await client.close().catch(() => {});
             throw e;
         } finally {
             clearTimeout(timer);
         }
     }
 
-    async listTools(): Promise<Tool[]> {
-        if (!this.#client) throw new LocalError('not connected to the server');
-        const { tools } = await this.#client.listTools();
-        return tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as Json }));
+    async listTools(force = false): Promise<Tool[]> {
+        if (!this.connected || !this.#catalog) throw new LocalError('not connected to the server');
+        return this.#catalog.read(force);
     }
 
     /**
@@ -215,6 +231,7 @@ export class FilesConnection {
 
     async close(): Promise<void> {
         this.#closed = true;
+        await this.#opening.cancel();
         // While a connection is being opened the client doesn't have the transport yet, so closing the client alone would leave a local server running.
         await Promise.allSettled([this.#client?.close(), this.#transport?.close()]);
     }

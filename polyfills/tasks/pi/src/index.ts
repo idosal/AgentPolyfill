@@ -1,10 +1,14 @@
 import { join } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { agentDir, parseEntry, piRunsMcp, readPiEntries } from '../../../events/pi/src/pi-config.ts';
+import { piOrigins } from '../../../events/pi/src/bundle-kit/origins.ts';
+import { saved } from '../../../events/pi/src/bundle-kit/choices.ts';
+import { takeOverTasks } from '../../core/src/takeover.ts';
 import { TaskApp, TOOLS, type WakeResult } from '../../core/src/app.ts';
-import type { ToolAnswer } from '../../core/src/host.ts';
+import { asPiResult } from './bundle-result.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
-import { secrets } from '../../core/src/untrusted.ts';
+import { Redactor, secrets } from '../../core/src/untrusted.ts';
+import { progress, present, resultHandlers } from './handoff.ts';
 import { askPi } from './forms.ts';
 
 const VERSION = '0.1.0';
@@ -26,26 +30,9 @@ function servers(pi: ExtensionAPI, ctx: ExtensionContext): ServerTable {
     return result;
 }
 
-function asPiResult(answer: ToolAnswer) {
-    const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = [
-        { type: 'text', text: secrets.scrub(answer.text) }
-    ];
-    let omitted = false;
-    for (const block of answer.content ?? []) {
-        if (block.type === 'text' && typeof block.text === 'string') content.push({ type: 'text', text: secrets.scrub(block.text) });
-        else if (block.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string' && !secrets.holds(block)) {
-            content.push({ type: 'image', data: block.data, mimeType: block.mimeType });
-        } else if (block.type === 'resource_link' || (block.type === 'resource' && typeof (block.resource as { text?: unknown })?.text === 'string')) {
-            content.push({ type: 'text', text: secrets.scrub(JSON.stringify(block)) });
-        } else omitted = true;
-    }
-    if (omitted) content.push({ type: 'text', text: 'A result block could not be represented in Pi.' });
-    return { content, details: {}, ...(answer.isError ? { isError: true } : {}) };
-}
-
 export default function mcpTasks(pi: ExtensionAPI) {
     if (process.env.MCP_TASKS_OFF === '1') return;
-    let current: { id: string; app: TaskApp; timer: NodeJS.Timeout } | undefined;
+    let current: { table: ServerTable; id: string; app: TaskApp; timer: NodeJS.Timeout } | undefined;
     const pendingWakes = new Map<string, (result: WakeResult) => void>();
     pi.on('message_end', ({ message }) => {
         if (message.role === 'custom' && message.customType === 'mcp-tasks' && typeof message.content === 'string') {
@@ -65,15 +52,17 @@ export default function mcpTasks(pi: ExtensionAPI) {
             label: tool.title ?? tool.name,
             description: tool.description,
             parameters: tool.inputSchema as never,
-            ...(tool.name === 'list_task_servers' || tool.name === 'start_task' ? { reachesTools: () => 'all' as const } : {}),
-            ...(tool.name === 'start_task' || tool.name === 'provide_task_input' ? { executionMode: 'sequential' as const } : {}),
+            ...(tool.name === 'list_task_servers' || tool.name === 'get_task_result' || tool.name === 'start_task' ? { reachesTools: () => 'all' as const } : {}),
+            ...(tool.name === 'start_task' || tool.name === 'provide_task_input' || tool.name === 'get_task_result' ? { executionMode: 'sequential' as const } : {}),
             async execute(_id, args, signal, _update, ctx) {
                 const active = current;
                 if (!active || !piRunsMcp(pi.getCommands())) return asPiResult({ text: 'MCP Tasks is unavailable in this Pi session.', isError: true });
+                const targets = new Redactor();
                 return asPiResult(await active.app.call(tool.name, (args ?? {}) as Record<string, unknown>, {
+                    onResult: present(pi, ctx, signal, name => ({name, config:active.table.servers[name]!}), targets),
                     ask: askPi(ctx, signal), signal, meta: {}, revision: '2026-07-28',
                     toolAllowed: (server, name) => toolIsExposed(server, name, ctx.tools)
-                }, active.id));
+                }, active.id), targets);
             }
         });
     }
@@ -89,7 +78,15 @@ export default function mcpTasks(pi: ExtensionAPI) {
                 secrets.add(...Object.values(cfg.headers ?? {}), url.username, url.password, ...url.searchParams.values());
             } else secrets.add(...Object.values(cfg.env ?? {}));
         }
+        const route = (name: string) => table.servers[name] && {name, config:table.servers[name]!};
         const app = new TaskApp({
+            takeOver: (session, dir) => takeOverTasks({
+                host: 'pi', bundled: join(agentDir(), 'mcp-tasks-pi/bundled'), table,
+                origins: piOrigins({ cwd: ctx.cwd, trusted: ctx.isProjectTrusted(), registered: pi.getMcpServers() }),
+                allowed: key => saved(join(agentDir(), 'mcp-tasks-pi-choices', key, 'choice')) !== false,
+            }, session, dir),
+            resultHandlers: resultHandlers(pi, ctx, route),
+            onProgress: progress(pi, route),
             host: 'Pi', table, requireOwner: true, clientInfo: { name: 'mcp-tasks-pi', version: VERSION },
             base: process.env.MCP_TASKS_STATE || join(agentDir(), 'mcp-tasks'),
             holdsSecret: (value) => secrets.holds(value),
@@ -115,7 +112,7 @@ export default function mcpTasks(pi: ExtensionAPI) {
         });
         const timer = setInterval(() => app.recheck(), 5000);
         timer.unref();
-        current = { id, app, timer };
+        current = { id, app, timer, table };
         app.noteTurn(id, { visible: false });
     });
     pi.on('input', (event, ctx) => {

@@ -6,7 +6,7 @@ import { PassThrough, Writable } from 'node:stream';
 
 type Json = Record<string, unknown>;
 const object = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+export const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 /** A full account plugin can precede its files. Confirm it in the background
  * after initialization and withdraw the local service when Codex reports it. */
@@ -87,7 +87,7 @@ export function startupStreams(family: string, version: string, confirm: () => P
     const hookIds = new Set<string>();
     let phase: 'initial' | 'checking' | 'opening' | 'listing' | 'active' = 'initial';
     let initialized: string | undefined;
-    let native = false;
+    let native: Json | undefined;
     let closed = false;
     let canNotify: Promise<boolean> | undefined;
     const send = (message: Json) => { if (!closed) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); };
@@ -102,7 +102,11 @@ export function startupStreams(family: string, version: string, confirm: () => P
         let m: Json;
         try { m = object(JSON.parse(line)); } catch { return send({ id: null, error: { code: -32700, message: 'Parse error' } }); }
         const params = object(m.params), meta = object(params._meta);
-        native ||= Object.hasOwn(object(object(meta['io.modelcontextprotocol/clientCapabilities']).extensions), extension);
+        // Preserve the actual declaration while waiting. A download-only Files
+        // client still needs upload support, even when the declaration arrived late.
+        const features = object(object(meta['io.modelcontextprotocol/clientCapabilities']).extensions)[extension];
+        if (features && typeof features === 'object' && !Array.isArray(features))
+            native = { ...native, ...object(features) };
         if (phase === 'initial' && m.method === 'initialize' && object(params.clientInfo).name === 'codex-mcp-client') {
             phase = 'checking';
             const revision = String(params.protocolVersion);
@@ -112,7 +116,7 @@ export function startupStreams(family: string, version: string, confirm: () => P
                 if (closed) return;
                 phase = 'opening';
                 const caps = object(params.capabilities);
-                const capabilities = native ? { ...caps, extensions: { ...object(caps.extensions), [extension]: {} } } : caps;
+                const capabilities = native ? { ...caps, extensions: { ...object(caps.extensions), [extension]: { ...object(object(caps.extensions)[extension]), ...native } } } : caps;
                 forward({ ...m, id: initialize, params: { ...params, capabilities } });
             });
         } else if (phase === 'initial') {

@@ -42,7 +42,7 @@
     {
       "from": "plugin/_bundle_kit.py",
       "to": "_bundle_kit.py",
-      "sha256": "ba768ffaf7109f425e78dacfe374324f1df68db0d32399fd1616ab1c2c78a79d"
+      "sha256": "61b07b030794d42ad63ab6cf472fa704cf9dce5d3eb6665657690f2958d27095"
     },
     {
       "from": "plugin/_bundle_choice.py",
@@ -52,12 +52,12 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "92dcb21a09cb3870247f25b104e3da4fc1ca2844a9914878f2926bea3aaa243d"
+      "sha256": "9c9cc8ae5bc62dc142a0b23e5dfd00b92baae7fc61994d50a873c92411475fbf"
     },
     {
       "from": "plugin/dist/words.json",
       "to": "dist/words.json",
-      "sha256": "8d8c825969e67197343814353008b5774eb009b45ff5127dafbc2879feb4e87b"
+      "sha256": "9800a43349a03e4f772b405893785a75a4d622724f55725636736e3df75f68b6"
     },
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",

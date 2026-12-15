@@ -57,7 +57,7 @@ for (const ask of [undefined, false]) test('terminal saves both answers and asks
   const ctx = { location: { directory: w.dir },
     client: { plugin: { list: async () => ({ location: { directory: w.dir }, data: [{ id: owner, state: { status: 'active' } }] }) } },
     keymap: { layer: get => commands.push(...get().commands) },
-    ui: { slot: slot => slot.render(), toast: { show: msg => assert.fail(JSON.stringify(msg)) }, dialog: { select: async q => {
+    ui: { slot: slot => slot.render(), toast: { show: msg => assert.equal(msg.variant, 'info') }, dialog: { select: async q => {
       assert.equal(q.current, 'Not now')
       assert.deepEqual(q.options.map(o => o.value), ['Not now', 'Turn on'])
       questions.push(q.title)

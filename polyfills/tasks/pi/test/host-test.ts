@@ -16,7 +16,7 @@ const rules: Rule[] = [
     { when: '^list$', call: { name: 'list_task_servers', args: {} } }
 ];
 
-function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; pattern?: boolean } = {}) {
+function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; pattern?: boolean; preflight?: boolean } = {}) {
     const dir = temp('pi-tasks-');
     const agentDir = join(dir, 'agent');
     mkdirSync(agentDir);
@@ -24,6 +24,7 @@ function world(opts: { old?: boolean; hidden?: boolean; excluded?: boolean; patt
     writeFileSync(join(agentDir, 'mcp.json'), JSON.stringify({ mcpServers: { jobs: {
         command: process.execPath, args: [fixture], env: {
             FIXTURE_LOG: log, FIXTURE_TASK_MS: '1400', ...(opts.old ? { FIXTURE_OLD_FORM: '1' } : {}),
+            ...(opts.preflight ? { FIXTURE_PREFLIGHT: 'two' } : {}),
             ...(opts.pattern ? { FIXTURE_PATTERN_FORM: '1' } : {})
         },
         ...(opts.hidden ? { toolExposure: { 'sl*': 'hidden' } } : {})
@@ -170,4 +171,19 @@ test('a second Pi window defers task starts until the first closes', { timeout: 
         await first.stop();
         rmSync(w.dir, { recursive: true, force: true });
     }
+});
+
+test('Pi collects two setup forms before the server creates a task', { timeout: 30000 }, async () => {
+    const w = world({ preflight: true });
+    const pi = launch(w, { answer: q => q.method === 'input'
+        ? (String(q.title).includes('city?') ? 'city-answer' : 'date-answer') : q.options?.at(-1) });
+    try {
+        await pi.ready();
+        await pi.prompt('start slow');
+        assert.deepEqual(pi.ui.map(q => q.method), ['select', 'input', 'input']);
+        const calls = w.requests().filter(r => r.method === 'tools/call');
+        assert.deepEqual(calls.map(c => c.params.requestState), [undefined, ' state/1 ', 'state/2']);
+        assert.match(pi.toolResults('start_task')[0]?.text ?? '', /Started task t-/);
+        assert.doesNotMatch(JSON.stringify(pi.toolResults('start_task')), /state\/|city-answer|date-answer/);
+    } finally { await pi.stop(); rmSync(w.dir, { recursive: true, force: true }); }
 });

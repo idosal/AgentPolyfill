@@ -23,7 +23,7 @@ export function registerHooks(on: On) {
   registerBundle(on, copy)
   render(on, {})
 }
-export function sessionPlugins(names: readonly string[]) { copy.sessionPlugins(names) }
+export function sessionPlugins(names: readonly string[], inventory?: import('./kit/bundle').StartupInventory) { copy.sessionPlugins(names, inventory) }
 export function register(on: On) {
   registerHooks(on)
   on('engine.*', {}, (_, e, next) => {

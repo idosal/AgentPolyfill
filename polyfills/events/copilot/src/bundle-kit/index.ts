@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readList } from '../../../core/src/bundle/settings.ts';
 import { familyOff } from '../../../core/src/bundle/family.ts';
 import { allocate, inventory, type Member } from './bundle.ts';
 import { localLock, sharedClaims } from './bundle-lock.ts';
@@ -71,6 +72,9 @@ async function run<S extends BundleSession>(options: BundleOptions<S>) {
             else await claims?.release('owner:' + owner.owner);
         }
         if (locked.size) return await serve(options, home, id, self, [...locked.keys()], release);
+        // A healthy secondary extension must stay joined. The launcher exits on
+        // a falsy return and Copilot records that exit as an extension failure.
+        return await options.joinSession({});
     } catch (e) {
         for (const owner of locked.keys()) await release(owner);
         if (e instanceof LookupFailure) { await reportStartup(e); return; }
@@ -149,7 +153,8 @@ async function serve<S extends BundleSession>(options: BundleOptions<S>, home: s
             scopes.push({
                 ...owner, allowed, stateFolder: join(options.stateRoot || home, family.names.state, owner.key),
                 declaredServers: async skipped => await allowed()
-                    ? declaredServers(family.label, family.full, session.rpc, owner.plugin, home, process.env, skipped) : {}
+                    ? declaredServers(family.label, family.full, session.rpc, owner.plugin, home, process.env, skipped,
+                        new Set(readList(join(owner.folder, 'bundle.json'), 'skipServers', 4096))) : {}
             });
         }
         if (!scopes.length || closing) return;

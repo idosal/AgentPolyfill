@@ -75,8 +75,13 @@ export async function oauthFixture(respond = async () => ({}), guard) {
         } catch { return json({},500); }
     };
     const issuerServer = createServer(serve), resourceServer = createServer(serve);
-    for (const server of [issuerServer, resourceServer]) {
-        server.listen(0,'127.0.0.1'); await once(server,'listening');
+    try {
+        for (const server of [issuerServer, resourceServer]) {
+            server.listen(0,'127.0.0.1'); await once(server,'listening');
+        }
+    } catch (error) {
+        if (issuerServer.listening) issuerServer.close();
+        throw error;
     }
     origin = 'http://127.0.0.1:'+issuerServer.address().port;
     resourceOrigin = 'http://127.0.0.1:'+resourceServer.address().port;

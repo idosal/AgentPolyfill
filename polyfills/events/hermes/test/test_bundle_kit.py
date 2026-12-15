@@ -1,6 +1,8 @@
 """Two independently installed Python packages sharing one native runtime."""
 from dataclasses import replace
+import hashlib
 import importlib.util
+import time
 import json
 import os
 from pathlib import Path
@@ -68,6 +70,47 @@ class Families(unittest.TestCase):
         ctx.events = sys.modules[mod.__name__ + "._events"]
         ctx.files = sys.modules[mod.__name__ + "._files"]
         return ctx
+
+    def test_automatic_exclusions_expire_and_follow_local_script_changes(self):
+        ctx = self.owner("alpha")
+        kit = sys.modules[ctx.events.__name__ + "._bundle_kit"]
+        root = self.home / "plugins/alpha"
+        folder = root / "mcp/lib/events"
+        script = root / "mcp/feed.py"
+        script.write_bytes(b"first")
+        hint = {"expiresAt": int(time.time() * 1000) + 60000,
+                "inputs": [["mcp/feed.py", hashlib.sha256(b"first").hexdigest()]]}
+        def exclude(auto):
+            value = {"skipServers": ["feed"]}
+            if auto:
+                value["autoDiscovery"] = auto
+            (folder / "bundle.json").write_text(json.dumps(value))
+            return kit.capability_exclusions(folder, "alpha")
+        api = SimpleNamespace(portable_mcp_server_name=lambda key, name: key + "/" + name)
+        with patch.dict(sys.modules, {"hermes_cli.plugins_manifest": api}):
+            self.assertEqual(exclude(hint), ["alpha/feed"])
+            self.assertEqual(exclude(dict(hint, inputs=[])), [])
+            self.assertEqual(exclude(dict(hint, byServer=[["other", [0]]])), [])
+            self.assertEqual(exclude(dict(hint, byServer=[["feed", [-1]]])), [])
+            more = hint["inputs"] + [["mcp/another.py", "missing"]]
+            self.assertEqual(exclude(dict(hint, inputs=more, byServer=[["feed", [0]]])), ["alpha/feed"])
+            self.assertEqual(exclude(dict(hint, inputs=more, byServer=[["feed", [1]]])), [])
+            self.assertEqual(exclude(dict(hint, expiresAt=1)), [])
+            source = root / "mcp/mcp.json"
+            server = {"command": "python", "args": ["feed.py", "empty"]}
+            source.write_text(json.dumps({"mcpServers": {"feed": server}}))
+            digest = hashlib.sha256(json.dumps(["feed", server], separators=(",", ":")).encode()).hexdigest()
+            current = dict(hint, version=2, byServer=[["feed", [0], "mcp/mcp.json", digest]])
+            self.assertEqual(exclude(current), ["alpha/feed"])
+            (root / "bun.lock").write_text("changed")
+            self.assertEqual(exclude(current), [])
+            (root / "bun.lock").unlink()
+            server["args"][1] = "events"
+            source.write_text(json.dumps({"mcpServers": {"feed": server}}))
+            self.assertEqual(exclude(current), [])
+            script.write_bytes(b"second")
+            self.assertEqual(exclude(hint), [])
+            self.assertEqual(exclude(None), ["alpha/feed"])
 
     def test_two_families_one_runtime(self):
         ctx = self.owner("alpha")

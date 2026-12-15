@@ -7,4 +7,6 @@ export type ToolAnswer = { text: string; content?: Json[]; isError?: boolean };
 export type FormAnswer = { action: 'accept' | 'decline' | 'cancel'; content?: Json } | { unavailable: string };
 /** Puts a form to the person through the host. */
 export type AskForm = (message: string, requestedSchema: Json, kind: 'start' | 'confirm' | 'input', originalSchema?: Json) => Promise<FormAnswer>;
-export type CallContext = { ask: AskForm; meta: Json; /** The MCP revision used to express titled choices. */ revision: string; signal?: AbortSignal; toolAllowed?: (server: string, tool: string) => boolean };
+/** Local handoff. No upstream task ID or transport credentials cross the host boundary. */
+export type TaskOutput = { filesClaimed?: boolean; claimFiles: () => boolean; id?: string; server: string; tool: string; args: Json; appUri?: string; result: Json };
+export type CallContext = { onResult?: (output: TaskOutput) => Promise<string | undefined>; ask: AskForm; meta: Json; /** The MCP revision used to express titled choices. */ revision: string; signal?: AbortSignal; toolAllowed?: (server: string, tool: string) => boolean };

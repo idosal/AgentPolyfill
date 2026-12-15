@@ -24,10 +24,16 @@ export async function inspect(c, full) {
             rows.push(...page.data); cursor = page.nextCursor;
         } while (cursor);
         c.unique('server', rows.map(r => r.name));
+        c.schemas(rows.map(r => r.tools));
         c.unique('tool', rows.flatMap(r => Object.values(r.tools).map(t => 'mcp__' + r.name.replaceAll('-', '_') + '__' + t.name)));
         for (const r of rows) if (r.error) c.problem(JSON.stringify(r));
         const names = name => Object.values(rows.find(r => r.name === name)?.tools ?? {}).map(t => t.name);
         for (const f of c.families) c.family(f, names(owner + '-' + short(f)), full && f === takeover ? [] : tools[f]);
+        if (!full && names('mcp-events').length) c.problem('full Events tools remained after removal');
         if (full) c.full(takeover, names('mcp-events'), tools.events);
     });
+}
+
+export function restore(c) {
+    command(c.bin, ['plugin', 'remove', 'mcp-events@local-bundles']);
 }

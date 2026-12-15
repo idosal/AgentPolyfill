@@ -21,6 +21,7 @@
 // finds the ones that offer events, resumes this project's watches, and serves
 // the tools Claude uses to manage them.
 
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { CLAUDE_CODE, configureHost } from '../../core/src/host.ts';
@@ -40,6 +41,7 @@ import { createTools, type Unavailable } from './tools.ts';
 import { describeError, secrets } from './untrusted.ts';
 import { VERSION } from './version.ts';
 import { WakeBudget, wakeLimits } from './wake.ts';
+import { readList } from '../../core/src/bundle/settings.ts';
 import { WatchManager } from './watcher.ts';
 
 import { events as eventsFamily } from '../mod/hooks/family.js';
@@ -252,6 +254,7 @@ type Verdict = { ok: boolean; reason?: string };
 const verdictWaiters = new Map<string, (v: Verdict) => void>();
 /** Resolved once every configured server has been looked at (or the wait for them is over). */
 let settled!: () => void;
+const rechecks = new EventRechecks(unavailable);
 const allSettled = new Promise<void>((r) => (settled = r));
 let lastActivity = Date.now();
 let inFlight = 0;
@@ -260,6 +263,7 @@ const routes: Record<string, (p: Record<string, unknown>) => Promise<unknown> | 
     async '/tool'(p) {
         // A tool called while servers are still being looked at waits for them, within reason.
         await Promise.race([allSettled, new Promise((r) => setTimeout(r, timeout + 5000).unref())]);
+        await rechecks.refresh(p.name, p.input);
         const answer = await tools.call(String(p.name ?? ''), p.input);
         if (owner && serving && serving !== owner.name && p.name === 'watch_event' && !answer.isError) {
             answer.text = answer.text.replace('in a message from the ' + owner.name + ' plugin', 'in a message from the ' + serving + ' plugin');
@@ -364,6 +368,13 @@ if (!owner && !env.MCP_EVENTS_CONFIG && existsSync(installedFile) && (env.MCP_EV
     }
 }
 const table = discoverServers(env, log, { owner, plugins });
+if (owner && copyFolder) {
+    for (const key of readList(join(copyFolder, 'bundle.json'), 'skipServers', 4096)) {
+        const name = 'plugin:' + owner.name + ':' + key;
+        delete table.servers[name];
+        delete table.skipped[name];
+    }
+}
 redact.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
 for (const cfg of Object.values(table.servers)) {
     if (isHttp(cfg)) {
@@ -397,11 +408,7 @@ const verdicts = new Map<string, Promise<Verdict>>(
 );
 if (askClaudeCode && names.length) emit({ t: 'servers', names, pluginServers: table.pluginServers?.filter(name => Object.hasOwn(table.servers, name)) });
 
-// A server that turned out not to offer events is not connected to again at every session start
-// (for a local server that would mean starting it a second time, every time): the answer is kept
-// for a day, by how the server is reached. It is asked again when Claude calls a tool (the hooks
-// module then starts the helper with MCP_EVENTS_PROBE=fresh), and always when a watch names it.
-const PROBE_TTL_MS = 24 * 60 * 60 * 1000;
+const PROBE_TTL_MS = 60_000;
 const probeFile = join(base, 'servers-without-events.json');
 const without: Record<string, number> = (() => {
     try {
@@ -443,7 +450,8 @@ const startWatches = () => {
 };
 
 void Promise.all(
-    Object.entries(table.servers).map(async ([name, cfg]) => {
+    Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, cfg, async (key, defer, retry) => {
+        if (stopping) return;
         const verdict = await verdicts.get(name)!;
         if (!verdict.ok) {
             // Claude Code itself would not use this server (now): neither does this.
@@ -454,10 +462,11 @@ void Promise.all(
         }
         const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
         c.log = log;
-        if (knownWithout(name, c.fingerprint)) return;
+        if (!retry && knownWithout(name, key) && Date.now() >= without[key]!) return defer(without[key]);
         try {
             await c.connect(timeout);
         } catch {
+            if (retry) defer();
             if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
             log(`${name}: not connected: ${c.error}`);
             return;
@@ -468,22 +477,25 @@ void Promise.all(
             if (why) {
                 unavailable.push({ name, why });
                 log(`${name}: ${why}`);
-            } else remember(c.fingerprint, false);
+            } else { defer(); remember(key, false); }
             await c.close();
             return;
         }
         try {
             await c.list();
-            remember(c.fingerprint, true);
+            remember(key, true);
+            if (stopping) return c.close();
             conns.push(c);
             manager.connections.set(name, c);
+            if (retry && started) { manager.resume(name); sendCatalog(); }
             c.onListChanged = () => catalogSent && sendCatalog();
             log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard, which is used unless MCP_EVENTS_PRE_STANDARD=off' : ''})`);
         } catch (e) {
+            if (retry) defer();
             unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
             await c.close();
         }
-    })
+    }))
 ).then(() => {
     startWatches();
     settled();

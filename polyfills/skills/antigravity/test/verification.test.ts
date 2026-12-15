@@ -79,7 +79,7 @@ test('Settings skip takes effect before a previously loaded skill can be read', 
     assert.ok(r.isError); assert.match(r.text, /left out by settings/);
 });
 
-test('No-extension cache avoids reconnecting for a day; a changed command is probed again', async () => {
+test('A recent negative result avoids reconnecting until the command changes', async () => {
     const f = new Fixture(scenarioOf([skill('notes')], { caps: 'none' })), store = new Store(tempHome());
     await startApp({ docs: f }, { store });
     const count = f.requests().length;

@@ -25,26 +25,6 @@ export const kit = createBundleKit(defineFamily({
 type Json = Record<string, unknown>;
 const record = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function memberEnv(env: NodeJS.ProcessEnv, leader: BundleMember, member: BundleMember): NodeJS.ProcessEnv {
-    if (leader.id === member.id) return env;
-    const launcher = (p: BundleMember) => p.servers[p.name + '-skills'] as { env?: Record<string, string>; env_vars?: string[] };
-    const own = launcher(member);
-    const inherited = (own.env_vars ?? []).filter(key => !Object.hasOwn(launcher(leader).env ?? {}, key));
-    return { ...Object.fromEntries(inherited.map(key => [key, env[key]])), ...own.env };
-}
-
-// Inventory commands run with the serving helper's host environment. Checking a peer's
-// stdio declarations against already captured rows needs only that peer's credentials.
-function declarations(home: string, env: NodeJS.ProcessEnv, personal: Json, plan: BundlePlan, member: BundleMember, credentials: NodeJS.ProcessEnv) {
-    if (member.id === plan.owner.id) return kit.pluginServers(home, env, personal, member, plan.rows);
-    const rows = plan.rows ?? [];
-    const stdio = (row: unknown) => record(row) && record(row.transport) && row.transport.type === 'stdio';
-    return {
-        ...kit.pluginServers(home, credentials, personal, member, rows.filter(stdio)),
-        ...kit.pluginServers(home, env, personal, member, rows.filter(row => !stdio(row)))
-    };
-}
-
 export function memberTables(home: string, env: NodeJS.ProcessEnv, plan: BundlePlan, members: BundleMember[]) {
     let personal: Json = {};
     let blocked = managedPolicy(defaultManagedFiles(env));
@@ -55,8 +35,8 @@ export function memberTables(home: string, env: NodeJS.ProcessEnv, plan: BundleP
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') blocked = 'unreadable Codex configuration';
     }
     return mergeServerTables(members.map(member => {
-        const credentials = memberEnv(env, plan.owner, member);
-        const found = blocked ? {} : declarations(home, env, personal, plan, member, credentials);
+        const credentials = kit.memberEnvironment(env, plan.owner, member);
+        const found = blocked ? {} : kit.pluginServers(home, env, personal, member, plan.rows, undefined, credentials);
         const entries = Object.fromEntries(Object.entries(found).filter(([name]) => {
             const declaration = member.servers[name];
             if (Object.hasOwn(Object.prototype, name) || !record(declaration)) return false;

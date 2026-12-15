@@ -10,6 +10,7 @@ import shlex
 import stat
 from textwrap import dedent
 import threading
+import time
 
 from . import _bundle_choice, _portable, _servers
 
@@ -104,6 +105,95 @@ def read_object(path):
     if not isinstance(value, dict):
         raise ValueError("Expected a JSON object.")
     return value
+
+
+def capability_exclusions(folder, key):
+    try:
+        settings = read_object(folder / "bundle.json")
+        if "autoDiscovery" in settings:
+            hint = settings["autoDiscovery"]
+            now = time.time() * 1000
+            if (not isinstance(hint, dict) or type(hint.get("expiresAt")) is not int
+                    or not now < hint["expiresAt"] <= now + 7 * 86400000
+                    or not isinstance(hint.get("inputs"), list) or not 0 < len(hint["inputs"]) <= 32):
+                return []
+            root = folder.parent.parent.parent
+            sources = {}
+            if "version" in hint:
+                if hint["version"] != 2 or not isinstance(hint.get("byServer"), list):
+                    return []
+                for lock in ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"):
+                    if (root / lock).is_symlink() or ((root / lock).exists() and not any(
+                            isinstance(row, list) and row and row[0] == lock for row in hint["inputs"])):
+                        return []
+
+            def current(row):
+                if "version" not in hint:
+                    return len(row) == 2
+                if len(row) != 4 or not isinstance(row[2], str) or not re.fullmatch(r"[a-zA-Z0-9_.@/ -]+\.json", row[2], re.I):
+                    return False
+                name, _, source, digest = row
+                try:
+                    if source not in sources:
+                        path = root
+                        for part in source.split("/"):
+                            path = path / part
+                            if part in ("", ".", "..") or path.is_symlink():
+                                return False
+                        doc = read_object(path)
+                        sources[source] = doc.get("mcpServers", doc)
+                    servers = sources[source]
+                    if not isinstance(servers, dict) or not isinstance(servers.get(name), dict):
+                        return False
+                    data = json.dumps([name, servers[name]], ensure_ascii=False, separators=(",", ":")).encode()
+                    return hashlib.sha256(data).hexdigest() == digest
+                except (OSError, ValueError, RecursionError):
+                    return False
+
+            budget = 8 * 1024 * 1024
+            def check(item):
+                nonlocal budget
+                if (not isinstance(item, list) or len(item) != 2 or not isinstance(item[0], str)
+                        or not re.fullmatch(r"[a-zA-Z0-9_.@/ -]+\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)", item[0], re.I)):
+                    return False
+                path = folder.parent.parent.parent
+                for part in item[0].split("/"):
+                    path = path / part
+                    if part in ("", ".", "..") or path.is_symlink():
+                        return False
+                if not path.is_file() or path.stat().st_size > budget:
+                    return False
+                with path.open("rb") as stream:
+                    data = stream.read(budget + 1)
+                budget -= len(data)
+                if budget < 0 or hashlib.sha256(data).hexdigest() != item[1]:
+                    return False
+                return True
+
+            valid = []
+            for item in hint["inputs"]:
+                try:
+                    valid.append(check(item))
+                except (OSError, ValueError):
+                    valid.append(False)
+            if "byServer" not in hint and not all(valid):
+                return []
+        declared = settings.get("skipServers", [])
+        if (not isinstance(declared, list) or not declared or len(declared) > 4096
+                or not all(isinstance(name, str) and 0 < len(name) <= 2048 for name in declared)):
+            return []
+        if "autoDiscovery" in settings and "byServer" in hint:
+            if not isinstance(hint["byServer"], list):
+                return []
+            matched = {row[0] for row in hint["byServer"]
+                       if isinstance(row, list) and len(row) >= 2 and isinstance(row[0], str) and current(row)
+                       and isinstance(row[1], list) and 0 < len(row[1]) <= 32
+                       and all(type(i) is int and 0 <= i < len(valid) and valid[i] for i in row[1])}
+            declared = [name for name in declared if name in matched]
+        from hermes_cli.plugins_manifest import portable_mcp_server_name
+        return [portable_mcp_server_name(key, name) for name in declared]
+    except (ImportError, OSError, ValueError, RecursionError):
+        return []
 
 
 def settings(folder, ask_default, on_error=None):
@@ -400,7 +490,7 @@ class Member:
             full = entries.get(self.family.full, {})
             limits = {**full.get("config", {}), **full.get("settings", {})}
             allowed = _servers.grant(limits.get("servers"))
-            excluded = _servers.names(limits.get("skip", []))
+            excluded = _servers.names(limits.get("skip", [])) + capability_exclusions(self.folder, self.key)
             if allowed is not None:
                 granted = allowed if granted is None else sorted(set(granted).intersection(allowed))
             return _portable.read_servers(self.ctx.plugin_id, granted, skip=skip + excluded, standdown=self.standdown,
@@ -418,7 +508,22 @@ class Member:
         return self.choice_ui.pick(self.ctx, self.family.question_for(self.name), slash)
 
     def slash(self, raw_args, **kwargs):
-        if raw_args.strip():
+        if raw_args.strip() == "status":
+            reason = self.unavailable_reason()
+            if reason:
+                return str(reason)
+            answer = self.answer()
+            state = "awaiting a choice" if answer is None and self.ask else (
+                "on" if self.available() and allows_service(self, answer) else "off")
+            lines = [f"{self.family.label} for {self.name} is {state}."]
+            if state == "on" and self.family.id in ("tasks", "events", "files", "skills"):
+                try:
+                    servers, skipped = self.servers()
+                    lines.append(f"{len(servers)} configured, {len(skipped)} skipped.")
+                except (_portable.ConfigError, *_portable.READ_ERRORS):
+                    lines.append("Hermes could not confirm the server inventory.")
+            return " ".join([*lines, f"Type /{self.command_name} to change it."])
+        if raw_args.strip() and raw_args.strip() != "preference":
             return f"/{self.command_name} takes no arguments. Type /{self.command_name}."
         reason = self.unavailable_reason()
         if reason:
@@ -637,7 +742,7 @@ def join(ctx, family, serve, *, folder=None, standdown=None, member_type=Member,
     except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError, RecursionError):
         return inactive_copy(ctx, family, binding_reason(family, name))
     member.command = ctx.register_command(member.command_name, member.slash,
-                                          description=f"Choose whether to turn on {family.label} for {name}.")
+                                          description=f"Choose whether to turn on {family.label} for {name}, or use status to inspect it.")
     if isolated:
         return
     with group.lock:

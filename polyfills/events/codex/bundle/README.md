@@ -13,6 +13,9 @@ helper. To see which copy is running, the helper may run `ps` on macOS or PowerS
 When Events is on, your first Events request starts the plugin's eligible local servers and connects to
 its configured network servers. A shared helper can also do this for other participating plugins.
 If this plugin asks first, Events connects to its servers only after you turn it on.
+A trusted Codex SessionStart hook can reconnect this thread's saved watches. Without the hook,
+call `list_watches` to reconnect. No hook creates a new watch or answers a permission question.
+
 To deliver a notification to a supported session, the helper runs `codex queue --resume`.
 
 Your Codex home is `~/.codex` unless you set `CODEX_HOME`. Events writes these files there.

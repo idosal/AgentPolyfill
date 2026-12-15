@@ -34,6 +34,11 @@ export async function protectedServer(family, guard) {
         const answer = new Promise(resolve => waiting.set(id, resolve));
         child.stdin.write(JSON.stringify({...msg,id})+'\n');
         return {...await answer, id:msg.id};
-    }, guard);
+    }, guard).catch(async error => {
+        // A failed listener must not leave the stdio publisher holding the test runner open.
+        child.kill();
+        await stopped;
+        throw error;
+    });
     return {...fixture, methods, async close() { fixture.close(); child.kill(); await stopped; }};
 }

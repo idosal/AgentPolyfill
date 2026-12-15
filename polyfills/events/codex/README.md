@@ -202,10 +202,11 @@ therefore settle ownership even with hooks turned off. Discovery can show a
 fallback namespace. Calling it after another copy holds the claim names the
 serving namespace. The fallback wait runs outside MCP initialization.
 
-To settle claims before the first Events tool call, merge this entry into
-the publisher's `hooks/hooks.json`, using its own server name. The hook needs
-the person's normal Codex hook trust. It never asks the Events question or
-starts an upstream.
+The installer adds a SessionStart hook for the default Codex hook layout.
+For a custom layout, merge this entry using your own server name. The hook
+requires the person's normal Codex hook trust. It settles claims, then
+reconnects only previously enabled watches saved in this thread. It never
+answers the Events permission question.
 
 ```json
 {
@@ -244,7 +245,7 @@ Watches, stored events, cursors and wake limits belong to the declaring
 plugin and thread. They live under
 `$CODEX_HOME/bundled-events/<owner>@<marketplace>/`, or the same subdirectory
 of `MCP_EVENTS_STATE`. A change of serving copy reuses that state. On resuming
-a thread, call `list_watches` to restart its watches. The full plugin has its
+a thread without a trusted hook, call `list_watches` to restart its watches. The full plugin has its
 own state.
 
 Copies can see different inventories. A missing version marker, incompatible
@@ -386,8 +387,8 @@ Codex  ── tools/call (_meta.threadId = this session) ───────�
   its wake goes.
 - **Finding servers.** The first time a tool is called, the helper reads the
   MCP servers in Codex's configuration, connects to each once, and keeps the
-  ones that offer events. A server found without events isn't asked again for
-  a day.
+  ones that offer events. A server without Events can be checked on demand after
+  one minute. Repeated misses increase the wait to at most five minutes.
 - **Watching.** A watch is one subscription. The delivery mode follows the
   SEP's guidance: webhook where a relay is set up, then push
   (`events/stream`), then poll (`events/poll`).
@@ -581,13 +582,9 @@ The changes both hosts would need are in
 - **It needs an open session.** Nothing starts Codex when an event arrives and
   no session is open. (`codex queue --resume` would resume a closed session in
   the daemon, but by then no helper is running to receive the event.)
-- **A resumed session's watches wait for a tool call.** Codex starts a resumed
-  session's MCP servers only when one of their tools is first called. Until
-  then nothing runs the session's watches. They start again, from their
-  cursors, the moment Codex calls any of this plugin's tools in that session.
-  The plugin asks Codex to call `list_watches` after a resume, and asking
-  "check my watches" also does it. The change in Codex: start a resumed
-  session's plugin servers when it opens, as for a new session.
+- **A resumed session needs a running helper.** A trusted bundled hook resumes
+  existing watches from their cursors. Otherwise call `list_watches` in the
+  original thread to reconnect. A closed session has no background service.
 - **A wake only where Codex's own app shows it.** `codex queue` runs the wake
   in whichever app server has the session open. Codex's own TUI shows that
   turn. An app that runs Codex through an app server of its own, as T3 Code

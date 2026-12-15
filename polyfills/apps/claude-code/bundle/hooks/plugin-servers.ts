@@ -165,6 +165,7 @@ export async function pluginServer($: EngineInterface, name: string): Promise<Pl
     if (name.startsWith('plugin:') && scoped !== name) return
     const id = String(row.id)
     const member = scope?.members.get(owner)
+    if (member?.skipServers?.has(key)) return
     if ((scope ? !member : owner === $.plugin.name) || owner === 'mcp-apps-cli' || !object(config)) return
     if (!/^[\w-]+@[\w.-]+$/.test(id) || !/^[\w.-]+$/.test(key) || spelling(scoped).includes('__')) return
     if (rows.filter(r => (r.id as string).split('@')[0] === owner).length !== 1) return

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { antigravityCopy, familyOff, readSettings } from '../../../core/src/bundle/index.ts';
+import { antigravityCopy, familyOff, readList, readSettings } from '../../../core/src/bundle/index.ts';
 import { choice } from './choice.ts';
 import { ownerBase, sharedClaims as claims } from './claims.ts';
 import { installedPlugins, manifestAt } from './inventory.ts';
@@ -110,8 +110,12 @@ export function discovery(options: Options, host: Host) {
             // Its own copy can use its local view after the bounded claim wait.
             if (plugin.name !== owner && Object.keys(plugin.declared).some(key => !plugin.keys.includes(key))) return [];
             const answer = choice(base, plugin.name, () => { if (plugin.name === owner) choiceFailure = true; });
-            const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([, server]) => !antigravityCopy(server)));
-            return [{ ...meta, plugin: { ...plugin, entries }, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === 'on' : answer !== 'off' }];
+            const excluded = new Set(readList(join(dirname(meta.entry), 'bundle.json'), 'skipServers', 4096)
+                .map(key => plugin.name + '_' + key));
+            const entries = Object.fromEntries(Object.entries(plugin.entries)
+                .filter(([key, server]) => !excluded.has(key) && !antigravityCopy(server)));
+            const skipped = Object.fromEntries(Object.entries(plugin.skipped).filter(([key]) => !excluded.has(key)));
+            return [{ ...meta, plugin: { ...plugin, entries, skipped }, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === 'on' : answer !== 'off' }];
         });
         const self = copies.find(c => c.owner === owner && c.entry === entry);
         if (!self) return inventory.plugins.some(p => p.name === owner) ? explain(launcherFailure) : undefined;

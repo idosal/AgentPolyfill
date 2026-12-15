@@ -79,8 +79,9 @@ for (const host of Object.values(HOSTS)) {
 const EXTENSIONS = ['events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files'].filter(form => FORMS.has(form))
 for (const form of FORMS.values()) if (!EXTENSIONS.includes(form)) EXTENSIONS.push(form)
 
-const VERBS = ['add', 'list', 'check', 'update', 'remove', 'help', 'version']
-const fromStdin = process.argv[1] === '-' || __filename === '[stdin]'
+const VERBS = ['doctor', 'add', 'list', 'check', 'update', 'remove', 'help', 'version']
+// A program piped to Node can also import this file for probeServer.
+const fromStdin = __filename === '[stdin]'
 const pkg = (() => {
   if (fromStdin) return
   try {
@@ -129,7 +130,7 @@ function command(verb, args = [], { fragment = false, syntax = false, exact = fa
       const relative = path.relative(fs.realpathSync(process.cwd()), __filename)
       file = quoted(relative.startsWith('..') || path.isAbsolute(relative) ? __filename : relative)
     }
-    words = [...(fragment ? [] : ['node ' + file]), ...(['add', 'update'].includes(verb) ? [] : ['--' + verb])]
+    words = [...(fragment ? [] : ['node ' + file]), ...(verb === 'doctor' ? [verb] : ['add', 'update'].includes(verb) ? [] : ['--' + verb])]
   }
   return words.concat(syntax ? args : args.map(quoted)).join(' ')
 }
@@ -142,6 +143,7 @@ function located(opts) {
 
 const operand = '<polyfill>[@<host>[,<host>...]]...'
 const USAGE = `Usage: ${command('add', ['[options]', operand], { syntax: true })}
+       ${command('doctor', ['[--plugin dir] [--host host] [--json] [--explain] [--fix [--check]]'], { syntax: true })}
        ${command('remove', [operand], { syntax: true })}
        ${command('list')}${bin ? ['check', 'update', 'help', 'version'].map(verb => '\n       ' + command(verb)).join('') : ''}
 
@@ -166,12 +168,22 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
                       opencode are used only when named)
   --list              show what this plugin has on each host. Changes nothing
   --remove            take the named polyfills out again, or "all" of them
-  --check             change nothing, and exit 1 if this run would change a file
+  --explain           include offline discovery decisions for each server in doctor
+  --check             preview changes and detect stale --auto inputs without probing
+                      unless you also pass --auto
   --ask               ask the person once before a bundled copy starts
   --no-ask            start without asking, unless the copy always asks
   --no-combine        keep this plugin's servers with its own bundled copy
   --combine           let bundled copies share one process again (the default)
                       These four options can name polyfills, as in --ask=ard,skills.
+  --auto              run trusted local MCP servers to choose bundles (also
+                      with --check). Never calls a tool. Use only in your plugin.
+  --unified           share one Codex helper for Tasks and Files on a single local server
+  --no-unified        restore independent Codex launchers
+  --prune             with --auto, remove obsolete automatic copies after a complete probe
+  --probe-config <json>  with --auto, read development servers from this plugin file
+  --capabilities <json>  select families from a per-server manifest without
+                        running any servers
   --origin <url>      add an origin to copies that use an origins list
   --registry <url>    add a registry to copies that use a registries list
   --remove-origin <url>    take an origin out of those lists
@@ -202,8 +214,8 @@ const LIST_FLAG = { origins: '--origin', registries: '--registry', relays: '--re
 // Only the person can turn the public relay on. A plugin names a relay its publisher runs.
 const PUBLIC_RELAY = 'https://mcp-events-public-relay.idosalomon.workers.dev'
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
-const VALUES = ['--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
-const SWITCHES = [...CHOICES, '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
+const VALUES = ['--probe-config', '--capabilities', '--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
+const SWITCHES = [...CHOICES, '--auto', '--prune', '--unified', '--no-unified', '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
 
 function hostIds(value) {
   const ids = []
@@ -238,7 +250,7 @@ function options(args, verb) {
         if (!opts.scoped.has(form)) opts.scoped.set(form, new Set())
         opts.scoped.get(form).add(flag)
       }
-    } else if (SWITCHES.includes(arg)) {
+    } else if (SWITCHES.includes(arg) || (verb === 'doctor' && ['--json', '--fix', '--explain'].includes(arg))) {
       opts[arg.slice(2)] = true
     } else if (arg.startsWith('-')) {
       throw Error(`Unknown option ${arg}. See ${command('help', [], { fragment: true })}.`)
@@ -251,7 +263,13 @@ function options(args, verb) {
     }
   }
   const given = names => names.filter(name => opts[name] !== undefined)
+  if (verb === 'doctor' && (opts.picks.length || opts.lists.length || opts.scoped.size ||
+      Object.keys(opts).some(k => !['hosts', 'picks', 'scoped', 'lists', 'plugin', 'json', 'fix', 'explain', 'check', 'no-input'].includes(k)))) throw conflict()
   if (verb === 'update' && opts.picks.length) throw conflict()
+  if (opts.auto && (opts.capabilities || opts.remove || opts.list || opts.offer)) throw conflict()
+  if ((opts.unified || opts['no-unified']) && (opts.remove || opts.offer || opts.list || (opts.unified && opts['no-unified']))) throw conflict()
+  if (opts.prune && (!opts.auto || opts.picks.length || opts.lists.length || opts.scoped.size || CHOICES.some(flag => opts[flag.slice(2)]))) throw conflict()
+  if (opts['probe-config'] && !opts.auto) throw Error('Use --probe-config with --auto.')
   if (opts.ref !== undefined) {
     if (opts['no-ref']) throw conflict()
     if (opts.from !== undefined) throw Error('Use --ref or --from, not both.')
@@ -349,12 +367,603 @@ async function hostForms(id, source) {
   return names
 }
 
+const DETECTABLE = ['apps', 'events', 'tasks', 'files', 'skills']
+
+// Also shipped as a standalone script. Keep the discovery exchange small and
+// independent of the host SDKs. No tool invocation, resource reads or callbacks.
+async function discover(exchange, notify, legacy, inspectApps) {
+  const prefix = 'io.modelcontextprotocol/'
+  const version = '2026-07-28'
+  const clientInfo = { name: 'agentpolyfill-probe', version: '1' }
+  const ids = DETECTABLE.filter(id => id !== 'apps')
+  const extensions = Object.fromEntries(ids.map(id => [prefix + id, {}]))
+  extensions[prefix + 'files'] = { upload: {}, download: {} }
+  if (inspectApps) extensions[prefix + 'ui'] = { mimeTypes: ['text/html;profile=mcp-app'] }
+  const capabilities = { extensions }
+  const _meta = { [prefix + 'protocolVersion']: version, [prefix + 'clientInfo']: clientInfo, [prefix + 'clientCapabilities']: capabilities }
+  const reply = legacy ? undefined : await exchange('server/discover', { _meta })
+  legacy ||= reply.error?.code === -32601
+  let caps
+  if (legacy) {
+    const { result } = await exchange('initialize', { protocolVersion: '2025-11-25', clientInfo, capabilities })
+    if (!['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'].includes(result?.protocolVersion)) return
+    notify('notifications/initialized', {})
+    caps = result.capabilities
+  } else {
+    if (!Array.isArray(reply.result?.supportedVersions) || !reply.result.supportedVersions.includes(version)) return
+    caps = reply.result.capabilities
+  }
+  object(caps, 'capabilities')
+  const found = new Set()
+  let incomplete = false
+  if (caps.extensions !== undefined) {
+    const declared = object(caps.extensions, 'extensions')
+    for (const id of ids) {
+      const value = declared[prefix + id]
+      if (value === undefined || (legacy && id !== 'skills')) continue
+      if (!probeObject(value) || (id === 'files' && value.revision != null) ||
+          (id === 'skills' && !probeObject(caps.resources))) {
+        incomplete = true
+        continue
+      }
+      found.add(id)
+    }
+  }
+  // A failed tool listing only loses evidence about Apps. A positive signal
+  // is still useful, but a partial snapshot must never suppress a server.
+  if (caps.tools !== undefined) {
+    if (!probeObject(caps.tools) || (caps.tools.listChanged !== undefined && typeof caps.tools.listChanged !== 'boolean')) {
+      incomplete = true
+    } else if (inspectApps) {
+      try {
+        if (!await discoverApps(exchange, legacy ? {} : { _meta }, found)) incomplete = true
+      } catch { incomplete = true }
+    }
+  }
+  return { found, incomplete, dynamic: caps.tools?.listChanged === true, noTools: caps.tools === undefined }
+}
+
+function probeObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+async function discoverApps(exchange, base, found) {
+  let cursor
+  const seen = new Set()
+  do {
+    if (seen.size === 20 || seen.has(cursor)) return false
+    seen.add(cursor)
+    const { result } = await exchange('tools/list', cursor ? { ...base, cursor } : base)
+    if (!Array.isArray(result?.tools)) return false
+    for (const tool of result.tools) {
+      if (typeof tool?.name !== 'string' || !tool.name) return false
+      const uri = tool._meta?.ui?.resourceUri ?? tool._meta?.['ui/resourceUri']
+      if (typeof uri === 'string' && uri.startsWith('ui://')) found.add('apps')
+    }
+    cursor = result.nextCursor
+    if (cursor !== undefined && (typeof cursor !== 'string' || !cursor)) return false
+  } while (cursor !== undefined)
+  return true
+}
+
+// Bound both a single unterminated line and the total response across pages.
+async function* probeMessages(stream) {
+  let pending = ''
+  let remaining = 4 * 1024 * 1024
+  for await (const chunk of stream.setEncoding('utf8')) {
+    remaining -= Buffer.byteLength(chunk)
+    if (remaining < 0) throw Error('Oversize discovery response')
+    const lines = (pending + chunk).split('\n')
+    pending = lines.pop()
+    for (const line of lines) {
+      if (line.trim()) yield JSON.parse(line)
+    }
+  }
+  if (pending.trim()) throw Error('Truncated discovery response')
+}
+
+function probeEnvironment() {
+  const env = Object.create(null)
+  for (const key of ['PATH', 'HOME', 'USER', 'TEMP', 'TMP', 'TMPDIR', 'SystemRoot', 'USERPROFILE', 'PATHEXT']) {
+    if (process.env[key] !== undefined) env[key] = process.env[key]
+  }
+  return env
+}
+
+const CLOSED_BEFORE_DISCOVERY = Symbol('closed before discovery')
+
+async function probeServer(launch, inspectApps = true) {
+  const deadline = Date.now() + 10000
+  try {
+    return await probePipe(launch, inspectApps, false, deadline)
+  } catch (error) {
+    // Only a clean end of the first pipe before any message permits a single
+    // legacy retry. Never retry timeouts, malformed replies or tool listings.
+    if (error !== CLOSED_BEFORE_DISCOVERY || Date.now() >= deadline) throw error
+    return probePipe(launch, inspectApps, true, deadline)
+  }
+}
+
+async function probePipe({ command, args, cwd, env = probeEnvironment() }, inspectApps, legacy, deadline) {
+  const child = require('node:child_process').spawn(command, args, {
+    cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  const stop = () => {
+    child.stdin.destroy()
+    child.stdout.destroy()
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+  }
+  let failed = false
+  const fail = () => { failed = true; stop() }
+  child.once('error', fail)
+  child.stdin.on('error', fail)
+  const timer = setTimeout(fail, Math.max(1, deadline - Date.now()))
+  const messages = probeMessages(child.stdout)
+  const send = (method, params, id) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+  let next = 0, received = false
+  async function exchange(method, params) {
+    const id = ++next
+    send(method, params, id)
+    for (;;) {
+      const { value: msg, done } = await messages.next()
+      if (done && !failed && !received && method === 'server/discover') throw CLOSED_BEFORE_DISCOVERY
+      received = true
+      if (done || msg?.jsonrpc !== '2.0') throw Error('Incomplete probe')
+      if (msg.id === undefined && msg.method === 'notifications/message') continue
+      if (msg.id !== id || msg.method !== undefined || (msg.error !== undefined) === (msg.result !== undefined)) throw Error('Unexpected reply')
+      if (msg.result?.resultType !== undefined && msg.result.resultType !== 'complete') throw Error('Incomplete result')
+      return msg
+    }
+  }
+  try {
+    return await discover(exchange, send, legacy, inspectApps)
+  } finally {
+    clearTimeout(timer)
+    child.stdin.end()
+    // Allow a server to clean up on EOF, but don't wait on an unresponsive one.
+    const reap = setTimeout(stop, 250)
+    child.once('close', () => clearTimeout(reap))
+    reap.unref()
+  }
+}
+
+// Read only this publisher's declarations. Never import an extension module
+// or follow the host's personal or project-wide configuration.
+function probeEntries(ctx, override, origins) {
+  const { dir, id, files, manifest, state } = ctx
+  const read = file => files.json(pluginPath(dir, file)).value
+  const present = file => files.entry(pluginPath(dir, file)).next
+  const table = value => Object.entries(object(value.mcpServers ?? value, 'mcpServers'))
+  const bind = (rows, file) => {
+    if (origins) for (const [name] of rows) origins.set(name, file)
+    return rows
+  }
+  const relative = file => path.relative(dir, file).split(path.sep).join('/')
+  if (override) return bind(table(read(override)), relative(pluginPath(dir, override)))
+  const records = Object.values(state.bundles ?? {})
+  const edits = records.flatMap(record => record.edits ?? [])
+  if (id === 'codex') {
+    const helpers = new Set(records.flatMap(record => record.serverKeys ?? []))
+    return bind(Object.entries(codexConfig(ctx).servers).filter(([name]) => !helpers.has(name)), '@codex')
+  }
+  if (id === 'muse') {
+    const list = manifest.value.capabilities?.mcpServers ?? []
+    return bind(array(list, 'capabilities.mcpServers')
+      .filter(row => !edits.some(edit => edit.path?.at(-1) === 'mcpServers' && edit.append?.id === row.id))
+      .map(row => [row.id, row]), relative(manifest.file))
+  }
+  if (id === 'pi' || id === 'opencode') return []
+  const declared = manifest.value.mcpServers
+  let sources
+  if (id === 'claude-code') {
+    sources = [present('.mcp.json') && '.mcp.json', ...[declared].flat()]
+  } else if (id === 'copilot') {
+    sources = [['.mcp.json', '.github/mcp.json'].find(present) ?? declared]
+  } else {
+    const file = id === 'hermes' ? 'mcp/mcp.json' : 'mcp_config.json'
+    sources = [present(file) && file]
+  }
+  const seen = new Set()
+  const entries = []
+  for (let source of sources) {
+    if (!source) continue
+    let origin = manifest.file
+    if (typeof source === 'string') {
+      const file = pluginPath(dir, source)
+      if (seen.has(file)) continue
+      seen.add(file)
+      origin = file
+      source = read(file)
+    }
+    for (const [name, server] of table(source)) {
+      if (id === 'antigravity' && (edits.some(edit => edit.path?.[0] === 'mcpServers' && edit.path[1] === name) ||
+          (name === 'deps' && isDeepStrictEqual(server, antigravityOffer(manifest.value.name).deps)))) continue
+      origins?.set(name, relative(origin))
+      entries.push([name, server])
+    }
+  }
+  return entries
+}
+
+function probeLaunch({ id, dir, state }, name, server, override) {
+  if (id === 'codex' && !override) server = skillsPublisher({ dir, state }, name, server)
+  if (!server || server.enabled === false || server.disabled || server.url !== undefined || server.serverUrl !== undefined ||
+      server.headers || server.oauth || server.auth || server.inputs) return
+  if ((server.type && !['stdio', 'local'].includes(server.type)) || (server.transport && server.transport !== 'stdio')) return
+  const root = id === 'hermes' && !override ? pluginPath(dir, 'mcp') : dir
+  if (id === 'codex' && codexWrapper(dir, server)) {
+    if (!state.wrapper) return
+    server = structuredClone(server)
+    unwrapCodexServer(server, state)
+  }
+  if (server.env_vars?.length) return
+  const expand = value => {
+    if (typeof value !== 'string') throw Error('Expected a string')
+    const expanded = value.replace(/\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g, () => root)
+    if (/\0|\$[{(a-zA-Z_]|\{(?:env|file):|^!/.test(expanded)) throw Error('Requires host expansion')
+    return expanded
+  }
+  const argv = Array.isArray(server.command) ? server.command : [server.command, ...array(server.args, 'args')]
+  const [command, ...args] = argv.map(expand)
+  if (!command || args.some(arg => arg === '--bundled' || /^--agentpolyfill-.*-bundle$/.test(arg)) ||
+      args.some(arg => /(?:^|[/\\])offer-polyfill(?:\.codex)?\.mjs$/.test(arg))) return
+  const cwd = pluginPath(root, expand(server.cwd ?? '.'))
+  const env = probeEnvironment()
+  if (id === 'claude-code') env.CLAUDE_PLUGIN_ROOT = root
+  if (['antigravity', 'hermes', 'copilot'].includes(id)) env.PLUGIN_ROOT = root
+  for (const [key, value] of Object.entries(object(server.env ?? {}, 'env'))) env[key] = expand(value)
+  return { command, args, cwd, env }
+}
+
+// A check must not launch the publisher. Fingerprint the resolved declarations
+// and small local entry scripts. Never store argv, environment values or replies.
+const HINT_LIFETIME = 7 * 86400000
+const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'uv.lock', 'poetry.lock']
+
+function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inputs, origins) {
+  const declarations = new Map(entries)
+  const scripts = new Map()
+  const targets = new Map()
+  for (const [name, server] of entries) {
+    let launch
+    try { launch = probeLaunch(ctx, name, server, config) } catch { continue }
+    if (!launch) continue
+    const paths = new Set()
+    targets.set(name, paths)
+    for (const arg of [launch.command, ...launch.args]) {
+      if (!/\.(?:[cm]?js|[cm]?ts|py|rb|sh)$/i.test(arg) || arg.startsWith('-')) continue
+      const file = path.resolve(launch.cwd, arg)
+      paths.add(file)
+      if (scripts.has(file) || scripts.size >= 256) continue
+      try {
+        const stat = fs.lstatSync(pluginPath(ctx.dir, file))
+        if (stat.isFile() && stat.size <= 8 * 1024 * 1024) scripts.set(file, digest(fs.readFileSync(file)))
+      } catch { /* Paths outside the plugin and missing files contribute no data. */ }
+    }
+  }
+  const shared = []
+  for (const name of LOCKFILES) {
+    try {
+      const file = withoutLinks(ctx.dir, name)
+      const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+      if (!stat) continue
+      shared.push(file)
+      if (stat.isFile() && stat.size <= 8 * 1024 * 1024) scripts.set(file, digest(fs.readFileSync(file)))
+    } catch { shared.push(null) } // Unreadable evidence cannot justify an exclusion.
+  }
+  const relative = [...scripts].map(([file, hash]) => [path.relative(ctx.dir, file).split(path.sep).join('/'), hash])
+  // Keep paths local. A missing script, an outside dependency or a lockfile
+  // alone is never sufficient evidence for excluding a server.
+  if (inputs) for (const [name, paths] of targets) {
+    if (!paths.size) continue
+    const rows = []
+    const required = new Set([...paths, ...shared])
+    for (const file of required) {
+      if (!scripts.has(file)) break
+      const key = path.relative(ctx.dir, file).split(path.sep).join('/')
+      if (!/^[a-zA-Z0-9_.@/ -]+$/.test(key) || key.split('/').some(p => !p || p === '..' || p === '.')) break
+      rows.push([key, scripts.get(file)])
+    }
+    const source = origins.get(name)
+    if (rows.length === required.size && source && (source === '@codex' || /^[a-zA-Z0-9_.@/ -]+\.json$/i.test(source))) {
+      inputs.set(name, { rows, source, hash: digest(JSON.stringify([name, declarations.get(name)])) })
+    }
+  }
+  // The compatibility launcher is installed after the probe. Check the original
+  // publisher on refresh, but bind each runtime exclusion to the installed argv.
+  const publishers = ctx.id === 'codex' && !config ? entries.map(([name, server]) => [name, skillsPublisher(ctx, name, server)]) : entries
+  return { hash: digest(JSON.stringify([ctx.id, publishers, relative])), declarations: digest(JSON.stringify(publishers)) }
+}
+
+// Only reference evidence for excluded servers. Share hashes of common files
+// within the hint and fail open to ordinary discovery when a row cannot fit.
+function automaticHint(expiresAt, skip, evidence) {
+  const inputs = [], byServer = []
+  for (const name of skip) {
+    const entry = evidence.get(name)
+    if (!entry || entry.rows.length > 32) continue
+    const { rows, source, hash } = entry
+    const start = inputs.length
+    const indices = rows.map(row => {
+      const index = inputs.findIndex(([file]) => file === row[0])
+      return index === -1 ? inputs.push(row) - 1 : index
+    })
+    byServer.push([name, indices, source, hash])
+    if (inputs.length > 32 || Buffer.byteLength(JSON.stringify([inputs, byServer])) > 6000) {
+      inputs.length = start
+      byServer.pop()
+    }
+  }
+  return { version: 2, expiresAt, inputs, byServer }
+}
+
+function freshHint(hint) {
+  const now = Date.now()
+  return Number.isSafeInteger(hint?.expiresAt) && hint.expiresAt > now && hint.expiresAt <= now + HINT_LIFETIME
+}
+
+// Mirror the bounded runtime check without starting servers or reading host credentials.
+function effectiveExclusions(ctx, form, configured, hint, evidence, config) {
+  if (hint === undefined) return configured
+  if (!freshHint(hint) || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32 ||
+      (ctx.id === 'claude-code' && form === 'apps')) return []
+  const origins = new Map(), servers = new Map()
+  if (hint.version !== undefined) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return []
+    try {
+      for (const file of LOCKFILES) {
+        if (fs.lstatSync(withoutLinks(ctx.dir, file), { throwIfNoEntry: false }) && !hint.inputs.some(row => row?.[0] === file)) return []
+      }
+      for (const [name, server] of probeEntries(ctx, config, origins)) servers.set(name, servers.has(name) ? undefined : server)
+    } catch { return [] }
+  }
+  let budget = 8 * 1024 * 1024
+  const valid = hint.inputs.map(row => {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== 'string' ||
+        !/^[a-zA-Z0-9_.@/ -]+\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(row[0]) ||
+        row[0].split('/').some(p => !p || p === '.' || p === '..')) return false
+    try {
+      const file = withoutLinks(ctx.dir, row[0])
+      const stat = fs.lstatSync(file)
+      if (!stat.isFile() || stat.size > budget) return false
+      budget -= stat.size
+      return digest(fs.readFileSync(file)) === row[1]
+    } catch { return false }
+  })
+  if (!Object.hasOwn(hint, 'byServer')) return valid.every(Boolean) ? configured : []
+  if (!Array.isArray(hint.byServer)) return []
+  const matches = evidence ?? new Map()
+  for (const pair of hint.byServer) {
+    if (!Array.isArray(pair) || pair.length !== (hint.version ? 4 : 2) || !Array.isArray(pair[1]) || !pair[1].length || pair[1].length > 32 ||
+        !pair[1].every(i => Number.isInteger(i) && valid[i] === true)) continue
+    const [name, indices, source, hash] = pair
+    if (hint.version && (!servers.get(name) || origins.get(name) !== source || digest(JSON.stringify([name, servers.get(name)])) !== hash)) continue
+    matches.set(name, { rows: indices.map(i => hint.inputs[i]), source, hash })
+  }
+  return configured.filter(name => matches.has(name))
+}
+
+// Only retain verified peers when the same declarations still bind each
+// name to its publisher. Never extend the lifetime of the original probe.
+function repairExclusions(ctx, form, value, config) {
+  const { skipServers, autoDiscovery } = value
+  const evidence = new Map()
+  const keep = autoDiscovery.version === 2 && Array.isArray(autoDiscovery.byServer)
+    ? effectiveExclusions(ctx, form, skipServers, autoDiscovery, evidence, config) : []
+  if (keep.length === skipServers.length) return false
+  if (keep.length) {
+    value.skipServers = keep
+    value.autoDiscovery = automaticHint(autoDiscovery.expiresAt, keep, evidence)
+  } else {
+    delete value.skipServers
+    delete value.autoDiscovery
+  }
+  return true
+}
+
+// Offline and deliberately independent of sourceFor, release downloads and server startup.
+function doctor(contexts, opts) {
+  const report = []
+  for (const ctx of contexts) {
+    const { id, files, stateDoc, offers } = ctx
+    const hashes = new Map()
+    const bundles = []
+    for (const [form, record] of Object.entries(stateDoc.value.bundles ?? {})) {
+      if (!/^[a-z0-9-]+$/.test(form)) throw Error('Invalid bundle name.')
+      const receipt = readReceipt(ctx, record.folder, id, form)
+      const settings = files.json(withoutLinks(receipt.root, 'bundle.json'), {})
+      const altered = receipt.doc.text === undefined || Object.entries(receipt.owned).some(([name, hash]) =>
+        !matchesHash(files.entry(withoutLinks(receipt.root, name)).next, hash, !receipt.releaseFiles.has(name)))
+      const meta = record.probe
+      const info = { form, files: altered ? 'changed or missing' : 'ok', discovery: 'manual' }
+      const exclusions = settings.value.skipServers
+      const hint = settings.value.autoDiscovery
+      if (meta) {
+        if (!hashes.has(meta.config)) hashes.set(meta.config, probeFingerprint(ctx, meta.config))
+        const current = hashes.get(meta.config)
+        const stale = current.hash !== meta.hash
+        info.discovery = stale ? 'inputs changed' : hint && !freshHint(hint) ? 'expired' : 'automatic'
+        const untouched = digest(files.entry(settings.file).next ?? '') === meta.settings
+        if (!untouched) info.settings = 'locally changed'
+        if (stale || (hint && !freshHint(hint))) {
+          info.action = 'refresh with add --auto'
+          if (opts.fix && !altered && untouched && hint && Array.isArray(exclusions) && exclusions.length &&
+              repairExclusions(ctx, form, settings.value, meta.config)) {
+            // No regenerated files, launcher changes, approvals, installs or removals.
+            files.save(settings)
+            meta.settings = digest(files.entry(settings.file).next)
+            files.save(stateDoc)
+            info.repair = opts.check ? 'would clear stale exclusions' : 'cleared stale exclusions'
+          }
+        }
+      }
+      const saved = settings.value.skipServers
+      const configured = Array.isArray(saved) && saved.length <= 4096 && saved.every(validServerName) ? saved : []
+      const automatic = settings.value.autoDiscovery
+      const applied = effectiveExclusions(ctx, form, configured, automatic, undefined, meta?.config)
+      if (configured.length) {
+        info.configuredExclusions = configured
+        info.excluded = applied
+      }
+      if (opts.explain) {
+        const names = new Set(configured)
+        try {
+          for (const [name] of probeEntries(ctx, meta?.config)) if (validServerName(name)) names.add(name)
+        } catch { /* A dynamic host may not have a static inventory. */ }
+        info.servers = [...names].sort().map(server => {
+          const skip = applied.includes(server)
+          const reason = !configured.includes(server) ? 'no exclusion' : automatic === undefined ? 'publisher settings' :
+            skip ? 'verified automatic exclusion' : !freshHint(automatic) ? 'expired evidence' : 'changed or unverifiable evidence'
+          return { server, discovery: skip ? 'skip' : 'check at runtime', reason }
+        })
+      }
+      bundles.push(info)
+    }
+    const native = opts.explain ? HOSTS[id].native : undefined
+    report.push({ host: id, bundles, offers, native })
+  }
+  if (opts.fix && !opts.check) contexts[0].files.commit()
+  if (opts.json) return void console.log(JSON.stringify(report))
+  for (const { host, bundles, offers, native } of report) {
+    console.log(HOSTS[host].title + (bundles.length ? '' : ' (no bundled copies)'))
+    for (const row of bundles) {
+      console.log('  ' + [row.form, 'files ' + row.files, row.discovery, row.settings,
+      row.excluded?.length ? 'skips ' + row.excluded.join(', ') : '', row.repair, row.action].filter(Boolean).join(' · '))
+      for (const item of row.servers ?? []) console.log('    ' + item.server + ' · ' + item.discovery + ' · ' + item.reason)
+    }
+    for (const [name, reason] of Object.entries(native ?? {})) console.log('  ' + name + ' · host support · ' + reason)
+    if (offers.length) console.log('  Offered on request: ' + offers.join(', '))
+  }
+}
+
+function checkProbeInputs(ctx) {
+  const checked = new Map()
+  for (const record of Object.values(ctx.state.bundles ?? {})) {
+    if (!record.probe) continue
+    const { config, hash } = record.probe
+    if (!checked.has(config)) checked.set(config, probeFingerprint(ctx, config))
+    const hint = ctx.files.json(withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder') + '/bundle.json'), {}).value.autoDiscovery
+    if (hint && !freshHint(hint)) throw Error('Automatic capability hints expired. Run add --auto to refresh. No servers were started.')
+    if (checked.get(config).hash !== hash) {
+      throw Error(HOSTS[ctx.id].title + ': MCP declarations or entry scripts changed. Run add --auto' +
+        (config ? ' --probe-config ' + quoted(config) : '') + ' to refresh capability hints. No servers were started.')
+    }
+  }
+}
+
+function canPrune(ctx, form, record, profile) {
+  if (!profile || profile.incomplete || !record.probe?.managed || profile.recommended.has(form) ||
+      record.probe.config !== profile.config || !DETECTABLE.includes(form)) return false
+  // A development config can stand in for a dynamically registered server.
+  // Never let a partial override remove support for another declared server.
+  if (profile.config && probeEntries(ctx).some(([name]) => !profile.inventory.has(name))) return false
+  const receipt = readReceipt(ctx, record.folder, ctx.id, form)
+  if (!receipt.doc.text || !Object.keys(receipt.owned).length) return false
+  if (Object.entries(receipt.owned).some(([name, hash]) =>
+    !matchesHash(ctx.files.entry(withoutLinks(receipt.root, name)).next, hash, !receipt.releaseFiles.has(name)))) return false
+  const settings = ctx.files.entry(withoutLinks(receipt.root, 'bundle.json')).next
+  if (digest(settings ?? '') !== record.probe.settings) return false
+  if (ctx.id === 'codex') {
+    if (ctx.state.unified && ['tasks', 'files'].includes(form)) return matchesPair(ctx)
+    const { servers } = codexConfig(ctx)
+    for (const key of record.serverKeys ?? []) {
+      const edit = record.edits?.find(e => e.path?.[0] === 'mcpServers' && e.path[1] === key)
+      if (!edit || !isDeepStrictEqual(servers[key], edit.value)) return false
+    }
+  }
+  return true
+}
+
+async function autoCapabilities(contexts, override) {
+  const jobs = new Map()
+  const rows = []
+  const profiles = new Map()
+  for (const ctx of contexts) {
+    const origins = new Map()
+    const entries = probeEntries(ctx, override, origins)
+    const servers = new Map()
+    for (const [name, server] of entries) {
+      if (!validServerName(name)) throw Error('Invalid server name in ' + HOSTS[ctx.id].title)
+      servers.set(name, servers.has(name) ? undefined : server)
+    }
+    if (!servers.size) {
+      console.error(HOSTS[ctx.id].title + ': no publisher servers found. Use --auto --probe-config <file> for servers registered in code.')
+      continue
+    }
+    const inputs = new Map()
+    profiles.set(ctx.id, {
+      config: override, inputs, ...probeFingerprint(ctx, override, entries, inputs, origins),
+      inventory: new Map(), recommended: new Set(), noTools: new Set(), incomplete: false
+    })
+    for (const [name, server] of servers) {
+      let launch
+      try { launch = probeLaunch(ctx, name, server, override) } catch { /* Needs host configuration. */ }
+      // A shared manifest or several aliases can name the same process.
+      const key = launch && JSON.stringify(launch)
+      if (launch && !jobs.has(key)) jobs.set(key, { launch, inspectApps: false })
+      if (launch && (HOSTS[ctx.id].names.apps || ctx.state.bundles?.apps)) jobs.get(key).inspectApps = true
+      rows.push({ id: ctx.id, name, job: jobs.get(key) })
+    }
+  }
+  if (!rows.length) throw Error('No servers to inspect. Name the families without --auto to install them directly.')
+  if (jobs.size) console.error('--auto starts trusted MCP server commands in this plugin, including in preview mode.')
+  const queue = jobs.values()
+  async function worker() {
+    for (const job of queue) {
+      try { job.result = await probeServer(job.launch, job.inspectApps) } catch { /* Never print child output or arguments. */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs.size, 4) }, worker))
+  for (const { id, name, job } of rows) {
+    const label = HOSTS[id].title + ' / ' + name + ': '
+    const profile = profiles.get(id)
+    const result = job?.result
+    if (result && (result.found.size || !result.incomplete)) {
+      for (const form of result.found) profile.recommended.add(form)
+      console.log(label + ([...result.found].sort().join(', ') || 'no matching extensions'))
+    }
+    if (result && !result.dynamic && !result.incomplete) {
+      profile.inventory.set(name, result.found)
+      if (id === 'codex' && !override && result.noTools && result.found.has('skills')) profile.noTools.add(name)
+    } else {
+      profile.incomplete = true
+      console.error(label + (result?.dynamic ? 'catalog can change' : job ? 'discovery incomplete' : 'no static stdio command') +
+        '. Runtime discovery stays on for installed families. Name any additional families explicitly.')
+    }
+  }
+  return profiles
+}
+
+function validServerName(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 256 && !/[\x00-\x1f\x7f]/.test(name)
+}
+
+// A publisher supplies an exhaustive list for each named server. An omitted
+// server stays discoverable. An inventory never grants permission or runs a server.
+function serverCapabilities(file) {
+  const data = fs.readFileSync(file, 'utf8')
+  if (Buffer.byteLength(data) > 256 * 1024) throw Error('Capability manifest is too large.')
+  const root = object(JSON.parse(data), file)
+  const servers = Object.entries(object(root.servers, file + ' servers'))
+  const result = new Map()
+  const known = DETECTABLE
+  for (const [name, declaration] of servers) {
+    if (!validServerName(name)) throw Error('Invalid server name in ' + file)
+    if (!Array.isArray(declaration) || declaration.some(id => !known.includes(id))) {
+      throw Error(`Declare ${name} as an array of extensions from ${known.join(', ')}.`)
+    }
+    result.set(name, new Set(declaration))
+  }
+  if (!result.size) throw Error('Declare at least one server in ' + file)
+  return result
+}
+
 async function main(input = process.argv.slice(2)) {
   const verb = VERBS.includes(input[0]) ? input[0] : undefined
   const args = verb ? input.slice(1) : input
   if (verb) {
     // --check is also a dry run of an add, update or removal.
-    const modes = { add: [], update: [], list: ['--list'], check: ['--remove'], remove: ['--remove'], help: [], version: [] }
+    const modes = { doctor: [], add: [], update: [], list: ['--list'], check: ['--remove'], remove: ['--remove'], help: [], version: [] }
     if (args.includes('--catalog') || ['--list', '--remove'].some(flag => args.includes(flag) && !modes[verb].includes(flag)) ||
         (['list', 'help', 'version'].includes(verb) && args.includes('--check')) ||
         (verb !== 'version' && args.includes('--version'))) throw conflict()
@@ -379,13 +988,23 @@ async function main(input = process.argv.slice(2)) {
     return void process.stdout.write(JSON.stringify(Object.fromEntries(Object.entries(HOSTS).map(([id, host]) => [id, host.names]))) + '\n')
   }
   const opts = options(args, verb)
+  if (opts.capabilities) {
+    if (opts.remove || opts.list || opts.offer) throw conflict()
+    opts.inventory = serverCapabilities(opts.capabilities)
+    if (!opts.picks.length && verb !== 'update') {
+      const recommended = [...new Set([...opts.inventory.values()].flatMap(set => [...set]))].sort()
+      if (!recommended.length) return void console.log('No declared extensions to add. Nothing was changed.')
+      console.log('Declared extensions: ' + recommended.join(', '))
+      opts.picks.push(...recommended.map(name => ({ name })))
+    }
+  }
   // An agent that runs commands in a terminal of its own says so in its environment.
   const agent = ['AI_AGENT', 'CLAUDECODE', 'CODEX_SANDBOX', 'CURSOR_AGENT', 'GEMINI_CLI'].some(name => process.env[name])
   const canAsk = !fromStdin && process.stdin.isTTY && process.stdout.isTTY && !process.env.CI && !agent && !opts['no-input']
   // A person at a terminal who names no polyfill is asked: after "add", or on a first run that says nothing else to do.
-  const mayGuide = canAsk && !opts.picks.length && !opts.list && !opts.remove &&
+  const mayGuide = canAsk && !opts.auto && !opts.picks.length && !opts.list && !opts.remove &&
     (verb === 'add' || (!verb && !opts.check && !opts.scoped.size && !opts.lists.length))
-  if (verb === 'add' && !opts.picks.length && !canAsk) {
+  if (verb === 'add' && !opts.auto && !opts.picks.length && !canAsk) {
     throw Error(`Name a polyfill to add it, for example:\n\n    ${command('add', ['events', ...located(opts)])}`)
   }
   let dir
@@ -443,7 +1062,7 @@ async function main(input = process.argv.slice(2)) {
   const suggest = maybe.filter(id => !taken.has(HOSTS[id].manifest))
     .map(id => `Found ${HOSTS[id].manifest}. If this is also a plugin for ${HOSTS[id].title}, add --host ${id}.`)
   // The suggestion belongs with a run that adds a polyfill without saying where.
-  const hints = opts.picks.some(pick => !pick.hosts) && !opts.remove && !opts.hosts.length ? suggest : []
+  const hints = (opts.auto || opts.picks.some(pick => !pick.hosts)) && !opts.remove && !opts.hosts.length ? suggest : []
   const general = !opts.picks.length || opts.picks.some(pick => !pick.hosts)
   if (general && !base.length && !(mayGuide && unsure.length)) {
     // mcp_config.json is Antigravity's own file.
@@ -452,6 +1071,8 @@ async function main(input = process.argv.slice(2)) {
       (likely.length ? '\n' + likely.map(id => `Found ${HOSTS[id].manifest}${likely !== maybe ? ' and mcp_config.json' : ''}. Use --host ${id} to set up ${HOSTS[id].title}.`).join('\n') : '') + '\nNothing was changed.')
   }
   const selected = Object.keys(HOSTS).filter(id => named.has(id) || (general && base.includes(id)))
+
+  if ((opts.unified || opts['no-unified']) && !selected.includes('codex')) throw Error('--unified and --no-unified require Codex.')
 
   /** What an earlier run set up for one host: bundled copies and install offers. */
   function recorded(id) {
@@ -466,6 +1087,10 @@ async function main(input = process.argv.slice(2)) {
     return { state, bundles, offers }
   }
   const before = new Map(selected.map(id => [id, recorded(id)]))
+  if (verb === 'doctor') {
+    const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id), {}), ...before.get(id) }))
+    return doctor(contexts, opts)
+  }
   const hostSource = id => sourceFor(opts, id, before.get(id).state.ref)
   if (opts.list) {
     const reports = await Promise.all(selected.map(id => listing(dir, files, id, before.get(id), hostSource(id))))
@@ -479,6 +1104,27 @@ async function main(input = process.argv.slice(2)) {
     return
   }
 
+  const sources = new Map(selected.map(id => [id, hostSource(id)]))
+  const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state }))
+  const prune = new Set()
+  if (opts.auto) {
+    opts.profiles = await autoCapabilities(contexts, opts['probe-config'])
+    for (const ctx of contexts) {
+      const profile = opts.profiles.get(ctx.id)
+      if (!profile) continue
+      if (profile.hash !== probeFingerprint(ctx, profile.config).hash) throw Error('The server scripts changed during discovery. Retry --auto.')
+      for (const [form, record] of Object.entries(ctx.state.bundles ?? {})) {
+        if (!record.probe?.managed || profile.recommended.has(form) || opts.picks.length) continue
+        if (!canPrune(ctx, form, record, profile)) {
+          console.error(HOSTS[ctx.id].title + ': kept ' + form + ' because discovery was incomplete or the copy changed.')
+        } else if (opts.prune) prune.add(ctx.id + '/' + form)
+        else console.log(HOSTS[ctx.id].title + ': ' + form + ' is no longer detected. Use --auto --prune to remove it.')
+      }
+    }
+  } else if (!opts.remove && !opts.capabilities && (opts.check || !opts.picks.length)) {
+    for (const ctx of contexts) checkProbeInputs(ctx)
+  }
+
   // The pairs this run works on.
   const wanted = new Map(selected.map(id => [id, new Set()]))
   const explicit = new Set()
@@ -490,7 +1136,16 @@ async function main(input = process.argv.slice(2)) {
       for (const form of everything(id)) wanted.get(id).add(form)
       for (const form of before.get(id).offers) keptOffers.add(id + '/' + form)
     }
+    if (opts.auto) {
+      for (const [id, { recommended }] of opts.profiles) {
+        for (const form of recommended) wanted.get(id).add(form)
+      }
+    }
     if (!opts.scoped.size && !opts.lists.length && ![...wanted.values()].some(forms => forms.size)) {
+      if (opts.auto) {
+        if ([...opts.profiles.values()].some(profile => profile.incomplete)) throw Error('Could not select bundles. Name the families to install or use --capabilities. Nothing was changed.')
+        return void console.log('No matching extensions to add. Nothing was changed.')
+      }
       // A check of a plugin with nothing set up has nothing a run would change.
       if (opts.check) return void console.log('Nothing is set up here, so a run would change no file.')
       throw Error(`Nothing is set up in ${shown(dir) === '.' ? 'this plugin' : shown(dir)}, so there is nothing to refresh. Name a polyfill to add it, for example:\n\n    ${command('add', ['events'])}\n\n${command('help', [], { fragment: true })} lists the polyfills, the hosts and the options.`)
@@ -516,7 +1171,6 @@ async function main(input = process.argv.slice(2)) {
       }
     }
   }
-  const sources = new Map(selected.map(id => [id, hostSource(id)]))
   const manifests = new Map()
   const bundleable = new Set()
   if (!opts.remove) {
@@ -529,8 +1183,19 @@ async function main(input = process.argv.slice(2)) {
     }
     for (const [id, forms] of wanted) {
       for (const form of forms) {
+        if (prune.has(id + '/' + form)) {
+          usable.add(form)
+          continue
+        }
         const kept = keptOffers.has(id + '/' + form)
         const bundle = !opts.offer && !kept && await bundleManifest(sources.get(id), form, id)
+        // Automatic selection only adds published bundles. Keep existing
+        // choices, including offers, until the author explicitly changes them.
+        if (opts.auto && !opts.picks.length && !everything(id).includes(form) && (!bundle || bundle.unpublished)) {
+          console.log(HOSTS[id].title + ': skipped ' + form + '. ' + (HOSTS[id].native?.[form] || 'No published bundle for this host.'))
+          forms.delete(form)
+          continue
+        }
         // The author is told when a polyfill they offer has gained a copy. A source that cannot say leaves the hint out.
         if (kept && !opts.offer && !opts.check) {
           const offered = await bundleManifest(sources.get(id), form, id).catch(() => undefined)
@@ -564,6 +1229,7 @@ async function main(input = process.argv.slice(2)) {
       }
     }
     if (!usable.size) {
+      if (opts.auto && !opts.picks.length) return void console.log('No bundles to add. Nothing was changed.')
       const lines = []
       for (const [id, forms] of wanted) for (const form of forms) lines.push(missing(id, form, await hostForms(id, sources.get(id))))
       throw Error(`${lines.join('\n')}\nNothing was changed.`)
@@ -593,7 +1259,7 @@ async function main(input = process.argv.slice(2)) {
     const names = []
     const manifest = readManifest(host)
     const ctx = {
-      dir, files, manifest, names, todo, done, id, collection, notes: [],
+      dir, files, manifest, names, todo, done, id, collection, notes: [], explicitInventory: !!opts.capabilities,
       async offerBytes() {
         try { return await source.read(id + '/' + host.source, false, true) } catch (error) {
           if (opts.remove) return
@@ -624,6 +1290,9 @@ async function main(input = process.argv.slice(2)) {
     const state = files.json(statePath(id), {})
     ctx.state = object(state.value, state.file)
     migrateBundle(ctx)
+    const wasUnified = id === 'codex' && !!ctx.state.unified
+    if (wasUnified) splitCodexPair(ctx)
+    const skillServers = id === 'codex' && planSkillsStdio(ctx, opts.profiles?.get(id), manifests.get('codex/skills'))
     if (id === 'hermes') migrateHermesRegister(ctx)
     if (opts['no-ref'] || (opts.ref === 'main' && !keepMainPin)) delete ctx.state.ref
     else if (opts.ref !== undefined) ctx.state.ref = opts.ref
@@ -635,7 +1304,8 @@ async function main(input = process.argv.slice(2)) {
     const wrappers = new Map(Object.entries(bundles()).filter(([, record]) => record.wrapperEntry))
     const previousLists = new Map()
     // An offer a wrapper imports is taken out from under it, so the wrapper is written again without it.
-    const prepareWrappers = gone.some(([form]) => wrappers.has(form)) || [...forms].some(form => opts.remove ? wrappers.has(form) || (wrappers.size > 0 && offered.has(form)) :
+    const removing = form => opts.remove || prune.has(id + '/' + form)
+    const prepareWrappers = gone.some(([form]) => wrappers.has(form)) || [...forms].some(form => removing(form) ? wrappers.has(form) || (wrappers.size > 0 && offered.has(form)) :
       manifests.has(id + '/' + form) || (Object.hasOwn(host.names, form) && !opts['no-offer'] && (opts.offer || !Object.hasOwn(bundles(), form))))
     // Unwind outer wrappers first. Compose them in the same order after the offers.
     if (prepareWrappers) {
@@ -651,7 +1321,7 @@ async function main(input = process.argv.slice(2)) {
       const name = Object.hasOwn(host.names, form) && host.names[form]
       const steps = todo.length
       const pending = () => todo.length > steps ? ' It starts working once the step below is done.' : ''
-      if (opts.remove) {
+      if (removing(form)) {
         if (Object.hasOwn(bundles(), form)) {
           const { folder } = bundles()[form]
           if (removeBundle(ctx, form)) {
@@ -677,7 +1347,25 @@ async function main(input = process.argv.slice(2)) {
         const record = bundles()[form] || {}
         if (name) await removeOffer(ctx, name)
         if (id === 'opencode' && Object.hasOwn(bundle.entry, 'modules')) record.owner = openCodeOwner(ctx, opts, record)
+        if (record.probe?.managed) {
+          const current = files.entry(withoutLinks(dir, record.folder + '/bundle.json')).next
+          if (digest(current ?? '') !== record.probe.settings) record.probe.managed = false
+          if (id === 'codex') {
+            const { servers } = codexConfig(ctx)
+            for (const key of record.serverKeys ?? []) {
+              const edit = record.edits?.find(e => e.path?.[0] === 'mcpServers' && e.path[1] === key)
+              if (!edit || !isDeepStrictEqual(servers[key], edit.value)) record.probe.managed = false
+            }
+          }
+        }
         const installed = await installBundle(ctx, bundle, source, opts, record)
+        const profile = opts.profiles?.get(id)
+        if (profile && DETECTABLE.includes(form)) {
+          const managed = !opts.picks.length && (!everything(id).includes(form) || record.probe?.managed === true)
+          const settings = files.entry(withoutLinks(dir, record.folder + '/bundle.json')).next
+          record.probe = { config: profile.config, hash: profile.hash, declarations: profile.declarations, managed, settings: digest(settings ?? '') }
+        } else if (opts.capabilities) delete record.probe
+        else if (record.probe && opts.picks.length) record.probe.managed = false
         if (!ctx.state.bundles) ctx.state.bundles = {}
         ctx.state.bundles[form] = record
         if (Object.hasOwn(bundle.entry, 'modules')) {
@@ -686,8 +1374,9 @@ async function main(input = process.argv.slice(2)) {
         } else {
           wrappers.delete(form)
           delete record.wrapperEntry
-          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists?.origins && !bundle.settings?.lists?.registries)
+          applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists?.origins && !bundle.settings?.lists?.registries, bundle.sessionStart)
         }
+        if (record.dormant) lines.push('Codex: the inventory excludes every declared server from ' + form + '. Its launcher is omitted until setup finds an eligible server.')
         lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
           (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
         todo.push(...installed.listSteps)
@@ -738,8 +1427,9 @@ async function main(input = process.argv.slice(2)) {
       codexDrift(ctx, lines)
       codexUnserved(ctx, lines)
     }
+    if (skillServers?.size && bundles().skills?.serverKeys?.length) applySkillsStdio(ctx, skillServers, lines)
     for (const record of Object.values(bundles())) delete record.previousServers
-    if (id === 'copilot' && opts.remove && (ctx.state.offerExtensions ?? before.get(id).offers.length > 0) &&
+    if (id === 'copilot' && (opts.remove || opts.prune) && (ctx.state.offerExtensions ?? before.get(id).offers.length > 0) &&
         manifest.value.extensions === 'extensions/' && emptyAfter(files, pluginPath(dir, 'extensions'))) {
       delete manifest.value.extensions
       delete ctx.state.offerExtensions
@@ -749,10 +1439,17 @@ async function main(input = process.argv.slice(2)) {
     if (!Object.keys(bundles()).length) {
       delete ctx.state.bundles
       // With nothing left, the record of earlier runs has no use.
-      if (opts.remove && !ctx.keepRecord && !offeredNames({ ...ctx, manifest: readManifest(host) }).length) {
+      if ((opts.remove || opts.prune) && !ctx.keepRecord && !offeredNames({ ...ctx, manifest: readManifest(host) }).length) {
         if (id === 'codex') codexUnfork(ctx, lines)
         for (const key of Object.keys(ctx.state)) delete ctx.state[key]
       }
+    }
+    if (id === 'codex' && !opts['no-unified'] && (opts.unified || wasUnified)) {
+      if (bundles().tasks && bundles().files) {
+        const why = unifyCodexPair(ctx)
+        if (why) lines.push('Codex: kept separate helpers. ' + why)
+        else lines.push('Codex: Tasks and Files share one launcher for this server. Each keeps its own approvals.')
+      } else if (opts.unified) lines.push('Codex: sharing a launcher requires both Tasks and Files.')
     }
     if (ctx.state.containers) {
       // Kept last, so a run that takes the list out and puts it back writes the same record.
@@ -1124,6 +1821,10 @@ function sourceFor(opts, id, pinned) {
     }
   }
   return {
+    online,
+    // One setup invocation, one source and one host. Only verified remote
+    // payload bytes are shared. Each destination still gets its own file.
+    payloads: new Map(),
     packageDefault: useDefault && `  The files come from AgentPolyfill at ${setupRef}, the default for this package.`,
     families() {
       // A remote source serves files by name. A checkout can also contain a newly added family.
@@ -1261,7 +1962,7 @@ async function bundleManifest(source, extension, host) {
     const settings = data.settings === undefined ? undefined : manifestSettings(data.settings)
     const tools = strings(data.tools, 'tools')
     const unpublished = files.find(item => item.sha256 === null)?.url
-    return { host, extension, folder, version: data.version, files, unpublished, entry: object(data.entry, 'bundle entry'), settings, tools }
+    return { host, extension, folder, version: data.version, files, unpublished, entry: object(data.entry, 'bundle entry'), settings, tools, sessionStart: data.sessionStart === true }
   } catch (error) { throw Error(`${where}: ${error.message} Nothing was changed.`) }
 }
 
@@ -1359,7 +2060,19 @@ function bundleLists(bundle, config, opts) {
   return { listSummary: summary.length ? ' ' + summary.join(' ') : '', listSteps: steps }
 }
 
-async function readBundleFile(source, item, current, previousHash, assets) {
+function readBundleFile(source, item, current, previousHash, assets) {
+  if (!source.online || item.url) return verifiedBytes(source, item, current, previousHash, assets)
+  const cache = source.payloads
+  let pending = cache.get(item.sha256)
+  if (!pending) {
+    pending = verifiedBytes(source, item)
+    cache.set(item.sha256, pending)
+    pending.catch(() => cache.delete(item.sha256))
+  }
+  return pending
+}
+
+async function verifiedBytes(source, item, current, previousHash, assets) {
   const { from, url, size, sha256 } = item
   if (url && previousHash === sha256 && current?.length === size && digest(current) === sha256) return current
   const bytes = url ? await readReleaseFile(item, assets) : await source.read(from, true)
@@ -1385,6 +2098,19 @@ async function installBundle(ctx, bundle, source, opts, record) {
   const releaseFiles = []
   const keep = new Set()
   const priorNames = new Map(Object.keys(receipt.owned).map(name => [name.toLowerCase(), name]))
+  // Only overlap ordinary remote reads. Keep destination checks, release assets,
+  // receipt updates and errors in manifest order, including on a failed fetch.
+  const prefetch = new Map()
+  let cursor = 0
+  function fill() {
+    while (source.online && cursor < bundle.files.length && prefetch.size < 4) {
+      const next = bundle.files[cursor++]
+      if (next.url) continue
+      const pending = readBundleFile(source, next)
+      pending.catch(() => {}) // a preceding entry can fail before we consume this one
+      prefetch.set(next, pending)
+    }
+  }
   const sameVersion = receipt.doc.value.version === version
   let moved = false
   for (const item of bundle.files) {
@@ -1402,7 +2128,9 @@ async function installBundle(ctx, bundle, source, opts, record) {
         keep.add(prior)
       }
     }
-    const bytes = await readBundleFile(source, item, current, previousHash, opts.assets)
+    if (!url) fill()
+    const bytes = await (prefetch.get(item) ?? readBundleFile(source, item, current, previousHash, opts.assets))
+    prefetch.delete(item)
     if (mode && process.platform !== 'win32') {
       if (planned.before) planned.beforeMode = fs.statSync(file).mode & 0o7777
       planned.nextMode = 0o755
@@ -1431,6 +2159,18 @@ async function installBundle(ctx, bundle, source, opts, record) {
   ctx.save(receipt.doc, 'records the bundle version and copied files')
   const config = ctx.files.json(withoutLinks(receipt.root, 'bundle.json'), {})
   const settings = object(config.value, config.file)
+  const inventory = opts.profiles?.get(host)?.inventory ?? opts.inventory
+  if (inventory && DETECTABLE.includes(extension)) {
+    const skip = [...inventory].filter(([, set]) => !set.has(extension)).map(([name]) => name).sort()
+    if (skip.length) settings.skipServers = skip
+    else delete settings.skipServers
+    const profile = opts.profiles?.get(host)
+    if (skip.length && profile) {
+      const previous = settings.autoDiscovery
+      const expiresAt = record.probe?.hash === profile.hash && freshHint(previous) ? previous.expiresAt : Date.now() + HINT_LIFETIME
+      settings.autoDiscovery = automaticHint(expiresAt, skip, profile.inputs)
+    } else delete settings.autoDiscovery
+  }
   const ask = choice(opts, extension, 'ask')
   const combine = choice(opts, extension, 'combine')
   const corrected = bundle.settings?.fixed?.includes('ask') && settings.ask === false
@@ -1447,6 +2187,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
     if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw Error(`${config.file}: ${key} must be true or false.`)
   }
   const lists = bundleLists(bundle, config, opts)
+  if (inventory && Buffer.byteLength(JSON.stringify(settings, null, 2)) > 16000) throw Error('Capability settings exceed the bundle size limit.')
   ctx.save(config, 'updated bundle settings')
   record.folder = folder
   ctx.bundleChanged = true
@@ -1756,7 +2497,7 @@ function yamlOwner(text) {
   return scalar.startsWith("'") ? scalar.slice(1, -1).replaceAll("''", "'") : scalar
 }
 
-function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], servesServers = true) {
+function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], servesServers = true, sessionStart = false) {
   const previousEdits = record.edits || []
   undoEntry(ctx, record, previousLists, entry)
   if (record.hook) {
@@ -1974,12 +2715,33 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
     if (ctx.id !== 'codex' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || strings(entry.reservedOwners, 'reserved owners').includes(owner)) {
       throw Error('The Codex bundle needs a distinct lowercase plugin name using letters, digits and single hyphens.')
     }
-    const { doc } = codexServerFile(ctx)
+    // An explicit inventory is a publisher decision until setup runs again.
+    // Automatic exclusions expire, so their registration must stay live.
     const servers = render(entry.codexServers)
+    if (DETECTABLE.includes(form) && (ctx.explicitInventory || record.dormant)) {
+      const settings = ctx.files.json(withoutLinks(ctx.dir, folder + '/bundle.json'), {}).value
+      const skipped = new Set(Array.isArray(settings.skipServers) ? settings.skipServers : [])
+      const upstream = probeEntries(ctx)
+      const customized = Object.entries(record.previousServers ?? {}).some(([key, value]) => !isDeepStrictEqual(value, servers[key]))
+      if (!customized && !settings.autoDiscovery && upstream.length && upstream.every(([name]) => skipped.has(name))) {
+        delete record.previousServers
+        record.dormant = true
+        return
+      }
+      delete record.dormant
+    }
+    const { doc } = codexServerFile(ctx)
     record.serverKeys = Object.keys(object(servers, 'codexServers'))
     const name = path.relative(ctx.dir, doc.file).split(path.sep).join('/')
     // Publish the inline map before editing the selected file.
     ctx.save(doc, 'names the owner servers')
+    // Never put Codex-only hooks in a Claude Code plugin's shared hook file.
+    if (sessionStart && (form === 'events' || form === 'tasks') &&
+        !ctx.files.entry(pluginPath(ctx.dir, HOSTS['claude-code'].manifest)).next &&
+        (!ctx.manifest.value.hooks || ctx.manifest.value.hooks === './hooks/hooks.json')) {
+      const hook = { hooks: [{ type: 'mcp_tool', server: owner + '-' + form, tool: form + '_session_start', input: {} }] }
+      jsonEdit(ctx, edits, 'hooks/hooks.json', ['hooks', 'SessionStart'], hook, 'append', previousLists)
+    }
     const previous = record.previousServers || {}
     delete record.previousServers
     for (const [key, server] of Object.entries(servers)) {
@@ -2969,14 +3731,16 @@ function claudeEntries(files, cap) {
 }
 
 function claudeObserver(hooks) {
-  const calls = hooks.filter(hook => hook.plugins).map(hook => `      ${hook.plugins}(e.plugins)`)
+  const observers = hooks.filter(hook => hook.plugins)
+  const calls = observers.map(hook => `      ${hook.plugins}(e.plugins${observers.length > 1 ? ', inventory' : ''})`)
+  if (observers.length > 1) calls.unshift('      const inventory = {}')
   if (!calls.length) return ''
   return `  on('engine.*', {}, (_, e, next) => {
     if (next.is('engine.create', e)) {
 ${calls.join('\n')}
     }
     return next(e)
-  })`
+  }).catch((_, e, next) => next(e))`
 }
 
 async function configureClaudeHooks(ctx) {
@@ -3028,7 +3792,7 @@ async function configureClaudeHooks(ctx) {
   const observer = claudeObserver(hooks)
   if (own) {
     const absent = hooks.filter(hook => !text.includes(importLine(own, hook)) || !text.includes(hook.call + '(on'))
-    if (observer && (absent.length || hooks.some(hook => hook.plugins && !text.includes(hook.plugins + '(e.plugins)')))) {
+    if (observer && (absent.length || hooks.some(hook => hook.plugins && !text.includes(hook.plugins + '(e.plugins)') && !text.includes(hook.plugins + '(e.plugins, inventory)')))) {
       ctx.hookStep = true
       todo.push(`In your hooks module (${shown(own)}), use these imports for the polyfills:\n\n` +
         hooks.map(hook => '    ' + importLine(own, hook)).join('\n') +
@@ -3107,6 +3871,134 @@ function listFile(file, names, { files, save }) {
   const doc = files.json(file, [])
   extend(strings(doc.value, shown(file)), names)
   save(doc, 'names ' + names.join(', '))
+}
+
+// Keep each copy's original edits for updates and independent removal. Only
+// the final Codex registration is shared. No credentials go into the record.
+function codexPair(ctx, hash) {
+  const owner = ctx.manifest.value.name
+  const taskKey = owner + '-tasks', fileKey = owner + '-files'
+  const edit = (form, key) => ctx.state.bundles?.[form]?.edits?.find(e =>
+    e.path?.length === 2 && e.path[0] === 'mcpServers' && e.path[1] === key)?.value
+  const tasks = edit('tasks', taskKey), files = edit('files', fileKey)
+  if (!tasks || !files) return
+  const combined = { ...tasks, env: { AGENTPOLYFILL_PAIR: 'tasks-files', AGENTPOLYFILL_FILES_SHA256: hash },
+    env_vars: [...new Set([...tasks.env_vars, ...files.env_vars])], tools: { ...tasks.tools, ...files.tools } }
+  return { taskKey, fileKey, tasks, files, combined }
+}
+
+function matchesPair(ctx) {
+  const pair = codexPair(ctx, ctx.state.unified)
+  const { servers } = codexConfig(ctx)
+  return !!pair && !Object.hasOwn(servers, pair.fileKey) && isDeepStrictEqual(servers[pair.taskKey], pair.combined)
+}
+
+function splitCodexPair(ctx) {
+  if (!matchesPair(ctx)) throw Error('The shared Tasks and Files launcher was edited. Restore it before updating. Nothing was changed.')
+  const { doc, servers } = codexConfig(ctx)
+  const pair = codexPair(ctx, ctx.state.unified)
+  servers[pair.taskKey] = pair.tasks
+  servers[pair.fileKey] = pair.files
+  delete ctx.state.unified
+  ctx.save(doc, 'restored separate Tasks and Files launchers')
+}
+
+function unifyCodexPair(ctx) {
+  const upstream = probeEntries(ctx)
+  const server = upstream[0]?.[1]
+  if (upstream.length !== 1 || typeof server?.command !== 'string' || (server.type && server.type !== 'stdio') ||
+      server.enabled === false || Object.keys(server).some(key =>
+        !['command', 'args', 'cwd', 'type', 'enabled', 'enabled_tools', 'disabled_tools'].includes(key))) {
+    return 'Sharing requires one local stdio server without custom environment or authentication settings.'
+  }
+  const bytes = form => ctx.files.entry(withoutLinks(ctx.dir, 'lib/' + form + '/helper.js')).next
+  const files = bytes('files')
+  if (!files?.includes('pairedFiles') || !bytes('tasks')?.includes('AGENTPOLYFILL_FILES_SHA256')) {
+    return 'Both bundled helpers must support a shared launcher.'
+  }
+  const hash = digest(files)
+  const pair = codexPair(ctx, hash)
+  const { servers, doc } = codexConfig(ctx)
+  if (!pair) return 'Both original helper registrations are required.'
+  for (const [key, form] of [[pair.taskKey, 'tasks'], [pair.fileKey, 'files']]) {
+    const launcher = servers[key]
+    const vars = form === 'tasks'
+      ? ['OFF', 'SERVERS', 'SKIP', 'CODEX_BIN', 'CODEX_REMOTE', 'CONNECT_TIMEOUT_MS', 'MIN_POLL_MS', 'WAKE_GAP_S', 'WAKES_PER_HOUR']
+      : ['OFF', 'SERVERS', 'SKIP', 'CONNECT_TIMEOUT_MS', 'MAX_MB', 'ORIGINS']
+    const allowed = new Set(['CODEX_HOME', ...vars.map(v => 'MCP_' + form.toUpperCase() + '_' + v)])
+    if (!isDeepStrictEqual(launcher, pair[form]) || launcher.command !== 'node' || launcher.cwd !== '.' ||
+        !isDeepStrictEqual(launcher.args, ['./lib/' + form + '/helper.js', '--bundled']) ||
+        !launcher.env_vars.every(v => allowed.has(v)) ||
+        Object.keys(launcher).some(k => !['command', 'cwd', 'args', 'env_vars', 'tools', 'startup_timeout_sec'].includes(k))) {
+      return 'A customized helper needs its own launcher.'
+    }
+  }
+  servers[pair.taskKey] = pair.combined
+  delete servers[pair.fileKey]
+  ctx.state.unified = hash
+  ctx.save(doc, 'shared the Tasks and Files launcher')
+}
+
+// Keep the original command and arguments in the declaration itself. No
+// publisher command, environment or credential is copied into the receipt.
+function skillsPublisher({ dir, state }, name, server) {
+  const names = state.bundles?.skills?.stdio
+  if (!Array.isArray(names) || !names.includes(name) || server?.command !== 'node' ||
+      typeof server.cwd !== 'string' || !Array.isArray(server.args) ||
+      typeof server.args[0] !== 'string' || typeof server.args[1] !== 'string' ||
+      path.resolve(dir, server.cwd, server.args[0]) !== path.join(dir, 'lib/skills/stdio.mjs')) return server
+  return { ...server, command: server.args[1], args: server.args.slice(2) }
+}
+
+function skillsStdio(dir, server) {
+  const script = relative(pluginPath(dir, server.cwd), withoutLinks(dir, 'lib/skills/stdio.mjs'))
+  return { ...server, command: 'node', args: [script, server.command, ...server.args] }
+}
+
+// Unwind before editing offers, updating the bundle or restoring a shared
+// manifest. Only a complete probe of the actual declaration can opt it in.
+function planSkillsStdio(ctx, profile, bundle) {
+  const previous = ctx.state.bundles?.skills
+  if (!previous && !profile?.noTools.size) return
+  const { doc, servers } = codexConfig(ctx)
+  const selected = new Set()
+  let changed = false
+  for (const [name, entry] of Object.entries(servers)) {
+    const original = skillsPublisher(ctx, name, entry)
+    const wrapped = original !== entry
+    if (wrapped) {
+      servers[name] = original
+      changed = true
+    }
+    const detected = profile && !profile.config && profile.inventory.has(name)
+    if ((detected ? profile.noTools.has(name) : wrapped) &&
+        typeof original.cwd === 'string' && original.cwd && typeof original.command === 'string' &&
+        Array.isArray(original.args) && !codexWrapper(ctx.dir, original) &&
+        (bundle ? bundle.folder === 'lib/skills' && bundle.files.some(f => f.to === 'stdio.mjs') : wrapped)) {
+      selected.add(name)
+    }
+    const input = !profile?.config && profile?.inputs.get(name)
+    if (input && (wrapped || selected.has(name))) {
+      input.hash = digest(JSON.stringify([name, selected.has(name) ? skillsStdio(ctx.dir, original) : original]))
+    }
+  }
+  if (previous) delete previous.stdio
+  if (changed) ctx.save(doc, 'restored original Skills server commands')
+  return selected
+}
+
+function applySkillsStdio(ctx, selected, lines) {
+  const { doc, servers } = codexConfig(ctx)
+  const applied = []
+  for (const name of selected) {
+    const server = servers[name]
+    if (!server || codexWrapper(ctx.dir, server)) continue
+    servers[name] = skillsStdio(ctx.dir, server)
+    applied.push(name)
+    lines.push('Codex: ' + name + ' uses the Skills launcher for servers without tools.')
+  }
+  if (applied.length) ctx.state.bundles.skills.stdio = applied
+  ctx.save(doc, 'enabled Skills startup compatibility')
 }
 
 function codexConfig({ dir, files, manifest }) {
@@ -3706,7 +4598,9 @@ async function hermes({ dir, files, manifest, names, copy, save, todo, state }) 
   }
 }
 
-main().catch(error => {
+// The standalone author probe and the installer use the same negotiation.
+module.exports = { probeServer }
+if (fromStdin || require.main === module) main().catch(error => {
   if (error instanceof Cancelled) {
     console.log('\nNothing was changed.')
     process.exitCode = 130

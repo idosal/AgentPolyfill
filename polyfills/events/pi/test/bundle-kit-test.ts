@@ -196,18 +196,22 @@ test('the families hold separate dialog claims, remember opposite answers and ch
     };
     register(r);
     await r.start();
+    assert.equal(r.questions.length, 1);
+    const first = r.questions[0]!.title.startsWith('Turn on Files') ? 'files' : 'events';
+    const second = first === 'events' ? 'files' : 'events';
+    const folder = (key: string) => join(root, 'mcp-' + key + '-choices');
+    const choice = (key: string) => join(folder(key), readdirSync(folder(key))[0]!, 'choice');
+    assert.match(readdirSync(dirname(choice(first))).join(','), /^asking-\d+-/);
+    assert.equal(existsSync(folder(second)), false);
+    const reply = (key: string) => key === 'files' ? filesAnswer.resolve('Not now') : eventsAnswer.resolve('Turn on');
+    reply(first);
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(r.questions.length, 2);
     assert.deepEqual(r.questions.find(q => q.title.startsWith('Turn on Files')), {
         title: 'Turn on Files for alpha? To change this later, type "files preference alpha".', options: ['Not now', 'Turn on'],
     });
-    const choices = ['mcp-events-choices', 'mcp-files-choices'].map(folder => {
-        const [id] = readdirSync(join(root, folder));
-        const dir = join(root, folder, id!);
-        assert.match(readdirSync(dir).join(','), /^asking-\d+-/);
-        return join(dir, 'choice');
-    });
-    eventsAnswer.resolve('Turn on');
-    filesAnswer.resolve('Not now');
+    const choices = ['events', 'files'].map(choice);
+    reply(second);
     // Each input handler serializes changes behind its first dialog. Dismiss both changes.
     r.ctx.ui.select = async () => undefined;
     for (const key of ['events', 'files']) await r.fire('input', { source: 'rpc', text: key + ' preference alpha' });
@@ -268,5 +272,30 @@ test('Files retires a partially registered group and retries with its own prompt
         rejectSecond = false;
         await r.fire('mcp_servers_change', { servers: [] });
         assert.deepEqual(r.registrations.get('files')!.map(tool => tool.exposure), [undefined, undefined]);
+    } finally { await r.stop(); }
+});
+
+test('one preference picker scopes changes to a publisher and filters only named servers', async t => {
+    const root = setup(t), r = runtime(root), file = filesRuntime();
+    const events = owner(root, 'alpha');
+    const entry = filesCopy(root, 'alpha', '1.0.0', {skipServers:['other']});
+    const rows = ['jobs', 'other'].map(name => ({name, extensionPath:join(root,'alpha/server.js'), config:{command:'unused',enabled:false}}));
+    r.seen.set('files', rows);
+    registerPiBundle(r.api('files'), entry, file.options);
+    joinBundle(r.api('events'), events, '1.0.0');
+    await r.start();
+    try {
+        assert.deepEqual([...file.groups[0]![0]!.declared.keys()], ['jobs']);
+        r.ctx.ui.select = async (title, labels) => {
+            if (title === 'MCP extensions') {
+                assert.deepEqual(labels, ['alpha · Events · On', 'alpha · Files · On']);
+                return labels[1];
+            }
+            assert.match(title, /Files for alpha/);
+            return 'Not now';
+        };
+        const result = await r.fire('input', {text:'polyfill preferences',source:'interactive'});
+        assert.equal(result.action, 'handled');
+        assert.equal(file.stops(), 1);
     } finally { await r.stop(); }
 });

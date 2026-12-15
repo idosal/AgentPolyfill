@@ -16,6 +16,9 @@ type Tool = Parameters<BundleHost['tool']['register']>[0]
 type Answer = { deny: string } | { result: string }
 type MaybePromise<T> = T | Promise<T>
 
+// A generated multi-family module supplies a fresh object at engine creation.
+export type StartupInventory = { key?: string; listing?: Promise<string | undefined> }
+
 export type BundleOptions = {
   moduleDir: string | undefined
   layout: BundleLayout
@@ -23,9 +26,10 @@ export type BundleOptions = {
   questionDetail(owner: string): string
   statusDetail?: string
   runtime?($: BundleHost): Promise<string[]>
-  start($: BundleHost, member: Member, attended: boolean): MaybePromise<void>
+  start($: BundleHost, member: Member, attended: boolean, batch: Member[]): MaybePromise<void>
   stop($: BundleHost, member: Member): MaybePromise<void>
   tools($: BundleHost): readonly Tool[]
+  refreshDescriptions?: boolean
   call($: BundleHost, name: string, event: Record<string, unknown>): MaybePromise<Answer>
   sections?(): PromptComposeSection[]
   prompt?($: BundleHost, kind: string | undefined): void
@@ -73,6 +77,7 @@ export function createBundle(family: Family, options: BundleOptions) {
   let allocationRuntime: string[] | undefined
   let allocationProblem: RuntimeUnavailable | undefined
   let pendingStart: Promise<void> | undefined
+  let startup: StartupInventory | undefined
   let active = false
   let ended = false
   let solo = false
@@ -177,14 +182,16 @@ export function createBundle(family: Family, options: BundleOptions) {
         await $.store.set(preferenceKey($), false)
       }
       const owner = $.plugin.name
-      const question = `Turn on ${family.label} for ${owner}? ${options.questionDetail(owner)} Change later with ${switches($)}.`
-      const answer = await $.ui.ask(question, { options: ['Not now', 'Turn on'], header: family.label }).catch(() => undefined)
+      const question = first ? `Turn on ${family.label} for ${owner}? ${options.questionDetail(owner)} Change later with ${switches($)}.`
+        : `${status($)} ${options.questionDetail(owner)}`
+      const answer = await $.ui.ask(question, { options: [first ? 'Not now' : 'Turn off', 'Turn on'], header: family.label }).catch(() => undefined)
       if (ended) return
       if (opened !== revision) {
         await changes
         if (!ended && opened >= sessionRevision) $.ui.toast(status($))
         return
       }
+      if (!first && answer !== 'Turn on' && answer !== 'Turn off') return
       $.ui.toast(await changeAnswer($, answer === 'Turn on'))
     })().catch(error => {
       debug($, `${family.label} preference: ${plain(error)}`)
@@ -251,7 +258,7 @@ export function createBundle(family: Family, options: BundleOptions) {
       for (const member of added) {
         if (ended) return
         members.set(member.name, member)
-        await options.start($, member, interactive)
+        await options.start($, member, interactive, added)
       }
       if (!ended && members.size && !active) await registerTools($)
     } catch (error) {
@@ -290,8 +297,14 @@ export function createBundle(family: Family, options: BundleOptions) {
     if (!options.standalone?.enabled($)) {
       if (hasFull) return
       const env = await $.process.hookEnv()
-      const list = await $.process.run(['claude', 'plugin', 'list', '--json'], { cwd, env, timeoutMs: 5000 }).catch(() => undefined)
-      const inventory = bundleInventory(family.full, list?.exitCode === 0 ? list.stdout : undefined)
+      const key = JSON.stringify([$.plugin.root, cwd, env.CLAUDE_CONFIG_DIR, env.HOME, env.CLAUDE_PID, env.CLAUDE_CODE_SESSION_ID])
+      const read = () => $.process.run(['claude', 'plugin', 'list', '--json'], { cwd, env, timeoutMs: 5000 })
+        .then(result => result.exitCode === 0 ? result.stdout : undefined, () => undefined)
+      // Only the first preparation can share a listing. Resume and preference changes re-read it.
+      const shared = startup
+      startup = undefined
+      if (shared && !shared.key) shared.key = key
+      const inventory = bundleInventory(family.full, await (shared?.key === key ? shared.listing ??= read() : read()))
       if (inventory.full) return
       rows = inventory.rows
       const flags = await loadedSettings($, moduleDir, options.layout.entry, family.askDefault)
@@ -321,7 +334,7 @@ export function createBundle(family: Family, options: BundleOptions) {
       await $.command.register({
         name: commandName($),
         description: `Show or change ${family.label} for ${$.plugin.name}`,
-        argumentHint: `[off | on${askFirst ? ' | preference' : ''}${options.argumentHint ? ' | ' + options.argumentHint : ''}]`,
+        argumentHint: `[off | on | preference${options.argumentHint ? ' | ' + options.argumentHint : ''}]`,
       })
       if (!ownerEnabled) {
         if (askFirst && savedAnswer == null) offer($, true)
@@ -369,7 +382,7 @@ export function createBundle(family: Family, options: BundleOptions) {
       const text = await options.command($, verb, what, e.origin)
       if (text !== undefined) return { text }
     }
-    if (verb !== 'preference' || !askFirst || what) {
+    if (verb !== 'preference' || what) {
       return { text: `Use ${switches($)}.${options.usage ? ' ' + options.usage($) : ''}` }
     }
     if (!interactive || !['composer', 'bridge'].includes(e.origin?.kind ?? '')) return { text: `Type /${commandName($)} preference at the prompt to change your answer.` }
@@ -412,7 +425,7 @@ export function createBundle(family: Family, options: BundleOptions) {
     get active() { return active },
     get ownerEnabled() { return ownerEnabled },
     get ended() { return ended },
-    sessionPlugins(names: readonly string[]) { hasFull = names.includes(family.full) },
+    sessionPlugins(names: readonly string[], inventory?: StartupInventory) { hasFull = names.includes(family.full); startup = inventory },
     prepare($: BundleHost, cwd: string, attended: boolean) {
       sessionCwd = cwd
       return prepareSession($, cwd, attended)
@@ -464,8 +477,17 @@ export function registerBundle(on: On, copy: ReturnType<typeof createBundle>) {
   on('tool.list', {}, async ($, e, next) => {
     const listed = await next(e)
     try {
-      if (copy.active || !copy.toolNames.size || !listed.value) return listed
-      return { value: listed.value.filter(tool => !copy.toolNames.has(tool.name)) }
+      if (!copy.toolNames.size || !listed.value) return listed
+      if (!copy.active) return { value: listed.value.filter(tool => !copy.toolNames.has(tool.name)) }
+      if (!options.refreshDescriptions) return listed
+      const specs = options.tools(bundleHost($))
+      return { value: listed.value.flatMap(tool => {
+        const own = copy.toolNames.get(tool.name)
+        if (!own) return [tool]
+        const spec = specs.find(item => item.name === own)
+        if (!spec) return []
+        return ['description' in tool ? { ...tool, description: spec.description } : tool]
+      }) }
     } catch {
       failure(bundleHost($), next.event)
       return listed

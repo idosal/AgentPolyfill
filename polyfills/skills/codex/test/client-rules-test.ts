@@ -117,6 +117,25 @@ describe('Capability Negotiation', () => {
         assert.equal(stubs(st.stubRoot).length, 7);
     });
 
+    test('Skills discovery checks only the requested negative server after cooldown and joins retries', async () => {
+        let now = 1_000_000;
+        const docs = new Fixture(scenarioOf([skill('notes')], { caps: 'none' }));
+        const other = new Fixture(scenarioOf([skill('peer')], { caps: 'none' }));
+        const st = await startApp({ docs, other }, { now: () => now });
+        const requests = other.requests().length;
+        docs.change(sc => { delete sc.caps; });
+        now += 59_999;
+        await ok(st, 'list_skills', { server: 'docs' });
+        assert.equal(docs.requests('skills/list').length, 0);
+        now++;
+        const answers = await Promise.all([1, 2, 3].map(() => ok(st, 'list_skills', { server: 'docs' })));
+        for (const text of answers) assert.match(text, /notes/);
+        assert.equal(docs.requests('skills/list').length, 1);
+        assert.equal(other.requests().length, requests);
+        assert.equal(docs.requests('resources/read').length, 0);
+        assert.equal(stubs(st.stubRoot).length, 1);
+    });
+
     test('S4: the listing is read again only after its ttlMs has run out', async () => {
         let now = 1_000_000;
         const s = skill('git-workflow');

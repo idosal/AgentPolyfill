@@ -12,7 +12,7 @@
     {
       "from": "bundle/files-bundle.mjs",
       "to": "files-bundle.mjs",
-      "sha256": "29ac6b8a55dd26deace258310338b208faec716dfb5e5d14ac8e99d387f53904"
+      "sha256": "2461dfefdf9ef30a32473ebcc103141c5439ebab87850cf1944d48ae062bc4d2"
     },
     {
       "from": "bundle/files-prompt.mjs",

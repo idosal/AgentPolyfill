@@ -32,6 +32,10 @@ export type TaskRecord = {
     id: string;
     server: string;
     tool: string;
+    /** Only the original tool declaration can associate a result with a viewer. */
+    appUri?: string;
+    resultScope?: string;
+    filesClaimed?: boolean;
     /** The arguments the person approved, as they were sent. */
     args: Record<string, unknown>;
     taskId: string;

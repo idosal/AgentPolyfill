@@ -110,6 +110,7 @@ export async function sweepClaims(family: Family, home: string) {
 
 export class ServiceClaims {
     private readonly family: Family;
+    private readonly home: string;
     readonly root: string;
     readonly copy: string;
     private owned = new Map<string, string>();
@@ -117,6 +118,7 @@ export class ServiceClaims {
 
     constructor(family: Family, home: string, copy: string) {
         this.family = family;
+        this.home = home;
         this.copy = copy;
         this.root = claimsDirectory(family, home, true);
         this.stamp = processStamp(process.pid);
@@ -164,6 +166,47 @@ export class ServiceClaims {
             this.owned.set(dir, marker);
             return true;
         } finally { remove(stage, marker); }
+    }
+
+    // A launch marker affects tool visibility only. A call still has to acquire
+    // its own thread claims. Never hide a backup on a host that cannot refresh it.
+    watchGroup(members: string[], refreshable: () => Promise<boolean>) {
+        if (members.length < 2 || process.ppid <= 1) return;
+        try {
+            // Avoid an extra CLI call for installations without this opt-in.
+            if (!readFileSync(join(this.home, 'config.toml'), 'utf8').includes('mcp_tool_list_changed')) return;
+        } catch { return; }
+        const launch = '00000000-0000-0000-0000-000000000000';
+        const key = JSON.stringify(['catalog', process.ppid, ...members]);
+        if (members[0] === this.copy) {
+            void this.take(launch, key, new Map()).catch(() => {});
+            return;
+        }
+        const dir = this.path(launch, key);
+        return (show: (visible: boolean) => void) => {
+            let stopped = false;
+            let timer: NodeJS.Timeout | undefined;
+            const until = performance.now() + 5000;
+            const check = (hidden: boolean) => {
+                if (stopped) return;
+                let live = false;
+                try {
+                    const [marker] = readdirSync(dir);
+                    const match = marker && markerPattern.exec(marker);
+                    if (match && !this.owned.size) {
+                        process.kill(Number(match[1]), 0);
+                        live = true;
+                    }
+                } catch { /* absent or exited */ }
+                if (live !== hidden) show(!live);
+                // Stop watching once the leader has gone or the grace period for
+                // a concurrent start has elapsed. No CLI polling on the idle path.
+                if (live || (!hidden && performance.now() < until))
+                    timer = setTimeout(() => check(live), live ? 1500 : 200).unref();
+            };
+            void refreshable().then(enabled => { if (enabled) check(false); }).catch(() => {});
+            return () => { stopped = true; clearTimeout(timer); };
+        };
     }
 
     async acquire(thread: string, owners: string[], follower: boolean): Promise<Set<string>> {

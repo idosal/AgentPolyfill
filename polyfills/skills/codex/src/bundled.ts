@@ -12,6 +12,7 @@ import { secrets } from '../../core/src/untrusted.ts';
 import { threadOf } from '../../../events/codex/src/meta.ts';
 import { DEFAULT_IDENTITY } from '../../core/src/identity.ts';
 import { App } from './app.ts';
+import { Store } from './store.ts';
 import { kit, memberTables } from './bundle-inventory.ts';
 import { serveBundle, type BundleService } from './bundle-server.ts';
 import { codexHomeOf, readSkillRules } from './config.ts';
@@ -48,7 +49,9 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
         const held = await claims.acquire(listingScope, [writerKey], false);
         removeStubFolder(stubRoot, held.has(writerKey));
     }
-    if (!plan || idle) return inactive;
+    // A verified publisher with no matching upstream can still receive a
+    // second tools/list during Codex status refresh. Keep the transport alive.
+    if (!plan || idle) return plan?.omitted ? { ...inactive, endAfterList: false, instructions: '' } : inactive;
 
     const activePlan = plan;
     const { owner } = activePlan;
@@ -67,7 +70,7 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
     const apps = new Map<string, { app: App; started: Promise<void> }>();
     let closed = false;
     let writer = false;
-    const notices = new Map(members.filter(m => m.defaultEntry).map(m => [m.id, kit.onNotice(m.name, m.defaultEntry!)]));
+    const notified = new Set<string>();
 
     let merged: ReturnType<typeof memberTables> | undefined;
 
@@ -84,11 +87,17 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
             servers: Object.fromEntries(Object.entries(all.servers).filter(permitted)),
             skipped: Object.fromEntries(Object.entries(all.skipped).filter(permitted))
         };
-        // An approval follows the declaring plugin even if another takes over its short server name.
+        // Keep discovery and legacy records scoped to the exact group.
         const sources = Object.keys(table.servers).sort().map(server => [server, sourceOf(server)]);
         const stateFolder = 'group-' + digest(JSON.stringify([allowed.map(m => m.id).sort(), sources]));
-        const app = new App({ table, identity: { ...identity, stateFolder }, stateHome: join(home, 'bundled-skills'),
-            logins: publisherSessions(oauthClient, home, table.servers, server => allowed.find(m => m.name === sourceOf(server)!.owner)!.id, v => secrets.add(v)),
+        const stateHome = join(home, 'bundled-skills');
+        const publisher = (server: string) => allowed.find(m => m.name === sourceOf(server)!.owner)!.id;
+        const app = new App({ table, identity: { ...identity, stateFolder }, stateHome,
+            approvalSource(server) {
+                const store = Store.inHome(stateHome, { ...identity, stateFolder: 'publisher-' + digest(publisher(server)) });
+                return { store, name: sourceOf(server)!.name };
+            },
+            logins: publisherSessions(oauthClient, home, table.servers, publisher, v => secrets.add(v)),
             stubRoot, canWriteStubs: () => writer && allowed.length === members.length,
             skillRules: () => readSkillRules(join(home, 'config.toml')),
             connectTimeoutMs: Number(process.env.MCP_SKILLS_CONNECT_TIMEOUT_MS ?? 10_000) });
@@ -108,19 +117,20 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
         const existing = apps.get(JSON.stringify(ids));
         if (!existing) { appFor(new Set(ids)); return; }
         // Another window that wrote the stubs has closed. Publish this window's current listing.
-        await existing.started;
-        if (closed) return;
-        const { app } = existing;
-        const offered = app.offered;
-        const listed = new Map([...app.conns.keys()].map(label => [label, offered.filter(s => s.label === label)]));
-        syncStubs(stubRoot, { listed, keep: new Set([...app.skipped, ...app.unavailable.map(s => s.name)]) },
-            { identity, canWrite: () => writer && !closed });
+        void existing.started.then(() => {
+            if (closed || !writer) return;
+            const { app } = existing;
+            const offered = app.offered;
+            const listed = new Map([...app.conns.keys()].map(label => [label, offered.filter(s => s.label === label)]));
+            syncStubs(stubRoot, { listed, keep: new Set([...app.skipped, ...app.unavailable.map(s => s.name)]) },
+                { identity, canWrite: () => writer && !closed });
+        }).catch(() => {});
     }
 
     const rows = () => activePlan.loadRows?.();
     if (!permission && !activePlan.follower) void Promise.resolve(rows()).then(() => publish()).catch(() => {});
     return {
-        name, tools: activePlan.follower ? [] : tools, instructions: `Use ${name} to list and load skills from ${members.map(m => m.name).join(', ')}. Each new or changed skill needs approval.`,
+        name, tools: activePlan.follower ? [] : tools, instructions: activePlan.follower ? '' : `Use ${name} to list and load skills from ${members.map(m => m.name).join(', ')}. Each new or changed skill needs approval.`,
         async call(tool, args, meta, askBundle, askSkill) {
             if (closed || !tools.some(t => t.name === tool)) return { text: 'Unknown Skills tool.', isError: true };
             const thread = threadOf(meta);
@@ -135,9 +145,7 @@ async function install(client: unknown, caps: Record<string, unknown>): Promise<
             await rows();
             if (held.size === ids.length) await publish();
             if (closed) return { text: 'This Skills copy is closed.', isError: true };
-            for (const id of held) {
-                if (notices.has(id)) { notice += (notice ? '\n' : '') + notices.get(id); notices.delete(id); }
-            }
+            notice = [notice, kit.noticesFor(members.filter(m => held.has(m.id)), notified)].filter(Boolean).join('\n');
             return { ...await appFor(held).call(tool, args, { thread, ask: askSkill, approveLogin:loginApproval(meta, askBundle) }), notice };
         },
         async close() {

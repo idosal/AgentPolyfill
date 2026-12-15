@@ -57,7 +57,7 @@ export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { 
     }
     if (o.omitted) out.push(`Codex's skill list holds the first ${o.skills.length - o.omitted} of these; the others are loaded the same way, by server and uri.`);
     if (o.without.length) out.push(`Connected, and not serving skills over the extension: ${o.without.map(q).join(', ')}.`);
-    if (o.skipped.length) out.push(`Not looked at this time, because they did not serve skills when last checked (within a day): ${o.skipped.map(q).join(', ')}.`);
+    if (o.skipped.length) out.push(`Not looked at this time, because they did not serve skills when last checked (retry on demand): ${o.skipped.map(q).join(', ')}.`);
     for (const u of o.unavailable) out.push(`Not used: ${q(u.name)}: ${u.why}.`);
     if (o.servers.length) out.push(`Load a skill with ${identity.pluginName}'s ${identity.loadSkill} tool, giving its server and uri; the user is asked first. A skill a server does not list can be loaded by the URI of its SKILL.md too.`);
     return out.join('\n');

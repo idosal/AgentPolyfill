@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { isBuiltin } from 'node:module';
 import { dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -7,6 +8,7 @@ import { build } from 'esbuild';
 import { elect } from '../../core/src/bundle/election.ts';
 import { createBundleKit, defineFamily } from '../src/bundle-kit/index.ts';
 import { cachedServerNames, localPluginRows, refusal } from '../src/bundle-kit/inventory.ts';
+import { readStdioRows } from '../src/bundle-kit/account.ts';
 import { eventsBundle, eventsFamily } from '../src/events-family.ts';
 import { cleanup, FAKE_CODEX, newThread, ROOT, temp, world } from './harness.ts';
 
@@ -470,4 +472,81 @@ test('a sibling adapter bundles the kit with only relative source and Node built
     assert.ok(result.outputFiles[0]!.text.includes('createBundleKit'));
     assert.ok(Object.keys(result.metafile.inputs).every(path => path.startsWith('polyfills/')));
     assert.ok(Object.values(result.metafile.outputs).every(output => output.imports.every(i => isBuiltin(i.path))));
+});
+
+test('overlapping startup listings share only complete public rows in the same publisher and environment', t => {
+    if (!process.getuid) return t.skip('no private POSIX startup directory');
+    const home = realpathSync(temp());
+    const folder = join(home, 'plugins/cache/local/alpha/1');
+    mkdirSync(folder, { recursive: true });
+    const script = join(folder, 'probe.mjs');
+    const module = new URL('../src/bundle-kit/startup-inventory.ts', import.meta.url);
+    writeFileSync(script, [
+        "import { startupInventory, startupLauncher } from " + JSON.stringify(module.href),
+        "import assert from 'node:assert/strict'",
+        "import { writeFileSync } from 'node:fs'",
+        "const env = { CODEX_HOME: process.env.CODEX_HOME }",
+        "const bin = {command:process.execPath,args:[]}",
+        "const row = {name:'alpha',marketplaceName:'local',version:'1',installed:true,enabled:true}",
+        "let reads = 0",
+        "const read = () => { reads++; return {refused:false,broken:[],empty:[],installed:[{...row,extra:'private'}]} }",
+        "const run = (e=env) => startupInventory(env.CODEX_HOME,e,bin,read)",
+        "run()",
+        "assert.deepEqual(run().installed,[row])",
+        "assert.equal(reads,1)",
+        "run({...env, PROFILE:'other'})",
+        "assert.equal(reads,2)",
+        "writeFileSync(env.CODEX_HOME + '/config.toml','')",
+        "run()",
+        "assert.equal(reads,3)",
+        "const probe = (declared = {command:'node'}) => startupLauncher(env.CODEX_HOME,env,bin,",
+        "    {root:process.cwd(),name:'alpha-tasks',declared}, () => {reads++; return 'matched'})",
+        "probe(); probe(); assert.equal(reads,4)",
+        "probe({command:'different'}); assert.equal(reads,5)",
+        "writeFileSync(env.CODEX_HOME + '/auth.json','{}'); probe(); assert.equal(reads,6)",
+        "writeFileSync(env.CODEX_HOME + '/config.toml','changed'); probe(); assert.equal(reads,7)",
+        "writeFileSync('.mcp.json','{}'); probe(); assert.equal(reads,8)",
+        "writeFileSync('.git',''); probe(); probe(); assert.equal(reads,10)"
+    ].join('\n'));
+    const result = spawnSync(process.execPath, [script, '--bundled'], { cwd: folder, env: { ...process.env, CODEX_HOME: home }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+});
+
+test('peer credentials require agreement on forwarding and ignore every other launcher and ambient value', () => {
+    const plugin = (name: string, env_vars: string[], env: Record<string, string>) => ({
+        name, id: name + '@local', root: '/' + name, servers: { [name + '-events']: { env_vars, env } }
+    });
+    const owner = plugin('a', ['COMMON', 'A_ONLY', 'OVERRIDE'], { OVERRIDE: 'private-a' });
+    const peer = plugin('b', ['COMMON', 'B_ONLY', 'OVERRIDE'], { PRIVATE: 'private-b' });
+    const env = { COMMON: 'shared', A_ONLY: 'owner', B_ONLY: 'ambient', OVERRIDE: 'private-a', OTHER: 'ambient' };
+    const vars = eventsBundle.memberEnvironment(env, owner, peer);
+    assert.deepEqual({ ...vars }, { COMMON: 'shared', PRIVATE: 'private-b' });
+    assert.equal(Object.hasOwn(env, 'PRIVATE'), false);
+    assert.deepEqual({ ...eventsBundle.memberEnvironment(env, owner, plugin('c', [], {})) }, {});
+});
+
+test('stdio lookups overlap in a bounded batch, preserve declaration order and discard misnamed replies', async () => {
+    const root = temp(), cli = join(root, 'lookup.mjs'), log = join(root, 'order');
+    writeFileSync(cli, `
+        import { appendFileSync, readFileSync } from 'node:fs';
+        import { setTimeout as wait } from 'node:timers/promises';
+        const log = process.argv[2], name = process.argv.at(-2);
+        appendFileSync(log, '+' + name + '\\n');
+        // Either child can start first. Synchronize both sides of the overlap.
+        if (name === 'b') for (let i = 0; i < 100 && !readFileSync(log, 'utf8').includes('+a'); i++) await wait(10);
+        if (name === 'a') for (let i = 0; i < 100 && !readFileSync(log, 'utf8').includes('-b'); i++) await wait(10);
+        appendFileSync(log, '-' + name + '\\n');
+        console.log(JSON.stringify({ name: name === 'd' ? 'other' : name, transport: { type: 'stdio' } }));
+    `);
+    const rows = await readStdioRows(new Set(['a', 'b', 'c', 'd', 'e']), {}, { command: process.execPath, args: [cli, log] });
+    assert.deepEqual(rows.map(row => (row as { name: string }).name), ['a', 'b', 'c', 'e']);
+    const order = readFileSync(log, 'utf8').trim().split('\n');
+    assert.ok(order.indexOf('-b') < order.indexOf('-a'));
+    let active = 0, peak = 0;
+    for (const line of order) {
+        active += line.startsWith('+') ? 1 : -1;
+        peak = Math.max(active, peak);
+    }
+    assert.ok(peak >= 2 && peak <= 3);
+    assert.equal(active, 0);
 });

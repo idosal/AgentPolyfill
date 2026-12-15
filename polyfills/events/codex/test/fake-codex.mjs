@@ -7,6 +7,11 @@
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 
+if (process.argv.slice(2).join(' ') === 'features list') {
+    console.log('mcp_tool_list_changed under development ' + (process.env.FAKE_REFRESH || 'false'));
+    process.exit(0);
+}
+
 const mode = process.env.FAKE_CODEX_MODE && existsSync(process.env.FAKE_CODEX_MODE) ? readFileSync(process.env.FAKE_CODEX_MODE, 'utf8').trim() : 'ok';
 const args = process.argv.slice(2);
 // FAKE_CODEX_INVENTORY.broken lists marketplaces Codex cannot load, as JSON. As in Codex 0.172, one of them
