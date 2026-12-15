@@ -72,6 +72,7 @@ function standIns(
     declaration?: (path: string) => unknown
     resolvedPath?: (path: string) => string
     hostArgs?: string
+    truncatedArgs?: boolean
     hostPlatform?: 'macos' | 'windows' | 'linux'
     systemRoot?: string
     projectFile?: string
@@ -115,7 +116,9 @@ function standIns(
     runs.push(argv)
     let stdout = ''
     if (argv[0] === 'uname') stdout = 'Darwin arm64\n'
-    if (argv[0] === '/bin/ps') stdout = opts.hostArgs ?? 'claude'
+    if (argv[0] === '/bin/ps') return { value: {
+      exitCode: 0, stdout: opts.hostArgs ?? 'claude', stderr: '', isStdoutTruncated: opts.truncatedArgs ?? false,
+    } } as never
     if (argv[0] === '/usr/sbin/lsof') stdout = 'p123\nftxt\nn/opt/bin/claude\n'
     if (argv[0]?.endsWith('/powershell.exe')) stdout = 'C:/cli/claude.exe\r\n' + (opts.hostArgs ?? 'claude.exe')
     if (argv.slice(1).join(' ') === 'plugin list --json') stdout = JSON.stringify(opts.plugins?.() ?? [])
@@ -129,7 +132,7 @@ function standIns(
     on('env.get', { name: 'SystemRoot' }, () => ({ value: opts.systemRoot ?? 'C:/Windows' }))
     on('process.hookEnv', () => ({ value: { CLAUDE_PID: '123', CLAUDE_PLUGIN_DATA: '/plugins/data/apps-local' } } as never))
     on('fs.stat', (_$, e) => ({ value: { kind: e.path === '/plugins/chart-kit' ? 'dir' : 'file', realPath: e.path === '/proc/123/exe' ? '/opt/bin/claude' : opts.resolvedPath?.(e.path) ?? e.path, size: 100, mtimeMs: 1, isLink: false } } as never))
-    on('fs.read', (_$, e) => ({ value: e.path === '/proc/123/cmdline' ? opts.hostArgs ?? 'claude' : JSON.stringify(opts.declaration ? opts.declaration(e.path) :
+    on('fs.read', (_$, e) => ({ value: JSON.stringify(opts.declaration ? opts.declaration(e.path) :
       e.path.endsWith('/plugin.json') ? { name: 'chart-kit' } : { mcpServers: (opts.plugins?.()[0] as typeof pluginRow)?.mcpServers }) } as never))
   }
   const submitted: string[] = []
@@ -2662,7 +2665,25 @@ for (const [platform, executable] of [['linux', '/opt/bin/claude'], ['windows', 
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
     await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
     await settle(() => sent.some(s => s.route === '/open'))
+    if (platform === 'linux') expect(runs.some(argv => argv.join(' ') === '/bin/ps -ww -p 123 -o args=')).toBe(true)
     expect(runs.filter(argv => argv[1] === 'plugin').every(argv => argv[0] === executable)).toBe(true)
+    finish()
+  })
+}
+
+for (const [reason, hostArgs, truncatedArgs] of [
+  ['an overlay', 'claude --plugin-dir /other/chart-kit', false],
+  ['a settings override', 'claude --settings=other.json', false],
+  ['a partial listing', 'claude', true],
+  ['a missing listing', '', false],
+  ['a process name alone', '[claude]', false],
+] as const) {
+  test(`Linux refuses plugin inventory with ${reason}`, async ($, on) => {
+    const { runs, sent, finish } = standIns(on, { plugins: () => [pluginRow], hostPlatform: 'linux', hostArgs, truncatedArgs })
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: pluginTool, tool_use_id: TOOL_USE_ID })
+    expect(runs.some(argv => argv[1] === 'plugin')).toBe(false)
+    expect(sent).toEqual([])
     finish()
   })
 }

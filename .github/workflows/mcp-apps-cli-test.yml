@@ -47,8 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest release these tests are known to pass with, and the one plugin-shipped servers were checked in.
-        claude: ["2.1.329", "2.1.332"]
+        # Cover both sides of the Linux host file API change.
+        claude: ["2.1.329", "2.1.332", "2.1.347"]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -101,9 +101,12 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - name: Install Claude Code and build the local helper
+      - name: Build the local helper
+        run: helper-rs/build-into-plugin.sh
+      - name: Install the publisher and open its chart on both host versions
         run: |
-          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
-          helper-rs/build-into-plugin.sh
-      - name: Install the publisher and open its chart in Claude Code
-        run: python3 -B test/bundled-host.py --helper mod/helper/bin/linux-x64/mcp-apps-cli-helper
+          for version in 2.1.332 2.1.347; do
+            npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$version"
+            claude --version
+            python3 -B test/bundled-host.py --helper mod/helper/bin/linux-x64/mcp-apps-cli-helper
+          done

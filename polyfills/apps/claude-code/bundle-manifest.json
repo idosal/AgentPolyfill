@@ -1,7 +1,7 @@
 {
   "extension": "apps",
   "host": "claude-code",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "folder": "vendor/apps",
   "files": [
     {
@@ -47,7 +47,7 @@
     {
       "from": "bundle/hooks/plugin-servers.ts",
       "to": "hooks/plugin-servers.ts",
-      "sha256": "6f3f98f41f7684cd4226397ad13724f3b1bd6a84601d358dbe8a594c7b21fcac"
+      "sha256": "c783f4c117ceeabb2db86e0221bccda9c94460517d41d025a5c64f8d0356cc26"
     },
     {
       "from": "bundle/hooks/register.tsx",
@@ -57,7 +57,7 @@
     {
       "from": "bundle/hooks/release.ts",
       "to": "hooks/release.ts",
-      "sha256": "c4529a6d520991bd44764b1ad7ba6938152f488c3b85c832e88f7195b96d71a1"
+      "sha256": "9f6dfa76a7c8d98999d94a4d198d739c257bdce21af58478afec69be5ec0645f"
     },
     {
       "from": "bundle/hooks/scope.ts",
@@ -67,7 +67,7 @@
     {
       "from": "bundle/hooks/settings.ts",
       "to": "hooks/settings.ts",
-      "sha256": "51c61494e45e6b1dfd05d39e11feb88d11a1033dd5ed7b7eed0495af5a09c7ff"
+      "sha256": "5e1891346d6b7ab259c47af0f773e6284dac2577635b669d2b68e74532627160"
     },
     {
       "from": "bundle/hooks/state.ts",
@@ -137,7 +137,7 @@
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "df732eb92594abcb0b4caa378afc7c43a3c6c6d267b4684e127e864775073ff4"
+      "sha256": "7f5c32975585179969fcb025af1ffa39f3e464cb37c4ec967252dfcdbfa1b6c8"
     },
     {
       "from": "bundle/README.md",
@@ -160,38 +160,38 @@
       "sha256": "c5bf92ae138917041717c5184111d8edd1fb47b48ca010327fcba6d0f07102e7"
     },
     {
-      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.8/mcp-apps-cli-helper-darwin-arm64",
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-darwin-arm64",
       "to": "helper/bin/darwin-arm64/mcp-apps-cli-helper",
-      "sha256": "1673f59fdc0f96ec5f7921a86cff858045d08b721f8c2362d23dfd3dca64a9d5",
-      "size": 8548864,
+      "sha256": null,
+      "size": 1,
       "mode": "755"
     },
     {
-      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.8/mcp-apps-cli-helper-darwin-x64",
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-darwin-x64",
       "to": "helper/bin/darwin-x64/mcp-apps-cli-helper",
-      "sha256": "7aff08e55aba9ebe47826018497c26d50b55ae6df67fb7e01d0693c1659064cc",
-      "size": 10291632,
+      "sha256": null,
+      "size": 1,
       "mode": "755"
     },
     {
-      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.8/mcp-apps-cli-helper-linux-x64",
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-linux-x64",
       "to": "helper/bin/linux-x64/mcp-apps-cli-helper",
-      "sha256": "c77ed6f0cebe00db9a2edc29cb6eefaf2e36ecbc23775c34472af56725edbe41",
-      "size": 10916560,
+      "sha256": null,
+      "size": 1,
       "mode": "755"
     },
     {
-      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.8/mcp-apps-cli-helper-linux-arm64",
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-linux-arm64",
       "to": "helper/bin/linux-arm64/mcp-apps-cli-helper",
-      "sha256": "541b982aa6a606457179873a44ab5ab8f61c9b127f257ab1de8fab8ed4e2b316",
-      "size": 8781992,
+      "sha256": null,
+      "size": 1,
       "mode": "755"
     },
     {
-      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.8/mcp-apps-cli-helper-win32-x64.exe",
+      "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-win32-x64.exe",
       "to": "helper/bin/win32-x64/mcp-apps-cli-helper.exe",
-      "sha256": "854d7c783ccf0eaa04819f778f614c484b84c998108f80f3715332649eb7f2e7",
-      "size": 6666240,
+      "sha256": null,
+      "size": 1,
       "mode": "755"
     }
   ],
