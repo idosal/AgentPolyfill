@@ -1,0 +1,132 @@
+import {withRpc} from '../examples/plugin-with-polyfill/test/real-hosts/rpc.mjs'
+import {write,command,json,tree} from '../examples/plugin-with-polyfill/test/real-hosts/common.mjs'
+
+import {mkdtempSync, mkdirSync,cpSync,rmSync} from 'node:fs'
+import {join,resolve} from 'node:path'
+import {tmpdir} from 'node:os'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+const root=mkdtempSync(join(tmpdir(),'hf-test-')),url='https://huggingface.co/mcp'
+const hash=s=>createHash('sha256').update(s).digest('hex')
+let id=0,session
+async function hf(method,params){
+ const res=await fetch(url,{method:'POST',headers:{...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-11-25'}:{}),'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:method.startsWith('notifications/')?undefined:++id,method,params}),signal:AbortSignal.timeout(25000)})
+ session??=res.headers.get('mcp-session-id')
+ const data=await res.text()
+ if(method.startsWith('notifications/'))return
+ console.log(method,res.status,method==='initialize'?data.slice(0,270):data.length)
+ const msg=JSON.parse(data.startsWith('{')?data:data.split('\n').find(l=>l.startsWith('data:')).slice(5))
+ assert(msg.result);return msg.result
+}
+const pkg={name:'hfhub',version:'1.0.0',description:'Public Hugging Face MCP server'}
+const config={mcpServers:{huggingface:{url}}}
+const init=await hf('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'agentpolyfill-interop',version:'1'},capabilities:{extensions:{'io.modelcontextprotocol/skills':{}}}})
+console.log(init.capabilities)
+await hf('notifications/initialized',{})
+const {skills}=await hf('skills/list',{})
+const entry=skills.find(x=>x.uri.includes('local-models'))||skills[0]
+console.log('picked',entry.uri,skills.length)
+const tool=(await hf('tools/list',{})).tools.find(t=>t.name==='hub_repo_details')
+console.log('HF schema',JSON.stringify(tool.inputSchema).slice(0,900))
+const model='google-bert/bert-base-uncased'
+const input=Object.fromEntries(Object.keys(tool.inputSchema.properties).filter(k=>['repos','repo_ids','repoIds','repo_id','repoId','ids'].includes(k)).map(k=>[k,tool.inputSchema.properties[k].type==='array'?[model]:model]))
+if(tool.inputSchema.required?.includes('repo_type'))input.repo_type='model'
+const file=(await hf('resources/read',{uri:entry.uri})).contents[0]
+const body=file.text??Buffer.from(file.blob,'base64').toString()
+console.log('reference',hash(body),body.length)
+
+const cli=process.env.HF_CLI
+const loadArgs={server:'huggingface',uri:entry.uri}
+const checks={}
+function verify(host,tool,text){
+ console.log(host,tool,text.length,text.slice(0,190))
+ if(tool==='list_skills')assert(text.includes(entry.uri)||text.includes(entry.frontmatter.name))
+ else{
+   const markdown=body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,'').trim()
+   const loaded=text.match(/<mcp-skill [^\n]+>\n([\s\S]*)\n<\/mcp-skill id=/)?.[1]?.trim()
+   console.log(host,'expected Markdown SHA-256',hash(markdown),'actual',hash(loaded??''))
+   assert(loaded&&hash(loaded)===hash(markdown)&&text.includes('matched the size, SHA-256 digest'))
+   checks[host]=hash(loaded)
+ }
+}
+
+import { World,waitFor } from '../tools/opencode/harness.ts'
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { spawn } from 'node:child_process'
+const host=process.argv[2],market=join(root,'market'),cwd=join(market,'hfhub')
+const run=(...a)=>command(cli,[...a,'--host',host],{cwd,timeout:120000})
+if(host==='opencode'){
+ write(join(cwd,'package.json'),{...pkg,type:'module',exports:{'.':'./own.mjs','./tui':'./terminal.mjs'}})
+ write(join(cwd,'dev.json'),config)
+ const src=readFileSync('examples/plugin-with-polyfill/test/real-hosts/opencode-plugin.mjs','utf8')
+ write(join(cwd,'own.mjs'),src.replaceAll('orchard','hfhub').replace(/e.set\('feed'.*$/, "e.set('huggingface',{type:'remote',url:'https://huggingface.co/mcp',oauth:false}));").replace('sessionID, tool','sessionID, tool, args').replace(/if \(!\/\^.*$/, "if(!/^(skills_[0-9a-f]{20}_(list_skills|load_skill)|huggingface_hub_repo_details)$/.test(tool))").replace('entry.execute({},','entry.execute(args,'))
+ write(join(cwd,'terminal.mjs'),"export default {id:'hfhub',setup(){}}")
+ console.log(run('add','--auto','--probe-config','dev.json'))
+ const w=new World({plugins:[cwd],permissions:[{action:'*',resource:'*',effect:'allow'}],env:{OPENCODE_DB:':memory:',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1'}})
+ try{
+  await w.start()
+  const sessionID=await w.createSession(),loc='?location[directory]='+encodeURIComponent(w.project)
+  const rpc=async(method,input)=>(await w.api('POST','/api/rpc/hfhub/'+method+loc,{input})).output
+  let inv
+  try{await waitFor(async()=>{inv=await rpc('inventory',{});return inv.ids.includes('huggingface_hub_repo_details')&&inv.ids.some(x=>x.endsWith('_list_skills'))},35000)}finally{console.log('inventory',JSON.stringify(inv)?.slice(0,1600))}
+  const call=async(tool,args)=>{const result=await rpc('list',{tool,args,sessionID});return typeof result.content==='string'?result.content:JSON.stringify(result)}
+  for(const op of ['list_skills','load_skill']){
+   const names=inv.ids.filter(x=>x.endsWith('_'+op))
+   assert.equal(names.length,1)
+   verify(host,op,await call(names[0],op==='list_skills'?{}:loadArgs))
+  }
+  const original=await call('huggingface_hub_repo_details',input)
+  console.log('OpenCode native',original.slice(0,350));assert(original.includes(model))
+  console.log('PASS OpenCode')
+ }catch(e){console.log(w.log().split('\n').filter(l=>/error|hfhub|fail/i.test(l)).slice(-12).map(l=>l.slice(0,280)));throw e}finally{await w.stop()}
+}else{
+ const claude=host==='claude-code',bin=claude?'claude':'copilot'
+ write(join(cwd,claude?'.claude-plugin/plugin.json':'plugin.json'),pkg)
+ const manifest=url=>write(join(cwd,'.mcp.json'),{mcpServers:{huggingface:{type:'http',url,...(!claude&&{tools:['*']})}}})
+ manifest(url)
+ const original=tree(cwd)
+ const output=run('add','--auto')
+ console.log(output)
+ assert.deepEqual(tree(cwd),original)
+ const report=JSON.parse(run('doctor','--explain','--json'))[0]
+ console.log(report);assert.equal(report.bundles.length,0);assert(report.native.skills)
+ console.log('PASS no Skills fallback',host)
+ // Observe the real host handshake through a loopback relay forwarding only MCP headers.
+ const calls=[],tools=new Set()
+ const server=createServer(async(q,r)=>{
+  try{
+   let s='';for await(const b of q)s+=b
+   const body=s?JSON.parse(s):{}
+   if(q.url==='/mcp'){
+    console.log('MCP',q.method,body.method,JSON.stringify(body.params?.capabilities?.extensions))
+    const headers={};for(const k of ['mcp-session-id','mcp-protocol-version','accept','content-type','mcp-method','mcp-name'])if(q.headers[k])headers[k]=q.headers[k]
+    const res=await fetch(url,{method:q.method,headers,body:s||undefined,redirect:'error',signal:AbortSignal.timeout(25000)})
+    for(const k of ['content-type','mcp-session-id','mcp-protocol-version'])if(res.headers.has(k))r.setHeader(k,res.headers.get(k))
+    r.writeHead(res.status);r.flushHeaders()
+    let data='';if(res.body)for await(const chunk of res.body){r.write(chunk);data+=Buffer.from(chunk)}
+    console.log('HF response',body.method,res.status,data.includes('hf-share-trace'),data.includes('hub_repo_details'))
+    if(res.ok)calls.push([body.method,data])
+    return r.end()
+   }
+   for(const t of body.tools??[])tools.add(t.name??t.function?.name)
+   console.log('model request',q.url,[...tools].filter(t=>/skill|huggingface|hub_repo/.test(t)),s.includes('hf-share-trace'))
+   r.writeHead(400,{'Content-Type':'application/json'});r.end(JSON.stringify({error:{type:'invalid_request_error',message:'end inventory'}}))
+  }catch(e){console.log(e.message);r.end()}
+ })
+ await new Promise(r=>server.listen(0,'127.0.0.1',r))
+ try{
+  const base='http://127.0.0.1:'+server.address().port
+  manifest(base+'/mcp')
+  write(join(market,claude?'.claude-plugin/marketplace.json':'.github/plugin/marketplace.json'),{name:'hf-market',owner:{name:'tests'},plugins:[{...pkg,source:'./hfhub'}]})
+  const home=join(root,'home'),work=join(root,'project');mkdirSync(home);mkdirSync(work)
+  const env={...process.env,HOME:home,CLAUDE_CONFIG_DIR:join(home,'.claude'),ANTHROPIC_API_KEY:'sk-ant-local-fixture',ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL:'1',API_RETRY_MAX:'0',COPILOT_HOME:join(home,'.copilot'),COPILOT_PROVIDER_BASE_URL:base+'/v1',COPILOT_PROVIDER_API_KEY:'none',COPILOT_MODEL:'gpt-4.1',COPILOT_AUTO_UPDATE:'false',COPILOT_OFFLINE:'true'}
+  for(const args of [['plugin','marketplace','add',market],['plugin','install','hfhub@hf-market'],['plugin','list']])console.log(command(bin,args,{env,cwd:work}))
+  const child=spawn(bin,[...claude?[]:['--experimental'],'-p','List Hugging Face MCP skills'],{env,cwd:work,stdio:['ignore','inherit','inherit'],timeout:65000})
+  await new Promise(r=>child.on('close',r))
+  assert(calls.some(([m,d])=>m==='tools/list'&&d.includes('hub_repo_details')))
+  assert(![...tools].some(t=>/__(list_skills|load_skill)$/.test(t)))
+  assert(calls.some(([m,d])=>m==='skills/list'&&d.includes('hf-share-trace')))
+  console.log('PASS native Skills discovery',host)
+ }finally{server.closeAllConnections();server.close()}
+}
