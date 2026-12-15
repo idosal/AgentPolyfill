@@ -1,0 +1,22 @@
+name: Hugging Face Skills in installed plugins
+on:
+  push:
+    branches: [codex/verify-huggingface-skills-021]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - run: |
+          npm ci --prefix polyfills/events/pi --ignore-scripts --no-audit --no-fund
+          npm install -g --no-audit --no-fund @openai/codex@0.172.0
+          codex --version
+          node .github/hf.mjs
