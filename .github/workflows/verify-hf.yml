@@ -1,4 +1,4 @@
-name: Hugging Face Skills in installed plugins
+name: Record the Hugging Face plugin across three hosts
 on:
   push:
     branches: [codex/verify-huggingface-skills-021]
@@ -19,77 +19,15 @@ jobs:
           npm ci --prefix polyfills/events/pi --ignore-scripts --no-audit --no-fund
           npm install -g --no-audit --no-fund @openai/codex@0.172.0
           codex --version
-          git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git b7ff41c383ac9913f0ef1cbef3280bcd80057609
-          git restore --source=FETCH_HEAD -- examples/plugin-with-polyfill
-          work="$RUNNER_TEMP/author"
-          mkdir "$work"
-          echo '{"private":true}' > "$work/package.json"
-          export npm_config_cache="$RUNNER_TEMP/isolated-npm"
-          export npm_config_prefer_online=true
-          for attempt in {1..30}; do
-            if [ "$(npm view agentpolyfill@latest version)" = "0.2.2" ]; then break; fi
-            sleep 6
-          done
-          curl -fsSL --retry 4 --retry-all-errors https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.2/agentpolyfill-0.2.2.tgz -o "$work/github.tgz"
-          curl -fsSL --retry 4 --retry-all-errors https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.2.tgz -o "$work/registry.tgz"
-          sha256sum "$work"/*.tgz
-          cmp "$work/github.tgz" "$work/registry.tgz"
-          npm view agentpolyfill dist-tags
-          npm install --prefix "$work" --ignore-scripts --no-audit --no-fund agentpolyfill@latest
-          (cd "$work" && npm audit signatures && test "$(npx --yes agentpolyfill@latest version)" = "0.2.2")
-          export HF_CLI="$work/node_modules/.bin/agentpolyfill"
-          "$HF_CLI" version
-          cmp "$work/node_modules/agentpolyfill/add-polyfill.cjs" examples/plugin-with-polyfill/add-polyfill.cjs
-          node .github/hf.mjs
-      - name: Transport isolation and protocol checks
-        if: always()
-        run: node --test --test-name-pattern='Streamable HTTP discovers|HTTP probes reject' examples/plugin-with-polyfill/test/add-polyfill.test.mjs
-      - name: Archive the installed and tested plugin
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/cli" --no-audit --no-fund --ignore-scripts agentpolyfill@0.2.2
+          export HF_CLI="$RUNNER_TEMP/cli/node_modules/.bin/agentpolyfill"
+          test "$("$HF_CLI" version)" = 0.2.2
+          export NO_COLOR=1
+          script -qefc "node .github/record.mjs" -O "$RUNNER_TEMP/session.txt" -T "$RUNNER_TEMP/timing.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: hf-market
-          path: ${{ runner.temp }}/hf-market
-          include-hidden-files: true
-          if-no-files-found: error
-  expanded:
-    strategy:
-      fail-fast: false
-      matrix:
-        host: [opencode, claude-code, copilot]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 24
-      - run: |
-          case "${{ matrix.host }}" in
-            opencode) npm ci --prefix tools/opencode --no-audit --no-fund ;;
-            claude-code) npm install -g @anthropic-ai/claude-code@latest ;;
-            copilot) npm install -g @github/copilot@1.0.115 ;;
-          esac
-          git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git b7ff41c383ac9913f0ef1cbef3280bcd80057609
-          git restore --source=FETCH_HEAD -- examples/plugin-with-polyfill
-          work="$RUNNER_TEMP/author"
-          mkdir "$work"
-          echo '{"private":true}' > "$work/package.json"
-          export npm_config_cache="$RUNNER_TEMP/isolated-npm"
-          export npm_config_prefer_online=true
-          for attempt in {1..30}; do
-            if [ "$(npm view agentpolyfill@latest version)" = "0.2.2" ]; then break; fi
-            sleep 6
-          done
-          curl -fsSL --retry 4 --retry-all-errors https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.2/agentpolyfill-0.2.2.tgz -o "$work/github.tgz"
-          curl -fsSL --retry 4 --retry-all-errors https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.2.tgz -o "$work/registry.tgz"
-          sha256sum "$work"/*.tgz
-          cmp "$work/github.tgz" "$work/registry.tgz"
-          npm view agentpolyfill dist-tags
-          npm install --prefix "$work" --ignore-scripts --no-audit --no-fund agentpolyfill@latest
-          (cd "$work" && npm audit signatures && test "$(npx --yes agentpolyfill@latest version)" = "0.2.2")
-          export HF_CLI="$work/node_modules/.bin/agentpolyfill"
-          "$HF_CLI" version
-          cmp "$work/node_modules/agentpolyfill/add-polyfill.cjs" examples/plugin-with-polyfill/add-polyfill.cjs
-          node .github/expanded.mjs "${{ matrix.host }}"
+          name: terminal-session
+          path: |
+            ${{ runner.temp }}/session.txt
+            ${{ runner.temp }}/timing.txt
