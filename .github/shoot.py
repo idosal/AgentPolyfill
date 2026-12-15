@@ -47,7 +47,7 @@ else:
  exe=r/'tools/opencode/node_modules/@opencode/cli/bin/opencode.exe'
  put(project/'opencode.json',{'plugins':[str(plugin)],'model':'opencode/big-pickle'})
  cmd=[str(exe),'--standalone']
-prompt="I have an index.html. How do I publish it as a static Hugging Face Space? Use the relevant Hugging Face skill and give me three short steps. Don't change anything."
+prompt="I have an index.html. How do I publish it as a static Hugging Face Space? Give me three short steps. Don't change anything."
 def tm(*args):
  return sp.run(['tmux',*args],capture_output=True,text=True).stdout
 def key(*args):
