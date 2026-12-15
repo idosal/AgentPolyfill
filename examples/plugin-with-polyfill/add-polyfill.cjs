@@ -505,7 +505,7 @@ async function probeHttp(url, inspectApps) {
       signal: controller.signal, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }) })
     if (method === 'server/discover' && [400, 406, 415, 426].includes(res.status)) {
       await res.body?.cancel()
-      return { error: { code: -32601 } }
+      return { jsonrpc: '2.0', id, error: { code: -32601 } }
     }
     if (!res.ok) throw Error('HTTP probe failed')
     if (id === undefined) { await res.body?.cancel(); return }
