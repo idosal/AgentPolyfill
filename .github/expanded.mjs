@@ -63,14 +63,14 @@ if(host==='opencode'){
  write(join(cwd,'own.mjs'),src.replaceAll('orchard','hfhub').replace(/e.set\('feed'.*$/m, "e.set('huggingface',{type:'remote',url:'https://huggingface.co/mcp',oauth:false}));").replace('sessionID, tool','sessionID, tool, args').replace(/if \(!\/\^.*$/m, "if(!/^(skills_[0-9a-f]{20}_(list_skills|load_skill)|huggingface_hub_repo_details)$/.test(tool))").replace('entry.execute({},','entry.execute(args,'))
  write(join(cwd,'terminal.mjs'),"export default {id:'hfhub',setup(){}}")
  console.log(run('add','--auto','--probe-config','dev.json'))
- const w=new World({plugins:[cwd],permissions:[{action:'*',resource:'*',effect:'allow'}],env:{OPENCODE_DB:':memory:',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1'}})
+ const w=new World({plugins:[cwd],permissions:[{action:'mcp_skills_load',resource:'*',effect:'ask'}],env:{OPENCODE_DB:':memory:',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1'}})
  try{
   await w.start()
   const sessionID=await w.createSession(),loc='?location[directory]='+encodeURIComponent(w.project)
   const rpc=async(method,input)=>(await w.api('POST','/api/rpc/hfhub/'+method+loc,{input})).output
   let inv
   try{await waitFor(async()=>{inv=await rpc('inventory',{});return inv.ids.includes('huggingface_hub_repo_details')&&inv.ids.some(x=>x.endsWith('_list_skills'))},35000)}finally{console.log('inventory',JSON.stringify(inv)?.slice(0,1600))}
-  const call=async(tool,args)=>{const result=await rpc('list',{tool,args,sessionID});return typeof result.content==='string'?result.content:JSON.stringify(result)}
+  const call=async(tool,args)=>{const timer=setInterval(async()=>{try{for(const p of await w.allPermissions()){console.log('Approval',p.action,p.resources);if(p.sessionID===sessionID&&/skill|huggingface|mcp/.test(p.action))await w.reply(sessionID,p.id,'once')}}catch{}},300);const result=await rpc('list',{tool,args,sessionID}).finally(()=>clearInterval(timer));console.log('Result',JSON.stringify(result).slice(0,320));return typeof result.content==='string'?result.content:JSON.stringify(result)}
   for(const op of ['list_skills','load_skill']){
    const names=inv.ids.filter(x=>x.endsWith('_'+op))
    assert.equal(names.length,1)
@@ -111,7 +111,31 @@ if(host==='opencode'){
    }
    for(const t of body.tools??[])tools.add(t.name??t.function?.name)
    console.log('model request',q.url,[...tools].filter(t=>/skill|huggingface|hub_repo/.test(t)),s.includes('hf-share-trace'))
-   r.writeHead(400,{'Content-Type':'application/json'});r.end(JSON.stringify({error:{type:'invalid_request_error',message:'end inventory'}}))
+   const name=body.tools?.map(t=>t.name??t.function?.name).find(t=>t?.endsWith('hub_repo_details'))
+   const call=name&&!s.includes('call_hf')
+   if(s.includes('fill-mask')&&s.includes(model))console.log('Model received BERT result',host)
+   const json=obj=>{r.writeHead(200,{'Content-Type':'application/json'});r.end(JSON.stringify(obj))}
+   if(!claude){
+    const message=call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
+    const obj={id:'chatcmpl-1',model:body.model,created:0}
+    const finish_reason=call?'tool_calls':'stop'
+    if(!body.stream)return json({...obj,object:'chat.completion',choices:[{index:0,message:{role:'assistant',...message},finish_reason}]})
+    r.writeHead(200,{'Content-Type':'text/event-stream'})
+    for(const delta of [{role:'assistant'},message,{}])r.write('data: '+JSON.stringify({...obj,object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:Object.keys(delta).length?null:finish_reason}]})+'\n\n')
+    return r.end('data: [DONE]\n\n')
+   }
+   const msg={id:'msg_1',type:'message',model:body.model,role:'assistant',usage:{input_tokens:7,output_tokens:2},content:[],stop_reason:null,stop_sequence:null}
+   const stop_reason=call?'tool_use':'end_turn'
+   const block=call?{type:'tool_use',name,id:'call_hf',input}:{type:'text',text:'OK'}
+   if(!body.stream)return json({...msg,content:[block],stop_reason})
+   r.writeHead(200,{'Content-Type':'text/event-stream'})
+   const send=(type,o)=>r.write('event: '+type+'\ndata: '+JSON.stringify({type,...o})+'\n\n')
+   send('message_start',{message:msg})
+   send('content_block_start',{index:0,content_block:call?{...block,input:{}}:{type:'text',text:''}})
+   send('content_block_delta',{index:0,delta:call?{type:'input_json_delta',partial_json:JSON.stringify(input)}:{type:'text_delta',text:'OK'}})
+   send('content_block_stop',{index:0})
+   send('message_delta',{delta:{stop_reason,stop_sequence:null},usage:{output_tokens:2}})
+   send('message_stop',{});r.end()
   }catch(e){console.log(e.message);r.end()}
  })
  await new Promise(r=>server.listen(0,'127.0.0.1',r))
@@ -122,8 +146,10 @@ if(host==='opencode'){
   const home=join(root,'home'),work=join(root,'project');mkdirSync(home);mkdirSync(work)
   const env={...process.env,HOME:home,CLAUDE_CONFIG_DIR:join(home,'.claude'),ANTHROPIC_API_KEY:'sk-ant-local-fixture',ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL:'1',API_RETRY_MAX:'0',COPILOT_HOME:join(home,'.copilot'),COPILOT_PROVIDER_BASE_URL:base+'/v1',COPILOT_PROVIDER_API_KEY:'none',COPILOT_MODEL:'gpt-4.1',COPILOT_AUTO_UPDATE:'false',COPILOT_OFFLINE:'true'}
   for(const args of [['plugin','marketplace','add',market],['plugin','install','hfhub@hf-market'],['plugin','list']])console.log(command(bin,args,{env,cwd:work}))
-  console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?[]:['--experimental'],'-p','List Hugging Face MCP skills'],{env,cwd:work,stdio:['ignore','inherit','inherit'],timeout:65000})
+  console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?['--allowedTools','mcp__plugin_hfhub_huggingface__hub_repo_details']:['--experimental','--allow-tool','huggingface-hub_repo_details'],'-p','List Hugging Face MCP skills'],{env,cwd:work,stdio:['ignore','inherit','inherit'],timeout:65000})
   await new Promise(r=>child.on('close',r))
+  console.log('BERT query',calls.filter(([m])=>m==='tools/call').map(([,d])=>d.slice(0,320)))
+  assert(calls.some(([m,d])=>m==='tools/call'&&d.includes('fill-mask')&&d.includes(model)))
   assert(calls.some(([m,d])=>m==='tools/list'&&d.includes('hub_repo_details')))
   assert(![...tools].some(t=>/__(list_skills|load_skill)$/.test(t)))
   assert([...tools].some(t=>t?.endsWith('hub_repo_details')))
