@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "claude-code",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "folder": "vendor/events",
   "files": [
     {
@@ -22,12 +22,12 @@
     {
       "from": "mod/dist/helper.js",
       "to": "dist/helper.js",
-      "sha256": "3ee74aec9f88de2b550f519b4d30aada093117afe9e884c732950fbc9b6c7e8e"
+      "sha256": "b9d09f562af3aaeeff5639b56ef7d4e8ca5a2c7fffe579c8759fce88be3a3e0c"
     },
     {
       "from": "mod/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "b27dc95e9b8115c2d52deece143e775671d1407cbf09dfb4387add354d8b9be9"
+      "sha256": "84b254e85e216c838278a5ab0d88723b9e2503d18e7216023ae0fcc4b4fde0d6"
     },
     {
       "from": "mod/THIRD_PARTY_LICENSES.txt",
