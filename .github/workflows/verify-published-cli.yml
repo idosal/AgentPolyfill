@@ -22,93 +22,23 @@ env:
 
 jobs:
   distribution:
-    name: Verify and publish the tagged CLI archive
-    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-published-cli-0.2.1'
+    name: Verify the published archive and select the current source
     runs-on: ubuntu-latest
-    timeout-minutes: 9
-    permissions:
-      contents: write
+    timeout-minutes: 5
     outputs:
       package: ${{ steps.verify.outputs.package }}
-      integrity: ${{ steps.pack.outputs.integrity }}
+      integrity: ${{ steps.verify.outputs.integrity }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: 879bd6aa014c2ea9e8d9bd0b884da65d3b9cabcb
-          persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.22.3
-      - name: Rebuild and verify exactly the four CLI files
-        id: pack
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          node tools/bundle-manifest.mjs --check
-          jq -e '.version == "0.1.9" and ([.files[] | select(.url and (.size > 1) and (.sha256|length==64))]|length == 5)' polyfills/apps/claude-code/bundle-manifest.json
-          jq -e 'any(.plugins[]; .name == "mcp-apps-cli" and .source.sha256 == "f8dcd8771dc886a83df9896ca035f442514dd62409d2a970a9b97cbef46b4986")' .claude-plugin/marketplace.json
-          cd examples/plugin-with-polyfill
-          test "$(node -p 'require("./package.json").version')" = "0.2.1"
-          echo 'd22e24af04a2cb15c35e01b40cd139af51c6f02f45f06ac766f29bea510ace59  add-polyfill.cjs' | sha256sum -c
-          npm pkg set "setupRef=$TAG"
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --json | tee "$RUNNER_TEMP/pack.json"
-          cd "$RUNNER_TEMP"
-          jq -e '.[0].files | map(.path) | sort == ["LICENSE","README.md","add-polyfill.cjs","package.json"]' pack.json
-          echo "integrity=$(jq -r '.[0].integrity' pack.json)" >> "$GITHUB_OUTPUT"
-          echo "digest=$(sha256sum "$FILE" | cut -d' ' -f1)" | tee -a "$GITHUB_OUTPUT"
-          mkdir before && cd before
-          npm install --ignore-scripts --no-fund --no-audit "../$FILE"
-          test "$(npx --no-install agentpolyfill version)" = "0.2.1"
-          test "$(node -p 'require("./node_modules/agentpolyfill/package.json").setupRef')" = "$TAG"
-      - name: Create the release tag only at the verified main commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tags=$(git ls-remote --tags https://github.com/idosal/AgentPolyfill.git "refs/tags/$TAG")
-          if [ -z "$tags" ]; then
-            test "$(gh api repos/idosal/AgentPolyfill/git/ref/heads/main --jq .object.sha)" = "$SOURCE"
-            gh api --method POST repos/idosal/AgentPolyfill/git/refs -f "ref=refs/tags/$TAG" -f sha="$SOURCE" --jq .ref
-          fi
-          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "$SOURCE"
-      - name: Validate the public setup files and all five helpers from the tag
-        working-directory: examples/plugin-with-polyfill
-        run: |
-          set -euo pipefail
-          python3 -B ../../polyfills/apps/claude-code/package/verify_publisher.py --published
-          npm pack --ignore-scripts --silent
-          cmp "$FILE" "$RUNNER_TEMP/$FILE"
-      - name: Attach the verified tarball to its release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          DIGEST: ${{ steps.pack.outputs.digest }}
-        run: |
-          set -euo pipefail
-          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "$SOURCE"
-          if ! gh release view "$TAG" --json tagName; then
-            cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
-          Plugin authors can bundle supported capabilities by running this command in a trusted plugin directory. Discovery starts the plugin's configured local servers.
-
-          ```sh
-          npx --yes https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.1/agentpolyfill-0.2.1.tgz add --auto
-          ```
-
-          The setup files are pinned to `cli-v0.2.1`. This includes [MCP Apps CLI 0.1.9](https://github.com/idosal/AgentPolyfill/releases/tag/mcp-apps-cli-v0.1.9), which restores chart rendering from plugin-owned servers on newer Linux releases of Claude Code.
-
-          [Plugin author guide](https://agentpolyfill.com/guide/plugin-authors)
-          NOTES
-            printf '\nSHA-256 for `%s` is `%s`.\n' "$FILE" "$DIGEST" >> "$RUNNER_TEMP/notes.md"
-            gh release create "$TAG" "$RUNNER_TEMP/$FILE" --verify-tag --latest=false --title 'agentpolyfill 0.2.1' --notes-file "$RUNNER_TEMP/notes.md"
-          fi
-      - name: Confirm the public package bytes and version outside the repository
-        id: verify
+      - id: verify
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           curl --retry 5 --retry-all-errors -fsSL --proto '=https' "$URL" -o public.tgz
-          cmp "$FILE" public.tgz
-          mkdir after && cd after
-          test "$(npm_config_ignore_scripts=true npm_config_cache="$RUNNER_TEMP/npx" npx --yes "$URL" version)" = "0.2.1"
+          echo 'e8fd6463449a5b5b0918d197e008eaf2c7b789ff90996e81bb810904c874ebf2  public.tgz' | sha256sum -c
+          echo "integrity=sha512-$(openssl dgst -sha512 -binary public.tgz | openssl base64 -A)" >> "$GITHUB_OUTPUT"
           npm view agentpolyfill dist-tags versions --json
           if [ "$(npm view agentpolyfill@latest version)" = "0.2.1" ]; then
             spec=agentpolyfill@latest
@@ -116,29 +46,6 @@ jobs:
             spec=$URL
           fi
           echo "package=$spec" | tee -a "$GITHUB_OUTPUT"
-
-  registry:
-    name: Start the repository npm release checks on the verified tag
-    needs: distribution
-    if: needs.distribution.outputs.package != 'agentpolyfill@latest'
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: idosal/AgentPolyfill
-        run: |
-          set -euo pipefail
-          test "$(gh api repos/idosal/AgentPolyfill/git/ref/tags/$TAG --jq .object.sha)" = "$SOURCE"
-          runs=$(gh run list --workflow cli-release.yml --commit "$SOURCE" --json databaseId --jq '.[].databaseId')
-          if [ -z "$runs" ]; then
-            gh workflow run cli-release.yml --ref "$TAG"
-          else
-            echo "Registry release already requested in run $runs"
-          fi
 
   public-install:
     needs: distribution
@@ -154,7 +61,7 @@ jobs:
         include:
           - { target: 'Marketplace and chart', os: ubuntu-latest }
           - { target: 'Setup for six hosts', os: ubuntu-latest }
-          - { target: 'Claude Code and OpenCode', os: macos-15 }
+          # The macOS terminal and clock checks run separately in the original release run.
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

@@ -85,7 +85,11 @@ def render(root):
             subprocess.run(['curl', '-fsSL', '--retry', '3', '--proto', '=https',
                             'https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.0/agentpolyfill-0.2.0.tgz', '-o', old], check=True)
             assert digest(old.read_bytes()) == '7a5d5fbc9f2682f864e47971ba9afb8930e41d54e8b0857aded204a7f489445b'
-            subprocess.run(['npx', '--yes', str(old), 'add', 'apps', 'events'], cwd=plugin, check=True, timeout=360)
+            prior = root / 'previous-cli'
+            prior.mkdir()
+            (prior / 'package.json').write_text('{"private":true}')
+            subprocess.run(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', str(old)], cwd=prior, check=True, timeout=90)
+            subprocess.run([prior / 'node_modules/.bin/agentpolyfill', 'add', 'apps', 'events'], cwd=plugin, check=True, timeout=360)
             assert '0.1.8' in (plugin / 'vendor/apps/hooks/release.ts').read_text()
             subprocess.run([cli, 'update'], cwd=plugin, check=True, timeout=360)
         else:
