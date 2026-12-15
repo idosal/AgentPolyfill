@@ -26,12 +26,19 @@ export function prepare(c) {
     write(join(c.root, 'observer/hooks/hooks.json'), { modules: ['./inspect.ts'] });
     write(join(c.root, 'observer/hooks/inspect.ts'), `export const register = on => on('session.start', {}, async ($, e, next) => {
         const started = await next(e);
+        let checkPublisher = ${c.auto};
         const observe = async () => {
             const inventory = (await $.tool.list()).filter(t => t.name.startsWith('mcp__'));
             // Only count explicit flags. Older engines may omit isDeferred.
             const visibility = inventory.map(t => [t.name, typeof t.isDeferred === 'boolean' ? t.isDeferred : null]);
             $.ui.log('BUNDLE_VISIBILITY ' + JSON.stringify(visibility), { to: 'debug' });
             $.ui.log('BUNDLE_INVENTORY ' + JSON.stringify(inventory.map(t => t.name)), { to: 'debug' });
+            const tool = 'mcp__orchard__list_event_types';
+            if (checkPublisher && inventory.some(t => t.name === tool)) {
+                checkPublisher = false;
+                const result = await $.tool.call({ tool });
+                $.ui.log('BUNDLE_RESULT ' + JSON.stringify(result), { to: 'debug' });
+            }
             $.clock.after(450, observe);
         };
         $.clock.after(250, observe);
@@ -41,10 +48,13 @@ export function prepare(c) {
 }
 export function inspect(c, full) {
     if (full) command(c.bin, ['plugin', 'install', 'mcp-events@local-bundles']);
-    const expected = c.families.flatMap(f => tools[f].map(n => `mcp__${full && f === takeover ? 'mcp-events' : owner}__${n}`));
-    c.note(command('python3', ['-B', join(here, 'claude-terminal.py'), c.bin, c.root, owner, c.phase, JSON.stringify(expected)]).trim());
+    // Claude's Apps hooks render inline and register a preference command.
+    // Only Pi has an open_mcp_app tool.
+    const families = c.families.filter(f => f !== 'apps');
+    const expected = families.flatMap(f => tools[f].map(n => `mcp__${full && f === takeover ? 'mcp-events' : owner}__${n}`));
+    c.note(command('python3', ['-B', join(here, 'claude-terminal.py'), c.bin, c.root, owner, c.phase, JSON.stringify(expected), ...(c.auto ? ['--auto'] : [])]).trim());
     const data = json(join(c.root, 'claude-inventory.json'));
-    if (c.phase === 'bundled' && !data.consent) c.problem('Claude Code did not present the ARD question: ' + data.screen);
+    if (!c.auto && c.phase === 'bundled' && !data.consent) c.problem('Claude Code did not present the ARD question: ' + data.screen);
     if (c.phase === 'recovery' && data.consent) c.problem('recovery: repeated a previously answered ARD prompt');
     if (data.consent) console.log('Claude Code answered Turn on to the native ARD question.');
     for (const id of data.registrations) if (!data.tools.includes(id)) c.note(`Claude logged ${id} visible but $.tool.list() omitted it.`);
@@ -61,9 +71,11 @@ export function inspect(c, full) {
             (visible.length - eager - deferred) + '.');
     }
     const ids = data.tools.filter(n => n.startsWith(prefix)).map(n => n.slice(prefix.length));
-    for (const f of c.families) c.family(f, ids.filter(n => tools[f].includes(n)), full && f === takeover ? [] : tools[f]);
+    if (c.families.includes('apps')) c.family('apps', data.commands.filter(n => n === '/' + owner + '-apps'), ['/' + owner + '-apps']);
+    for (const f of families) c.family(f, ids.filter(n => tools[f].includes(n)), full && f === takeover ? [] : tools[f]);
     if (!full && data.tools.some(n => /^mcp__mcp[-_]events__/.test(n))) c.problem('full Events tools remained after removal');
     if (full) c.full(takeover, data.tools.filter(n => n.startsWith('mcp__mcp-events__') || n.startsWith('mcp__mcp_events__')).map(n => n.split('__').at(-1)), tools.events);
+    if (c.auto) c.expect('list_event_types', data.result, /harvest\.ready/);
 }
 
 export function restore(c) {

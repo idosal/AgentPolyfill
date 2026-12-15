@@ -85,6 +85,15 @@ jobs:
           }
           JS
 
+      - name: Verify automatic discovery and a live publisher result in Claude Code and OpenCode
+        if: runner.os == 'macOS'
+        timeout-minutes: 8
+        run: |
+          export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          claude --version
+          "$OPENCODE_BIN" --version
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
+
   benchmark:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
