@@ -154,6 +154,23 @@ if(host==='opencode'){
   console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?['--allowedTools','mcp__plugin_hfhub_huggingface__hub_repo_details']:['--experimental','--allow-tool','huggingface(hub_repo_details)','--allow-tool','skill(mcp:huggingface:hf-share-trace)'],'-p',...claude?['--input-format','stream-json','--output-format','stream-json','--verbose']:['Look up google-bert/bert-base-uncased on Hugging Face']],{env,cwd:work,stdio:[claude?'pipe':'ignore','inherit','inherit'],timeout:65000})
   if(claude){child.stdin.on('error',()=>{});setTimeout(()=>child.stdin.end(JSON.stringify({type:'user',message:{role:'user',content:'Look up google-bert/bert-base-uncased on Hugging Face'}})+'\n'),5500)}
   await new Promise(r=>child.on('close',r))
+  if(!claude){
+   const runtime=join(home,'.cache/copilot/pkg/linux-x64/1.0.115')
+   const sdk=await import(join(runtime,'copilot-sdk/index.js'))
+   Object.assign(process.env,env)
+   const client=new sdk.CopilotClient({mode:'coding-agent',github:{useLoggedInUser:false},runtime:sdk.RuntimeConnection.forSpawnedStdio({path:join(runtime,'index.js'),workingDirectory:work,baseDirectory:env.COPILOT_HOME,args:['--experimental','--no-auto-update','--disable-client-telemetry'],env})})
+   try{
+    const session=await client.createSession({model:'gpt-4.1',workingDirectory:work,enableConfigDiscovery:true,extensions:{enabled:true},permissions:{onRequest:sdk.approveAll},filesystem:{trustWorkingDirectory:'session'},experiments:{enableExperimentalMode:true},interaction:{onUserInputRequest:async q=>{
+     console.log('Skill consent',JSON.stringify(q).slice(0,700))
+     assert.match(q.question,/hf-share-trace/)
+     const answer=q.choices.find(c=>/^(yes|allow|approve|load|read)/i.test(c)&&!/always|remember/i.test(c))
+     assert(answer)
+     return {answer,wasFreeform:false}
+    }}})
+    await session.rpc.tools.initializeAndValidate()
+    await session.sendAndWait('Load Hugging Face hf-share-trace for inspection only',45000)
+   }finally{await client.stop()}
+  }
   console.log('BERT query',calls.filter(([m])=>m==='tools/call').map(([,d])=>d.slice(0,320)))
   assert(calls.some(([m,d])=>m==='tools/call'&&d.includes('fill-mask')&&d.includes(model)))
   assert(calls.some(([m,d])=>m==='tools/list'&&d.includes('hub_repo_details')))
