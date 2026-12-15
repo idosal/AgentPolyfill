@@ -24,7 +24,7 @@ OWNER = 'chart-owner'
 TOOL = 'mcp__plugin_chart-owner_charts__draw'
 EVENT_TOOLS = {'list_event_types', 'watch_event', 'unwatch_event', 'list_watches', 'get_event', 'recent_events'}
 URI = 'ui://charts/example'
-KEY = 'sk-ant-api03-local-fixture-placeholder'
+KEY = 'sk-ant-local-chart-fixture-only'
 
 
 class Endpoint(BaseHTTPRequestHandler):
@@ -144,7 +144,7 @@ def run(root, binary):
 
 def validate(plugin, cwd=None, env=None):
     report = subprocess.check_output(['claude', 'plugin', 'validate', '--json', str(plugin)], cwd=cwd, env=env)
-    notes = [n for item in json.loads(report)['contents'] for n in item['notes'] if 'register.ts hooks:' in n]
+    notes = [n for item in json.loads(report)['contents'] for n in item['notes'] if 'register-polyfills.ts hooks:' in n]
     assert len(notes) == 1 and notes[0].count('engine.*{}') == 1, notes
     print('Claude validated the Apps and Events hook module with one engine observer.', flush=True)
 
