@@ -1,0 +1,44 @@
+name: Verify chart on released Claude Code versions
+
+on:
+  push:
+    branches: ['codex/verify-published-cli-0.2.0']
+    paths:
+      - '.github/workflows/verify-released-chart.yml'
+      - '.github/trace-chart.py'
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        claude: ['2.1.332', '2.1.341', 'latest']
+    timeout-minutes: 7
+    env:
+      DISABLE_TELEMETRY: "1"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      DISABLE_AUTOUPDATER: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Install the public package and host
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/cli-v0.2.0 | cut -f1)" = "99504894ccb8c37bbb3b79c02be1c5c8234e4ec9"
+          cd "$RUNNER_TEMP"
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@${{ matrix.claude }}
+          claude --version
+          curl -fsSL --retry 3 --proto '=https' 'https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.0/agentpolyfill-0.2.0.tgz' -o agentpolyfill.tgz
+          echo '7a5d5fbc9f2682f864e47971ba9afb8930e41d54e8b0857aded204a7f489445b  agentpolyfill.tgz' | sha256sum -c
+          npm install --no-fund --no-audit --ignore-scripts ./agentpolyfill.tgz
+          echo "PUBLISHED_CLI=$PWD/node_modules/.bin/agentpolyfill" >> "$GITHUB_ENV"
+      - name: Verify the published chart in the installed host
+        run: python3 -B .github/trace-chart.py
