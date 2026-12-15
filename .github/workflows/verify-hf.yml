@@ -34,3 +34,10 @@ jobs:
       - name: Transport isolation and protocol checks
         if: always()
         run: node --test --test-name-pattern='Streamable HTTP discovers|HTTP probes reject' examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Archive the installed and tested plugin
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hf-market
+          path: ${{ runner.temp }}/hf-market
+          include-hidden-files: true
+          if-no-files-found: error

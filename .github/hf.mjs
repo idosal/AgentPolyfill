@@ -66,21 +66,36 @@ function verify(host,tool,text){
    checks[host]=hash(loaded)
  }
 }
-async function test(host){
- const home=join(root,host),cwd=join(home,'source'), market=join(home,'market'),installed=join(market,pkg.name)
- setup(host,cwd)
- const env={...process.env,HOME:home,CODEX_HOME:join(home,'.codex'),PI_CODING_AGENT_DIR:join(home,'.pi/agent'),PI_SKIP_VERSION_CHECK:'1'}
- const run=(...args)=>command(process.execPath,[cli,...args],{cwd,timeout:150000})
- const original=tree(cwd)
- console.log(run('add','--auto',...flags(host)))
- console.log(run('update','--auto','--check',...flags(host)))
+const cwd=join(root,'author')
+const market=join(process.env.RUNNER_TEMP,'hf-market')
+const installed=join(market,pkg.name)
+setup('codex',cwd)
+setup('pi',cwd)
+
+write(join(cwd,'register.mjs'),`import { readFileSync } from 'node:fs'
+export default function register(pi) {
+  const { mcpServers } = JSON.parse(readFileSync(new URL('./.mcp.json', import.meta.url), 'utf8'))
+  pi.registerMcpServer('huggingface', { ...mcpServers.huggingface, exposure: 'direct' })
+}
+`)
+const run=(...args)=>command(process.execPath,[cli,...args],{cwd,timeout:150000})
+const original=tree(cwd)
+console.log(run('add','--auto','--probe-config','dev.json'))
+console.log(run('update','--auto','--check','--probe-config','dev.json'))
+for(const host of ['codex','pi']){
  const report=JSON.parse(run('doctor','--json','--host',host))[0]
- console.log(report.bundles.map(b=>[b.form,b.discovery,b.files]))
+ console.log(host,report.bundles.map(b=>[b.form,b.discovery,b.files]))
  assert(report.bundles.some(b=>b.form==='skills'&&b.discovery==='automatic'&&b.files==='ok'))
- cpSync(cwd,installed,{recursive:true})
- rmSync(join(installed,'dev.json'),{force:true})
- console.log(run('remove','all','--host',host))
- assert.deepEqual(tree(cwd),original)
+}
+cpSync(cwd,installed,{recursive:true})
+rmSync(join(installed,'dev.json'))
+const before=tree(installed)
+console.log(run('remove','all'))
+assert.deepEqual(tree(cwd),original)
+async function test(host){
+ const home=join(root,host)
+ mkdirSync(home)
+ const env={...process.env,HOME:home,CODEX_HOME:join(home,'.codex'),PI_CODING_AGENT_DIR:join(home,'.pi/agent'),PI_SKIP_VERSION_CHECK:'1'}
  if(host==='codex'){
   write(join(env.CODEX_HOME,'config.toml'),'check_for_update_on_startup = false\nmodel_provider="offline"\n[model_providers.offline]\nname="Local"\nbase_url="http://127.0.0.1:1/v1"\nwire_api="responses"\nrequires_openai_auth=false\n')
   write(join(market,'.agents/plugins/marketplace.json'),{name:'hf-market',plugins:[{name:pkg.name,source:{source:'local',path:'./hfhub'},category:'Developer Tools',policy:{installation:'AVAILABLE'}}]})
@@ -126,3 +141,5 @@ async function test(host){
 }
 for(const host of ['codex','pi'])try{await test(host)}catch(e){console.log(host,e.stack.slice(0,1100));process.exitCode=1}
 assert(checks.codex&&checks.codex===checks.pi)
+assert.deepEqual(tree(installed),before)
+console.log('Identical plugin files used in both hosts',hash(JSON.stringify(before)))
