@@ -106,13 +106,23 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 22
+      - name: Prepare the Muse Tasks server and marketplace fingerprints for review
+        run: |
+          for dir in skills/codex tasks/core events/core; do
+            npm ci --no-audit --no-fund --ignore-scripts --prefix "polyfills/$dir"
+          done
+          node tools/muse-grok/build.mjs tasks
       - name: Check marketplace fingerprints and install all six plugins with Muse
         run: |
           mkdir "$RUNNER_TEMP/muse-bin"
           curl --fail --location --retry 2 'https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux' -o "$RUNNER_TEMP/muse-bin/muse"
           echo "c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a  $RUNNER_TEMP/muse-bin/muse" | sha256sum --check
           chmod +x "$RUNNER_TEMP/muse-bin/muse"
-          PATH="$RUNNER_TEMP/muse-bin:$PATH" node tools/muse-grok/marketplace.mjs --check
+          export PATH="$RUNNER_TEMP/muse-bin:$PATH"
+          node tools/muse-grok/marketplace.mjs
+          node tools/muse-grok/marketplace.mjs --check
+          printf '*.mjs -diff\n*.json -diff\n' > "$RUNNER_TEMP/muse-attributes"
+          git -c core.attributesFile="$RUNNER_TEMP/muse-attributes" diff --binary --full-index -- polyfills/tasks/muse/plugin/dist/server.mjs muse-marketplace.json | sed 's/^/patch> /'
       - name: Verify that Codex ignores the Muse manifests in shared plugins
         run: |
           npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.172.0
