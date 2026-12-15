@@ -40,6 +40,7 @@ requires_openai_auth=false
  cmd=['codex','--no-alt-screen']
 elif name=='pi':
  pi=r/'polyfills/events/pi/node_modules/.bin/pi'
+ put(home/'.pi/agent/settings.json',{'retry':{'provider':{'timeoutMs':1500000}}})
  put(home/'.pi/agent/models.json',{'providers':{'ollama':{'baseUrl':url,'api':'openai-completions','apiKey':'ollama','models':[{'id':model,'name':'Qwen 3','contextWindow':32768,'maxTokens':2048,'compat':{'supportsDeveloperRole':False,'supportsStore':False}}]}}})
  sp.run([pi,'install',plugin],check=True)
  cmd=[str(pi),'--no-session','--provider','ollama','--model',model]
@@ -47,21 +48,21 @@ else:
  exe=r/'tools/opencode/node_modules/@opencode/cli/bin/opencode.exe'
  put(project/'opencode.json',{'plugins':[str(plugin)],'model':'opencode/big-pickle'})
  cmd=[str(exe),'--standalone']
-prompt="I have an index.html. How do I publish it as a static Hugging Face Space? Give me three short steps. Don't change anything."
+prompt="I have an index.html. How do I publish it as a static Hugging Face Space? Use the relevant Hugging Face skill and give me three short steps. Don't change anything."
 def tm(*args):
  return sp.run(['tmux',*args],capture_output=True,text=True).stdout
 def key(*args):
  tm('send-keys','-t','demo',*args)
 def screen():
  return tm('capture-pane','-t','demo','-p').strip()
-put(home/'tmux.conf','set -g status off\nset -g default-terminal "tmux-256color"\nset -g escape-time 10\nset -g remain-on-exit on\n')
+put(home/'tmux.conf','set -g extended-keys on\nset -g status off\nset -g default-terminal "tmux-256color"\nset -g escape-time 10\nset -g remain-on-exit on\n')
 proc=sp.Popen(['xterm','-fa','DejaVu Sans Mono','-fs','16','-geometry','110x33+0+0','-bg','#11151c','-fg','#e4e8ef','-xrm','XTerm*allowWindowOps: true','-b','18','-e','tmux','-f',str(home/'tmux.conf'),'new-session','-s','demo',shlex.join(cmd)])
 time.sleep(1.2)
 win=sp.check_output(['xdotool','search','--class','XTerm'],text=True).splitlines()[-1]
 geo=dict(x.split('=') for x in sp.check_output(['xdotool','getwindowgeometry','--shell',win],text=True).splitlines() if '=' in x)
 print(geo)
 w,h=[min(int(geo[k]),cap)//2*2 for k,cap in [('WIDTH',1728),('HEIGHT',1000)]]
-film=sp.Popen(['ffmpeg','-nostdin','-loglevel','error','-f','x11grab','-framerate','8','-draw_mouse','0','-video_size',f'{w}x{h}','-i',os.environ['DISPLAY']+'.0','-c:v','libx264','-threads','1','-preset','veryfast','-crf','18','-pix_fmt','yuv420p',str(out/(name+'.mp4'))])
+film=sp.Popen(['ffmpeg','-nostdin','-loglevel','error','-f','x11grab','-framerate','4','-draw_mouse','0','-video_size',f'{w}x{h}','-i',os.environ['DISPLAY']+'.0','-c:v','libx264','-threads','1','-preset','veryfast','-crf','21','-pix_fmt','yuv420p',str(out/(name+'.mp4'))])
 start=time.time()
 last=''
 sent=False
@@ -72,7 +73,7 @@ def log(k):
  events.append([t,k])
  print('T',t,k[:1250])
 try:
- while time.time()-start<400:
+ while time.time()-start<1820:
   time.sleep(.6)
   now=time.time()-start
   s=screen()
@@ -100,13 +101,19 @@ try:
      key('Down');time.sleep(.4)
     if re.search(r'→\s*Load it',screen()):key('Enter');approved=now
    elif name=='codex':
-    if '3.' in s and re.search(r'3\.\s*Load it',s):key('3');time.sleep(.6);key('Enter');approved=now
+    if 'Load it' in s:
+     if not re.search(r'[›❯→>]\s*(3\.\s*)?Load it',s):key('Down');time.sleep(.25);key('Down');time.sleep(.4)
+     log('Selected '+screen()[-650:]);key('Enter');time.sleep(.8)
+     if 'submit' in screen().lower() and 'Load it' in screen():key('Enter')
+     approved=now
    continue
   if name=='opencode' and 'allow once' in low and 'skill' in low and not approved:
    log('LOAD DIALOG '+s);time.sleep(2.2);key('Enter');approved=now;continue
-  if now-sent>24 and now-change>12 and (approved or any(x in low for x in ['error','failed','denied','steps','sdk:','static space','space sdk'])):break
-  if now-sent>55 and now-change>40 and not (tmp/'server.log').read_text().count('/v1/'):break
-  if now-sent>75 and now-change>60 and 'load it' in low:break
+  if name=='codex' and 'your answer' in low and 'skill' in low and 'load it' not in low and not approved:
+   log('Selection form '+s);time.sleep(2);key('Enter');time.sleep(2);continue
+  if now-sent>24 and now-change>18 and not re.search(r'working \(|esc to (interrupt|cancel)|thinking|generating',low) and (approved or any(x in low for x in ['error','failed','denied','steps','sdk:','static space','space sdk'])):break
+  if now-sent>100 and now-change>70 and ('timed out' in low or 'sign in to' in low):break
+  if now-sent>110 and now-change>60 and 'load it' in low:break
  time.sleep(3)
  log('FINAL '+screen())
 finally:

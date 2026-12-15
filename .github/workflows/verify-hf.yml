@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [opencode]
+        host: [codex, pi]
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 38
     env:
       HOST_APP: ${{ matrix.host }}
       MODEL: qwen3:4b-instruct
@@ -29,12 +29,20 @@ jobs:
           set -eo pipefail
           sudo apt-get update -qq
           sudo apt-get install -qy xterm tmux xvfb ffmpeg fonts-dejavu-core xdotool zstd > /dev/null
-          touch "$RUNNER_TEMP/server.log"
+          mkdir -p "$RUNNER_TEMP/ai"
+          curl -fsSL --retry 3 https://ollama.com/download/ollama-linux-amd64.tar.zst | tar --zstd -xf - -C "$RUNNER_TEMP/ai" bin/ollama lib/ollama
+          export PATH="$RUNNER_TEMP/ai/bin:$PATH"
+          ollama serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          sleep 3
+          (ollama pull "$MODEL" > "$RUNNER_TEMP/pull.log" 2>&1 || (tail -c 350 "$RUNNER_TEMP/pull.log"; exit 1)) &
+          pull=$!
           npm ci --prefix polyfills/events/pi --ignore-scripts --no-audit --no-fund
           npm ci --prefix tools/opencode --no-audit --no-fund
           npm install -g --no-audit --no-fund @openai/codex@0.172.0 agentpolyfill@0.2.2
           export HF_CLI="$(which agentpolyfill)"
           node .github/film.mjs
+          wait "$pull"
+          ollama list
           xvfb-run -a -s '-screen 0 1728x1000x24' python3 -u .github/shoot.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always()
