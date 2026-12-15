@@ -19,7 +19,7 @@ jobs:
           npm ci --prefix polyfills/events/pi --ignore-scripts --no-audit --no-fund
           npm install -g --no-audit --no-fund @openai/codex@0.172.0
           codex --version
-          git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git c551a5bb0e1489d67b2377c69f1a490474da21e1
+          git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git b7d0f81b3b296f3a40489b1de4dcac1fc54098a2
           git restore --source=FETCH_HEAD -- examples/plugin-with-polyfill
           work="$RUNNER_TEMP/author"
           mkdir "$work"
