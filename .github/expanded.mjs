@@ -93,7 +93,7 @@ if(host==='opencode'){
  console.log(report);assert.equal(report.bundles.length,0);assert(report.native.skills)
  console.log('PASS no Skills fallback',host)
  // Observe the real host handshake through a loopback relay forwarding only MCP headers.
- const calls=[],tools=new Set()
+ let sdkActive=false;const calls=[],tools=new Set()
  const server=createServer(async(q,r)=>{
   try{
    let s='';for await(const b of q)s+=b
@@ -121,7 +121,7 @@ if(host==='opencode'){
     console.log('skill input',JSON.stringify(spec?.parameters)?.slice(0,500),line)
     const key=spec?.parameters?.required?.[0]??'skill'
     const published=line?.match(/[a-zA-Z0-9_:-]*hf-share-trace/)?.[0]??'hf-share-trace'
-    const message=!call&&spec&&line&&!s.includes("call_skill")?{tool_calls:[{index:0,id:'call_skill',type:'function',function:{name:'skill',arguments:JSON.stringify({[key]:published})}}]}:call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
+    const message=!call&&spec&&body.model&&sdkActive&&line&&!s.includes("call_skill")?{tool_calls:[{index:0,id:'call_skill',type:'function',function:{name:'skill',arguments:JSON.stringify({[key]:published})}}]}:call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
     const obj={id:'chatcmpl-1',model:body.model,created:0}
     const finish_reason=call?'tool_calls':'stop'
     if(!body.stream)return json({...obj,object:'chat.completion',choices:[{index:0,message:{role:'assistant',...message},finish_reason}]})
@@ -155,12 +155,12 @@ if(host==='opencode'){
   if(claude){child.stdin.on('error',()=>{});setTimeout(()=>child.stdin.end(JSON.stringify({type:'user',message:{role:'user',content:'Look up google-bert/bert-base-uncased on Hugging Face'}})+'\n'),5500)}
   await new Promise(r=>child.on('close',r))
   if(!claude){
-   const runtime=join(home,'.cache/copilot/pkg/linux-x64/1.0.115')
+   sdkActive=true;const runtime=join(home,'.cache/copilot/pkg/linux-x64/1.0.115')
    const sdk=await import(join(runtime,'copilot-sdk/index.js'))
    Object.assign(process.env,env)
    const client=new sdk.CopilotClient({mode:'coding-agent',github:{useLoggedInUser:false},runtime:sdk.RuntimeConnection.forSpawnedStdio({path:join(runtime,'index.js'),workingDirectory:work,baseDirectory:env.COPILOT_HOME,args:['--experimental','--no-auto-update','--disable-client-telemetry'],env})})
    try{
-    const session=await client.createSession({model:'gpt-4.1',workingDirectory:work,enableConfigDiscovery:true,extensions:{enabled:true},permissions:{onRequest:sdk.approveAll},filesystem:{trustWorkingDirectory:'session'},experiments:{enableExperimentalMode:true},interaction:{onUserInputRequest:async q=>{
+    const session=await client.createSession({model:'scripted/gpt-4.1',inference:{providers:[{name:'scripted',type:'openai',baseUrl:base+'/v1',apiKey:'none'}],models:[{provider:'scripted',id:'gpt-4.1'}]},workingDirectory:work,enableConfigDiscovery:true,extensions:{enabled:true},permissions:{onRequest:sdk.approveAll},filesystem:{trustWorkingDirectory:'session'},experiments:{enableExperimentalMode:true},interaction:{onUserInputRequest:async q=>{
      console.log('Skill consent',JSON.stringify(q).slice(0,700))
      assert.match(q.question,/hf-share-trace/)
      const answer=q.choices.find(c=>/^(yes|allow|approve|load|read)/i.test(c)&&!/always|remember/i.test(c))
