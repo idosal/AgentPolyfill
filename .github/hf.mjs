@@ -52,7 +52,7 @@ const file=(await hf('resources/read',{uri:entry.uri})).contents[0]
 const body=file.text??Buffer.from(file.blob,'base64').toString()
 console.log('reference',hash(body),body.length)
 
-const cli=resolve('examples/plugin-with-polyfill/add-polyfill.cjs')
+const cli=process.env.HF_CLI
 const loadArgs={server:'huggingface',uri:entry.uri}
 const checks={}
 function verify(host,tool,text){
@@ -100,7 +100,7 @@ async function test(host){
     const native=await rpc('mcpServer/tool/call',{threadId,server:'huggingface',tool:'hub_repo_details',arguments:input})
     const output=JSON.stringify(native.content)
     console.log('Codex native',output.slice(0,380))
-    assert(!native.isError&&output.includes(model))
+    assert(!native.isError&&output.includes(model)&&output.includes('fill-mask'))
   })
  }else{
   command(process.execPath,[PI_BIN,'install',installed],{cwd:home,env})
@@ -117,7 +117,7 @@ async function test(host){
       await pi.prompt(tool)
       const r=pi.toolResults(rule.call.name).at(-1)
       if(!r)throw Error(pi.stderr.slice(-900)||'no tool result')
-      if(tool==='lookup'){console.log('Pi native',r.text.slice(0,380));assert(r.text.includes(model))}else verify(host,tool,r.text)
+      if(tool==='lookup'){console.log('Pi native',r.text.slice(0,380));assert(r.text.includes(model)&&r.text.includes('fill-mask'))}else verify(host,tool,r.text)
       assert(!r.isError)
     }
   }finally{await pi.stop()}
