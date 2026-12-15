@@ -1,16 +1,26 @@
-name: Check agentpolyfill 0.2.3 release archive
+name: Publish and verify agentpolyfill 0.2.3 and Claude Code Events 0.11.0
 on:
   push:
     branches: ['codex/verify-published-cli-0.2.3']
     paths: ['.github/workflows/verify-published-cli.yml']
+
 permissions:
   contents: read
+
 env:
-  SOURCE: 3f21f9028d90ff54c26dffaa7cb5a816564bf34b
+  DISABLE_TELEMETRY: "1"
+  DISABLE_AUTOUPDATER: "1"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  SOURCE: fe15637825e6075e45da62abacefb23fb7a0557c
+
 jobs:
-  preflight:
+  release:
+    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-published-cli-0.2.3'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -31,19 +41,119 @@ jobs:
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
           cd "$RUNNER_TEMP"
           echo '27beb32f25fb404c6549fc422c5eddd0e0e2474c4b91a7488ee5f6eb4f9d5684  agentpolyfill-0.2.3.tgz' | sha256sum --check
-      - name: Exercise the packed command with the candidate bundles
+      - name: Publish the release archive at the merged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          repo=idosal/AgentPolyfill
+          test "$(gh api repos/$repo/pulls/54 --jq .merge_commit_sha)" = "$SOURCE"
+          test "$(gh api repos/$repo/commits/main --jq .sha)" = "$SOURCE"
+          git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/cli-v0.2.3 > "$RUNNER_TEMP/existing-tag"
+          if test -s "$RUNNER_TEMP/existing-tag"; then
+            test "$(gh api repos/$repo/commits/cli-v0.2.3 --jq .sha)" = "$SOURCE"
+            gh release view cli-v0.2.3 --repo "$repo"
+            echo "The release already exists at the requested SHA."
+            exit 0
+          fi
+          test "$(npm view agentpolyfill@latest version)" = 0.2.2
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          Claude Code Events 0.11.0 uses Claude Code’s native Events support when available and keeps webhook delivery available for servers that need it. The Tasks adapters can now subscribe to task updates and fall back to polling if delivery stops.
+
+          Plugin authors can run `npx agentpolyfill@0.2.3` in an existing plugin to refresh bundled files. Projects pinned to an older source can select this release with `--ref cli-v0.2.3`.
+
+          See [#53](https://github.com/idosal/AgentPolyfill/pull/53) and [#54](https://github.com/idosal/AgentPolyfill/pull/54).
+          NOTES
+          gh release create cli-v0.2.3 "$RUNNER_TEMP/agentpolyfill-0.2.3.tgz" --repo "$repo" --target "$SOURCE" --title "agentpolyfill 0.2.3" --notes-file "$RUNNER_TEMP/release-notes.md" --latest=false
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start the repository's npm trusted publisher at the checked tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=idosal/AgentPolyfill
+          test "$(gh api repos/$repo/commits/cli-v0.2.3 --jq .sha)" = "$SOURCE"
+          if gh api "repos/$repo/actions/workflows/cli-release.yml/runs?head_sha=$SOURCE" --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' | grep -q .; then
+            echo "The publisher is already running or complete for the release commit."
+            exit 0
+          fi
+          gh workflow run cli-release.yml --repo "$repo" --ref cli-v0.2.3
+  install:
+    needs: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 21
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: cli-v0.2.3
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Check the published tag and bundle hashes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node tools/bundle-manifest.mjs --check
+      - name: Install npm latest using a fresh cache and verify provenance
+        run: |
+          set -euo pipefail
+          export npm_config_registry=https://registry.npmjs.org npm_config_prefer_online=true npm_config_cache="$RUNNER_TEMP/npm-cache"
           mkdir "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
-          echo '{"private":true}' > package.json
-          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/agentpolyfill-0.2.3.tgz"
-          mkdir .claude-plugin .codex-plugin
-          echo '{"name":"release-smoke","version":"1.0.0","description":"Check the packaged bundles"}' > .claude-plugin/plugin.json
+          echo '{"name":"public-install","version":"1.0.0","private":true}' > package.json
+          for i in {1..90}; do
+            if [ "$(npm view agentpolyfill@latest version)" = 0.2.3 ]; then break; fi
+            sleep 6
+          done
+          npm install --no-fund --no-audit --ignore-scripts agentpolyfill@latest
+          node <<'NODE'
+          const assert = require("node:assert/strict")
+          const p = require("./node_modules/agentpolyfill/package.json")
+          assert.equal(p.version, "0.2.3")
+          assert.equal(p.setupRef, "cli-v0.2.3")
+          const lock = require("./package-lock.json").packages["node_modules/agentpolyfill"]
+          assert.equal(lock.resolved, "https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.3.tgz")
+          console.log(p.name, p.version, p.setupRef, lock.resolved, lock.integrity)
+          NODE
+          cmp node_modules/agentpolyfill/add-polyfill.cjs "$GITHUB_WORKSPACE/examples/plugin-with-polyfill/add-polyfill.cjs"
+          npm audit signatures
+          curl -fsSL --retry 5 --retry-all-errors --proto '=https' 'https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.3/agentpolyfill-0.2.3.tgz' -o release.tgz
+          echo '27beb32f25fb404c6549fc422c5eddd0e0e2474c4b91a7488ee5f6eb4f9d5684  release.tgz' | sha256sum -c
+          curl -fsSL --retry 5 --retry-all-errors --proto '=https' 'https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.3.tgz' -o registry.tgz
+          cmp release.tgz registry.tgz
+          echo 'The public npm package matches the GitHub release byte for byte.'
+      - name: Bundle Claude Code Events and Codex Tasks from the default public source
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fixture"/{.claude-plugin,.codex-plugin}
+          cd "$RUNNER_TEMP/fixture"
+          echo '{"name":"release-smoke","version":"1.0.0","description":"Check Events and Tasks bundle distribution","author":{"name":"AgentPolyfill"}}' > .claude-plugin/plugin.json
           cp .claude-plugin/plugin.json .codex-plugin/plugin.json
-          cli=./node_modules/.bin/agentpolyfill
-          "$cli" add --no-input --host claude-code events --from "$GITHUB_WORKSPACE"
-          "$cli" add --no-input --host codex tasks --from "$GITHUB_WORKSPACE"
-          "$cli" check --no-input --from "$GITHUB_WORKSPACE"
+          cli="$RUNNER_TEMP/consumer/node_modules/.bin/agentpolyfill"
+          "$cli" add --no-input --host claude-code events
+          "$cli" add --no-input --host codex tasks
+          "$cli" check --no-input
           cmp vendor/events/dist/helper.js "$GITHUB_WORKSPACE/polyfills/events/claude-code/mod/dist/helper.js"
           cmp lib/tasks/helper.js "$GITHUB_WORKSPACE/polyfills/tasks/codex/bundle/helper.js"
+          node -e 'require("node:assert/strict").equal(require("./vendor/events/dist/package.json").version,"0.11.0")'
+      - name: Install Events from the public Claude Code marketplace
+        run: |
+          set -euo pipefail
+          export CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude-home"
+          cd "$RUNNER_TEMP/fixture"
+          npm install -g --no-fund --no-audit @anthropic-ai/claude-code@2.1.341
+          claude plugin validate .
+          claude plugin marketplace add idosal/AgentPolyfill
+          claude plugin install mcp-events@agent-polyfill
+          claude plugin list --json > "$RUNNER_TEMP/list.json"
+          installed=$(jq -er '.[] | select(.id=="mcp-events@agent-polyfill" and .version=="0.11.0" and .enabled==true) | .installPath' "$RUNNER_TEMP/list.json")
+          echo "Installed at $installed"
+          cmp "$installed/dist/helper.js" "$GITHUB_WORKSPACE/polyfills/events/claude-code/mod/dist/helper.js"
