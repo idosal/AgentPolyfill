@@ -17,6 +17,8 @@ on:
       - "polyfills/events/core/**"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
       - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "examples/plugin-with-polyfill/add-polyfill.cjs"
+      - "examples/plugin-with-polyfill/test/add-polyfill.test.mjs"
       - "tools/opencode/**"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/opencode-events-test.yml"
@@ -28,6 +30,8 @@ on:
       - "polyfills/events/core/**"
       - "polyfills/events/claude-code/test/fixture-events-server.ts"
       - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
+      - "examples/plugin-with-polyfill/add-polyfill.cjs"
+      - "examples/plugin-with-polyfill/test/add-polyfill.test.mjs"
       - "tools/opencode/**"
       - "tools/bundle-notices.mjs"
       - ".github/workflows/opencode-events-test.yml"
@@ -71,4 +75,15 @@ jobs:
         run: npm run check
       - name: Third-party notices for the bundle are up to date
         run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/plugin.ts --entry src/bundles.ts --entry src/bundle-tui.ts --bundle server.js --check
+      # The general installer matrix runs without OpenCode on PATH. Here
+      # the pinned host is already installed and can open loopback sockets.
+      - name: Read the CLI-generated publisher in OpenCode
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          test -x tools/opencode/node_modules/@opencode/cli/bin/opencode.exe
+          node --test --test-name-pattern='^opencode reads the plugin built from the published manifest$' examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Check delivery and standalone takeover with two publishers
+        if: runner.os == 'Linux'
+        run: npm run test:bundled-host
       - run: npm test
