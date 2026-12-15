@@ -4759,3 +4759,46 @@ test('--auto keeps an excluded Codex launcher dormant until its publisher change
   write(join(cwd, '.mcp.json'), config)
   assert.equal(excludedLauncher(entry, home, 'events'), undefined)
 })
+
+test('Streamable HTTP discovers extensions and Apps, isolating sessions and refusing redirects', async t => {
+  const { probeServer } = createRequire(import.meta.url)(SCRIPT)
+  const calls = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const b of req) chunks.push(b)
+    const { id, method } = JSON.parse(Buffer.concat(chunks))
+    calls.push([req.url, method, req.headers['mcp-session-id'], req.headers.authorization])
+    if (req.url === '/redirect') return res.writeHead(307, { location: '/other' }).end()
+    if (req.url === '/oversize') return res.writeHead(200, { 'content-type': 'application/json' }).end(' '.repeat(4194305))
+    if (req.url === '/modern') {
+      res.setHeader('content-type', 'application/json')
+      return res.end(JSON.stringify({ jsonrpc: '2.0', id, result: { supportedVersions: ['2026-07-28'],
+        capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } } } }))
+    }
+    if (method === 'server/discover') return res.writeHead(400).end()
+    if (method === 'notifications/initialized') return res.writeHead(202).end()
+    if (method === 'initialize') res.setHeader('mcp-session-id', req.url.slice(1))
+    const result = method === 'initialize' ? { protocolVersion: '2025-11-25',
+      capabilities: { resources: {}, tools: {}, extensions: { 'io.modelcontextprotocol/skills': {} } } }
+      : { tools: [{ name: 'plot', _meta: { ui: { resourceUri: 'ui://plot' } } }] }
+    res.setHeader('content-type', 'text/event-stream')
+    res.write(': ready\r\n\r\n')
+    res.end('data: ' + JSON.stringify({ jsonrpc: '2.0', id, result }) + '\r\n\r\n')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); server.closeAllConnections() })
+  const probe = name => probeServer({ url: 'http://127.0.0.1:' + server.address().port + '/' + name })
+  const both = await Promise.all(['first', 'second'].map(probe))
+  for (const [i, name] of ['first', 'second'].entries()) {
+    assert.deepEqual([...both[i].found].sort(), ['apps', 'skills'])
+    assert.deepEqual(calls.filter(row => row[0] === '/' + name).map(row => row.slice(1)), [
+      ['server/discover', undefined, undefined], ['initialize', undefined, undefined],
+      ['notifications/initialized', name, undefined], ['tools/list', name, undefined],
+    ])
+  }
+  assert.deepEqual([...(await probe('modern')).found], ['events'])
+  await assert.rejects(probe('redirect'))
+  assert(!calls.some(row => row[0] === '/other'))
+  await assert.rejects(probe('oversize'), /Oversize/)
+})

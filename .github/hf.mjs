@@ -43,6 +43,11 @@ await hf('notifications/initialized',{})
 const {skills}=await hf('skills/list',{})
 const entry=skills.find(x=>x.uri.includes('local-models'))||skills[0]
 console.log('picked',entry.uri,skills.length)
+const tool=(await hf('tools/list',{})).tools.find(t=>t.name==='hub_repo_details')
+console.log('HF schema',JSON.stringify(tool.inputSchema).slice(0,900))
+const model='google-bert/bert-base-uncased'
+const input=Object.fromEntries(Object.keys(tool.inputSchema.properties).filter(k=>['repos','repo_ids','repoIds','repo_id','repoId','ids'].includes(k)).map(k=>[k,tool.inputSchema.properties[k].type==='array'?[model]:model]))
+if(tool.inputSchema.required?.includes('repo_type'))input.repo_type='model'
 const file=(await hf('resources/read',{uri:entry.uri})).contents[0]
 const body=file.text??Buffer.from(file.blob,'base64').toString()
 console.log('reference',hash(body),body.length)
@@ -54,11 +59,11 @@ function verify(host,tool,text){
  console.log(host,tool,text.length,text.slice(0,190))
  if(tool==='list_skills')assert(text.includes(entry.uri)||text.includes(entry.frontmatter.name))
  else{
-   const lines=body.trim().split('\n').filter(l=>l.length>40&&!/[<>]/.test(l))
-   const hits=lines.filter(l=>text.includes(l))
-   console.log(host,'matched lines',hits.length,'of',lines.length,'full body',text.includes(body.trim()))
-   assert(hits.length>=Math.min(3,lines.length)&&hits.length>0)
-   checks[host]=hash(hits.join('\n'))
+   const markdown=body.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/,'').trim()
+   const loaded=text.match(/<mcp-skill [^\n]+>\n([\s\S]*)\n<\/mcp-skill id=/)?.[1]?.trim()
+   console.log(host,'expected Markdown SHA-256',hash(markdown),'actual',hash(loaded??''))
+   assert(loaded&&hash(loaded)===hash(markdown)&&text.includes('matched the size, SHA-256 digest'))
+   checks[host]=hash(loaded)
  }
 }
 async function test(host){
@@ -68,6 +73,7 @@ async function test(host){
  const run=(...args)=>command(process.execPath,[cli,...args],{cwd,timeout:150000})
  const original=tree(cwd)
  console.log(run('add','--auto',...flags(host)))
+ console.log(run('update','--auto','--check',...flags(host)))
  const report=JSON.parse(run('doctor','--json','--host',host))[0]
  console.log(report.bundles.map(b=>[b.form,b.discovery,b.files]))
  assert(report.bundles.some(b=>b.form==='skills'&&b.discovery==='automatic'&&b.files==='ok'))
@@ -91,10 +97,35 @@ async function test(host){
      verify(host,tool,r.content.map(x=>x.text).join('\n'))
      assert(!r.isError)
     }
+    const native=await rpc('mcpServer/tool/call',{threadId,server:'huggingface',tool:'hub_repo_details',arguments:input})
+    const output=JSON.stringify(native.content)
+    console.log('Codex native',output.slice(0,380))
+    assert(!native.isError&&output.includes(model))
   })
  }else{
   command(process.execPath,[PI_BIN,'install',installed],{cwd:home,env})
   const rules=['list_skills','load_skill'].map((tool,i)=>({when:'^'+tool+'$',call:{name:'skills_hfhub_'+tool,args:i?loadArgs:{}}}))
+  rules.push({when:'^lookup Pi({agentDir:env.PI_CODING_AGENT_DIR,cwd:home,extensions:[],rules,env:{HOME:home},answer:q=>{
+   console.log('Pi approval',q.method,q.title?.slice(0,100))
+   if(q.method==='select'&&q.options?.includes('Load it'))return 'Load it'
+  }})
+  try{
+    await pi.ready()
+    for(const rule of rules){
+      const tool=rule.when.slice(1,-1)
+      await pi.prompt(tool)
+      const r=pi.toolResults(rule.call.name).at(-1)
+      if(!r)throw Error(pi.stderr.slice(-900)||'no tool result')
+      if(tool==='lookup'){console.log('Pi native',r.text.slice(0,380));assert(r.text.includes(model))}else verify(host,tool,r.text)
+      assert(!r.isError)
+    }
+  }finally{await pi.stop()}
+ }
+ console.log('PASS',host,checks[host])
+}
+for(const host of ['codex','pi'])try{await test(host)}catch(e){console.log(host,e.stack.slice(0,1100));process.exitCode=1}
+assert(checks.codex&&checks.codex===checks.pi)
+,call:{name:'mcp__huggingface__hub_repo_details',args:input}})
   const pi=new Pi({agentDir:env.PI_CODING_AGENT_DIR,cwd:home,extensions:[],rules,env:{HOME:home},answer:q=>{
    console.log('Pi approval',q.method,q.title)
    if(q.method==='select'&&q.options?.includes('Load it'))return 'Load it'
