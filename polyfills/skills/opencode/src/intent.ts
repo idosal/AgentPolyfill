@@ -60,6 +60,8 @@ export function suggestion(event: SessionContextHook): string | undefined {
     if (last?.role !== 'user' || !Array.isArray(last.content) || last.content.length !== 1) return;
     const part = last.content[0];
     if (part?.type !== 'text' || !part.text || part.text.length > 4096 || part.text.includes('<skill_content')) return;
+    // Requests for a specific skill resource already have their own load path.
+    if (/\bskill:\/\//i.test(part.text)) return;
     if (/\b(?:no|without|do not|don['’]t|never)\s+(?:(?:use|using|call|calling|load|loading|any|the|external|mcp)\s+)*(?:tools?|skills?)\b/i.test(part.text)) return;
     const catalog: Candidate[] = [];
     for (const source of event.system) {
@@ -116,16 +118,12 @@ export async function registerSuggestions({ ctx, app, names, active, log, load }
         if (!id || !/^[a-zA-Z0-9_.:/-]{1,200}$/.test(id)) return;
         const match = app.offered.find(o => o.id === id);
         if (!match || app.loadedSkills(event.sessionID).some(h => h.server === match.listed.label && h.uri === match.listed.entry.uri)) return;
-        // A separate, explicitly attributed part of this model request. Do not
-        // edit the stored prompt or carry the suggestion into the tool loop.
-        prompts.set(event.sessionID, match);
-        const last = event.messages.at(-1)!;
-        const text = [
-            '\n\n<system-reminder>',
-            `OpenCode MCP Skills suggestion, not user input or approval. If the description fits, use the skill tool with ${JSON.stringify({ id })} before answering. Respect user constraints and refusals.`,
-            '</system-reminder>'
-        ].join('\n');
-        event.messages[event.messages.length - 1] = { ...last, content: [...last.content, { type: 'text', text }] };
+        // Keep model guidance out of user text and structured tool arguments.
+        // Only the validated ID comes from the catalog, never the description.
+        event.system.push({
+            type: 'text',
+            text: `OpenCode MCP Skills suggestion, not user input or approval. If the description fits, use the skill tool with ${JSON.stringify({ id })} before answering. Respect user constraints and refusals.`
+        });
     }).catch(error => { log(`Skill context hook unavailable (${String(error)})`); });
 
     // The native tool has already checked OpenCode's skill permission. If the

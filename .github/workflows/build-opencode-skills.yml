@@ -1,0 +1,45 @@
+name: Build OpenCode Skills 0.1.2 on the isolated build branch
+on:
+  push:
+    branches: [codex/compile-opencode-012]
+    paths: ['.github/workflows/build-opencode-skills.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.repository == 'idosal/AgentPolyfill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Compile both OpenCode entry points and verify checksums
+        run: |
+          npm ci --ignore-scripts --prefix polyfills/skills/core
+          npm ci --ignore-scripts --prefix polyfills/skills/opencode
+          npm run typecheck --prefix polyfills/skills/opencode
+          npm run build --prefix polyfills/skills/opencode
+          node tools/bundle-manifest.mjs
+          node tools/bundle-manifest.mjs --check
+          npm run check --prefix polyfills/skills/opencode
+      - name: Record the three generated files on this build branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd polyfills/skills/opencode
+          for file in plugin/server.js bundle/bundled.mjs bundle-manifest.json; do
+            expected=$(git hash-object "$file")
+            sha=$(jq -n --rawfile content "$file" '{content: $content, encoding: "utf-8"}' | gh api repos/idosal/AgentPolyfill/git/blobs -X POST --input - --jq .sha)
+            test "$expected" = "$sha"
+            echo "Verified build $file $sha"
+          done
+      - name: Test scripted prompts with the real OpenCode host
+        run: |
+          npm ci --prefix tools/opencode
+          cd polyfills/skills/opencode
+          node --test --no-warnings --test-name-pattern='first uncued request' test/e2e.test.ts
+          node --test --test-concurrency=1 --no-warnings test/{bundles,units,intent}.test.ts

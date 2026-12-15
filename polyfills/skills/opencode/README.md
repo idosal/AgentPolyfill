@@ -121,9 +121,8 @@ alone, with the reason.
 - **Matching a task.** On a plain text prompt, the plugin compares words in
   the request with the names and descriptions in OpenCode's visible skill
   list. When one served skill clearly stands out, the plugin suggests its ID
-  in a separate, labeled text part alongside the question in the model
-  request. The saved prompt stays unchanged. The model decides whether to
-  use the skill.
+  in the system instructions for that request. The user's message stays
+  unchanged. The model decides whether to use the skill.
   The plugin sends no prompt text to the MCP servers. It skips suggestions
   when the match is weak or ambiguous, or when OpenCode does not expose
   the skill list and tools. At startup, a prompt can wait up to 750 ms for
