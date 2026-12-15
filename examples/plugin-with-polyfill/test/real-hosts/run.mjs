@@ -6,11 +6,11 @@
 // A host is found on PATH or through its variable: CLAUDE_BIN, CODEX_BIN, COPILOT_BIN, HERMES_BIN, AGY_BIN,
 // MUSE_BIN, OPENCODE_BIN, and PI_TEST_CLI for Pi's cli.js. A host that isn't installed is skipped.
 // Each host runs in a scratch home with the network limited to this machine. No model, key or account is used.
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { here, repo, hash, json } from './common.mjs';
 
 const hosts = { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot', pi: 'pi', hermes: 'hermes', antigravity: 'agy', muse: 'muse', opencode: 'opencode' };
@@ -57,9 +57,28 @@ function mtimes() {
     }
     return entries;
 }
+// Host processes cannot fetch release assets. Let the regular installer
+// verify published helpers before entering isolation, then pass only those
+// files to the worker. The worker verifies the manifest again during setup.
+function prepareApps(root) {
+    const { files } = json(join(repo, 'polyfills/apps/claude-code/bundle-manifest.json'));
+    const helpers = files.filter(f => f.url);
+    if (helpers.some(f => !f.sha256)) return;
+    const plugin = join(root, 'prefetch');
+    mkdirSync(join(plugin, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(plugin, '.claude-plugin/plugin.json'), JSON.stringify({ name: 'prefetch', version: '1.0.0' }));
+    const local = process.env.AGENTPOLYFILL_TEST_ASSETS;
+    execFileSync(process.execPath, [join(here, '../../add-polyfill.cjs'), 'add', 'apps', '--plugin', plugin,
+        '--from', repo, '--host', 'claude-code', ...(local ? ['--assets', resolve(local)] : [])], { timeout: 300000 });
+    const assets = join(root, 'assets');
+    mkdirSync(assets);
+    for (const { to, url } of helpers) copyFileSync(join(plugin, 'vendor/apps', to), join(assets, basename(url)));
+    rmSync(plugin, { recursive: true, force: true });
+}
 async function check(host, bin) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'bundles-' + host + '-')));
     try {
+        if (host === 'claude-code' && !clock) prepareApps(root);
         const scratchHome = join(root, 'home'), temp = join(root, 'tmp');
         for (const dir of [scratchHome, temp]) mkdirSync(dir);
         const proxy = 'http://127.0.0.1:1';

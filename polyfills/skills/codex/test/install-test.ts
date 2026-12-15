@@ -65,7 +65,7 @@ describe('installed by Codex', () => {
         const { home, codexHome, tmp } = homes();
         const installed = join(codexHome, 'plugins', 'cache', 'agent-polyfill', 'mcp-skills', VERSION);
         const install = () => {
-            rmSync(installed, { recursive: true, force: true });
+            rmSync(installed, { recursive: true, force: true, maxRetries: 5 });
             cpSync(join(ROOT, 'mod'), installed, { recursive: true });
         };
         install();

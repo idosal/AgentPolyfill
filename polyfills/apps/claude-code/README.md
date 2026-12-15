@@ -137,7 +137,7 @@ or cells. Your clicks and keys go the other way.
 
 ### Servers shipped by plugins
 
-From version 0.1.7, an installed, enabled Claude Code plugin can supply an
+From version 0.1.8, an installed, enabled Claude Code plugin can supply an
 app without a second MCP configuration entry. Claude Code 2.1.332 reports
 the server as `plugin:<plugin>:<server>`. Its callable tools use
 `mcp__plugin_<plugin>_<server>__<tool>`. Use the first name in **Structured
@@ -357,8 +357,12 @@ crates and npm packages under their own licenses:
 
 ## Bundle Apps in another plugin
 
-From the AgentPolyfill checkout, run the following command once the matching
-Apps release has published its five helpers.
+Starting with Apps 0.1.8, the marketplace update pins five release helpers.
+After that update reaches the setup CLI, run `npx agentpolyfill add --auto`
+in the publisher plugin to detect app views from trusted local servers.
+Run `npx agentpolyfill doctor` to check that Apps appears with intact files.
+For remote servers or to select Apps explicitly from a checkout with the
+published helper hashes, run the following command.
 
 ```sh
 node examples/plugin-with-polyfill/add-polyfill.cjs --from . --plugin /path/to/plugin --host claude-code apps

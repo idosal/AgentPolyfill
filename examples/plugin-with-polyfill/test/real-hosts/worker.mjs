@@ -59,7 +59,8 @@ const c = { host, owner, clock: !!clockTest, root, bin, plugin, market, installe
     },
 };
 let installer = join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs');
-const setup = (...args) => command(process.execPath, [installer, ...args, '--from', repo, '--plugin', plugin, '--host', host]);
+const assets = existsSync(join(root, 'assets')) ? ['--assets', join(root, 'assets')] : [];
+const setup = (...args) => command(process.execPath, [installer, ...args, ...assets, '--from', repo, '--plugin', plugin, '--host', host]);
 function pack(dir) {
     const [archive] = JSON.parse(command('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', root], { cwd: dir }));
     return join(root, archive.filename);
@@ -73,7 +74,7 @@ function automatic() {
     const npmPlugin = ['pi', 'opencode'].includes(host);
     const flags = npmPlugin ? ['--probe-config', 'dev.json'] : [];
     const explicit = ['copilot', 'antigravity', 'opencode'].includes(host) ? ['--host', host] : [];
-    const output = command('npm', ['exec', '--offline', '--', 'agentpolyfill', 'add', '--auto', ...flags,
+    const output = command('npm', ['exec', '--offline', '--', 'agentpolyfill', 'add', '--auto', ...flags, ...assets,
         '--from', repo, '--plugin', plugin, ...explicit], { cwd: cli });
     const [report] = JSON.parse(command(process.execPath, [installer, 'doctor', '--json', '--plugin', plugin, '--host', host]));
     assert.deepEqual(report.bundles.map(b => b.form).sort(), [...c.families].sort(), output);

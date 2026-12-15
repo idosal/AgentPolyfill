@@ -513,10 +513,15 @@ command. The file run from `main` reads `main`.
 1. Set `version` in
    [`package.json`](examples/plugin-with-polyfill/package.json) and merge the
    change.
-2. Tag that commit `cli-v<version>` and push the tag.
+2. If Apps changed version, wait for the five-platform build on main and
+   merge its generated marketplace update first. Check that the Claude Code
+   Apps bundle manifest lists a SHA-256 and size for each helper. A CLI tag
+   permanently selects the setup files from its own commit.
+3. Tag the commit containing the final manifests `cli-v<version>` and push the tag.
    [`cli-release.yml`](.github/workflows/cli-release.yml) checks the tag
    against the version, runs the setup command's tests, writes the tag into
-   the package as `setupRef` and publishes with provenance. A version with a
+   the package as `setupRef`, installs that tarball in a fresh publisher,
+   verifies the five downloads and automatic refresh, and publishes with provenance. A version with a
    suffix, such as `0.2.0-beta.1`, is published as `next` and leaves `latest`
    where it is.
 

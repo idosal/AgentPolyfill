@@ -26,6 +26,12 @@ A run with no arguments offers the same guide on first setup and refreshes a con
 
 The npm package reads setup files from its release by default. Use `--from` for a local checkout, `--ref` to pin a tag, branch or commit, and `--no-ref` to clear the plugin's pin.
 
+For a bundled feature, ship the generated files with the publisher plugin.
+Users install that plugin once through their host. Copilot CLI loads plugin
+extensions with `--experimental`. Hermes requires permission before Events
+can start a turn. Use `/<plugin>-events` to see the permission command for
+the active profile.
+
 Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) for the host manifests and setup options. The [command's folder](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill) in the repository also has an example plugin for each host.
 
 
@@ -316,6 +322,10 @@ inventory before and after installing one standalone family per host, checks
 for duplicate registrations and unexpected publisher calls, and verifies
 removal. Identifier bytes count names only. A missing host is reported as
 skipped. Pass host names after `run.mjs` to limit the run.
+
+When the Claude Code Apps release is available, the runner verifies its
+helpers before starting the isolated host. Set `AGENTPOLYFILL_TEST_ASSETS`
+to a folder of downloaded release helpers for an offline run.
 
 To exercise an installed plugin over a real minute change, run the clock check on a machine with Claude Code, OpenCode 2.4 and loopback access.
 

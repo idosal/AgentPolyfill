@@ -16,7 +16,7 @@ export function prepare(c) {
     const key = 'sk-ant-local-inventory-fixture-only';
     Object.assign(process.env, { CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_TMPDIR: process.env.TMPDIR, TERM: 'xterm-256color', SHELL: '/bin/sh',
         ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: process.env.HTTP_PROXY, DISABLE_TELEMETRY: '1', API_RETRY_MAX: '0', USE_BUILTIN_RIPGREP: '0',
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' });
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', MCP_EVENTS_RUNTIME: process.execPath });
     write(join(config, '.claude.json'), { hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] },
         projects: { [project]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } } });
     c.validate(() => command(c.bin, ['plugin', 'validate', c.installed]));
@@ -28,6 +28,7 @@ export function prepare(c) {
     write(join(c.root, 'observer/hooks/inspect.ts'), `export const register = on => on('session.start', {}, async ($, e, next) => {
         const started = await next(e);
         let checkPublisher = ${c.auto};
+        let connecting = 0;
         const observe = async () => {
             const inventory = (await $.tool.list()).filter(t => t.name.startsWith('mcp__'));
             // Only count explicit flags. Older engines may omit isDeferred.
@@ -38,10 +39,12 @@ export function prepare(c) {
             if (checkPublisher && inventory.some(t => t.name === tool)) {
                 checkPublisher = false;
                 try {
-                    const result = await $.tool.call({ tool });
+                    const result = await $.mcp.call('orchard', 'list_event_types', {});
                     $.ui.log('BUNDLE_RESULT ' + JSON.stringify(result), { to: 'debug' });
                 } catch (error) {
-                    $.ui.log('BUNDLE_RESULT ' + String(error), { to: 'debug' });
+                    // The MCP connection can still be opening when the tool first appears.
+                    if (String(error).includes('no connected MCP tool') && connecting++ < 20) checkPublisher = true;
+                    else $.ui.log('BUNDLE_RESULT ' + String(error), { to: 'debug' });
                 }
             }
             $.clock.after(450, observe);
