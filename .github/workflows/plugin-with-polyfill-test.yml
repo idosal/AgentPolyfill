@@ -2,8 +2,7 @@
 # (examples/plugin-with-polyfill/<host>): the tests of the file each host's
 # plugin authors copy, and of the script that sets a plugin up for every host,
 # on Linux and macOS, on any change in the folder or in an adapter's bundle
-# manifest. They reach no network
-# beyond installing the pinned hosts, and take a few seconds each.
+# manifest. Real host sessions use local publishers and isolated profiles.
 
 name: "plugin-with-polyfill: tests"
 
@@ -70,6 +69,21 @@ jobs:
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
         run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Check installation, full-plugin takeover and recovery in Claude Code and OpenCode
+        if: runner.os == 'macOS'
+        env:
+          POLYFILL_BENCHMARK_JSON: ${{ runner.temp }}/host-inventories.json
+        run: |
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const results = JSON.parse(readFileSync(process.env.POLYFILL_BENCHMARK_JSON, 'utf8'));
+          for (const host of ['claude-code', 'opencode']) {
+            if (!results.some(row => row.host === host && row.outcome === 'passed')) throw Error(host + ' did not pass');
+          }
+          JS
 
   benchmark:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
