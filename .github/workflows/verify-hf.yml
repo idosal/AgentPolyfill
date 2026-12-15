@@ -22,7 +22,7 @@ jobs:
       - run: |
           case "${{ matrix.host }}" in
             opencode) npm ci --prefix tools/opencode --no-audit --no-fund ;;
-            claude-code) npm install -g @anthropic-ai/claude-code@2.1.332 ;;
+            claude-code) npm install -g @anthropic-ai/claude-code@latest ;;
             copilot) npm install -g @github/copilot@1.0.115 ;;
           esac
           git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git acedd08a5b2092ed87d430bb8089814e16fbd7c3

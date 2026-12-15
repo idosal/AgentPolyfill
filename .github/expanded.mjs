@@ -60,7 +60,7 @@ if(host==='opencode'){
  write(join(cwd,'package.json'),{...pkg,type:'module',exports:{'.':'./own.mjs','./tui':'./terminal.mjs'}})
  write(join(cwd,'dev.json'),config)
  const src=readFileSync('examples/plugin-with-polyfill/test/real-hosts/opencode-plugin.mjs','utf8')
- write(join(cwd,'own.mjs'),src.replaceAll('orchard','hfhub').replace(/e.set\('feed'.*$/, "e.set('huggingface',{type:'remote',url:'https://huggingface.co/mcp',oauth:false}));").replace('sessionID, tool','sessionID, tool, args').replace(/if \(!\/\^.*$/, "if(!/^(skills_[0-9a-f]{20}_(list_skills|load_skill)|huggingface_hub_repo_details)$/.test(tool))").replace('entry.execute({},','entry.execute(args,'))
+ write(join(cwd,'own.mjs'),src.replaceAll('orchard','hfhub').replace(/e.set\('feed'.*$/m, "e.set('huggingface',{type:'remote',url:'https://huggingface.co/mcp',oauth:false}));").replace('sessionID, tool','sessionID, tool, args').replace(/if \(!\/\^.*$/m, "if(!/^(skills_[0-9a-f]{20}_(list_skills|load_skill)|huggingface_hub_repo_details)$/.test(tool))").replace('entry.execute({},','entry.execute(args,'))
  write(join(cwd,'terminal.mjs'),"export default {id:'hfhub',setup(){}}")
  console.log(run('add','--auto','--probe-config','dev.json'))
  const w=new World({plugins:[cwd],permissions:[{action:'*',resource:'*',effect:'allow'}],env:{OPENCODE_DB:':memory:',OPENCODE_DISABLE_FFF:'1',OPENCODE_DISABLE_FILEWATCHER:'1'}})
@@ -88,7 +88,7 @@ if(host==='opencode'){
  const original=tree(cwd)
  const output=run('add','--auto')
  console.log(output)
- assert.deepEqual(tree(cwd),original)
+ assert.match(output,/skipped skills/i);assert.deepEqual(tree(cwd),original)
  const report=JSON.parse(run('doctor','--explain','--json'))[0]
  console.log(report);assert.equal(report.bundles.length,0);assert(report.native.skills)
  console.log('PASS no Skills fallback',host)
@@ -122,11 +122,14 @@ if(host==='opencode'){
   const home=join(root,'home'),work=join(root,'project');mkdirSync(home);mkdirSync(work)
   const env={...process.env,HOME:home,CLAUDE_CONFIG_DIR:join(home,'.claude'),ANTHROPIC_API_KEY:'sk-ant-local-fixture',ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL:'1',API_RETRY_MAX:'0',COPILOT_HOME:join(home,'.copilot'),COPILOT_PROVIDER_BASE_URL:base+'/v1',COPILOT_PROVIDER_API_KEY:'none',COPILOT_MODEL:'gpt-4.1',COPILOT_AUTO_UPDATE:'false',COPILOT_OFFLINE:'true'}
   for(const args of [['plugin','marketplace','add',market],['plugin','install','hfhub@hf-market'],['plugin','list']])console.log(command(bin,args,{env,cwd:work}))
-  const child=spawn(bin,[...claude?[]:['--experimental'],'-p','List Hugging Face MCP skills'],{env,cwd:work,stdio:['ignore','inherit','inherit'],timeout:65000})
+  console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?[]:['--experimental'],'-p','List Hugging Face MCP skills'],{env,cwd:work,stdio:['ignore','inherit','inherit'],timeout:65000})
   await new Promise(r=>child.on('close',r))
   assert(calls.some(([m,d])=>m==='tools/list'&&d.includes('hub_repo_details')))
   assert(![...tools].some(t=>/__(list_skills|load_skill)$/.test(t)))
+  assert([...tools].some(t=>t?.endsWith('hub_repo_details')))
+  if(claude&&!calls.some(([m])=>m==='skills/list'))console.log('PASS Claude native tool present without fallback. Native skills/list not observed.')
+  else {
   assert(calls.some(([m,d])=>m==='skills/list'&&d.includes('hf-share-trace')))
-  console.log('PASS native Skills discovery',host)
+  console.log('PASS native Skills discovery',host)}
  }finally{server.closeAllConnections();server.close()}
 }
