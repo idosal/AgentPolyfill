@@ -79,9 +79,10 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
     type View = { task?: string; id: string; server: string; tool: string; input: unknown; result: unknown; config: string; session: string; native: NonNullable<ReturnType<typeof nativeBridge.take>> };
     const history = new Map<string, View>();
     let last: string | undefined;
-    const validResult = (item: View, ctx: ExtensionContext) => history.get(item.id) === item && item.native.current() &&
+    const sameOrigin = (item: View, ctx: ExtensionContext) => item.native.current() &&
         item.session === ctx.sessionManager.getSessionId() && JSON.stringify(snapshot(item.server, ctx)) === item.config &&
         item.native.matchesConfig(snapshot(item.server, ctx)?.config, ctx.isProjectTrusted());
+    const validResult = (item: View, ctx: ExtensionContext) => history.get(item.id) === item && sameOrigin(item, ctx);
     let controller: AbortController | undefined;
     const remember = (native: NonNullable<ReturnType<typeof nativeBridge.take>>, ctx: ExtensionContext) => {
         const config = snapshot(native.server, ctx);
@@ -249,6 +250,8 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                     try { return new URL(config.config.url as string).origin; } catch { return 'https://unresolved.invalid'; }
                 })()} : {command:'stdio'};
                 const renderer = openRenderer({ ...item, helper, onChild:lifetime && track, config:policyConfig, native:item.native, theme, trueColor, kittyGraphics:protocol === 'kitty', modes:true, images:ctx.model?.input.includes('image'), isCurrent:valid,
+                    // A cancelled call is removed from history immediately. Only the open view gets its terminal notice.
+                    canNotifyCancellation:() => !active.signal.aborted && sameOrigin(item, ctx),
                     hover:tui.mode === 'fullscreen', onRequest: actions.request,
                     onLog: (line: string) => { logs.push(line); if (logs.length > 50) logs.shift(); },
                     audit: (method: string) => {

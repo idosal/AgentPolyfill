@@ -6,7 +6,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { prepareGroup } from '../src/bundle-store.ts';
 import { DEFAULT_TOOL_NAMES } from '../../core/src/identity.ts';
-import { choose, FakeCodex, FIXTURE, idOf, newThread, ROOT, temp, waitFor, world } from './harness.ts';
+import { choose, FakeCodex, FIXTURE, TEST_PATH, idOf, newThread, ROOT, temp, waitFor, world } from './harness.ts';
 
 type Json = Record<string, unknown>;
 const json = (file: string, value: unknown) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(value)); };
@@ -387,7 +387,7 @@ async function pairedInstallation(t: TestContext) {
         row.transport = { type: 'stdio', env_vars: [], ...doc.mcpServers[row.name], cwd: root };
     }
     json(join(x.home, 'rows.json'), x.rows);
-    const start = (more = {}) => x.open('alpha', { PATH: x.home + delimiter + dirname(process.execPath), MCP_TASKS_CODEX_BIN: bin, ...launch, ...more });
+    const start = (more = {}) => x.open('alpha', { PATH: x.home + delimiter + TEST_PATH, MCP_TASKS_CODEX_BIN: bin, ...launch, ...more });
     return { ...x, start, doc, mcp };
 }
 

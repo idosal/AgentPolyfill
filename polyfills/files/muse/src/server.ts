@@ -87,21 +87,25 @@ const closed = serve({
         if (snapshot.off) return Promise.resolve({ text: 'mcp-files was turned off. Nothing was called.', isError: true });
         const server = String(args.server);
         const bound = binding(snapshot, server);
-        let ready: number | undefined;
+        // A typed approval belongs to this invocation. The file client checks policy
+        // repeatedly before dispatch, but only the approval step may spend the permit.
+        let approved = false;
+        const policy = () => {
+            const last = policyNow();
+            if (last.off) return 'off';
+            return binding(last, server) === bound ? 'current' : 'changed';
+        };
         let fileBinding = '';
         return app.call(name, args, {
             ...ctx, cwd: process.cwd(), prepared: plan => { fileBinding = plan.binding; },
-            serverAllowed: () => session !== undefined && ready !== undefined && consume(base, session, ready, () => {
-                const last = policyNow();
-                if (last.off) return 'off';
-                return binding(last, server) === bound ? 'current' : 'changed';
-            }),
+            serverAllowed: () => approved && policy() === 'current',
             ask: async (message) => {
                 // A secret remembered from an earlier result's download is never shown, nor stored with the question.
                 if (app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };
                 const r = askTyped(base, session, server, String(args.tool), message, bound + fileBinding, { sending: !!fileBinding });
                 if ('ready' in r) {
-                    ready = r.ready;
+                    approved = session !== undefined && consume(base, session, r.ready, policy);
+                    if (!approved) return { unavailable: 'the typed approval is no longer valid' };
                     return { action: 'accept', content: { decision: 'call' } };
                 }
                 if ('unavailable' in r) return r;

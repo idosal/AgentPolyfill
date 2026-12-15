@@ -210,7 +210,9 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         const id = ctx.sessionManager.getSessionId();
         log(`mcp-events ${VERSION} for Pi started in session ${id.slice(0, 8)}`);
         const trusted = ctx.isProjectTrusted();
-        const table = owner ? owner.table() : readPiServers({ env, cwd: ctx.cwd, trusted, registered: pi.getMcpServers() });
+        // Bind discovery and watch adoption to the same host inventory.
+        const registered = owner ? [] : pi.getMcpServers();
+        const table = owner ? owner.table() : readPiServers({ env, cwd: ctx.cwd, trusted, registered });
         secrets.add(env.MCP_EVENTS_RELAY_ACCESS_KEY, readRelaySettings(env)?.accessKey);
         for (const cfg of Object.values(table.servers)) {
             if (isHttp(cfg)) {
@@ -242,7 +244,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         if (!owner) {
             try {
                 takeOverWatches(id, { host: 'pi', base, bundled: join(base, 'bundled'), servers: table.servers,
-                    origins: piOrigins({ env, cwd: ctx.cwd, trusted, registered: pi.getMcpServers() }),
+                    origins: piOrigins({ env, cwd: ctx.cwd, trusted, registered }),
                     allowed: key => saved(join(agentDir(env), eventsFamily.names.choices, key, 'choice')) !== false });
             } catch { log('Could not import watches from the bundled installation.'); }
         }

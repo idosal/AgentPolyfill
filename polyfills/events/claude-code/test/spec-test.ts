@@ -224,6 +224,40 @@ function rig(o: { mode: Watch['mode']; cursor?: string | null; stdio?: boolean; 
     return { m, conn, streams, polls, pollTimes, spool, lists: () => lists, answer: (...a: (() => unknown)[]) => void (pollAnswers = a), watch: () => m.watches[0] };
 }
 
+test('new watches share a reconnect and use only its refreshed event catalog', async () => {
+    const r = rig({ mode: 'poll' });
+    r.m.watches.length = 0;
+    r.m.project.save();
+    r.conn.connected = false;
+    r.conn.eventTypes = [];
+    let connects = 0, lists = 0;
+    let release!: () => void;
+    const catalog = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(r.conn, {
+        async connect() { connects++; r.conn.connected = true; },
+        async list() {
+            lists++;
+            await catalog;
+            r.conn.eventTypes = [{ name: 'new', delivery: ['poll'], headers: [] }];
+        }
+    });
+    try {
+        assert.ok(r.m.start());
+        const next = r.m.add({ server: 's', event: 'new' });
+        await until(() => lists === 1);
+        const stale = assert.rejects(r.m.add({ server: 's', event: 'x' }), /It has: new/);
+        release();
+        await stale;
+        assert.equal((await next).event, 'new');
+        assert.equal(connects, 1);
+        assert.equal(lists, 1);
+        assert.equal(r.m.watches.length, 1);
+    } finally {
+        release();
+        await r.m.stop();
+    }
+});
+
 describe('cursors', () => {
     test('an absent cursor is a null cursor: there is nothing to resume from, and the next request says so', async () => {
         const r = rig({ mode: 'push', cursor: 'c0' });

@@ -3,7 +3,7 @@
 
 // polyfills/ard/antigravity/src/bundled.ts
 import { realpathSync as realpathSync5 } from "node:fs";
-import { dirname as dirname8, join as join15, sep as sep3 } from "node:path";
+import { dirname as dirname9, join as join16, sep as sep3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // polyfills/server-cards/antigravity/src/antigravity.ts
@@ -1300,6 +1300,8 @@ import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 
 // polyfills/events/core/src/bundle/settings.ts
+import { createHash as createHash3 } from "node:crypto";
+import { basename, dirname as dirname3, join as join4 } from "node:path";
 import { closeSync as closeSync2, constants, fstatSync as fstatSync2, lstatSync, openSync as openSync2, readSync as readSync2 } from "node:fs";
 
 // polyfills/events/core/src/bundle/object.ts
@@ -1320,8 +1322,7 @@ function parseSettings(value, defaults) {
   }
   return { ask: true, combine: false };
 }
-function readBundle(file2) {
-  const limit = 16384;
+function readBundle(file2, limit = 16384) {
   try {
     if (!lstatSync(file2).isFile()) return null;
   } catch (error) {
@@ -1352,6 +1353,101 @@ function readBundle(file2) {
 function readSettings(file2, defaults) {
   return parseSettings(readBundle(file2), defaults);
 }
+var LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "uv.lock", "poetry.lock"];
+function declarations(root) {
+  const cache = /* @__PURE__ */ new Map();
+  function load(file2) {
+    if (cache.has(file2)) return cache.get(file2);
+    if (!/^[a-zA-Z0-9_.@/ -]+\.json$/i.test(file2) || cache.size >= 32) return;
+    let path = root;
+    for (const part of file2.split("/")) {
+      if (!part || part === "." || part === "..") return;
+      path = join4(path, part);
+      if (lstatSync(path).isSymbolicLink()) return;
+    }
+    const doc = readBundle(path, 1024 * 1024);
+    cache.set(file2, doc);
+    return doc;
+  }
+  return (source, name, hash) => {
+    if (typeof source !== "string") return false;
+    try {
+      let file2 = source;
+      if (source === "@codex") {
+        const manifest = load(".codex-plugin/plugin.json");
+        if (!plainObject(manifest)) return false;
+        const pointer = manifest.mcpServers ?? ".mcp.json";
+        if (typeof pointer !== "string") return false;
+        file2 = pointer.replace(/^\.\//, "");
+      }
+      const doc = load(file2);
+      if (!plainObject(doc)) return false;
+      const table = doc.mcpServers ?? doc;
+      const rows = plainObject(doc.capabilities) ? doc.capabilities.mcpServers : void 0;
+      const selected = Array.isArray(rows) ? rows.filter((row) => plainObject(row) && row.id === name) : plainObject(table) && Object.hasOwn(table, name) ? [table[name]] : [];
+      return selected.length === 1 && plainObject(selected[0]) && createHash3("sha256").update(JSON.stringify([name, selected[0]])).digest("hex") === hash;
+    } catch {
+      return false;
+    }
+  };
+}
+function currentExclusions(file2, hint, entries) {
+  const now = Date.now();
+  if (!plainObject(hint) || typeof hint.expiresAt !== "number" || !Number.isSafeInteger(hint.expiresAt) || hint.expiresAt <= now || hint.expiresAt > now + 7 * 864e5 || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32) return [];
+  const parent = dirname3(dirname3(file2));
+  if (!["lib", "vendor"].includes(basename(parent))) return [];
+  const root = dirname3(parent);
+  const matchesDeclaration = declarations(root);
+  const inputs = hint.inputs;
+  if (hint.version !== void 0) {
+    if (hint.version !== 2 || !Array.isArray(hint.byServer)) return [];
+    for (const name of LOCKFILES) {
+      try {
+        if (lstatSync(join4(root, name), { throwIfNoEntry: false }) && !inputs.some((row) => Array.isArray(row) && row[0] === name)) return [];
+      } catch {
+        return [];
+      }
+    }
+  }
+  let budget = 8 * 1024 * 1024;
+  const checked = hint.inputs.map((input) => {
+    try {
+      if (!Array.isArray(input) || input.length !== 2 || typeof input[0] !== "string" || !/^[a-zA-Z0-9_.@/ -]+$/.test(input[0]) || !/\.(?:[cm]?js|[cm]?ts|py|rb|sh|json|yaml|lock)$/i.test(input[0])) return false;
+      let path = dirname3(parent);
+      for (const part of input[0].split("/")) {
+        if (!part || part === "." || part === "..") return false;
+        path = join4(path, part);
+        if (lstatSync(path).isSymbolicLink()) return false;
+      }
+      const fd = openSync2(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync2(fd);
+        if (!stat.isFile() || stat.size > budget) return false;
+        budget -= stat.size;
+        const hash = createHash3("sha256"), buf = Buffer.allocUnsafe(65536);
+        for (let remaining = stat.size; remaining > 0; ) {
+          const n = readSync2(fd, buf, 0, Math.min(buf.length, remaining), null);
+          if (!n) return false;
+          hash.update(buf.subarray(0, n));
+          remaining -= n;
+        }
+        if (hash.digest("hex") !== input[1]) return false;
+      } finally {
+        closeSync2(fd);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (!Object.hasOwn(hint, "byServer")) return checked.every(Boolean) ? entries : [];
+  if (!Array.isArray(hint.byServer)) return [];
+  const matches = /* @__PURE__ */ new Set();
+  for (const pair of hint.byServer) {
+    if (Array.isArray(pair) && pair.length === (hint.version ? 4 : 2) && typeof pair[0] === "string" && Array.isArray(pair[1]) && pair[1].length && pair[1].length <= 32 && pair[1].every((i) => Number.isInteger(i) && checked[i] === true) && (!hint.version || matchesDeclaration(pair[2], pair[0], pair[3]))) matches.add(pair[0]);
+  }
+  return entries.filter((name) => matches.has(name));
+}
 function readList(file2, key, limit) {
   const value = readBundle(file2);
   if (!plainObject(value) || !Object.hasOwn(value, key)) return [];
@@ -1362,7 +1458,7 @@ function readList(file2, key, limit) {
     if (typeof entry !== "string" || !entry || [...entry].length > 2048 || new RegExp("\\p{Cc}", "u").test(entry) || seen.has(entry)) return [];
     seen.add(entry);
   }
-  return entries;
+  return key === "skipServers" && Object.hasOwn(value, "autoDiscovery") ? currentExclusions(file2, value.autoDiscovery, entries) : entries;
 }
 
 // polyfills/events/codex/src/bundle-kit/choice.ts
@@ -1385,6 +1481,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
   let opening;
   let canAsk = false;
   let visible = true;
+  let stopWatching;
   let modernForm = false;
   const forms = /* @__PURE__ */ new Map();
   const send = (m, flushed) => {
@@ -1395,11 +1492,18 @@ function serve(o, input = process.stdin, output = process.stdout) {
       close();
     }
   };
+  const updateVisibility = (show) => {
+    if (visible !== show) {
+      visible = show;
+      send({ method: "notifications/tools/list_changed" });
+    }
+  };
   const reply = (id, result) => send({ id, result });
   const error = (id, code2, message) => send({ id, error: { code: code2, message } });
   const close = () => {
     if (closed) return;
     closed = true;
+    stopWatching?.();
     for (const form of forms.values()) form.finish();
     o.onClose();
   };
@@ -1436,7 +1540,8 @@ function serve(o, input = process.stdin, output = process.stdout) {
     if (method === "initialize" && o.initialize && !opening) {
       const select = o.initialize;
       const client = isObject4(params.clientInfo) ? params.clientInfo.name : void 0;
-      opening = Promise.resolve().then(() => select(client)).then((selected) => {
+      const capabilities = isObject4(params.capabilities) ? params.capabilities : {};
+      opening = Promise.resolve().then(() => select(client, capabilities)).then((selected) => {
         o = selected;
         if (closed) o.onClose();
       });
@@ -1456,8 +1561,9 @@ function serve(o, input = process.stdin, output = process.stdout) {
         const elicitation = isObject4(params.capabilities) && params.capabilities.elicitation;
         canAsk = isObject4(elicitation) && (isObject4(elicitation.form) || !Object.keys(elicitation).length);
         modernForm = version2 >= "2025-11-25";
+        stopWatching ??= o.watchVisibility?.(updateVisibility);
         o.onToolsChanged?.(() => send({ method: "notifications/tools/list_changed" }));
-        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
+        return reply(m.id, { protocolVersion: version2, capabilities: { tools: { listChanged: !!(o.sessionStart || o.onToolsChanged || o.watchVisibility) } }, serverInfo: { name: o.name, title: o.title, version: o.version }, instructions: o.instructions });
       }
       case "ping":
         return reply(m.id, {});
@@ -1471,13 +1577,7 @@ function serve(o, input = process.stdin, output = process.stdout) {
         let notice;
         try {
           if (name === "events_session_start" && o.sessionStart) {
-            const update = (show) => {
-              if (visible !== show) {
-                visible = show;
-                send({ method: "notifications/tools/list_changed" });
-              }
-            };
-            void o.sessionStart(meta).then(update, () => update(false));
+            void o.sessionStart(meta).then(updateVisibility, () => updateVisibility(false));
             r = { text: "" };
           } else {
             r = await o.call(name, args, meta, canAsk ? (message, confirm) => ask(m.id, message, confirm) : void 0, (text) => {
@@ -1544,12 +1644,12 @@ var bundleHost = {
 
 // polyfills/events/antigravity/src/bundle-kit/index.ts
 import { existsSync as existsSync8 } from "node:fs";
-import { dirname as dirname7, join as join13 } from "node:path";
+import { dirname as dirname8, join as join14 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/choice.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { mkdirSync as mkdirSync6, readFileSync as readFileSync6, rmSync as rmSync2 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { setTimeout as delay3 } from "node:timers/promises";
 
 // polyfills/ard/antigravity/src/fixed-ask.ts
@@ -1634,14 +1734,14 @@ function elect(copies) {
 
 // polyfills/events/core/src/bundle/claims.ts
 import { execFileSync } from "node:child_process";
-import { createHash as createHash4, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID3 } from "node:crypto";
 import { lstatSync as lstatSync2, mkdirSync as mkdirSync5, readFileSync as readFileSync5, renameSync as renameSync4, writeFileSync as writeFileSync4 } from "node:fs";
-import { isAbsolute, join as join5 } from "node:path";
+import { isAbsolute, join as join6 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 
 // polyfills/events/core/src/bundle/process.ts
 import { execFile } from "node:child_process";
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { readFileSync as readFileSync4 } from "node:fs";
 import { promisify } from "node:util";
 var run = promisify(execFile);
@@ -1663,7 +1763,7 @@ async function startTime(pid) {
   } catch {
     return null;
   }
-  return value ? createHash3("sha256").update(value).digest("hex") : null;
+  return value ? createHash4("sha256").update(value).digest("hex") : null;
 }
 var selfStart;
 function processStart(pid) {
@@ -1684,7 +1784,7 @@ async function live({ pid, start: start3 }) {
 // polyfills/events/core/src/bundle/session-lock.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { mkdirSync as mkdirSync4, readdirSync as readdirSync3, renameSync as renameSync3, rmdirSync as rmdirSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 var markerPattern = /^(\d+)\.(unknown|[a-f0-9]{64})\.[a-f0-9-]{36}$/;
 var code = (error) => error.code;
@@ -1694,7 +1794,7 @@ async function abandoned(marker) {
 }
 function remove(dir, marker) {
   try {
-    unlinkSync2(join4(dir, marker));
+    unlinkSync2(join5(dir, marker));
   } catch (error) {
     if (code(error) !== "ENOENT") throw error;
   }
@@ -1706,17 +1806,17 @@ function remove(dir, marker) {
 }
 async function sweepStages(dir) {
   for (const entry of readdirSync3(dir)) {
-    if (entry.startsWith("stage-") && await abandoned(entry.slice(6))) remove(join4(dir, entry), entry.slice(6));
+    if (entry.startsWith("stage-") && await abandoned(entry.slice(6))) remove(join5(dir, entry), entry.slice(6));
   }
 }
 async function withWriter(dir, change) {
   const marker = process.pid + "." + (await processStart(process.pid) ?? "unknown") + "." + randomUUID2();
-  const stage = join4(dir, "stage-" + marker);
-  const lock = join4(dir, "writer");
+  const stage = join5(dir, "stage-" + marker);
+  const lock = join5(dir, "writer");
   mkdirSync4(stage, { mode: 448 });
   let owned = stage;
   try {
-    writeFileSync3(join4(stage, marker), "", { mode: 384, flag: "wx" });
+    writeFileSync3(join5(stage, marker), "", { mode: 384, flag: "wx" });
     const deadline = performance.now() + 3e3;
     for (; ; ) {
       try {
@@ -1737,7 +1837,7 @@ async function withWriter(dir, change) {
       if (performance.now() >= deadline) throw Error("Timed out waiting for the session claim writer.");
       await delay(8);
     }
-    return await change(join4(lock, marker));
+    return await change(join5(lock, marker));
   } finally {
     remove(owned, marker);
   }
@@ -1779,10 +1879,10 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
   if (!Number.isInteger(hostPid) || hostPid < 1 || hostPid > 2147483647) throw Error("Invalid host PID.");
   mkdirSync5(directory, { mode: 448, recursive: true });
   requirePrivate(directory, label);
-  const dir = join5(directory, "session-" + createHash4("sha256").update(session, "utf16le").digest("hex"));
+  const dir = join6(directory, "session-" + createHash5("sha256").update(session, "utf16le").digest("hex"));
   mkdirSync5(dir, { mode: 448, recursive: true });
   requirePrivate(dir, label);
-  const file2 = join5(dir, "claims.json");
+  const file2 = join6(dir, "claims.json");
   const instance = randomUUID3();
   const hostStart = processStart(hostPid);
   function checkDirectory() {
@@ -1867,7 +1967,7 @@ function createClaimStore({ directory, session, hostPid, holder, label = "Events
 // polyfills/events/antigravity/src/bundle-kit/choice.ts
 function file(base, owner) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner)) throw Error("Invalid plugin name.");
-  return join6(base, "choices", owner + ".json");
+  return join7(base, "choices", owner + ".json");
 }
 function saved(base, owner, unreadable) {
   try {
@@ -1886,9 +1986,9 @@ function choices(options, host2) {
   async function change(base, owner, fn) {
     const path = file(base, owner);
     const until = Date.now() + 3e3;
-    mkdirSync6(join6(base, "choices"), { mode: 448, recursive: true });
+    mkdirSync6(join7(base, "choices"), { mode: 448, recursive: true });
     if (!process.getuid) {
-      const dir = join6(base, "choices", owner);
+      const dir = join7(base, "choices", owner);
       const lock2 = host2.localLock(dir, family2.label + " preference");
       while (!lock2.claim(owner).owner) {
         if (Date.now() > until) throw Error("Preference is busy.");
@@ -1900,7 +2000,7 @@ function choices(options, host2) {
         lock2.release();
       }
     }
-    const lock = createClaimStore({ directory: join6(base, "choice-lock"), session: owner, hostPid: process.pid, holder: owner, label: family2.label });
+    const lock = createClaimStore({ directory: join7(base, "choice-lock"), session: owner, hostPid: process.pid, holder: owner, label: family2.label });
     while (!await lock.take("write")) {
       if (Date.now() > until) throw Error("Preference is busy.");
       await delay3(20);
@@ -1957,16 +2057,16 @@ To choose again later, run ${choiceCommand(entry, "reset")}`;
 
 // polyfills/events/antigravity/src/bundle-kit/choice-cli.ts
 import { existsSync as existsSync6 } from "node:fs";
-import { dirname as dirname6, join as join11 } from "node:path";
+import { dirname as dirname7, join as join12 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/hooks.ts
 import { existsSync as existsSync5, lstatSync as lstatSync4, mkdirSync as mkdirSync7, readdirSync as readdirSync4, realpathSync as realpathSync3, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
-import { dirname as dirname5, isAbsolute as isAbsolute3, join as join10 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute3, join as join11 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/inventory.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
 import { existsSync as existsSync3, lstatSync as lstatSync3, readFileSync as readFileSync7, realpathSync, statSync as statSync4 } from "node:fs";
-import { basename, delimiter, dirname as dirname3, isAbsolute as isAbsolute2, join as join7, relative, resolve as resolve3, sep } from "node:path";
+import { basename as basename2, delimiter, dirname as dirname4, isAbsolute as isAbsolute2, join as join8, relative, resolve as resolve3, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 var inside = (root, path) => {
@@ -1995,7 +2095,7 @@ function argument(value, root, cwd) {
   }
   if (/[${}~\\]/.test(raw) || raw.split("/").includes("..")) throw Error();
   if (/^https?:\/\/\S+$/.test(raw)) return value;
-  if (raw.includes("/") || raw && lstatSync3(join7(cwd, raw), { throwIfNoEntry: false })) {
+  if (raw.includes("/") || raw && lstatSync3(join8(cwd, raw), { throwIfNoEntry: false })) {
     confined(root, resolve3(cwd, raw));
   }
   return value;
@@ -2024,8 +2124,8 @@ function portable(v, root, name, self, env) {
   const childEnv = Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, expand(value)]));
   childEnv.PLUGIN_ROOT = root;
   if (env.PLUGIN_DATA) {
-    if (!isAbsolute2(env.PLUGIN_DATA) || basename(env.PLUGIN_DATA) !== self || basename(dirname3(env.PLUGIN_DATA)) !== "plugin_data") return;
-    childEnv.PLUGIN_DATA = join7(dirname3(env.PLUGIN_DATA), name);
+    if (!isAbsolute2(env.PLUGIN_DATA) || basename2(env.PLUGIN_DATA) !== self || basename2(dirname4(env.PLUGIN_DATA)) !== "plugin_data") return;
+    childEnv.PLUGIN_DATA = join8(dirname4(env.PLUGIN_DATA), name);
   }
   return { ...v, command, cwd: dir, args: args.map(expand), env: childEnv };
 }
@@ -2039,8 +2139,8 @@ function transport(v, base) {
   return [v.serverUrl ?? v.url, v.headers ?? {}];
 }
 function manifestAt(root, workspace = false) {
-  const file2 = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync3(join7(root, f), { throwIfNoEntry: false }));
-  if (!file2 || workspace && realpathSync(join7(root, file2)) !== join7(root, file2)) return;
+  const file2 = [".antigravity-plugin/plugin.json", ".gemini-plugin/plugin.json", "plugin.json"].find((f) => lstatSync3(join8(root, f), { throwIfNoEntry: false }));
+  if (!file2 || workspace && realpathSync(join8(root, file2)) !== join8(root, file2)) return;
   return readObject(root, file2, workspace ? 65536 : void 0);
 }
 function enabled(manifest, choice2) {
@@ -2050,7 +2150,7 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
   try {
     if (realpathSync(root) !== root) return false;
     const manifest = manifestAt(root, workspace);
-    return manifest?.name === fullName && enabled(manifest, switches[basename(root)]);
+    return manifest?.name === fullName && enabled(manifest, switches[basename2(root)]);
   } catch {
     return false;
   }
@@ -2066,17 +2166,17 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
   };
   let source = location;
   try {
-    const config = realpathSync(dirname3(file2));
+    const config = realpathSync(dirname4(file2));
     const installs = confined(config, "plugins");
-    if (installs !== join7(config, "plugins")) return fail(location);
+    if (installs !== join8(config, "plugins")) return fail(location);
     source = policyFile;
-    const policy2 = existsSync3(join7(config, "config.json")) ? readObject(config, "config.json") : {};
+    const policy2 = existsSync3(join8(config, "config.json")) ? readObject(config, "config.json") : {};
     const switches = policy2.plugins === void 0 ? {} : policy2.plugins;
     if (!object(switches)) return fail(policyFile);
     source = listing;
     const exe = process.platform === "win32" ? "agy.exe" : "agy";
-    const dirs = [...(env.PATH ?? "").split(delimiter), join7(dirname3(dirname3(config)), ".local", "bin")];
-    const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join7(dir, exe)).find((path) => existsSync3(path) && !inside(installs, realpathSync(path)));
+    const dirs = [...(env.PATH ?? "").split(delimiter), join8(dirname4(dirname4(config)), ".local", "bin")];
+    const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join8(dir, exe)).find((path) => existsSync3(path) && !inside(installs, realpathSync(path)));
     if (!cli) return fail(listing);
     const rows = JSON.parse(execFileSync2(cli, ["plugin", "list", "--json"], {
       cwd: config,
@@ -2092,7 +2192,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
     const held = Object.values(personal ?? {}).filter(object).map((v) => transport(v, config));
     const plugins = [];
-    let full = !counts.has(fullName) && enabledFullInstallation(join7(installs, fullName), switches, fullName);
+    let full = !counts.has(fullName) && enabledFullInstallation(join8(installs, fullName), switches, fullName);
     let ownerDisabled = false;
     let ownerFailure = ownerRow;
     for (const row of rows) {
@@ -2102,7 +2202,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
       if (typeof path !== "string" || !isAbsolute2(path) || !Array.isArray(mcpServers)) continue;
       try {
         const root = realpathSync(path);
-        if (root !== join7(installs, name)) continue;
+        if (root !== join8(installs, name)) continue;
         if (name === self) ownerFailure = `cannot confirm ${name} in its plugin.json, so run agy plugin validate --strict on the installed plugin directory.`;
         const manifest = manifestAt(root);
         if (!manifest) continue;
@@ -2159,10 +2259,10 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
 
 // polyfills/events/antigravity/src/bundle-kit/view.ts
 import { existsSync as existsSync4, readFileSync as readFileSync9, realpathSync as realpathSync2, statSync as statSync5 } from "node:fs";
-import { dirname as dirname4, join as join9, relative as relative2, sep as sep2 } from "node:path";
+import { dirname as dirname5, join as join10, relative as relative2, sep as sep2 } from "node:path";
 
 // polyfills/events/antigravity/src/bundle-kit/claims.ts
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 function sharedClaims(label, directory, session, owner, hostPid = process.pid) {
   try {
     return createClaimStore({ directory, session, holder: owner, hostPid, label });
@@ -2181,7 +2281,7 @@ async function claimOwners(store, owner, copies, waitMs = 1e3) {
   }
   return { owners, store };
 }
-var ownerBase = (base, owner) => join8(base, "owners", owner);
+var ownerBase = (base, owner) => join9(base, "owners", owner);
 
 // polyfills/events/antigravity/src/bundle-kit/settings.ts
 import { readFileSync as readFileSync8 } from "node:fs";
@@ -2207,7 +2307,7 @@ function discovery(options, host2) {
   const keys = [...options.settingsKeys ?? []];
   if (options.pluginsSwitch) keys.push(options.pluginsSwitch);
   const toolNames = [...options.tools.map((tool) => tool.name), "enable"];
-  const copySettings = (dir) => readSettings2(join9(dir, "bundle.json"), { ask: family2.askDefault });
+  const copySettings = (dir) => readSettings2(join10(dir, "bundle.json"), { ask: family2.askDefault });
   const sharedClaims2 = (directory, session, owner, hostPid = process.pid) => sharedClaims(family2.label, directory, session, owner, hostPid);
   function metadata(root, declaration) {
     let error = "launcher";
@@ -2216,10 +2316,10 @@ function discovery(options, host2) {
       if (!cfg || cfg.command !== "node" || cfg.env !== void 0 || !Array.isArray(cfg.args) || cfg.args.length !== 2 || cfg.args[1] !== options.flag || typeof cfg.args[0] !== "string" || !cfg.args[0].startsWith("${PLUGIN_ROOT}/") || !cfg.args[0].endsWith("/server.mjs")) return { error };
       const path = cfg.args[0].slice("${PLUGIN_ROOT}/".length);
       if (path.split("/").some((s) => !s || s === "." || s === "..")) return { error };
-      const entry = join9(root, path);
+      const entry = join10(root, path);
       if (realpathSync2(entry) !== entry || !statSync5(entry).isFile()) return { error };
       error = "version";
-      const dir = dirname4(entry), stamp = join9(dir, family2.names.version);
+      const dir = dirname5(entry), stamp = join10(dir, family2.names.version);
       if (realpathSync2(stamp) !== stamp || statSync5(stamp).size > 1024) return { error };
       const v = JSON.parse(readFileSync9(stamp, "utf8"));
       if (v.name !== family2.marker || typeof v.version !== "string") return { error };
@@ -2229,15 +2329,15 @@ function discovery(options, host2) {
     }
   }
   function registeredEntry(root) {
-    const config = host2.readConfig(join9(root, "mcp_config.json"));
+    const config = host2.readConfig(join10(root, "mcp_config.json"));
     if ("error" in config) return;
     const meta = metadata(root, config.config.mcpServers[serverKey]);
     if ("entry" in meta) return meta.entry;
   }
   function choiceLocation(entry, env = process.env) {
-    const config = dirname4(host2.configPath(env));
-    const installs = join9(existsSync4(config) ? realpathSync2(config) : config, "plugins");
-    for (let root = dirname4(entry); root !== dirname4(root); root = dirname4(root)) {
+    const config = dirname5(host2.configPath(env));
+    const installs = join10(existsSync4(config) ? realpathSync2(config) : config, "plugins");
+    for (let root = dirname5(entry); root !== dirname5(root); root = dirname5(root)) {
       if (registeredEntry(root) !== entry) continue;
       let owner;
       try {
@@ -2246,21 +2346,21 @@ function discovery(options, host2) {
         return;
       }
       if (typeof owner !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(owner) || owner === family2.full) break;
-      const installed = join9(installs, owner);
-      const target = root === installed ? entry : registeredEntry(installed) ?? join9(installed, relative2(root, entry));
-      return { owner, target, installed: root === installed, base: join9(dirname4(config), "agentpolyfill", family2.names.bundles) };
+      const installed = join10(installs, owner);
+      const target = root === installed ? entry : registeredEntry(installed) ?? join10(installed, relative2(root, entry));
+      return { owner, target, installed: root === installed, base: join10(dirname5(config), "agentpolyfill", family2.names.bundles) };
     }
   }
   function lookup(entry, allowAsked, env, hostPid, fail) {
     if (familyOff(family2, env)) return;
     const file2 = host2.configPath(env);
-    const state = join9(dirname4(dirname4(file2)), "agentpolyfill");
-    const base = join9(state, family2.names.bundles);
-    const settingsFile = join9(state, family2.names.settings);
-    const override = env.AGENTPOLYFILL_STATE_DIR ? join9(env.AGENTPOLYFILL_STATE_DIR, family2.names.settings) : settingsFile;
-    const fullBase = dirname4(override);
+    const state = join10(dirname5(dirname5(file2)), "agentpolyfill");
+    const base = join10(state, family2.names.bundles);
+    const settingsFile = join10(state, family2.names.settings);
+    const override = env.AGENTPOLYFILL_STATE_DIR ? join10(env.AGENTPOLYFILL_STATE_DIR, family2.names.settings) : settingsFile;
+    const fullBase = dirname5(override);
     let settingsFailure;
-    const read = (path) => savedSettings(path, family2, keys, env, options.settingsDefaults?.(dirname4(path)), () => {
+    const read = (path) => savedSettings(path, family2, keys, env, options.settingsDefaults?.(dirname5(path)), () => {
       settingsFailure = `cannot read ${family2.names.settings}, so open that file and check its settings.`;
     });
     const defaultOff = override !== settingsFile && familyOff(family2, read(settingsFile));
@@ -2270,7 +2370,7 @@ function discovery(options, host2) {
     if (off && !settingsFailure || options.pluginsSwitch && effective[options.pluginsSwitch] === "off") return;
     let installs;
     try {
-      installs = join9(realpathSync2(dirname4(file2)), "plugins");
+      installs = join10(realpathSync2(dirname5(file2)), "plugins");
     } catch {
       return fail("cannot read the installed plugins directory, so run agy plugin list --json to check the installation.");
     }
@@ -2315,13 +2415,15 @@ function discovery(options, host2) {
       const answer = choice(base, plugin.name, () => {
         if (plugin.name === owner) choiceFailure = true;
       });
-      const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([, server]) => !antigravityCopy(server)));
-      return [{ ...meta, plugin: { ...plugin, entries }, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === "on" : answer !== "off" }];
+      const excluded = new Set(readList(join10(dirname5(meta.entry), "bundle.json"), "skipServers", 4096).map((key) => plugin.name + "_" + key));
+      const entries = Object.fromEntries(Object.entries(plugin.entries).filter(([key, server]) => !excluded.has(key) && !antigravityCopy(server)));
+      const skipped = Object.fromEntries(Object.entries(plugin.skipped).filter(([key]) => !excluded.has(key)));
+      return [{ ...meta, plugin: { ...plugin, entries, skipped }, owner: plugin.name, permitted: meta.ask ? allowAsked && answer === "on" : answer !== "off" }];
     });
     const self = copies.find((c) => c.owner === owner && c.entry === entry);
     if (!self) return inventory.plugins.some((p) => p.name === owner) ? explain(launcherFailure) : void 0;
     if (choiceFailure) fail(unreadableChoice);
-    const listing = self.permitted ? sharedClaims2(join9(base, "claims"), "host-" + hostPid, owner) : void 0;
+    const listing = self.permitted ? sharedClaims2(join10(base, "claims"), "host-" + hostPid, owner) : void 0;
     return { base, fullBase, owner, self, copies: listing ? copies : [self], file: file2, env: effective, switches: inventory.switches, listing };
   }
   const said = /* @__PURE__ */ new Set();
@@ -2354,7 +2456,7 @@ function ownerScope(view, copy) {
     skipped: copy.plugin.skipped,
     settings: view.env,
     configFile: view.file,
-    copyFolder: dirname4(copy.entry),
+    copyFolder: dirname5(copy.entry),
     stateFolder: ownerBase(view.base, copy.owner)
   };
 }
@@ -2367,17 +2469,17 @@ function workspaceStatus(input, switches, fullName) {
   for (const workspace of input.workspacePaths) {
     if (typeof workspace !== "string" || !isAbsolute3(workspace)) return "unverified";
     try {
-      const agents = join10(workspace, ".agents");
+      const agents = join11(workspace, ".agents");
       const parent = lstatSync4(agents, { throwIfNoEntry: false });
       if (!parent) continue;
       if (!parent.isDirectory()) return "unverified";
-      const dir = join10(agents, "plugins");
+      const dir = join11(agents, "plugins");
       if (!lstatSync4(dir, { throwIfNoEntry: false })) continue;
       const root = realpathSync3(dir);
-      if (root !== join10(realpathSync3(workspace), ".agents/plugins")) return "unverified";
+      if (root !== join11(realpathSync3(workspace), ".agents/plugins")) return "unverified";
       const entries = readdirSync4(dir);
       if (entries.length > 512) return "unverified";
-      if (entries.some((item) => enabledFullInstallation(join10(root, item), switches, fullName, true))) return "full";
+      if (entries.some((item) => enabledFullInstallation(join11(root, item), switches, fullName, true))) return "full";
     } catch {
       return "unverified";
     }
@@ -2395,12 +2497,12 @@ async function bundleHook(kit, service, s, mode, input, attended, emit, reason) 
     if (mode === "start" && reason && workspaceStatus(input, {}, options.family.full) !== "full") return notice(reason);
     return emit(gate ? LET_BE2 : {});
   }
-  const block = join10(s.base, "workspace-full", id);
+  const block = join11(s.base, "workspace-full", id);
   const workspace = workspaceStatus(input, s.switches, options.family.full);
   if (workspace) {
-    mkdirSync7(dirname5(block), { mode: 448, recursive: true });
+    mkdirSync7(dirname6(block), { mode: 448, recursive: true });
     writeFileSync5(block, workspace === "full" ? "" : workspace, { mode: 384 });
-    if (existsSync5(join10(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
+    if (existsSync5(join11(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
     if (workspace === "unverified" && s.self.permitted) {
       const why = workspaceWarning(label);
       kit.warn(why);
@@ -2448,7 +2550,7 @@ async function bundleHook(kit, service, s, mode, input, attended, emit, reason) 
     const rules = service.handlers(publisher?.owner ?? s.owner, owners);
     return emit(await host2.answerHook(input, rules, gateBase(s), Date.now(), server));
   }
-  if (existsSync5(join10(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
+  if (existsSync5(join11(gateBase(s), "tickets"))) host2.revokeConversation(gateBase(s), id);
   if (mode !== "pre-invocation" || !s.self.permitted) return emit({});
   if (service.preInvocation) return service.preInvocation(s, id, canServeAsked, emit);
   return emit({});
@@ -2469,7 +2571,7 @@ async function setChoice(entry, argv, options, host2, kit) {
         process.exitCode = 1;
         return;
       }
-      return error(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join11(dirname6(host2.configPath()), "plugins") + ".");
+      return error(`This file is not an installed ${label} copy. Run agy plugin list --json and find the plugin\u2019s ${options.serverKey} server.mjs under ` + join12(dirname7(host2.configPath()), "plugins") + ".");
     }
     const valid = argv.length === 2 && flag2 === "--choice" && (answer === "on" || answer === "off" || answer === "reset");
     if (!location.installed) return error(`This is outside ${location.owner}'s installed copy. ` + (existsSync6(location.target) ? "Run " : `Install ${location.owner}, then run `) + choiceCommand(location.target, valid ? answer : "on"));
@@ -2496,11 +2598,11 @@ ${reasons.join("\n")}
 
 // polyfills/events/antigravity/src/bundle-kit/host-process.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { basename as basename2 } from "node:path";
+import { basename as basename3 } from "node:path";
 function terminalLaunch(command, tty) {
   if (!tty || /^[?-]+$/.test(tty)) return false;
   const words = command.trim().split(/\s+/);
-  if (basename2(words.shift() ?? "") !== "agy") return false;
+  if (basename3(words.shift() ?? "") !== "agy") return false;
   while (words.length) {
     const flag2 = words.shift();
     if (["--continue", "-c", "--sandbox", "--new-project"].includes(flag2)) continue;
@@ -2522,8 +2624,8 @@ function hostProcess() {
       ).trim();
       const row = /^(\d+)\s+(\S+)\s+(.+)$/.exec(ps(["ppid", "tty", "comm"]));
       if (!row) break;
-      if (basename2(row[3]) === "agy") return { pid, attended: terminalLaunch(ps(["command"]), row[2]) };
-      if (/^(?:language_server(?:_.*)?|Antigravity)$/.test(basename2(row[3]))) appPid ??= pid;
+      if (basename3(row[3]) === "agy") return { pid, attended: terminalLaunch(ps(["command"]), row[2]) };
+      if (/^(?:language_server(?:_.*)?|Antigravity)$/.test(basename3(row[3]))) appPid ??= pid;
       pid = Number(row[1]);
     }
   } catch {
@@ -2532,15 +2634,15 @@ function hostProcess() {
 }
 
 // polyfills/events/antigravity/src/bundle-kit/server.ts
-import { createHash as createHash5, randomBytes as randomBytes2 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes2 } from "node:crypto";
 import { existsSync as existsSync7, renameSync as renameSync5, statSync as statSync6 } from "node:fs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var failed = (text) => ({ text, isError: true });
 function redeem(kit, s, name, args, digest2) {
   const nonce = args.agentpolyfill_ticket;
   if (typeof nonce !== "string" || !/^[0-9a-f]{32}$/.test(nonce)) return { ok: false, why: "The call needs an approval ticket." };
   const base = kit.gateBase(s);
-  const file2 = (token) => join12(base, "tickets", createHash5("sha256").update(token).digest("hex") + ".json");
+  const file2 = (token) => join13(base, "tickets", createHash6("sha256").update(token).digest("hex") + ".json");
   const claimed = randomBytes2(16).toString("hex");
   try {
     renameSync5(file2(nonce), file2(claimed));
@@ -2575,7 +2677,7 @@ async function start(kit, service, s, inspect, attended) {
   async function acquire(id, owners, shared) {
     let session = sessions.get(id);
     if (!session) {
-      session = { store: shared ? kit.sharedClaims(join12(s.base, "claims"), id, s.owner) : void 0, held: /* @__PURE__ */ new Set(), local: /* @__PURE__ */ new Map() };
+      session = { store: shared ? kit.sharedClaims(join13(s.base, "claims"), id, s.owner) : void 0, held: /* @__PURE__ */ new Set(), local: /* @__PURE__ */ new Map() };
       sessions.set(id, session);
     }
     let selected = owners.filter((owner) => owner === s.owner);
@@ -2586,7 +2688,7 @@ async function start(kit, service, s, inspect, attended) {
     }
     for (const owner of selected) {
       if (session.local.has(owner)) continue;
-      const dir = join12(ownerBase(s.base, owner), "service", id);
+      const dir = join13(ownerBase(s.base, owner), "service", id);
       const local = host2.localLock(dir, label + " service");
       if (local.claim(id).owner) session.local.set(owner, local);
     }
@@ -2600,7 +2702,7 @@ async function start(kit, service, s, inspect, attended) {
     const digest2 = name === "enable" ? void 0 : service.ticketDigest?.(name, ownArgs2, members(view).map((copy) => ownerScope(view, copy)));
     const ticket = redeem(kit, s, name, args, digest2);
     if (!ticket.ok) return failed(ticket.why);
-    const block = join12(s.base, "workspace-full", ticket.conversationId);
+    const block = join13(s.base, "workspace-full", ticket.conversationId);
     if (existsSync7(block)) {
       try {
         if (statSync6(block).size === "unverified".length) return failed(workspaceWarning(label));
@@ -2631,7 +2733,7 @@ To turn it off, run ${choiceCommand(s.self.entry, "off")}` };
       conversationId: ticket.conversationId,
       surface: ticket.surface,
       currentScopes,
-      conversationEnabled: (id) => !existsSync7(join12(s.base, "workspace-full", id))
+      conversationEnabled: (id) => !existsSync7(join13(s.base, "workspace-full", id))
     });
   }
   const quiet = !roster?.owners.length && !offer(s, attended);
@@ -2709,7 +2811,7 @@ function policy(options, host2) {
     names: [...options.tools.map((t) => t.name), enable.name],
     ...choices(options, host2),
     ...discovery(options, host2),
-    gateBase: (s) => join13(s.base, "gates", s.owner),
+    gateBase: (s) => join14(s.base, "gates", s.owner),
     serverName: (owner) => owner + "_" + serverKey,
     offer: (s, attended) => attended && s.self.ask && choice(s.base, s.owner) === "unset"
   };
@@ -2720,7 +2822,7 @@ function createBundleKit(options, host2) {
   const { family: family2 } = options;
   const change = (entry, argv) => setChoice(entry, argv, options, host2, kit);
   const hook = (service, view, mode, input, attended, emit, reason) => bundleHook(kit, service, view, mode, input, attended, emit, reason);
-  const isChoice = (entry, argv) => argv.includes("--choice") || !argv.includes(options.flag) && existsSync8(join13(dirname7(entry), family2.names.version));
+  const isChoice = (entry, argv) => argv.includes("--choice") || !argv.includes(options.flag) && existsSync8(join14(dirname8(entry), family2.names.version));
   return {
     inspect: kit.inspect,
     bundleView: kit.bundleView,
@@ -2744,8 +2846,8 @@ function createBundleKit(options, host2) {
         const { view: view2, reasons: reasons2 } = forSurface(host2.surfaceOf(input?.transcriptPath) === "app");
         return hook(service, view2, argv[argv.indexOf("--hook") + 1], input, parent.attended, emit, reasons2[0]);
       }
-      const appData = join13(dirname7(dirname7(host2.configPath())), "antigravity", "plugin_data");
-      const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname7(process.env.PLUGIN_DATA) === appData);
+      const appData = join14(dirname8(dirname8(host2.configPath())), "antigravity", "plugin_data");
+      const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname8(process.env.PLUGIN_DATA) === appData);
       const { view, reasons } = reload();
       if (view) return start(kit, service, view, reload, parent.attended);
       host2.serve({
@@ -2866,7 +2968,7 @@ var useAntigravityHost = () => {
 };
 
 // polyfills/ard/antigravity/src/bundle-tools.ts
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 
 // polyfills/server-cards/claude-code/mod/hooks/format.ts
 var clean = (s, max = 300) => plainText(String(s ?? "").replace(/[\r\n\t\u2028\u2029]+/g, " ")).slice(0, max);
@@ -3360,7 +3462,7 @@ var detail = "ARD can read documents on the origins this plugin lists. Each sear
 var instructions = `Reads the agent directory of the sites this plugin lists (Agentic Resource Discovery: /.well-known/ard.json and rel="ard" links) and shows the MCP servers it names, and searches this plugin's ARD registries for MCP servers. Each search asks before sending your words to the registries. Use it when asked to check one of those sites' agent directory or ARD listing, or to search its registry.`;
 function scopeFor(folders) {
   return mergeScopes(folders.map((folder) => {
-    const file2 = join14(folder, "bundle.json");
+    const file2 = join15(folder, "bundle.json");
     return { origins: readList(file2, "origins", 64), registries: readList(file2, "registries", 3) };
   }));
 }
@@ -3455,11 +3557,11 @@ function serveListed(options, entry, view) {
     tools() {
       const listed = options.tools();
       if (!listed.length) return [];
-      if (listed[0].name === "enable") return listedTools([dirname8(entry)]).length ? listed : [];
+      if (listed[0].name === "enable") return listedTools([dirname9(entry)]).length ? listed : [];
       const current = view();
       if (!current?.self.permitted) return [];
       const held = current.copies.filter((copy) => copy.permitted && claimed.has(copy.entry) && (copy === current.self || copy.combine && current.self.combine && current.listing));
-      return listedTools(held.map((copy) => dirname8(copy.entry)));
+      return listedTools(held.map((copy) => dirname9(copy.entry)));
     },
     async call(name, args) {
       const result = await options.call(name, args);
@@ -3478,7 +3580,7 @@ async function start2(entry, args) {
     ...bundleHost,
     readConfig(file2) {
       try {
-        const installs = realpathSync5(join15(dirname8(bundleHost.configPath()), "plugins")) + sep3;
+        const installs = realpathSync5(join16(dirname9(bundleHost.configPath()), "plugins")) + sep3;
         if (file2.startsWith(installs) && realpathSync5(file2) === file2) return bundleHost.readConfig(file2);
       } catch {
       }
@@ -3486,8 +3588,8 @@ async function start2(entry, args) {
     },
     serve(options) {
       const parent = hostProcess();
-      const app = join15(dirname8(dirname8(host2.configPath())), "antigravity/plugin_data");
-      const allowAsked = parent.attended || !!process.env.PLUGIN_DATA && dirname8(process.env.PLUGIN_DATA) === app;
+      const app = join16(dirname9(dirname9(host2.configPath())), "antigravity/plugin_data");
+      const allowAsked = parent.attended || !!process.env.PLUGIN_DATA && dirname9(process.env.PLUGIN_DATA) === app;
       return serveListed(options, entry, () => kit.bundleView(entry, allowAsked, process.env, parent.pid));
     }
   };
@@ -3503,7 +3605,7 @@ async function start2(entry, args) {
   if (args[0] !== flag) return;
   useAntigravityHost();
   const service = ardService();
-  if (args[1] === "--hook" && !listedTools([dirname8(entry)]).length) {
+  if (args[1] === "--hook" && !listedTools([dirname9(entry)]).length) {
     const input = await host2.readHookInput();
     const parent = hostProcess();
     const { view, reasons } = kit.inspect(entry, parent.attended || host2.surfaceOf(input?.transcriptPath) === "app", process.env, parent.pid);

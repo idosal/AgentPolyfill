@@ -211,7 +211,8 @@ for (const newest of ['beta', 'alpha']) {
     assert.match((await backup.initialize()).result.instructions, new RegExp('Use ' + newest + '-cards first'))
     const result = await leader.call(discover, { domain: web.origin }, thread)
     assert.equal(result.isError, false, result.text)
-    assert.match(result.notice!, new RegExp('Server Cards is on for ' + follower))
+    assert.ok(result.notice?.startsWith(`Server Cards is on for ${newest}, ${follower}. `), result.notice)
+    assert.match(result.notice!, /--choice off/)
     const count = web.requests.length
     assert.ok(count > 0)
     assert.match((await backup.call(discover, { domain: web.origin }, thread)).text, new RegExp('Use ' + newest + '-cards'))

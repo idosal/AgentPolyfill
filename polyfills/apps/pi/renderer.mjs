@@ -41,7 +41,7 @@ export function originalMcpResult(result) {
 }
 
 /** @param {any} options */
-export async function openRenderer({ helper = defaultHelper(), nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true }) {
+export async function openRenderer({ helper = defaultHelper(), nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true, canNotifyCancellation = isCurrent }) {
     const { decodeRows } = await import('../claude-code/mod/helper/row-frames.mjs');
     const lifetime = new AbortController();
     const signal = callerSignal ? AbortSignal.any([callerSignal, lifetime.signal]) : lifetime.signal;
@@ -153,7 +153,8 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
         }
         if (!openingResult && native.outcome) {
             void native.outcome.then(outcome => {
-                if (!isCurrent() || !native.current() || signal?.aborted) return;
+                if (signal?.aborted || !native.current()) return;
+                if (outcome.result ? !isCurrent() : !canNotifyCancellation()) return;
                 return outcome.result ? enqueue('/result', {result:outcome.result}) : enqueue('/cancel', {reason:outcome.cancelled});
             }).catch(() => {});
         }

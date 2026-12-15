@@ -291,12 +291,17 @@ test('a server that is slow to answer does not hold up another, and is not left 
     const dir = temp();
     // A local server that never answers, and writes the id of each of its processes to a file.
     const stuck = `import fs from 'node:fs'; fs.appendFileSync(${JSON.stringify(join(dir, 'pids'))}, process.pid + '\\n'); setInterval(() => {}, 1000);`;
-    const c = await codex(`${httpServer(f.url)}[mcp_servers.stuck]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ["--input-type=module", "-e", ${JSON.stringify(stuck)}]\n`, { MCP_FILES_CONNECT_TIMEOUT_MS: '1500' });
+    const c = await codex(`${httpServer(f.url)}[mcp_servers.stuck]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ["--input-type=module", "-e", ${JSON.stringify(stuck)}]\n`, { MCP_FILES_CONNECT_TIMEOUT_MS: '3000' });
     const list = c.call('list_file_servers');
     const start = Date.now();
     assert.equal((await c.fetch('export_orders')).saved.length, 1);
     assert.ok(Date.now() - start < 1400, 'the call waited for the other server');
-    assert.match((await list).text, /^- stuck: left alone: no answer within 1500 ms$/m);
+    const first = (await list).text;
+    assert.match(first, /^- shop: tools: /m);
+    assert.match(first, /^Still checking stuck\./m);
+    const retry = await c.call('list_file_servers', { server: 'stuck' });
+    assert.match(retry.text, /^- stuck: left alone: no answer within 3000 ms$/m);
+    assert.doesNotMatch(retry.text, /^- shop:/m);
     const pids = readFileSync(join(dir, 'pids'), 'utf8').trim().split('\n').map(Number);
     assert.ok(pids.length > 0);
     const alive = () => pids.filter((pid) => { try { return process.kill(pid, 0); } catch { return false; } });

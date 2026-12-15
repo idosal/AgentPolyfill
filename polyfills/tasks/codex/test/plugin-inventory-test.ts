@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, mkdirSync, realpathSync, symlinkSync, wri
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { readCodexServers } from '../src/codex-config.ts';
-import { choose, FakeCodex, FIXTURE, newThread, temp, world } from './harness.ts';
+import { choose, FakeCodex, FIXTURE, TEST_PATH, newThread, temp, world } from './harness.ts';
 
 import { pluginServers } from '../src/plugin-inventory.ts';
 
@@ -144,7 +144,7 @@ test('plugin tools need the same approval as personal tools', async () => {
     x.put(join(root, 'package.json'), { type: 'module' });
     copyFileSync(FIXTURE, join(root, 'serve.js'));
     x.save();
-    const c = new FakeCodex(w, { env: { ...x.env, PATH: x.home + delimiter + dirname(process.execPath), MCP_TASKS_SERVERS: 'reports' } });
+    const c = new FakeCodex(w, { env: { ...x.env, PATH: x.home + delimiter + TEST_PATH, MCP_TASKS_SERVERS: 'reports' } });
     try {
         await c.initialize();
         const thread = newThread();

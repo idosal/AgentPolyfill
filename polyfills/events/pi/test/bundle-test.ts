@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +36,7 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
     assert.deepEqual([manifest.extension, manifest.host, manifest.version], ['events', 'pi', pkg.version]);
     assert.ok(manifest.files.some((f: { to: string }) => f.to === 'LICENSE'));
     assert.ok(manifest.files.some((f: { to: string }) => f.to === 'THIRD_PARTY_LICENSES.txt'));
-    const root = temp('pi-events-packages-');
+    const root = realpathSync(temp('pi-events-packages-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const agent = join(root, 'agent');
     mkdirSync(agent);
@@ -120,14 +120,10 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         emit('before-change');
         await waitFor(() => first.messages('custom').some(m => /beta[\s\S]*new event/.test(String(m.content))), 20000, 'owner wake');
         await waitFor(() => first.records.filter(r => r.type === 'agent_settled').length >= 4);
-        first.send({ type: 'prompt', id: 'takeover', message: '/enable-full-events' });
-        await waitFor(() => first.records.some(r => r.type === 'response' && r.id === 'takeover' && r.success));
-        emit('after-change');
-        await first.prompt('full catalog');
-        assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), []);
-        assert.match(first.toolResults('list_event_types').at(-1)!.text, /beta_tickets[\s\S]*ticket\.created/);
     } finally { await first.stop(); }
+    // The remaining bundle resumes the watch before the standalone plugin adopts it.
     settings([beta]);
+    emit('after-change');
     const second = new Pi(options);
     try {
         await second.ready();
@@ -136,6 +132,15 @@ test('two manifest-built Pi packages serve their own servers and resume a watch 
         assert.match(second.toolResults('events_beta_get_event')[0]!.text, /beta[\s\S]*before-change/);
         toolsFrom(join(beta, 'some/other/place/bundled.js'));
         assert.equal(second.ui.length, 0);
+
+        second.send({ type: 'prompt', id: 'takeover', message: '/enable-full-events' });
+        await waitFor(() => second.records.some(r => r.type === 'response' && r.id === 'takeover' && r.success));
+        await second.prompt('full catalog');
+        assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), []);
+        assert.match(second.toolResults('list_event_types').at(-1)!.text, /beta_tickets[\s\S]*ticket\.created/);
+        emit('after-takeover');
+        await waitFor(() => second.messages('custom').some(m =>
+            m.customType === 'mcp-events' && /1 new event/.test(String(m.content))), 25000, 'standalone owner wake');
     } finally { await second.stop(); }
 
     writeFileSync(join(alpha, manifest.folder, 'bundle.json'), '{"ask":true}');

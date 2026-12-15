@@ -112,6 +112,7 @@ export class WatchManager {
     #runs = new Map<string, { ac: AbortController; done: Promise<void>; unwatch: boolean; revoke?: boolean }>();
     /** Servers the host has withdrawn from this session (suspend): nothing more is taken from them. */
     #withdrawn = new Set<string>();
+    #reconnecting = new WeakMap<EventsConnection, Promise<void>>();
     /** When a watch last had its event type listed again after the server ended it, so that it does not loop. */
     #relisted = new Map<string, number>();
     /** Where webhooks arrive: with a relay, one mailbox per MCP server (by name); otherwise one receiver (''). */
@@ -258,6 +259,8 @@ export class WatchManager {
         if (!this.owner) throw new LocalError(`another ${host.other} (pid ${this.holder?.pid}) runs ${host.scope} watches; watch from there, or close it`);
         const conn = this.connections.get(p.server);
         if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(', ') || 'none'}`);
+        // A closed session loses its catalog. Re-list before validating a new watch.
+        if (conn.connected === false || this.#reconnecting.has(conn)) await this.#conn(p.server);
         const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event);
         if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`);
         const mode = this.#mode(conn, type.delivery);
@@ -430,11 +433,20 @@ export class WatchManager {
     async #conn(name: string): Promise<EventsConnection> {
         const conn = this.connections.get(name);
         if (!conn || this.#withdrawn.has(name)) throw new LocalError(conn ? 'its server is not available in this session' : `server ${name} is not configured`);
-        if (!conn.connected) {
-            await conn.connect(this.#timeout);
-            await conn.list();
-            // Withdrawn while it reconnected: not used.
-            if (this.#withdrawn.has(name)) throw new LocalError('its server is not available in this session');
+        let pending = this.#reconnecting.get(conn);
+        if (!pending && !conn.connected) {
+            pending = (async () => {
+                await conn.connect(this.#timeout);
+                if (this.#withdrawn.has(name) || this.connections.get(name) !== conn)
+                    throw new LocalError('its server is not available in this session');
+                await conn.list();
+            })().finally(() => this.#reconnecting.delete(conn));
+            this.#reconnecting.set(conn, pending);
+        }
+        if (pending) {
+            await pending;
+            if (this.#withdrawn.has(name) || this.connections.get(name) !== conn)
+                throw new LocalError('its server is not available in this session');
         }
         // Nothing is sent to a server that does not (or no longer does) advertise the extension.
         if (!conn.declaration) throw new LocalError('the server does not advertise the Events extension');
