@@ -113,6 +113,7 @@ if(host==='opencode'){
    console.log('model request',q.url,[...tools].filter(t=>/skill|huggingface|hub_repo/.test(t)),s.includes('hf-share-trace'))
    const name=body.tools?.map(t=>t.name??t.function?.name).find(t=>t?.endsWith('hub_repo_details'))
    const call=name&&!s.includes('call_hf')
+   if(sdkActive)console.log('Copilot result',JSON.stringify(body.messages?.at(-1)).slice(0,400))
    if(s.includes('fill-mask')&&s.includes(model))console.log('Model received BERT result',host)
    const json=obj=>{r.writeHead(200,{'Content-Type':'application/json'});r.end(JSON.stringify(obj))}
    if(!claude){
@@ -121,7 +122,7 @@ if(host==='opencode'){
     console.log('skill input',JSON.stringify(spec?.parameters)?.slice(0,500),line)
     const key=spec?.parameters?.required?.[0]??'skill'
     const published=line?.match(/[a-zA-Z0-9_:-]*hf-share-trace/)?.[0]??'hf-share-trace'
-    const message=!call&&spec&&body.model&&sdkActive&&line&&!s.includes("call_skill")?{tool_calls:[{index:0,id:'call_skill',type:'function',function:{name:'skill',arguments:JSON.stringify({[key]:published})}}]}:call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
+    const message=!call&&spec&&body.model&&sdkActive&&line&&!s.includes("call_skill")?{tool_calls:[{index:0,id:'call_skill',type:'function',function:{name:'skill',arguments:JSON.stringify({server:'huggingface',uri:entry.uri})}}]}:call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
     const obj={id:'chatcmpl-1',model:body.model,created:0}
     const finish_reason=call?'tool_calls':'stop'
     if(!body.stream)return json({...obj,object:'chat.completion',choices:[{index:0,message:{role:'assistant',...message},finish_reason}]})
@@ -168,7 +169,7 @@ if(host==='opencode'){
      return {answer,wasFreeform:false}
     }}})
     await session.rpc.tools.initializeAndValidate()
-    await session.sendAndWait('Load Hugging Face hf-share-trace for inspection only',45000)
+    await new Promise(r=>setTimeout(r,3000));await session.sendAndWait('Load Hugging Face hf-share-trace for inspection only',45000)
    }finally{await client.stop()}
   }
   console.log('BERT query',calls.filter(([m])=>m==='tools/call').map(([,d])=>d.slice(0,320)))
