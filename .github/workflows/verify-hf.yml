@@ -24,7 +24,7 @@ jobs:
             opencode) npm ci --prefix tools/opencode --no-audit --no-fund ;;
             claude-code) npm install -g @anthropic-ai/claude-code@2.1.332 ;;
             copilot) npm install -g @github/copilot@1.0.115 ;;
-          es
+          esac
           git fetch --depth=1 https://github.com/idosal/AgentPolyfill.git acedd08a5b2092ed87d430bb8089814e16fbd7c3
           git restore --source=FETCH_HEAD -- examples/plugin-with-polyfill
           work="$RUNNER_TEMP/author"
