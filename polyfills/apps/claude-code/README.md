@@ -372,7 +372,24 @@ lists the hook files and release assets.
 The copy uses the full plugin's default view and approval settings. The owner's
 `vendor/apps/bundle.json` accepts the common `ask` and `combine` settings.
 Structured results from text stays off. The copy starts without a question
-unless the owner sets `ask` to true. A native helper session for the bundled
-copy has yet to be confirmed.
+unless the owner sets `ask` to true.
+
+### Test a bundled publisher locally
+
+On macOS or Linux, run these commands from this directory with Rust,
+Claude Code, Node.js, npm, Python 3 and Chrome installed. The test uses
+a temporary profile with local MCP and model endpoints.
+
+```sh
+helper-rs/build-into-plugin.sh
+platform=$(node -p 'process.platform + "-" + process.arch')
+python3 -B test/bundled-host.py --helper "mod/helper/bin/$platform/mcp-apps-cli-helper"
+```
+
+The check packs the installer and bundles Apps and Events into one chart
+plugin with this machine's helper. It installs the plugin through Claude
+Code's marketplace and calls the chart tool. The view must use the tool
+result to draw a bar and request its label from the same server. This
+single-platform test leaves the release manifest unchanged.
 
 [Bundled copies guide](https://agentpolyfill.com/guide/bundled-copies)
