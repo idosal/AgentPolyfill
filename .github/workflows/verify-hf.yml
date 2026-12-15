@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [claude-code]
+        host: [copilot]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

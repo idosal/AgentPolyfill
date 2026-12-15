@@ -116,7 +116,12 @@ if(host==='opencode'){
    if(s.includes('fill-mask')&&s.includes(model))console.log('Model received BERT result',host)
    const json=obj=>{r.writeHead(200,{'Content-Type':'application/json'});r.end(JSON.stringify(obj))}
    if(!claude){
-    const message=call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
+    const spec=body.tools?.find(t=>t.function?.name==='skill')?.function
+    const line=s.match(/.{0,100}hf-share-trace.{0,100}/)?.[0]
+    console.log('skill input',JSON.stringify(spec?.parameters)?.slice(0,500),line)
+    const key=spec?.parameters?.required?.[0]??'skill'
+    const published=line?.match(/[a-zA-Z0-9_-]*[:/]*hf-share-trace/)?.[0]??'hf-share-trace'
+    const message=!call&&spec&&line&&!s.includes("call_skill")?{tool_calls:[{index:0,id:'call_skill',type:'function',function:{name:'skill',arguments:JSON.stringify({[key]:published})}}]}:call?{tool_calls:[{index:0,id:'call_hf',type:'function',function:{name,arguments:JSON.stringify(input)}}]}:{content:'OK'}
     const obj={id:'chatcmpl-1',model:body.model,created:0}
     const finish_reason=call?'tool_calls':'stop'
     if(!body.stream)return json({...obj,object:'chat.completion',choices:[{index:0,message:{role:'assistant',...message},finish_reason}]})
@@ -146,7 +151,7 @@ if(host==='opencode'){
   const home=join(root,'home'),work=join(root,'project');mkdirSync(home);mkdirSync(work)
   const env={...process.env,HOME:home,CLAUDE_CONFIG_DIR:join(home,'.claude'),ANTHROPIC_API_KEY:'sk-ant-local-fixture',ENABLE_TOOL_SEARCH:'false',ANTHROPIC_BASE_URL:base,CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL:'1',API_RETRY_MAX:'0',COPILOT_HOME:join(home,'.copilot'),COPILOT_PROVIDER_BASE_URL:base+'/v1',COPILOT_PROVIDER_API_KEY:'none',COPILOT_MODEL:'gpt-4.1',COPILOT_AUTO_UPDATE:'false',COPILOT_OFFLINE:'true'}
   for(const args of [['plugin','marketplace','add',market],['plugin','install','hfhub@hf-market'],['plugin','list']])console.log(command(bin,args,{env,cwd:work}))
-  console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?['--allowedTools','mcp__plugin_hfhub_huggingface__hub_repo_details']:['--experimental','--allow-tool','huggingface(hub_repo_details)'],'-p',...claude?['--input-format','stream-json','--output-format','stream-json','--verbose']:['Look up google-bert/bert-base-uncased on Hugging Face']],{env,cwd:work,stdio:[claude?'pipe':'ignore','inherit','inherit'],timeout:65000})
+  console.log(command(bin,['--version'],{env,cwd:work}));const child=spawn(bin,[...claude?['--allowedTools','mcp__plugin_hfhub_huggingface__hub_repo_details']:['--experimental','--allow-tool','huggingface(hub_repo_details)','--allow-tool','skill'],'-p',...claude?['--input-format','stream-json','--output-format','stream-json','--verbose']:['Look up google-bert/bert-base-uncased on Hugging Face']],{env,cwd:work,stdio:[claude?'pipe':'ignore','inherit','inherit'],timeout:65000})
   if(claude){child.stdin.on('error',()=>{});setTimeout(()=>child.stdin.end(JSON.stringify({type:'user',message:{role:'user',content:'Look up google-bert/bert-base-uncased on Hugging Face'}})+'\n'),5500)}
   await new Promise(r=>child.on('close',r))
   console.log('BERT query',calls.filter(([m])=>m==='tools/call').map(([,d])=>d.slice(0,320)))
@@ -157,6 +162,6 @@ if(host==='opencode'){
   if(claude&&!calls.some(([m])=>m==='skills/list'))console.log('PASS Claude native tool present without fallback. Native skills/list not observed.')
   else {
   assert(calls.some(([m,d])=>m==='skills/list'&&d.includes('hf-share-trace')))
-  console.log('PASS native Skills discovery',host)}
+  console.log('PASS native Skills discovery',host);assert(calls.some(([m,d])=>m==='resources/read'&&d.includes('hf-share-trace')));console.log('PASS native read')}
  }finally{server.closeAllConnections();server.close()}
 }
