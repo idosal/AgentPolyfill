@@ -1,0 +1,33 @@
+name: Test installed publisher bundles on Linux
+on:
+  push:
+    branches: [codex/verify-024-publishers]
+    paths: [.github/workflows/check-installed-publishers.yml]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 16
+    env:
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      DISABLE_TELEMETRY: "1"
+      DISABLE_AUTOUPDATER: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Install hosts and verify manifest hashes
+        run: |
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.332
+          node tools/bundle-manifest.mjs --check
+          claude --version
+      - name: Install and use automatically selected bundles
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
+      - name: Verify complete inventory, takeover and removal
+        if: success()
+        run: node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
