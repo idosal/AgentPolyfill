@@ -100,9 +100,15 @@ async function opencode(c) {
         await world.start();
         const session = await world.createSession();
         const location = '?location[directory]=' + encodeURIComponent(world.project);
+        await world.api('GET', '/api/skill' + location);
+        let lastStatus;
         await waitFor(async () => {
             const { data } = await world.api('GET', '/api/mcp' + location);
-            return data.some(s => s.name === 'clock' && s.status.status === 'connected');
+            const status = data.find(s => s.name === 'clock')?.status;
+            const snapshot = JSON.stringify(status ?? 'starting');
+            if (snapshot !== lastStatus) c.note('Clock MCP status ' + snapshot.slice(0, 480));
+            lastStatus = snapshot;
+            return status?.status === 'connected';
         }, 20000, 'the installed clock MCP connection');
         async function turn(prompt, permission) {
             const since = Date.now() - 1;

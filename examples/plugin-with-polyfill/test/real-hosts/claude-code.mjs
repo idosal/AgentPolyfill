@@ -16,7 +16,7 @@ export function prepare(c) {
     const key = 'sk-ant-local-inventory-fixture-only';
     Object.assign(process.env, { CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_TMPDIR: process.env.TMPDIR, TERM: 'xterm-256color', SHELL: '/bin/sh',
         ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: process.env.HTTP_PROXY, DISABLE_TELEMETRY: '1', API_RETRY_MAX: '0', USE_BUILTIN_RIPGREP: '0',
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', MCP_EVENTS_RUNTIME: process.execPath });
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1' });
     write(join(config, '.claude.json'), { hasCompletedOnboarding: true, theme: 'dark', customApiKeyResponses: { approved: [key.slice(-20)], rejected: [] },
         projects: { [project]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } } });
     c.validate(() => command(c.bin, ['plugin', 'validate', c.installed]));
