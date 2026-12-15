@@ -76,6 +76,7 @@ jobs:
         run: |
           npm ci --prefix tools/opencode --no-audit --no-fund
           export OPENCODE_BIN="$GITHUB_WORKSPACE/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          POLYFILL_BENCHMARK_JSON="$RUNNER_TEMP/host-automatic.json" node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
           node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
           node --input-type=module <<'JS'
           import { readFileSync } from 'node:fs';

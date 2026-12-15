@@ -1,8 +1,10 @@
+import assert from 'node:assert/strict';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { here, repo, owner, manifest, fixture, command, tree, write, json } from './common.mjs';
 
-const [host, root, bin] = process.argv.slice(2);
+const [host, root, bin, mode] = process.argv.slice(2);
+const auto = mode === '--auto';
 const plugin = join(root, 'source', owner), market = join(root, 'market'), installed = join(market, owner);
 const metrics = {};
 const starts = join(root, 'fixture-starts');
@@ -12,8 +14,15 @@ function counters() {
     const calls = lines(requests).map(line => JSON.parse(line));
     return { publisherProcesses: lines(starts).length, toolExecutions: calls.filter(c => c.method === 'tools/call').length };
 }
-const row = { host, metrics, setup: [], listed: [], takeover: 'unchecked', recovered: 'unchecked', restored: 'unchecked', errors: [] };
-const c = { host, root, bin, plugin, market, installed, home: process.env.HOME, families: [],
+const row = { host, metrics, setup: [], listed: [], takeover: auto ? '—' : 'unchecked', recovered: auto ? '—' : 'unchecked', restored: 'unchecked', errors: [] };
+const c = { host, root, bin, plugin, market, installed, home: process.env.HOME, families: [], auto,
+    expect(label, text, pattern) {
+        assert.equal(typeof text, 'string', label + ' did not return text');
+        assert.doesNotMatch(text, /refresh_view/, label + ' exposed an app-only tool');
+        assert.match(text, pattern, label + ' returned ' + text.slice(0, 650));
+        c.note(label + ' verified: ' + text.slice(0, 220));
+        (metrics[c.phase].verified ??= []).push(label);
+    },
     measure(values) { Object.assign(metrics[c.phase], values); },
     problem(message) { row.errors.push(message); },
     note(message) { console.log(`${host}: ${message}`); },
@@ -47,13 +56,59 @@ const c = { host, root, bin, plugin, market, installed, home: process.env.HOME, 
         if (!expected.length || JSON.stringify([...actual].sort()) !== JSON.stringify([...expected].sort())) c.problem(`full ${family}: expected [${expected}], listed [${actual}]`);
     },
 };
-const setup = (...args) => command(process.execPath, [join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', plugin, '--host', host, ...args]);
+let installer = join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs');
+const setup = (...args) => command(process.execPath, [installer, ...args, '--from', repo, '--plugin', plugin, '--host', host]);
+function pack(dir) {
+    const [archive] = JSON.parse(command('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', root], { cwd: dir }));
+    return join(root, archive.filename);
+}
+function automatic() {
+    // Install the actual npm tarball outside the publisher. The host gets only the publisher.
+    const cli = join(root, 'author');
+    write(join(cli, 'package.json'), { private: true });
+    command('npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', pack(join(here, '../..'))], { cwd: cli });
+    installer = join(cli, 'node_modules/.bin/agentpolyfill');
+    const npmPlugin = ['pi', 'opencode'].includes(host);
+    const flags = npmPlugin ? ['--probe-config', 'dev.json'] : [];
+    const explicit = ['copilot', 'antigravity', 'opencode'].includes(host) ? ['--host', host] : [];
+    const output = command('npm', ['exec', '--offline', '--', 'agentpolyfill', 'add', '--auto', ...flags,
+        '--from', repo, '--plugin', plugin, ...explicit], { cwd: cli });
+    const [report] = JSON.parse(command(process.execPath, [installer, 'doctor', '--json', '--plugin', plugin, '--host', host]));
+    assert.deepEqual(report.bundles.map(b => b.form).sort(), [...c.families].sort(), output);
+    for (const b of report.bundles) {
+        assert.equal(b.files, 'ok', b.form);
+        assert.equal(b.discovery, 'automatic', b.form);
+    }
+    assert.equal(counters().publisherProcesses, 1, 'expected exactly one publisher probe');
+    const methods = lines(requests).map(line => JSON.parse(line).method);
+    assert.deepEqual(methods, ['pi', 'claude-code'].includes(host) ? ['server/discover', 'tools/list'] : ['server/discover']);
+    setup('check');
+    assert.equal(counters().publisherProcesses, 1, 'check started the publisher');
+    assert.match(setup('update', '--auto', '--check', ...flags), /Everything matches/);
+    assert.equal(counters().publisherProcesses, 2, 'refresh must only probe the original publisher once');
+    if (npmPlugin) {
+        // A directory install can hide missing vendor files in the published tarball.
+        mkdirSync(installed, { recursive: true });
+        command('tar', ['-xzf', pack(plugin), '--strip-components=1', '-C', installed]);
+        assert.ok(!existsSync(join(installed, 'dev.json')));
+    } else cpSync(plugin, installed, { recursive: true });
+    if (['hermes', 'opencode'].includes(host)) {
+        // These hosts install Git URLs. Use a local, disposable publisher
+        // repository. Keep the source tree free of test commits and metadata.
+        const git = (...args) => command('git', args, { cwd: installed, env: {
+            ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: 'file',
+        } });
+        git('init', '-q', '-b', 'main');
+        git('add', '--force', '.');
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Local publisher');
+    }
+}
 function publisher() {
     const dir = ['hermes', 'muse'].includes(host) ? join(plugin, 'mcp') : plugin;
     mkdirSync(dir, { recursive: true });
     // Instrument only the disposable publisher. Keep the trace outside the
     // installation so that removal can still be checked byte for byte.
-    copyFileSync(fixture, join(dir, 'upstream.mjs'));
+    copyFileSync(auto ? join(here, 'publisher.mjs') : fixture, join(dir, 'upstream.mjs'));
     write(join(dir, 'feed.mjs'), [
         "import { appendFileSync } from 'node:fs';",
         "appendFileSync(" + JSON.stringify(starts) + ", process.pid + '\\n');",
@@ -61,7 +116,11 @@ function publisher() {
         "await import('./upstream.mjs');",
     ].join('\n'));
     const put = (path, data) => write(join(plugin, path), data);
-    const server = { command: process.execPath, args: ['${PLUGIN_ROOT}/feed.mjs'] };
+    if (auto && ['pi', 'opencode'].includes(host)) {
+        put('dev.json', { mcpServers: { feed: { command: 'node', args: ['feed.mjs'] } } });
+        put('.npmignore', 'dev.json\n');
+    }
+    const server = { command: 'node', args: ['${PLUGIN_ROOT}/feed.mjs'] };
     switch (host) {
         case 'claude-code':
             put('.claude-plugin/plugin.json', manifest);
@@ -82,7 +141,7 @@ function publisher() {
             put('mcp/mcp.json', { $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json', mcpServers: { feed: { ...server, command: 'node', type: 'stdio' } } }); break;
         case 'pi':
             put('package.json', { ...manifest, type: 'module', pi: { extensions: ['./own.mjs'] } });
-            put('own.mjs', `import { fileURLToPath } from 'node:url';\nexport default pi => pi.registerMcpServer('feed', { command: process.execPath, args: [fileURLToPath(new URL('./feed.mjs', import.meta.url))], exposure: 'direct' });\n`); break;
+            put('own.mjs', `import { fileURLToPath } from 'node:url';\nexport default pi => pi.registerMcpServer('feed', { command: 'node', args: [fileURLToPath(new URL('./feed.mjs', import.meta.url))], exposure: 'direct' });\n`); break;
         case 'opencode':
             put('package.json', { ...manifest, type: 'module', exports: { '.': './own.mjs', './tui': './terminal.mjs' } });
             copyFileSync(join(here, 'opencode-plugin.mjs'), join(plugin, 'own.mjs'));
@@ -95,7 +154,7 @@ try {
     publisher();
     const list = /^\s*Can bundle: ([^\n]+)\.$/m.exec(setup('--list'));
     if (!list || list[1] === 'none') throw Error('No bundleable families on the Can bundle line');
-    c.families = list[1].split(', ');
+    c.families = list[1].split(', ').filter(f => !auto || !['ard', 'server-cards'].includes(f));
     c.unique('family', c.families);
     const before = tree(plugin);
     try {
@@ -103,12 +162,14 @@ try {
         const lists = c.families.map(f => json(join(repo, 'polyfills', f, host, 'bundle-manifest.json')).settings?.lists ?? {});
         if (lists.some(l => l.origins)) flags.push('--origin', 'http://127.0.0.1:9');
         if (lists.some(l => l.registries)) flags.push('--registry', 'http://127.0.0.1:9/registry');
-        setup(...c.families, ...flags);
+        if (auto) automatic();
+        else {
+            setup(...c.families, ...flags);
+            cpSync(plugin, installed, { recursive: true });
+        }
         row.setup = c.families;
-        // Host-generated files and package manager caches belong to the installation.
-        cpSync(plugin, installed, { recursive: true });
         await adapter.prepare(c);
-        for (const phase of ['bundled', 'takeover', 'recovery']) {
+        for (const phase of auto ? ['bundled'] : ['bundled', 'takeover', 'recovery']) {
             const full = phase === 'takeover';
             c.phase = phase;
             const before = counters();
@@ -124,6 +185,12 @@ try {
             const after = counters();
             for (const key of Object.keys(before)) measurement[key] = after[key] - before[key];
             if (measurement.toolExecutions) c.problem(c.phase + ': inventory executed a publisher tool');
+            if (auto && lines(requests).some(line => JSON.parse(line).method === 'resources/read')) c.problem('unapproved resource read');
+            if (auto && host === 'pi' && !lines(requests).some(line => {
+                const entry = JSON.parse(line);
+                return entry.method === 'initialize' && entry.ui?.mimeTypes?.includes('text/html;profile=mcp-app');
+            })) c.problem('Pi did not negotiate the Apps capability with the publisher');
+            if (auto && !measurement.verified?.length) c.problem('no publisher result verified');
             for (const family of c.families) if (!c.seen.has(family)) {
                 console.log(`${host} ${c.phase} ${family}: inventory unavailable`);
                 c.problem(`${c.phase}: no inventory for ${family}`);
@@ -138,7 +205,7 @@ try {
         }
     } finally {
         try {
-            setup('--remove', 'all');
+            setup('remove', 'all');
             const after = tree(plugin);
             const diff = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => before[k] !== after[k]);
             row.restored = diff.length ? 'no' : 'yes';

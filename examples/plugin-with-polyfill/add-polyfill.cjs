@@ -437,6 +437,8 @@ async function discoverApps(exchange, base, found) {
     if (!Array.isArray(result?.tools)) return false
     for (const tool of result.tools) {
       if (typeof tool?.name !== 'string' || !tool.name) return false
+      const visibility = tool._meta?.ui?.visibility
+      if (visibility !== undefined && !(Array.isArray(visibility) && visibility.includes('model'))) continue
       const uri = tool._meta?.ui?.resourceUri ?? tool._meta?.['ui/resourceUri']
       if (typeof uri === 'string' && uri.startsWith('ui://')) found.add('apps')
     }

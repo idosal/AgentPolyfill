@@ -7,10 +7,11 @@ import shutil
 import sys
 from terminal import inspect_screen, terminal
 
-binary, root, owner, output, phase, package, *extra = sys.argv[1:]
+binary, root, owner, output, phase, *plugins = sys.argv[1:]
 project = Path(root, 'standalone')
 project.mkdir(exist_ok=phase != 'bundled')
-(project / 'opencode.json').write_text(json.dumps({'plugins': [package, *extra]}))
+if plugins:
+    (project / 'opencode.json').write_text(json.dumps({'plugins': plugins}))
 # The installed standalone macOS build accepts its already-extracted OpenTUI runtime.
 for library in Path('/tmp').glob('.bun-*.dylib'):
     if library.stat().st_size == 6896096 and hashlib.sha256(library.read_bytes()).hexdigest() == '1bcfdce1830b672020ed454d0e3997a3ff109c39b9c85624529eeca70292bb8e':

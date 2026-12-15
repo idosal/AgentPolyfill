@@ -9,7 +9,17 @@ export const TOOL_DEFINITION = Symbol('approved tool definition');
 
 type Page<T> = { tools: T[]; ttlMs?: unknown };
 
-export class ToolCatalog<T extends { name: string }> {
+type Entry = { name: string; [TOOL_DEFINITION]?: { _meta?: Record<string, unknown> } };
+
+// Tasks and Files both expose this catalog to the model, even on a host
+// without an Apps adapter. An app-only action must stay inside its view.
+function modelVisible(tool: Entry) {
+    const ui = tool[TOOL_DEFINITION]?._meta?.ui;
+    if (!ui || typeof ui !== 'object' || !('visibility' in ui)) return true;
+    return Array.isArray(ui.visibility) && ui.visibility.includes('model');
+}
+
+export class ToolCatalog<T extends Entry> {
     #pending?: Promise<T[]>;
     #cached?: T[];
     #expires = 0;
@@ -81,9 +91,10 @@ export class ToolCatalog<T extends { name: string }> {
     async #refresh() {
         for (let attempt = 0; attempt < 2; attempt++) {
             const start = performance.now(), generation = this.#generation;
-            const { tools, ttlMs } = await this.#read();
+            const { tools: listed, ttlMs } = await this.#read();
             if (generation !== this.#generation) continue;
-            if (new Set(tools.map(t => t.name)).size !== tools.length) throw new LocalError('Duplicate tool name in tools/list');
+            if (new Set(listed.map(t => t.name)).size !== listed.length) throw new LocalError('Duplicate tool name in tools/list');
+            const tools = listed.filter(modelVisible);
             if (typeof ttlMs === 'number' && Number.isSafeInteger(ttlMs) && ttlMs > 0) {
                 if (!this.#cacheable) {
                     this.#subscribe?.();

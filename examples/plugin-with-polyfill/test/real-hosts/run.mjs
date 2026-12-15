@@ -1,7 +1,7 @@
 // One local plugin carries every available family. Each real host lists its copies
 // before installation, during full-plugin takeover and after uninstalling it.
 // Removing the publisher bundles must also restore the original source tree.
-// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [host ...].
+// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [--auto] [host ...].
 // A host is found on PATH or through its variable: CLAUDE_BIN, CODEX_BIN, COPILOT_BIN, HERMES_BIN, AGY_BIN,
 // MUSE_BIN, OPENCODE_BIN, and PI_TEST_CLI for Pi's cli.js. A host that isn't installed is skipped.
 // Each host runs in a scratch home with the network limited to this machine. No model, key or account is used.
@@ -13,7 +13,8 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { here, repo, hash, json } from './common.mjs';
 
 const hosts = { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot', pi: 'pi', hermes: 'hermes', antigravity: 'agy', muse: 'muse', opencode: 'opencode' };
-const args = process.argv.slice(2);
+const auto = process.argv.includes('--auto');
+const args = process.argv.slice(2).filter(arg => arg !== '--auto');
 if (args.some(h => !Object.hasOwn(hosts, h))) throw Error('Expected host names from ' + Object.keys(hosts).join(', '));
 const home = homedir();
 const protectedDirs = ['.claude', '.codex', '.copilot', '.pi', '.gemini', '.hermes', '.local/share/opencode', '.local/share/muse'].map(d => join(home, d));
@@ -22,6 +23,10 @@ function binary(host) {
     const variable = { 'claude-code': 'CLAUDE_BIN', antigravity: 'AGY_BIN', pi: 'PI_TEST_CLI' }[host] ?? host.toUpperCase() + '_BIN';
     if (process.env[variable]) return resolve(process.env[variable]);
     if (host === 'pi') return join(repo, 'polyfills/events/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js');
+    if (host === 'opencode') {
+        const local = join(repo, 'tools/opencode/node_modules/@opencode', 'cli-' + process.platform + '-' + process.arch, 'bin/opencode');
+        if (existsSync(local)) return local;
+    }
     return search.map(p => join(p, hosts[host])).find(existsSync);
 }
 // The OpenCode copies use the plugin format of OpenCode 2.4.
@@ -64,7 +69,7 @@ async function check(host, bin) {
         // The host, its plugin helpers and their children inherit the same network fence.
         const policy = ['(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))',
             ...[...protectedDirs, repo].map(p => '(deny file-write* (subpath ' + JSON.stringify(p) + '))')].join('\n');
-        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin];
+        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin, ...(auto ? ['--auto'] : [])];
         const linux = ['--user', '--map-root-user', '--net', 'sh', '-ec', 'ip link set lo up; exec "$@"', 'worker'];
         const [exe, params] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', policy, ...argv]] : ['unshare', [...linux, ...argv]];
         const worker = spawn(exe, params, { cwd: root, env, detached: true, stdio: 'inherit' });
@@ -118,8 +123,9 @@ for (const row of rows) {
 if (process.env.POLYFILL_BENCHMARK_JSON) {
     writeFileSync(process.env.POLYFILL_BENCHMARK_JSON, JSON.stringify(rows.map(row => ({
         host: row.host, outcome: row.skip ? 'skipped' : row.errors.length ? 'failed' : 'passed',
+        ...(auto && { mode: 'auto', setup: row.setup, listed: row.listed, errors: row.errors, skip: row.skip }),
         metrics: row.metrics, restored: row.restored, takeover: row.takeover, recovered: row.recovered,
     })), null, 2) + '\n');
 }
 // Other live sessions may update a child of a protected folder during a run.
-process.exitCode = Number(directoriesChanged.length > 0 || rows.some(r => r.errors.length));
+process.exitCode = Number(directoriesChanged.length > 0 || rows.some(r => r.errors.length || (args.length && r.skip)) || rows.every(r => r.skip));
