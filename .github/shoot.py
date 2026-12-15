@@ -59,7 +59,7 @@ requires_openai_auth=false
 ''')
  sp.run(['codex','plugin','marketplace','add',market],check=True)
  sp.run(['codex','plugin','add','hfhub@hf-market'],check=True)
- cmd=['codex','--no-alt-screen','--disable','skill_search','--disable','mcp_lazy_stdio_startup','--disable','incremental_tools']
+ cmd=['codex','--no-alt-screen','--no-daemon','--disable','skill_search','--disable','mcp_lazy_stdio_startup','--disable','incremental_tools']
 elif name=='pi':
  pi=r/'polyfills/events/pi/node_modules/.bin/pi'
  put(home/'.pi/agent/settings.json',{'retry':{'provider':{'timeoutMs':1500000}}})
@@ -109,6 +109,7 @@ try:
    if 'trust project folder?' in low or 'trust this folder' in low or 'trust this directory' in low or 'trust this project' in low:
     key('Enter');time.sleep(2);continue
    if now<10:continue
+   if 'pane is dead' in low:break
    if not events or not any(k=='SESSION' for _,k in events):
     log('SESSION');key('-l','/new');time.sleep(1);key('Enter');time.sleep(5);continue
    log('PROMPT')
