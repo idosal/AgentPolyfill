@@ -11,7 +11,7 @@ npx agentpolyfill add events
 | Command | What it does |
 | --- | --- |
 | `add events` | Add Events on the hosts found in this plugin. Name a pair such as `events@codex` to choose a host. |
-| `add --auto` | Run trusted local MCP servers and select bundles from their capabilities. |
+| `add --auto` | Inspect trusted stdio and HTTP servers and select bundles from their capabilities. |
 | `list` | Show what each host has and what it can bundle or offer. |
 | `doctor` | Inspect installed files and capability hints offline. Add `--json` for machine-readable output. |
 | `check` | Preview a refresh. It exits 1 if a file would change. |
@@ -37,7 +37,7 @@ Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) f
 
 ## Choose bundles from server capabilities
 
-In a plugin you trust, let the installer ask each local MCP server which
+In a plugin you trust, let the installer ask each configured MCP server which
 extensions it supports.
 
 ```sh
@@ -45,7 +45,21 @@ npx agentpolyfill add --auto --check
 npx agentpolyfill add --auto
 ```
 
-**Both commands run the plugin's stdio server commands with your privileges.**
+Both commands run trusted stdio commands with your privileges and contact
+configured Streamable HTTP endpoints. Use HTTPS for remote servers. Plain
+HTTP is limited to loopback. The installer follows no redirects and does not
+read your host's credentials. For servers that require authentication, name
+the extension explicitly or supply a capability manifest.
+
+For example, for a Codex plugin with this `.mcp.json`, run the commands
+above to detect Skills from Hugging Face. The original server continues to
+provide its own tools. A Pi extension that registers the same URL in code
+can pass this JSON as `--probe-config dev.json` during development.
+
+```json
+{ "mcpServers": { "huggingface": { "url": "https://huggingface.co/mcp" } } }
+```
+
 The preview leaves installer files unchanged and exits 1 if setup would change
 them. A server can still have startup side effects. The probe negotiates MCP
 and reads the tool catalog only for hosts that can use Apps metadata. It never
