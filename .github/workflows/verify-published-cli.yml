@@ -1,0 +1,49 @@
+name: Check agentpolyfill 0.2.3 release archive
+on:
+  push:
+    branches: ['codex/verify-published-cli-0.2.3']
+    paths: ['.github/workflows/verify-published-cli.yml']
+permissions:
+  contents: read
+env:
+  SOURCE: 3f21f9028d90ff54c26dffaa7cb5a816564bf34b
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Verify the release source and reproduce the checked archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node tools/bundle-manifest.mjs --check
+          node -e 'const a=require("node:assert/strict"); for (const f of ["mod/.claude-plugin/plugin.json","mod/dist/package.json","bundle-manifest.json","package.json"]) a.equal(require("./polyfills/events/claude-code/"+f).version,"0.11.0")'
+          cd examples/plugin-with-polyfill
+          test "$(node -p "require('./package.json').version")" = "0.2.3"
+          npm pkg set setupRef=cli-v0.2.3
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo '27beb32f25fb404c6549fc422c5eddd0e0e2474c4b91a7488ee5f6eb4f9d5684  agentpolyfill-0.2.3.tgz' | sha256sum --check
+      - name: Exercise the packed command with the candidate bundles
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/agentpolyfill-0.2.3.tgz"
+          mkdir .claude-plugin .codex-plugin
+          echo '{"name":"release-smoke","version":"1.0.0","description":"Check the packaged bundles"}' > .claude-plugin/plugin.json
+          cp .claude-plugin/plugin.json .codex-plugin/plugin.json
+          cli=./node_modules/.bin/agentpolyfill
+          "$cli" add --no-input --host claude-code events --from "$GITHUB_WORKSPACE"
+          "$cli" add --no-input --host codex tasks --from "$GITHUB_WORKSPACE"
+          "$cli" check --no-input --from "$GITHUB_WORKSPACE"
+          cmp vendor/events/dist/helper.js "$GITHUB_WORKSPACE/polyfills/events/claude-code/mod/dist/helper.js"
+          cmp lib/tasks/helper.js "$GITHUB_WORKSPACE/polyfills/tasks/codex/bundle/helper.js"
