@@ -1,0 +1,91 @@
+name: Check pending publisher jobs on macOS 15
+
+on:
+  push:
+    branches: ['codex/verify-published-cli-0.2.0']
+    paths: ['.github/workflows/check-macos-15.yml']
+
+permissions:
+  contents: read
+env:
+  DISABLE_TELEMETRY: '1'
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+  DISABLE_AUTOUPDATER: '1'
+  CLAUDE_CODE_VERSION: 2.1.332
+
+jobs:
+  publisher:
+    runs-on: macos-15
+    timeout-minutes: 16
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+      - name: Install the same pinned Claude Code as the repository suite
+        run: |
+          npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+          claude --version
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 38bac195ef6e73b884eecd07222b771915589772
+          persist-credentials: false
+          path: apps
+      - name: Validate apps candidate, hooks and all five offer adapters
+        working-directory: apps
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "38bac195ef6e73b884eecd07222b771915589772"
+          claude plugin validate examples/plugin-with-polyfill/claude-code
+          claude plugin test examples/plugin-with-polyfill/claude-code
+          npm ci --ignore-scripts --no-audit --no-fund --prefix polyfills/events/claude-code
+          for host in codex copilot opencode antigravity muse; do
+            node --test "examples/plugin-with-polyfill/$host/test/offer-polyfill.test.mjs"
+          done
+          node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Test apps candidate with genuine host install, takeover and recovery
+        working-directory: apps
+        run: |
+          set -euo pipefail
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          export OPENCODE_BIN="$PWD/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          export POLYFILL_BENCHMARK_JSON="$RUNNER_TEMP/apps-inventory.json"
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
+          node -e 'const rows=require(process.env.POLYFILL_BENCHMARK_JSON);for(const host of ["claude-code","opencode"])if(!rows.some(r=>r.host===host&&r.outcome==="passed"))throw Error(host)'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 556c0b40f8a3eed64abdcf73690d45961f9bb724
+          persist-credentials: false
+          path: cli
+      - name: Validate cli candidate, hooks and all five offer adapters
+        working-directory: cli
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "556c0b40f8a3eed64abdcf73690d45961f9bb724"
+          claude plugin validate examples/plugin-with-polyfill/claude-code
+          claude plugin test examples/plugin-with-polyfill/claude-code
+          npm ci --ignore-scripts --no-audit --no-fund --prefix polyfills/events/claude-code
+          for host in codex copilot opencode antigravity muse; do
+            node --test "examples/plugin-with-polyfill/$host/test/offer-polyfill.test.mjs"
+          done
+          node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Test cli candidate with genuine host install, takeover and recovery
+        working-directory: cli
+        run: |
+          set -euo pipefail
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          export OPENCODE_BIN="$PWD/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          export POLYFILL_BENCHMARK_JSON="$RUNNER_TEMP/cli-inventory.json"
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs claude-code opencode
+          node -e 'const rows=require(process.env.POLYFILL_BENCHMARK_JSON);for(const host of ["claude-code","opencode"])if(!rows.some(r=>r.host===host&&r.outcome==="passed"))throw Error(host)'
+      - name: Run Pi with the CLI version change
+        working-directory: cli/examples/plugin-with-polyfill/pi
+        run: |
+          npm ci
+          npm test
+      - name: Exercise the packaged publisher and live minute events
+        working-directory: cli
+        run: |
+          set -euo pipefail
+          export OPENCODE_BIN="$PWD/tools/opencode/node_modules/@opencode/cli/bin/opencode.exe"
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs --auto claude-code opencode
+          node examples/plugin-with-polyfill/test/real-hosts/run.mjs --clock claude-code opencode
