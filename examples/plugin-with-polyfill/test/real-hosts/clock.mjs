@@ -94,22 +94,33 @@ function claude(c) {
 }
 
 async function opencode(c) {
-    const { World, waitFor, textOf } = await import('../../../../tools/opencode/harness.ts');
-    // Keep the native plugin install, including its cache. The test project
-    // specifies only the scripted loopback model. It supplies no plugins.
-    const world = new World({ env: {
-        ...Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
-            'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'BUN_CONFIG_NO_INSTALL', 'npm_config_offline', 'MCP_EVENTS_RELAY']
-            .map(name => [name, process.env[name]])),
-        OPENCODE_DB: ':memory:', OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1'
-    } });
+    const { waitFor, textOf } = await import('../../../../tools/opencode/harness.ts');
+    const world = c.world;
     try {
         await world.start();
         const session = await world.createSession();
+        const location = '?location[directory]=' + encodeURIComponent(world.project);
+        await waitFor(async () => {
+            const { data } = await world.api('GET', '/api/mcp' + location);
+            return data.some(s => s.name === 'clock' && s.status.status === 'connected');
+        }, 20000, 'the installed clock MCP connection');
         async function turn(prompt, permission) {
             const since = Date.now() - 1;
             await world.prompt(session, prompt);
-            if (permission) {
+            if (permission === 'clock_current_minute') {
+                // Some host profiles ask about the read-only MCP call. A grant
+                // here is scoped to this single clock read in this session.
+                const pending = await waitFor(async () => {
+                    const request = (await world.permissions(session))[0];
+                    if (request) return { request };
+                    const { busy, idle } = (await world.session(session)).time;
+                    return busy > since && idle >= busy && { request: null };
+                }, 15000, 'the clock read or its permission prompt');
+                if (pending.request) {
+                    assert.equal(pending.request.action, permission);
+                    await world.reply(session, pending.request.id, 'once');
+                }
+            } else if (permission) {
                 const request = await waitFor(async () => (await world.permissions(session))[0], 12000, permission);
                 assert.equal(request.action, permission);
                 if (permission === 'mcp_events_watch') assert.deepEqual(request.resources, ['clock:minute.started']);
@@ -118,27 +129,47 @@ async function opencode(c) {
             await world.idle(session, since);
             return world.llmRequests().at(-1);
         }
-        const names = (await turn('What time is it?')).tools.map(t => t.function.name);
+        const available = (await turn('What time is it?')).tools.map(t => t.function);
+        const names = available.map(t => t.name);
         c.unique('tool', names);
         const lists = names.filter(name => name.endsWith('_list_event_types'));
         assert.equal(lists.length, 1, JSON.stringify(names));
         const prefix = lists[0].slice(0, -'list_event_types'.length);
         assert.notEqual(prefix, 'mcp_events_');
         c.family('events', names.filter(n => n.startsWith(prefix)).map(n => n.slice(prefix.length)), tools.events);
-        assert.ok(names.includes('clock_current_minute'), 'missing clock_current_minute');
-        async function call(tool, args = {}, permission) {
-            const name = tool === 'current_minute' ? 'clock_current_minute' : prefix + tool;
+        async function invoke(name, args, permission) {
             const reply = await turn('CALL ' + name + ' ' + JSON.stringify(args), permission);
             const message = reply.messages.at(-1);
             assert.equal(message.role, 'tool', 'Expected a result for ' + name);
-            return typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+            const text = typeof message.content === 'string' ? message.content : JSON.stringify(message.content);
+            c.note(name + ' returned ' + text.slice(0, 160));
+            return text;
         }
-        const minute = await call('current_minute');
+        const call = (tool, args = {}, permission) => invoke(prefix + tool, args, permission);
+        // MCP servers default to Code Mode. Leave the publisher declaration alone
+        // and call the clock through the surface this host gives the agent.
+        async function readMinute() {
+            if (names.includes('clock_current_minute')) return invoke('clock_current_minute', {}, 'clock_current_minute');
+            const execute = available.find(t => ['execute', 'opencode_execute'].includes(t.name));
+            assert.ok(execute, 'Missing Code Mode and direct clock tool in ' + names.join(', '));
+            const schema = execute.parameters;
+            c.note('Code Mode parameters ' + JSON.stringify(schema).slice(0, 400));
+            const code = 'return await tools.clock.current_minute({})';
+            const key = ['code', 'input', 'script'].find(k => schema?.properties?.[k]);
+            assert.ok(key, 'Missing JavaScript parameter in ' + JSON.stringify(schema));
+            const args = { [key]: code };
+            for (const label of ['description', 'title']) {
+                if (schema.required?.includes(label)) args[label] = 'Read current UTC minute';
+            }
+            return invoke(execute.name, args, 'clock_current_minute');
+        }
+        const minute = await readMinute();
         const catalog = await call('list_event_types');
         const started = await call('watch_event', { server: 'clock', event: 'minute.started' }, 'mcp_events_watch');
         assert.match(started, /Watching /);
         const wake = await waitFor(async () => (await world.messages(session)).find(m =>
             m.type === 'synthetic' && textOf(m).includes('[minute-clock]')), 80000, 'minute.started delivery');
+        c.note('Clock woke the OpenCode session: ' + textOf(wake).slice(0, 180));
         const id = textOf(wake).match(/\b(e\d+)\b/)?.[1];
         assert.ok(id, textOf(wake));
         await waitFor(() => world.lastSeen().some(line => line.includes('[minute-clock]') && line.includes('not typed by the user')),
@@ -149,6 +180,11 @@ async function opencode(c) {
         const stopped = await call('unwatch_event', { watch }, 'mcp_events_unwatch');
         const remaining = await call('list_watches');
         return { minute, catalog, started, wake: textOf(wake), record, stopped, remaining };
+    } catch (error) {
+        const pending = await world.allPermissions().catch(() => []);
+        if (pending.length) c.note('Pending permissions: ' + pending.map(p => p.action).join(', '));
+        c.note('Last messages: ' + world.lastSeen().slice(-3).join(' | ').slice(-750));
+        throw error;
     } finally { await world.stop(); }
 }
 

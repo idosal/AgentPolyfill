@@ -317,5 +317,15 @@ for duplicate registrations and unexpected publisher calls, and verifies
 removal. Identifier bytes count names only. A missing host is reported as
 skipped. Pass host names after `run.mjs` to limit the run.
 
+To exercise an installed plugin over a real minute change, run the clock check on a machine with Claude Code, OpenCode 2.4 and loopback access.
+
+```sh
+node examples/plugin-with-polyfill/test/real-hosts/run.mjs --clock claude-code opencode
+```
+
+The check packages the [clock server](codex/server.mjs) unchanged for each host and runs the packed CLI with `add --auto`. It installs only the resulting publisher in each temporary profile. It calls `current_minute`, starts a watch for `minute.started`, waits for an idle session to wake, reads the event and stops the watch. Each host can take a little over a minute.
+
+Claude Code uses a separate test observer to call its MCP client in an interactive terminal. OpenCode uses a scripted model on loopback and answers the host's watch and unwatch permission requests once each. Neither test needs an account or an API key.
+
 The [single-process launcher example](prototype/README.md) is available for
 development in this checkout.

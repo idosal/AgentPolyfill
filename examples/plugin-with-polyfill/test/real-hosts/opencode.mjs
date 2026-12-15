@@ -22,14 +22,19 @@ export function prepare(c) {
             assert.equal(hash(readFileSync(join(roots[0], file))), hash(readFileSync(join(c.installed, file))), file);
         }
         c.note('Verified installed server and terminal exports for ' + c.families.join(', '));
-        // The API harness uses a second home. Load the bytes installed by the CLI.
-        if (c.clock) return; // Use the CLI's own user configuration for the live clock.
-        c.plugins = roots;
+        // Keep the native plugin install, including its cache. The test project
+        // specifies only the scripted loopback model. It supplies no plugins.
+        c.world = new World({ env: {
+            ...Object.fromEntries(['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
+                'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'BUN_CONFIG_NO_INSTALL', 'npm_config_offline', 'MCP_EVENTS_RELAY']
+                .map(name => [name, process.env[name]])),
+            OPENCODE_DB: ':memory:', OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1'
+        } });
+        return;
     }
     c.world = new World({ plugins: c.plugins, env: {
         OPENCODE_DB: ':memory:', OPENCODE_DISABLE_FFF: '1', OPENCODE_DISABLE_FILEWATCHER: '1', BUN_CONFIG_NO_INSTALL: '1',
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0', npm_config_offline: 'true', HTTP_PROXY: process.env.HTTP_PROXY, HTTPS_PROXY: process.env.HTTPS_PROXY, NO_PROXY: process.env.NO_PROXY } });
-    if (c.auto) return;
     answer(process.env.XDG_DATA_HOME, owner, 'on');
     answer(join(c.world.home, '.local/share'), owner, 'on');
 }
@@ -63,7 +68,7 @@ export async function inspect(c, full) {
             await waitFor(async () => {
                 ({ output: { ids, servers } } = await world.api('POST', '/api/rpc/orchard/inventory' + location, { input: {} }));
                 // On a cold start the bundled tools can still be listed for a moment after the full ones appear.
-                // A wrapper can be ready before OpenCode has connected the publisher.
+                // The host publishes plugin tools before its MCP server inventory on some cold starts.
                 return servers.some(s => s.name === 'feed') && (!c.auto || ids.includes('feed_harvest')) &&
                     c.families.every(f => ids.some(n => n.startsWith(full && f === takeover ? 'mcp_tasks_' : prefix(f))))
                     && !(full && ids.some(n => n.startsWith(prefix(takeover))));
@@ -75,15 +80,22 @@ export async function inspect(c, full) {
         if (!full && ids.some(id => id.startsWith('mcp_tasks_'))) c.problem('full Tasks tools remained after removal');
         scoped(c, ids, prefix, full && takeover, 'mcp_tasks_', tools.tasks, { files: ['list_servers', 'describe_tool', 'call_tool'] });
         if (c.auto) {
-            const { output } = await world.api('POST', '/api/rpc/orchard/tasks' + location, {
-                input: { sessionID, tool: prefix('tasks') + 'list_task_servers' },
-            });
-            c.expect('list_task_servers', output.content, /feed: offers Tasks; tools: harvest/);
+            for (const [family, name, pattern] of [
+                ['tasks', 'list_task_servers', /feed: offers Tasks; tools: harvest/],
+                ['files', 'list_servers', /feed: tools: harvest/],
+                ['events', 'list_event_types', /harvest\.ready/],
+                ['skills', 'list_skills', /planting/],
+            ]) {
+                const { output } = await world.api('POST', '/api/rpc/orchard/list' + location, {
+                    input: { sessionID, tool: prefix(family) + name },
+                });
+                c.expect(name, output.content, pattern);
+            }
         }
         const plugins = (await world.api('GET', '/api/plugin' + location)).data;
         c.unique('plugin', plugins.map(p => p.id));
         for (const p of plugins) if (p.state?.status === 'failed' || p.state?.error || p.id === owner && p.state?.status !== 'active') c.problem(JSON.stringify(p));
         if (world.llmRequests().length) c.problem('OpenCode recorded a model request');
         for (const line of world.log().split('\n')) if (/error|fail/i.test(line) && /orchard|vendor\/|loading plugin/i.test(line)) c.problem(line);
-    } finally { await world.stop({ keep: c.phase !== 'recovery' }); }
+    } finally { await world.stop({ keep: !c.auto && c.phase !== 'recovery' }); }
 }
