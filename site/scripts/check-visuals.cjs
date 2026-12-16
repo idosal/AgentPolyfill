@@ -12,6 +12,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
   const page = await browser.newPage({viewport:{width:1586,height:992},reducedMotion:'reduce',colorScheme:'light',permissions:['clipboard-read','clipboard-write']})
   page.setDefaultTimeout(7000)
   page.on('pageerror',e=>problems.push(e.message))
+  page.on('response', res=>{if (res.status() >= 400 && res.url().startsWith(origin+'/')) problems.push('HTTP '+res.status()+' '+res.url())})
   page.on('console',m=>{if(m.type()==='error')console.log('console',m.text())})
   const ready = async () => {
     await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].filter(i=>i.complete).map(i=>i.decode().catch(()=>{})));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})
@@ -49,6 +50,14 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.locator('.drawing img').evaluate(img=>img.decode())
     for (const [w,h,name] of [[1586,992,'match'],[1440,900,'desktop'],[1280,720,'laptop'],[1024,768,'small'],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[768,960],[600,900],[430,840],[390,844,'mobile'],[360,740],[320,568,'compact']]){
       await size(w,h)
+      const fit = await page.evaluate(()=>{
+        const box = s=>document.querySelector(s).getBoundingClientRect()
+        return {
+          clear: innerWidth<900 || box('.native').left >= box('.modes').right + 4,
+          facts:[...document.querySelectorAll('dd')].every(el=>el.getBoundingClientRect().height < 1.6 * parseFloat(getComputedStyle(el).fontSize)),
+        }
+      })
+      verify(fit.clear && fit.facts,'diagram or facts do not fit at '+w+' '+JSON.stringify(fit))
       if(name)await capture(name,['desktop','mobile','compact'].includes(name))
     }
     await size(390,844)
@@ -66,6 +75,8 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     for (const id of values){
       await picker.selectOption(id)
       assert.equal(await page.locator('#install-panel-install a').getAttribute('href'),'/guide/getting-started#'+id)
+      const current = await picker.locator('option:checked').innerText()
+      assert.equal((await page.locator('.delivery').textContent()).trim(),'Installed in'+current)
       const code=page.locator('#install-panel-install code')
       if(await code.count()){
         await page.locator('#install-panel-install button').click()
@@ -100,6 +111,19 @@ const verify = (value,message) => { if(!value) problems.push(message) }
       if(i===2 || i===6){await panel.scrollIntoViewIfNeeded();await capture('demo'+i)}
     }
     console.log('Checked demo playback, guides and host notes for all features')
+    await size(390,844)
+    await choices.nth(1).click()
+    await page.locator('#example-1 summary').click()
+    await page.locator('#example-1 .ap-cmd button').click()
+    assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'npx agentpolyfill add events')
+    await page.locator('#choice-1').evaluate(btn=>btn.scrollIntoView({block:'start'}))
+    await capture('demo-mobile')
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined}))
+    await page.locator('#example-1 .ap-cmd button').click()
+    await page.locator('#example-1 .error').waitFor()
+    assert.equal(await page.evaluate(()=>window.getSelection().toString()),'npx agentpolyfill add events')
+    console.log('Checked mobile example and clipboard fallback')
+    await size(1440)
     await go('/compatibility')
     await capture('matrix')
     for(const btn of await page.locator('.switch button').all()){

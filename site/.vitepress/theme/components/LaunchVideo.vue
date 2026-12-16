@@ -1,14 +1,7 @@
 <script setup lang="ts">
-// The homepage player, loaded only when played. Until then its poster is shown
-// whole, with a play button of the site's own, so the browser's control bar
-// does not cover the poster's caption; once it plays, the browser's controls
-// take over for seeking and full screen.
-//
-// The poster is an <img> over the video rather than the video's own poster:
-// it can take srcset (a phone fetches a 960-pixel WebP, not the 1920-pixel
-// frame) and fetchpriority (it is the largest thing on the first screen).
-// Phones also get the 720p file. Without JavaScript the image is hidden (a
-// <noscript> style in config.mts) and the browser's controls are there.
+// Keep the recording's caption visible until playback starts. The separate
+// poster supports responsive images. With JavaScript disabled, config.mts
+// hides the poster so the browser's controls remain accessible.
 import { onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import media from '../../../media.json'

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import CopyCommand from './CopyCommand.vue'
 
 const hosts = [
@@ -44,6 +44,7 @@ const mode = defineModel<'bundle' | 'install'>('mode', { default: 'bundle' })
 const selected = ref(hosts[0].id)
 const host = computed(() => hosts.find(entry => entry.id === selected.value) ?? hosts[0])
 const emit = defineEmits<{ host: [name: string] }>()
+watch(host, entry => emit('host', entry.name))
 
 function onModeKey(event: KeyboardEvent) {
   const other = mode.value === 'bundle' ? 'install' : 'bundle'
@@ -79,7 +80,7 @@ function onModeKey(event: KeyboardEvent) {
     <div v-show="mode === 'install'" id="install-panel-install" role="tabpanel" aria-labelledby="install-mode-install">
       <label class="host">
         <span>Agent</span>
-        <select v-model="selected" @change="emit('host', host.name)">
+        <select v-model="selected">
           <option v-for="entry in hosts" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
         </select>
         <span class="vpi-chevron-down" aria-hidden="true" />
@@ -167,6 +168,7 @@ function onModeKey(event: KeyboardEvent) {
 }
 .requirements div + div { border-left: 1px solid var(--ap-rule); padding-left: min(1.68cqw, 28px); }
 .requirements dt { color: var(--vp-c-text-2); text-transform: uppercase; letter-spacing: 0.09em; }
+.requirements dd { margin: 0; }
 .requirements a:hover { color: var(--vp-c-brand-1); text-decoration: underline; }
 .host {
   display: flex;
@@ -212,7 +214,7 @@ function onModeKey(event: KeyboardEvent) {
   .modes button { font-size: clamp(13px, 3.7vw, 17px); }
   .ap-install :deep(.ap-cmd) { font-size: clamp(15px, 4.35vw, 20px); }
   .host { font-size: 16px; }
-  .requirements { margin-top: 23px; }
+  .requirements { margin-top: 23px; grid-template-columns: 37% 33% 30%; }
   .requirements div + div { padding-left: 10%; }
 }
 @media (max-width: 1100px) and (min-width: 900px), (max-width: 430px) {

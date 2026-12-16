@@ -8,7 +8,7 @@ pageClass: ap-compatibility
 
 # Compatibility
 
-Choose a host for setup instructions or a feature for its guide.
+See which features each agent supports and which ones you can ship with your plugin.
 
 <CompatibilityMatrix />
 

@@ -9,7 +9,8 @@ defineProps<{ mode: 'bundle' | 'install'; host: string }>()
     <svg viewBox="0 0 970 733" class="construction" fill="none" stroke="currentColor">
       <path d="M102 79h100m-50-50v100M142 270l198 60M151 276a331 331 0 0 1 390-222M418 26v346" stroke-dasharray="10 4" />
       <circle cx="152" cy="79" r="10" />
-      <path d="m153 265 19 25m685 398 73-43m-46-1 24-14 25 14v30l-25 15-24-15Zm0 0 24 15 25-15m-25-14v59" />
+      <path d="m153 265 19 25" />
+      <path class="axis" d="m857 688 73-43m-46-1 24-14 25 14v30l-25 15-24-15Zm0 0 24 15 25-15m-25-14v59" />
     </svg>
     <img :src="moduleImage" alt="" width="1254" height="1254" fetchpriority="high" decoding="async" />
     <svg viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
@@ -25,7 +26,7 @@ defineProps<{ mode: 'bundle' | 'install'; host: string }>()
         <circle cx="652" cy="397" r="4.5" />
       </g>
       <g class="native-leader">
-        <path d="m211 405-21-16H25"/>
+        <path d="m211 405-21-16H54"/>
         <circle cx="211" cy="405" r="4.5" />
       </g>
       <g class="delivery-leader" :key="mode + host">
@@ -95,8 +96,9 @@ svg path, svg circle { vector-effect: non-scaling-stroke; }
 .upper span { display: flex; align-items: center; gap: 1.1em; text-transform: none; line-height: 1.5; }
 .upper i { width: 0.73em; height: 0.39em; border: solid currentColor; border-width: 0 0 1.4px 1.4px; transform: rotate(-45deg); margin: 0 24% 0.18em auto; }
 .gap { left: 85.6%; top: 43.3%; width: 11%; }
-.native { left: 2.6%; top: 49.8%; }
-.native b { border: none; }
+/* Anchor both lines to the leader at y = 389 in the 733-unit drawing. */
+.native { left: 5.56%; top: calc(53.07% + 0.3em); }
+.native b { position: absolute; bottom: 100%; margin-bottom: 0.3em; border: none; }
 .delivery { left: 79.5%; top: 73.4%; width: 17%; }
 @media (prefers-reduced-motion: no-preference) {
   .delivery-leader path { stroke-dasharray: 1; animation: trace 480ms cubic-bezier(.2,.7,.18,1); }
@@ -107,13 +109,13 @@ svg path, svg circle { vector-effect: non-scaling-stroke; }
 }
 @container (max-width: 710px) {
   .upper { width: 16.6%; }
-  .native { top: 48%; }
   .upper, .gap, .delivery { letter-spacing: 0; }
 }
 @container (max-width: 545px) {
   .native, .native-leader, .gap, .gap-leader, .delivery, .delivery-leader,
   .upper-leader, .upper { display: none; }
   .drawing img { left: 13%; width: 74%; }
+  .axis { transform: translateX(-5%); }
   .construction { opacity: 0.28; }
 }
 </style>
