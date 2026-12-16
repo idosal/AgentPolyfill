@@ -203,7 +203,8 @@ function onModeKey(event: KeyboardEvent) {
 #install-panel-install :deep(button) { min-width: 42px; }
 #install-panel-install :deep(button span) { display: none; }
 .note { margin-top: 12px; color: var(--vp-c-text-2); font-size: max(14px,1.02cqw); line-height: 1.5; }
-@media (min-width: 1260px) {
+/* White on the brighter orange needs a bold label of at least 18.67px. */
+@container (min-width: 1384px) {
   .modes button[aria-selected='true'] { background: #e34a00; }
 }
 @media (max-width: 1199px) {

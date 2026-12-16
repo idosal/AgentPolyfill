@@ -26,6 +26,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await ready()
     await page.screenshot({path:dir+'/'+name+'.png',fullPage,animations:'disabled'})
     preview(name,await page.screenshot({fullPage,animations:'disabled',type:'jpeg',quality:name==='match'?89:76}))
+    if(name==='match')preview('hero-png',fs.readFileSync(dir+'/match.png'))
     console.log('capture',name)
   }
   const size=async (width,height=900) => {
@@ -48,7 +49,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await go('/')
     await page.locator('.ap-launch .play').waitFor()
     await page.locator('.drawing img').evaluate(img=>img.decode())
-    for (const [w,h,name] of [[1586,992,'match'],[1440,900,'desktop'],[1280,720,'laptop'],[1024,768,'small'],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[768,960],[600,900],[430,840],[390,844,'mobile'],[360,740],[320,568,'compact']]){
+    for (const [w,h,name] of [[1586,992,'match'],[1440,900,'desktop'],[1384,865,'large'],[1383,864,'medium'],[1280,720,'laptop'],[1260,787],[1024,768,'small'],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[768,960],[600,900],[430,840],[390,844,'mobile'],[360,740],[320,568,'compact']]){
       await size(w,h)
       const fit = await page.evaluate(()=>{
         const box = s=>document.querySelector(s).getBoundingClientRect()
@@ -57,6 +58,16 @@ const verify = (value,message) => { if(!value) problems.push(message) }
           facts:[...document.querySelectorAll('dd')].every(el=>el.getBoundingClientRect().height < 1.6 * parseFloat(getComputedStyle(el).fontSize)),
         }
       })
+      const contrast = await page.locator('#install-mode-bundle').evaluate(b=>{
+        const style=getComputedStyle(b)
+        const lum=rgb=>rgb.match(/\d+/g).slice(0,3).map(x=>x/255).map(x=>x<=0.04045?x/12.92:Math.pow((x+.055)/1.055,2.4)).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0)
+        const bg=lum(style.backgroundColor),fg=lum(style.color)
+        const ratio=(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05)
+        const size=parseFloat(style.fontSize)
+        return {size,ratio,bg:style.backgroundColor,ok:ratio>=((size>=24||size>=56/3 && +style.fontWeight>=700)?3:4.5)}
+      })
+      console.log('tab-contrast',w,JSON.stringify(contrast))
+      verify(contrast.ok, 'selected tab contrast at '+w)
       verify(fit.clear && fit.facts,'diagram or facts do not fit at '+w+' '+JSON.stringify(fit))
       if(name)await capture(name,['desktop','mobile','compact'].includes(name))
     }
