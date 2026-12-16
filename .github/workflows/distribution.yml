@@ -52,6 +52,11 @@ jobs:
           node tools/distribution/verify.mjs --upgrade
           node --test tools/distribution/test.mjs
           echo "suites=$(node tools/distribution/select.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Upgrade existing publisher installations from main
+        run: |
+          export AGENTPOLYFILL_PREVIOUS="$RUNNER_TEMP/previous"
+          git worktree add --quiet --detach "$AGENTPOLYFILL_PREVIOUS" origin/main
+          node --test --test-name-pattern='^upgrade an existing Events publisher on ' examples/plugin-with-polyfill/test/add-polyfill.test.mjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: agentpolyfill-runtime

@@ -19,6 +19,7 @@
 // Repeat --entry to cover every bundle shipped in one plugin. --esbuild-from selects
 // the package providing the pinned bundler when several plugins share one build.
 // --out writes the notices directly into a staged archive.
+// --keep-spacing preserves spaces inside upstream licence text for previously shipped notices.
 // --check fails if the file on disk differs from what it would write.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -108,6 +109,6 @@ if (check) {
     }
     console.log(`${target}: up to date (${seen.size} packages)`);
 } else {
-    if (changed) writeFileSync(target, trimLineEnds(text));
+    if (changed) writeFileSync(target, process.argv.includes('--keep-spacing') ? text : trimLineEnds(text));
     console.log(`wrote ${target}: ${seen.size} packages`);
 }

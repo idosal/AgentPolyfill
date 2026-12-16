@@ -2,10 +2,18 @@
 // One notice can cover several entry points. Their host supplies the external SDKs.
 import {execFileSync} from 'node:child_process'
 
+// Existing installations hash these notices with the upstream licence spacing.
+// Trimming a single trailing space makes the old CLI report a pending update.
+const keepSpacing = new Set([
+  'events/codex', 'events/copilot', 'events/hermes', 'events/opencode', 'events/pi', 'events/t3',
+  'skills/codex', 'skills/hermes', 'skills/opencode', 'skills/pi',
+])
+
 function notice(adapter, folder, bundle, entries, tools = adapter) {
   execFileSync(process.execPath, [
     'tools/bundle-notices.mjs', 'polyfills/' + adapter, '--esbuild-from', 'polyfills/' + tools,
     '--plugin', folder, '--bundle', bundle,
+    ...(folder !== 'bundle' && keepSpacing.has(adapter) ? ['--keep-spacing'] : []),
     ...entries.split(' ').flatMap(entry => ['--entry', entry.includes('.') ? entry : 'src/' + entry + '.ts']),
   ], {stdio: 'inherit'})
 }

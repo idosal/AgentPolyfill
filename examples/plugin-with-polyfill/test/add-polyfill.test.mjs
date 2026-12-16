@@ -1516,6 +1516,34 @@ const ownerFiles = {
   antigravity: { 'plugin.json': { ...json(join(EXAMPLES, 'antigravity/plugin.json')), name: manifest.name } },
 }
 
+// The distribution job checks out the currently installed revision alongside the candidate.
+const previousCheckout = process.env.AGENTPOLYFILL_PREVIOUS
+if (previousCheckout) {
+  const previousScript = join(previousCheckout, 'examples/plugin-with-polyfill/add-polyfill.cjs')
+  const migration = !existsSync(join(previousCheckout, 'tools/distribution/runtime.mjs'))
+  for (const [host, files] of Object.entries(ownerFiles)) {
+    test('upgrade an existing Events publisher on ' + host, () => {
+      const p = plugin(files)
+      const original = bundleTree(p.dir)
+      const run = (script, source, ...args) => ok(spawnSync(process.execPath,
+        [script, '--from', source, '--host', host, ...args], { cwd: p.dir, encoding: 'utf8' }))
+      run(previousScript, previousCheckout, 'events')
+      if (migration) {
+        // A change to distribution alone must leave existing publishers current.
+        // Later releases can legitimately change the installed files.
+        const installed = snapshot(p.dir)
+        run(previousScript, REPO, '--check')
+        run(SCRIPT, REPO, '--check')
+        assert.deepEqual(snapshot(p.dir), installed)
+      }
+      run(SCRIPT, REPO, 'events')
+      run(SCRIPT, REPO, '--check')
+      run(SCRIPT, REPO, '--remove', 'all')
+      assert.deepEqual(bundleTree(p.dir), original)
+    })
+  }
+}
+
 function checkRegistration(p, host, data) {
   switch (host) {
     case 'claude-code':

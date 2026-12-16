@@ -3,6 +3,11 @@
 Bug reports, fixes, new polyfills and existing polyfills brought to another
 host are welcome.
 
+For the [source distribution](tools/distribution/README.md), start development
+from `source` once it is enabled. Target that branch for pull requests.
+Keep `main` installable for hosts that pull from Git. Generate the runtime files
+locally and commit only sources and build inputs.
+
 - For a bug or a question, open an issue and name the polyfill, and the host,
   it concerns.
 - For anything larger than a fix, open an issue first, so the design can be
@@ -285,8 +290,9 @@ column; Apps has no Hermes form yet.
 
 ### 5. Add its CI
 
-Every push and pull request runs [`ci.yml`](.github/workflows/ci.yml). It
-checks that:
+The [distribution workflow](.github/workflows/distribution.yml) builds the Git
+installation once for host tests and [repository checks](.github/workflows/ci.yml).
+The repository checks cover the following requirements.
 
 - every manifest is valid JSON;
 - `claude plugin validate` passes for the marketplace and for every plugin in
@@ -302,26 +308,25 @@ automatically. Pi forms need their own workflow; see
 OpenCode forms need their own workflow too, `opencode-<extension>-test.yml`;
 copy [`opencode-events-test.yml`](.github/workflows/opencode-events-test.yml).
 It runs on Linux, macOS and Windows, installs the OpenCode pinned in
-[`tools/opencode`](tools/opencode), checks that the committed
-`plugin/server.js` is what the sources build and, where the bundle holds
-other packages' code, that its licence notices are up to date, and runs the
-tests in OpenCode itself. No model, key or account is used.
+[`tools/opencode`](tools/opencode) and exercises the generated
+`plugin/server.js` in OpenCode itself. No model, key or account is used.
 
 The Antigravity forms are tested in
 [`antigravity-test.yml`](.github/workflows/antigravity-test.yml).
 
 Hermes forms share one workflow,
 [`hermes-test.yml`](.github/workflows/hermes-test.yml); add a new form's
-steps there. On Linux and macOS it runs each form's helper tests, checks that
-the committed bundle and its licence notices are what the sources build, and
-runs the Python half's tests. Then, on Linux, it installs Hermes from the
+steps there. On Linux and macOS it runs each form's helper tests and
+the Python half's tests against the staged plugins. Then, on Linux, it installs Hermes from the
 release tag pinned in [`tools/hermes`](tools/hermes), never with the curl
 installer, and runs each form's tests in it.
 
 Add the polyfill's own tests as `.github/workflows/<plugin>-test.yml`,
-filtered to its folder. Copy
+called by the distribution workflow. Register the paths that select it in
+[`suites.json`](tools/distribution/suites.json) and include the job in the
+promotion dependencies. Copy
 [`mcp-apps-cli-test.yml`](.github/workflows/mcp-apps-cli-test.yml) and change
-the paths, the working directory and the commands. Keep it cheap: it runs on
+the working directory and the commands. Keep it cheap: it runs on
 every change in the folder. For a Claude Code mod that is usually
 `claude plugin test <plugin subfolder>` and the tests of any helper.
 
@@ -472,14 +477,13 @@ The settings, election and claim store the kits share are in
    licence, the notices of any packages the build bundles, and a `README.md`
    for the person who finds the copy in a plugin: what it does on their
    machine, how to turn it off for one plugin and for all, and where its state
-   is. Make the adapter's build check cover the copy, so the committed files
-   are what the sources build.
-2. **Write `bundle-manifest.json`** beside the adapter's `package.json`: the
+   is. Register generated files in the runtime block of `.gitignore`.
+2. **Write `bundle-spec.json`** beside the adapter's `package.json`: the
    extension, host and version, the folder the copy takes in a plugin, each
    file, and the entry the setup command writes into the plugin's manifest.
-   Start from another polyfill's manifest for the same host.
-   `node tools/bundle-manifest.mjs` writes each file's SHA-256, and `--check`
-   fails on a stale one. The setup command refuses a file whose bytes do not
+   Start from another polyfill's spec for the same host. The distribution
+   build generates `bundle-manifest.json` with each file's SHA-256.
+   `node tools/bundle-manifest.mjs --check` verifies the resulting files. The setup command refuses a file whose bytes do not
    match.
 3. **Test it** beside the adapter's other tests: its own plugin's servers
    only, a second plugin's copy, `"combine": false`, both off switches, the
@@ -506,21 +510,21 @@ The settings, election and claim store the kits share are in
 
 The setup command is also the npm package `agentpolyfill`, published from
 [`examples/plugin-with-polyfill`](examples/plugin-with-polyfill). A published
-version reads the setup files and the copies from the tag it was released at,
+version reads the setup files and copies from its release commit,
 so a new copy reaches `npx agentpolyfill` with the next release of the
 command. The file run from `main` reads `main`.
 
 1. Set `version` in
    [`package.json`](examples/plugin-with-polyfill/package.json) and merge the
    change.
-2. If Apps changed version, wait for the five-platform build on main and
+2. If Apps changed version, wait for the five-platform build on `source` and
    merge its generated marketplace update first. Check that the Claude Code
    Apps bundle manifest lists a SHA-256 and size for each helper. A CLI tag
    permanently selects the setup files from its own commit.
-3. Tag the commit containing the final manifests `cli-v<version>` and push the tag.
+3. Tag the `main` commit containing the final manifests `cli-v<version>` and push the tag.
    [`cli-release.yml`](.github/workflows/cli-release.yml) checks the tag
-   against the version, runs the setup command's tests, writes the tag into
-   the package as `setupRef`, installs that tarball in a fresh publisher,
+   against the version, runs the setup command's tests, writes the commit SHA into
+   the package as `setupRef`, installs the packed tarball in a fresh publisher,
    verifies the five downloads and automatic refresh, and publishes with provenance. A version with a
    suffix, such as `0.2.0-beta.1`, is published as `next` and leaves `latest`
    where it is.

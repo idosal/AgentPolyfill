@@ -1,6 +1,6 @@
 # Pushing the tag cli-v<package version> publishes agentpolyfill, the setup
 # command in examples/plugin-with-polyfill, to npm with provenance. The
-# published package reads its setup files from that tag. On npmjs.com the
+# published package reads its setup files from the tagged commit. On npmjs.com the
 # package must name this workflow as its trusted publisher, so no token is
 # stored here. A version that is already on npm is left as it is.
 name: "agentpolyfill: publish CLI"
