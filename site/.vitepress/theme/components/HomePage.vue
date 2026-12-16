@@ -39,7 +39,8 @@ watch([mode, selected], () => {
       <span v-for="corner in ['nw','ne','sw']" :key="corner" :class="['datum', corner]" aria-hidden="true" />
       <div class="intro">
         <h1 id="hero-title">Use the latest agentic protocols wherever your users are<span>.</span></h1>
-        <p>Bundle missing protocol support with your plugin. Your users install it once.</p>
+        <p v-if="mode === 'bundle'">Bundle missing protocol support with your plugin. Your users install it once.</p>
+        <p v-else>Add missing protocol support to your agent without changing your plugins.</p>
       </div>
       <ModuleDiagram class="assembly" :mode="mode" :host="host" />
     </section>
@@ -119,7 +120,7 @@ h1 {
 h1 span { color: var(--ap-safety); }
 .intro p {
   max-width: 20em;
-  text-wrap: pretty;
+  text-wrap: balance;
   margin-top: 1.6cqw;
   font-size: clamp(18px, 1.85cqw, 31px);
   font-weight: 430;
@@ -206,12 +207,12 @@ h1 span { color: var(--ap-safety); }
     padding: clamp(20px, 3.3svh, 36px) 0 0;
   }
   h1 {
-    font-size: min(8.8cqw, 55px);
+    font-size: min(8.8cqw, 6.4svh, 55px);
     line-height: 1.04;
   }
   .intro p {
     margin: clamp(10px, 1.5svh, 16px) 0 0;
-    font-size: clamp(16px, 4.6cqw, 23px);
+    font-size: clamp(16px, min(4.6cqw, 3.1svh), 23px);
     line-height: 1.32;
   }
   .assembly {
@@ -237,7 +238,7 @@ h1 span { color: var(--ap-safety); }
   .resources { margin: 0 5% 32px; }
 }
 @media (min-width: 480px) and (max-width: 899px) {
-  .assembly { width: clamp(190px, 120svh - 692px, min(100cqw, 690px)); }
+  .assembly { width: clamp(156px, 120svh - 674px, min(100cqw, 690px)); }
 }
 @media (min-width: 560px) and (max-width: 899px) and (orientation: landscape) {
   .intro { padding-block: 2.4cqw; }

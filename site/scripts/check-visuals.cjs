@@ -50,7 +50,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.locator('.ap-launch .play').waitFor()
     await page.locator('.drawing img').evaluate(img=>img.decode())
     assert.equal((await page.locator('#hero-title').textContent()).trim(), 'Use the latest agentic protocols wherever your users are.')
-    for (const [w,h,name] of [[1920,1080],[1586,992,'match'],[1440,900,'desktop'],[1440,760,'wide'],[1384,865],[1383,864],[1366,768],[1280,720,'laptop'],[1260,787],[1024,768,'small'],[1024,600],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[820,720,'tablet-wide'],[1080,440],[960,400],[915,360,'very-wide'],[900,360],[899,360],[896,414],[852,393],[844,390,'landscape'],[740,375],[667,375,'landscape-se'],[568,320,'landscape-compact'],[768,960],[768,768],[820,900],[720,860],[640,720],[600,720],[560,640],[559,745],[500,750],[480,680],[479,735],[440,770],[412,915],[400,650],[360,600],[600,900,'smaller'],[480,800],[430,840],[420,828,'phone'],[414,736],[393,852],[390,844,'mobile'],[390,724,'short'],[375,740,'reference'],[375,667,'se'],[360,740],[360,640],[320,568,'compact']]){
+    for (const [w,h,name] of [[1920,1080],[1586,992,'match'],[1440,900,'desktop'],[1440,760,'wide'],[1384,865],[1383,864],[1366,768],[1280,720,'laptop'],[1260,787],[1024,768,'small'],[1024,600],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[820,720,'tablet-wide'],[1080,440],[960,400],[915,360,'very-wide'],[900,360],[899,360],[896,414],[852,393],[844,390,'landscape'],[740,375],[667,375,'landscape-se'],[568,320,'landscape-compact'],[768,960],[768,768],[820,900],[720,860],[640,720],[600,720],[560,640],[560,600],[540,600],[512,620],[820,840],[670,680],[600,600],[480,640],[480,600],[450,645],[360,585],[320,550],[1000,400],[926,428],[932,430],[900,414],[851,393],[559,745],[500,750],[480,680],[479,735],[440,770],[412,915],[400,650],[360,600],[600,900,'smaller'],[480,800],[430,840],[420,828,'phone'],[414,736],[393,852],[390,844,'mobile'],[390,724,'short'],[375,740,'reference'],[375,667,'se'],[360,740],[360,640],[320,568,'compact']]){
       await size(w,h)
       const fit = await page.evaluate(()=>{
         const box = s=>document.querySelector(s).getBoundingClientRect()
@@ -144,6 +144,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     }
     console.log('Checked copy and all', values.length, 'install paths')
     await picker.selectOption('codex')
+    await page.mouse.move(0,0)
     await page.reload({waitUntil:'networkidle'})
     await picker.waitFor()
     assert.equal(await picker.inputValue(),'codex')
@@ -164,7 +165,9 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     console.log('Checked installer coverage, deep link and selected agent in examples')
     await size(1440)
     await page.evaluate(()=>scrollTo(0,0))
+    await page.mouse.move(0,0)
     await capture('install')
+    verify((await page.locator('#install-panel-install .note').textContent()).includes('Cards. Run'),'missing space in install note')
     await page.locator('#install-panel-install button').click()
     verify((await page.evaluate(()=>navigator.clipboard.readText())).startsWith('/plugin install'),'desktop install copy')
     await page.locator('#install-mode-bundle').click()
@@ -183,7 +186,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await go('/')
     const choices=page.locator('.choice button')
     for(let i=0;i<await choices.count();i++){
-      await choices.nth(i).click()
+      if(await choices.nth(i).getAttribute('aria-expanded')!=='true')await choices.nth(i).click()
       const panel=page.locator('#example-'+i)
       await panel.waitFor()
       if(await panel.locator('video').count()){

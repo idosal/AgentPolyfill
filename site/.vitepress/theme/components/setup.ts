@@ -29,7 +29,7 @@ export const installers: Installer[] = [
     id: 'codex', name: 'Codex',
     command: codexCommands.join('\n'),
     includes: codexPlugins,
-    note: 'Run in a terminal with Codex 0.172+ and Node.js 20+.',
+    note: 'Terminal · Codex 0.172+ · Node.js 20+',
   },
   {
     id: 'pi', name: 'Pi',

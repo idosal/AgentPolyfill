@@ -78,7 +78,9 @@ async function choose(index: number, event: MouseEvent) {
   await nextTick()
   // On narrow screens the newly opened example follows its button. If the
   // previous example collapsed above it, keep the new selection in view.
-  if (button.getBoundingClientRect().top < (document.querySelector('.VPNav')?.clientHeight ?? 0)) button.scrollIntoView({ block: 'start' })
+  if (button.getBoundingClientRect().top < (document.querySelector('.VPNav')?.clientHeight ?? 0)) {
+    button.scrollIntoView({ block: 'start' })
+  }
 }
 </script>
 

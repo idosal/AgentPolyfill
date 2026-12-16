@@ -5,9 +5,9 @@ const props = defineProps<{ command: string; label: string; overview?: string }>
 const hydrated = ref(false)
 onMounted(() => (hydrated.value = true))
 const caption = computed(() => {
-  if (state.value === 'copied') return 'Copied'
   const count = props.command.split('\n').length
-  return count > 1 ? 'Copy ' + count + ' commands' : 'Copy'
+  const verb = state.value === 'copied' ? 'Copied' : 'Copy'
+  return count > 1 ? verb + ' ' + count + ' commands' : verb
 })
 const state = ref<'idle' | 'copied' | 'failed'>('idle')
 const code = ref<HTMLElement>()

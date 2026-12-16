@@ -45,7 +45,7 @@ const native = computed(() => target.value?.features.filter(f => f.builtin).map(
       </g>
     </svg>
     <div class="legend upper" :key="mode + host.id">
-      <b>{{ included ? 'Includes' : 'Examples' }}</b>
+      <b>{{ included ? 'Includes' : mode === 'bundle' ? 'MCP examples' : 'Examples' }}</b>
       <span v-for="name in included || examples" :key="name">{{ name }} <i v-if="included" /></span>
     </div>
     <div class="legend gap"><b>Open slot</b>Missing<br />support</div>

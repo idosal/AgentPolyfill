@@ -42,7 +42,7 @@ function onModeKey(event: KeyboardEvent) {
     <div v-show="mode === 'bundle'" id="install-panel-bundle"
       :role="hydrated ? 'tabpanel' : undefined" :aria-labelledby="hydrated ? 'install-mode-bundle' : undefined">
       <CopyCommand command="npx agentpolyfill add" label="Bundle polyfills with your plugin" />
-      <p class="requirements">Run in your plugin folder with <strong>Node.js 18+</strong></p>
+      <p class="requirements">Run in your plugin folder with <strong>Node.js 18+</strong>.</p>
       <div class="next-step">
         <span>Choose features in the terminal.</span>
         <a class="setup-link" href="/guide/plugin-authors">Plugin author guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
@@ -67,7 +67,7 @@ function onModeKey(event: KeyboardEvent) {
           </template>
         </CopyCommand>
         <p v-if="!codex" class="note">
-          <template v-if="contents"><strong>Includes {{ contents }}.</strong> </template>{{ host.note }}
+          <strong v-if="contents">Includes {{ contents }}. </strong>{{ host.note }}
         </p>
         <a class="setup-link" :href="agentGuide(host.id)">
           {{ codex ? 'Choose individual plugins in the Codex guide' : host.name + ' setup' }}
@@ -184,6 +184,7 @@ function onModeKey(event: KeyboardEvent) {
   padding-left: 12px;
 }
 #install-panel-install :deep(code) { padding-block: 10px; }
+#install-panel-install :deep(.ap-cmd:not(.multiple) code) { font-size: clamp(13px, 0.93cqw, 16px); }
 #install-panel-install :deep(button) { min-width: 44px; padding-inline: 10px; }
 #install-panel-install :deep(.multiple button) {
   font-size: clamp(13px, 1.06cqw, 16px);
@@ -249,7 +250,7 @@ function onModeKey(event: KeyboardEvent) {
   .modes button { font-size: clamp(12px, 2cqw, 15px); }
   .ap-install :deep(.ap-cmd) { font-size: clamp(13px, 2.2cqw, 16px); }
 }
-@media (max-width: 480px), (min-width: 560px) and (max-width: 1250px) {
+@media (max-width: 480px), (min-width: 560px) and (max-width: 1350px) {
   .ap-install :deep(.ap-cmd:not(.multiple) button) { min-width: 44px; }
   #install-panel-install :deep(.ap-cmd:not(.multiple) button span) { display: none; }
 }
