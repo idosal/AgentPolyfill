@@ -211,7 +211,7 @@ muse plugins approve mcp-skill-reference
 | ARD | `ard-discovery` |
 | Files (experimental) | `mcp-files` |
 
-To install and approve all five others at once, run
+To install and approve the five non-experimental plugins at once, run
 `node tools/muse-grok/install-muse.mjs all --approve` from the same folder.
 Files is experimental, so it is installed only by name:
 `node tools/muse-grok/install-muse.mjs files --approve`.

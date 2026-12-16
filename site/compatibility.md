@@ -8,9 +8,9 @@ pageClass: ap-compatibility
 
 # Compatibility
 
-**Bundle** adapters work on their own or inside your plugin. **Native** features
-come with the host. **Both** marks partial native support with a bundle available.
-**Plugin** requires a separate install. A dash indicates no documented integration.
+**Bundle** means you can include the polyfill in your plugin. Users can also install it separately.
+**Native** means the host provides the feature. **Both** means the host handles some cases and the polyfill covers others.
+**Plugin** means a separate install only. Some cells name the provider or connector. A dash means no documented integration.
 
 <CompatibilityMatrix />
 
@@ -29,13 +29,13 @@ separate protocol for looking up domains and registries.
 
 ### OpenCode
 
-- OpenCode 2.4.1 and 2.5.1 use native automations for compatible push **Events**.
-  AgentPolyfill handles polling, webhooks, replay limits and push schemas the
-  host skips. Manage native watches in `/automation`. [Delivery details](./guide/events#in-opencode)
+- OpenCode handles compatible push events with native automations. The [Events plugin](./guide/events#in-opencode)
+  covers polling, webhooks and push schemas that OpenCode skips. Manage native
+  watches in `/automation`. Tested on OpenCode 2.4.1 and 2.5.1.
 - The **Skills** plugin lists server skills in OpenCode's catalog without
   changing your prompts or system instructions. [How loading works](./guide/skills#in-opencode)
-- For **Apps** in 2.5, enable `experimental.mcp_apps`. Desktop renders apps directly.
-  The terminal needs a [separate experimental plugin](./guide/apps#opencode).
+- OpenCode Desktop 2.5 can display MCP Apps with the `experimental.mcp_apps` flag.
+  The terminal needs a [separate plugin](./guide/apps#opencode).
 
 ### Pi
 
@@ -65,7 +65,7 @@ Claude handles push and polling. The plugin can still receive webhooks.
 
 - **T3 Code** uses a [dedicated Events adapter for Codex threads](./guide/introduction#t3-code).
   Choose Pi for [Tasks](./guide/tasks#t3-code-with-pi) and [Files](./guide/files#pi).
-- **Muse Code and Grok Bot** support domain lookup for ARD. Grok Bot uses a
-  local watcher for Events, connectors for Skills and Tasks, and local helpers
-  for discovery. Skills discovery in Grok Bot is experimental.
-  [Setup and limitations](./guide/introduction#muse-code-and-grok-bot)
+- **Muse Code and Grok Bot** support domain lookup for ARD. The [Grok Bot plugin](./guide/getting-started#grok-bot)
+  includes connectors for Skills, Tasks, Server Cards and ARD. Events can use
+  the [Events Cloud or a local watcher](https://github.com/idosal/AgentPolyfill/tree/main/plugins/grok-bot#mcp-events).
+  [Skills discovery in Grok Bot](./guide/skills#in-grok-bot) is experimental.

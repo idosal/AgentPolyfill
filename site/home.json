@@ -72,11 +72,11 @@
         "Pi",
         "OpenCode terminal (experimental)"
       ],
-      "line": "Use an MCP app inline in Claude Code or Pi, or beside the conversation in the OpenCode terminal.",
+      "line": "Use an MCP tool’s interface with the mouse and keyboard, inline in Claude Code and Pi or in the OpenCode terminal’s side panel.",
       "cut": "apps",
       "alt": "Claude Code displays DOOM, a CPU chart and a draggable 3D model inline. A terminal without image support displays the chart with text characters.",
       "link": "/guide/apps",
-      "note": "Cursor IDE, the Antigravity App and T3 Code render apps directly. OpenCode Desktop 2.5 requires the experimental Apps flag. Copilot shows apps in VS Code."
+      "note": "Cursor IDE, the Antigravity App and T3 Code have native app surfaces. OpenCode Desktop 2.5 supports Apps with the experimental flag enabled. Copilot’s app surface is in VS Code."
     },
     {
       "name": "Tasks",

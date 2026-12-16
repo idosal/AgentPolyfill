@@ -4,9 +4,13 @@ description: The agentic protocols AgentPolyfill brings to each agent host, incl
 
 # Introduction
 
-AgentPolyfill adds support for MCP extensions and Agentic Resource Discovery
-(ARD) to coding agents. [Install an adapter](./getting-started) for your own
-agent or [bundle it with a plugin](./plugin-authors) that registers your MCP server.
+An agentic protocol, such as an MCP extension or Agentic Resource Discovery
+(ARD), defines what a server or site offers and what the agent does with it.
+AgentPolyfill implements the agent's side as a plugin for each host, so a server
+or site that uses the protocol works in that host without changing its code.
+You can bundle these polyfills into your own plugin, so the people who install
+it get the protocols in whichever of these hosts they use, or install them in
+your own agent.
 
 ## The polyfills
 
@@ -18,8 +22,12 @@ agent or [bundle it with a plugin](./plugin-authors) that registers your MCP ser
 - **[Files](./files)** (experimental) — Send a local file to an MCP tool or save a file it returns, with your approval for each call. Files follows a draft extension that can change.
 - **[ARD](./ard)** — Look up a domain’s `ard.json` or search an Agentic Resource Discovery registry.
 
+ARD finds MCP servers: domain
+lookups read a public catalog, and registry searches send the query to your
+chosen registry after approval.
+
 [Compare hosts in the compatibility matrix](/compatibility) to see what
-each host provides, which adapters you can bundle and where a separate
+each host provides, which polyfills you can bundle and where a separate
 install is needed.
 
 ## Muse Code and Grok Bot
@@ -33,13 +41,14 @@ Grok Build are separate products outside the scope of these trials.
   file is read. An approved private watch woke an idle terminal, but in that
   trial Muse did not show the ticket on its own. Server Cards and ARD return a
   `muse mcp add` command for you to review and run.
-- **Grok Bot** lets the owner install the Skills and Tasks connectors through
-  **Connect apps**. Events uses a separate watcher and a Grok routine. In the Bot’s ordinary chat, a Tasks connector completed a basic
+- **Grok Bot** has a [plugin](./getting-started#grok-bot) with connectors for Skills,
+  Tasks, Server Cards and ARD. Events can use the Events Cloud or a local watcher
+  with a Grok routine. In the Bot’s ordinary chat, a Tasks connector completed a basic
   job and returned the publisher’s receipt. Public publisher skills worked on
   a retry, after approval on the owner’s Mac. A protected publisher, connected
   only through Grok’s **Connect apps** login, still fails in a fresh chat. A
   watcher on the owner’s machine delivered ticket alerts to a Grok routine
-  before and after a restart. For Server Cards and ARD, a local helper
+  before and after a restart. For manual setup of Server Cards and ARD, a local helper
   prepares connector details or a draft message. Installing the connector is
   a separate step in Grok.
 - **Tasks in both** starts, checks and cancels allowlisted jobs. Completion
