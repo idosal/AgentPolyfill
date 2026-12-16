@@ -112,6 +112,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     }
     console.log('Checked demo playback, guides and host notes for all features')
     await size(390,844)
+    await go('/')
     await choices.nth(1).click()
     await page.locator('#example-1 summary').click()
     await page.locator('#example-1 .ap-cmd button').click()
