@@ -12,7 +12,7 @@
     {
       "from": "bundle/bundled.mjs",
       "to": "bundled.mjs",
-      "sha256": "91508ce6eda96cdc5213d67330c3403832f79f7b22a42a4a97bebfcf9a964c69"
+      "sha256": "0f6610e8aa0d1883092fa6306dff3eb24180b19c7ea64f32097be92c49f10b82"
     },
     {
       "from": "bundle/terminal.mjs",

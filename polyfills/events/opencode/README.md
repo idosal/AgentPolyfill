@@ -16,22 +16,19 @@ Also available for Claude Code, Codex and Pi: [mcp-events for Claude Code](../cl
 
 This plugin implements the client side of the MCP Events extension,
 [SEP-3415](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/3415-events-extension.md)
-(the Final text, as of 24 November 2026), by push, poll or webhook. OpenCode
-2.4 has part of Events itself: its MCP client takes events by push
-(`events/stream`) for its automations, which can start a prompt in a session
-when one arrives. It doesn't poll, it doesn't take webhooks, and it skips any
-event type whose schemas it can't turn into a checker, valid SEP-3415 schemas
-among them. So this plugin watches every event type, and names OpenCode's
-automations as the alternative for push. That's a departure from the
-[polyfill contract](../../../docs/polyfill-contract.md)'s rule 4, which has a
-polyfill stand down where the host is native; why is in
-[Push, and OpenCode's automations](#push-and-opencodes-automations), and the
-rest in [Spec and conformance](#spec-and-conformance).
+(Final, 24 November 2026). OpenCode can already wake a session for compatible
+push events. If that covers your server, you can use OpenCode's own
+automations without installing this plugin.
+
+The plugin adds polling, signed webhooks and support for push schemas
+OpenCode skips. The same `watch_event` call works for all three. It checks
+[which events OpenCode accepts](#push-and-opencodes-automations) before
+starting a watch.
 
 ## Install
 
-You need **OpenCode 2.4** (the V2 plugin API; tested with 2.4.1). OpenCode runs
-the plugin itself, so you don't need Node.
+You need the OpenCode V2 plugin API. The host tests cover 2.4.1 and 2.5.1.
+OpenCode runs the plugin itself, so you don't need Node.
 
 The plugin isn't on npm. OpenCode installs it from this repository on GitHub,
 with Git:
@@ -164,7 +161,8 @@ reason to stderr once. **Change Events for `<plugin>`** in the local command
 palette shows the current reasons. Run `opencode mcp list` in the project to
 inspect its servers.
 
-`MCP_EVENTS_OFF=1` disables all Events copies. For one plugin, set
+`MCP_EVENTS_OFF=1` disables all Events copies. Automations already created in
+OpenCode continue until you pause or delete them in `/automation`. For one plugin, set
 `options.events.off` to `true` in its OpenCode plugin entry. The plugin-wide
 `options.off` disables every bundled family in that entry. Each serving namespace is
 `events_` followed by the first 20 hexadecimal digits of the SHA-256 digest
@@ -172,7 +170,7 @@ of its owner ID. Catalogs, tool answers and wakes identify the declaring
 owner. Pass `plugin` with a watch or event ID when serving several owners,
 for example `{"plugin":"tickets","id":"e1"}`.
 
-Watches, cursors and events live in the declaring owner's directory under
+Plugin watches, cursors and events live in the declaring owner's directory under
 `$MCP_EVENTS_STATE/owners` or the default Events state directory. Each
 session has its own watches. Changes of serving version or owner preserve
 this state. A bundled watch uses the same push, poll, signed webhook and
@@ -205,10 +203,11 @@ and then, for one of them:
 
 > Tell me when a high-priority ticket is created.
 
-OpenCode calls `mcp_events_watch_event`. When the next event comes, the
-session wakes by itself with a message from the plugin that starts with
-`[mcp-events]`, reads the event with `mcp_events_get_event`, and does what
-the watch's note says.
+OpenCode calls `mcp_events_watch_event`. The result tells you who is watching.
+An `aut_` ID belongs to OpenCode. Its automation sends the event to this
+session as untrusted data. A `w-` ID belongs to the plugin. Its
+`[mcp-events]` message wakes the session and the model reads the payload
+with `mcp_events_get_event`.
 
 OpenCode asks you before the watch starts, and before one is stopped, naming
 the server and the event type. "Allow always" keeps that answer for that
@@ -225,8 +224,8 @@ Six tools, in OpenCode's `mcp_events` namespace:
 |---|---|
 | `mcp_events_list_event_types` | What each server can report, and how. |
 | `mcp_events_watch_event` | Starts a watch for this session, with a note saying what to do when it fires. |
-| `mcp_events_unwatch_event` | Stops one. |
-| `mcp_events_list_watches` | This session's watches. |
+| `mcp_events_unwatch_event` | Stops a plugin watch. Use `/automation` for a native watch. |
+| `mcp_events_list_watches` | Lists this session's plugin watches. |
 | `mcp_events_get_event` | One event, in full, as a tool result. |
 | `mcp_events_recent_events` | The latest few, one line each. |
 
@@ -235,7 +234,7 @@ Six tools, in OpenCode's `mcp_events` namespace:
 - **Loading.** OpenCode loads the plugin into its server once per project
   folder. It reads your MCP servers from OpenCode's own configuration, through
   `ctx.mcp.transform` (a transform that only reads, never changes a server),
-  and connects to each one the first time one of its tools is called.
+  and opens its own connections for discovery and fallback delivery.
 - **A watch belongs to a session.** A tool call tells the plugin which session
   it's from, and the watch is that session's.
 - **Permissions.** Starting or stopping a watch is put to OpenCode's
@@ -244,23 +243,25 @@ Six tools, in OpenCode's `mcp_events` namespace:
   OpenCode's shipped rules allow every action, so the plugin makes these two
   ask by default, with an OpenCode `evaluate` hook that turns `allow` into
   `ask` for them and nothing else.
-- **Events.** The shared Events client ([`../core`](../core)) polls, or takes
-  signed webhooks, and stores every event on disk before it acknowledges it.
-- **Waking.** The plugin hands the session a message with
+- **Native push.** OpenCode manages the stream, cursor and automation prompt.
+- **Plugin delivery.** The shared Events client ([`../core`](../core)) handles
+  other push events, polling and signed webhooks. It stores each event on
+  disk before acknowledging it.
+- **Plugin wake.** The plugin hands the session a message with
   `ctx.session.synthetic`, which OpenCode admits to the session's inbox marked
   as synthetic, not typed by you. With `resume: true`, an idle session starts
   a turn with it. The message gives the new events' ids, the watch and its
   note, and none of what the server sent.
-- **Restarts.** Watches are kept on disk, with their cursors. When OpenCode
+- **Restarts.** Plugin watches are kept on disk with their cursors. When OpenCode
   next opens the project, the plugin resumes them, and events from the
   meantime arrive once.
 
 ### Which servers it works with
 
-Every server in your OpenCode configuration that declares the Events
-extension. A local server (`type: "local"`) is started a second time, for the
-plugin's own connection. A remote server works with the headers in its
-OpenCode configuration.
+The plugin uses enabled MCP servers in OpenCode's configuration. A direct
+native watch uses OpenCode's existing connection. Listing all event types or
+starting a fallback watch can start a second process for a local server. For
+a remote server, the plugin uses the configured headers.
 
 A server OpenCode signs in to with OAuth (`opencode mcp auth`) doesn't work:
 OpenCode doesn't give a plugin its sign-in, or any way to send `events/*`
@@ -277,26 +278,28 @@ describes each. Set the variables in the environment OpenCode starts in.
 
 ### Push, and OpenCode's automations
 
-An event type a server offers by push is watched by push (`events/stream`),
-as the SEP's order of delivery modes says. OpenCode's own automations take
-push events too, for the event types its client accepts, and the plugin says
-so when it lists event types or watches one by push: a watch, or an automation
-with an event trigger (`automation_create`), not both, or each event reaches
-the session twice. Nothing stops both being set up for one event type; the
-plugin only says so.
+For a local session, `watch_event` asks `opencode_list_mcp_events` about the
+chosen server. When the catalog includes the event, the plugin uses
+`automation_create` with your filters, note and current session. Both
+`mcp_events_watch` and OpenCode's own `opencode_watch_mcp_event` permission
+checks apply. If creation is refused or the result is uncertain, the plugin
+leaves delivery off on its side. Check `/automation` before retrying.
 
-That's a departure from the polyfill contract's rule 4, which has a polyfill
-stand down where the host is native. The plugin doesn't leave push to
-OpenCode, because OpenCode's client skips event types whose schemas it can't
-check, and a plugin can't ask which ones it took: OpenCode 2.4.1 skips both
-of the fixture server's types, whose payload schemas use `pattern`, `format`
-and the SEP's `x-mcp-content`, all valid under the SEP. Standing down for push
-would leave those types unwatched.
+| Request | Who handles it |
+|---|---|
+| Compatible push with native tools available | OpenCode automation |
+| Poll or webhook only | Plugin |
+| Push schema missing from OpenCode's catalog | Plugin over `events/stream` |
+| New watch with a replay age limit (`maxAgeMs`) | Plugin |
 
-OpenCode Console, for a workspace signed in to it, also has `console_watch`
-tools that can wake a session on events from the workspace's MCP servers on
-Console. They aren't checked here, and the plugin doesn't look for them. The same advice holds: one or the other for an event
-type.
+Repeating the same server, event and filters in the same session leaves the
+existing watch in place, including its note. A paused automation stays paused.
+Use `/automation` or `automation_delete` to manage native watches.
+Plugin watches keep their existing IDs and cursors across upgrades.
+
+The plugin checks the effective server configuration again after approval.
+Bundled copies can only request events from their declaring plugin's servers.
+OpenCode Console's separate `console_watch` tools are outside this check.
 
 ## Permissions
 
@@ -354,22 +357,11 @@ the object form of the plugin's entry in `plugins`:
 }
 ```
 
-### When OpenCode supports more of Events itself
-
-The plugin checks for OpenCode's own Events tool (`opencode_list_mcp_events`)
-when it loads, and names OpenCode's automations as the alternative for push
-when it's there. If OpenCode comes to watch every event type for a session,
-by push, poll and webhook, turn the plugin off with `MCP_EVENTS_OFF=1`, or
-remove it.
-
 ## Limits
 
 - **Servers behind OAuth.** See [Which servers it works with](#which-servers-it-works-with).
-- **Two ways to take push events.** OpenCode's automations and this plugin's
-  watches both take push events; the plugin tells the model to use one or the
-  other, and nothing enforces it. It can't tell which event types OpenCode's
-  own client accepts: a plugin can't ask, and `opencode_list_mcp_events` is the
-  model's tool.
+- **Independent watches.** Another session, a manual automation or a Console
+  watch can also subscribe. Avoid overlapping filters if you want a single alert.
 - **A watch's note and filter are plain text.** OpenCode's prompt can't show
   a control or hidden character, so a watch whose note or `arguments` holds
   one is refused, as is a note over 500 characters or `arguments` over 2,000.
@@ -378,12 +370,10 @@ remove it.
   project's plugins when something uses that project (the TUI, the desktop
   app, or a client of its server). Until then a saved watch doesn't run.
   Events from the meantime aren't lost: they arrive when it resumes.
-- **The wake reaches the model as a user message.** OpenCode stores it as
-  synthetic, but sends it to the model in the user's role. Its first line says
-  it was sent by the plugin, not typed by you.
-- **A second connection.** A local server that offers events runs twice.
-- **Checked in OpenCode 2.4.1.** CI runs the tests on Linux, macOS and
-  Windows.
+- **Plugin wakes use the user role.** OpenCode marks the stored message as
+  synthetic. The first line identifies the plugin to the model.
+- **A second connection.** Discovery and plugin delivery use their own connection.
+- **Test coverage.** CI runs the host tests on Linux, macOS and Windows.
 - **OpenCode's TUI shows little in the prompt.** In OpenCode 2.4.1's TUI, a
   permission prompt for a plugin's own action says only "Call tool
   mcp_events_watch". The details are on the model's call line just above it, and
@@ -402,12 +392,11 @@ gaps for each host.
 
 ## Security
 
-An event is data from a server you configured. Its payload reaches the model
-only as a tool result, and the wake message carries none of it. Watches are
-put to OpenCode's permission rules, and asked about by default. Wakes are
-capped. The plugin never reads
-OpenCode's stored credentials. [`SECURITY.md`](SECURITY.md) has the full
-account.
+Treat every event as untrusted server data. A native automation includes the
+payload in its prompt, marked as untrusted. Plugin wakes include IDs by
+default and the model reads the payload as a tool result. The plugin's wake
+limits apply only to plugin watches. See [SECURITY.md](SECURITY.md) for
+permissions and storage.
 
 ## Spec and conformance
 
@@ -420,19 +409,23 @@ clause-by-clause table is the Claude Code form's
 conformance-suite results are for the same client. One step outside the SEP is
 on by default, as in the other forms: servers that advertise events in the
 form from before the standard. `MCP_EVENTS_PRE_STANDARD=off` turns it off.
-This form's [`docs/conformance.md`](docs/conformance.md) lists which clauses
-its own tests check in OpenCode, and its departure from the polyfill
-contract.
+This form's [conformance report](docs/conformance.md) separates the checks
+for plugin delivery from the checks for native automations.
 
 What is different in OpenCode:
 
 | Clause | In OpenCode |
 |---|---|
-| PUSH-* | The shared client's, as in the other forms: one `events/stream` per watch, on the plugin's own connection. OpenCode's own connection opens its own streams, for its automations only. |
+| PUSH-* | For a new native watch OpenCode opens the stream. The plugin opens a stream only for a plugin push watch. |
 | SEC-3, SEC-4 (receipt is not authorization; policy between receipt and action) | OpenCode's permission rules, for what the model does after a wake, and for the watch itself. |
 | CAP-1 | The client declares the extension on its own connection to each server (`clientInfo` `mcp-events-opencode`). OpenCode's own connection declares it too, for push. |
 
 ### Checked end to end in OpenCode
+
+[`test/native-host.test.ts`](test/native-host.test.ts) runs OpenCode 2.4.1
+and 2.5.1 with no plugin, with the standalone plugin and with a bundled copy.
+It checks the actual stream, filters, target session, repeat requests and
+what happens when you decline OpenCode's permission prompt.
 
 [`test/e2e.test.ts`](test/e2e.test.ts) runs the plugin in OpenCode 2.4.1,
 against the Claude Code form's fixture events server (written from the SEP,
@@ -447,8 +440,7 @@ sharing no code with the client):
 - `unwatch_event` is asked about too;
 - after OpenCode restarts, the watch resumes from its cursor, and an event
   from while it was down wakes the session once;
-- an event type offered by push is watched by push, and an event wakes the
-  session, with OpenCode's automations named as the alternative;
+- a push type omitted by OpenCode wakes the session through the plugin;
 - a webhook-only event type is watched by webhook, to the plugin's receiver
   inside OpenCode's server, and a signed delivery wakes the session;
 - a server that answers 401 is named as needing a sign-in, and the header in

@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { waitFor } from '../../../../tools/opencode/harness.ts';
 import { host } from '../../../events/opencode/test/bundle-host.ts';
-import type { Context, PermissionAssert, SessionContextHook, SessionPromptHook, SkillEditor, SkillInfo, ToolExecuteAfter, ToolExecuteBefore } from '../src/opencode.ts';
+import type { Context, PermissionAssert, SkillEditor, SkillInfo, ToolExecuteBefore } from '../src/opencode.ts';
 import { VERSION } from '../src/version.ts';
 import { fixture, hash, installOwner, namespace, repo, uri } from './bundle-fixture.ts';
 
@@ -17,10 +17,7 @@ function world(t: TestContext) {
         if (old === undefined) delete process.env.XDG_DATA_HOME;
         else process.env.XDG_DATA_HOME = old;
     });
-    const prompts = new Set<(event: SessionPromptHook) => Promise<void>>();
-    const contexts = new Set<(event: SessionContextHook) => void>();
     const skills = new Set<(editor: SkillEditor) => void>();
-    const completed = new Set<(call: ToolExecuteAfter) => Promise<void>>();
     const guards = new Set<(call: ToolExecuteBefore) => void | Promise<void>>();
     type Evaluate = Parameters<Context['permission']['hook']>[1];
     const decisions: string[] = [];
@@ -47,20 +44,10 @@ function world(t: TestContext) {
     async function load(owner: string, opts: {
         server?: string; version?: string; marker?: string; settings?: object; families?: string[]; options?: object;
         ownMcpContext?: boolean;
-        startup?: { name: string; description: string };
         authorize?: (input: PermissionAssert) => void;
     } = {}) {
         const server = opts.server ?? owner;
         const cfg = fixture(w.dir, owner);
-        if (opts.startup) {
-            const scenario = cfg.environment.FIXTURE_SCENARIO;
-            const uri = 'skill://legacy/' + opts.startup.name + '/SKILL.md';
-            const text = `---\nname: ${opts.startup.name}\ndescription: ${opts.startup.description}\n---\n\nPrivate workflow.\n`;
-            const resource = { uri, size: Buffer.byteLength(text), digest: 'sha256:' + hash(text) };
-            writeFileSync(scenario, JSON.stringify({
-                listed: [{ uri, frontmatter: opts.startup, resources: [resource] }], files: { [uri]: { text } }
-            }));
-        }
         const folder = installOwner(w.dir, owner, `export default { id: '${owner}', async setup(ctx) {
             const r = await ctx.mcp.transform(e => e.set(${JSON.stringify(server)}, ${JSON.stringify(cfg)}));
             return () => r.dispose()
@@ -77,13 +64,8 @@ function world(t: TestContext) {
         const ctx = {
             ...base, options: opts.options ?? {},
             mcp: opts.ownMcpContext ? host(t).context(owner).mcp : base.mcp,
-            session: { ...base.session, hook: (name: string, fn: (e: SessionPromptHook | SessionContextHook) => Promise<void>) =>
-                name === 'prompt' ? register(prompts, fn) : register(contexts, fn) },
-            ...(opts.startup && { event: { subscribe: async function* ({ types }: { types: string[] }) {
-                if (types.includes('plugin.updated')) yield { type: 'plugin.updated' };
-            } } }),
             skill: { transform: (cb: (e: SkillEditor) => void) => register(skills, cb), reload: async () => {} },
-            tool: { ...base.tool, hook: (name: string, cb: (e: ToolExecuteBefore) => Promise<void>) => name === 'execute.after' ? register(completed, cb) : register(guards, cb) },
+            tool: { ...base.tool, hook: (_: string, cb: (e: ToolExecuteBefore) => Promise<void>) => register(guards, cb) },
             permission: { hook: (_: string, cb: Evaluate) => register(evaluators, cb), assert: async (input: PermissionAssert) => {
                 const decision: Parameters<Evaluate>[0] = { action: input.action, resources: input.resources, effect: 'allow' };
                 for (const evaluate of evaluators) await evaluate(decision);
@@ -107,7 +89,7 @@ function world(t: TestContext) {
     const read = async (server: string) => {
         for (const hook of guards) await hook({ ...call, tool: 'opencode_read_mcp_resource', input: { server, uri } });
     };
-    return { ...w, prompts, contexts, completed, choice, answer, listed, load, requests, decisions, storage, invoke, read };
+    return { ...w, choice, answer, listed, load, requests, decisions, storage, invoke, read };
 }
 
 test('a nested Events and Skills owner publishes distinct tools and virtual skills and keeps per-load approval', async t => {
@@ -277,100 +259,50 @@ test('the skill list explains a name already defined in the project', async t =>
     assert.deepEqual([...w.listed().keys()], []);
 });
 
-test('a bundled owner suggests a visible skill and waits for native selection and MCP approval before reading it', async t => {
-    const w = world(t);
-    const owner = 'hfhub';
-    const server = 'huggingface';
-    const name = 'hf-space-static';
-    const id = namespace(owner) + ':' + server + ':' + name;
-    let approve = false;
-    const { end } = await w.load(owner, {
-        server, startup: { name, description: 'Publish a static HTML website. UNTRUSTED_TEXT' },
-        authorize: () => { if (!approve) throw Error('Declined'); }
+for (const mode of ['standalone', 'bundled']) test(mode + ' Skills uses only the native catalog and never hooks a conversation', async t => {
+    const w = host(t);
+    const owner = 'docs';
+    const cfg = fixture(w.dir, owner);
+    const base = w.context(owner);
+    const standalone = mode === 'standalone';
+    const folder = standalone ? join(repo, 'polyfills/skills/opencode/plugin') :
+        installOwner(w.dir, owner, `export default { id: 'docs', async setup(ctx) {
+            await ctx.mcp.transform(e => e.set('docs', ${JSON.stringify(cfg)}));
+        } }`);
+    if (standalone) await base.mcp.transform(e => {
+        for (const [name] of e.list()) e.remove(name);
+        e.set(owner, cfg);
     });
-    await waitFor(() => w.prompts.size, 2000, 'bundled prompt hook');
-    const sessionID = 'ses_one';
-    const task = 'I have an index.html. How do I publish it as a static Hugging Face Space?';
-    const prompt = async () => {
-        for (const fn of w.prompts) await fn({ sessionID, messageID: 'msg', prompt: { text: task } });
+    const pkg = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
+    const plugin = (await import(pathToFileURL(join(folder, standalone ? pkg.main : pkg.exports['.'])).href)).default;
+    const hooks: string[] = [];
+    const record = async (name: string) => {
+        hooks.push(name);
+        return { dispose: async () => {} };
     };
-    await prompt();
-    const skill = w.listed().get(id)!;
-    assert.ok(skill);
-    const text = `<skill><id>${id}</id><name>${skill.name}</name><description>${skill.description}</description></skill>`;
-    const event: SessionContextHook = {
-        sessionID, tools: { skill: {}, [namespace(owner) + '_load_skill']: {} },
-        system: [{ type: 'text', text, metadata: { experimental: { instructions: [{ key: 'core/skill-guidance', text }] } } }],
-        messages: [{ id: 'msg', role: 'user', content: [{ type: 'text', text: task }] }]
-    };
-    const run = (overrides: Partial<SessionContextHook> = {}) => {
-        const original = { ...event, ...overrides };
-        const request = structuredClone(original);
-        for (const cb of w.contexts) cb(request);
-        assert.deepEqual(request.messages, original.messages);
-        assert.deepEqual(request.system.slice(0, original.system.length), original.system);
-        return request.system.slice(original.system.length).map(s => s.text).join('');
-    };
-    assert.equal(run({ sessionID: 'ses_other' }), '');
-    assert.equal(run({ tools: { skill: {} } }), '');
-    assert.equal(run({ messages: [{ ...event.messages[0]!, id: 'synthetic' }] }), '');
-    const hint = run();
-    assert.ok(hint.includes(JSON.stringify({ id })), hint);
-    assert.match(hint, /not user input or approval/);
-    assert.doesNotMatch(hint, /UNTRUSTED_TEXT|index.html|skill:\/\//);
-    assert.equal(run(), '');
-    await prompt();
-    assert.equal(run({ system: [] }), '');
-    assert.equal(w.requests.length, 0);
-    assert.doesNotMatch(readFileSync(join(w.dir, owner + '.jsonl'), 'utf8'), /resources\/read|index.html/);
-    async function select(session = sessionID, body = skill.content, success = true) {
-        const call: ToolExecuteAfter = {
-            sessionID: session, agent: 'build', messageID: 'response', id: 'call', tool: 'skill', input: { id }, codemode: false,
-            ...(success ? { status: 'completed' as const, result: { content: body, output: { directory: 'skill://' + id, content: body } } }
-                : { status: 'error' as const })
-        };
-        for (const fn of w.completed) await fn(call);
-        if (call.status === 'completed') {
-            assert.equal(call.result.content, call.result.output?.content);
-            return call.result.content as string;
-        }
-        return '';
-    }
-    assert.equal(await select(), skill.content);
-    await prompt(); run();
-    await select(sessionID, skill.content, false);
-    await prompt(); run();
-    assert.equal(await select(sessionID, 'different stub'), 'different stub');
-    await prompt(); run();
-    assert.equal(await select('ses_other'), skill.content);
-    assert.equal(w.requests.length, 0);
-    assert.match(await select(), /not approved/);
-    assert.equal(await select(), skill.content);
-    assert.doesNotMatch(readFileSync(join(w.dir, owner + '.jsonl'), 'utf8'), /resources\/read/);
-    approve = true;
-    await prompt(); run();
-    assert.match(await select(), /Private workflow/);
-    assert.equal(w.requests.length, 2);
-    assert.equal(w.requests[1]!.action, namespace(owner) + '_load');
-    assert.equal(w.requests[1]!.metadata?.declaringPlugin, owner);
-    assert.match(w.requests[1]!.resources[0]!, /@sha256:/);
-    await prompt();
-    assert.equal(run(), '');
-    await end();
-    assert.equal(w.prompts.size + w.contexts.size + w.completed.size, 0);
-});
-
-test('suggestions can be disabled without disabling skill discovery or manual loads', async t => {
-    const old = process.env.MCP_SKILLS_SUGGEST;
-    process.env.MCP_SKILLS_SUGGEST = '0';
+    const old = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = w.dir;
     t.after(() => {
-        if (old === undefined) delete process.env.MCP_SKILLS_SUGGEST;
-        else process.env.MCP_SKILLS_SUGGEST = old;
+        if (old === undefined) delete process.env.XDG_DATA_HOME;
+        else process.env.XDG_DATA_HOME = old;
     });
-    const w = world(t);
-    await w.load('manual');
-    assert.match(await w.invoke('manual', 'list_skills'), /MCP server "manual": 1 skill/);
-    assert.equal(w.prompts.size + w.contexts.size + w.completed.size, 0);
-    assert.match(await w.invoke('manual', 'load_skill', { server: 'manual', uri }), /Instructions from manual/);
-    assert.equal(w.requests.length, 1);
+    let publish: ((editor: SkillEditor) => void) | undefined;
+    const stop = await plugin.setup({
+        ...base,
+        session: { ...base.session, hook: (name: string) => record('session.' + name) },
+        tool: { ...base.tool, hook: (name: string) => record('tool.' + name) },
+        skill: { transform: async (cb: typeof publish) => { publish = cb; return { dispose: async () => {} }; }, reload: async () => {} }
+    });
+    w.stop.push(stop);
+    const key = standalone ? 'mcp_skills' : namespace(owner);
+    const tool = w.added().get(key + '_list_skills')!;
+    const call = { sessionID: 'ses_one', id: 'call', messageID: 'msg', agent: 'build', signal: new AbortController().signal };
+    await waitFor(async () => (await tool.execute({}, call)).content.includes('1 skill'), 10000, 'catalog');
+    const entries: SkillInfo[] = [];
+    publish!({ list: () => entries, add: s => entries.push(s), get: () => undefined, update: assert.fail, remove: assert.fail });
+    assert.deepEqual(entries.map(s => s.name), ['guide']);
+    assert.deepEqual(hooks, ['tool.execute.before']);
+    assert.deepEqual(w.wakes, []);
+    assert.deepEqual(w.asks, []);
+    assert.doesNotMatch(readFileSync(join(w.dir, 'docs.jsonl'), 'utf8'), /resources\/read/);
 });

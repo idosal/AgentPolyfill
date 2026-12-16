@@ -99,9 +99,9 @@ Start OpenCode and ask:
 The served skills are in OpenCode's skill list as
 `mcp-skills:huggingface:<name>`, each described as
 `[MCP server "huggingface", not a local skill] …`. When OpenCode picks one,
-the plugin asks for permission to load it. Once allowed, the plugin
-checks the skill against the server's digests and returns its text marked
-as that server's content.
+the native skill tool returns a short note explaining how to call
+`mcp_skills_load_skill`. That tool asks for permission, checks the skill
+against the server's digests and returns its text marked with its source.
 
 `mcp_skills_list_skills` lists every served skill, and each server left
 alone, with the reason.
@@ -118,15 +118,10 @@ alone, with the reason.
   it. None of the skill's text is in it, and nothing is written to disk. The
   entry's path is `skill://<id>/SKILL.md`, OpenCode's form for a skill with no
   folder.
-- **Matching a task.** On a plain text prompt, the plugin compares words in
-  the request with the names and descriptions in OpenCode's visible skill
-  list. When one served skill clearly stands out, the plugin suggests its ID
-  in the system instructions for that request. The user's message stays
-  unchanged. The model decides whether to use the skill.
-  The plugin sends no prompt text to the MCP servers. It skips suggestions
-  when the match is weak or ambiguous, or when OpenCode does not expose
-  the skill list and tools. At startup, a prompt can wait up to 750 ms for
-  the initial listing.
+- **Discovery.** Each server's skills appear in the native catalog as soon
+  as its listing is ready. OpenCode decides which skills to show the model.
+  Both the standalone and bundled plugin leave user messages and system
+  instructions untouched. Neither reads prompts to rank skills.
 - **Loading.** `mcp_skills_load_skill` names the server and the skill's URI.
   The plugin asks OpenCode's permission rules about `mcp_skills_load` on
   `<server>:<uri>@<manifest digest>`, so an "Allow always" covers that skill
@@ -201,7 +196,6 @@ server and URI: to turn a served skill off, deny `mcp_skills_load` for it
 |---|---|
 | `MCP_SKILLS_OFF=1` | Do nothing, without being uninstalled. The plugin option `{"off": true}` does the same. |
 | `MCP_SKILLS_ASK_BY_DEFAULT=0` | Leave loads and cross-server reads to OpenCode's rules alone; by default the plugin asks. The plugin option `{"askByDefault": false}` does the same. |
-| `MCP_SKILLS_SUGGEST=0` | Disable task suggestions and their native load shortcut. Keep the skill list and manual tools. |
 | `MCP_SKILLS_STATE` | Where the log goes. Default: `~/.local/share/opencode/mcp-skills`. |
 
 Set a variable in the environment OpenCode starts in. A plugin option goes in
@@ -231,11 +225,8 @@ plugin off with `MCP_SKILLS_OFF=1`, or remove it.
   name, server, URI, digest and size as metadata, but there is no way for a
   plugin to show you the skill's `SKILL.md` first without the model seeing
   it.
-- **Native selection.** If the model calls OpenCode's `skill` tool for the
-  suggested ID on that step, the plugin checks the returned entry and
-  requests the usual MCP load permission before returning any skill text.
-  Other selections still return a note explaining how to call
-  `mcp_skills_load_skill`.
+- **Selection.** The model decides whether to call the load tool. Selecting
+  an entry in OpenCode's native catalog alone fetches no skill files.
 - **Servers behind OAuth.** OpenCode gives a plugin neither its sign-in nor a
   way to send `skills/*` over its own connection. The plugin connects with the
   headers in your configuration only. It never reads OpenCode's stored

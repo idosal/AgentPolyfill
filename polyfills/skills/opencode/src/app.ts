@@ -59,8 +59,6 @@ export class App {
     #closed = false;
     readonly #timeout: number;
     readonly #listedAt = new Map<string, { at: number; ttlMs: number }>();
-    #settled!: () => void;
-    readonly settled = new Promise<void>((r) => (this.#settled = r));
     /** Called when the listed skills changed, so OpenCode's skill list is rebuilt. */
     onListed?: () => void | Promise<void>;
     /** Called when a session loaded a skill of a server, before its text is handed over (X8 keeps it). */
@@ -94,7 +92,6 @@ export class App {
         return h;
     }
 
-    /** The servers whose skills a session has loaded (for X8). */
     /** The skills a session has loaded, as (server, the URI of its SKILL.md). */
     loadedSkills(session: string): { server: string; uri: string }[] {
         return this.#sessions.get(session)?.held().map((h) => ({ server: h.label, uri: h.entry.uri })) ?? [];
@@ -120,13 +117,11 @@ export class App {
         }
         this.#servers = table.servers;
         for (const name of Object.keys(table.servers)) this.#checks.eligible.add(name);
-        try {
-            await Promise.all([...this.#checks.eligible].map(async name => {
-                await this.#checks.run(name, () => this.#look(name));
-                // A slow peer must not hide another server's ready skills.
-                if (this.#active() && this.catalog.listed(name).length) await this.onListed?.();
-            }));
-        } finally { this.#settled(); }
+        await Promise.all([...this.#checks.eligible].map(async name => {
+            await this.#checks.run(name, () => this.#look(name));
+            // Publish each server's catalog as soon as it is ready.
+            if (this.#active() && this.catalog.listed(name).length) await this.onListed?.();
+        }));
     }
 
     async #look(name: string): Promise<void> {
@@ -339,7 +334,6 @@ export class App {
 
     async stop(): Promise<void> {
         this.#closed = true;
-        this.#settled();
         await Promise.all([...this.conns.values()].map((c) => c.close().catch(() => {})));
     }
 }

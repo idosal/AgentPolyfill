@@ -11,10 +11,12 @@ clause-by-clause table, with the code and the test for each of the 86
 client-side clauses, is the Claude Code form's
 [`docs/conformance.md`](../../claude-code/docs/conformance.md). Its tests and
 its result in the upstream conformance suite (17 of 17 Events client
-scenarios) are for that same client. The result there holds here: **with
-`MCP_EVENTS_PRE_STANDARD=off`, 80 met and 6 not applicable; by default 78
-met, 2 met with a documented exception (CAP-2 and CAP-4), 6 not applicable,
-none missing.**
+scenarios) are for that same client. These results cover plugin delivery.
+OpenCode's own automation client is tested separately.
+
+With `MCP_EVENTS_PRE_STANDARD=off`, the shared client meets 80 clauses and
+6 are inapplicable. With default settings it meets 78, has documented
+exceptions for CAP-2 and CAP-4, and 6 are inapplicable.
 
 What this file adds: which rules this form's own tests check end to end, in a
 real OpenCode, and what is different in OpenCode.
@@ -29,7 +31,7 @@ SEP, sharing no code with the client).
 |---|---|---|
 | LIST-1, DM-1 | events/list read; delivery modes as listed | "lists the fixture server's event types" |
 | POLL-1, POLL-2 | polled, with the cursor passed back; an event wakes the session | "approved, it watches; an event then wakes the idle session" |
-| PUSH-1 | one `events/stream` per watch, by push where the type offers it | "a push event type is watched by push" |
+| PUSH-1 | one plugin stream for an event type OpenCode omits | "a push event type omitted by OpenCode" |
 | WH-1, RX-1, RX-7 | a webhook subscription with its own secret; only signed deliveries taken, by the plugin's receiver inside OpenCode's server; http only on loopback for tests | "a webhook-only event type is watched by webhook" |
 | STATE-1, PUSH-11 | after OpenCode restarts, resumed from the saved cursor; what came meanwhile arrives once | "a watch resumes from its cursor" |
 | SEC-1, SEC-2 | payloads reach the model only as tool results (`get_event`); the wake message carries no server text | "approved, it watches…" (the wake holds no payload) |
@@ -41,7 +43,7 @@ poll, and a webhook through the public relay, each waking an idle session;
 and, against the fixture server, an event waking a session in OpenCode's TUI
 and in OpenCode Desktop.
 
-## Different in OpenCode
+## Plugin delivery in OpenCode
 
 | Clause | In OpenCode |
 |---|---|
@@ -51,18 +53,23 @@ and in OpenCode Desktop.
 | STATE-1 across a restart | A session's watches resume when OpenCode next loads that project's plugins, which it does when something uses the project. The README says so under Limits. |
 | CAP-1 | The client declares the extension on its own connection to each server (`clientInfo` `mcp-events-opencode`). OpenCode's own connection declares it too, for its automations. |
 
-## Departures from the polyfill contract
+## Native push and rule 4 of the polyfill contract
 
-**Rule 4 (stand down where the host is native).** OpenCode 2.4.1 has part of
-Events itself: its client takes push events for its automations, which can
-start a prompt in a session. It doesn't poll, take webhooks, or watch for a
-session, and it skips an event type whose schemas it can't turn into a checker
-(it skips both of the fixture server's types, valid under the SEP). A plugin
-can't ask which types OpenCode accepts. So this plugin keeps its own client for
-every event type, push included, and when it lists event types or watches one
-by push it tells the model that an automation is the other way, and to use one
-or the other. Nothing stops both being set up for one event type; the plugin
-only says so. `MCP_EVENTS_OFF=1` turns the plugin off.
+[`test/native-host.test.ts`](../test/native-host.test.ts) runs the OpenCode
+2.4.1 and 2.5.1 CLIs with a scripted model and a separate stdio MCP server.
+The control has no plugin installed. It lists push types and creates a
+session automation through OpenCode's own tools.
+
+The standalone and bundled cases call `watch_event` twice with the same
+filters. They check for a single upstream stream, one wake for the matching
+event and no wake for the filtered event. They then request a poll-only
+event on the same server. The permission test allows the plugin request and
+declines the native watch. Neither client should start delivery.
+
+The plugin retains existing watches, handles schemas the host omits,
+and supports replay age limits, polling and webhooks. OpenCode delivers
+native payloads in prompts marked as untrusted. The plugin's payload and
+storage guarantees above apply to plugin watches only.
 
 OpenCode Console, for a signed-in workspace, has `console_watch` tools that can
 also wake a session on events of the workspace's MCP servers on Console. They
