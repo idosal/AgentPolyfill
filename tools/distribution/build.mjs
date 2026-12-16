@@ -52,6 +52,7 @@ for (const adapter of adapters) {
   node('build.mjs', adapter)
 }
 node('build-host.mjs', 'polyfills/apps/imessage')
+node('tools/cursor/build.mjs')
 node('tools/muse-grok/build.mjs')
 await import('./notices.mjs')
 node('plugins/grok-bot/build.mjs')

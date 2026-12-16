@@ -51,16 +51,17 @@ if (process.argv.includes('--upgrade')) {
   console.log('Preserved ' + previous.size + ' existing Git install entries.')
 }
 const manifests = paths.filter(p => p.endsWith('/bundle-manifest.json'))
-const specs = globSync('polyfills/*/*/bundle-spec.json')
+const specs = new Set(globSync('polyfills/*/*/bundle-spec.json'))
 for (const path of manifests) {
   const manifest = json(path)
   if (path !== 'polyfills/' + manifest.extension + '/' + manifest.host + '/bundle-manifest.json' || !manifest.files.length)
     throw Error('Incomplete distribution manifest ' + path)
-  if (manifest.extension !== 'apps' && !specs.includes(join(dirname(path), 'bundle-spec.json')))
+  // The Apps and Cursor builders generate complete manifests directly.
+  if (!specs.delete(join(dirname(path), 'bundle-spec.json')) && manifest.extension !== 'apps' && manifest.host !== 'cursor')
     throw Error('Missing bundle spec for ' + path)
   for (const asset of manifest.files) {
     if (asset.url && !asset.sha256 && process.argv.includes('--release')) throw Error('Unpublished helper ' + asset.url)
   }
 }
-if (manifests.length !== specs.length + 2) throw Error('Missing installer manifests')
+if (specs.size) throw Error('Missing installer manifests for ' + [...specs].join(', '))
 console.log('Verified ' + manifests.length + ' manifests and Git installation paths.')

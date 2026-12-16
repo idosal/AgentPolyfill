@@ -133,7 +133,8 @@ On Grok Bot, the [AgentPolyfill plugin](plugins/grok-bot) adds Skills, Tasks, Se
 
 ### Compatibility
 
-**Bundle** means you can include the polyfill in your plugin. Users can also install it separately.
+**Bundle** means you can include the polyfill in your plugin.
+[Cursor / Grok Build bundles](site/guide/plugin-authors.md#cursor-grok-build-and-grok-bot) use the checkout CLI. Grok Bot lists the standalone integrations below while cloud loading of publisher bundles remains unverified.
 **Native** means the host provides the feature. **Both** means the host handles some cases and the polyfill covers others.
 **Plugin** means a separate install only. Some cells name the provider or connector. A dash means no documented integration.
 
@@ -149,7 +150,7 @@ On Grok Bot, the [AgentPolyfill plugin](plugins/grok-bot) adds Skills, Tasks, Se
 | [Hermes](https://agentpolyfill.com/guide/getting-started#hermes-agent) | Bundle | Both | Bundle | — | Bundle | Bundle | Bundle |
 | [Antigravity](https://agentpolyfill.com/guide/getting-started#antigravity) | Bundle | Bundle | — | Native | Bundle | Bundle | Bundle |
 | [Muse Code](https://agentpolyfill.com/guide/getting-started#muse-code) | Bundle | Bundle | Bundle | — | Bundle | Bundle | Bundle |
-| [Cursor IDE](https://agentpolyfill.com/guide/getting-started#cursor-ide) | — | — | — | Native | — | Plugin | — |
+| [Cursor IDE](https://agentpolyfill.com/guide/getting-started#cursor-ide) | Bundle | Bundle | Bundle | Native | Bundle | Bundle | Bundle |
 | [T3 Code](https://agentpolyfill.com/guide/getting-started#t3-code) | — | Codex | Pi | Native | Pi | — | — |
 | [Grok Bot](https://agentpolyfill.com/guide/getting-started#grok-bot) | Connector | Cloud / watcher | Connector | — | — | Connector | Connector |
 

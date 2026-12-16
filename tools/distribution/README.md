@@ -21,8 +21,8 @@ the declared outputs, runs the host builders, writes notices, stamps digests
 and creates the Muse catalog. It refuses to overwrite a checkout with tracked
 runtime files.
 
-- Edit the host's source, build script and `bundle-spec.json`. Apps generates its
-  manifests from package metadata and the published helper checksums.
+- Edit the host's source, build script and `bundle-spec.json`. The Apps and
+  Cursor builders generate manifests directly from the package inputs.
 - List each generated file in the runtime block of the root [.gitignore](../../.gitignore).
   The build can only add the listed paths to a release.
 - Register host tests in [suites.json](suites.json) and the distribution workflow.
@@ -38,7 +38,7 @@ unshipped changes from a failed run.
 The upgrade check compares the public install entries with `origin/main`. A
 missing Pi registration, renamed OpenCode package, removed marketplace plugin or
 missing publisher manifest stops publication. The installer tests take existing
-Events plugins through an upgrade and removal on eight hosts. During the initial
+Events plugins through an upgrade and removal on ten host names, including both Cursor and Grok Bot. During the initial
 migration, both installer versions must accept the existing files unchanged.
 
 Only a push to `source` can publish a tested tree. The publisher checks for

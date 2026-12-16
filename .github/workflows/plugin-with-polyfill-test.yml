@@ -64,6 +64,18 @@ jobs:
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
         run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+      - name: Exercise the Cursor and Grok Bot publisher commands
+        run: |
+          node --test tools/cursor/bundles.test.mjs
+          node tools/cursor/stage.mjs "$RUNNER_TEMP/orchard-marketplace"
+          node "$RUNNER_TEMP/orchard-marketplace/smoke.mjs"
+      - name: Verify the Cursor and Grok Bot adapters
+        if: runner.os == 'Linux'
+        run: |
+          for dir in skills/codex skills/core tasks/core events/core files/core events/codex events/muse events/grok-bot ard/codex server-cards/codex; do
+            npm ci --ignore-scripts --no-audit --no-fund --prefix "polyfills/$dir"
+          done
+          polyfills/skills/codex/node_modules/.bin/tsc -p tools/cursor
       - name: Check installation, full-plugin takeover and recovery in Claude Code and OpenCode
         if: runner.os == 'macOS'
         env:

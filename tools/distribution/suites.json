@@ -502,7 +502,9 @@
     "polyfills/files/core/src/**",
     ".github/workflows/plugin-with-polyfill-test.yml",
     "polyfills/**/bundle-spec.json",
-    "polyfills/apps/claude-code/helper-assets.json"
+    "polyfills/apps/claude-code/helper-assets.json",
+    "tools/cursor/**",
+    "polyfills/*/cursor/**"
   ],
   "site": [
     "site/**",

@@ -1521,7 +1521,8 @@ const previousCheckout = process.env.AGENTPOLYFILL_PREVIOUS
 if (previousCheckout) {
   const previousScript = join(previousCheckout, 'examples/plugin-with-polyfill/add-polyfill.cjs')
   const migration = !existsSync(join(previousCheckout, 'tools/distribution/runtime.mjs'))
-  for (const [host, files] of Object.entries(ownerFiles)) {
+  const cursor = { '.cursor-plugin/plugin.json': manifest, '.mcp.json': mcp({ clock: { url: 'https://clock.example/mcp' } }) }
+  for (const [host, files] of Object.entries({ ...ownerFiles, cursor, 'grok-bot': cursor })) {
     test('upgrade an existing Events publisher on ' + host, () => {
       const p = plugin(files)
       const original = bundleTree(p.dir)
@@ -3347,7 +3348,10 @@ test('every repository bundle composes and restores the complete owner plugin', 
   for (const [host, manifests] of hosts) {
     await t.test(host + ' (' + manifests.map(m => m.extension).join(', ') + ')', () => {
       const args = ['--from', REPO, '--host', host]
-      const create = () => plugin(ownerFiles[host])
+      // Cursor and Grok Bot share a bundle-only host, with no install-offer fixtures.
+      const create = () => plugin(host === 'cursor'
+        ? { '.cursor-plugin/plugin.json': manifest, '.mcp.json': mcp({ clock: { url: 'https://clock.example/mcp' } }) }
+        : ownerFiles[host])
       const install = (p, copies) => {
         const out = ok(p.run(...args, ...copies.map(m => m.extension), ...requiredFlags(copies)))
         for (const m of copies) assert.ok(out.includes(': ' + m.extension + ' bundled,'), out)

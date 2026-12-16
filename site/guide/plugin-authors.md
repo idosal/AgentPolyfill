@@ -104,7 +104,8 @@ reason, such as a polyfill the host has built in. A polyfill named without a
 host is skipped on the hosts that have none for it.
 
 The command finds the hosts from the manifests in the folder: Claude Code
-(`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`), Pi (a
+(`.claude-plugin/plugin.json`), Codex (`.codex-plugin/plugin.json`),
+Cursor / Grok Bot (`.cursor-plugin/plugin.json`), Pi (a
 `package.json` with a `pi` key), Muse Code (`.muse-plugin/plugin.json`) and
 Hermes (`plugin.yaml` beside `__init__.py`, or the `mcp/` and `runtime/`
 layout). Copilot
@@ -826,15 +827,55 @@ consent step. So this piece is a notice.
 - AgentPolyfill's Muse plugins are installed from a clone of this repository.
   Approvals take effect in a new session.
 
-## T3 Code, Cursor and Grok Bot
+## Cursor, Grok Build and Grok Bot
 
-- T3 Code has no plugin layer of its own. Its threads load the underlying
-  agent's plugins, so the Claude Code and Codex pieces apply there, within
-  what T3 Code shows of each agent's questions.
-- Cursor plugins cannot ask a question or install another plugin, and Grok Bot
-  has no plugin code that runs at session start. For both, put the polyfill's
-  install line beside your own. [Getting started](./getting-started#install)
-  has it for each host.
+The checkout supports one plugin format for these hosts. Use `--host cursor`
+or its alias `--host grok-bot`. Selecting both creates one set of MCP entries.
+The host handles tool approval. These bundles run on Node.js 22.13 or newer
+and do not add startup prompts or install offers.
+
+For a plugin with a server named `orchard` and a job called `harvest`, run
+these commands from the AgentPolyfill checkout.
+
+```sh
+node examples/plugin-with-polyfill/add-polyfill.cjs add --plugin /path/to/plugin --host cursor --auto --task-tool orchard:harvest
+node examples/plugin-with-polyfill/add-polyfill.cjs add --plugin /path/to/plugin --host cursor ard server-cards --origin https://example.org
+node examples/plugin-with-polyfill/add-polyfill.cjs check --plugin /path/to/plugin
+```
+
+Use a named plugin in `.cursor-plugin/plugin.json`. Declare its servers in
+`.mcp.json` or `mcp.json`, or set `mcpServers` in the manifest to a server map
+or the path to one file containing a `mcpServers` map. Give Cursor a separate
+file if another host also reads `.mcp.json`. The helpers accept anonymous
+HTTPS endpoints and `node` with one script such as
+`${CLAUDE_PLUGIN_ROOT}/publisher.mjs`. They do not reuse account credentials.
+Only probe publishers you trust. Auto-discovery starts the declared servers.
+
+- `--auto` detects Skills, Events, Tasks and Files. Skills reads verify the
+  selected guide. Files transfers require an approval response from the host.
+- Repeat `--task-tool server:tool` for every job the Tasks helper may start.
+  The supplied list replaces the previous one. A new copy starts with no
+  allowed jobs. Changing a server declaration drops its previous permissions
+  on update. The original server's own tools remain available independently.
+- Events reads one polling page or waits up to 15 seconds for a push.
+  It does not register webhook receivers. For a one-time Grok routine with
+  a remote publisher, an operator can run
+  `node lib/agentpolyfill/events/server.mjs --arm-once orchard harvest.ready`
+  in the plugin folder. Set `GROK_ROUTINE_FILE` to an absolute path to a private
+  JSON file with `url` and `key` (mode 600) and `GROK_RECEIPT_DIR` to a private
+  directory (mode 700). Keep both outside the plugin.
+- Server Cards and ARD require explicit origins. They perform discovery only.
+
+Ship the generated files with the plugin. Local marketplace installation
+and tool calls were verified in Cursor / Grok Build. Grok Bot showed the
+local plugin as connected but its cloud computer could not find the tools.
+Treat Grok Bot bundling as experimental until you can call the tools from
+a Bot with access to the distributed plugin.
+
+## T3 Code
+
+T3 Code threads load the underlying agent's plugins. The Claude Code and
+Codex instructions apply within what T3 Code shows of each agent's questions.
 
 ## What the person agrees to
 

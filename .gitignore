@@ -116,6 +116,10 @@ node_modules
 /polyfills/ard/copilot/bundle/choice.mjs
 /polyfills/ard/copilot/bundle/server.mjs
 /polyfills/ard/copilot/plugin/dist/server.mjs
+/polyfills/ard/cursor/LICENSE
+/polyfills/ard/cursor/bundle-manifest.json
+/polyfills/ard/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/ard/cursor/bundle/server.mjs
 /polyfills/ard/hermes/bundle-manifest.json
 /polyfills/ard/hermes/bundle/THIRD_PARTY_LICENSES.txt
 /polyfills/ard/hermes/bundle/__init__.py
@@ -165,6 +169,10 @@ node_modules
 /polyfills/events/copilot/dist/choice.mjs
 /polyfills/events/copilot/plugin/THIRD_PARTY_LICENSES.txt
 /polyfills/events/copilot/plugin/extensions/mcp-events/extension.mjs
+/polyfills/events/cursor/LICENSE
+/polyfills/events/cursor/bundle-manifest.json
+/polyfills/events/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/events/cursor/bundle/server.mjs
 /polyfills/events/grok-bot/THIRD_PARTY_LICENSES.txt
 /polyfills/events/grok-bot/dist/watch.mjs
 /polyfills/events/grok-bot/plugin/THIRD_PARTY_LICENSES.txt
@@ -213,6 +221,10 @@ node_modules
 /polyfills/files/copilot/bundle/choice.mjs
 /polyfills/files/copilot/plugin/THIRD_PARTY_LICENSES.txt
 /polyfills/files/copilot/plugin/extensions/mcp-files/extension.mjs
+/polyfills/files/cursor/LICENSE
+/polyfills/files/cursor/bundle-manifest.json
+/polyfills/files/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/files/cursor/bundle/server.mjs
 /polyfills/files/hermes/bundle-manifest.json
 /polyfills/files/hermes/bundle/THIRD_PARTY_LICENSES.txt
 /polyfills/files/hermes/bundle/__init__.py
@@ -274,6 +286,10 @@ node_modules
 /polyfills/server-cards/copilot/bundle/choice.mjs
 /polyfills/server-cards/copilot/bundle/server.mjs
 /polyfills/server-cards/copilot/plugin/dist/server.mjs
+/polyfills/server-cards/cursor/LICENSE
+/polyfills/server-cards/cursor/bundle-manifest.json
+/polyfills/server-cards/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/server-cards/cursor/bundle/server.mjs
 /polyfills/server-cards/grok-bot/skills/server-card-connector/scripts/card-to-connector.mjs
 /polyfills/server-cards/hermes/bundle-manifest.json
 /polyfills/server-cards/hermes/bundle/THIRD_PARTY_LICENSES.txt
@@ -315,6 +331,10 @@ node_modules
 /polyfills/skills/codex/mod/THIRD_PARTY_LICENSES.txt
 /polyfills/skills/codex/mod/dist/helper.js
 /polyfills/skills/codex/mod/dist/package.json
+/polyfills/skills/cursor/LICENSE
+/polyfills/skills/cursor/bundle-manifest.json
+/polyfills/skills/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/skills/cursor/bundle/server.mjs
 /polyfills/skills/hermes/bundle-manifest.json
 /polyfills/skills/hermes/bundle/THIRD_PARTY_LICENSES.txt
 /polyfills/skills/hermes/bundle/__init__.py
@@ -360,6 +380,10 @@ node_modules
 /polyfills/tasks/copilot/dist/choice.mjs
 /polyfills/tasks/copilot/plugin/THIRD_PARTY_LICENSES.txt
 /polyfills/tasks/copilot/plugin/extensions/mcp-tasks/extension.mjs
+/polyfills/tasks/cursor/LICENSE
+/polyfills/tasks/cursor/bundle-manifest.json
+/polyfills/tasks/cursor/bundle/THIRD_PARTY_LICENSES.txt
+/polyfills/tasks/cursor/bundle/server.mjs
 /polyfills/tasks/hermes/bundle-manifest.json
 /polyfills/tasks/hermes/bundle/THIRD_PARTY_LICENSES.txt
 /polyfills/tasks/hermes/bundle/__init__.py
