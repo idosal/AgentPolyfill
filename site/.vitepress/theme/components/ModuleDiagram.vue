@@ -1,7 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import moduleImage from '../assets/module.webp'
+import { coverage, type Installer, type Mode } from './setup'
 
-defineProps<{ mode: 'bundle' | 'install'; host: string }>()
+const props = defineProps<{ mode: Mode; host: Installer }>()
+const target = computed(() => props.mode === 'install'
+  ? coverage.find(row => row.anchor === props.host.id)
+  : undefined)
+const included = computed(() => props.mode === 'install' && props.host.includes)
+const examples = computed(() => target.value
+  ? target.value.features.filter(f => !f.builtin && f.label !== '—').map(f => f.name).slice(0, 3)
+  : ['Apps', 'Events', 'Skills'])
+const native = computed(() => target.value?.features.filter(f => f.builtin).map(f => f.name))
 </script>
 
 <template>
@@ -29,20 +39,26 @@ defineProps<{ mode: 'bundle' | 'install'; host: string }>()
         <path d="m211 405-21-16H54"/>
         <circle cx="211" cy="405" r="4.5" />
       </g>
-      <g class="delivery-leader" :key="mode + host">
+      <g class="delivery-leader" :key="mode + host.id">
         <path d="m655 606 70-51h40" pathLength="1"/>
         <circle cx="655" cy="606" r="4.5"/>
       </g>
     </svg>
-    <div class="legend upper">
-      <b>MCP extensions</b>
-      <span v-for="name in ['Apps','Events','Skills']" :key="name">{{ name }} <i /></span>
+    <div class="legend upper" :key="mode + host.id">
+      <b>{{ included ? 'Includes' : 'Examples' }}</b>
+      <span v-for="name in included || examples" :key="name">{{ name }} <i v-if="included" /></span>
     </div>
     <div class="legend gap"><b>Open slot</b>Missing<br />support</div>
-    <div class="legend native"><b>Native</b>Built-in<br />features</div>
+    <div class="legend native">
+      <b>Native</b>
+      <template v-if="native?.length">
+        <span v-for="name in native" :key="name">{{ name }}</span>
+      </template>
+      <template v-else>Built-in<br />features</template>
+    </div>
     <div class="legend delivery">
-      <b>{{ mode === 'bundle' ? 'Bundled with' : 'Installed in' }}</b>
-      {{ mode === 'bundle' ? 'Your plugin' : host }}
+      <b>{{ mode === 'bundle' ? 'Bundle with' : 'Install in' }}</b>
+      {{ mode === 'bundle' ? 'Your plugin' : host.name }}
     </div>
   </div>
 </template>
@@ -93,15 +109,22 @@ svg path, svg circle { vector-effect: non-scaling-stroke; }
   font-weight: 700;
 }
 .upper { left: 83.2%; top: 12.6%; width: 15.2%; }
-.upper span { display: flex; align-items: center; gap: 1.1em; text-transform: none; line-height: 1.5; }
-.upper i { width: 0.73em; height: 0.39em; border: solid currentColor; border-width: 0 0 1.4px 1.4px; transform: rotate(-45deg); margin: 0 24% 0.18em auto; }
+.upper span { display: flex; align-items: center; gap: 0.45em; text-transform: none; line-height: 1.45; white-space: nowrap; }
+.upper i { width: 0.73em; height: 0.39em; border: solid currentColor; border-width: 0 0 1.4px 1.4px; transform: rotate(-45deg); margin: 0 0 0.18em auto; }
 .gap { left: 85.6%; top: 43.3%; width: 11%; }
 /* Anchor both lines to the leader at y = 389 in the 733-unit drawing. */
 .native { left: 5.56%; top: calc(53.07% + 0.3em); }
+.native span { display: block; text-transform: none; }
 .native b { position: absolute; bottom: 100%; margin-bottom: 0.3em; border: none; }
 .delivery { left: 79.5%; top: 73.4%; width: 17%; }
 @media (prefers-reduced-motion: no-preference) {
-  .delivery-leader path { stroke-dasharray: 1; animation: trace 480ms cubic-bezier(.2,.7,.18,1); }
+  .delivery-leader path { stroke-dasharray: 1; animation: trace 480ms cubic-bezier(.16,1,.3,1); }
+  .upper span { animation: reveal 400ms cubic-bezier(.16,1,.3,1) backwards; }
+  .upper span:nth-of-type(2) { animation-delay: 40ms; }
+  .upper span:nth-of-type(3) { animation-delay: 80ms; }
+  .upper span:nth-of-type(4) { animation-delay: 120ms; }
+  .upper span:nth-of-type(5) { animation-delay: 160ms; }
+  @keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
   @keyframes trace {
     from { stroke-dashoffset: 1; stroke: var(--ap-safety); }
     to { stroke-dashoffset: 0; stroke: currentColor; }

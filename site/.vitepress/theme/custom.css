@@ -62,7 +62,10 @@ html {
   scrollbar-color: var(--ap-rule) var(--vp-c-bg-alt);
 }
 ::selection { color: var(--vp-c-text-1); background: #f36c2045; }
-:focus-visible { outline: 2px solid var(--vp-c-brand-1); outline-offset: 3px; }
+:focus-visible, .ap-landing :focus-visible, .matrix select:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
 body { -webkit-font-smoothing: antialiased; }
 .ap-landing {
   --vp-c-bg: var(--ap-paper);

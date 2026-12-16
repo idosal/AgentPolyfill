@@ -1,19 +1,36 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import InstallLine from './InstallLine.vue'
 import ModuleDiagram from './ModuleDiagram.vue'
 import PolyfillExplorer from './PolyfillExplorer.vue'
+import { agentGuide, installers, type Mode } from './setup'
 
-const mode = ref<'bundle' | 'install'>('bundle')
-const host = ref('Claude Code')
-const featured = [
-  { id: 'claude-code', name: 'Claude Code' },
-  { id: 'codex', name: 'Codex' },
-  { id: 'cursor-ide', name: 'Cursor' },
-  { id: 'opencode', name: 'OpenCode' },
-  { id: 'pi', name: 'Pi' },
-  { id: 'github-copilot-cli', name: 'Copilot' },
-]
+const mode = ref<Mode>('bundle')
+const selected = ref(installers[0].id)
+const host = computed(() => installers.find(entry => entry.id === selected.value) ?? installers[0])
+const featured = ['claude-code', 'codex', 'cursor-ide', 'opencode', 'pi', 'github-copilot-cli']
+  .map(id => installers.find(entry => entry.id === id)!)
+
+function readSelection() {
+  const id = new URL(location.href).searchParams.get('agent')
+  const entry = installers.find(item => item.id === id)
+  mode.value = entry ? 'install' : 'bundle'
+  if (entry) selected.value = entry.id
+}
+
+onMounted(() => {
+  readSelection()
+  window.addEventListener('popstate', readSelection)
+})
+onBeforeUnmount(() => window.removeEventListener('popstate', readSelection))
+
+// Keep the publisher URL clean and preserve unrelated query parameters and hashes.
+watch([mode, selected], () => {
+  const url = new URL(location.href)
+  if (mode.value === 'install') url.searchParams.set('agent', selected.value)
+  else url.searchParams.delete('agent')
+  if (url.href !== location.href) history.replaceState(history.state, '', url)
+})
 </script>
 
 <template>
@@ -22,16 +39,20 @@ const featured = [
       <span v-for="corner in ['nw','ne','sw']" :key="corner" :class="['datum', corner]" aria-hidden="true" />
       <div class="intro">
         <h1 id="hero-title">Use the latest agentic protocols wherever your users are<span>.</span></h1>
-        <p>Bundle AgentPolyfill into your plugin, or install it in your agent.</p>
+        <p>Bundle missing protocol support with your plugin. Your users install it once.</p>
       </div>
       <ModuleDiagram class="assembly" :mode="mode" :host="host" />
     </section>
-    <InstallLine v-model:mode="mode" @host="host = $event" />
+    <InstallLine v-model:mode="mode" v-model:selected="selected" :host="host" />
 
     <nav class="agents" aria-label="Agent setup guides">
+      <div class="agent-links">
+        <span>Agent setup guides</span>
+        <a href="/guide/getting-started#install">All {{ installers.length }} agents <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      </div>
       <a
         v-for="agent in featured" :key="agent.id"
-        :href="'/guide/getting-started#' + agent.id"
+        :href="agentGuide(agent.id)"
         :aria-label="agent.name + ' setup'"
       >
         <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24">
@@ -40,7 +61,7 @@ const featured = [
         {{ agent.name }}
       </a>
     </nav>
-    <PolyfillExplorer />
+    <PolyfillExplorer :mode="mode" :host="host" />
     <nav class="resources" aria-label="Project resources">
       <a href="/guide/build-a-polyfill">Build a polyfill <span class="vpi-arrow-right" aria-hidden="true" /></a>
       <a href="/guide/community">Community plugins <span class="vpi-arrow-right" aria-hidden="true" /></a>
@@ -97,7 +118,8 @@ h1 {
 }
 h1 span { color: var(--ap-safety); }
 .intro p {
-  max-width: 17em;
+  max-width: 20em;
+  text-wrap: pretty;
   margin-top: 1.6cqw;
   font-size: clamp(18px, 1.85cqw, 31px);
   font-weight: 430;
@@ -114,12 +136,28 @@ h1 span { color: var(--ap-safety); }
 }
 .agents {
   display: grid;
-  grid-template-columns: 1.2fr .92fr .97fr 1.14fr .75fr 1fr;
+  grid-template-columns: 1.33fr 1.18fr .9fr 1.1fr 1.14fr .62fr 1.17fr;
   margin-inline: 1%;
   padding: 1.26cqw 1%;
   border-block: 1px solid var(--ap-rule);
 }
-.agents a, .resources a {
+.agent-links {
+  align-self: center;
+  padding-left: 12%;
+  font-size: clamp(13px, 1.03cqw, 17px);
+  font-weight: 650;
+  line-height: 1.4;
+}
+.agent-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vp-c-brand-1);
+  min-height: 24px;
+  font-weight: 550;
+}
+.agent-links a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.agents > a, .resources a {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -127,13 +165,13 @@ h1 span { color: var(--ap-safety); }
   gap: 0.6em;
   position: relative;
   color: var(--vp-c-text-1);
-  font-size: 1.66cqw;
+  font-size: 1.38cqw;
   line-height: 1.2;
   letter-spacing: -0.025em;
   font-weight: 620;
   transition: color 160ms;
 }
-.agents a + a::before, .resources a + a::before {
+.agents > a::before, .resources a + a::before {
   content: '';
   position: absolute;
   left: 0;
@@ -141,7 +179,7 @@ h1 span { color: var(--ap-safety); }
   border-left: 1px solid var(--ap-rule);
 }
 .agents svg { width: 1.58em; height: 1.58em; flex: none; }
-.agents a:first-child svg { color: var(--ap-safety); width: 1.76em; height: 1.76em; }
+.agents > a:first-of-type svg { color: var(--ap-safety); width: 1.76em; height: 1.76em; }
 .agents a:hover, .resources a:hover { color: var(--vp-c-brand-1); }
 .resources {
   display: grid;
@@ -153,7 +191,8 @@ h1 span { color: var(--ap-safety); }
 .resources a { font-size: clamp(16px,1.28cqw,21px); }
 .resources span { color: var(--vp-c-brand-1); }
 @media (min-width: 900px) and (max-width: 1199px) {
-  .agents a { font-size: max(16px,1.66cqw); }
+  .agents > a { font-size: max(13px,1.4cqw); }
+  .agent-links { padding-left: 3%; }
 }
 @media (max-width: 899px) and (orientation: portrait), (max-width: 559px) {
   .hero {
@@ -177,7 +216,7 @@ h1 span { color: var(--ap-safety); }
   }
   .assembly {
     /* Reserve room for setup even with mobile browser controls visible. */
-    width: clamp(190px, 120svh - 565px, 110cqw);
+    width: clamp(156px, 120svh - 583px, 110cqw);
     margin-block: 1svh;
   }
   .ap-home .ap-install {
@@ -190,13 +229,15 @@ h1 span { color: var(--ap-safety); }
 }
 @media (max-width: 899px) {
   .agents { grid-template-columns: repeat(3,1fr); margin: 0 3%; padding: 12px 0; row-gap: 8px; }
-  .agents a { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
-  .agents a:nth-child(4)::before { display: none; }
-  .agents a + a::before { height: 60%; }
+  .agent-links { display: flex; justify-content: space-between; align-items: center; padding-inline: 1%; grid-column: 1 / -1; font-size: 15px; }
+  .agent-links a { min-height: 32px; }
+  .agents > a { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
+  .agents > a:nth-of-type(3n+1)::before { display: none; }
+  .agents > a::before { height: 60%; }
   .resources { margin: 0 5% 32px; }
 }
 @media (min-width: 480px) and (max-width: 899px) {
-  .assembly { width: clamp(190px, 120svh - 655px, min(100cqw, 690px)); }
+  .assembly { width: clamp(190px, 120svh - 692px, min(100cqw, 690px)); }
 }
 @media (min-width: 560px) and (max-width: 899px) and (orientation: landscape) {
   .intro { padding-block: 2.4cqw; }
@@ -204,6 +245,14 @@ h1 span { color: var(--ap-safety); }
   .intro p { font-size: clamp(14px, 2.1cqw, 18px); }
   .assembly { width: min(100%, max(190px, 132svh - 265px)); }
   .datum { display: none; }
+}
+@media (min-width: 560px) and (orientation: landscape) and (max-height: 490px) {
+  .intro { padding-block: 1.25cqw; }
+  h1 { font-size: min(4.65cqw, 7.4svh); }
+  .intro p { font-size: clamp(14px, 2.1cqw, 17px); margin-top: 8px; }
+  .assembly { width: min(100%, max(155px, 130svh - 260px)); }
+  .datum { display: none; }
+  .ap-home .ap-install { margin-top: 6px; }
 }
 @media (max-width: 479px) and (max-height: 620px) {
   .intro { padding-top: 14px; }
@@ -213,7 +262,12 @@ h1 span { color: var(--ap-safety); }
   .resources { display: block; padding-top: 0; }
   .resources a { justify-content: space-between; min-height: 54px; border-bottom: 1px solid var(--vp-c-divider); }
   .resources a + a::before { display: none; }
-  .agents { grid-template-columns: 1.25fr 1fr 0.95fr; }
-  .agents a { font-size: clamp(12px,3.42cqw,17px); }
+  .agents > a { font-size: clamp(12px,3.3cqw,17px); }
+}
+@media (max-width: 410px) {
+  .agents { grid-template-columns: repeat(2, 1fr); row-gap: 3px; }
+  .agents > a { font-size: 15px; }
+  .agents > a:nth-of-type(even)::before { display: block; }
+  .agents > a:nth-of-type(odd)::before { display: none; }
 }
 </style>

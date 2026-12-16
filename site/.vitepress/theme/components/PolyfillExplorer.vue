@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { agentGuide, coverage, type Installer, type Mode } from './setup'
 import home from '../../../home.json'
 import media from '../../../media.json'
 import LaunchVideo from './LaunchVideo.vue'
@@ -25,7 +26,47 @@ const entries: Entry[] = [
   },
   ...home.polyfills, ...home.beyond,
 ]
+const props = defineProps<{ host: Installer; mode: Mode }>()
 const selected = ref(0)
+const hydrated = ref(false)
+const stacked = ref(false)
+let layout: MediaQueryList
+function updateLayout() {
+  stacked.value = layout.matches
+  if (!stacked.value && selected.value < 0) selected.value = 0
+}
+onMounted(() => {
+  hydrated.value = true
+  layout = matchMedia('(max-width: 899px)')
+  updateLayout()
+  layout.addEventListener('change', updateLayout)
+})
+onBeforeUnmount(() => layout?.removeEventListener('change', updateLayout))
+
+const feature = computed(() => entries[selected.value]?.name)
+const support = computed(() => coverage.map(row => ({
+  name: row.name, id: row.anchor,
+  cell: row.features.find(item => item.name === feature.value),
+})))
+const groups = computed(() => [
+  { title: 'Can bundle', rows: support.value.filter(row => row.cell?.bundle) },
+  { title: 'Built in', rows: support.value.filter(row => row.cell?.builtin) },
+  { title: 'Separate setup', rows: support.value.filter(row => row.cell &&
+    (!row.cell.bundle && !row.cell.builtin && row.cell.label !== '—' || row.cell.label === 'Native + plugin')) },
+].filter(group => group.rows.length))
+
+const advice = computed(() => {
+  const host = props.host
+  const match = support.value.find(row => row.id === host.id)?.cell
+  if (host.includes?.includes(feature.value)) return 'Included in the ' + host.name + ' setup above.'
+  if (!match || match.label === '—') return 'No documented ' + feature.value + ' integration for ' + host.name + '.'
+  if (match.label === 'Native + plugin') return 'OpenCode Desktop has built-in support. The terminal needs a separate plugin.'
+  if (match.builtin) return host.name + ' has built-in support. Check version and setup requirements.'
+  if (host.id === 'cursor-ide' && feature.value !== 'Server Cards') return 'For Cursor IDE, use a plugin that bundles ' + feature.value + '.'
+  if (match.label === 'Pi' || match.label === 'Codex') return 'Use the ' + match.label + ' provider in ' + host.name + '.'
+  return 'Follow the ' + host.name + ' guide to set up ' + feature.value + ' separately.'
+})
+
 function duration(entry: Entry) {
   const seconds = entry.recording?.seconds ?? (entry.cut ? media.cuts.find(c => c.name === entry.cut)?.seconds : media.launch.seconds)
   return seconds ? Math.round(seconds) + ' s' : ''
@@ -33,11 +74,11 @@ function duration(entry: Entry) {
 
 async function choose(index: number, event: MouseEvent) {
   const button = event.currentTarget as HTMLButtonElement
-  selected.value = index
+  selected.value = stacked.value && selected.value === index ? -1 : index
   await nextTick()
   // On narrow screens the newly opened example follows its button. If the
   // previous example collapsed above it, keep the new selection in view.
-  if (button.getBoundingClientRect().top < 0) button.scrollIntoView({ block: 'start' })
+  if (button.getBoundingClientRect().top < (document.querySelector('.VPNav')?.clientHeight ?? 0)) button.scrollIntoView({ block: 'start' })
 }
 </script>
 
@@ -50,12 +91,13 @@ async function choose(index: number, event: MouseEvent) {
     <div class="examples" :style="{ '--count': entries.length }">
       <template v-for="(entry, index) in entries" :key="entry.link">
         <h3 class="choice">
-          <button
+          <a v-if="!hydrated" :href="entry.link">{{ entry.name }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
+          <button v-else
             :id="'choice-' + index" type="button"
-            :aria-expanded="selected === index" :aria-controls="'example-' + index"
+            :aria-expanded="selected === index" :aria-disabled="!stacked && selected === index ? true : undefined" :aria-controls="'example-' + index"
             @click="choose(index, $event)"
           >
-            <span>{{ entry.name }} <small v-if="entry.example">Experimental</small></span>
+            <span>{{ entry.name }} <small v-if="entry.example">Experimental</small><small v-else-if="entry.name === 'ARD'">Separate protocol</small></span>
             <span v-if="selected === index" class="vpi-arrow-right" aria-hidden="true" />
             <span v-else class="length">{{ entry.example ? 'Example' : duration(entry) }}</span>
           </button>
@@ -76,11 +118,21 @@ async function choose(index: number, event: MouseEvent) {
             <p>{{ entry.line }}</p>
             <a :href="entry.link">{{ index ? entry.name + ' guide' : 'Introduction' }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
           </div>
-          <details v-if="entry.hosts">
-            <summary>Setup and host notes</summary>
-            <CopyCommand :command="'npx agentpolyfill add ' + entry.link.split('/').pop()" :label="'Bundle ' + entry.name" />
-            <p><b>{{ entry.spec }}</b> · {{ entry.hosts.join(', ') }}</p>
-            <p>{{ entry.note }}</p>
+          <details v-if="entry.hosts && selected === index">
+            <summary>{{ mode === 'bundle' ? 'Bundle ' + entry.name + ' in your plugin' : entry.name + ' in ' + host.name }}</summary>
+            <CopyCommand v-if="mode === 'bundle'" :command="'npx agentpolyfill add ' + entry.link.split('/').pop()" :label="'Bundle ' + entry.name + ' in your plugin'" />
+            <p v-else class="advice">
+              {{ advice }}
+              <a :href="agentGuide(host.id)">{{ host.name }} setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
+            </p>
+            <dl class="coverage">
+              <div v-for="group in groups" :key="group.title">
+                <dt>{{ group.title }}</dt>
+                <dd>{{ group.rows.map(row => row.name).join(', ') }}</dd>
+              </div>
+            </dl>
+            <p v-if="entry.note">{{ entry.note }}</p>
+            <p class="spec">{{ entry.spec }}</p>
           </details>
         </div>
       </template>
@@ -119,7 +171,7 @@ a:hover, summary:hover { text-decoration: underline; text-underline-offset: 4px;
 }
 .choice { grid-column: 1; border-top: 1px solid var(--ap-rule); }
 .choice:last-of-type { border-bottom: 1px solid var(--ap-rule); }
-.choice button {
+.choice > a, .choice button {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -135,6 +187,7 @@ a:hover, summary:hover { text-decoration: underline; text-underline-offset: 4px;
   text-align: left;
   transition: color 0.16s;
 }
+.choice > a { color: var(--vp-c-text-1); }
 .choice button[aria-expanded='true'], .choice button:hover { color: var(--vp-c-brand-1); }
 .length, small {
   font: 500 clamp(12px,0.9cqw,15px)/1.3 var(--vp-font-family-mono);
@@ -154,6 +207,12 @@ small { margin-left: 0.4em; }
 .example a { font-size: 0.94em; }
 details { margin-top: 18px; font-size: 15px; color: var(--vp-c-text-2); }
 details p, details .ap-cmd { margin-top: 12px; }
+.coverage { margin-top: 16px; font-size: 14px; line-height: 1.5; }
+.coverage div { display: grid; grid-template-columns: 8.5em 1fr; padding: 8px 0; border-block-start: 1px solid var(--vp-c-divider); }
+.coverage dt { font-weight: 630; color: var(--vp-c-text-1); }
+.coverage dd { margin: 0; }
+.advice a { margin-left: 4px; }
+.spec { font-size: 13px; }
 summary { cursor: pointer; color: var(--vp-c-brand-1); font-weight: 560; }
 .request {
   display: grid;
@@ -171,11 +230,12 @@ summary { cursor: pointer; color: var(--vp-c-brand-1); font-weight: 560; }
   .explorer { padding: 42px 0 48px; margin: 0 5%; }
   .heading { margin-bottom: 22px; }
   .examples { display: block; }
-  .choice button { min-height: 56px; padding-inline: 0; scroll-margin-top: 12px; }
+  .choice > a, .choice button { min-height: 56px; padding-inline: 0; scroll-margin-top: calc(var(--vp-nav-height) + 12px); }
   .choice .vpi-arrow-right { transform: rotate(90deg); }
   .example { padding: 2px 0 24px; }
   .description { margin-top: 16px; }
   .request { padding: 18px; }
+  .coverage div { grid-template-columns: 1fr; gap: 2px; }
 }
 @media (max-width: 620px) {
   .heading, .description { align-items: flex-start; flex-direction: column; gap: 12px; }

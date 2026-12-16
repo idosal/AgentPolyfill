@@ -22,7 +22,7 @@ const mediaVersions = Object.fromEntries(
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
 const description =
-  'Use the latest agentic protocols wherever your users are. Bundle AgentPolyfill into your plugin, or install it in your agent. Supports MCP Events, Apps, Skills, Tasks, Server Cards, Files and ARD.'
+  'Use the latest agentic protocols wherever your users are. Bundle missing protocol support with your plugin. Your users install it once. You can also install support directly in your agent.'
 
 export default defineConfig({
   lang: 'en',
@@ -47,9 +47,6 @@ export default defineConfig({
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],
     ['meta', { name: 'twitter:image', content: ogImage }],
-    // Without JavaScript, the launch video's poster image would cover its
-    // controls; hide it, and the browser's own controls show.
-    ['noscript', {}, '<style>.ap-launch .poster{display:none}</style>'],
   ],
 
   sitemap: { hostname: site },
@@ -94,7 +91,7 @@ export default defineConfig({
           { text: 'Server Cards', link: '/guide/server-cards' },
           { text: 'Apps', link: '/guide/apps' },
           { text: 'Tasks', link: '/guide/tasks' },
-          { text: 'ARD discovery', link: '/guide/ard' },
+          { text: 'Agentic Resource Discovery', link: '/guide/ard' },
           { text: 'Files (experimental)', link: '/guide/files' },
         ],
       },
@@ -120,7 +117,7 @@ export default defineConfig({
             { text: 'Server Cards', link: '/guide/server-cards' },
             { text: 'Apps', link: '/guide/apps' },
             { text: 'Tasks', link: '/guide/tasks' },
-            { text: 'ARD discovery', link: '/guide/ard' },
+            { text: 'Agentic Resource Discovery', link: '/guide/ard' },
             { text: 'Files (experimental)', link: '/guide/files' },
           ],
         },

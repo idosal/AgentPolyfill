@@ -117,7 +117,7 @@
   ],
   "beyond": [
     {
-      "name": "ARD discovery",
+      "name": "ARD",
       "plugin": "ard-discovery",
       "spec": "Agentic Resource Discovery v0.91, draft",
       "hosts": [
@@ -131,7 +131,7 @@
         "Muse Code",
         "Grok Bot"
       ],
-      "line": "Find servers in a domain’s ard.json directory or search an ARD registry.",
+      "line": "Use Agentic Resource Discovery (ARD) to find servers in a domain’s ard.json directory or search a registry.",
       "cut": "ard",
       "alt": "Claude Code lists the MCP server published by buildkite.com. The user approves searching a local registry, which returns servers from Buildkite and Netlify.",
       "link": "/guide/ard",

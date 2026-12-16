@@ -1,8 +1,6 @@
 <script setup lang="ts">
-// Keep the recording's caption visible until playback starts. The separate
-// poster supports responsive images. With JavaScript disabled, config.mts
-// hides the poster so the browser's controls remain accessible.
-import { onMounted, ref } from 'vue'
+// Server-render a playable video, then enhance it with the responsive poster.
+import { nextTick, onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import media from '../../../media.json'
 
@@ -36,9 +34,32 @@ const failed = ref(false)
 
 onMounted(() => (hydrated.value = true))
 
-function play() {
+const playButton = ref<HTMLButtonElement>()
+
+async function play() {
+  const player = video.value
+  if (!player) return
+  if (player.error) player.load()
+  try {
+    await player.play()
+  } catch {
+    if (video.value === player) playbackFailed()
+  }
+}
+
+async function playing() {
+  const moveFocus = playButton.value === document.activeElement
+  failed.value = false
   started.value = true
-  video.value?.play().catch(() => {})
+  if (moveFocus) {
+    await nextTick()
+    video.value?.focus({ preventScroll: true })
+  }
+}
+
+function playbackFailed() {
+  failed.value = true
+  started.value = false
 }
 </script>
 
@@ -48,19 +69,20 @@ function play() {
       <video
         ref="video"
         :controls="!hydrated || started"
+        :poster="hydrated ? undefined : poster"
         playsinline
         preload="none"
         :width="width"
         :height="height"
         :aria-label="`AgentPolyfill demo. ${description}`"
-        @play="started = true"
-        @error="failed = true"
+        @playing="playing"
+        @error="playbackFailed"
       >
         <source v-if="small" :src="src(small.file)" type="video/mp4" media="(max-width: 799px)" />
-        <source :src="src(clip.file)" type="video/mp4" @error="failed = true" />
+        <source :src="src(clip.file)" type="video/mp4" @error="playbackFailed" />
       </video>
       <img
-        v-show="!started"
+        v-if="hydrated && !started"
         class="poster"
         :srcset="srcset"
         sizes="(min-width: 1680px) 945px, (min-width: 900px) 55vw, 90vw"
@@ -71,15 +93,15 @@ function play() {
         loading="lazy"
         decoding="async"
       />
-      <button v-if="hydrated && !started" type="button" class="play" :aria-label="`Play the demo, ${seconds} seconds`" @click="play">
+      <button v-if="hydrated && !started" ref="playButton" type="button" class="play" :aria-label="`${failed ? 'Retry' : 'Play'} the demo, ${seconds} seconds`" @click="play">
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M4.5 2.9v10.2a.6.6 0 0 0 .92.5l8.03-5.1a.6.6 0 0 0 0-1L5.42 2.4a.6.6 0 0 0-.92.5z" />
         </svg>
-        <span aria-hidden="true">Play<span class="long"> the demo</span></span>
+        <span aria-hidden="true">{{ failed ? 'Retry' : 'Play' }}<span class="long"> the demo</span></span>
         <span class="len" aria-hidden="true">{{ seconds }} s</span>
       </button>
     </div>
-    <figcaption v-if="failed">Unable to play this recording. <a :href="src(clip.file)">Open the MP4</a></figcaption>
+    <figcaption v-if="failed" role="status">Unable to play this recording. <a :href="src(clip.file)">Open the MP4</a></figcaption>
   </figure>
 </template>
 
