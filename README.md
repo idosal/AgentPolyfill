@@ -1,12 +1,13 @@
 # <img src="site/public/mark.svg" alt="" width="32" height="32"> AgentPolyfill
 
-AgentPolyfill lets coding agents use features their MCP servers already offer.
-Load a skill from Hugging Face, wake an idle session when a deployment fails,
-or open an interactive app inside a tool call.
-
-Install a polyfill in your agent or ship it with the plugin that connects your server.
-
-[Check compatibility](#compatibility) · [Bundle with your plugin](#bundle-it-into-your-plugin) · [Install in your agent](#install-it-in-your-agent) · [Watch the demo (48s)](https://agentpolyfill.com/media/launch.mp4)
+Use the latest agentic protocols wherever your users are. Bundle AgentPolyfill
+into your plugin, and it brings the protocols your server relies on to Claude Code,
+Codex, Copilot CLI, OpenCode, Pi, Hermes, Muse Code and Antigravity, so the people
+who install your plugin have nothing else to set up. Or install it in your own agent
+to open an interactive app inside a tool call, wake an idle session when a deployment
+fails, or load a skill straight from an MCP server. It covers MCP extensions such as
+Events, Apps, Skills, Tasks and Files, and Agentic Resource Discovery (ARD) for
+looking up what a site or registry offers agents.
 
 <a href="https://agentpolyfill.com/media/launch.mp4">
   <picture>
@@ -15,13 +16,126 @@ Install a polyfill in your agent or ship it with the plugin that connects your s
   </picture>
 </a>
 
-<a id="polyfills"></a>
+[Watch the full demo (48 s)](https://agentpolyfill.com/media/launch.mp4) · [Bundle it into your plugin](#bundle-it-into-your-plugin) · [Install it in your agent](#install-it-in-your-agent) · [Supported hosts](#polyfills) · [Documentation](https://agentpolyfill.com)
 
-## Compatibility
+> AgentPolyfill is an independent community project with no affiliation to the maintainers of supported protocols or the vendors of supported hosts.
+> The plugins are experimental and may have unintended effects in your agent sessions or host configuration. Use them at your own risk.
 
-**Bundle** adapters work on their own or inside your plugin. **Native** features
-come with the host. **Both** marks partial native support with a bundle available.
-**Plugin** requires a separate install. A dash indicates no documented integration.
+## Bundle it into your plugin
+
+If your plugin's server uses one of these protocols, your plugin can bring the polyfill with it.
+One command sets your plugin up, for the polyfills and hosts you choose:
+
+```sh
+npx agentpolyfill add events
+```
+
+Run `npx agentpolyfill add` on its own at a terminal to be asked which ones instead. An agent can do the setup with the `add-polyfill` skill in the [`polyfill-author` plugin](plugins/polyfill-author).
+
+Your plugin carries a copy of each polyfill, which serves the plugin's own servers, and the person who installs it is asked nothing unless you choose a question. Where ARD can search a registry, it always asks before it starts and before each search. The Apps copy for Claude Code takes its helper programs from the `mcp-apps-cli` release of the same version, and the command says when that release is not published yet. With `--offer` the plugin carries no copy, and the person is asked once, in the host's own way, whether to install the polyfill. The same command lists, refreshes and removes what it added.
+The [guide for plugin authors](https://agentpolyfill.com/guide/plugin-authors) lists what each host can carry, and there is an
+[example plugin for each host](examples/plugin-with-polyfill).
+
+## Install it in your agent
+
+**Claude Code** · In Claude Code 2.1.329+, install the bundle and start a new session.
+It includes Apps, Events and Server Cards.
+
+```text
+/plugin install agent-polyfill --marketplace idosal/AgentPolyfill
+```
+
+**Codex** · With Codex 0.170+ and Node.js 20+, add the marketplace once, then install Events and Skills for the examples below.
+The two `--sparse` paths fetch the plugins alone; without them Codex downloads the whole repository and its history.
+
+```sh
+codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
+codex plugin add mcp-events@agent-polyfill
+codex plugin add mcp-skills@agent-polyfill
+```
+
+**Cursor** · Server Cards runs in the Cursor IDE with Node.js 20+. [Install the local plugin](polyfills/server-cards/codex/README.md#cursor-ide).
+
+**Pi** · With Pi 1.6.0 and Node.js 22+, one command installs Apps, Events, Skills, Server Cards and Tasks.
+
+```sh
+pi install git:github.com/idosal/AgentPolyfill
+```
+
+**Muse Code** · From the root of a clone, with Node.js 22.18+, add the local catalog, then install and approve the plugins you want. [All six install names](https://agentpolyfill.com/guide/getting-started#muse-code).
+
+```sh
+muse plugins marketplace add agent-polyfill "$PWD/muse-marketplace.json"
+muse plugins install mcp-skill-reference@agent-polyfill
+muse plugins approve mcp-skill-reference
+```
+
+The [installation guide](https://agentpolyfill.com/guide/getting-started) covers prerequisites, setup and removal for each host, including OpenCode, Antigravity, Copilot CLI, Hermes, T3 Code and Grok Bot.
+
+## Try it
+
+### Play DOOM with MCP Apps
+
+Add the arcade server from your shell, then start Claude Code.
+
+```sh
+claude mcp add --transport http arcade https://mcp-apps-arcade.idosalomon.workers.dev/mcp
+```
+
+> Load shareware DOOM from the arcade.
+
+Play the game inside the Claude Code terminal, right below the tool call.
+
+### Wake an idle session with MCP Events
+
+Add the demo feed for your host, then start a new session.
+
+```sh
+# Claude Code
+claude mcp add --transport http feeds https://event-feeds.idosalomon.workers.dev/mcp
+# Codex
+codex mcp add feeds --url https://event-feeds.idosalomon.workers.dev/mcp
+```
+
+> Give me a demo button and tell me what I type when I press it.
+
+Open the link the agent gives you, type a message, and press the button.
+The idle session wakes up and tells you what you sent. To finish, ask it to stop watching the demo button.
+
+### Pick a local model quantization with Skills over MCP
+
+Add Hugging Face's MCP server from your shell, then start Codex.
+
+```sh
+codex mcp add huggingface --url https://huggingface.co/mcp
+```
+
+> Which GGUF quantization should I use to run a 7B model on a 16 GB Mac?
+
+Approve the `huggingface-local-models` skill when prompted. Codex loads it
+from Hugging Face and uses its reference files to answer.
+
+[Muse Code and Grok Bot](docs/muse-grok.md) have adapters for Skills, Tasks, Events, Server Cards and ARD. The guide describes what each host can do and includes recordings. Muse Personal Agent and Grok Build were not tested.
+
+On Grok Bot, the [AgentPolyfill plugin](plugins/grok-bot) adds Skills, Tasks, Server Cards and ARD in one install and offers MCP Events when you ask for them.
+
+## Polyfills
+
+| Polyfill | What you can do |
+| --- | --- |
+| [**Apps**](https://agentpolyfill.com/guide/apps) | Play DOOM or explore a chart inside a tool call. |
+| [**Events**](https://agentpolyfill.com/guide/events) | Wake an idle agent when a deployment fails. |
+| [**Skills**](https://agentpolyfill.com/guide/skills) | Load a skill from Hugging Face to choose a model quantization. |
+| [**Server Cards**](https://agentpolyfill.com/guide/server-cards) | Find the MCP servers published by `neon.com` and add Neon Docs. |
+| [**Tasks**](https://agentpolyfill.com/guide/tasks) | Start a long-running MCP tool and return to the session when it finishes or needs input. |
+| [**Files**](https://agentpolyfill.com/guide/files) | Send a local file to an MCP tool or save a file it returns, with your approval. |
+| [**ARD**](https://agentpolyfill.com/guide/ard) | Find Buildkite’s MCP server by domain or search an ARD registry. |
+
+### Compatibility
+
+**Bundle** means you can include the polyfill in your plugin. Users can also install it separately.
+**Native** means the host provides the feature. **Both** means the host handles some cases and the polyfill covers others.
+**Plugin** means a separate install only. Some cells name the provider or connector. A dash means no documented integration.
 
 <!-- compatibility:start -->
 
@@ -37,135 +151,44 @@ come with the host. **Both** marks partial native support with a bundle availabl
 | [Muse Code](https://agentpolyfill.com/guide/getting-started#muse-code) | Bundle | Bundle | Bundle | — | Bundle | Bundle | Bundle |
 | [Cursor IDE](https://agentpolyfill.com/guide/getting-started#cursor-ide) | — | — | — | Native | — | Plugin | — |
 | [T3 Code](https://agentpolyfill.com/guide/getting-started#t3-code) | — | Codex | Pi | Native | Pi | — | — |
-| [Grok Bot](https://agentpolyfill.com/guide/getting-started#grok-bot) | Connector | Watcher | Connector | — | — | Helper | Helper |
+| [Grok Bot](https://agentpolyfill.com/guide/getting-started#grok-bot) | Connector | Cloud / watcher | Connector | — | — | Connector | Connector |
 
 <!-- compatibility:end -->
 
-[Filter by feature or support type](https://agentpolyfill.com/compatibility) · [Versions and limitations](https://agentpolyfill.com/compatibility#host-notes)
+[Filter by feature or support type](https://agentpolyfill.com/compatibility) · [Host notes and version requirements](https://agentpolyfill.com/compatibility#host-notes)
 
-- **OpenCode** handles compatible push events. AgentPolyfill covers polling, webhooks and other push schemas. In 2.5, Apps requires an experimental flag on Desktop and a separate plugin in the terminal.
-- **Claude Code** handles push and polling when `McpEvents` is available. The plugin adds webhooks. Native Skills and directory connector Files are in beta. Tasks requires an eligible profile.
-- **Copilot CLI** can start and poll tasks in experimental builds. The [Tasks fallback](https://agentpolyfill.com/guide/tasks#github-copilot-cli) is opt-in.
-- **Hermes** handles webhooks for servers configured with `events: true`.
+[**Files**](https://agentpolyfill.com/guide/files) is experimental. It supports uploads and downloads under a [draft MCP extension](https://github.com/modelcontextprotocol/experimental-ext-file-uploads) that can change without notice. Claude Code supports [Files](https://agentpolyfill.com/guide/files#claude-code) in beta for connectors from its directory.
 
-[Files](https://agentpolyfill.com/guide/files) supports uploads and downloads with approval and follows an experimental draft.
-[ARD](https://agentpolyfill.com/guide/ard) (Agentic Resource Discovery) looks up domains and registries. Muse Code and Grok Bot support domain lookup only.
+Agentic Resource Discovery (ARD) is a separate draft protocol. Its plugin asks before sending your query to a registry.
 
-## Bundle it into your plugin
+Claude Code handles [Tasks](site/guide/tasks.md#claude-code) in eligible sessions. When its built-in `McpEvents` tool is available, the [Events plugin](site/guide/events.md#native-events-in-claude-code) stays idle unless you configure webhooks.
 
-Run the command in the **host plugin** that registers your MCP server. For example,
-if your package includes a Pi extension and an OpenCode plugin, this adds Skills
-and Events to both.
+Claude Code 2.1.332+ includes native Skills in beta. [Migrating from the older plugin](site/guide/skills.md#migrate-from-the-retired-plugin).
 
-```sh
-npx agentpolyfill add skills events --host pi,opencode
-```
+OpenCode handles compatible push events with native automations. The [Events plugin](https://agentpolyfill.com/guide/events#in-opencode) covers polling, webhooks and push schemas that OpenCode skips. OpenCode Desktop 2.5 can display MCP Apps with an experimental flag. The terminal needs a [separate plugin](polyfills/apps/opencode).
 
-Commit the generated files and ship them with the plugin. Users install your
-plugin once. Adding a server URL or a stdio command alone doesn't load host plugins.
+Hermes handles webhooks for servers configured with `events: true`. The [Events plugin](https://agentpolyfill.com/guide/events#in-hermes) skips those servers.
 
-To choose features interactively, run `npx agentpolyfill add`. To detect them
-from a trusted server, use `npx agentpolyfill add --auto`. This starts configured
-stdio servers and contacts HTTP endpoints. For servers registered in code,
-[provide a probe configuration](examples/plugin-with-polyfill#choose-bundles-from-server-capabilities).
-Add Server Cards and ARD explicitly.
+The Antigravity App renders MCP Apps natively. Copilot CLI advertises Skills and its VS Code integration enables Apps. Experimental Copilot CLI builds can start and poll tasks. The [Tasks fallback](polyfills/tasks/copilot) is opt-in. [Copilot compatibility notes](polyfills/events/copilot/README.md#skills-and-apps-in-copilot).
 
-[Publisher guide](https://agentpolyfill.com/guide/plugin-authors) · [Example plugins](examples/plugin-with-polyfill) · [Setup skill](plugins/polyfill-author)
+[MCP Apps in iMessage](polyfills/apps/imessage) opens an agent's app reply in Messages. Hermes, Claude Code Channels, Codex, T3 Code, Pi, OpenCode, Copilot CLI, Cursor, Antigravity and Grok Bot can send these replies.
 
-<a id="try-it"></a>
+[T3 Code](docs/t3-code.md) uses the underlying agent’s plugins and has a dedicated Events adapter for Codex threads.
 
-## Install it in your agent
+## Compatibility and security
 
-Choose a host below or open the [installation guide](https://agentpolyfill.com/guide/getting-started)
-for prerequisites, other hosts and removal instructions.
+- Events, Skills and Apps adapters that open a separate connection to a server cannot reuse the host’s OAuth session. [Host API limitations](docs/host-changes.md)
+- Pi Apps uses the originating Pi connection, including its OAuth refresh. [Pi Apps coverage and limits](polyfills/apps/pi/COMPLIANCE.md)
+- Codex cannot prompt before a loaded skill reads resources from another server. [Skills in Codex](polyfills/skills/codex)
+- When an app omits `ui.csp`, the Claude Code adapter uses a more permissive default content security policy. [Apps conformance](polyfills/apps/claude-code/docs/COMPLIANCE.md)
 
-<details>
-<summary><strong>Claude Code</strong> · Open an MCP App in the terminal</summary>
-
-In Claude Code 2.1.329+, install Apps, Events and Server Cards together.
-
-```text
-/plugin install agent-polyfill --marketplace idosal/AgentPolyfill
-```
-
-Add the arcade server from your shell, then start a new session.
-
-```sh
-claude mcp add --transport http arcade https://mcp-apps-arcade.idosalomon.workers.dev/mcp
-```
-
-> Load shareware DOOM from the arcade.
-
-</details>
-
-<details>
-<summary><strong>Codex</strong> · Wake an idle session with MCP Events</summary>
-
-With Codex 0.170+ and Node.js 20+, install Events and add the demo feed.
-
-```sh
-codex plugin marketplace add idosal/AgentPolyfill --sparse .agents/plugins --sparse polyfills
-codex plugin add mcp-events@agent-polyfill
-codex mcp add feeds --url https://event-feeds.idosalomon.workers.dev/mcp
-```
-
-> Give me a demo button and tell me what I type when I press it.
-
-Open the link, type a message and press the button. The session wakes and reports
-your message. Ask it to stop watching when you're done.
-
-</details>
-
-<details>
-<summary><strong>Pi</strong> · Load a skill from Hugging Face</summary>
-
-With Pi 1.6.0 and Node.js 22+, install the Pi package and connect Hugging Face.
-
-```sh
-pi install git:github.com/idosal/AgentPolyfill
-pi mcp add huggingface --url https://huggingface.co/mcp
-```
-
-Start Pi, ask the question below and [review the skill](https://agentpolyfill.com/guide/skills#in-pi) when prompted.
-
-> Use Hugging Face’s `huggingface-local-models` skill to choose a GGUF quantization for a 7B model on a 16 GB Mac.
-
-</details>
-
-<details>
-<summary><strong>OpenCode</strong> · Install Skills and Events</summary>
-
-With OpenCode 2.4+, run these commands and reopen the project.
-
-```sh
-opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/skills/opencode/plugin'
-opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/events/opencode/plugin'
-```
-
-Server skills appear in OpenCode’s skill catalog. Manage native push watches
-with `/automation` and plugin watches with `mcp_events_list_watches`.
-
-</details>
-
-[Cursor IDE](https://agentpolyfill.com/guide/getting-started#cursor-ide) · [Muse Code and Grok Bot](docs/muse-grok.md) · [T3 Code](docs/t3-code.md) · [MCP Apps in iMessage](polyfills/apps/imessage)
-
-<a id="compatibility-and-security"></a>
-
-## Permissions and limits
-
-- Some adapters open their own MCP connection and cannot reuse a host's OAuth session. [Connection limits](docs/host-changes.md)
-- Codex cannot prompt before a loaded skill reads another server’s resources. [Skills in Codex](polyfills/skills/codex)
-- The Claude Code Apps adapter uses a more permissive default content security policy when an app omits `ui.csp`. [Apps conformance](polyfills/apps/claude-code/docs/COMPLIANCE.md)
-
-AgentPolyfill is an independent community project, unaffiliated with the protocol
-maintainers and host vendors. The plugins are experimental and may change your
-agent sessions or host configuration. Use them at your own risk.
-
-[Report a vulnerability](SECURITY.md) · [Interoperability results](https://agentpolyfill.com/guide/spec-authors)
+[Security and vulnerability reporting](SECURITY.md) · [Interoperability results](https://agentpolyfill.com/guide/spec-authors)
 
 ## Contributing
 
-See the [contributing guide](CONTRIBUTING.md) and [polyfill contract](docs/polyfill-contract.md)
-to add a host or protocol. List independently maintained plugins in the [community directory](community/).
+To add a host adapter or implement an extension, see the [contributing guide](CONTRIBUTING.md)
+and [polyfill contract](docs/polyfill-contract.md). Independently maintained plugins can be listed in the [community directory](community/).
 
-[Apache-2.0 license](LICENSE)
+## License
+
+[Apache-2.0](LICENSE).
