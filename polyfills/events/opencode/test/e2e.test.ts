@@ -284,11 +284,11 @@ describe('mcp-events by push, beside OpenCode\'s automations', () => {
     });
     after(() => world.stop());
 
-    test('a push event type is watched by push, with OpenCode\'s automations named as the alternative; an event wakes the session', async () => {
+    test('a push event type omitted by OpenCode still wakes the session through the plugin', async () => {
         // OpenCode's own client skips this type (it can't check its payload schema), so leaving push to it would leave the type unwatched.
         const out = await turn(world, session, 'CALL mcp_events_watch_event {"server":"fixture","event":"ticket.created","note":"tell me"}');
         assert.match(out, /Watching fixture \/ ticket\.created as w-[0-9a-f]{6}, by push/);
-        assert.match(out, /automations can also take push events/);
+        assert.doesNotMatch(out, /created automation/);
         await world.idle(session);
         const before = (await world.session(session)).time.idle ?? 0;
         await new Promise((r) => setTimeout(r, 800));
