@@ -76,7 +76,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
       await picker.selectOption(id)
       assert.equal(await page.locator('#install-panel-install a').getAttribute('href'),'/guide/getting-started#'+id)
       const current = await picker.locator('option:checked').innerText()
-      assert.equal((await page.locator('.delivery').textContent()).trim(),'Installed in'+current)
+      assert.equal((await page.locator('.delivery').textContent()).trim(),'Installed in '+current)
       const code=page.locator('#install-panel-install code')
       if(await code.count()){
         await page.locator('#install-panel-install button').click()
