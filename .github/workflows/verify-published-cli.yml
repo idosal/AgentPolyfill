@@ -1,4 +1,4 @@
-name: Publish and verify agentpolyfill 0.2.4
+name: Verify public agentpolyfill 0.2.4
 on:
   push:
     branches: ['codex/verify-published-cli-0.2.4']
@@ -14,81 +14,7 @@ env:
   SOURCE: 8270a1b09b7b76ad5a9c4d662ee6b1c3e137b5ba
 
 jobs:
-  release:
-    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-published-cli-0.2.4'
-    runs-on: ubuntu-latest
-    timeout-minutes: 6
-    permissions:
-      contents: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ env.SOURCE }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
-        with:
-          node-version: 24
-      - name: Verify the release source and reproduce the checked archive
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE"
-          node tools/bundle-manifest.mjs --check
-          node -e 'const a=require("node:assert/strict"); for (const f of ["plugin/package.json","bundle/version.json","bundle-manifest.json","package.json"]) a.equal(require("./polyfills/skills/opencode/"+f).version,"0.1.2")'
-          cd examples/plugin-with-polyfill
-          test "$(node -p "require('./package.json').version")" = "0.2.4"
-          npm pkg set setupRef=cli-v0.2.4
-          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP"
-          echo '72e0c76f9cf7fd921d1a1e588ae8eb46c0a32bf8751bfd09ad31db5574899495  agentpolyfill-0.2.4.tgz' | sha256sum --check
-      - name: Publish the release archive at the merged commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repo=idosal/AgentPolyfill
-          test "$(gh api repos/$repo/pulls/55 --jq .merge_commit_sha)" = "$SOURCE"
-          test "$(gh api repos/$repo/commits/main --jq .sha)" = "$SOURCE"
-          git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/cli-v0.2.4 > "$RUNNER_TEMP/existing-tag"
-          if test -s "$RUNNER_TEMP/existing-tag"; then
-            test "$(gh api repos/$repo/commits/cli-v0.2.4 --jq .sha)" = "$SOURCE"
-            gh release view cli-v0.2.4 --repo "$repo"
-            echo "The release already exists at the requested SHA."
-            exit 0
-          fi
-          test "$(npm view agentpolyfill@latest version)" = 0.2.3
-          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
-          OpenCode now lists each MCP server’s skills as soon as its catalog is ready. The standalone and bundled Skills plugins use OpenCode’s native catalog and leave user messages and system instructions untouched. Skill loading still requires permission and a matching digest.
-
-          The bundled Events plugin uses OpenCode’s native automations for compatible push subscriptions.
-
-          Plugin authors can run `npx agentpolyfill@0.2.4` to refresh an existing installation. For a project pinned to an earlier source, add `--ref cli-v0.2.4`.
-
-          See [#55](https://github.com/idosal/AgentPolyfill/pull/55) and [#56](https://github.com/idosal/AgentPolyfill/pull/56).
-          NOTES
-          gh release create cli-v0.2.4 "$RUNNER_TEMP/agentpolyfill-0.2.4.tgz" --repo "$repo" --target "$SOURCE" --title "agentpolyfill 0.2.4" --notes-file "$RUNNER_TEMP/release-notes.md" --latest=false
-  npm:
-    needs: release
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - name: Start the repository's npm trusted publisher at the checked tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          repo=idosal/AgentPolyfill
-          test "$(gh api repos/$repo/commits/cli-v0.2.4 --jq .sha)" = "$SOURCE"
-          if gh api "repos/$repo/actions/workflows/cli-release.yml/runs?head_sha=$SOURCE" --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' | grep -q .; then
-            echo "The publisher is already running or complete for the release commit."
-            exit 0
-          fi
-          gh workflow run cli-release.yml --repo "$repo" --ref cli-v0.2.4
   install:
-    needs: npm
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
@@ -159,3 +85,60 @@ jobs:
           cmp vendor/skills/bundled.mjs "$GITHUB_WORKSPACE/polyfills/skills/opencode/bundle/bundled.mjs"
           cmp vendor/events/bundled.mjs "$GITHUB_WORKSPACE/polyfills/events/opencode/plugin/bundled.mjs"
           echo 'The published CLI installed all four OpenCode bundles from the tagged source.'
+      - name: Verify model requests in both OpenCode versions using the published bundles
+        run: |
+          set -euo pipefail
+          npm ci --prefix tools/opencode --no-audit --no-fund
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { execFileSync } from 'node:child_process';
+          import { World, waitFor, openCodeBin } from './tools/opencode/harness.ts';
+          
+          const folder = join(process.env.RUNNER_TEMP, 'orchard');
+          for (const release of ['pinned','2.5']) {
+            const version = execFileSync(openCodeBin(release), ['--version'], {encoding:'utf8'}).trim();
+            console.log(version);
+            const w = new World({ release, plugins:[folder], env:{
+              OPENCODE_DISABLE_FFF:'1', OPENCODE_DISABLE_FILEWATCHER:'1',
+              OPENCODE_DB:':memory:', BUN_RUNTIME_TRANSPILER_CACHE_PATH:'0',
+              HTTP_PROXY:'http://127.0.0.1:1', HTTPS_PROXY:'http://127.0.0.1:1',
+              NO_PROXY:'localhost,127.0.0.1'
+            }});
+            try {
+              await w.start();
+              const path = '/api/skill?location[directory]=' + encodeURIComponent(w.project);
+              const skill = await waitFor(async () => (await w.api('GET', path)).data.find(s => s.id.endsWith(':planting')), 30000, 'native orchard skill');
+              console.log('Catalog entry', skill.id);
+              async function send(text) {
+                const id = await w.createSession();
+                const before = w.llmRequests().length;
+                const since = Date.now();
+                await w.prompt(id, text);
+                const req = await waitFor(() => w.llmRequests().slice(before).find(r => r.tools?.length), 30000, 'model request');
+                const users = req.messages.filter(m => m.role === 'user');
+                assert.equal(users.length, 1);
+                const body = users[0].content;
+                if (Array.isArray(body)) {
+                  assert.equal(body.length, 1);
+                  assert.equal(body[0].type, 'text');
+                  assert.equal(body[0].text, text);
+                } else assert.equal(body, text);
+                await w.idle(id, since - 1);
+                const history = await w.messages(id);
+                assert.ok(history.some(m => JSON.stringify(m).includes(JSON.stringify(text))));
+                assert.ok(!history.some(m => m.type === 'synthetic'));
+                assert.deepEqual(await w.permissions(id), []);
+                const system = req.messages.filter(m => m.role === 'system');
+                assert.ok(JSON.stringify(system).includes(skill.id));
+                return system;
+              }
+              const baseline = await send('What is the capital of Italy?');
+              const matching = await send('How do I plant an orchard?\nWhen should I start planting?  תודה');
+              assert.deepEqual(matching, baseline);
+              assert.doesNotMatch(readFileSync(join(folder,'discovery.log'),'utf8'), /resources\/read|tools\/call/);
+              console.log(version, 'passed for npm bundles. Both user messages were exact, system instructions were identical, and no skill body was read.');
+            } finally { await w.stop(); }
+          }
+          NODE
