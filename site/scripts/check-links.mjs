@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { load as compatibility } from '../compatibility.data.js'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(site, '.vitepress', 'dist')
@@ -45,6 +46,13 @@ function linksIn(html) {
   return found
 }
 
+// Publisher links only appear after selecting “Can bundle” in the matrix.
+function publisherLinks() {
+  return compatibility().rows
+    .filter(row => row.cells.some(cell => cell.bundle))
+    .map(row => `/guide/plugin-authors#${row.publisher}`)
+}
+
 if (!base) {
   const files = []
   const walk = (dir) => {
@@ -59,7 +67,9 @@ if (!base) {
   let checked = 0
   for (const file of files.filter((f) => f.endsWith('.html'))) {
     const page = '/' + relative(dist, file)
-    for (const link of linksIn(readFileSync(file, 'utf8'))) {
+    const links = linksIn(readFileSync(file, 'utf8'))
+    if (page === '/compatibility.html') links.push(...publisherLinks())
+    for (const link of links) {
       const url = new URL(link, `https://site.invalid${page}`)
       const path = decodeURIComponent(url.pathname)
       const target = path.endsWith('/') ? `${path}index.html` : path

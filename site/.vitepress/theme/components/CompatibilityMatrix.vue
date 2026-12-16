@@ -75,7 +75,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 /* The matrix gets the full documentation canvas. Keep the prose at reading width. */
 :global(.ap-compatibility .VPDoc:not(.has-sidebar) .container),
 :global(.ap-compatibility .VPDoc:not(.has-sidebar) .content) {
-  max-width: 1160px;
+  max-width: 1240px;
   min-width: 0;
 }
 :global(.ap-compatibility .vp-doc p),
@@ -83,17 +83,17 @@ const rows = computed(() => data.rows.flatMap(row => {
   max-width: 76ch;
 }
 .matrix {
-  --native: #3757a3;
+  --native: #275c66;
   margin: 28px 0 20px;
   font-size: 14px;
   color: var(--vp-c-text-2);
 }
-.dark .matrix { --native: #a5bcff; }
+.dark .matrix { --native: #94dbda; }
 .tools, .switch { display: flex; align-items: center; }
 .tools { gap: 12px; flex-wrap: wrap; justify-content: space-between; }
-.switch { padding: 4px; background: var(--vp-c-bg-soft); border-radius: 10px; }
+.switch { border: 1px solid var(--ap-rule); border-radius: 8px; }
 .switch button, .picker select {
-  min-height: 36px;
+  min-height: 42px;
   padding: 0 16px;
   font-weight: 550;
   font-size: 14px;
@@ -102,18 +102,22 @@ const rows = computed(() => data.rows.flatMap(row => {
   cursor: pointer;
 }
 .switch button[aria-pressed="true"] {
-  color: var(--vp-c-text-1);
-  background: var(--vp-c-bg);
-  box-shadow: 0 1px 4px #0002;
+  color: white;
+  background: var(--ap-active);
 }
-.switch button:hover { color: var(--vp-c-brand-1); }
+.switch button:not([aria-pressed="true"]):hover { background: var(--vp-c-default-soft); }
+.switch button:first-child { border-radius: 7px 0 0 7px; }
+.switch button:nth-child(2) { border-radius: 0; }
+.switch button:last-child { border-radius: 0 7px 7px 0; }
+.switch button:focus-visible { z-index: 1; }
+
 .picker { position: relative; }
 .picker select {
   appearance: none;
   min-height: 42px;
   min-width: 158px;
   padding-right: 38px;
-  border: 1px solid var(--vp-c-border);
+  border: 1px solid var(--ap-rule);
   background: var(--vp-c-bg);
   color: var(--vp-c-text-1);
 }
@@ -121,8 +125,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 .picker svg { position: absolute; pointer-events: none; right: 14px; top: calc(50% - 7px); }
 .summary { margin: 12px 0 8px; font-size: 13px; line-height: 20px; }
 .scroll, .empty {
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 12px;
+  border-block: 1px solid var(--ap-rule);
   overflow-x: auto;
 }
 .matrix table {
@@ -137,7 +140,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 .matrix tr, .matrix tr:nth-child(2n) { background: var(--vp-c-bg); border: 0; }
 .matrix tbody tr:is(:hover, :focus-within) { background: var(--vp-c-bg-alt); }
 .matrix th, .matrix td {
-  padding: 13px 10px;
+  padding: 15px 10px;
   text-align: center;
   border: none;
   background: inherit;
@@ -145,7 +148,11 @@ const rows = computed(() => data.rows.flatMap(row => {
 }
 .matrix tbody :is(th, td) { border-top: 1px solid var(--vp-c-divider); }
 .matrix thead tr { background: var(--vp-c-bg-alt); }
-.matrix thead th { font-size: 13px; }
+.matrix thead th { font-size: 14px; }
+.matrix thead th a { font-weight: 700; }
+.matrix td { font-variant-numeric: tabular-nums; }
+.matrix tbody tr:hover th, .matrix tbody tr:focus-within th { background: var(--vp-c-bg-alt); }
+
 .matrix th:first-child {
   position: sticky;
   left: 0;
@@ -167,15 +174,17 @@ const rows = computed(() => data.rows.flatMap(row => {
 .matrix td[data-support="Both"] {
   color: var(--vp-c-text-1);
   font-weight: 600;
-  background: linear-gradient(135deg, var(--vp-c-brand-soft) 50%, color-mix(in srgb, var(--native) 9%, transparent) 50%);
+  background: var(--vp-c-brand-soft);
 }
 .matrix td[data-support="—"] { color: var(--vp-c-text-3); }
 .matrix .focused th:first-child { width: 50%; }
 .empty { padding: 32px; text-align: center; }
 @media (max-width: 600px) {
   .switch, .picker, .picker select { width: 100%; }
-  .switch button { flex: 1 0 auto; font-size: 13px; padding: 0 6px; min-height: 38px; }
-  .matrix th, .matrix td { font-size: 13px; padding: 12px 9px; }
+  .switch button { flex: 1 0 auto; font-size: 13px; padding: 0 6px; min-height: 44px; }
+  .matrix th, .matrix td { font-size: 13px; padding: 14px 9px; min-width: 0; }
+  .matrix .focused td { white-space: normal; }
+  .matrix thead th a { font-size: 13px; }
   .matrix th:first-child { padding-left: 12px; }
 }
 </style>

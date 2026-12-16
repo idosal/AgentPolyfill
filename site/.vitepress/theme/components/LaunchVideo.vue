@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The launch video, loaded only when played. Until then its poster is shown
+// The homepage player, loaded only when played. Until then its poster is shown
 // whole, with a play button of the site's own, so the browser's control bar
 // does not cover the poster's caption; once it plays, the browser's controls
 // take over for seeking and full screen.
@@ -13,17 +13,33 @@ import { onMounted, ref } from 'vue'
 import { withBase } from 'vitepress'
 import media from '../../../media.json'
 
-const launch = media.launch
-const seconds = Math.round(launch.seconds)
-// A new render keeps the file name, so its hash goes in the URL: browsers that
-// kept the old one fetch the new one.
-const version = launch.sha256.slice(0, 12)
-const src = (file: string) => withBase(`/media/${file}?v=${version}`)
-const posterName = launch.poster.replace(/\.jpg$/, '')
-const srcset = launch.webp.map((w) => `${withBase(`/media/p/${posterName}-${w}.webp`)}?v=${version} ${w}w`).join(', ')
+declare const __MEDIA_VERSIONS__: Record<string, string>
+const props = defineProps<{
+  cut?: string
+  recording?: { src: string; poster: string; width: number; height: number; seconds: number }
+  alt?: string
+}>()
+
+// Each choice mounts a fresh player, so switching examples stops playback.
+const file = props.recording?.src.replace(/^\/media\//, '')
+const clip = props.recording && file
+  ? { ...props.recording, file, poster: props.recording.poster.replace(/^\/media\//, ''), webp: [], sha256: __MEDIA_VERSIONS__[file] ?? '' }
+  : props.cut ? media.cuts.find(c => c.name === props.cut) : media.launch
+if (!clip) throw new Error('No recording for ' + props.cut)
+
+const { width, height } = clip
+const seconds = Math.round(clip.seconds)
+const description = props.alt ?? media.launch.description
+const small = clip === media.launch ? media.launch.small : undefined
+const version = clip.sha256.slice(0, 12)
+const src = (file: string) => withBase('/media/' + file + '?v=' + version)
+const posterName = clip.poster.replace(/\.jpg$/, '')
+const srcset = clip.webp.map(w => src('p/' + posterName + '-' + w + '.webp') + ' ' + w + 'w').join(', ')
+const poster = clip.webp.length ? src('p/' + posterName + '-' + clip.webp[0] + '.webp') : src(clip.poster)
 const video = ref<HTMLVideoElement>()
 const hydrated = ref(false)
 const started = ref(false)
+const failed = ref(false)
 
 onMounted(() => (hydrated.value = true))
 
@@ -35,30 +51,31 @@ function play() {
 
 <template>
   <figure class="ap-launch">
-    <div class="frame" :style="{ aspectRatio: `${launch.width} / ${launch.height}` }">
+    <div class="frame" :style="{ aspectRatio: `${width} / ${height}` }">
       <video
         ref="video"
         :controls="!hydrated || started"
         playsinline
         preload="none"
-        :width="launch.width"
-        :height="launch.height"
-        :aria-label="`AgentPolyfill demo. ${launch.description}`"
+        :width="width"
+        :height="height"
+        :aria-label="`AgentPolyfill demo. ${description}`"
         @play="started = true"
+        @error="failed = true"
       >
-        <source v-if="launch.small" :src="src(launch.small.file)" type="video/mp4" media="(max-width: 799px)" />
-        <source :src="src(launch.file)" type="video/mp4" />
+        <source v-if="small" :src="src(small.file)" type="video/mp4" media="(max-width: 799px)" />
+        <source :src="src(clip.file)" type="video/mp4" @error="failed = true" />
       </video>
       <img
         v-show="!started"
         class="poster"
         :srcset="srcset"
-        sizes="(min-width: 1280px) 1152px, calc(100vw - 48px)"
-        :src="`${withBase(`/media/p/${posterName}-${launch.webp[0]}.webp`)}?v=${version}`"
-        :width="launch.width"
-        :height="launch.height"
+        sizes="(min-width: 1680px) 945px, (min-width: 900px) 55vw, 90vw"
+        :src="poster"
+        :width="width"
+        :height="height"
         alt=""
-        fetchpriority="high"
+        loading="lazy"
         decoding="async"
       />
       <button v-if="hydrated && !started" type="button" class="play" :aria-label="`Play the demo, ${seconds} seconds`" @click="play">
@@ -69,6 +86,7 @@ function play() {
         <span class="len" aria-hidden="true">{{ seconds }} s</span>
       </button>
     </div>
+    <figcaption v-if="failed">Unable to play this recording. <a :href="src(clip.file)">Open the MP4</a></figcaption>
   </figure>
 </template>
 
@@ -79,16 +97,11 @@ function play() {
 .frame {
   position: relative;
   overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
   background: var(--ap-screen);
-  box-shadow: 0 1px 2px rgba(10, 20, 15, 0.06), 0 12px 24px -16px rgba(10, 20, 15, 0.28);
 }
-/* Scoped to this frame: a bare :global(.dark) compiled to ".dark { ... }" and
-   put a shadow on every dark-mode image, the logos included. */
-:global(.dark .ap-launch .frame) {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 24px -16px rgba(0, 0, 0, 0.7);
-}
+figcaption { margin-top: 12px; }
+figcaption a { color: var(--vp-c-brand-1); text-decoration: underline; }
 .poster {
   position: absolute;
   inset: 0;
@@ -112,19 +125,19 @@ video {
   align-items: center;
   gap: 10px;
   padding: 12px 18px 12px 16px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 15px;
   font-weight: 600;
   color: #e7ece9;
   background: rgba(10, 12, 11, 0.78);
-  border: 1px solid rgba(231, 236, 233, 0.18);
+  border: 1px solid #fff7;
   white-space: nowrap;
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6);
-  transition: background-color 0.15s, transform 0.15s;
+
+  transition: background-color 0.15s;
 }
 .play:hover {
   background: rgba(10, 12, 11, 0.92);
-  transform: translate(-50%, -50%) scale(1.03);
+  border-color: var(--ap-safety);
 }
 .play svg {
   width: 16px;

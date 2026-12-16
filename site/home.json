@@ -103,6 +103,16 @@
       },
       "alt": "Codex approves a report, wakes when the job finishes and retrieves the result.",
       "link": "/guide/tasks"
+    },
+    {
+      "name": "Files",
+      "plugin": "mcp-files",
+      "spec": "MCP Files, experimental draft",
+      "hosts": ["Codex", "Pi", "OpenCode", "Copilot CLI", "Antigravity", "Hermes", "Muse Code", "T3 Code (Pi)"],
+      "line": "Send a local file to an MCP tool or save a download after reviewing the request.",
+      "note": "Files follows an experimental draft. Claude Code has native beta support for directory connectors.",
+      "example": "Export the October orders from shop as a file.",
+      "link": "/guide/files"
     }
   ],
   "beyond": [

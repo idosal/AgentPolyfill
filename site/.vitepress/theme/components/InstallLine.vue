@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useData } from 'vitepress'
+import { computed, nextTick, ref } from 'vue'
 import CopyCommand from './CopyCommand.vue'
 
 const hosts = [
@@ -37,301 +36,191 @@ const hosts = [
   { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks.' },
 ]
 
-// Two ways in, in the order the tagline gives them: bundle the polyfills into
-// a plugin (one command for every host), or install them in an agent (a
-// command for each host).
 const modes = [
-  { id: 'bundle', name: 'Bundle it' },
-  { id: 'install', name: 'Install it' },
-]
-const bundleCommand = 'npx agentpolyfill add'
-
-const { frontmatter } = useData()
-const mode = ref(modes[0].id)
+  { id: 'bundle', name: 'Bundle in a plugin' },
+  { id: 'install', name: 'Install in an agent' },
+] as const
+const mode = defineModel<'bundle' | 'install'>('mode', { default: 'bundle' })
 const selected = ref(hosts[0].id)
 const host = computed(() => hosts.find(entry => entry.id === selected.value) ?? hosts[0])
+const emit = defineEmits<{ host: [name: string] }>()
 
-// Tabs: as many hosts as fit on one row, in order, then "+N more", a menu with
-// the rest. A host picked from the menu takes the row's last place, so the
-// selected host always has a tab. Widths come from a hidden copy of every tab.
-const row = ref<HTMLElement | null>(null)
-const measure = ref<HTMLElement | null>(null)
-const menuButton = ref<HTMLButtonElement | null>(null)
-const leading = ref(5) // before the first measure: about what fits beside the logo
-const menuOpen = ref(false)
-
-const selectedIndex = computed(() => hosts.findIndex(entry => entry.id === selected.value))
-const shown = computed(() => {
-  const list = hosts.slice(0, leading.value)
-  if (selectedIndex.value >= leading.value) list.push(hosts[selectedIndex.value])
-  return list
-})
-const rest = computed(() => hosts.filter(entry => !shown.value.includes(entry)))
-
-function fit() {
-  if (!row.value || !measure.value) return
-  const widths = [...measure.value.querySelectorAll<HTMLElement>('[data-tab]')].map(el => el.getBoundingClientRect().width)
-  const more = measure.value.querySelector<HTMLElement>('[data-more]')!.getBoundingClientRect().width
-  const gap = parseFloat(getComputedStyle(row.value).columnGap) || 0
-  const room = row.value.clientWidth
-  const span = (items: number[]) => items.reduce((sum, w) => sum + w, 0) + gap * Math.max(0, items.length - 1)
-  if (span(widths) <= room) { leading.value = hosts.length; return }
-  const s = selectedIndex.value
-  for (let k = hosts.length - 1; k >= 0; k--) {
-    const items = widths.slice(0, k)
-    if (s >= k) items.push(widths[s])
-    if (span([...items, more]) <= room) { leading.value = k; return }
-  }
-  leading.value = 0
+function onModeKey(event: KeyboardEvent) {
+  const other = mode.value === 'bundle' ? 'install' : 'bundle'
+  const keys = { ArrowRight: other, ArrowLeft: other, Home: 'bundle', End: 'install' } as const
+  if (!Object.hasOwn(keys, event.key)) return
+  event.preventDefault()
+  mode.value = keys[event.key as keyof typeof keys]
+  nextTick(() => document.getElementById('install-mode-' + mode.value)?.focus())
 }
-
-function pick(id: string) {
-  selected.value = id
-  menuOpen.value = false
-  nextTick(() => {
-    fit()
-    document.getElementById(`install-tab-${id}`)?.focus()
-  })
-}
-
-// The host tabs are measured while their panel shows, so fit again on the way in.
-function pickMode(id: string) {
-  mode.value = id
-  nextTick(() => {
-    fit()
-    document.getElementById(`install-mode-${id}`)?.focus()
-  })
-}
-
-function onModeKey(event: KeyboardEvent, index: number) {
-  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-  if (event.key === 'Home' || event.key === 'End') {
-    event.preventDefault()
-    pickMode(modes[event.key === 'Home' ? 0 : modes.length - 1].id)
-  } else if (step) {
-    event.preventDefault()
-    pickMode(modes[(index + step + modes.length) % modes.length].id)
-  }
-}
-
-function onTabKey(event: KeyboardEvent, index: number) {
-  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-  if (event.key === 'Home' || event.key === 'End') {
-    event.preventDefault()
-    pick(shown.value[event.key === 'Home' ? 0 : shown.value.length - 1].id)
-  } else if (step) {
-    event.preventDefault()
-    const next = index + step
-    if (next >= shown.value.length && rest.value.length) openMenu()
-    else pick(shown.value[(next + shown.value.length) % shown.value.length].id)
-  }
-}
-
-function openMenu() {
-  menuOpen.value = true
-  nextTick(() => document.querySelector<HTMLElement>('.ap-install [role="menuitemradio"]')?.focus())
-}
-
-function onMenuKey(event: KeyboardEvent) {
-  const items = [...document.querySelectorAll<HTMLElement>('.ap-install [role="menuitemradio"]')]
-  const at = items.indexOf(document.activeElement as HTMLElement)
-  if (event.key === 'Escape') {
-    menuOpen.value = false
-    menuButton.value?.focus()
-  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault()
-    items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
-  } else if (event.key === 'Tab') {
-    menuOpen.value = false
-  }
-}
-
-function onOutside(event: PointerEvent) {
-  if (menuOpen.value && !(event.target as Element).closest?.('.ap-install .more-wrap')) menuOpen.value = false
-}
-
-let observer: ResizeObserver | undefined
-onMounted(() => {
-  fit()
-  document.fonts?.ready.then(fit)
-  observer = new ResizeObserver(fit)
-  if (row.value) observer.observe(row.value)
-  document.addEventListener('pointerdown', onOutside)
-})
-onBeforeUnmount(() => {
-  observer?.disconnect()
-  document.removeEventListener('pointerdown', onOutside)
-})
 </script>
 
 <template>
-  <div v-if="frontmatter.layout === 'home'" class="ap-install">
-    <div class="modes" role="tablist" aria-label="Use AgentPolyfill">
+  <div class="ap-install">
+    <div class="modes" role="tablist" aria-label="Set up AgentPolyfill" @keydown="onModeKey">
       <button
-        v-for="(entry, index) in modes" :id="`install-mode-${entry.id}`" :key="entry.id"
-        type="button" role="tab" class="mode" :aria-selected="entry.id === mode"
-        :aria-controls="`install-mode-${entry.id}-panel`" :tabindex="entry.id === mode ? 0 : -1"
-        @click="pickMode(entry.id)" @keydown="onModeKey($event, index)"
+        v-for="entry in modes" :id="'install-mode-' + entry.id" :key="entry.id"
+        type="button" role="tab" :aria-selected="entry.id === mode"
+        :aria-controls="'install-panel-' + entry.id" :tabindex="entry.id === mode ? 0 : -1"
+        @click="mode = entry.id"
       >{{ entry.name }}</button>
     </div>
-    <div v-show="mode === 'bundle'" id="install-mode-bundle-panel" role="tabpanel" aria-labelledby="install-mode-bundle">
-      <CopyCommand :command="bundleCommand" label="Set your plugin up with AgentPolyfill" :wrap="false" />
-      <p class="note">Run it in your plugin's folder with Node.js 18 or later. It asks which polyfills and hosts to set up. <a href="/guide/plugin-authors">Guide for plugin authors</a> · <a href="/guide/plugin-authors#set-your-plugin-up">What each host can carry</a></p>
+
+    <div v-show="mode === 'bundle'" id="install-panel-bundle" role="tabpanel" aria-labelledby="install-mode-bundle">
+      <CopyCommand command="npx agentpolyfill add" label="Bundle polyfills with your plugin" />
+      <a class="setup-link" href="/guide/plugin-authors">Plugin author guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      <dl class="requirements">
+        <div><dt>Run in</dt><dd>Plugin folder</dd></div>
+        <div><dt>Requires</dt><dd>Node.js 18+</dd></div>
+        <div><dt>License</dt><dd><a href="/about#license-and-trademarks">Apache-2.0</a></dd></div>
+      </dl>
     </div>
-    <div v-show="mode === 'install'" id="install-mode-install-panel" role="tabpanel" aria-labelledby="install-mode-install">
-    <div ref="row" class="host-row">
-      <div class="tabs" role="tablist" aria-label="Install for">
-        <button
-          v-for="(entry, index) in shown" :id="`install-tab-${entry.id}`" :key="entry.id"
-          type="button" role="tab" class="tab" :aria-selected="entry.id === selected"
-          aria-controls="install-panel" :tabindex="entry.id === selected ? 0 : -1"
-          @click="pick(entry.id)" @keydown="onTabKey($event, index)"
-        >{{ entry.name }}</button>
-      </div>
-      <div v-if="rest.length" class="more-wrap">
-        <button
-          ref="menuButton" type="button" class="more" aria-haspopup="menu" :aria-expanded="menuOpen"
-          aria-controls="install-more" @click="menuOpen ? (menuOpen = false) : openMenu()"
-          @keydown.down.prevent="openMenu()"
-        >+{{ rest.length }} more<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg></button>
-        <div v-show="menuOpen" id="install-more" class="menu" role="menu" aria-label="More hosts" @keydown="onMenuKey">
-          <button
-            v-for="entry in rest" :key="entry.id" type="button" role="menuitemradio"
-            :aria-checked="entry.id === selected" tabindex="-1" @click="pick(entry.id)"
-          >{{ entry.name }}</button>
-        </div>
-      </div>
-      <div ref="measure" class="measure" aria-hidden="true">
-        <span v-for="entry in hosts" :key="entry.id" class="tab" data-tab>{{ entry.name }}</span>
-        <span class="more" data-more>+{{ hosts.length }} more<svg viewBox="0 0 16 16" aria-hidden="true" /></span>
+
+    <div v-show="mode === 'install'" id="install-panel-install" role="tabpanel" aria-labelledby="install-mode-install">
+      <label class="host">
+        <span>Agent</span>
+        <select v-model="selected" @change="emit('host', host.name)">
+          <option v-for="entry in hosts" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
+        </select>
+        <span class="vpi-chevron-down" aria-hidden="true" />
+      </label>
+      <div aria-live="polite">
+        <CopyCommand v-if="host.command" :key="host.id" :command="host.command" :label="host.label ?? host.name" />
+        <p class="note">{{ host.note }}</p>
+        <a class="setup-link" :href="'/guide/getting-started#' + host.id">{{ host.name }} setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
       </div>
     </div>
-    <div id="install-panel" role="tabpanel" :aria-labelledby="`install-tab-${host.id}`">
-      <CopyCommand v-if="host.command" :command="host.command" :label="host.label" :wrap="false" />
-      <p class="note">{{ host.note }} <a :href="`/guide/getting-started#${host.id}`">{{ host.name }} setup</a> · <a href="/guide/introduction#the-polyfills">Compare all {{ hosts.length }} hosts</a></p>
-    </div>
-    </div>
+    <noscript><a href="/guide/getting-started">Install in an agent</a></noscript>
   </div>
 </template>
 
 <style scoped>
+.ap-install { width: 100%; }
 .modes {
-  display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  margin-bottom: 14px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 999px;
+  display: flex;
+  border-bottom: 1px solid var(--ap-rule);
+  margin-bottom: clamp(16px, 1.78cqw, 30px);
 }
-.mode {
-  padding: 4px 14px;
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-  color: var(--vp-c-text-2);
-  transition: color 0.2s, background-color 0.2s;
+.modes button {
+  min-height: max(44px, 3.24cqw);
+  padding: 8px 5.5%;
+  margin: 0 -1px -1px 0;
+  font-size: clamp(14px, 1.35cqw, 23px);
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+  border: 1px solid var(--ap-rule);
+  border-radius: 0.55em 0.55em 0 0;
+  transition: background-color 150ms, color 150ms;
 }
-.mode:hover {
-  color: var(--vp-c-text-1);
-}
-.mode[aria-selected='true'] {
-  color: var(--vp-c-text-1);
-  background: var(--vp-c-default-soft);
-}
-.mode:focus-visible {
-  outline: 2px solid var(--vp-c-brand-1);
-  outline-offset: 1px;
-}
-.host-row {
+.modes button:hover { background: var(--vp-c-default-soft); }
+.modes button[aria-selected='true'] {
   position: relative;
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  margin-bottom: 12px;
-  /* The row's rule, under the tabs: the selected tab's bar covers it. */
-  box-shadow: inset 0 -1px var(--vp-c-divider);
+  font-weight: 700;
+  color: white;
+  border-color: transparent;
+  background: var(--ap-active);
 }
-.tabs {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
+.modes button:focus-visible { z-index: 1; }
+.ap-install :deep(.ap-cmd) {
+  position: relative;
+  background: transparent;
+  border-color: color-mix(in srgb, var(--vp-c-text-1) 40%, var(--ap-rule));
+  padding: 4px 6px 4px max(12px, 1.5cqw);
+  min-height: max(54px, 4cqw);
+  font-size: clamp(16px, 1.5cqw, 25px);
 }
-.tab, .more {
-  flex: none;
+.ap-install :deep(.ap-cmd button) {
+  position: relative;
+  min-width: 22%;
+  font-size: clamp(14px, 1.12cqw, 19px);
+}
+.ap-install :deep(.ap-cmd button)::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  height: 62%;
+  border-left: 1px solid var(--ap-rule);
+}
+.setup-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 10px 8px;
-  border-bottom: 2px solid transparent;
-  font-size: 14px;
+  gap: 0.48em;
+  margin-top: max(14px,1.14cqw);
+  font-size: clamp(16px, 1.4cqw, 23px);
+  line-height: 1.4;
   font-weight: 500;
-  line-height: 20px;
-  white-space: nowrap;
-  color: var(--vp-c-text-2);
-  transition: color 0.2s, border-color 0.2s;
-}
-.tab:hover, .more:hover, .more[aria-expanded='true'] {
-  color: var(--vp-c-text-1);
-}
-.tab[aria-selected='true'] {
-  color: var(--vp-c-text-1);
-  border-bottom-color: var(--vp-c-brand-1);
-}
-.more svg {
-  width: 14px;
-  height: 14px;
-}
-.more-wrap {
-  position: relative;
-  flex: none;
-}
-.menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  min-width: 180px;
-  padding: 4px;
-  border: 1px solid var(--vp-c-divider);
-  border-radius: 8px;
-  background: var(--vp-c-bg-elv);
-  box-shadow: var(--vp-shadow-3);
-}
-.menu button {
-  padding: 6px 10px;
-  border-radius: 6px;
-  font-size: 14px;
-  text-align: left;
-  white-space: nowrap;
-  color: var(--vp-c-text-1);
-}
-.menu button:hover, .menu button:focus-visible {
-  background: var(--vp-c-default-soft);
-  outline: none;
-}
-.measure {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: flex;
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-  pointer-events: none;
-}
-.note a {
+  letter-spacing: -0.02em;
   color: var(--vp-c-brand-1);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  border-bottom: 1px solid;
 }
-.tab:focus-visible, .more:focus-visible, .note a:focus-visible {
-  outline: 2px solid var(--vp-c-brand-1);
-  outline-offset: -2px;
-  border-radius: 4px;
+.setup-link:hover { color: var(--vp-c-brand-2); border-bottom-width: 2px; margin-bottom: -1px; }
+.setup-link span { transform: rotate(-45deg); width: 1em; height: 1em; }
+.requirements {
+  margin: max(26px, 2.7cqw) 0 0;
+  border-top: 1px solid var(--ap-rule);
+  padding: max(9px,0.65cqw) 0 0 1%;
+  display: grid;
+  grid-template-columns: 36% 36% 28%;
+  font: 500 clamp(11px, 0.81cqw, 14px)/1.4 var(--vp-font-family-mono);
+  letter-spacing: 0.02em;
+}
+.requirements div + div { border-left: 1px solid var(--ap-rule); padding-left: min(1.68cqw, 28px); }
+.requirements dt { color: var(--vp-c-text-2); text-transform: uppercase; letter-spacing: 0.09em; }
+.requirements a:hover { color: var(--vp-c-brand-1); text-decoration: underline; }
+.host {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 14px;
+  font-size: max(15px, 1.06cqw);
+  font-weight: 580;
+}
+.host select {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 40px 0 12px;
+  border: 1px solid var(--ap-rule);
+  border-radius: 7px;
+  background: var(--vp-c-bg);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  appearance: none;
+}
+.host select:hover { border-color: var(--vp-c-text-2); }
+.host .vpi-chevron-down { pointer-events: none; position: absolute; right: 14px; }
+#install-panel-install :deep(.ap-cmd) {
+  margin-top: 12px;
+  align-items: flex-start;
+  font-size: clamp(13px, 0.98cqw, 16px);
+  padding-left: 12px;
+}
+#install-panel-install :deep(code) { padding-block: 10px; }
+#install-panel-install :deep(button) { min-width: 42px; }
+#install-panel-install :deep(button span) { display: none; }
+.note { margin-top: 12px; color: var(--vp-c-text-2); font-size: max(14px,1.02cqw); line-height: 1.5; }
+@media (min-width: 1260px) {
+  .modes button[aria-selected='true'] { background: #e34a00; }
+}
+@media (max-width: 1199px) {
+  .modes button { flex: 1 1 50%; padding-inline: 3px; }
+  .requirements { letter-spacing: 0; }
+}
+@media (max-width: 899px) {
+  .modes button { font-size: clamp(13px, 3.7vw, 17px); }
+  .ap-install :deep(.ap-cmd) { font-size: clamp(15px, 4.35vw, 20px); }
+  .host { font-size: 16px; }
+  .requirements { margin-top: 23px; }
+  .requirements div + div { padding-left: 10%; }
+}
+@media (max-width: 1100px) and (min-width: 900px), (max-width: 430px) {
+  .ap-install :deep(.ap-cmd button) { min-width: 44px; }
+  .ap-install :deep(.ap-cmd button span) { display: none; }
+}
+@media (max-width: 360px) {
+  .requirements { grid-template-columns: 37% 34% 29%; }
+  .requirements div + div { padding-left: 6px; }
 }
 </style>

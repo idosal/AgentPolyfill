@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>.o{fill:none;stroke:#e7ece9}.f{fill:#5ccfa8}</style><!-- The filled square is the polyfill; the 45-degree, round-capped cut nods to the stroke of the MCP mark without using it. --><defs><mask id="shim"><rect width="24" height="24" fill="#fff"/><path d="M15.2 19.8 19.8 15.2" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></mask></defs><g stroke-width="1.6"><rect class="o" x="2.3" y="2.3" width="8.4" height="8.4" rx="2"/><rect class="o" x="13.3" y="2.3" width="8.4" height="8.4" rx="2"/><rect class="o" x="2.3" y="13.3" width="8.4" height="8.4" rx="2"/></g><rect class="f" x="12.5" y="12.5" width="10" height="10" rx="2.6" mask="url(#shim)"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <style>g{fill:#ff793b}</style>
+  <g>
+    <rect width="11" height="11" rx="2.5"/>
+    <rect x="13" width="11" height="11" rx="2.5"/>
+    <rect y="13" width="11" height="11" rx="2.5"/>
+    <path fill-rule="evenodd" d="M15.5 13h6a2.5 2.5 0 0 1 2.5 2.5v6a2.5 2.5 0 0 1-2.5 2.5h-6a2.5 2.5 0 0 1-2.5-2.5v-6a2.5 2.5 0 0 1 2.5-2.5Zm-.4 8.3h2.1l4.7-5.6h-2.1Z"/>
+  </g>
+</svg>

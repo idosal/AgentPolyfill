@@ -1,14 +1,8 @@
 <!doctype html>
-<!--
-  The link-preview image (og:image), 1200 x 630. It says what AgentPolyfill
-  is, not how one host installs it. Render it with
-  `node og/render.mjs`, which writes public/og.jpg. The frame on the right is a
-  real one: the launch video's poster (DOOM under an MCP App tool call).
-  X lays its own label over the bottom-left corner, so nothing sits there.
--->
 <html lang="en">
 <head>
-<meta charset="utf-8" />
+<meta charset="utf-8">
+<title>AgentPolyfill</title>
 <style>
   @font-face {
     font-family: 'Schibsted Grotesk';
@@ -16,92 +10,30 @@
     font-weight: 400 900;
   }
   * { box-sizing: border-box; margin: 0; }
-  html, body { width: 1200px; height: 630px; }
   body {
-    position: relative;
-    overflow: hidden;
-    background: #101412;
-    color: #e7ece9;
-    font-family: 'Schibsted Grotesk', system-ui, sans-serif;
+    width: 1200px; height: 630px; padding: 0 48px;
+    position: relative; background: #f8f1e9; color: #2a211d;
+    font: 430 24px/1.28 'Schibsted Grotesk', sans-serif;
+    letter-spacing: -0.022em;
   }
-  .text {
-    position: absolute;
-    left: 72px;
-    top: 64px;
-    width: 600px;
+  header {
+    display: flex; align-items: center; gap: 16px;
+    height: 80px; font-size: 34px; font-weight: 810;
+    letter-spacing: -0.035em; border-bottom: 1px solid #aa9e90;
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 20px;
-  }
-  .brand svg { width: 64px; height: 64px; flex: none; }
-  .name {
-    font-size: 60px;
-    line-height: 1;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: #5ccfa8;
-  }
-  h1 {
-    margin-top: 40px;
-    font-size: 44px;
-    line-height: 1.15;
-    font-weight: 650;
-    letter-spacing: -0.02em;
-  }
-  .what {
-    margin-top: 22px;
-    font-size: 25px;
-    line-height: 1.4;
-    color: #a9b4af;
-  }
-  .install {
-    margin-top: 34px;
-    display: inline-block;
-    padding: 12px 16px;
-    border: 1px solid #2a332f;
-    border-radius: 10px;
-    background: #161c19;
-    font: 500 14.5px/1.2 ui-monospace, 'SF Mono', Menlo, monospace;
-    white-space: nowrap;
-    color: #d5ddd9;
-  }
-  .shot {
-    position: absolute;
-    right: -40px;
-    top: 112px;
-    width: 520px;
-    border-radius: 14px;
-    overflow: hidden;
-    border: 1px solid #2a332f;
-    box-shadow: 0 24px 48px -24px rgba(0, 0, 0, 0.8);
-  }
-  .shot img { display: block; width: 100%; }
-  .url {
-    position: absolute;
-    right: 72px;
-    bottom: 48px;
-    font-size: 24px;
-    font-weight: 600;
-    color: #e7ece9;
-  }
+  header small { margin-left: auto; font: 18px monospace; letter-spacing: 0; }
+  h1 { font-size: 64px; font-weight: 825; line-height: 1.02; margin: 88px auto 22px; letter-spacing: -0.04em; }
+  h1 span { color: #eb5100; }
+  p { color: #5f534b; }
+  code { display: inline-block; margin-top: 42px; padding: 16px 23px; border: 1px solid #857568; border-radius: 9px; font: 22px monospace; }
+  .module { position: absolute; width: 535px; height: 535px; top: 86px; right: 33px; filter: drop-shadow(15px 12px 14px #41270d33); }
 </style>
 </head>
 <body>
-  <div class="text">
-    <div class="brand">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <defs><mask id="shim"><rect width="24" height="24" fill="#fff"/><path d="M15.2 19.8 19.8 15.2" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></mask></defs>
-        <g fill="none" stroke="#e7ece9" stroke-width="1.6"><rect x="2.3" y="2.3" width="8.4" height="8.4" rx="2"/><rect x="13.3" y="2.3" width="8.4" height="8.4" rx="2"/><rect x="2.3" y="13.3" width="8.4" height="8.4" rx="2"/></g>
-        <rect x="12.5" y="12.5" width="10" height="10" rx="2.6" fill="#5ccfa8" mask="url(#shim)"/>
-      </svg>
-      <div class="name">AgentPolyfill</div>
-    </div>
-    <h1>Use the latest agentic protocols wherever your users are</h1>
-    <p class="what">Bundle it into your plugin, or install it in your agent.</p>
-  </div>
-  <div class="shot"><img src="../public/media/p/launch-poster-960.webp" alt="" /></div>
-  <div class="url">agentpolyfill.com</div>
+  <header><img width="34" src="../public/mark-light.svg" alt="">AgentPolyfill <small>agentpolyfill.com</small></header>
+  <h1>Ship new protocols<br>with your plugin<span>.</span></h1>
+  <p>Bring MCP Apps, Events, Skills and more<br>to agents that don’t support them yet.</p>
+  <code>npx agentpolyfill add</code>
+  <img class="module" src="../.vitepress/theme/assets/module.webp" alt="">
 </body>
 </html>

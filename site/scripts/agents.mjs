@@ -32,7 +32,7 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // line in llms.txt.
 const SECTIONS = [
   ['Start', ['guide/introduction', 'guide/getting-started', 'compatibility']],
-  ['Polyfills', [...[...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1)), 'guide/files']],
+  ['Polyfills', [...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1))],
   ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/plugin-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security', 'guide/bundled-events', 'guide/bundled-copies']],
   ['Project', ['about']],
@@ -196,19 +196,21 @@ function homeMarkdown() {
     const video = entry.recording
       ? { file: entry.recording.src.replace(/^\/media\//, ''), seconds: entry.recording.seconds }
       : media.cuts.find((cut) => cut.name === entry.cut)
-    if (!video) fail(`missing home page recording for ${entry.name}`)
+    if (!video && !entry.example) fail(`missing home page example for ${entry.name}`)
     return [
       `## ${entry.name}`,
       `${entry.line} ${entry.note ?? ''}`.trim(),
       `Plugin: \`${entry.plugin}\`. Hosts: ${entry.hosts.join(', ')}. Specification: ${entry.spec}.`,
       `[Setup and examples](${resolveLink(entry.link, 'index')})`,
-      videoLine({ ...video, description: entry.alt }),
+      video ? videoLine({ ...video, description: entry.alt }) : `Example request: ${entry.example}`,
     ].join('\n\n')
   })
   return [
     '# AgentPolyfill',
     description('index'),
-    `[Install a plugin](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
+    '## Bundle in a plugin',
+    'Run `npx agentpolyfill add` in your plugin folder with Node.js 18 or later. Choose which polyfills to include for each supported host.',
+    `[Plugin author guide](${markdownUrl('guide/plugin-authors')}) · [Install in an agent](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
     installGuide[0].trim(),
     videoLine(media.launch),
     ...cards,
@@ -243,8 +245,9 @@ function llmsTxt() {
 
 > ${description('index')}
 
+- [Bundle in a plugin](${markdownUrl('guide/plugin-authors')}#set-your-plugin-up)
+- [Install in an agent](${markdownUrl('guide/getting-started')}#install)
 - [Host support](${markdownUrl('compatibility')})
-- [Install a plugin](${markdownUrl('guide/getting-started')}#install)
 - [All guides in one file](${origin}/llms-full.txt)
 - [Source](https://github.com/idosal/AgentPolyfill)
 

@@ -22,7 +22,7 @@ const mediaVersions = Object.fromEntries(
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
 const description =
-  'Use the latest agentic protocols wherever your users are: bundle AgentPolyfill into your plugin, or install it in your agent. MCP Events, Apps, Skills, Tasks, Server Cards and Files, and ARD.'
+  'Ship new protocols with your plugin. Bring MCP Apps, Events, Skills and more to agents that don’t support them yet. Bundle AgentPolyfill in your plugin or install it in your agent.'
 
 export default defineConfig({
   lang: 'en',
@@ -33,7 +33,7 @@ export default defineConfig({
 
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/mark.svg' }],
-    ['meta', { name: 'theme-color', content: '#0b6b53' }],
+    ['meta', { name: 'theme-color', content: '#f8f1e9' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'AgentPolyfill' }],
     ['meta', { property: 'og:title', content: 'AgentPolyfill' }],
@@ -42,7 +42,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Use the latest agentic protocols wherever your users are. Bundle it into your plugin, or install it in your agent. An MCP App runs alongside the headline.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Ship new protocols with your plugin. A translucent orange module fits into the missing slot.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],
@@ -84,8 +84,7 @@ export default defineConfig({
     siteTitle: 'AgentPolyfill',
 
     nav: [
-      { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security|bundled-events|bundled-copies)' },
-      { text: 'Compatibility', link: '/compatibility' },
+      { text: 'Docs', link: '/guide/introduction', activeMatch: '^/guide/(?!events|apps|skills|server-cards|ard|tasks|files)' },
       {
         text: 'Polyfills',
         activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
@@ -99,18 +98,7 @@ export default defineConfig({
           { text: 'Files (experimental)', link: '/guide/files' },
         ],
       },
-      {
-        text: 'Build',
-        activeMatch: '^/guide/(build-a-polyfill|spec-authors|plugin-authors|contributing|community)',
-        items: [
-          { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
-          { text: 'For spec authors', link: '/guide/spec-authors' },
-          { text: 'For plugin authors', link: '/guide/plugin-authors' },
-          { text: 'Contributing', link: '/guide/contributing' },
-          { text: 'Community', link: '/guide/community' },
-        ],
-      },
-      { text: 'About', link: '/about' },
+      { text: 'Compatibility', link: '/compatibility' },
     ],
 
     sidebar: {
@@ -119,7 +107,8 @@ export default defineConfig({
           text: 'Start',
           items: [
             { text: 'Introduction', link: '/guide/introduction' },
-            { text: 'Getting started', link: '/guide/getting-started' },
+            { text: 'Bundle in a plugin', link: '/guide/plugin-authors' },
+            { text: 'Install in an agent', link: '/guide/getting-started' },
             { text: 'Compatibility', link: '/compatibility' },
           ],
         },
@@ -140,7 +129,6 @@ export default defineConfig({
           items: [
             { text: 'Build a polyfill', link: '/guide/build-a-polyfill' },
             { text: 'For spec authors', link: '/guide/spec-authors' },
-            { text: 'For plugin authors', link: '/guide/plugin-authors' },
             { text: 'Contributing', link: '/guide/contributing' },
             { text: 'Community', link: '/guide/community' },
           ],
@@ -150,6 +138,7 @@ export default defineConfig({
           items: [
             { text: 'How it works', link: '/guide/how-it-works' },
             { text: 'Security', link: '/guide/security' },
+            { text: 'About', link: '/about' },
             { text: 'Events that came with a plugin', link: '/guide/bundled-events' },
             { text: 'Polyfills that came with a plugin', link: '/guide/bundled-copies' },
           ],
@@ -173,7 +162,7 @@ export default defineConfig({
     docFooter: { prev: 'Previous', next: 'Next' },
 
     footer: {
-      message: '<a href="/about">About AgentPolyfill</a>',
+      message: '<a href="/about">About AgentPolyfill</a> · <a href="/guide/security">Security</a> · <a href="/guide/contributing">Contributing</a>',
       copyright: `Apache-2.0 · <a href="${repo}">Source on GitHub</a> · <a href="/llms.txt">llms.txt</a>`,
     },
 
