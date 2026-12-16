@@ -10,6 +10,7 @@ import Recording from './components/Recording.vue'
 import CopyCommand from './components/CopyCommand.vue'
 import PageMarkdown from './components/PageMarkdown.vue'
 import CommunityList from './components/CommunityList.vue'
+import CompatibilityMatrix from './components/CompatibilityMatrix.vue'
 
 export default {
   extends: DefaultTheme,
@@ -25,5 +26,6 @@ export default {
     app.component('Recording', Recording)
     app.component('CopyCommand', CopyCommand)
     app.component('CommunityList', CommunityList)
+    app.component('CompatibilityMatrix', CompatibilityMatrix)
   },
 } satisfies Theme

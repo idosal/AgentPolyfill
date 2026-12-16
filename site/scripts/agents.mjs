@@ -19,6 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { markdownTable } from '../compatibility.data.js'
 
 const site = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(site, '.vitepress', 'dist')
@@ -30,7 +31,7 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // In the order of the sidebar. The page's description (front matter) is its
 // line in llms.txt.
 const SECTIONS = [
-  ['Start', ['guide/introduction', 'guide/getting-started']],
+  ['Start', ['guide/introduction', 'guide/getting-started', 'compatibility']],
   ['Polyfills', [...[...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1)), 'guide/files']],
   ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/plugin-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security', 'guide/bundled-events', 'guide/bundled-copies']],
@@ -179,6 +180,7 @@ function pageMarkdown(page) {
   let markdown = lines.join('\n')
   markdown = markdown.replace(/<Recording\b[\s\S]*?\/>/g, (tag) => recording(tag))
   markdown = markdown.replace(/<CommunityList\s*\/>/g, () => communityList())
+  markdown = markdown.replace(/<CompatibilityMatrix\s*\/>/g, () => markdownTable('/guide'))
   if (/<[A-Z][A-Za-z]+\b/.test(markdown)) fail(`${page}.md has a component scripts/agents.mjs does not turn into text`)
   markdown = markdown.replace(/(!?\[[^\]]*\])\(([^)\s]+)\)/g, (_, text, href) => `${text}(${resolveLink(href, page)})`)
   markdown = markdown.replace(/^# (.+)$/m, (heading) => (data.description ? `${heading}\n\n> ${data.description}` : heading))
@@ -206,7 +208,7 @@ function homeMarkdown() {
   return [
     '# AgentPolyfill',
     description('index'),
-    `[Install a plugin](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('guide/introduction')})`,
+    `[Install a plugin](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
     installGuide[0].trim(),
     videoLine(media.launch),
     ...cards,
@@ -241,7 +243,7 @@ function llmsTxt() {
 
 > ${description('index')}
 
-- [Host support](${markdownUrl('guide/introduction')}#the-polyfills)
+- [Host support](${markdownUrl('compatibility')})
 - [Install a plugin](${markdownUrl('guide/getting-started')}#install)
 - [All guides in one file](${origin}/llms-full.txt)
 - [Source](https://github.com/idosal/AgentPolyfill)

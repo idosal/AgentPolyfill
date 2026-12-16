@@ -85,6 +85,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Guide', link: '/guide/introduction', activeMatch: '^/guide/(introduction|getting-started|how-it-works|security|bundled-events|bundled-copies)' },
+      { text: 'Compatibility', link: '/compatibility' },
       {
         text: 'Polyfills',
         activeMatch: '^/guide/(events|apps|skills|server-cards|ard|tasks|files)',
@@ -119,6 +120,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/guide/introduction' },
             { text: 'Getting started', link: '/guide/getting-started' },
+            { text: 'Compatibility', link: '/compatibility' },
           ],
         },
         {
