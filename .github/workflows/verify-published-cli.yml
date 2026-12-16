@@ -1,0 +1,161 @@
+name: Publish and verify agentpolyfill 0.2.4
+on:
+  push:
+    branches: ['codex/verify-published-cli-0.2.4']
+    paths: ['.github/workflows/verify-published-cli.yml']
+
+permissions:
+  contents: read
+
+env:
+  DISABLE_TELEMETRY: "1"
+  DISABLE_AUTOUPDATER: "1"
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  SOURCE: 8270a1b09b7b76ad5a9c4d662ee6b1c3e137b5ba
+
+jobs:
+  release:
+    if: github.repository == 'idosal/AgentPolyfill' && github.ref == 'refs/heads/codex/verify-published-cli-0.2.4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Verify the release source and reproduce the checked archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node tools/bundle-manifest.mjs --check
+          node -e 'const a=require("node:assert/strict"); for (const f of ["plugin/package.json","bundle/version.json","bundle-manifest.json","package.json"]) a.equal(require("./polyfills/skills/opencode/"+f).version,"0.1.2")'
+          cd examples/plugin-with-polyfill
+          test "$(node -p "require('./package.json').version")" = "0.2.4"
+          npm pkg set setupRef=cli-v0.2.4
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo '72e0c76f9cf7fd921d1a1e588ae8eb46c0a32bf8751bfd09ad31db5574899495  agentpolyfill-0.2.4.tgz' | sha256sum --check
+      - name: Publish the release archive at the merged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=idosal/AgentPolyfill
+          test "$(gh api repos/$repo/pulls/55 --jq .merge_commit_sha)" = "$SOURCE"
+          test "$(gh api repos/$repo/commits/main --jq .sha)" = "$SOURCE"
+          git ls-remote --tags https://github.com/idosal/AgentPolyfill.git refs/tags/cli-v0.2.4 > "$RUNNER_TEMP/existing-tag"
+          if test -s "$RUNNER_TEMP/existing-tag"; then
+            test "$(gh api repos/$repo/commits/cli-v0.2.4 --jq .sha)" = "$SOURCE"
+            gh release view cli-v0.2.4 --repo "$repo"
+            echo "The release already exists at the requested SHA."
+            exit 0
+          fi
+          test "$(npm view agentpolyfill@latest version)" = 0.2.3
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          OpenCode now lists each MCP server’s skills as soon as its catalog is ready. The standalone and bundled Skills plugins use OpenCode’s native catalog and leave user messages and system instructions untouched. Skill loading still requires permission and a matching digest.
+
+          The bundled Events plugin uses OpenCode’s native automations for compatible push subscriptions.
+
+          Plugin authors can run `npx agentpolyfill@0.2.4` to refresh an existing installation. For a project pinned to an earlier source, add `--ref cli-v0.2.4`.
+
+          See [#55](https://github.com/idosal/AgentPolyfill/pull/55) and [#56](https://github.com/idosal/AgentPolyfill/pull/56).
+          NOTES
+          gh release create cli-v0.2.4 "$RUNNER_TEMP/agentpolyfill-0.2.4.tgz" --repo "$repo" --target "$SOURCE" --title "agentpolyfill 0.2.4" --notes-file "$RUNNER_TEMP/release-notes.md" --latest=false
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Start the repository's npm trusted publisher at the checked tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=idosal/AgentPolyfill
+          test "$(gh api repos/$repo/commits/cli-v0.2.4 --jq .sha)" = "$SOURCE"
+          if gh api "repos/$repo/actions/workflows/cli-release.yml/runs?head_sha=$SOURCE" --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' | grep -q .; then
+            echo "The publisher is already running or complete for the release commit."
+            exit 0
+          fi
+          gh workflow run cli-release.yml --repo "$repo" --ref cli-v0.2.4
+  install:
+    needs: npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: cli-v0.2.4
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Check the published tag and bundle hashes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          node tools/bundle-manifest.mjs --check
+      - name: Install npm latest using a fresh cache and verify provenance
+        run: |
+          set -euo pipefail
+          export npm_config_registry=https://registry.npmjs.org npm_config_prefer_online=true npm_config_cache="$RUNNER_TEMP/npm-cache"
+          mkdir "$RUNNER_TEMP/consumer"
+          cd "$RUNNER_TEMP/consumer"
+          echo '{"name":"public-install","version":"1.0.0","private":true}' > package.json
+          for i in {1..120}; do
+            if [ "$(npm view agentpolyfill@latest version)" = 0.2.4 ]; then break; fi
+            sleep 6
+          done
+          test "$(npm view agentpolyfill@latest version)" = 0.2.4
+          npm view agentpolyfill@0.2.4 dist.tarball dist.shasum dist.integrity setupRef --json
+          for i in {1..24}; do
+            if npm install --no-fund --no-audit --ignore-scripts agentpolyfill@latest; then break; fi
+            curl -sS -D - -o /dev/null 'https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.4.tgz' | grep -Ei '^(HTTP/|date:|age:|cache-control:|cf-cache-status:|retry-after:)' || true
+            sleep 30
+          done
+          test -f node_modules/agentpolyfill/package.json
+          node <<'NODE'
+          const assert = require("node:assert/strict")
+          const p = require("./node_modules/agentpolyfill/package.json")
+          assert.equal(p.version, "0.2.4")
+          assert.equal(p.setupRef, "cli-v0.2.4")
+          const lock = require("./package-lock.json").packages["node_modules/agentpolyfill"]
+          assert.equal(lock.resolved, "https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.4.tgz")
+          console.log(p.name, p.version, p.setupRef, lock.resolved, lock.integrity)
+          NODE
+          cmp node_modules/agentpolyfill/add-polyfill.cjs "$GITHUB_WORKSPACE/examples/plugin-with-polyfill/add-polyfill.cjs"
+          npm audit signatures
+          curl -fsSL --retry 5 --retry-all-errors --proto '=https' 'https://github.com/idosal/AgentPolyfill/releases/download/cli-v0.2.4/agentpolyfill-0.2.4.tgz' -o release.tgz
+          echo '72e0c76f9cf7fd921d1a1e588ae8eb46c0a32bf8751bfd09ad31db5574899495  release.tgz' | sha256sum -c
+          curl -fsSL --retry 5 --retry-all-errors --proto '=https' 'https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.4.tgz' -o registry.tgz
+          cmp release.tgz registry.tgz
+          echo 'The public npm package matches the GitHub release byte for byte.'
+      - name: Bundle OpenCode Skills, Events, Files and Tasks from the release tag
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/orchard"
+          cd "$RUNNER_TEMP/orchard"
+          kit="$GITHUB_WORKSPACE/examples/plugin-with-polyfill/test/real-hosts"
+          echo '{"name":"orchard","version":"1.0.0","type":"module","exports":{".":"./own.mjs","./tui":"./terminal.mjs"}}' > package.json
+          cp "$kit/opencode-plugin.mjs" own.mjs
+          cp "$kit/opencode-terminal.mjs" terminal.mjs
+          echo 'import {fileURLToPath} from "node:url"; process.env.FIXTURE_LOG = fileURLToPath(new URL("./discovery.log", import.meta.url))' > feed.mjs
+          cat "$kit/publisher.mjs" >> feed.mjs
+          echo '{"mcpServers":{"feed":{"command":"node","args":["feed.mjs"]}}}' > dev.json
+          cli="$RUNNER_TEMP/consumer/node_modules/.bin/agentpolyfill"
+          "$cli" add --no-input --host opencode --auto --probe-config dev.json
+          "$cli" check --no-input --host opencode
+          "$cli" doctor --host opencode --json > report.json
+          node -e 'const a = require("node:assert/strict"); const [report] = require("./report.json"); a.deepEqual(report.bundles.map(b => b.form).sort(), ["events","files","skills","tasks"])'
+          cmp vendor/skills/bundled.mjs "$GITHUB_WORKSPACE/polyfills/skills/opencode/bundle/bundled.mjs"
+          cmp vendor/events/bundled.mjs "$GITHUB_WORKSPACE/polyfills/events/opencode/plugin/bundled.mjs"
+          echo 'The published CLI installed all four OpenCode bundles from the tagged source.'
