@@ -7,7 +7,7 @@ description: Install a plugin for your host and discover your first MCP server.
 ## Install
 
 Choose your host below. To check whether it already implements an extension,
-see the [host support table](./introduction#the-polyfills).
+see the [compatibility matrix](/compatibility).
 
 ### Claude Code
 
@@ -283,8 +283,10 @@ selected registry after approval.
 
 ## Turning one off
 
-No polyfill can detect native support on its own yet. When your host ships
-one of these extensions, turn that polyfill off.
+Check [native support](/compatibility) before disabling an adapter.
+For example, the OpenCode Events plugin can use native push and still
+handle polling and webhooks. Turning it off leaves existing OpenCode
+automations active.
 
 In Claude Code:
 

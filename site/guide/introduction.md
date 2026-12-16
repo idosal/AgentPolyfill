@@ -4,13 +4,9 @@ description: The agentic protocols AgentPolyfill brings to each agent host, incl
 
 # Introduction
 
-An agentic protocol, such as an MCP extension or Agentic Resource Discovery
-(ARD), defines what a server or site offers and what the agent does with it.
-AgentPolyfill implements the agent's side as a plugin for each host, so a server
-or site that uses the protocol works in that host without changing its code.
-You can bundle these polyfills into your own plugin, so the people who install
-it get the protocols in whichever of these hosts they use, or install them in
-your own agent.
+AgentPolyfill adds support for MCP extensions and Agentic Resource Discovery
+(ARD) to coding agents. [Install an adapter](./getting-started) for your own
+agent or [bundle it with a plugin](./plugin-authors) that registers your MCP server.
 
 ## The polyfills
 
@@ -22,29 +18,9 @@ your own agent.
 - **[Files](./files)** (experimental) — Send a local file to an MCP tool or save a file it returns, with your approval for each call. Files follows a draft extension that can change.
 - **[ARD](./ard)** — Look up a domain’s `ard.json` or search an Agentic Resource Discovery registry.
 
-ARD finds MCP servers: domain
-lookups read a public catalog, and registry searches send the query to your
-chosen registry after approval.
-
-| Host | Events | Skills | Server Cards | Apps | Tasks | ARD | Files |
-|---|---|---|---|---|---|---|---|
-| [Claude Code](./getting-started#claude-code) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/claude-code) | Native (beta) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/claude-code) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/claude-code) | Native² | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/claude-code) | [Native for directory connectors (beta)](./files#claude-code) |
-| [Codex](./getting-started#codex) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/codex) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/codex) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/codex) | — | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/codex) | [Plugin](./files#codex) |
-| [Cursor IDE](./getting-started#cursor-ide) | — | — | [Plugin](./server-cards#in-cursor-ide) | [Native](https://cursor.com/help/customization/mcp) | — | — | — |
-| [Pi](./getting-started#pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/apps/pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/pi) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/pi) | [Plugin](./files#pi) |
-| [OpenCode](./getting-started#opencode) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/opencode) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/opencode) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/opencode) | Native in Desktop (flag); [terminal plugin](./apps#opencode) | [Plugin](./tasks#opencode) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/opencode) | [Plugin](./files#opencode) |
-| [Google Antigravity](./getting-started#antigravity) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/antigravity) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/antigravity) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/antigravity) | Native in App | — | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/antigravity) | [Plugin](./files#antigravity) |
-| [GitHub Copilot CLI](./getting-started#github-copilot-cli) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/copilot) | Native¹ | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/copilot) | VS Code only¹ | [Opt-in fallback](./tasks#github-copilot-cli) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/copilot) | [Plugin](./files#copilot-cli) |
-| [Hermes Agent](./getting-started#hermes-agent) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/events/hermes) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/skills/hermes) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/server-cards/hermes) | — | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/hermes) | [Plugin](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/hermes) | [Plugin](./files#hermes) |
-| [T3 Code](./getting-started#t3-code) | [Codex adapter](./events) | — | — | [Native](./apps#in-t3-code) | [Pi provider](./tasks#t3-code-with-pi) | — | [Pi provider](./files#pi) |
-| [Muse Code](./getting-started#muse-code) | [Plugin](./events#in-muse-code) | [Plugin](./skills#in-muse-code) | [Plugin](./server-cards#in-muse-code) | — | [Plugin](./tasks#muse-code) | [Plugin, domain lookup only](./ard#in-muse-code) | [Plugin](./files#muse-code) |
-| [Grok Bot](./getting-started#grok-bot) | [Local watcher](./events#in-grok-bot) | [Experimental](./skills#in-grok-bot) | [Local helper](./server-cards#in-grok-bot) | — | [Connector](./tasks#grok-bot) | [Local helper, domain lookup only](./ard#in-grok-bot) | — |
-
-A dash means AgentPolyfill has no integration for that host. It says nothing about the host’s own support.
-
-¹ Copilot CLI advertises Skills. Its VS Code integration enables Apps. See the [Copilot compatibility notes](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/events/copilot/README.md#skills-and-apps-in-copilot) for the tested scope.
-
-² Claude Code supports MCP Tasks itself in eligible profiles. See [Tasks](./tasks#claude-code).
+[Compare hosts in the compatibility matrix](/compatibility) to see what
+each host provides, which adapters you can bundle and where a separate
+install is needed.
 
 ## Muse Code and Grok Bot
 

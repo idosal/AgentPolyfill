@@ -38,16 +38,9 @@ yourself or supply a capability manifest. See the
 Ship the generated files with your plugin. People who install it get the
 bundled copies without a separate AgentPolyfill install.
 
-| Host | Can bundle | Built into the host |
-| --- | --- | --- |
-| [Claude Code](#claude-code) | Events, Apps, Server Cards, ARD | Skills (2.1.332 and later), Tasks, [Files for directory connectors (beta)](./files#claude-code) |
-| [Codex](#codex) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
-| [Copilot CLI](#copilot-cli) | Events, Tasks, Files, Server Cards, ARD | Skills |
-| [Pi](#pi) | Events, Apps, Skills, Tasks, Files, Server Cards, ARD | — |
-| [OpenCode](#opencode) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
-| [Hermes](#hermes) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
-| [Antigravity](#antigravity) | Events, Skills, Files, Server Cards, ARD | Apps, in the App |
-| [Muse Code](#muse-code) | Events, Skills, Tasks, Files, Server Cards, ARD | — |
+In the [compatibility matrix](/compatibility), choose **Can bundle** to see
+the supported hosts for each feature. Choose a host name there for its
+packaging instructions.
 
 The command needs Node.js 18 or later. It prints what it did for each host,
 file by file, and where it cannot make an edit safely it prints the lines for

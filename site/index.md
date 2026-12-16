@@ -29,7 +29,7 @@ hero:
 
 <section>
   <h2>The polyfills</h2>
-  <p class="lede">Choose a feature for setup instructions and a recorded example, or <a href="/guide/introduction#the-polyfills">compare support by host</a>.</p>
+  <p class="lede">Choose a feature for setup instructions and a recorded example, or <a href="/compatibility">compare support by host</a>.</p>
   <PolyfillCards />
   <p class="closing"><a href="/guide/build-a-polyfill">Build a polyfill</a> · <a href="/guide/community">Community plugins</a> · <a href="/guide/spec-authors">Conformance results</a></p>
 </section>
