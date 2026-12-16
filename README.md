@@ -74,6 +74,27 @@ The [installation guide](https://agentpolyfill.com/guide/getting-started) covers
 
 ## Try it
 
+### Ship MCP Events with your plugin
+
+**As the publisher**, bundle Events with the [clock server](examples/plugin-with-polyfill/codex/server.mjs).
+Run these commands from a clone of this repo with Node.js 22.19+.
+
+```sh
+cd examples/plugin-with-polyfill/minute-clock
+cp ../codex/server.mjs clock.mjs
+npx agentpolyfill add events
+```
+
+**As a user**, load the clock package for one session in Pi 1.6+. It already includes MCP Events.
+
+```sh
+pi -e .
+```
+
+> Watch the clock. When the next minute starts, tell me the UTC time and stop watching.
+
+Approve the watch and leave Pi idle. It wakes up when the minute changes.
+
 ### Play DOOM with MCP Apps
 
 Add the arcade server from your shell, then start Claude Code.

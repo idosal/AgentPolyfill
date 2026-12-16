@@ -1,0 +1,10 @@
+{
+  "name": "minute-clock",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./pi.mjs"]
+  }
+}
