@@ -16,9 +16,15 @@ const verify = (value,message) => { if(!value) problems.push(message) }
   const ready = async () => {
     await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].filter(i=>i.complete).map(i=>i.decode().catch(()=>{})));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))})
   }
+  // Include lightweight previews in the run log for review via the GitHub API.
+  const preview = (name, data) => {
+    for (const chunk of data.toString('base64').match(/.{1,4000}/g))
+      console.log('Preview/' + name + ' ' + chunk)
+  }
   const capture = async (name,fullPage=false) => {
     await ready()
     await page.screenshot({path:dir+'/'+name+'.png',fullPage,animations:'disabled'})
+    preview(name,await page.screenshot({fullPage,animations:'disabled',type:'jpeg',quality:name==='match'?89:76}))
     console.log('capture',name)
   }
   const size=async (width,height=900) => {
@@ -37,10 +43,11 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.goto('http://127.0.0.1:4174/og/og.html')
     await size(1200,630)
     await page.screenshot({path:dir+'/og.jpg',type:'jpeg',quality:90})
+    preview('og',fs.readFileSync(dir+'/og.jpg'))
     await go('/')
     await page.locator('.ap-launch .play').waitFor()
     await page.locator('.drawing img').evaluate(img=>img.decode())
-    for (const [w,h,name] of [[1586,992,'match'],[1440,900,'desktop'],[1280,720,'laptop'],[1024,768,'small'],[960,700],[900,780],[820,1080,'tablet'],[768,960],[600,900],[430,840],[390,844,'mobile'],[360,740],[320,568,'compact']]){
+    for (const [w,h,name] of [[1586,992,'match'],[1440,900,'desktop'],[1280,720,'laptop'],[1024,768,'small'],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[768,960],[600,900],[430,840],[390,844,'mobile'],[360,740],[320,568,'compact']]){
       await size(w,h)
       if(name)await capture(name,['desktop','mobile','compact'].includes(name))
     }
@@ -90,6 +97,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
         verify(await video.evaluate(v=>v.videoWidth>0),'unplayable demo '+i)
       }
       if(i>0){await panel.locator('summary').click();await panel.locator('code').waitFor()}
+      if(i===2 || i===6){await panel.scrollIntoViewIfNeeded();await capture('demo'+i)}
     }
     console.log('Checked demo playback, guides and host notes for all features')
     await go('/compatibility')
