@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE"
           node tools/bundle-manifest.mjs --check
-      - name: Install npm latest using a fresh cache and verify provenance
+      - name: Install the exact version with a fresh cache and verify provenance
         run: |
           set -euo pipefail
           export npm_config_registry=https://registry.npmjs.org npm_config_prefer_online=true npm_config_cache="$RUNNER_TEMP/npm-cache"
@@ -42,9 +42,11 @@ jobs:
             sleep 6
           done
           test "$(npm view agentpolyfill@latest version)" = 0.2.4
+          echo "npm client $(npm --version)"
+          npm config get min-release-age || true
           npm view agentpolyfill@0.2.4 dist.tarball dist.shasum dist.integrity setupRef --json
           for i in {1..24}; do
-            if npm install --no-fund --no-audit --ignore-scripts agentpolyfill@latest; then break; fi
+            if npm install --no-fund --no-audit --ignore-scripts agentpolyfill@0.2.4; then break; fi
             curl -sS -D - -o /dev/null 'https://registry.npmjs.org/agentpolyfill/-/agentpolyfill-0.2.4.tgz' | grep -Ei '^(HTTP/|date:|age:|cache-control:|cf-cache-status:|retry-after:)' || true
             sleep 30
           done
@@ -142,3 +144,24 @@ jobs:
             } finally { await w.stop(); }
           }
           NODE
+      - name: Check latest independently from the exact version
+        run: |
+          set -euo pipefail
+          export npm_config_registry=https://registry.npmjs.org npm_config_prefer_online=true
+          for attempt in {1..20}; do
+            cd "$(mktemp -d "$RUNNER_TEMP/latest-XXXXXX")"
+            export npm_config_cache="$PWD/cache"
+            echo '{"name":"latest-install","version":"1.0.0","private":true}' > package.json
+            if npm install --no-fund --no-audit --ignore-scripts agentpolyfill@latest; then
+              actual="$(node -p "require('./node_modules/agentpolyfill/package.json').version")"
+              echo "Fresh install of latest resolved to $actual"
+              if test "$actual" = 0.2.4; then
+                cmp node_modules/agentpolyfill/package.json "$RUNNER_TEMP/consumer/node_modules/agentpolyfill/package.json"
+                cmp node_modules/agentpolyfill/add-polyfill.cjs "$RUNNER_TEMP/consumer/node_modules/agentpolyfill/add-polyfill.cjs"
+                exit 0
+              fi
+              test "$actual" = 0.2.3
+            fi
+            sleep 20
+          done
+          exit 1
