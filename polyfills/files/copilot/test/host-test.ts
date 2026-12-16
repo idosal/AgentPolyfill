@@ -3,7 +3,6 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -178,12 +177,11 @@ test('an answer that invites a resend is not sent again, and MCP_FILES_OFF joins
     assert.deepEqual(off.tools(), []);
 });
 
-test('the bundle is what the sources build to, at the version they say', () => {
+test('the adapter and plugin versions agree', () => {
     const root = fileURLToPath(new URL('..', import.meta.url));
     const read = (...p: string[]) => readFileSync(join(root, ...p), 'utf8');
     const { version, description } = JSON.parse(read('package.json')) as { version: string; description: string };
     assert.equal((JSON.parse(read('plugin', 'plugin.json')) as { version: string }).version, version);
     assert.ok(read('src', 'main.ts').includes(`const VERSION = '${version}';`));
     assert.match(description, /experimental/);
-    execFileSync(process.execPath, [join(root, 'build.mjs'), '--check'], { cwd: root, stdio: 'pipe' });
 });

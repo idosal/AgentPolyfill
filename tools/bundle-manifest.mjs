@@ -28,6 +28,9 @@ function manifests() {
     for (const host of readdirSync(dir)) {
       const file = join(dir, host, 'bundle-manifest.json')
       if (statSync(file, { throwIfNoEntry: false })?.isFile()) found.push(file)
+      else if (statSync(join(dir, host, 'bundle-spec.json'), { throwIfNoEntry: false })?.isFile()) {
+        throw Error('Missing ' + file + '. Run node tools/distribution/build.mjs --install from the source checkout.')
+      }
     }
   }
   return found.sort()

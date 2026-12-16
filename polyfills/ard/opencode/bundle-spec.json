@@ -1,0 +1,53 @@
+{
+  "extension": "ard",
+  "host": "opencode",
+  "version": "0.1.1",
+  "folder": "vendor/ard",
+  "files": [
+    { "from": "bundle/README.md", "to": "README.md" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs" },
+    { "from": "bundle/terminal.mjs", "to": "terminal.mjs" },
+    { "from": "bundle/version.json", "to": "version.json" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withARD"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withARDTerminal"
+      }
+    ]
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

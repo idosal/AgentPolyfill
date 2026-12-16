@@ -11,7 +11,7 @@
     "build": "node build.mjs",
     "check": "node build.mjs --check",
     "typecheck": "tsc --noEmit -p .",
-    "test": "node build.mjs --check && node --test --no-warnings \"test/*-test.ts\""
+    "test": "node --test --no-warnings \"test/*-test.ts\""
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

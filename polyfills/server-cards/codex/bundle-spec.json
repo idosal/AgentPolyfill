@@ -1,0 +1,47 @@
+{
+  "extension": "server-cards",
+  "host": "codex",
+  "version": "0.1.4",
+  "folder": "lib/server-cards",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js" },
+    { "from": "bundle/package.json", "to": "package.json" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" },
+    { "from": "bundle/README.md", "to": "README.md" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-cards": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "CODEX_CLI_PATH",
+          "MCP_SERVER_CARDS_DISABLED"
+        ],
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-server-cards"
+    ]
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

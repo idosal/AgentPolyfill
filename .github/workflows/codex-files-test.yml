@@ -1,40 +1,6 @@
-# The experimental Files polyfill for Codex (polyfills/files/codex), with the shared client it bundles
-# (polyfills/files/core) and what it uses of the Tasks polyfill, on any change in those:
-# - the helper's tests (the client rules one by one, consent, what reaches Codex, stand-down, the
-#   committed bundle and its notices), with a typecheck, on Linux and macOS;
-# - the interop run against PDF Tools, a server whose side of the extension someone else wrote, at a
-#   pinned commit, installed from its own lock file;
-# - the bundled helper started on Node 20;
-# - Codex itself installing the plugin into a throwaway CODEX_HOME and seeing its MCP server.
-
 name: "mcp-files for Codex: tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/files/**"
-      - "polyfills/tasks/core/**"
-      - "polyfills/tasks/codex/src/**"
-      - ".agents/plugins/marketplace.json"
-      - "tools/bundle-notices.mjs"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/tasks/codex/package*.json"
-      - ".github/workflows/codex-files-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/files/**"
-      - "polyfills/tasks/core/**"
-      - "polyfills/tasks/codex/src/**"
-      - ".agents/plugins/marketplace.json"
-      - "tools/bundle-notices.mjs"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/tasks/codex/package*.json"
-      - ".github/workflows/codex-files-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -64,6 +30,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -71,10 +38,6 @@ jobs:
         working-directory: polyfills
         run: for d in tasks/core tasks/codex files/core files/codex; do npm ci --prefix "$d" --no-audit --no-fund; done
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --check
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test
 
   interop:
@@ -83,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Open-Document-Alliance/PDF-Tools
@@ -108,6 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: Start a copy of the plugin on Node 20, list its tools and call one
         run: |
           # A copy on its own, as Codex installs it: in the checkout, the package.json above would say that the bundle is an ES module.
@@ -133,6 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22

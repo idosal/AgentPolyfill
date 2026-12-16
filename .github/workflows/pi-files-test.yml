@@ -1,41 +1,6 @@
-# The experimental Files polyfill for Pi (polyfills/files/pi, extension mcp-files), on any change in its
-# folder, in the client it bundles, or in the test servers and harness it shares:
-# - its tests in a real Pi (the release in its devDependencies, with its own agent directory and home, and a
-#   scripted stand-in model): a file is saved after the person approves, and Pi's own choices about servers and
-#   tools hold; the committed bundle; on Linux and macOS;
-# - a typecheck, and the bundle's third-party notices;
-# - the interop run against PDF Tools, at the commit the Codex form uses, on Linux.
-
 name: "mcp-files (Pi): tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/files/pi/**"
-      - "polyfills/files/core/**"
-      - "polyfills/files/codex/test/**"
-      - "polyfills/tasks/core/**"
-      - "polyfills/events/pi/**"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - ".github/workflows/pi-files-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/files/pi/**"
-      - "polyfills/files/core/**"
-      - "polyfills/files/codex/test/**"
-      - "polyfills/tasks/core/**"
-      - "polyfills/events/pi/**"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - ".github/workflows/pi-files-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -59,6 +24,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -68,10 +34,6 @@ jobs:
       - run: npm ci
         working-directory: polyfills/events/pi
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin extension --entry src/index.ts --check
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test
       - name: List the bundled tools and check full-plugin takeover in Pi
         run: node --test --no-warnings test/real-bundles.ts
@@ -82,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Open-Document-Alliance/PDF-Tools

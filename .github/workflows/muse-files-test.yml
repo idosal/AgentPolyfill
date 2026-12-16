@@ -1,49 +1,6 @@
-# The experimental Files polyfill for Muse Code (polyfills/files/muse, plugin mcp-files), on any change in its
-# folder, in the client it bundles, in the test server it shares, or in the Muse configuration reader it uses:
-# - its tests: the built plugin run as Muse runs it (its MCP server over stdio, its hooks with Muse's input), against
-#   the test server, with Muse's settings in a throwaway home; the committed bundles; on Linux and macOS;
-# - a typecheck, and the bundles' third-party notices.
-
 name: "mcp-files (Muse Code): tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/files/muse/**"
-      - "polyfills/files/core/**"
-      - "polyfills/files/codex/src/mcp-server.ts"
-      - "polyfills/files/codex/test/fixture-files-server.mjs"
-      - "polyfills/tasks/core/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/muse/**"
-      - "tools/muse-grok/config.ts"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/src/bundle-kit/**"
-      - "polyfills/events/codex/src/mcp-server.ts"
-      - "polyfills/events/codex/test/harness.ts"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/muse-files-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see the job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/files/muse/**"
-      - "polyfills/files/core/**"
-      - "polyfills/files/codex/src/mcp-server.ts"
-      - "polyfills/files/codex/test/fixture-files-server.mjs"
-      - "polyfills/tasks/core/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/muse/**"
-      - "tools/muse-grok/config.ts"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/src/bundle-kit/**"
-      - "polyfills/events/codex/src/mcp-server.ts"
-      - "polyfills/events/codex/test/harness.ts"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/muse-files-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -67,6 +24,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -74,8 +32,4 @@ jobs:
         working-directory: polyfills
         run: for d in tasks/core files/core files/muse; do npm ci --prefix "$d" --no-audit --no-fund; done
       - run: npm run typecheck
-      - name: Third-party notices for the bundles are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/server.ts --entry src/prompt-hook.ts --entry src/question-hook.ts --bundle dist/server.mjs --check
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle files-bundle.mjs --check
       - run: npm test

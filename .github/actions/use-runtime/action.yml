@@ -1,0 +1,12 @@
+name: Use tested distribution
+description: Check out the runtime commit built for this exact source revision
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      with:
+        name: agentpolyfill-runtime
+        path: ${{ runner.temp }}/distribution
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      run: node tools/distribution/runtime.mjs restore "$RUNNER_TEMP/distribution/runtime.bundle"

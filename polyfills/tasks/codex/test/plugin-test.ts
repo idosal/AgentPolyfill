@@ -9,11 +9,8 @@ import { test } from 'node:test';
 import { ROOT, temp } from './harness.ts';
 import { VERSION } from '../src/version.ts';
 
-test('plugin/dist is what the sources build to', () => {
-    const out = temp();
-    execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
+test('the distributed helper contains only its entry point and metadata', () => {
     assert.deepEqual(readdirSync(join(ROOT, 'plugin', 'dist')).sort(), ['helper.js', 'package.json']);
-    for (const f of ['helper.js', 'package.json']) assert.equal(readFileSync(join(out, f), 'utf8'), readFileSync(join(ROOT, 'plugin', 'dist', f), 'utf8'), 'run npm run build');
 });
 
 test('a copy of the plugin folder on its own starts, also where Node does not detect ES modules', () => {

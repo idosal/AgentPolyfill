@@ -1,21 +1,7 @@
 name: A2A delegation
-on:
-  push:
-    paths:
-      - '.agents/plugins/marketplace.json'
-      - 'polyfills/a2a/**'
-      - 'polyfills/tasks/**'
-      - 'polyfills/server-cards/antigravity/src/gate.ts'
-      - '.github/workflows/a2a-test.yml'
-      - 'tools/formal-verification/**'
-  pull_request:
-    paths:
-      - '.agents/plugins/marketplace.json'
-      - 'polyfills/a2a/**'
-      - 'polyfills/tasks/**'
-      - 'polyfills/server-cards/antigravity/src/gate.ts'
-      - '.github/workflows/a2a-test.yml'
-      - 'tools/formal-verification/**'
+
+on: workflow_call
+
 permissions:
   contents: read
 jobs:
@@ -28,6 +14,7 @@ jobs:
         working-directory: polyfills/a2a
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -55,8 +42,6 @@ jobs:
         run: |
           npm ci --prefix polyfills/tasks/core --no-audit --no-fund
           npm ci --prefix polyfills/tasks/codex --no-audit --no-fund
-          node polyfills/a2a/codex/build.mjs
-          git diff --exit-code -- polyfills/a2a/codex/host.mjs
       - name: Install once and manage connections in a fresh profile
         run: |
           export CODEX_HOME="$RUNNER_TEMP/a2a-codex"

@@ -1,0 +1,143 @@
+{
+  "extension": "ard",
+  "host": "antigravity",
+  "version": "0.1.0",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs"
+    },
+    {
+      "from": "version.json",
+      "to": "version.json"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    }
+  ],
+  "entry": {
+    "json": {
+      "mcp_config.json": {
+        "mcpServers": {
+          "ar": {
+            "command": "node",
+            "args": [
+              "${PLUGIN_ROOT}/{folder}/server.mjs",
+              "--agentpolyfill-ard-bundle"
+            ],
+            "tools": {
+              "ard_copy_discover": {
+                "eager": true
+              },
+              "ard_copy_search": {
+                "eager": true
+              },
+              "enable": {
+                "eager": true
+              }
+            }
+          }
+        }
+      },
+      "hooks.json": {
+        "{owner}-ard": {
+          "PreToolUse": [
+            {
+              "matcher": "mcp_{owner}_ar_(ard_copy_discover|ard_copy_search|enable)",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": {
+                    "$shell": [
+                      "node",
+                      "./{folder}/server.mjs",
+                      "--agentpolyfill-ard-bundle",
+                      "--hook",
+                      "gate"
+                    ]
+                  },
+                  "timeout": 30
+                }
+              ]
+            }
+          ],
+          "SessionStart": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-ard-bundle",
+                  "--hook",
+                  "start"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "PreInvocation": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-ard-bundle",
+                  "--hook",
+                  "pre-invocation"
+                ]
+              },
+              "timeout": 30
+            }
+          ],
+          "Stop": [
+            {
+              "type": "command",
+              "command": {
+                "$shell": [
+                  "node",
+                  "./{folder}/server.mjs",
+                  "--agentpolyfill-ard-bundle",
+                  "--hook",
+                  "stop"
+                ]
+              },
+              "timeout": 30
+            }
+          ]
+        }
+      }
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

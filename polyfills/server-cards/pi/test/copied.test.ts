@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs, { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -58,16 +57,13 @@ function publisher(t: TestContext, remotes = card().remotes) {
   return calls
 }
 
-test('the installed files, version marker and origin settings match a fresh build', t => {
-  const out = setup(t)
-  execFileSync(process.execPath, [join(root, 'build.mjs'), '--out', out])
+test('the bundled version, settings and file hashes agree with the manifest', () => {
   const manifest = JSON.parse(readFileSync(join(root, 'bundle-manifest.json'), 'utf8'))
   const pkg = JSON.parse(readFileSync(join(root, 'extension/package.json'), 'utf8'))
   assert.deepEqual([manifest.extension, manifest.host, manifest.folder, manifest.version], ['server-cards', 'pi', 'vendor/server-cards', pkg.version])
   assert.deepEqual(manifest.settings, { ask: false, lists: { origins: { max: 64, kind: 'origin' } }, required: ['origins'] })
   assert.deepEqual(manifest.entry.json, [{ file: 'package.json', path: ['pi', 'extensions'], append: './{folder}/bundled.js' }])
-  assert.deepEqual(JSON.parse(readFileSync(join(out, 'version.json'), 'utf8')), { name: 'mcp-cards-pi', version: pkg.version })
-  for (const name of ['bundled.js', 'version.json']) assert.deepEqual(readFileSync(join(root, 'bundle', name)), readFileSync(join(out, name)))
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'bundle/version.json'), 'utf8')), { name: 'mcp-cards-pi', version: pkg.version })
   for (const file of manifest.files) assert.equal(createHash('sha256').update(readFileSync(join(root, file.from))).digest('hex'), file.sha256)
 })
 

@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, describe, test } from 'node:test';
-import { execFileSync } from 'node:child_process';
 import { VERSION } from '../src/version.ts';
 import { Fixture, scenarioOf, skill, temp } from './harness.ts';
 
@@ -83,11 +82,8 @@ function setup(skills: ReturnType<typeof skill>[]) {
 const stubFiles = (root: string) => (existsSync(root) ? readdirSync(root, { recursive: true }).filter((p) => String(p).endsWith('SKILL.md')) : []);
 
 describe('the bundled plugin server', () => {
-    test('mod/dist is what src/ builds', () => {
-        const out = temp();
-        execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
+    test('the distributed helper contains only its entry point and metadata', () => {
         assert.deepEqual(readdirSync(dirname(BUNDLE)).sort(), ['helper.js', 'package.json']);
-        for (const f of ['helper.js', 'package.json']) assert.equal(readFileSync(join(out, f), 'utf8'), readFileSync(join(dirname(BUNDLE), f), 'utf8'), 'run npm run build and commit mod/dist');
     });
 
     test('the plugin folder holds its manifest, its MCP server entry and its skill, and imports nothing from outside it', () => {

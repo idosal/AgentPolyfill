@@ -2,7 +2,6 @@
 // every setting the helper reads is one Codex passes it (.mcp.json `env_vars`).
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,11 +11,8 @@ import { FakeCodex, httpServer, installedCopy, ROOT, temp } from './harness.ts';
 
 const read = (...path: string[]) => readFileSync(join(ROOT, ...path), 'utf8');
 
-test('plugin/dist is what the sources build to', () => {
-    const out = temp();
-    execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
+test('the distributed helper contains only its entry point and metadata', () => {
     assert.deepEqual(readdirSync(join(ROOT, 'plugin', 'dist')).sort(), ['helper.js', 'package.json']);
-    for (const f of ['helper.js', 'package.json']) assert.ok(readFileSync(join(out, f), 'utf8') === read('plugin', 'dist', f), 'run npm run build');
 });
 
 test('an installed copy, on its own, saves a file', async () => {

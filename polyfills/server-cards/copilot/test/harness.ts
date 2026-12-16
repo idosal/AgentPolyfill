@@ -4,7 +4,6 @@
 // server's forms, are the Codex form's (../../codex/test/harness.ts).
 
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -90,16 +89,8 @@ export const copilotEnv = (f: Fake, extra: Record<string, string> = {}) => ({
  * manifest must start the server from ${PLUGIN_ROOT}, and a copy of it must start and list its tools.
  */
 export function copilotBundleChecks(root: string, plugin: string, source: string, tools: string[]) {
-  test('the committed plugin/dist/server.mjs is byte-identical to a fresh build, and is all dist/ holds', () => {
-    const dir = mkdtempSync(join(tmpdir(), `${plugin}-copilot-build-`))
-    try {
-      const built = spawnSync(process.execPath, [join(root, 'build.mjs'), '--out', dir], { encoding: 'utf8', timeout: 60_000 })
-      assert.equal(built.status, 0, built.stderr)
-      assert.deepEqual(readdirSync(join(root, 'plugin', 'dist')), ['server.mjs'])
-      assert.ok(readFileSync(join(dir, 'server.mjs')).equals(readFileSync(join(root, 'plugin', 'dist', 'server.mjs'))), 'plugin/dist/server.mjs is stale: run npm run build')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+  test('the installed dist directory contains only the server', () => {
+    assert.deepEqual(readdirSync(join(root, 'plugin', 'dist')), ['server.mjs'])
   })
 
   test('the Copilot marketplace points at plugin/, whose manifest runs the server from ${PLUGIN_ROOT}; a copy of that folder alone starts and lists its tools', async () => {

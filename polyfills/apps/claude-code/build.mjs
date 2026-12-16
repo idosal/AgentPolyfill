@@ -55,7 +55,7 @@ for (const file of [...[...hooks].sort().map(f => 'hooks/' + f), ...kit.map(f =>
 include('LICENSE', 'LICENSE')
 include('THIRD_PARTY_LICENSES.txt', 'helper/THIRD_PARTY_LICENSES.txt')
 // Preserve a release's published digests when rebuilding the same version.
-const old = existsSync(join(root, 'bundle-manifest.json')) ? JSON.parse(read('bundle-manifest.json')).files : []
+const old = JSON.parse(read('helper-assets.json'))
 for (const key of ['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64']) {
   const suffix = key === 'win32-x64' ? '.exe' : ''
   const url = `https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v${version}/mcp-apps-cli-helper-${key}${suffix}`

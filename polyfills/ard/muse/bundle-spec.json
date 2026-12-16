@@ -1,0 +1,87 @@
+{
+  "extension": "ard",
+  "host": "muse",
+  "version": "0.1.1",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    },
+    {
+      "from": "bundle/ard-bundle.mjs",
+      "to": "ard-bundle.mjs"
+    },
+    {
+      "from": "bundle/ard-prompt.mjs",
+      "to": "ard-prompt.mjs"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "mcpServers"
+        ],
+        "append": [
+          {
+            "id": "ard-copy",
+            "transport": "stdio",
+            "command": [
+              "node",
+              "{folder}/ard-bundle.mjs",
+              "--ard=0.1.1"
+            ]
+          }
+        ]
+      },
+      {
+        "file": ".muse-plugin/plugin.json",
+        "path": [
+          "capabilities",
+          "hooks"
+        ],
+        "append": [
+          {
+            "id": "ard-copy-prompt",
+            "event": "UserPromptSubmit",
+            "command": [
+              "node",
+              "--disable-warning=ExperimentalWarning",
+              "{folder}/ard-prompt.mjs",
+              "--ard=0.1.1",
+              "--prompt"
+            ],
+            "timeoutMs": 10000
+          }
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

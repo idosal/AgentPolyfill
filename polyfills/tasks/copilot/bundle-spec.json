@@ -1,0 +1,66 @@
+{
+  "extension": "tasks",
+  "host": "copilot",
+  "version": "0.1.1",
+  "folder": "lib/tasks",
+  "files": [
+    {
+      "from": "dist/bundle.mjs",
+      "to": "bundle.mjs"
+    },
+    {
+      "from": "dist/choice.mjs",
+      "to": "choice.mjs"
+    },
+    {
+      "from": "dist/release.json",
+      "to": "release.json"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    }
+  ],
+  "entry": {
+    "json": {
+      "plugin.json": {
+        "extensions": "extensions/"
+      },
+      "extensions/{owner}-tasks/tasks.json": {
+        "folder": "{folder}"
+      }
+    },
+    "lines": {
+      "extensions/{owner}-tasks/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_TASKS_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('./tasks.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { run } = await import(module.href);",
+        "if (!await run()) process.exit(0);"
+      ],
+      "extensions/{owner}-tasks-inventory/extension.mjs": [
+        "import { readFileSync } from 'node:fs';",
+        "import { dirname, resolve } from 'node:path';",
+        "import { fileURLToPath, pathToFileURL } from 'node:url';",
+        "if (process.env.MCP_TASKS_OFF === '1') process.exit(0);",
+        "const { folder } = JSON.parse(readFileSync(new URL('../{owner}-tasks/tasks.json', import.meta.url), 'utf8'));",
+        "const module = pathToFileURL(resolve(dirname(fileURLToPath(import.meta.url)), '../..', folder, 'bundle.mjs'));",
+        "const { inspect } = await import(module.href);",
+        "const pending = await inspect();",
+        "if (!pending) process.exit(0);",
+        "pending.finished.then(() => { if (!pending.mounted) process.exit(0); }, () => process.exit(1));"
+      ]
+    }
+  }
+}

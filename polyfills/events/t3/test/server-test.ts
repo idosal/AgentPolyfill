@@ -3,7 +3,7 @@
 
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { socketPath } from '../src/ipc.ts';
@@ -173,10 +173,7 @@ test('the state is private to the user', async () => {
     await s.stop();
 });
 
-test('the committed bundle is what src builds, and runs on its own', async () => {
-    const out = join(make().dir, 'built');
-    execFileSync(process.execPath, [join(ROOT, 'build.mjs'), out], { cwd: ROOT, stdio: 'ignore' });
-    assert.equal(readFileSync(join(out, 'server.js'), 'utf8'), readFileSync(BUNDLE, 'utf8'), 'plugin/dist/server.js is stale: run npm run build');
+test('the distributed server runs on its own', async () => {
     const w = make();
     const thread = newThread();
     const s = await startServer(w, thread, {}, BUNDLE);

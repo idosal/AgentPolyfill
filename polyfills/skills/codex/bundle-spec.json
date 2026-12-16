@@ -1,0 +1,38 @@
+{
+  "extension": "skills",
+  "host": "codex",
+  "version": "0.1.10",
+  "folder": "lib/skills",
+  "files": [
+    { "from": "src/stdio.mjs", "to": "stdio.mjs" },
+    { "from": "bundle/helper.js", "to": "helper.js" },
+    { "from": "bundle/package.json", "to": "package.json" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" },
+    { "from": "bundle/README.md", "to": "README.md" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-skills": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_SKILLS_DISABLED",
+          "MCP_SKILLS_OFF",
+          "MCP_SKILLS_CONNECT_TIMEOUT_MS"
+        ],
+        "startup_timeout_sec": 30,
+        "tool_timeout_sec": 600
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-skills"
+    ]
+  }
+}

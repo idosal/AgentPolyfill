@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -38,15 +37,12 @@ function tool(r: Host, group: string, local: string) {
     return (args = {}, ctx = r.ctx) => t.execute('test', args, undefined, undefined, ctx);
 }
 
-test('the vendored entry, marker and Apache license match the build and manifest', t => {
-    const root = setup(t);
+test('the installed copy and its version match the manifest', () => {
     const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));
     assert.deepEqual(JSON.parse(readFileSync(join(adapter, 'bundle/version.json'), 'utf8')), { name: 'mcp-tasks-pi', version: manifest.version });
     assert.equal(manifest.version, JSON.parse(readFileSync(join(adapter, 'package.json'), 'utf8')).version);
     assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'bundled.js', 'version.json']);
     assert.deepEqual(readFileSync(join(adapter, 'bundle/LICENSE')), readFileSync(join(adapter, '../../../LICENSE')));
-    execFileSync(process.execPath, [join(adapter, 'build.mjs'), root], { stdio: 'pipe' });
-    assert.ok(readFileSync(join(root, 'bundled.js')).equals(readFileSync(join(adapter, 'bundle/bundled.js'))));
 });
 
 test('Tasks and Events serve the same owner, excluding personal, shadowed, foreign and copy registrations', async t => {

@@ -2029,7 +2029,12 @@ async function bundleManifest(source, extension, host) {
   const adapter = `polyfills/${extension}/${host}/`
   const where = adapter + 'bundle-manifest.json'
   const bytes = await source.read(where, true, true)
-  if (!bytes) return
+  if (!bytes) {
+    if (!source.online && await source.read(adapter + 'bundle-spec.json', true, true)) {
+      throw Error('This AgentPolyfill source checkout has not been built. Run node tools/distribution/build.mjs --install there or select a published revision with --ref.')
+    }
+    return
+  }
   try {
     const data = object(parseJson(bytes), where)
     if (data.extension !== extension || data.host !== host || typeof data.version !== 'string' ||

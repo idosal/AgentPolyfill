@@ -1,33 +1,6 @@
-# The example plugins that bring a polyfill with them
-# (examples/plugin-with-polyfill/<host>): the tests of the file each host's
-# plugin authors copy, and of the script that sets a plugin up for every host,
-# on Linux and macOS, on any change in the folder or in an adapter's bundle
-# manifest. Real host sessions use local publishers and isolated profiles.
-
 name: "plugin-with-polyfill: tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/**/bundle-manifest.json"
-      - "polyfills/events/core/src/**"
-      - "polyfills/tasks/core/src/**"
-      - "polyfills/skills/core/src/**"
-      - "polyfills/files/core/src/**"
-      - ".github/workflows/plugin-with-polyfill-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/**/bundle-manifest.json"
-      - "polyfills/events/core/src/**"
-      - "polyfills/tasks/core/src/**"
-      - "polyfills/skills/core/src/**"
-      - "polyfills/files/core/src/**"
-      - ".github/workflows/plugin-with-polyfill-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -49,6 +22,7 @@ jobs:
     timeout-minutes: 9
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -73,6 +47,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -111,6 +86,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -186,6 +162,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -206,6 +183,7 @@ jobs:
         working-directory: examples/plugin-with-polyfill/pi
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -224,5 +202,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: The tests
         run: python3 -m unittest discover -s examples/plugin-with-polyfill/hermes/test -p 'test_*.py'

@@ -34,7 +34,7 @@ jobs:
           node-version: 22
       - name: Check shipped files and cold and warm discovery budgets
         run: |
-          node tools/bundle-manifest.mjs --check
+          node tools/distribution/verify.mjs --release
           npm install -g --no-audit --no-fund @openai/codex@0.172.0
           node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs
           node examples/plugin-with-polyfill/test/real-hosts/codex-benchmark.mjs --auto
@@ -66,14 +66,17 @@ jobs:
           if npm view "agentpolyfill@$(node -p "require('./package.json').version")" version >/dev/null 2>&1; then
             echo "published=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Point the package at this tag's setup files
+      - name: Pin setup files to the checked-out commit and pack once
         if: steps.npm.outputs.published != 'true'
-        run: npm pkg set "setupRef=$GITHUB_REF_NAME"
+        run: |
+          npm pkg set "setupRef=$(git rev-parse HEAD)"
+          archive=$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" --silent)
+          echo "CLI_ARCHIVE=$RUNNER_TEMP/$archive" >> "$GITHUB_ENV"
       - name: Install the packed CLI against its tag and verify all published helpers
         if: steps.npm.outputs.published != 'true'
-        run: python3 -B ../../polyfills/apps/claude-code/package/verify_publisher.py --published
+        run: python3 -B ../../polyfills/apps/claude-code/package/verify_publisher.py --published --archive "$CLI_ARCHIVE"
       # A version with a suffix, such as 0.2.0-beta.1, goes out as "next" and leaves "latest" where it is.
       - name: Publish
         if: steps.npm.outputs.published != 'true'
         run: |
-          npm publish --provenance --access public --tag "$(node -p "require('./package.json').version.includes('-') ? 'next' : 'latest'")"
+          npm publish "$CLI_ARCHIVE" --provenance --access public --tag "$(node -p "require('./package.json').version.includes('-') ? 'next' : 'latest'")"

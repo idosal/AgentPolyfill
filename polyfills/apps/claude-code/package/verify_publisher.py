@@ -65,7 +65,7 @@ def check_archive(dist, entries, version):
             require(zipped.read(key) == data, 'Marketplace and loose helper differ for ' + name)
 
 
-def verify(root, dist=None):
+def verify(root, dist=None, archive=None):
     version = read(ADAPTER / 'mod/.claude-plugin/plugin.json')['version']
     manifest = read((dist or ADAPTER) / 'bundle-manifest.json')
     entries = helpers(manifest, version)
@@ -87,14 +87,21 @@ def verify(root, dist=None):
         flags = ['--from', source, '--assets', dist]
     else:
         package = read(CLI / 'package.json')
-        require(package.get('setupRef') == 'cli-v' + package['version'], 'Expected a tag-pinned setup CLI')
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=REPO, text=True).strip()
+        require(package.get('setupRef') == revision, 'Expected a commit-pinned setup CLI')
 
     def run(*args, cwd=root):
         return subprocess.check_output(args, cwd=cwd, text=True, timeout=360)
 
     (root / 'package.json').write_text('{"private":true}')
-    archive, = json.loads(run('npm', 'pack', CLI, '--offline', '--ignore-scripts', '--json'))
-    run('npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', root / archive['filename'])
+    if archive is None:
+        packed, = json.loads(run('npm', 'pack', CLI, '--offline', '--ignore-scripts', '--json'))
+        archive = root / packed['filename']
+    run('npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', archive)
+    if not dist:
+        installed = read(root / 'node_modules/agentpolyfill/package.json')
+        require(installed.get('setupRef') == revision and installed['version'] == package['version'],
+                'Packed CLI has the wrong source or version')
     installer = root / 'node_modules/.bin/agentpolyfill'
     plugin = root / 'orchard'
     (plugin / '.claude-plugin').mkdir(parents=True)
@@ -135,6 +142,8 @@ if __name__ == '__main__':
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--staged', type=Path, help='Check the complete packaging output offline')
     mode.add_argument('--published', action='store_true', help='Use the CLI tag and download the published helpers')
+    parser.add_argument('--archive', type=Path, help='Test the exact tarball that npm will publish')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        verify(Path(temp), args.staged.resolve() if args.staged else None)
+        verify(Path(temp), args.staged.resolve() if args.staged else None,
+               args.archive.resolve() if args.archive else None)

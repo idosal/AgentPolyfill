@@ -1,38 +1,6 @@
-# The Skills polyfill for Codex (polyfills/skills/codex, plugin mcp-skills), on
-# any change in its folder, in the core it shares with the other Skills forms
-# (polyfills/skills/core, which also holds the test fixtures the forms share),
-# or in the Codex marketplace file:
-# - the client rules, the stubs, the config reader and the bundled plugin server
-#   (and that it is what src/ builds), with a typecheck, on Linux, macOS and Windows;
-# - a copy of the plugin started on Node 20, the oldest it supports;
-# - the plugin's manifests are valid JSON, and the Codex marketplace lists it.
-
 name: "mcp-skills (Codex): tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/skills/codex/**"
-      - "polyfills/skills/core/**"
-      - "tools/bundle-notices.mjs"
-      - ".agents/plugins/marketplace.json"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/codex-skills-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/skills/codex/**"
-      - "polyfills/skills/core/**"
-      - "tools/bundle-notices.mjs"
-      - ".agents/plugins/marketplace.json"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/codex-skills-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -60,6 +28,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -69,10 +38,6 @@ jobs:
       - run: npm ci
         working-directory: polyfills/skills/core
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --check
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test
 
   node20:
@@ -81,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: Start a copy of the plugin on Node 20 and list its tools
         run: |
           curl -fsSL -o "$RUNNER_TEMP/node20.tar.xz" https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz
@@ -106,6 +72,7 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: Manifests are valid JSON
         run: |
           for file in polyfills/skills/codex/mod/.codex-plugin/plugin.json polyfills/skills/codex/mod/.mcp.json .agents/plugins/marketplace.json; do

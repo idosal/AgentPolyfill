@@ -1,0 +1,89 @@
+{
+  "extension": "server-cards",
+  "host": "claude-code",
+  "version": "0.1.5",
+  "folder": "vendor/server-cards",
+  "files": [
+    {
+      "from": "src/hooks/cards-bundled.ts",
+      "to": "hooks/cards-bundled.ts"
+    },
+    {
+      "from": "src/hooks/family.ts",
+      "to": "hooks/family.ts"
+    },
+    {
+      "from": "src/hooks/bundle-host.ts",
+      "to": "hooks/bundle-host.ts"
+    },
+    {
+      "from": "src/hooks/kit/bundle.ts",
+      "to": "hooks/kit/bundle.ts"
+    },
+    {
+      "from": "src/hooks/kit/host.ts",
+      "to": "hooks/kit/host.ts"
+    },
+    {
+      "from": "src/hooks/kit/discovery.ts",
+      "to": "hooks/kit/discovery.ts"
+    },
+    {
+      "from": "src/hooks/kit/layout.ts",
+      "to": "hooks/kit/layout.ts"
+    },
+    {
+      "from": "src/hooks/kit/policy.js",
+      "to": "hooks/kit/policy.js"
+    },
+    {
+      "from": "src/hooks/kit/policy.d.ts",
+      "to": "hooks/kit/policy.d.ts"
+    },
+    {
+      "from": "bundle/dist/claims.js",
+      "to": "dist/claims.js"
+    },
+    {
+      "from": "bundle/dist/describe.js",
+      "to": "dist/describe.js"
+    },
+    {
+      "from": "bundle/dist/package.json",
+      "to": "dist/package.json"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    }
+  ],
+  "entry": {
+    "claudeHook": {
+      "file": "{folder}/hooks/cards-bundled.ts",
+      "export": "register",
+      "hooks": "registerHooks",
+      "plugins": "sessionPlugins",
+      "as": "serverCards"
+    }
+  },
+  "settings": {
+    "ask": false,
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

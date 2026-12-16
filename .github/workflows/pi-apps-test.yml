@@ -1,49 +1,13 @@
-# The Apps polyfill for Pi checks the committed copy and renderer notices,
-# typechecks the extension and tests it in pinned Pi with a local browser
-# on Linux and macOS. The OpenCode form shares its renderer and is tested in a
-# real OpenCode 2.5 terminal.
-
 name: "mcp-apps (Pi): tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/apps/pi/**"
-      - "polyfills/apps/opencode/**"
-      - "tools/opencode/**"
-      - "polyfills/events/core/**"
-      - "tools/bundle-notices.mjs"
-      - "LICENSE"
-      - "polyfills/apps/claude-code/mod/helper/**"
-      - "polyfills/apps/claude-code/bench/cell-fidelity.mjs"
-      - "polyfills/apps/claude-code/helper-rs/**"
-      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
-      - "polyfills/events/pi/**"
-      - ".github/workflows/pi-apps-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/apps/pi/**"
-      - "polyfills/apps/opencode/**"
-      - "tools/opencode/**"
-      - "polyfills/events/core/**"
-      - "tools/bundle-notices.mjs"
-      - "LICENSE"
-      - "polyfills/apps/claude-code/mod/helper/**"
-      - "polyfills/apps/claude-code/bench/cell-fidelity.mjs"
-      - "polyfills/apps/claude-code/helper-rs/**"
-      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
-      - "polyfills/events/pi/**"
-      - ".github/workflows/pi-apps-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
 
 concurrency:
   group: pi-apps-test-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/source' }}
 
 defaults:
   run:
@@ -60,6 +24,7 @@ jobs:
         os: [ubuntu-22.04, macos-15]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -116,6 +81,7 @@ jobs:
         working-directory: .
         run: git config --global core.autocrlf false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -143,24 +109,3 @@ jobs:
           name: terminal-apps-${{ matrix.target }}
           path: polyfills/apps/pi/dist/*.tgz
           if-no-files-found: error
-
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, package]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    defaults:
-      run:
-        working-directory: .
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        with:
-          pattern: terminal-apps-*
-          merge-multiple: true
-          path: archives
-      - name: Publish the Pi Git package and platform archives
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash polyfills/apps/pi/package/publish.sh archives

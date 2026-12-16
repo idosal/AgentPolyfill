@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -49,7 +48,7 @@ function stateKey(root: string, name: string) {
     return createHash('sha256').update(name + '\0' + realpathSync(join(root, name))).digest('hex');
 }
 
-test('the manifest ships the built copy, its marker and both licenses at the package version', () => {
+test('the installed copy and its version match the manifest', () => {
     const json = (path: string) => JSON.parse(readFileSync(join(adapter, path), 'utf8'));
     const manifest = json('bundle-manifest.json');
     assert.deepEqual([manifest.host, manifest.extension, manifest.folder, manifest.version], ['pi', 'files', 'vendor/files', json('package.json').version]);
@@ -57,7 +56,6 @@ test('the manifest ships the built copy, its marker and both licenses at the pac
     assert.deepEqual(json('bundle/version.json'), { name: 'mcp-files-pi', version: manifest.version });
     assert.deepEqual(manifest.files.map((f: { to: string }) => f.to).sort(), ['LICENSE', 'README.md', 'THIRD_PARTY_LICENSES.txt', 'bundled.js', 'version.json']);
     for (const file of manifest.files) assert.equal(createHash('sha256').update(readFileSync(join(adapter, file.from))).digest('hex'), file.sha256);
-    execFileSync(process.execPath, [join(adapter, 'build.mjs'), '--check']);
 });
 
 test('Events and Files each list only owner declarations and their preferences are independent', async t => {

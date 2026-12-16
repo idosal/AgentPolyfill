@@ -56,7 +56,9 @@ function emit(out, text) {
 const { packages } = JSON.parse(readFileSync(resolve(root, 'polyfills/skills/grok-bot/owner-login/package-lock.json'), 'utf8'));
 const keyring = Object.fromEntries(await Promise.all(['arm64', 'x64'].map(async (arch) => {
     const { resolved, integrity } = packages['node_modules/@napi-rs/keyring-darwin-' + arch];
-    const tgz = Buffer.from(await (await fetch(resolved)).arrayBuffer());
+    const tgz = process.env.KEYRING_ARCHIVES
+        ? readFileSync(resolve(process.env.KEYRING_ARCHIVES, new URL(resolved).pathname.split('/').pop()))
+        : Buffer.from(await (await fetch(resolved)).arrayBuffer());
     if ('sha512-' + createHash('sha512').update(tgz).digest('base64') !== integrity) throw Error(resolved + ' is not the pinned package');
     return [arch, (file) => execFileSync('tar', ['-xzOf', '-', 'package/' + file], { input: tgz, maxBuffer: 1 << 24 })];
 })));

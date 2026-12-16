@@ -1,23 +1,7 @@
 name: Pi MCP Tasks
-on:
-  push:
-    paths:
-      - 'polyfills/tasks/**'
-      - 'polyfills/events/pi/**'
-      - 'tools/bundle-notices.mjs'
-      - 'examples/plugin-with-polyfill/**'
-      - 'polyfills/events/core/src/bundle/**'
-      - 'polyfills/events/core/src/upstream.ts'
-      - '.github/workflows/pi-tasks-test.yml'
-  pull_request:
-    paths:
-      - 'polyfills/tasks/**'
-      - 'polyfills/events/pi/**'
-      - 'tools/bundle-notices.mjs'
-      - 'examples/plugin-with-polyfill/**'
-      - 'polyfills/events/core/src/bundle/**'
-      - 'polyfills/events/core/src/upstream.ts'
-      - '.github/workflows/pi-tasks-test.yml'
+
+on: workflow_call
+
 permissions:
   contents: read
 jobs:
@@ -25,6 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -32,10 +17,6 @@ jobs:
       - run: npm ci --prefix polyfills/events/pi
       - run: npm ci --prefix polyfills/tasks/pi
       - run: npm run typecheck --prefix polyfills/tasks/pi
-      - run: node tools/bundle-notices.mjs polyfills/tasks/pi --plugin extension --entry src/index.ts --check
-      - name: Check third-party notices for the bundled copy
-        working-directory: polyfills/tasks/pi
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - name: Install the independent Tasks test server
         run: |
           python3 -m venv "$RUNNER_TEMP/fastmcp"

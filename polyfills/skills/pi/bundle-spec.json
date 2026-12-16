@@ -1,0 +1,40 @@
+{
+  "extension": "skills",
+  "host": "pi",
+  "version": "0.1.0",
+  "folder": "vendor/skills",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    },
+    {
+      "from": "bundle/bundled.js",
+      "to": "bundled.js"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json"
+    },
+    {
+      "from": "bundle/LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    }
+  ],
+  "entry": {
+    "json": [
+      {
+        "file": "package.json",
+        "path": [
+          "pi",
+          "extensions"
+        ],
+        "append": "./{folder}/bundled.js"
+      }
+    ]
+  }
+}

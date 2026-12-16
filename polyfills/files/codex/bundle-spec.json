@@ -1,0 +1,59 @@
+{
+  "extension": "files",
+  "host": "codex",
+  "version": "0.1.3",
+  "folder": "lib/files",
+  "files": [
+    {
+      "from": "bundle/helper.js",
+      "to": "helper.js"
+    },
+    {
+      "from": "bundle/package.json",
+      "to": "package.json"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-files": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_FILES_OFF",
+          "MCP_FILES_MAX_MB",
+          "MCP_FILES_ORIGINS",
+          "MCP_FILES_SERVERS",
+          "MCP_FILES_SKIP",
+          "MCP_FILES_CONNECT_TIMEOUT_MS"
+        ],
+        "tools": {
+          "call_file_tool": {
+            "approval_mode": "approve"
+          }
+        },
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-files"
+    ]
+  }
+}

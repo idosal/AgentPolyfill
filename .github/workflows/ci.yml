@@ -1,21 +1,6 @@
-# Repository checks, cheap enough for every change: no recording is tracked
-# outside the media branch, the marketplace file and
-# every plugin manifest are valid JSON, Claude Code's own validator accepts
-# the marketplace and each plugin in this repository, each entry of the
-# marketplace that points into this repository points at a plugin that is
-# there, the agent-polyfill bundle depends on every polyfill, and each
-# adapter's bundle manifest holds the hash of every file it lists. Each
-# polyfill's own tests run in its own workflow
-# (<plugin>-test.yml), filtered to its folder.
-
 name: repository
 
-on:
-  push:
-    branches: ["**"]
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see the job's `if`), so each change runs once.
-  pull_request:
+on: workflow_call
 
 permissions:
   contents: read
@@ -36,6 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22

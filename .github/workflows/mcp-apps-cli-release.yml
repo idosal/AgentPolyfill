@@ -16,34 +16,33 @@
 name: "mcp-apps-cli: helper and release"
 
 on:
+  workflow_call:
+    secrets:
+      MACOS_CERTIFICATE_P12:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_SIGNING_IDENTITY:
+        required: false
+      APPLE_NOTARY_KEY_P8:
+        required: false
+      APPLE_NOTARY_KEY_ID:
+        required: false
+      APPLE_NOTARY_ISSUER:
+        required: false
+    inputs:
+      candidate:
+        type: boolean
+        default: false
+      platforms:
+        type: string
+        default: all
   push:
-    branches: ["**"]
     tags: ["mcp-apps-cli-v*"]
-    # Everything that goes into the helper or its checks: the helper itself,
-    # the host page it compiles in (mod/helper/host/), the Node helper its
-    # parity tests compare against, the packing script and the bench checks.
-    # (Path filters do not apply to tags.)
-    paths:
-      - "polyfills/apps/claude-code/mod/.claude-plugin/plugin.json"
-      - "polyfills/apps/claude-code/helper-rs/**"
-      - "polyfills/apps/claude-code/mod/helper/**"
-      - "polyfills/apps/claude-code/package/**"
-      - "polyfills/apps/claude-code/bench/*-check.mjs"
-      - ".github/workflows/mcp-apps-cli-release.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see the build job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/apps/claude-code/mod/.claude-plugin/plugin.json"
-      - "polyfills/apps/claude-code/helper-rs/**"
-      - "polyfills/apps/claude-code/mod/helper/**"
-      - "polyfills/apps/claude-code/package/**"
-      - "polyfills/apps/claude-code/bench/*-check.mjs"
-      - ".github/workflows/mcp-apps-cli-release.yml"
   workflow_dispatch:
     inputs:
       platforms:
-        description: "Platforms to build and check: all, or keys separated by commas (darwin-arm64, darwin-x64, linux-x64, linux-arm64, win32-x64)"
+        description: "Build a published main revision or tag for these platforms"
         type: string
         default: all
 
@@ -64,7 +63,7 @@ jobs:
       release_tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/source'
         with:
           fetch-depth: 0
       - id: release
@@ -73,8 +72,11 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/mcp-apps-cli-v* ]]; then
             echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/source ]]; then
             manifest=polyfills/apps/claude-code/mod/.claude-plugin/plugin.json
+            if [[ "$PREVIOUS" == 0000000000000000000000000000000000000000 ]]; then
+              PREVIOUS=origin/main
+            fi
             previous=$(git show "$PREVIOUS:$manifest" | jq -er .version)
             version=$(jq -er .version "$manifest")
             if [[ "$version" != "$previous" ]]; then echo "tag=mcp-apps-cli-v$version" >> "$GITHUB_OUTPUT"; fi
@@ -118,6 +120,8 @@ jobs:
       HAS_MACOS_SIGNING: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
+        if: inputs.candidate
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -220,6 +224,8 @@ jobs:
         working-directory: polyfills/apps/claude-code
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
+        if: inputs.candidate
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -313,25 +319,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           branch="release/$RELEASE_TAG"
-          git fetch --no-tags origin main
-          git switch -c "$branch" origin/main
+          git fetch --no-tags origin source
+          git switch -c "$branch" origin/source
           file=.claude-plugin/marketplace.json
           jq -e --slurpfile entry dist/marketplace-entry.json 'any(.plugins[]; .name == $entry[0].name)' "$file" >/dev/null \
             || { echo "$file lists no mcp-apps-cli" >&2; exit 1; }
           jq --slurpfile entry dist/marketplace-entry.json '.plugins |= map(if .name == $entry[0].name then .source = $entry[0].source else . end)' "$file" > "$RUNNER_TEMP/marketplace.json"
           mv "$RUNNER_TEMP/marketplace.json" "$file"
           git add "$file"
-          # The bundled copy's manifest gets each helper's hash and size, so
-          # the setup command can place them. Only when main is at this version.
-          manifest=polyfills/apps/claude-code/bundle-manifest.json
-          if [ -f "$manifest" ] && [ "$(jq -r .version "$manifest")" = "$VERSION" ]; then
-            jq --indent 2 --slurpfile built dist/bundle-manifest.json '
-              ($built[0].files | map(select(.url and .sha256) | {key: .url, value: {sha256, size}}) | from_entries) as $stamped
-              | .files |= map(if .url and $stamped[.url] then . + $stamped[.url] else . end)' "$manifest" > "$RUNNER_TEMP/bundle-manifest.json"
-            mv "$RUNNER_TEMP/bundle-manifest.json" "$manifest"
+          # Keep only externally published helper sizes and hashes in source.
+          manifest=polyfills/apps/claude-code/helper-assets.json
+          if [ "$(jq -r .version polyfills/apps/claude-code/mod/.claude-plugin/plugin.json)" = "$VERSION" ]; then
+            jq -e '[.files[] | select(.url and .sha256) | {url, sha256, size}] | if length == 5 then . else error("Expected five published helpers") end' dist/bundle-manifest.json > "$manifest"
             git add "$manifest"
           fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Marketplace: mcp-apps-cli $VERSION"
           git push origin "$branch"
-          gh pr create --base main --head "$branch" --title "Marketplace: mcp-apps-cli $VERSION" \
-            --body "Points the mcp-apps-cli entry of $file at the $RELEASE_TAG release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256)), and records each helper's hash and size in the bundled copy's manifest."
+          gh pr create --base source --head "$branch" --title "Marketplace: mcp-apps-cli $VERSION" \
+            --body "Points the mcp-apps-cli entry of $file at the $RELEASE_TAG release's zip, pinned by its SHA-256 ($(cut -d' ' -f1 dist/mcp-apps-cli-$VERSION.zip.sha256)), and records each helper's hash and size in the release metadata."

@@ -2,7 +2,6 @@
 // configuration, and the committed bundle.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -33,10 +32,6 @@ test('state lives under OpenCode\'s data folder, or MCP_EVENTS_STATE', () => {
     assert.equal(stateDir({ XDG_DATA_HOME: '/d' }), join('/d', 'opencode', 'mcp-events'));
     assert.equal(stateDir({ HOME: '/h' }), join('/h', '.local', 'share', 'opencode', 'mcp-events'));
     assert.equal(stateDir({ MCP_EVENTS_STATE: '/s' }), '/s');
-});
-
-test('plugin/server.js is what the sources build', () => {
-    execFileSync(process.execPath, [join(ROOT, 'build.mjs'), '--check'], { cwd: ROOT, stdio: 'pipe' });
 });
 
 test('the bundle loads on its own and exports a V2 plugin', async () => {

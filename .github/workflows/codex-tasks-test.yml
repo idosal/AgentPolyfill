@@ -1,37 +1,6 @@
-# The Tasks polyfill for Codex (polyfills/tasks/codex), with the shared Tasks client it bundles
-# (polyfills/tasks/core), on any change in either folder:
-# - the helper's tests (the MCP server Codex starts, config.toml, consent, polling, the wake,
-#   input_required, stand-down, the client rules one by one, over stdio and HTTP, the committed
-#   bundle and its notices), with a typecheck, on Linux and macOS;
-# - the interop run against FastMCP with fastmcp-tasks (SEP-2663), a server whose Tasks side
-#   someone else wrote, installed from a lock file with every hash;
-# - the bundled helper started on Node 20, the oldest it supports;
-# - Codex itself installing the plugin into a throwaway CODEX_HOME and seeing its MCP server.
-
 name: "mcp-tasks for Codex: tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/tasks/**"
-      - ".agents/plugins/marketplace.json"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/codex-tasks-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/tasks/**"
-      - ".agents/plugins/marketplace.json"
-      - "tools/bundle-notices.mjs"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/codex/**"
-      - "polyfills/events/core/src/bundle/**"
-      - ".github/workflows/codex-tasks-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -61,6 +30,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -68,10 +38,6 @@ jobs:
         working-directory: polyfills/tasks/core
       - run: npm ci
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --check
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle helper.js --check
       - run: npm test
 
   interop:
@@ -80,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -100,6 +67,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: Start a copy of the plugin on Node 20, list its tools and call one
         run: |
           curl -fsSL -o "$RUNNER_TEMP/node20.tar.xz" https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz
@@ -125,6 +93,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22

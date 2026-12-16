@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -8,8 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { openRenderer } from '../renderer.mjs';
 
-test('every shipped file and the manifest match a fresh build', () => {
-    execFileSync(process.execPath, [fileURLToPath(new URL('../build.mjs', import.meta.url)),'--check']);
+test('the Pi renderer and entry are included in the package', () => {
+    const files = JSON.parse(readFileSync(new URL('../bundle-manifest.json', import.meta.url), 'utf8')).files;
+    for (const file of ['bundled.js', 'renderer/helper.mjs', 'renderer/host/host.js']) assert.ok(files.some(entry => entry.to === file));
 });
 
 test('the portable driver stays compact and can initialize offline in a fresh process', () => {

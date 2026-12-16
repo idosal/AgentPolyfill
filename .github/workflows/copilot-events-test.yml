@@ -1,41 +1,6 @@
-# The Events polyfill for GitHub Copilot CLI (polyfills/events/copilot, plugin mcp-events in the
-# Copilot marketplace, .github/plugin/marketplace.json), on any change in its folder, in the shared
-# Events client and the Codex form's session code it bundles, in the fixture server its tests use,
-# or in the Copilot marketplace file:
-# - the extension's tests (joining a stand-in session, Copilot's MCP configuration, waking through
-#   session.send, the SEP's client rules end to end against the fixture server, the committed
-#   bundle), with a typecheck, on Linux and macOS;
-# - Copilot CLI itself installing the plugin from this repository's marketplace into a throwaway
-#   COPILOT_HOME, and then, offline with a stand-in model and no sign-in, loading the extension
-#   in `copilot -p` and running list_event_types against the fixture server.
-# The shared client's clause-by-clause tests run in mcp-events-test.yml.
-
 name: "mcp-events for Copilot: tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/events/copilot/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/codex/src/**"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/plugin/marketplace.json"
-      - ".github/workflows/copilot-events-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/events/copilot/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/codex/src/**"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "polyfills/events/claude-code/mod/relay/src/protocol.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/plugin/marketplace.json"
-      - ".github/workflows/copilot-events-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -63,6 +28,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -70,8 +36,6 @@ jobs:
         working-directory: polyfills/events/core
       - run: npm ci
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/extension.ts --entry src/bundled.ts --entry src/choice-cli.ts --bundle extensions/mcp-events/extension.mjs --check
       - run: npm test
 
   copilot:
@@ -80,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22

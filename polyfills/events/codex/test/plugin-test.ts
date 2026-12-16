@@ -15,17 +15,8 @@ import { VERSION } from '../src/version.ts';
 const REPO = join(ROOT, '..', '..', '..');
 
 describe('the plugin folder', () => {
-    test('the committed bundle is byte-identical to a fresh build', () => {
-        const dir = temp('mcp-events-codex-build-');
-        try {
-            const r = spawnSync(process.execPath, [join(ROOT, 'build.mjs'), dir], { encoding: 'utf8', timeout: 30000 });
-            assert.equal(r.status, 0, r.stderr);
-            assert.deepEqual(readdirSync(join(PLUGIN, 'dist')).sort(), ['helper.js', 'package.json']);
-            assert.deepEqual(readdirSync(dir).sort(), ['helper.js', 'package.json']);
-            for (const f of ['helper.js', 'package.json']) assert.ok(readFileSync(join(dir, f)).equals(readFileSync(join(PLUGIN, 'dist', f))), `plugin/dist/${f} is stale: run npm run build`);
-        } finally {
-            rmSync(dir, { recursive: true, force: true });
-        }
+    test('the distributed helper contains only its entry point and metadata', () => {
+        assert.deepEqual(readdirSync(join(PLUGIN, 'dist')).sort(), ['helper.js', 'package.json']);
     });
 
     test('the manifests agree with each other and with what Codex reads', () => {

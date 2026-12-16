@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -20,15 +19,12 @@ const toolNames = (r: Runtime, label: string) => visible(r, label).map(t => t.na
 const choice = (root: string, name: string) => join(root, 'ard-discovery-pi-choices',
   createHash('sha256').update(name + '\0' + realpathSync(join(root, name))).digest('hex'), 'choice')
 
-test('the copy and its version match a clean build and the manifest files match their hashes', t => {
-  const out = setup(t)
-  execFileSync(process.execPath, [join(adapter, 'build.mjs'), '--out', out], { cwd: adapter })
-  for (const file of ['bundled.js', 'version.json']) assert.deepEqual(readFileSync(join(adapter, 'bundle', file)), readFileSync(join(out, file)))
+test('the bundled version, settings and file hashes agree with the manifest', () => {
   const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'))
   assert.deepEqual([manifest.extension, manifest.host, manifest.folder], ['ard', 'pi', 'vendor/ard'])
   assert.deepEqual(manifest.settings, { ask: true, fixed: ['ask'], lists: {
     origins: { max: 64, kind: 'origin' }, registries: { max: 3, kind: 'url' } }, requiredAny: ['origins', 'registries'] })
-  assert.deepEqual(JSON.parse(readFileSync(join(out, 'version.json'), 'utf8')), { name: 'mcp-ard-pi', version: manifest.version })
+  assert.deepEqual(JSON.parse(readFileSync(join(adapter, 'bundle/version.json'), 'utf8')), { name: 'mcp-ard-pi', version: manifest.version })
   for (const file of manifest.files) {
     assert.equal(createHash('sha256').update(readFileSync(join(adapter, file.from))).digest('hex'), file.sha256, file.to)
   }

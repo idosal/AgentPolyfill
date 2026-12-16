@@ -1,36 +1,6 @@
-# The Events polyfill for T3 Code (polyfills/events/t3, the mcp-events-t3 server), on
-# any change in its folder, in the shared Events client it bundles, in the parts of the
-# Codex form it reuses (the stdio MCP server and the config.toml reader), or in the
-# fixture server its tests use:
-# - its tests (the server Codex starts for a T3 Code thread, the watcher it starts,
-#   waking with a stand-in t3, the SEP's client rules end to end against the fixture
-#   server, the committed bundle), with a typecheck, on Linux and macOS;
-# - the wake against the real `t3` command of the T3 Code release it was tested with,
-#   in a throwaway T3 Code home (no agent, no sign-in);
-# - the bundled server started on Node 20, the oldest it supports.
-
 name: "mcp-events for T3 Code: tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/events/t3/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/codex/src/mcp-server.ts"
-      - "polyfills/events/codex/src/codex-config.ts"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/workflows/t3-events-test.yml"
-  pull_request:
-    paths:
-      - "polyfills/events/t3/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/codex/src/mcp-server.ts"
-      - "polyfills/events/codex/src/codex-config.ts"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/workflows/t3-events-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -58,6 +28,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -68,8 +39,6 @@ jobs:
         working-directory: polyfills/events/codex
       - run: npm ci
       - run: npm run typecheck
-      - name: Third-party notices for the bundle are up to date
-        run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/server.ts --check
       - name: The real t3, in a throwaway home
         run: |
           mkdir -p "$RUNNER_TEMP/t3"
@@ -83,6 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - name: Start plugin/dist/server.js on Node 20 as in a T3 Code thread, and list its tools
         run: |
           curl -fsSL https://nodejs.org/dist/v20.18.0/node-v20.18.0-linux-x64.tar.xz | tar -xJ -C "$RUNNER_TEMP"

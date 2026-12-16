@@ -1,44 +1,6 @@
-# The Server Cards polyfill for Pi (polyfills/server-cards/pi, extension
-# mcp-server-cards), on any change in its folder or in the shared Server Cards
-# modules it bundles (polyfills/server-cards/claude-code/mod/hooks):
-# - its tests: the adapter's checks and wording, the network bounds, and a real
-#   Pi (the release in its devDependencies, with its own agent directory and
-#   home, and a scripted stand-in model) adding a server with pi mcp add after
-#   the user says yes, and writing nothing after a no or where nobody can be
-#   asked; the committed bundle; with a typecheck, on Linux and macOS.
-
 name: "mcp-server-cards (Pi): tests"
 
-on:
-  push:
-    branches: ["**"]
-    paths:
-      - "polyfills/server-cards/pi/**"
-      - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/**"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/pi/**"
-      - "tools/bundle-notices.mjs"
-      - "polyfills/server-cards/claude-code/mod/tests/**"
-      - "polyfills/server-cards/codex/test/testing.ts"
-      - ".github/workflows/pi-server-cards-test.yml"
-  # Pull requests from forks; a branch of this repository is checked by its
-  # pushes (see each job's `if`), so each change runs once.
-  pull_request:
-    paths:
-      - "polyfills/server-cards/pi/**"
-      - "polyfills/server-cards/claude-code/mod/hooks/**"
-      - "polyfills/server-cards/codex/src/**"
-      - "examples/plugin-with-polyfill/**"
-      - "polyfills/events/core/src/bundle/**"
-      - "polyfills/events/core/src/upstream.ts"
-      - "polyfills/events/pi/**"
-      - "tools/bundle-notices.mjs"
-      - "polyfills/server-cards/claude-code/mod/tests/**"
-      - "polyfills/server-cards/codex/test/testing.ts"
-      - ".github/workflows/pi-server-cards-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -62,6 +24,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
@@ -69,6 +32,4 @@ jobs:
       - run: npm ci
         working-directory: polyfills/events/pi
       - run: npm run typecheck
-      - name: Check third-party notices for the bundled copy
-        run: node ../../../tools/bundle-notices.mjs . --plugin bundle --entry src/bundled.ts --bundle bundled.js --check
       - run: npm test

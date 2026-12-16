@@ -1,0 +1,377 @@
+name: Distribution
+
+on:
+  push:
+    branches-ignore: [main, media]
+  pull_request:
+    branches: [source]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribution-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/source' }}
+
+jobs:
+  build:
+    if: >-
+      github.ref != 'refs/heads/main' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.3
+      - name: Install the pinned Muse CLI
+        run: |
+          mkdir "$RUNNER_TEMP/muse-bin"
+          curl --fail --location --retry 2 'https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.25-R9361.1&file=muse-x86-linux' -o "$RUNNER_TEMP/muse-bin/muse"
+          echo "c1b728fb9732503c5e1869e3ad2f2c9bdb5b2638fb4cf398d6e2c46aa6d8f94a  $RUNNER_TEMP/muse-bin/muse" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/muse-bin/muse"
+          echo "$RUNNER_TEMP/muse-bin" >> "$GITHUB_PATH"
+      - name: Build Git installs and publisher bundles
+        run: |
+          node tools/distribution/build.mjs --install
+          node tools/distribution/verify.mjs
+          node tools/distribution/runtime.mjs pack "$RUNNER_TEMP/runtime.bundle"
+      - id: plan
+        name: Select tests from the changes since the last deployment
+        run: |
+          node tools/distribution/runtime.mjs restore "$RUNNER_TEMP/runtime.bundle"
+          node tools/distribution/verify.mjs --upgrade
+          node --test tools/distribution/test.mjs
+          echo "suites=$(node tools/distribution/select.mjs)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: agentpolyfill-runtime
+          path: ${{ runner.temp }}/runtime.bundle
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  a2a-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'a2a-test')
+    uses: ./.github/workflows/a2a-test.yml
+
+  antigravity-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'antigravity-files-test')
+    uses: ./.github/workflows/antigravity-files-test.yml
+
+  antigravity-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'antigravity-test')
+    uses: ./.github/workflows/antigravity-test.yml
+
+  ard-discovery-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'ard-discovery-test')
+    uses: ./.github/workflows/ard-discovery-test.yml
+
+  ci:
+    needs: build
+    uses: ./.github/workflows/ci.yml
+
+  codex-ard-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-ard-test')
+    uses: ./.github/workflows/codex-ard-test.yml
+
+  codex-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-events-test')
+    uses: ./.github/workflows/codex-events-test.yml
+
+  codex-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-files-test')
+    uses: ./.github/workflows/codex-files-test.yml
+
+  codex-server-cards-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-server-cards-test')
+    uses: ./.github/workflows/codex-server-cards-test.yml
+
+  codex-skills-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-skills-test')
+    uses: ./.github/workflows/codex-skills-test.yml
+
+  codex-tasks-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'codex-tasks-test')
+    uses: ./.github/workflows/codex-tasks-test.yml
+
+  copilot-ard-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'copilot-ard-test')
+    uses: ./.github/workflows/copilot-ard-test.yml
+
+  copilot-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'copilot-events-test')
+    uses: ./.github/workflows/copilot-events-test.yml
+
+  copilot-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'copilot-files-test')
+    uses: ./.github/workflows/copilot-files-test.yml
+
+  copilot-server-cards-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'copilot-server-cards-test')
+    uses: ./.github/workflows/copilot-server-cards-test.yml
+
+  formal-verification:
+    needs: build
+    uses: ./.github/workflows/formal-verification.yml
+
+  grok-bot-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'grok-bot-events-test')
+    uses: ./.github/workflows/grok-bot-events-test.yml
+
+  grok-bot-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'grok-bot-test')
+    uses: ./.github/workflows/grok-bot-test.yml
+
+  hermes-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'hermes-test')
+    uses: ./.github/workflows/hermes-test.yml
+
+  host-kit-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'host-kit-test')
+    uses: ./.github/workflows/host-kit-test.yml
+
+  mcp-apps-cli-release:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'mcp-apps-cli-release')
+    uses: ./.github/workflows/mcp-apps-cli-release.yml
+    with:
+      candidate: true
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+      attestations: write
+    secrets:
+      MACOS_CERTIFICATE_P12: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.MACOS_CERTIFICATE_P12 || '' }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+      MACOS_SIGNING_IDENTITY: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.MACOS_SIGNING_IDENTITY || '' }}
+      APPLE_NOTARY_KEY_P8: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.APPLE_NOTARY_KEY_P8 || '' }}
+      APPLE_NOTARY_KEY_ID: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.APPLE_NOTARY_KEY_ID || '' }}
+      APPLE_NOTARY_ISSUER: ${{ github.ref == 'refs/heads/source' && github.event_name == 'push' && secrets.APPLE_NOTARY_ISSUER || '' }}
+
+  mcp-apps-cli-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'mcp-apps-cli-test')
+    uses: ./.github/workflows/mcp-apps-cli-test.yml
+
+  mcp-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'mcp-events-test')
+    uses: ./.github/workflows/mcp-events-test.yml
+
+  mcp-server-cards-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'mcp-server-cards-test')
+    uses: ./.github/workflows/mcp-server-cards-test.yml
+
+  messages-apps-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'messages-apps-test')
+    uses: ./.github/workflows/messages-apps-test.yml
+
+  muse-code-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'muse-code-test')
+    uses: ./.github/workflows/muse-code-test.yml
+
+  muse-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'muse-files-test')
+    uses: ./.github/workflows/muse-files-test.yml
+
+  opencode-ard-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'opencode-ard-test')
+    uses: ./.github/workflows/opencode-ard-test.yml
+
+  opencode-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'opencode-events-test')
+    uses: ./.github/workflows/opencode-events-test.yml
+
+  opencode-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'opencode-files-test')
+    uses: ./.github/workflows/opencode-files-test.yml
+
+  opencode-server-cards-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'opencode-server-cards-test')
+    uses: ./.github/workflows/opencode-server-cards-test.yml
+
+  opencode-skills-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'opencode-skills-test')
+    uses: ./.github/workflows/opencode-skills-test.yml
+
+  pi-apps-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-apps-test')
+    uses: ./.github/workflows/pi-apps-test.yml
+
+  pi-ard-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-ard-test')
+    uses: ./.github/workflows/pi-ard-test.yml
+
+  pi-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-events-test')
+    uses: ./.github/workflows/pi-events-test.yml
+
+  pi-files-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-files-test')
+    uses: ./.github/workflows/pi-files-test.yml
+
+  pi-server-cards-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-server-cards-test')
+    uses: ./.github/workflows/pi-server-cards-test.yml
+
+  pi-skills-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-skills-test')
+    uses: ./.github/workflows/pi-skills-test.yml
+
+  pi-tasks-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'pi-tasks-test')
+    uses: ./.github/workflows/pi-tasks-test.yml
+
+  plugin-with-polyfill-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'plugin-with-polyfill-test')
+    uses: ./.github/workflows/plugin-with-polyfill-test.yml
+
+  site:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'site')
+    uses: ./.github/workflows/site.yml
+
+  t3-events-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 't3-events-test')
+    uses: ./.github/workflows/t3-events-test.yml
+
+  tasks-host-test:
+    needs: build
+    if: contains(fromJSON(needs.build.outputs.suites), 'tasks-host-test')
+    uses: ./.github/workflows/tasks-host-test.yml
+
+  promote:
+    needs:
+      - build
+      - a2a-test
+      - antigravity-files-test
+      - antigravity-test
+      - ard-discovery-test
+      - ci
+      - codex-ard-test
+      - codex-events-test
+      - codex-files-test
+      - codex-server-cards-test
+      - codex-skills-test
+      - codex-tasks-test
+      - copilot-ard-test
+      - copilot-events-test
+      - copilot-files-test
+      - copilot-server-cards-test
+      - formal-verification
+      - grok-bot-events-test
+      - grok-bot-test
+      - hermes-test
+      - host-kit-test
+      - mcp-apps-cli-release
+      - mcp-apps-cli-test
+      - mcp-events-test
+      - mcp-server-cards-test
+      - messages-apps-test
+      - muse-code-test
+      - muse-files-test
+      - opencode-ard-test
+      - opencode-events-test
+      - opencode-files-test
+      - opencode-server-cards-test
+      - opencode-skills-test
+      - pi-apps-test
+      - pi-ard-test
+      - pi-events-test
+      - pi-files-test
+      - pi-server-cards-test
+      - pi-skills-test
+      - pi-tasks-test
+      - plugin-with-polyfill-test
+      - site
+      - t3-events-test
+      - tasks-host-test
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/source' && github.repository == 'idosal/AgentPolyfill' &&
+      needs.build.result == 'success' && needs.ci.result == 'success' &&
+      needs.formal-verification.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - uses: ./.github/actions/use-runtime
+      - name: Publish the tested tree to the existing Git install branch
+        run: node tools/distribution/runtime.mjs promote
+
+  publish-pi:
+    needs: [promote, pi-apps-test]
+    if: >-
+      !cancelled() && needs.promote.result == 'success' && needs.pi-apps-test.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: ./.github/actions/use-runtime
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: terminal-apps-*
+          merge-multiple: true
+          path: archives
+      - name: Publish the Pi Git package and platform archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash polyfills/apps/pi/package/publish.sh archives

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -47,10 +46,7 @@ function stubFolders(root: string) {
         .filter(name => /(?:^|\/)skills-served-[^/]+$/.test(name)).map(name => join(base, name));
 }
 
-test('the installed Skills copy matches the build, marker and full adapter version', t => {
-    const out = setup(t);
-    execFileSync(process.execPath, [join(adapter, 'build.mjs'), out], { stdio: 'ignore' });
-    assert.deepEqual(readFileSync(join(out, 'bundled.js')), readFileSync(join(adapter, 'bundle/bundled.js')));
+test('the installed copy and its version match the manifest', () => {
     const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 'utf8'));
     assert.deepEqual(JSON.parse(readFileSync(join(adapter, 'bundle/version.json'), 'utf8')), { name: 'mcp-skills-pi', version: manifest.version });
     assert.equal(manifest.version, JSON.parse(readFileSync(join(adapter, 'extension/package.json'), 'utf8')).version);

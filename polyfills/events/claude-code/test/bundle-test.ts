@@ -13,19 +13,8 @@ import { MOD, ROOT, temp, waitFor } from './harness.ts';
 
 const names = ['claims.js', 'helper.js', 'package.json'];
 
-test('committed bundles are byte-identical to a fresh build', () => {
-    const dir = temp('mcp-events-build-');
-    try {
-        const result = spawnSync(process.execPath, [join(ROOT, 'build.mjs'), dir], { encoding: 'utf8', timeout: 30000 });
-        assert.equal(result.status, 0, result.stderr);
-        assert.deepEqual(readdirSync(join(MOD, 'dist')).sort(), names, 'mod/dist/ holds just the helper bundle, without a sourcemap, and what says it is an ES module');
-        assert.deepEqual(readdirSync(dir).sort(), names);
-        for (const name of names) {
-            assert.ok(readFileSync(join(dir, name)).equals(readFileSync(join(MOD, 'dist', name))), `${name} is stale: run npm run build`);
-        }
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
+test('the distribution contains only the expected helper files', () => {
+    assert.deepEqual(readdirSync(join(MOD, 'dist')).sort(), names, 'mod/dist/ holds just the helper bundle, without a sourcemap, and what says it is an ES module');
 });
 
 test('a copied mod without node_modules runs the helper its hooks module starts', { timeout: 30000 }, async () => {

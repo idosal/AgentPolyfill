@@ -3,7 +3,6 @@
 // are tested in the Claude Code form (mod/tests/registry.test.ts) against the same code.
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -20,9 +19,8 @@ test('the plugin ships with no registry', () => {
   assert.equal(B.registrySetting({}), '')
 })
 
-test('the bundle is a V2 plugin, and what the sources build', () => {
+test('the installed bundle is a V2 plugin', () => {
   assert.equal(B.default.id, 'ard-discovery')
-  execFileSync(process.execPath, [join(ROOT, 'build.mjs'), '--check'], { cwd: ROOT, stdio: 'pipe' })
 })
 
 test('a query or registry holding a hidden character is refused: tag characters, a blank Braille pattern, a zero-width joiner', () => {

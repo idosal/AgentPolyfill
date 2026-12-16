@@ -13,9 +13,7 @@ const manifest = JSON.parse(readFileSync(join(adapter, 'bundle-manifest.json'), 
 const name = 'ard_copy_discover'
 const schema = 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json'
 
-test('the shipped launcher matches the build and the release marker matches both native capabilities', () => {
-  const result = spawnSync(process.execPath, ['build.mjs', '--copy', '--check'], { cwd: adapter, encoding: 'utf8' })
-  assert.equal(result.status, 0, result.stderr)
+test('the release marker matches both native capabilities', () => {
   const marker = JSON.parse(readFileSync(join(adapter, manifest.files.find(f => f.to === 'version.json').from), 'utf8'))
   assert.equal(manifest.folder, 'lib/ard')
   assert.deepEqual(manifest.settings, { ask: false, lists: { origins: { max: 64, kind: 'origin' } }, required: ['origins'] })

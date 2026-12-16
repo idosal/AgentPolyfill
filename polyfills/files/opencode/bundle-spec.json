@@ -1,0 +1,51 @@
+{
+  "extension": "files",
+  "host": "opencode",
+  "version": "0.1.0",
+  "folder": "vendor/files",
+  "files": [
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    },
+    {
+      "from": "bundle/bundled.mjs",
+      "to": "bundled.mjs"
+    },
+    {
+      "from": "bundle/terminal.mjs",
+      "to": "terminal.mjs"
+    },
+    {
+      "from": "bundle/version.json",
+      "to": "version.json"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    }
+  ],
+  "entry": {
+    "package": "package.json",
+    "argument": "{owner}",
+    "modules": [
+      {
+        "export": ".",
+        "fallback": "main",
+        "file": "{folder}/owner-server.mjs",
+        "module": "{folder}/bundled.mjs",
+        "factory": "withFiles"
+      },
+      {
+        "export": "./tui",
+        "file": "{folder}/owner-terminal.mjs",
+        "module": "{folder}/terminal.mjs",
+        "factory": "withFilesTerminal"
+      }
+    ]
+  }
+}

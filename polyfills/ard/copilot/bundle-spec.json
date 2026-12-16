@@ -1,0 +1,80 @@
+{
+  "extension": "ard",
+  "host": "copilot",
+  "version": "0.1.2",
+  "folder": "lib/ard",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs"
+    },
+    {
+      "from": "bundle/choice.mjs",
+      "to": "choice.mjs"
+    },
+    {
+      "from": "bundle/release.json",
+      "to": "release.json"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt"
+    },
+    {
+      "from": "bundle/README.md",
+      "to": "README.md"
+    }
+  ],
+  "entry": {
+    "copilotServers": {
+      "{owner}-ard": {
+        "type": "local",
+        "command": "node",
+        "args": [
+          "${PLUGIN_ROOT}/{folder}/server.mjs",
+          "--bundled"
+        ],
+        "tools": [
+          "*"
+        ]
+      }
+    },
+    "copilotHooks": {
+      "sessionStart": [
+        {
+          "type": "command",
+          "bash": "node \"$AGENTPOLYFILL_ARD_COPY/server.mjs\" --session-context",
+          "powershell": "node (Join-Path $env:AGENTPOLYFILL_ARD_COPY 'server.mjs') --session-context",
+          "env": {
+            "AGENTPOLYFILL_ARD_COPY": "${PLUGIN_ROOT}/{folder}"
+          },
+          "timeoutSec": 15
+        }
+      ]
+    }
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-darwin-arm64",
+    "sha256": "7ac12923f73c3e3fccb5d944c3dc0aafc032045d275a877337e3d0278b0bc116",
+    "size": 8548864
+  },
+  {
+    "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-darwin-x64",
+    "sha256": "03b36c8b4efd1586aecdfd80a8a023e9b54f061c343655902b199b83ab190161",
+    "size": 10291632
+  },
+  {
+    "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-linux-x64",
+    "sha256": "0df8429b7abb80e23c005dd3e0c6d2cfa1444227839fd6e79ea05a48aec1c8fa",
+    "size": 10916560
+  },
+  {
+    "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-linux-arm64",
+    "sha256": "dcbdd940b0a5a551c9093238467e9b94c83bb6f1bc9c050b04b2b0ee97cd98bf",
+    "size": 8781992
+  },
+  {
+    "url": "https://github.com/idosal/AgentPolyfill/releases/download/mcp-apps-cli-v0.1.9/mcp-apps-cli-helper-win32-x64.exe",
+    "sha256": "15746df6a8d24d40d498a1a09d71f9be8110f9417e4cdc9626f904a34d25ab38",
+    "size": 6666240
+  }
+]

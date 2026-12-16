@@ -1,32 +1,6 @@
 name: "mcp-events for Grok Bot"
 
-on:
-  push:
-    paths:
-      - "polyfills/events/grok-bot/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/muse/src/poll.ts"
-      - "polyfills/skills/grok-bot/owner-login/**"
-      - "tools/muse-grok/runtime.ts"
-      - "tools/muse-grok/config.ts"
-      - "polyfills/server-cards/codex/src/mcp.ts"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "polyfills/events/claude-code/mod/relay/src/limits.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/workflows/grok-bot-events-test.yml"
-  pull_request:
-    paths:
-      - "polyfills/events/grok-bot/**"
-      - "polyfills/events/core/**"
-      - "polyfills/events/muse/src/poll.ts"
-      - "polyfills/skills/grok-bot/owner-login/**"
-      - "tools/muse-grok/runtime.ts"
-      - "tools/muse-grok/config.ts"
-      - "polyfills/server-cards/codex/src/mcp.ts"
-      - "polyfills/events/claude-code/test/fixture-events-server.ts"
-      - "polyfills/events/claude-code/mod/relay/src/limits.ts"
-      - "tools/bundle-notices.mjs"
-      - ".github/workflows/grok-bot-events-test.yml"
+on: workflow_call
 
 permissions:
   contents: read
@@ -40,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 22
@@ -49,9 +24,6 @@ jobs:
       - run: npm ci --ignore-scripts
         working-directory: polyfills/skills/grok-bot/owner-login
       - run: npm test
-      - run: node build.mjs --check
-      - run: node ../../../tools/bundle-notices.mjs . --plugin plugin --entry src/cli.mjs --bundle dist/bridge.mjs --check
-      - run: node ../../../tools/bundle-notices.mjs . --plugin . --entry src/cli.mjs --bundle dist/watch.mjs --check
       - run: npm ci && npm run typecheck && npm test
         working-directory: polyfills/events/grok-bot/worker
   cloud:
@@ -61,6 +33,7 @@ jobs:
         working-directory: polyfills/events/grok-bot/cloud
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: ./.github/actions/use-runtime
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 22

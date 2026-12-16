@@ -1,0 +1,55 @@
+{
+  "extension": "ard",
+  "host": "codex",
+  "version": "0.1.5",
+  "folder": "lib/ard",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js" },
+    { "from": "bundle/package.json", "to": "package.json" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" },
+    { "from": "bundle/README.md", "to": "README.md" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-ard": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "ARD_DISCOVERY_DISABLED",
+          "CODEX_CLI_PATH"
+        ],
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "ard-discovery"
+    ]
+  },
+  "settings": {
+    "ask": true,
+    "fixed": [
+      "ask"
+    ],
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      },
+      "registries": {
+        "max": 3,
+        "kind": "url"
+      }
+    },
+    "requiredAny": [
+      "origins",
+      "registries"
+    ]
+  }
+}

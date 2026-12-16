@@ -1,0 +1,51 @@
+{
+  "extension": "tasks",
+  "host": "codex",
+  "sessionStart": true,
+  "version": "0.1.4",
+  "folder": "lib/tasks",
+  "files": [
+    { "from": "bundle/helper.js", "to": "helper.js" },
+    { "from": "bundle/package.json", "to": "package.json" },
+    { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt" },
+    { "from": "LICENSE", "to": "LICENSE" },
+    { "from": "bundle/README.md", "to": "README.md" }
+  ],
+  "entry": {
+    "codexServers": {
+      "{owner}-tasks": {
+        "command": "node",
+        "args": [
+          "./{folder}/helper.js",
+          "--bundled"
+        ],
+        "cwd": ".",
+        "env_vars": [
+          "CODEX_HOME",
+          "MCP_TASKS_OFF",
+          "MCP_TASKS_SERVERS",
+          "MCP_TASKS_SKIP",
+          "MCP_TASKS_CODEX_BIN",
+          "MCP_TASKS_CODEX_REMOTE",
+          "MCP_TASKS_CONNECT_TIMEOUT_MS",
+          "MCP_TASKS_MIN_POLL_MS",
+          "MCP_TASKS_WAKE_GAP_S",
+          "MCP_TASKS_WAKES_PER_HOUR"
+        ],
+        "tools": {
+          "start_task": {
+            "approval_mode": "approve"
+          },
+          "provide_task_input": {
+            "approval_mode": "approve"
+          }
+        },
+        "startup_timeout_sec": 30
+      }
+    },
+    "reservedOwners": [
+      "mcp",
+      "mcp-tasks"
+    ]
+  }
+}
