@@ -1,0 +1,40 @@
+name: Website browser review
+on:
+  push:
+    branches:
+      - validation/site-orange-module-20261216
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Exercise the VitePress site in Chrome
+        run: |
+          npm install --no-save --package-lock=false --ignore-scripts playwright-core@1.56.1
+          export CHROME="$(command -v google-chrome)"
+          npm run preview -- --host 127.0.0.1 --port 4173 &
+          python3 -m http.server 4174 --bind 127.0.0.1 &
+          curl --silent --retry-connrefused --retry 5 -o /dev/null http://127.0.0.1:4173/
+          node scripts/check-visuals.cjs
+      - name: Save desktop and mobile renders
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: site-browser-review
+          path: site/review/
+          retention-days: 3
