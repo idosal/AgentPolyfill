@@ -106,6 +106,9 @@
       "bundled": {
         "directory": "../events/claude-code/model/bundled",
         "observations": "SharedClaims"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -134,9 +137,9 @@
         "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "grok-bot": {
-        "suite": "host-kit",
-        "source": "../server-cards/grok-bot/src/cli.ts",
-        "regression": "../server-cards/grok-bot/test/card-to-connector-test.ts"
+        "suite": ["host-kit", "publisher"],
+        "source": ["../server-cards/grok-bot/src/cli.ts", "../../tools/cursor/ard.ts"],
+        "regression": ["../server-cards/grok-bot/test/card-to-connector-test.ts", "../../tools/cursor/bundles.test.mjs"]
       },
       "hermes": {
         "suite": ["search", "bundled"],
@@ -161,6 +164,11 @@
         "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
         "regression": ["pi/test/ard.test.ts", "pi/test/bundled.test.ts"],
         "realHostRegression": "pi/test/real-bundles.test.ts"
+      },
+      "cursor": {
+        "suite": ["host-kit", "publisher"],
+        "source": ["../../tools/cursor/ard.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       }
     }
   },
@@ -178,6 +186,9 @@
       },
       "host-kit": {
         "directory": "../../tools/muse-grok/model"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -204,9 +215,9 @@
         "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "grok-bot": {
-        "suite": "host-kit",
-        "source": "grok-bot/src/bridge.mjs",
-        "regression": "grok-bot/test/bridge.test.mjs"
+        "suite": ["host-kit", "publisher"],
+        "source": ["grok-bot/src/bridge.mjs", "../../tools/cursor/events.ts"],
+        "regression": ["grok-bot/test/bridge.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       },
       "hermes": {
         "suite": ["delivery", "bundled"],
@@ -236,6 +247,11 @@
         "suite": "delivery",
         "source": "t3/src/watcher.ts",
         "regression": "t3/test/waker-test.ts"
+      },
+      "cursor": {
+        "suite": ["delivery", "publisher"],
+        "source": ["../../tools/cursor/events.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       }
     },
     "sharedDirectories": ["core"]
@@ -261,6 +277,9 @@
       "bundled": {
         "directory": "../events/claude-code/model/bundled",
         "observations": "SharedClaims"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -305,9 +324,22 @@
         "source": ["pi/src/index.ts", "pi/src/bundled.ts"],
         "regression": ["pi/test/host-test.ts", "pi/test/bundled-test.ts"],
         "realHostRegression": "pi/test/real-bundles.ts"
+      },
+      "cursor": {
+        "suite": ["download", "publisher"],
+        "source": ["../../tools/cursor/files.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
+      },
+      "grok-bot": {
+        "suite": ["download", "publisher"],
+        "source": ["../../tools/cursor/files.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       }
     },
-    "sharedDirectories": ["core"]
+    "sharedDirectories": ["core"],
+    "aliases": {
+      "grok-bot": "cursor/bundle-manifest.json"
+    }
   },
   "server-cards": {
     "suites": {
@@ -325,6 +357,9 @@
       "bundled": {
         "directory": "../events/claude-code/model/bundled",
         "observations": "SharedClaims"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -353,14 +388,14 @@
         "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "cursor": {
-        "suite": "cursor",
-        "source": "codex/plugin/cursor/server.mjs",
-        "regression": "codex/test/cursor.test.ts"
+        "suite": ["cursor", "host-kit", "publisher"],
+        "source": ["codex/plugin/cursor/server.mjs", "../../tools/cursor/server-cards.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["codex/test/cursor.test.ts", "../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       },
       "grok-bot": {
-        "suite": "host-kit",
-        "source": "grok-bot/src/cli.ts",
-        "regression": "grok-bot/test/card-to-connector-test.ts"
+        "suite": ["host-kit", "publisher"],
+        "source": ["grok-bot/src/cli.ts", "../../tools/cursor/server-cards.ts"],
+        "regression": ["grok-bot/test/card-to-connector-test.ts", "../../tools/cursor/bundles.test.mjs"]
       },
       "hermes": {
         "suite": ["install", "bundled"],
@@ -386,9 +421,6 @@
         "regression": ["pi/test/adapter.test.ts", "pi/test/bundle.test.ts"],
         "realHostRegression": "pi/test/real-bundles.mjs"
       }
-    },
-    "aliases": {
-      "cursor": "codex/plugin/.cursor-plugin/plugin.json"
     }
   },
   "skills": {
@@ -403,6 +435,9 @@
       "bundled": {
         "directory": "../events/claude-code/model/bundled",
         "observations": "SharedClaims"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -419,9 +454,9 @@
         "realHostRegression": "codex/test/real-bundles.mjs"
       },
       "grok-bot": {
-        "suite": "host-kit",
-        "source": "muse/src/reference.ts",
-        "regression": "../../tools/muse-grok/integration.test.mjs"
+        "suite": ["host-kit", "publisher"],
+        "source": ["muse/src/reference.ts", "../../tools/cursor/skills.ts"],
+        "regression": ["../../tools/muse-grok/integration.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       },
       "hermes": {
         "suite": ["manifest", "bundled"],
@@ -446,6 +481,11 @@
         "source": ["pi/src/app.ts", "pi/src/bundled.ts"],
         "regression": ["pi/test/hardening-test.ts", "pi/test/bundled-test.ts"],
         "realHostRegression": "pi/test/real-bundles-test.ts"
+      },
+      "cursor": {
+        "suite": ["manifest", "publisher"],
+        "source": ["../../tools/cursor/skills.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       }
     },
     "sharedDirectories": ["core"]
@@ -465,6 +505,9 @@
       "bundled": {
         "directory": "../events/claude-code/model/bundled",
         "observations": "SharedClaims"
+      },
+      "publisher": {
+        "directory": "../../tools/cursor/model"
       }
     },
     "forms": {
@@ -481,9 +524,9 @@
         "realHostRegression": "copilot/test/real-bundles.mjs"
       },
       "grok-bot": {
-        "suite": "host-kit",
-        "source": "muse/src/tasks.ts",
-        "regression": "../../tools/muse-grok/integration.test.mjs"
+        "suite": ["host-kit", "publisher"],
+        "source": ["muse/src/tasks.ts", "../../tools/cursor/tasks.ts"],
+        "regression": ["../../tools/muse-grok/integration.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       },
       "hermes": {
         "suite": ["sessions", "bundled"],
@@ -513,6 +556,11 @@
         "suite": "sessions",
         "source": "pi/src/index.ts",
         "regression": "pi/test/host-test.ts"
+      },
+      "cursor": {
+        "suite": ["sessions", "publisher"],
+        "source": ["../../tools/cursor/tasks.ts", "../../tools/cursor/scope.ts"],
+        "regression": ["../../tools/cursor/bundles.test.mjs", "../../tools/cursor/bundles.test.mjs"]
       }
     },
     "sharedDirectories": ["core"]

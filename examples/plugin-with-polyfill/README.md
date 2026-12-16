@@ -20,7 +20,7 @@ npx agentpolyfill add events
 | `help` | Show the hosts, polyfills and options. |
 | `version` | Print the package version. |
 
-Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. Each choice lists the hosts it applies to in your plugin. Files is available for Codex, Copilot CLI, Pi, OpenCode, Hermes, Antigravity and Muse Code. You see the command for your choices before you confirm.
+Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. Each choice lists the hosts it applies to in your plugin. Files is available for Codex, Copilot CLI, Pi, OpenCode, Hermes, Antigravity, Muse Code and Cursor / Grok Build. You see the command for your choices before you confirm.
 
 A run with no arguments offers the same guide on first setup and refreshes a configured plugin. For scripts and CI, name the polyfills on the command line. Use `--no-input` to turn off questions.
 
@@ -34,6 +34,30 @@ the active profile.
 
 Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) for the host manifests and setup options. The [command's folder](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill) in the repository also has an example plugin for each host.
 
+
+## Try a Cursor or Grok Build plugin
+
+From this checkout, stage the [Orchard example](cursor) in a new folder.
+It runs a local sample server and bundles Skills, Tasks, Events, Files,
+Server Cards and ARD. Use Node.js 22.13 or later.
+
+```sh
+node tools/cursor/stage.mjs /tmp/orchard-marketplace
+node /tmp/orchard-marketplace/smoke.mjs
+node --test tools/cursor/bundles.test.mjs
+```
+
+In **Customize → Browse Marketplace → Add Marketplace**, import that
+folder from disk. Install `ap-orchard-demo` for yourself. Ask for the
+planting guide, the first harvest event and the result of the harvest job.
+Expect “Plant in the spring.”, event `e1` and `19 apples`. Uninstall the demo
+and remove the Ap Orchard Test marketplace afterward.
+
+For your own plugin use `--host cursor` or `--host grok-bot` with the checkout
+CLI. [The author guide](../../site/guide/plugin-authors.md#cursor-grok-build-and-grok-bot)
+covers server declarations, allowed jobs and origins. Grok Bot cloud loading
+is experimental. A connected local marketplace entry did not expose tools
+to the test Bot.
 
 ## Choose bundles from server capabilities
 
@@ -114,7 +138,7 @@ place. Review the preview before pruning. An incomplete probe can still
 confirm a family, but cannot rule out any families for that server.
 
 The installer can read local declarations for Claude Code, Codex, Copilot CLI,
-Antigravity, Hermes and Muse Code. For Pi, OpenCode or servers registered in
+Antigravity, Hermes, Cursor / Grok Bot and Muse Code. For Pi, OpenCode or servers registered in
 code, give it a development file inside the plugin. This replaces the set of
 commands to probe. Keep the same server names you register at runtime.
 
@@ -245,7 +269,7 @@ on the chosen hosts. You can also name the families to install. Include
 explicitly. Existing copies stay installed until you remove them.
 
 Bundled adapters on Antigravity, Claude Code, Codex, Copilot CLI, Hermes,
-Muse, OpenCode and Pi skip servers that explicitly omit the relevant extension.
+Muse, Cursor / Grok Bot, OpenCode and Pi skip servers that explicitly omit the relevant extension.
 Use the local server name from the publisher's manifest, before the host adds
 a prefix. On Codex, if every declared server explicitly omits Events, Skills,
 Tasks or Files, setup keeps that family's assets and omits its default launcher

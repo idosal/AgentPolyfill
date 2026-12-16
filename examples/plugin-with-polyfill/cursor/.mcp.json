@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "orchard": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/publisher.mjs"]
+    }
+  }
+}

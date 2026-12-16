@@ -1,0 +1,3 @@
+Third-party software bundled into bundle/server.mjs
+
+None. This bundle holds no npm package, and every file in it is part of AgentPolyfill.
