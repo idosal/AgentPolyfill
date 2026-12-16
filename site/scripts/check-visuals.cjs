@@ -50,7 +50,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.locator('.ap-launch .play').waitFor()
     await page.locator('.drawing img').evaluate(img=>img.decode())
     assert.equal((await page.locator('#hero-title').textContent()).trim(), 'Use the latest agentic protocols wherever your users are.')
-    for (const [w,h,name] of [[1920,1080],[1586,992,'match'],[1440,900,'desktop'],[1440,760,'wide'],[1384,865],[1383,864],[1366,768],[1280,720,'laptop'],[1260,787],[1024,768,'small'],[1024,600],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[820,720],[768,960],[768,768],[600,900,'smaller'],[430,840],[420,828,'phone'],[414,736],[393,852],[390,844,'mobile'],[390,724,'short'],[375,740,'reference'],[375,667,'se'],[360,740],[360,640],[320,568,'compact']]){
+    for (const [w,h,name] of [[1920,1080],[1586,992,'match'],[1440,900,'desktop'],[1440,760,'wide'],[1384,865],[1383,864],[1366,768],[1280,720,'laptop'],[1260,787],[1024,768,'small'],[1024,600],[960,700,'narrow'],[900,780,'mid'],[820,1080,'tablet'],[820,720,'tablet-wide'],[844,390,'landscape'],[740,375],[667,375,'landscape-se'],[568,320,'landscape-compact'],[768,960],[768,768],[600,900,'smaller'],[480,800],[430,840],[420,828,'phone'],[414,736],[393,852],[390,844,'mobile'],[390,724,'short'],[375,740,'reference'],[375,667,'se'],[360,740],[360,640],[320,568,'compact']]){
       await size(w,h)
       const fit = await page.evaluate(()=>{
         const box = s=>document.querySelector(s).getBoundingClientRect()
@@ -77,6 +77,16 @@ const verify = (value,message) => { if(!value) problems.push(message) }
       console.log('order',w,h,JSON.stringify(fit))
       verify(fit.clear && fit.facts && fit.copyVisible,'diagram or facts do not fit at '+w+' '+JSON.stringify(fit))
       if(name)await capture(name,['desktop','mobile','compact'].includes(name))
+      const agentFit=await page.evaluate(async()=>{
+        document.querySelector('#install-mode-install').click()
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
+        const box = s=>document.querySelector(s).getBoundingClientRect()
+        const res={button:Math.round(box('#install-panel-install button').bottom),control:Math.round(box('#install-panel-install select').bottom),command:Math.round(box('#install-panel-install .ap-cmd').bottom)}
+        document.querySelector('#install-mode-bundle').click()
+        return res
+      })
+      console.log('agent-place',w,h,JSON.stringify(agentFit))
+      verify(agentFit.button<=h && (h<400 || agentFit.control<=h), 'agent copy or picker below fold at '+w+'x'+h)
     }
     await size(390,844)
     await page.locator('.VPNavBarHamburger').click()

@@ -155,7 +155,7 @@ h1 span { color: var(--ap-safety); }
 @media (min-width: 900px) and (max-width: 1199px) {
   .agents a { font-size: max(16px,1.66cqw); }
 }
-@media (max-width: 899px) {
+@media (max-width: 899px) and (orientation: portrait), (max-width: 559px) {
   .hero {
     display: flex;
     flex-direction: column;
@@ -172,13 +172,12 @@ h1 span { color: var(--ap-safety); }
   }
   .intro p {
     margin: clamp(10px, 1.5svh, 16px) 0 0;
-    max-width: none;
-    font-size: clamp(16px, 4.4cqw, 23px);
+    font-size: clamp(16px, 4.6cqw, 23px);
     line-height: 1.32;
-    text-wrap: balance;
   }
   .assembly {
-    width: clamp(220px, 120svh - 580px, min(110cqw, 690px));
+    /* Reserve room for setup even with mobile browser controls visible. */
+    width: clamp(190px, 120svh - 565px, 110cqw);
     margin-block: 1svh;
   }
   .ap-home .ap-install {
@@ -188,11 +187,27 @@ h1 span { color: var(--ap-safety); }
   .datum { width: 10px; }
   .nw, .ne { display: none; }
   .sw { bottom: 18px; left: 5%; }
+}
+@media (max-width: 899px) {
   .agents { grid-template-columns: repeat(3,1fr); margin: 0 3%; padding: 12px 0; row-gap: 8px; }
   .agents a { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
   .agents a:nth-child(4)::before { display: none; }
   .agents a + a::before { height: 60%; }
   .resources { margin: 0 5% 32px; }
+}
+@media (min-width: 480px) and (max-width: 899px) {
+  .assembly { width: clamp(190px, 120svh - 655px, min(100cqw, 690px)); }
+}
+@media (min-width: 560px) and (max-width: 899px) and (orientation: landscape) {
+  .intro { padding-block: 2.4cqw; }
+  h1 { font-size: min(4.85cqw, 8.5svh); }
+  .intro p { font-size: clamp(14px, 2.1cqw, 18px); }
+  .assembly { width: min(100%, max(190px, 132svh - 265px)); }
+  .datum { display: none; }
+}
+@media (max-width: 479px) and (max-height: 620px) {
+  .intro { padding-top: 14px; }
+  .assembly { margin-block: 3px; }
 }
 @media (max-width: 599px) {
   .resources { display: block; padding-top: 0; }
