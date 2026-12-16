@@ -4,7 +4,7 @@ markdownStyles: false
 pageClass: ap-landing
 titleTemplate: false
 title: AgentPolyfill
-description: "Ship new protocols with your plugin. Bring MCP Apps, Events, Skills and more to agents that don’t support them yet. Bundle AgentPolyfill in your plugin or install it in your agent."
+description: "Use the latest agentic protocols wherever your users are. Bundle AgentPolyfill into your plugin, or install it in your agent. Supports MCP Events, Apps, Skills, Tasks, Server Cards, Files and ARD."
 ---
 
 <script setup>

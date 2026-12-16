@@ -22,7 +22,7 @@ const mediaVersions = Object.fromEntries(
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
 const description =
-  'Ship new protocols with your plugin. Bring MCP Apps, Events, Skills and more to agents that don’t support them yet. Bundle AgentPolyfill in your plugin or install it in your agent.'
+  'Use the latest agentic protocols wherever your users are. Bundle AgentPolyfill into your plugin, or install it in your agent. Supports MCP Events, Apps, Skills, Tasks, Server Cards, Files and ARD.'
 
 export default defineConfig({
   lang: 'en',
@@ -42,7 +42,7 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: ogImage }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Ship new protocols with your plugin. A translucent orange module fits into the missing slot.' }],
+    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Use the latest agentic protocols wherever your users are. An orange module fits into an open slot.' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
     ['meta', { name: 'twitter:description', content: description }],

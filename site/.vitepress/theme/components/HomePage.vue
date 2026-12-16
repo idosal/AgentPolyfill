@@ -21,12 +21,12 @@ const featured = [
     <section class="hero" aria-labelledby="hero-title">
       <span v-for="corner in ['nw','ne','sw']" :key="corner" :class="['datum', corner]" aria-hidden="true" />
       <div class="intro">
-        <h1 id="hero-title">Ship new protocols<br /> with your plugin<span>.</span></h1>
-        <p>Bring MCP Apps, Events, Skills and more <br />to agents that don’t support them yet.</p>
-        <InstallLine v-model:mode="mode" @host="host = $event" />
+        <h1 id="hero-title">Use the latest agentic protocols wherever your users are<span>.</span></h1>
+        <p>Bundle AgentPolyfill into your plugin, or install it in your agent.</p>
       </div>
       <ModuleDiagram class="assembly" :mode="mode" :host="host" />
     </section>
+    <InstallLine v-model:mode="mode" @host="host = $event" />
 
     <nav class="agents" aria-label="Agent setup guides">
       <a
@@ -57,8 +57,10 @@ const featured = [
 }
 .hero {
   position: relative;
-  min-height: 46.2cqw;
-  isolation: isolate;
+  display: grid;
+  grid-template-columns: 45% 55%;
+  align-items: center;
+  padding: 0 1% 0 4.45%;
 }
 .datum {
   position: absolute;
@@ -81,36 +83,34 @@ const featured = [
 .datum::after { transform: rotate(90deg); }
 .nw { left: 2.9%; top: 2.5cqw; }
 .ne { right: 2.1%; top: 2.5cqw; }
-.sw { left: 1.85%; bottom: 2.55cqw; }
+.sw { left: 2.9%; bottom: 2.5cqw; }
 .intro {
-  width: 44.7%;
-  margin-left: 4.45%;
-  padding-block: 7.7cqw 2.65cqw;
+  padding-block: 4.7cqw;
 }
 h1 {
-  margin-left: 0.25cqw;
-  font-size: 4.82cqw;
+  margin-left: -0.035em;
+  font-size: min(4.96cqw, 10svh);
   letter-spacing: -0.04em;
   line-height: 1.035;
   font-weight: 825;
+  text-wrap: balance;
 }
 h1 span { color: var(--ap-safety); }
 .intro p {
-  max-width: 36.5cqw;
-  margin: 1.4cqw 0 2.72cqw 0.45cqw;
-  font-size: 1.9cqw;
+  max-width: 17em;
+  margin-top: 1.6cqw;
+  font-size: clamp(18px, 1.85cqw, 31px);
   font-weight: 430;
-  line-height: 1.17;
+  line-height: 1.25;
   letter-spacing: -0.022em;
   color: var(--vp-c-text-2);
 }
-.ap-home .ap-install { width: 34.3cqw; }
 .assembly {
-  position: absolute;
-  right: 1.01%;
-  top: 0;
-  width: 61.16%;
-  z-index: -1;
+  justify-self: center;
+  width: min(100%, max(360px, 132svh - 300px));
+}
+.ap-home .ap-install {
+  margin: 1.2cqw 4.45% 2cqw;
 }
 .agents {
   display: grid;
@@ -153,35 +153,40 @@ h1 span { color: var(--ap-safety); }
 .resources a { font-size: clamp(16px,1.28cqw,21px); }
 .resources span { color: var(--vp-c-brand-1); }
 @media (min-width: 900px) and (max-width: 1199px) {
-  .intro { padding-top: 6.8cqw; }
-  .ap-home .ap-install { width: 35.5cqw; }
   .agents a { font-size: max(16px,1.66cqw); }
-  .sw { bottom: 3.4cqw; }
 }
 @media (max-width: 899px) {
+  .hero {
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    overflow: clip;
+  }
   .intro {
     width: min(90%, 560px);
-    margin-inline: auto;
-    padding: clamp(36px,6.5cqw,52px) 0 0;
+    padding: clamp(20px, 3.3svh, 36px) 0 0;
   }
   h1 {
-    font-size: min(9.76cqw, 60px);
+    font-size: min(8.8cqw, 55px);
     line-height: 1.04;
-    margin-left: -0.04em;
   }
   .intro p {
-    margin: 16px 0 24px;
+    margin: clamp(10px, 1.5svh, 16px) 0 0;
     max-width: none;
-    font-size: clamp(17px, 4.62cqw, 23px);
+    font-size: clamp(16px, 4.4cqw, 23px);
     line-height: 1.32;
-    text-wrap: pretty;
+    text-wrap: balance;
   }
-  .intro p br { display: none; }
-  .ap-home .ap-install { width: 100%; }
-  .assembly { position: relative; width: min(100%,720px); margin: 20px auto 12px; right: auto; }
+  .assembly {
+    width: clamp(220px, 120svh - 580px, min(110cqw, 690px));
+    margin-block: 1svh;
+  }
+  .ap-home .ap-install {
+    width: min(90%, 560px);
+    margin: 1svh auto clamp(16px, 3svh, 36px);
+  }
   .datum { width: 10px; }
-  .nw { top: 12px; left: 5%; }
-  .ne { top: 12px; right: 5%; }
+  .nw, .ne { display: none; }
   .sw { bottom: 18px; left: 5%; }
   .agents { grid-template-columns: repeat(3,1fr); margin: 0 3%; padding: 12px 0; row-gap: 8px; }
   .agents a { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
@@ -195,9 +200,5 @@ h1 span { color: var(--ap-safety); }
   .resources a + a::before { display: none; }
   .agents { grid-template-columns: 1.25fr 1fr 0.95fr; }
   .agents a { font-size: clamp(12px,3.42cqw,17px); }
-}
-@media (max-width: 544px) {
-  .hero { overflow: clip; }
-  .assembly { margin: 8px -6% 0; width: 112%; }
 }
 </style>

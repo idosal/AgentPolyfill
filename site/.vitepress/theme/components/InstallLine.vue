@@ -96,15 +96,15 @@ function onModeKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.ap-install { width: 100%; }
 .modes {
   display: flex;
   border-bottom: 1px solid var(--ap-rule);
-  margin-bottom: clamp(16px, 1.78cqw, 30px);
+  margin-bottom: 12px;
 }
 .modes button {
-  min-height: max(44px, 3.24cqw);
-  padding: 8px 5.5%;
+  min-height: 44px;
+  flex: 1;
+  padding: 8px 3px;
   margin: 0 -1px -1px 0;
   font-size: clamp(14px, 1.35cqw, 23px);
   font-weight: 560;
@@ -147,7 +147,7 @@ function onModeKey(event: KeyboardEvent) {
   display: inline-flex;
   align-items: center;
   gap: 0.48em;
-  margin-top: max(14px,1.14cqw);
+  margin-top: 12px;
   font-size: clamp(16px, 1.4cqw, 23px);
   line-height: 1.4;
   font-weight: 500;
@@ -158,9 +158,8 @@ function onModeKey(event: KeyboardEvent) {
 .setup-link:hover { color: var(--vp-c-brand-2); border-bottom-width: 2px; margin-bottom: -1px; }
 .setup-link span { transform: rotate(-45deg); width: 1em; height: 1em; }
 .requirements {
-  margin: max(26px, 2.7cqw) 0 0;
-  border-top: 1px solid var(--ap-rule);
-  padding: max(9px,0.65cqw) 0 0 1%;
+  margin: 0;
+  padding-left: 1%;
   display: grid;
   grid-template-columns: 36% 36% 28%;
   font: 500 clamp(11px, 0.81cqw, 14px)/1.4 var(--vp-font-family-mono);
@@ -207,18 +206,49 @@ function onModeKey(event: KeyboardEvent) {
 @container (min-width: 1384px) {
   .modes button[aria-selected='true'] { background: #e34a00; }
 }
-@media (max-width: 1199px) {
-  .modes button { flex: 1 1 50%; padding-inline: 3px; }
-  .requirements { letter-spacing: 0; }
+@media (min-width: 900px) {
+  /* The tabs and the command share the first row beneath the assembly. */
+  .ap-install {
+    display: grid;
+    grid-template-columns: 44% 1fr;
+    column-gap: 5cqw;
+    row-gap: clamp(12px, 1.1cqw, 18px);
+    align-items: start;
+  }
+  .modes {
+    grid-area: 1 / 1;
+    z-index: 1;
+    min-height: max(54px, 4cqw);
+    margin: 0;
+  }
+  [role='tabpanel'] {
+    display: grid;
+    grid-area: 1 / 1 / 3 / 3;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    align-self: stretch;
+    align-items: center;
+  }
+  .requirements, .host { grid-area: 2 / 1; }
+  #install-panel-bundle :deep(.ap-cmd) { grid-area: 1 / 2; }
+  #install-panel-bundle .setup-link { grid-area: 2 / 2; justify-self: start; margin-top: 0; }
+  #install-panel-install [aria-live] { grid-area: 1 / 2 / 3; align-self: start; }
+  #install-panel-install :deep(.ap-cmd), .note:first-child { margin-top: 0; }
 }
 @media (max-width: 899px) {
   .modes button { font-size: clamp(13px, 3.7vw, 17px); }
   .ap-install :deep(.ap-cmd) { font-size: clamp(15px, 4.35vw, 20px); }
   .host { font-size: 16px; }
-  .requirements { margin-top: 23px; grid-template-columns: 37% 33% 30%; }
+  .requirements {
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid var(--ap-rule);
+    grid-template-columns: 37% 33% 30%;
+    letter-spacing: 0;
+  }
   .requirements div + div { padding-left: 10%; }
 }
-@media (max-width: 1100px) and (min-width: 900px), (max-width: 430px) {
+@media (max-width: 430px) {
   .ap-install :deep(.ap-cmd button) { min-width: 44px; }
   .ap-install :deep(.ap-cmd button span) { display: none; }
 }
