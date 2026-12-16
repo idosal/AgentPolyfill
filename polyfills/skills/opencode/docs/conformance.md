@@ -10,7 +10,7 @@ at commit `2eb3a8e` (12 November 2026), the revision the Codex and Pi forms
 implement ([Codex's table](../../codex/docs/conformance.md),
 [Pi's](../../pi/docs/conformance.md)). The rule ids are the same in all
 three; the ids, and each rule's text in full, are in
-[the shared rule list](../../core/docs/sep-2640-client-rules.md). This page describes version 0.1.1 of the OpenCode plugin, on OpenCode
+[the shared rule list](../../core/docs/sep-2640-client-rules.md). This page describes version 0.1.2 of the OpenCode plugin, on OpenCode
 2.4.1.
 
 **Status** is one of: **met**; **exception** (met, with a limit stated in the

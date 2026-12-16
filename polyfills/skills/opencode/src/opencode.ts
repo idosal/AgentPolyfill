@@ -1,7 +1,6 @@
 // The part of OpenCode's V2 server plugin API (`@opencode/plugin`, 2.4.1) this
 // plugin uses, written out so the plugin needs nothing from OpenCode at run
-// time. Each shape was checked against the package's own declarations
-// (dist/promise/*.d.ts) and against a running OpenCode 2.4.1.
+// time. See the package's promise declarations for the full interfaces.
 
 export type Json = Record<string, unknown>;
 export type Registration = { dispose(): Promise<void> };
@@ -48,15 +47,6 @@ export type PermissionAssert = {
     source?: { type: 'tool'; messageID: string; id: string };
 };
 
-export type SyntheticInput = {
-    sessionID: string;
-    text: string;
-    description?: string;
-    metadata?: Json;
-    delivery?: 'steer' | 'queue';
-    resume?: boolean;
-};
-
 /** A skill as OpenCode lists it (`Skill.Info`). `path` is a file, or `skill://<id>/…` for a skill that has none on disk. */
 export type SkillInfo = { id: string; name: string; description?: string; autoinvoke?: boolean; path: string; content: string };
 export type SkillEditor = {
@@ -69,8 +59,6 @@ export type SkillEditor = {
 
 /** A tool call about to run (`ctx.tool.hook("execute.before")`); `tool` is its effective name. */
 export type ToolExecuteBefore = { tool: string; readonly info?: { name?: string; options?: { namespace?: string } }; readonly sessionID: string; readonly agent: string; readonly messageID: string; readonly id: string; input: unknown };
-
-export type SessionPromptHook = { readonly sessionID: string; readonly messageID: string; prompt: { text: string } };
 
 export type Context = {
     app: { version: string };
@@ -97,10 +85,9 @@ export type Context = {
     /** Durable JSON values, the plugin's own (one store for every project). */
     storage: { get(key: string): Promise<unknown>; set(key: string, value: any): Promise<void> };
     event: { subscribe(options?: { types?: string[]; signal?: AbortSignal }): AsyncIterable<{ type: string; data?: unknown }> };
+    /** Only look up project and parent IDs for permission checks. Discovery uses the skill registry. */
     session: {
         get(input: { sessionID: string }): Promise<{ parentID?: string } | { data?: { parentID?: string } }>;
-        synthetic(input: SyntheticInput): Promise<{ id: string }>;
-        hook(name: 'prompt', callback: (event: SessionPromptHook) => void | Promise<void>): Promise<Registration>;
     };
 };
 

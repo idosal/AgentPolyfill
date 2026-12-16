@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { waitFor } from '../../../../tools/opencode/harness.ts';
 import { host } from '../../../events/opencode/test/bundle-host.ts';
 import type { Context, PermissionAssert, SkillEditor, SkillInfo, ToolExecuteBefore } from '../src/opencode.ts';
+import { VERSION } from '../src/version.ts';
 import { fixture, hash, installOwner, namespace, repo, uri } from './bundle-fixture.ts';
 
 function world(t: TestContext) {
@@ -122,7 +123,7 @@ test('a nested Events and Skills owner publishes distinct tools and virtual skil
     assert.ok(Reflect.get(globalThis, Symbol.for('org.agentpolyfill.skills.opencode.v1')));
 });
 
-for (const [label, version, leader] of [['newest version', '0.2.0', 'beta'], ['owner ID on a tie', '0.1.1', 'alpha']]) {
+for (const [label, version, leader] of [['newest version', '0.2.0', 'beta'], ['owner ID on a tie', VERSION, 'alpha']]) {
     test('combining owners elect by ' + label + ' and exclude a separate or refused owner', async t => {
         const w = world(t);
         await w.load('beta', { version });
@@ -256,4 +257,52 @@ test('the skill list explains a name already defined in the project', async t =>
     await w.load('publisher', { server: 'personal' });
     assert.match(await w.invoke('publisher', 'list_skills'), /already defines "personal".*opencode mcp list/);
     assert.deepEqual([...w.listed().keys()], []);
+});
+
+for (const mode of ['standalone', 'bundled']) test(mode + ' Skills uses only the native catalog and never hooks a conversation', async t => {
+    const w = host(t);
+    const owner = 'docs';
+    const cfg = fixture(w.dir, owner);
+    const base = w.context(owner);
+    const standalone = mode === 'standalone';
+    const folder = standalone ? join(repo, 'polyfills/skills/opencode/plugin') :
+        installOwner(w.dir, owner, `export default { id: 'docs', async setup(ctx) {
+            await ctx.mcp.transform(e => e.set('docs', ${JSON.stringify(cfg)}));
+        } }`);
+    if (standalone) await base.mcp.transform(e => {
+        for (const [name] of e.list()) e.remove(name);
+        e.set(owner, cfg);
+    });
+    const pkg = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
+    const plugin = (await import(pathToFileURL(join(folder, standalone ? pkg.main : pkg.exports['.'])).href)).default;
+    const hooks: string[] = [];
+    const record = async (name: string) => {
+        hooks.push(name);
+        return { dispose: async () => {} };
+    };
+    const old = process.env.XDG_DATA_HOME;
+    process.env.XDG_DATA_HOME = w.dir;
+    t.after(() => {
+        if (old === undefined) delete process.env.XDG_DATA_HOME;
+        else process.env.XDG_DATA_HOME = old;
+    });
+    let publish: ((editor: SkillEditor) => void) | undefined;
+    const stop = await plugin.setup({
+        ...base,
+        session: { ...base.session, hook: (name: string) => record('session.' + name) },
+        tool: { ...base.tool, hook: (name: string) => record('tool.' + name) },
+        skill: { transform: async (cb: typeof publish) => { publish = cb; return { dispose: async () => {} }; }, reload: async () => {} }
+    });
+    w.stop.push(stop);
+    const key = standalone ? 'mcp_skills' : namespace(owner);
+    const tool = w.added().get(key + '_list_skills')!;
+    const call = { sessionID: 'ses_one', id: 'call', messageID: 'msg', agent: 'build', signal: new AbortController().signal };
+    await waitFor(async () => (await tool.execute({}, call)).content.includes('1 skill'), 10000, 'catalog');
+    const entries: SkillInfo[] = [];
+    publish!({ list: () => entries, add: s => entries.push(s), get: () => undefined, update: assert.fail, remove: assert.fail });
+    assert.deepEqual(entries.map(s => s.name), ['guide']);
+    assert.deepEqual(hooks, ['tool.execute.before']);
+    assert.deepEqual(w.wakes, []);
+    assert.deepEqual(w.asks, []);
+    assert.doesNotMatch(readFileSync(join(w.dir, 'docs.jsonl'), 'utf8'), /resources\/read/);
 });

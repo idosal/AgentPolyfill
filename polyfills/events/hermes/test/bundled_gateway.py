@@ -18,7 +18,7 @@ from bundle_fixture import MANIFEST, ROOT, build, copy_asset
 sys.path.insert(0, str(ROOT.parents[2] / "tools/hermes"))
 from gateway import clean_env
 from harness import World, wait_for
-from e2e_test import FIXTURE, emit, fixture_methods, fixture_server
+from e2e_test import FIXTURE, WAKE_EVENT_ID, emit, fixture_methods, fixture_server
 from portable_fixture import install
 
 
@@ -165,7 +165,7 @@ class GatewayBundle(unittest.TestCase):
             w.rules({"when": {"last_role": "user", "contains": "follow beta"},
                      "reply": {"tool": "ev_beta_watch_event", "args": {"server": "beta-board", "event": "ticket.created"}}},
                     {"when": {"last_role": "user", "contains": "[mcp-events]"},
-                     "reply": {"tool": "ev_beta_get_event", "args": {}, "capture": {"id": r"\b(e\d+)\b"}}},
+                     "reply": {"tool": "ev_beta_get_event", "args": {}, "capture": {"id": WAKE_EVENT_ID}}},
                     {"when": {"last_role": "tool", "contains": "bundle payload"}, "reply": {"text": "Received."}})
             w.turn(sid, "follow beta", timeout=30)
             self.assertEqual(sum(m == "approval" for m, _ in w.answers), 1)

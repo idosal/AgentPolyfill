@@ -142,7 +142,7 @@ export async function createRuntime(ctx: Context, env: NodeJS.ProcessEnv, option
 
     app.onListed = () => {
         log(`OpenCode lists ${app.offered.length} served skill(s)`);
-        void ctx.skill.reload().catch((e) => log(`OpenCode's skill list could not be rebuilt (${String(e)})`));
+        return ctx.skill.reload().catch((e) => log(`OpenCode's skill list could not be rebuilt (${String(e)})`));
     };
 
     const askFor = (call: ToolCallContext) => async (action: string, resource: string, o: { save: boolean; metadata: Record<string, unknown> }) => {

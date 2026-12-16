@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -64,6 +65,18 @@ def fixture_methods(upstream: Path) -> list[str]:
 ENV = {"MCP_EVENTS_BATCH_MS": "200", "MCP_EVENTS_DEV": "1"}
 
 
+# A watch such as w-e12345 also contains an e followed by digits. Read the
+# first event in the notification, even when a batch contains several IDs.
+WAKE_EVENT_ID = r"\bnew events? (e\d+)\b"
+
+
+class WakeEventId(unittest.TestCase):
+    def test_watch_suffix_is_not_an_event(self):
+        for events in ("event e1", "events e1, e2"):
+            text = f'[mcp-events] Subscription w-e12345 (server "tickets"): new {events};'
+            self.assertEqual(re.search(WAKE_EVENT_ID, text).group(1), "e1")
+
+
 class EventsInHermes(unittest.TestCase):
     def tmp(self) -> Path:
         import tempfile
@@ -87,7 +100,7 @@ class EventsInHermes(unittest.TestCase):
             {"when": {"last_role": "user", "contains": "what can I watch"}, "reply": {"tool": "list_event_types", "args": {}}},
             {"when": {"last_role": "user", "contains": "watch new tickets"},
              "reply": {"tool": "watch_event", "args": {"server": "tickets", "event": "ticket.created", "note": "tell me the title"}}},
-            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": r"\b(e\d+)\b"}}},
+            {"when": {"last_role": "user", "contains": "[mcp-events]"}, "reply": {"tool": "get_event", "args": {}, "capture": {"id": WAKE_EVENT_ID}}},
             {"when": {"last_role": "tool", "contains": "Crash on save"}, "reply": {"text": "A new ticket: Crash on save."}},
         )
         w.turn(sid, "what can I watch?")

@@ -362,3 +362,46 @@ describe('mcp-skills keeps an "Allow always" to the project it was given in', ()
         await turn(world, await sessionIn(other), `CALL mcp_skills_load_skill {"server":"docs","uri":"${guide.uri}"}`, 'reject', (p) => assert.equal(p.action, 'mcp_skills_load'));
     });
 });
+
+test('OpenCode receives the exact user text and the same system instructions for matching and unrelated tasks', async () => {
+    const hf = fixture([
+        skill('hf-space-static', 'Publish a static HTML website on Hugging Face Spaces.'),
+        skill('hf-share-trace', 'Share an agent trace on Hugging Face.')
+    ]);
+    const w = new World({ plugins: [PLUGIN], mcp: { huggingface: hf.config } });
+    try {
+        await w.start();
+        const path = '/api/skill?location[directory]=' + encodeURIComponent(w.project);
+        await waitFor(async () => (await w.api<{ data: { id: string }[] }>('GET', path)).data
+            .some(s => s.id === 'mcp-skills:huggingface:hf-space-static'), 30000, 'native catalog');
+        const ask = async (task: string) => {
+            const session = await w.createSession();
+            const before = w.llmRequests().length;
+            await turn(w, session, task);
+            const primary = w.llmRequests().slice(before).find(r => r.tools?.length);
+            assert.ok(primary, 'primary request reached the model');
+            const users = primary.messages.filter(m => m.role === 'user');
+            assert.equal(users.length, 1);
+            const content = users[0]!.content;
+            if (Array.isArray(content)) {
+                assert.equal(content.length, 1);
+                assert.equal(content[0].type, 'text');
+                assert.equal(content[0].text, task);
+            } else assert.equal(content, task);
+            const history = await w.messages(session);
+            assert.ok(history.some(m => JSON.stringify(m).includes(JSON.stringify(task))), 'exact prompt in history');
+            assert.ok(!history.some(m => m.type === 'synthetic'));
+            assert.deepEqual(await w.permissions(session), []);
+            return primary.messages.filter(m => m.role === 'system');
+        };
+        const baseline = await ask('What is the capital of Italy?');
+        const matching = await ask('I have an index.html.\nHow do I publish it as a static Hugging Face Space?  תודה');
+        assert.match(JSON.stringify(baseline), /mcp-skills:huggingface:hf-space-static/);
+        assert.match(JSON.stringify(baseline), /mcp-skills:huggingface:hf-share-trace/);
+        assert.deepEqual(matching, baseline);
+        assert.doesNotMatch(JSON.stringify(matching), /Body of hf-space-static/);
+        assert.equal(hf.requests('resources/read').length, 0);
+    } finally {
+        await w.stop();
+    }
+});

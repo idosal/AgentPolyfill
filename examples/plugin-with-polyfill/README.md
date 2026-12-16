@@ -38,7 +38,8 @@ Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) f
 ## Choose bundles from server capabilities
 
 In a plugin you trust, let the installer ask each configured MCP server which
-extensions it supports.
+extensions it supports. Automatic setup can select Events, Apps, Skills,
+Tasks and Files. Add Server Cards and ARD explicitly.
 
 ```sh
 npx agentpolyfill add --auto --check

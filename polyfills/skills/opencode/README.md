@@ -1,8 +1,8 @@
 # mcp-skills for OpenCode
 
 OpenCode can use the [skills](https://agentskills.io/) your MCP servers serve.
-They show up in OpenCode's own skill list, OpenCode loads one when a task
-calls for it, and it reads the files the skill refers to as it needs them.
+They appear in OpenCode's skill list. The model can request a matching skill
+and read the files it refers to as needed.
 Loading goes through OpenCode's permission rules.
 
 <a href="https://agentpolyfill.com/media/skills.mp4">
@@ -84,8 +84,7 @@ command palette's **Change Skills for `<plugin>`** controls one owner.
 
 ## Try it
 
-Add Hugging Face's public MCP server, which serves 25 skills and needs no
-account for this, to your OpenCode configuration:
+Add Hugging Face's public MCP server to your OpenCode configuration:
 
 ```jsonc
 {
@@ -95,15 +94,14 @@ account for this, to your OpenCode configuration:
 
 Start OpenCode and ask:
 
-> Which GGUF quantization should I use to run a 7B model on a 16 GB Mac?
+> I have an index.html. How do I publish it as a static Hugging Face Space?
 
 The served skills are in OpenCode's skill list as
 `mcp-skills:huggingface:<name>`, each described as
 `[MCP server "huggingface", not a local skill] …`. When OpenCode picks one,
-its skill tool returns a short note saying how to load it; OpenCode then calls
-`mcp_skills_load_skill`, OpenCode asks you, and the skill's
-text, checked against the server's digests, reaches the model as that
-server's content.
+the native skill tool returns a short note explaining how to call
+`mcp_skills_load_skill`. That tool asks for permission, checks the skill
+against the server's digests and returns its text marked with its source.
 
 `mcp_skills_list_skills` lists every served skill, and each server left
 alone, with the reason.
@@ -120,6 +118,10 @@ alone, with the reason.
   it. None of the skill's text is in it, and nothing is written to disk. The
   entry's path is `skill://<id>/SKILL.md`, OpenCode's form for a skill with no
   folder.
+- **Discovery.** Each server's skills appear in the native catalog as soon
+  as its listing is ready. OpenCode decides which skills to show the model.
+  Both the standalone and bundled plugin leave user messages and system
+  instructions untouched. Neither reads prompts to rank skills.
 - **Loading.** `mcp_skills_load_skill` names the server and the skill's URI.
   The plugin asks OpenCode's permission rules about `mcp_skills_load` on
   `<server>:<uri>@<manifest digest>`, so an "Allow always" covers that skill
@@ -223,9 +225,8 @@ plugin off with `MCP_SKILLS_OFF=1`, or remove it.
   name, server, URI, digest and size as metadata, but there is no way for a
   plugin to show you the skill's `SKILL.md` first without the model seeing
   it.
-- **Two steps to load.** OpenCode's skill tool returns the plugin's note, and
-  the model then calls `mcp_skills_load_skill`. OpenCode gives a plugin no way
-  to supply a skill's text only when it's loaded, and only after a question.
+- **Selection.** The model decides whether to call the load tool. Selecting
+  an entry in OpenCode's native catalog alone fetches no skill files.
 - **Servers behind OAuth.** OpenCode gives a plugin neither its sign-in nor a
   way to send `skills/*` over its own connection. The plugin connects with the
   headers in your configuration only. It never reads OpenCode's stored
