@@ -8,7 +8,8 @@ pageClass: ap-compatibility
 
 # Compatibility
 
-**Bundle** means you can include the polyfill in your plugin. Users can also install it separately.
+**Bundle** means you can include the polyfill in your plugin.
+[Cursor / Grok Build bundles](./guide/plugin-authors#cursor-grok-build-and-grok-bot) use the checkout CLI. Grok Bot lists the standalone integrations below while cloud loading of publisher bundles remains unverified.
 **Native** means the host provides the feature. **Both** means the host handles some cases and the polyfill covers others.
 **Plugin** means a separate install only. Some cells name the provider or connector. A dash means no documented integration.
 

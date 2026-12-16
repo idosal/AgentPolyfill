@@ -1,0 +1,35 @@
+{
+  "extension": "ard",
+  "host": "cursor",
+  "version": "0.1.0",
+  "folder": "lib/agentpolyfill/ard",
+  "files": [
+    {
+      "from": "bundle/server.mjs",
+      "to": "server.mjs",
+      "sha256": "194df34e6af49f85dffd2058d86cb8a6876f940286b7513661f3705ea8f51028"
+    },
+    {
+      "from": "LICENSE",
+      "to": "LICENSE",
+      "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+    },
+    {
+      "from": "bundle/THIRD_PARTY_LICENSES.txt",
+      "to": "THIRD_PARTY_LICENSES.txt",
+      "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec"
+    }
+  ],
+  "entry": {},
+  "settings": {
+    "lists": {
+      "origins": {
+        "max": 64,
+        "kind": "origin"
+      }
+    },
+    "required": [
+      "origins"
+    ]
+  }
+}

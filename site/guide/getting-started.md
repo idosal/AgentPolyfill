@@ -52,6 +52,8 @@ On Codex it requires Codex 0.172+ and Node.js 20.3+.
 
 ### Cursor IDE
 
+If the plugin you install already bundles AgentPolyfill, its helpers appear under **Customize → MCPs**. The [publisher guide](./plugin-authors#cursor-grok-build-and-grok-bot) lists supported features and configuration. The following steps install Server Cards separately.
+
 Install Server Cards from a clone with Node.js 20+ available to Cursor. From the repository root on macOS or Linux, run
 
 ```sh

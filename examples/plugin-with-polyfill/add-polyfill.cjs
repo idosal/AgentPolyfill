@@ -58,6 +58,11 @@ const HOSTS = {
     title: 'OpenCode', manifest: 'package.json', explicit: true, source: 'offer-polyfill.mjs', setup: opencode,
     names: { events: 'mcp-events', skills: 'mcp-skills', 'server-cards': 'mcp-server-cards', ard: 'ard-discovery', files: 'mcp-files-opencode' },
   },
+  // One manifest and one receipt even when the author names both hosts.
+  cursor: {
+    title: 'Cursor / Grok Bot', manifest: '.cursor-plugin/plugin.json', names: {},
+    native: { apps: 'Remote MCP Apps are rendered by the host' },
+  },
   muse: {
     title: 'Muse Code', manifest: '.muse-plugin/plugin.json', source: 'hooks/offer-polyfill.mjs', fixed: true, setup: muse,
     check: 'muse plugins validate',
@@ -160,7 +165,9 @@ For a guided setup at a terminal, run ${command('add')} on its own.` : ''}
 Use ${command('help', ['--host', '<host>'], { fragment: true, syntax: true })} to see which polyfills the source can bundle there.
 
   Host        Polyfills it can be offered (a source can bundle others)
-${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(host.names).join(', ')).join('\n')}
+${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(host.names).join(', ')).join('\n')}
+
+  Cursor / Grok Bot support bundled copies only (use --host cursor or grok-bot).
 
   --plugin <folder>   the plugin folder (default: the current folder)
   --host <hosts>      the hosts for polyfills named without @ (default: the
@@ -178,6 +185,8 @@ ${Object.entries(HOSTS).map(([id, host]) => '  ' + id.padEnd(12) + Object.keys(h
                       These four options can name polyfills, as in --ask=ard,skills.
   --auto              probe trusted stdio and HTTP servers for bundles (also
                       with --check). Never calls a tool. Use only in your plugin.
+  --task-tool <server:tool>  allow this job in Cursor / Grok Bot. Repeat for each job.
+                      Both --host cursor and --host grok-bot use .cursor-plugin/plugin.json.
   --unified           share one Codex helper for Tasks and Files on a single local server
   --no-unified        restore independent Codex launchers
   --prune             with --auto, remove obsolete automatic copies after a complete probe
@@ -214,12 +223,13 @@ const LIST_FLAG = { origins: '--origin', registries: '--registry', relays: '--re
 // Only the person can turn the public relay on. A plugin names a relay its publisher runs.
 const PUBLIC_RELAY = 'https://mcp-events-public-relay.idosalomon.workers.dev'
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
-const VALUES = ['--probe-config', '--capabilities', '--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
+const VALUES = ['--task-tool', '--probe-config', '--capabilities', '--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
 const SWITCHES = [...CHOICES, '--auto', '--prune', '--unified', '--no-unified', '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
 
 function hostIds(value) {
   const ids = []
-  for (const id of value.split(',')) {
+  for (const name of value.split(',')) {
+    const id = name === 'grok-bot' ? 'cursor' : name
     if (!Object.hasOwn(HOSTS, id)) throw Error(`Unknown host "${id}". The hosts are ${Object.keys(HOSTS).join(', ')}.`)
     if (!ids.includes(id)) ids.push(id)
   }
@@ -235,6 +245,9 @@ function options(args, verb) {
       if (!value || value.startsWith('--')) throw Error(`Give ${arg} a value. See ${command('help', [], { fragment: true })}.`)
       if (arg === '--host') {
         for (const id of hostIds(value)) if (!opts.hosts.includes(id)) opts.hosts.push(id)
+      } else if (arg === '--task-tool') {
+        if (!opts.taskTools) opts.taskTools = []
+        opts.taskTools.push(value)
       } else if (Object.hasOwn(LIST_FLAGS, arg)) {
         opts.lists.push({ flag: arg, key: LIST_FLAGS[arg], value })
       } else {
@@ -268,6 +281,7 @@ function options(args, verb) {
   if (verb === 'update' && opts.picks.length) throw conflict()
   if (opts.auto && (opts.capabilities || opts.remove || opts.list || opts.offer)) throw conflict()
   if ((opts.unified || opts['no-unified']) && (opts.remove || opts.offer || opts.list || (opts.unified && opts['no-unified']))) throw conflict()
+  if (opts.taskTools && (opts.offer || opts.prune || opts.remove || opts.list)) throw conflict()
   if (opts.prune && (!opts.auto || opts.picks.length || opts.lists.length || opts.scoped.size || CHOICES.some(flag => opts[flag.slice(2)]))) throw conflict()
   if (opts['probe-config'] && !opts.auto) throw Error('Use --probe-config with --auto.')
   if (opts.ref !== undefined) {
@@ -636,6 +650,12 @@ function probeEntries(ctx, override, origins) {
       .filter(row => !edits.some(edit => edit.path?.at(-1) === 'mcpServers' && edit.append?.id === row.id))
       .map(row => [row.id, row]), relative(manifest.file))
   }
+  if (id === 'cursor') {
+    const { file, servers } = cursorServers(ctx)
+    const rows = Object.entries(servers).filter(([name, server]) => !edits.some(edit =>
+      edit.file === file && isDeepStrictEqual(edit.path, ['mcpServers', name]) && isDeepStrictEqual(edit.value, server)))
+    return bind(rows, file)
+  }
   if (id === 'pi' || id === 'opencode') return []
   const declared = manifest.value.mcpServers
   let sources
@@ -689,7 +709,7 @@ function probeLaunch({ id, dir, state }, name, server, override) {
   if (server.env_vars?.length) return
   const expand = value => {
     if (typeof value !== 'string') throw Error('Expected a string')
-    const roots = id === 'copilot' ? /\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}/g : /\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g
+    const roots = id === 'cursor' ? /\$\{(?:CURSOR|CLAUDE)_PLUGIN_ROOT\}/g : id === 'copilot' ? /\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}/g : /\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g
     const expanded = value.replace(roots, () => root)
     if (/\0|\$[{(a-zA-Z_]|\{(?:env|file):|^!/.test(expanded)) throw Error('Requires host expansion')
     return expanded
@@ -1167,6 +1187,7 @@ async function main(input = process.argv.slice(2)) {
   }
   const selected = Object.keys(HOSTS).filter(id => named.has(id) || (general && base.includes(id)))
 
+  if (opts.offer && selected.includes('cursor')) throw Error('Cursor and Grok Bot support bundling only. Leave out --offer.')
   if ((opts.unified || opts['no-unified']) && !selected.includes('codex')) throw Error('--unified and --no-unified require Codex.')
 
   /** What an earlier run set up for one host: bundled copies and install offers. */
@@ -1317,6 +1338,7 @@ async function main(input = process.argv.slice(2)) {
         throw Error(`Unknown polyfill "${form}".${near ? ` Did you mean ${near}?` : ''} The polyfills are ${EXTENSIONS.join(', ')}. Nothing was changed.`)
       }
     }
+    if (opts.taskTools && !manifests.has('cursor/tasks')) throw Error('--task-tool needs a Cursor or Grok Bot Tasks bundle.')
     const copies = [...manifests.values()]
     for (const { flag, key } of opts.lists) {
       if (!copies.some(bundle => bundle.settings?.lists?.[key])) {
@@ -1771,6 +1793,7 @@ async function guided(dir, files, base, unsure, recorded, opts, args) {
 
 /** How a copy that asks first puts the question on each host. */
 function asked(id, ask) {
+  if (id === 'cursor') return 'The host controls tool approval'
   if (!ask) return 'People are not asked'
   if (id === 'muse') return 'People see a notice once and type a line to turn it on'
   if (id === 'antigravity') return 'People are asked once before it starts. In the Antigravity App the question is a notice with the command to run'
@@ -2285,6 +2308,11 @@ async function installBundle(ctx, bundle, source, opts, record) {
     if (key === 'ask' && bundle.settings) continue
     if (settings[key] !== undefined && typeof settings[key] !== 'boolean') throw Error(`${config.file}: ${key} must be true or false.`)
   }
+  if (host === 'cursor') {
+    if (ask || combine || settings.ask) throw Error('Cursor and Grok Bot use host tool approval and keep each plugin separate. Leave out --ask and --combine.')
+    settings.combine = false
+    cursorScope(ctx, settings, extension, opts)
+  }
   const lists = bundleLists(bundle, config, opts)
   if (inventory && Buffer.byteLength(JSON.stringify(settings, null, 2)) > 16000) throw Error('Capability settings exceed the bundle size limit.')
   ctx.save(config, 'updated bundle settings')
@@ -2607,6 +2635,14 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
   delete record.serverKeys
   const edits = record.edits
   const folder = record.folder
+  if (ctx.id === 'cursor') {
+    const { file } = cursorServers(ctx)
+    const key = 'ap-' + ctx.manifest.value.name + '-' + form
+    jsonEdit(ctx, edits, file, ['mcpServers', key], {
+      command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/' + folder + '/server.mjs']
+    }, 'add')
+    return
+  }
   const portable = ctx.id === 'hermes' && ctx.files.json(withoutLinks(ctx.dir, 'mcp/plugin.json'), {}).value
   const owner = record.owner ?? (portable ? portable.name || yamlOwner(ctx.manifest.value) : ctx.manifest.value.name)
   if (typeof owner !== 'string' || !owner || /[\x00-\x1f\x7f]/.test(owner)) throw Error('The bundle needs a plugin name.')
@@ -3136,6 +3172,7 @@ function offeredNames({ id, dir, files, state, manifest }) {
     const folder = typeof manifest.value.extensions === 'string' ? manifest.value.extensions : 'extensions'
     return list(path.join(folder, 'offer-polyfill/polyfills.json'))
   }
+  if (id === 'cursor') return []
   if (id === 'muse') return list('hooks/polyfills.json')
   if (id === 'antigravity') {
     const hooks = files.json(pluginPath(dir, 'hooks.json'), {}).value
@@ -4471,6 +4508,74 @@ async function opencode({ dir, files, manifest, names, copy, save, todo, state }
   pkg.exports = exports
   packageEntries(pkg, names, module)
   save(manifest, 'names the requested polyfills and terminal module')
+}
+
+// A file or an inline table gives us one unambiguous publisher inventory.
+function cursorServers(ctx) {
+  const { manifest, files, dir } = ctx
+  const declared = manifest.value.mcpServers
+  if (declared !== undefined && typeof declared !== 'string') {
+    return { file: HOSTS.cursor.manifest, servers: object(declared, 'mcpServers') }
+  }
+  const defaults = ['.mcp.json', 'mcp.json'].filter(name => files.entry(pluginPath(dir, name)).next)
+  if (!declared && defaults.length > 1) throw Error('Set mcpServers in .cursor-plugin/plugin.json to select one MCP file.')
+  const file = bundlePath(declared ?? defaults[0] ?? '.mcp.json', 'Cursor MCP file')
+  if (file === '.mcp.json' && ['claude-code', 'codex', 'copilot'].some(id => files.entry(pluginPath(dir, HOSTS[id].manifest)).next)) {
+    throw Error('Give Cursor / Grok Bot a separate mcpServers file so its helpers do not load in other hosts.')
+  }
+  const doc = files.json(destination(ctx, file), {})
+  if (!doc.value.mcpServers && Object.keys(doc.value).length) throw Error(file + ' needs an mcpServers object.')
+  return { file, servers: object(doc.value.mcpServers ?? {}, file) }
+}
+
+// Pin the declarations without recording credentials or command arguments.
+// A changed publisher must be selected again before the copy can use it.
+function cursorScope(ctx, settings, extension, opts) {
+  const owner = ctx.manifest.value.name
+  if (typeof owner !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(owner)) throw Error('Use a simple Cursor plugin name (letters, digits, _ or -).')
+  const previous = settings.owner === owner ? settings.publishers : undefined
+  settings.owner = owner
+  if (extension === 'ard' || extension === 'server-cards') return
+  const publishers = []
+  for (const [name, server] of probeEntries(ctx)) {
+    if (settings.skipServers?.includes(name)) continue
+    let supported = false
+    try {
+      const url = httpTarget(server)
+      const node = server?.command === 'node' && Array.isArray(server.args) && server.args.length === 1 &&
+        /^\$\{(?:CLAUDE|CURSOR)_PLUGIN_ROOT\}\/[\w./-]+\.(?:mjs|cjs|js)$/.test(server.args[0]) &&
+        !server.args[0].split('/').includes('..') && !server.args[0].includes('/lib/agentpolyfill/')
+      const keys = node ? ['command', 'args', 'type', 'transport'] : ['url', 'type', 'transport']
+      supported = /^[\w-]{1,64}$/.test(name) && safeKey(name) && Object.keys(server).every(k => keys.includes(k)) &&
+        (node ? (!server.type || server.type === 'stdio') && (!server.transport || server.transport === 'stdio')
+          : server.url && url && !/[?#]/.test(server.url))
+    } catch { /* Never print the declaration. */ }
+    if (!supported) {
+      ctx.notes.push('  Skipped ' + name + '. Use anonymous HTTPS or node with one plugin-relative script.')
+      continue
+    }
+    publishers.push([name, digest(JSON.stringify(server))])
+  }
+  settings.publishers = Object.fromEntries(publishers)
+  if (!publishers.length) throw Error('No eligible Cursor / Grok Bot publisher for ' + extension + '. Use anonymous HTTPS or a bundled Node script.')
+  if (extension !== 'tasks') return
+  if (opts.taskTools) {
+    const allowed = Object.create(null)
+    for (const item of opts.taskTools) {
+      const [source, tool, extra] = item.split(':')
+      if (extra !== undefined || !Object.hasOwn(settings.publishers, source) || !tool || !/^[\w./-]{1,128}$/.test(tool)) {
+        throw Error('Use --task-tool server:tool with a bundled publisher and an MCP tool name.')
+      }
+      const names = allowed[source] ??= []
+      if (!names.includes(tool)) names.push(tool)
+    }
+    settings.tools = allowed
+  } else if (settings.tools) {
+    // A job permission belongs to the original declaration, even if a new publisher reuses its name.
+    settings.tools = Object.fromEntries(Object.entries(settings.tools).filter(([label]) =>
+      Object.hasOwn(settings.publishers, label) && previous?.[label] === settings.publishers[label]))
+  }
+  if (!Object.keys(settings.tools ?? {}).length) ctx.todo.push('To enable job starts in Cursor / Grok Bot, add tasks --task-tool server:tool for each allowed job.')
 }
 
 function museOfferHook() {
