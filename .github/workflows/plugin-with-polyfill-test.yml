@@ -190,24 +190,37 @@ jobs:
             ${{ runner.temp }}/antigravity.tap
             ${{ runner.temp }}/hermes.log
 
-  # Codex, Copilot CLI, OpenCode, Antigravity and Muse Code: each file runs
-  # against stand-ins for the host's command and its question, so no host is
-  # installed.
+  # These suites use stand-ins and install no hosts. Share one runner per OS
+  # and report each host separately, even if an earlier suite failed.
   stand-ins:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        host: [codex, copilot, opencode, antigravity, muse]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - name: The tests
-        run: node --test examples/plugin-with-polyfill/${{ matrix.host }}/test/offer-polyfill.test.mjs
+      - name: Codex
+        run: node --test examples/plugin-with-polyfill/codex/test/offer-polyfill.test.mjs
+      - name: Copilot CLI
+        if: ${{ !cancelled() }}
+        run: node --test examples/plugin-with-polyfill/copilot/test/offer-polyfill.test.mjs
+      - name: OpenCode
+        if: ${{ !cancelled() }}
+        run: node --test examples/plugin-with-polyfill/opencode/test/offer-polyfill.test.mjs
+      - name: Antigravity
+        if: ${{ !cancelled() }}
+        run: node --test examples/plugin-with-polyfill/antigravity/test/offer-polyfill.test.mjs
+      - name: Muse Code
+        if: ${{ !cancelled() }}
+        run: node --test examples/plugin-with-polyfill/muse/test/offer-polyfill.test.mjs
+      - name: Hermes
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s examples/plugin-with-polyfill/hermes/test -p 'test_*.py'
 
   # Pi: the extension runs in the pinned Pi, in RPC mode, with its own agent
   # folder and a scripted model.
@@ -230,16 +243,3 @@ jobs:
           cache-dependency-path: examples/plugin-with-polyfill/pi/package-lock.json
       - run: npm ci
       - run: npm test
-
-  # Hermes: the helper runs against a stand-in for Hermes's plugin context.
-  hermes:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - name: The tests
-        run: python3 -m unittest discover -s examples/plugin-with-polyfill/hermes/test -p 'test_*.py'
