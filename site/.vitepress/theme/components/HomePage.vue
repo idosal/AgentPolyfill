@@ -187,8 +187,12 @@ h1 span { color: var(--ap-safety); }
     margin: 1svh auto clamp(16px, 3svh, 36px);
   }
   .datum { width: 10px; }
-  .nw, .ne { display: none; }
+  .nw { display: none; }
   .sw { display: none; }
+}
+/* The short leader puts the polyfill button in the top right corner. */
+@container (max-width: 1200px) {
+  .ne { display: none; }
 }
 @media (max-width: 899px) {
   .resources { margin: 0 5% 32px; }

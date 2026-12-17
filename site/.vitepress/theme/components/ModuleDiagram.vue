@@ -7,6 +7,7 @@ const props = defineProps<{ agent: string; preview: Preview }>()
 const mode = defineModel<Mode>('mode', { required: true })
 defineEmits<{ choose: [panel: 'agent' | 'feature']; demo: [] }>()
 const ready = ref(false)
+const caps = ['agent', 'mode', 'demo'] as const
 const client = computed(() => coverage.find(row => row.anchor === props.agent)?.name)
 onMounted(() => (ready.value = true))
 </script>
@@ -19,12 +20,29 @@ onMounted(() => (ready.value = true))
         <circle cx="152" cy="79" r="10" />
         <path d="m153 265 19 25" />
       </svg>
-      <!-- Two registered layers share the same image. The fixed rim occludes
-           the five contacts as the module travels into the socket. -->
+      <!-- Keep the case and hit targets fixed. All four keytops share the
+           original artwork's coordinates, including the open socket. -->
       <div class="assembly-art">
-        <img :src="moduleImage" alt="" width="1254" height="1254" fetchpriority="high" decoding="async" draggable="false" />
         <svg viewBox="0 0 1254 1254" class="mechanism">
           <defs>
+            <image id="ap-art" :href="moduleImage" width="1254" height="1254" fetchpriority="high" />
+            <clipPath id="ap-case">
+              <path d="M0 0H581L596 355V396L725 434V479L921 522V485L970 477L989 459L1020 432H1254V1254H0Z"/>
+            </clipPath>
+            <path id="ap-agent" d="M285 520L397 365Q413 338 456 347L681 401Q729 413 706 450L606 598Q592 622 550 612L308 551Q279 544 285 520Z"/>
+            <path id="ap-mode" d="M136 765L249 594Q262 569 306 579L539 643Q578 653 562 686L457 852Q443 878 397 868L156 804Q121 794 136 765Z"/>
+            <path id="ap-demo" d="M486 861L590 690Q605 661 643 671L897 741Q941 752 918 790L828 949Q809 984 764 971L503 899Q473 890 486 861Z"/>
+            <clipPath v-for="key in caps" :id="'ap-cut-' + key" :key="key">
+              <use :href="'#ap-' + key" />
+            </clipPath>
+            <linearGradient id="ap-ivory" x2=".94" y2=".21">
+              <stop stop-color="#ebd5bf"/><stop offset=".08" stop-color="#dac1a9"/>
+              <stop offset=".58" stop-color="#d3baa2"/><stop offset=".67" stop-color="#e0c7ac"/>
+              <stop offset=".74" stop-color="#b29578"/><stop offset="1" stop-color="#d9c6b2"/>
+            </linearGradient>
+            <radialGradient id="ap-blank">
+              <stop offset=".78" stop-color="#f5e7d7"/><stop offset="1" stop-color="#f5e7d7" stop-opacity="0"/>
+            </radialGradient>
             <clipPath id="ap-switch">
               <path d="M570 0H1180V401L1020 418 982 463Q966 489 918 480V504
                 C918 521 897 520 896 504V475L877 470V497C876 511 855 509 854 495V464
@@ -32,33 +50,47 @@ onMounted(() => (ready.value = true))
                 L750 437V465C749 479 729 479 728 462V431L637 410Q596 400 599 372L598 318H570Z"/>
             </clipPath>
             <clipPath id="ap-recess">
-              <path d="M0 0H1254V362L1083 546Q1084 564 1070 600L974 752Q961 778 937 781
+              <path d="M0 -60H1254V362L1083 546Q1084 564 1070 600L974 752Q961 778 937 781
                 Q931 747 894 740L656 675Q623 661 604 688L0 690Z"/>
             </clipPath>
             <linearGradient id="ap-rail" x2="0.9" y2="0.25">
-              <stop stop-color="#c5b6ad"/><stop offset=".6" stop-color="#f0dfd1"/><stop offset="1" stop-color="#d7c6bb"/>
+              <stop stop-color="#cbbeb7"/><stop offset=".55" stop-color="#dfd4cd"/><stop offset="1" stop-color="#d5c8bf"/>
             </linearGradient>
           </defs>
-          <!-- The short length of rail behind the lifted switch is only visible in motion. -->
-          <path d="M595 352L988 466L986 511L717 457Q711 427 678 422L595 403Z" fill="url(#ap-rail)"/>
-          <path d="M594 379L671 397Q728 409 723 463L688 441L594 415Z" fill="#f5e5d2"/>
-          <path d="M718 457L986 523" fill="none" stroke="#fff3e7" stroke-width="3"/>
-          <g clip-path="url(#ap-recess)">
-            <g class="travel">
-              <g clip-path="url(#ap-switch)">
-                <image :href="moduleImage" width="1254" height="1254"/>
+          <use href="#ap-art" clip-path="url(#ap-case)"/>
+          <!-- Rebuild the narrow strip of metal hidden by the contacts. -->
+          <path d="M592 354L990 465L965 499L925 524L722 480Q730 409 675 401L592 382Z" fill="url(#ap-rail)"/>
+          <path d="M594 380L674 398Q727 407 719 447L703 442L594 414Z" fill="#f5e5d2"/>
+          <path d="M725 452L935 504" fill="none" stroke="#fff3e7" stroke-width="1"/>
+          <g v-for="key in caps" :key="key" :class="['keycap', key + '-cap']">
+            <use class="wall" :href="'#ap-' + key" transform="translate(0 23)" fill="url(#ap-ivory)" />
+            <g class="lift">
+              <g :clip-path="'url(#ap-cut-' + key + ')'">
+                <use href="#ap-art"/>
+                <template v-if="key === 'agent'">
+                  <!-- Continue the ivory surface behind the orange rail. -->
+                  <path d="M592 368L742 392V449L592 406Z" fill="#f4e5d2"/>
+                  <!-- Match the plane of the other engraved legends. -->
+                  <g v-if="client">
+                    <ellipse cx="492" cy="476" rx="111" ry="81" fill="url(#ap-blank)" />
+                    <use class="client-mark" :href="'/agents.svg#' + agent" x="-72" y="-72"
+                      width="144" height="144" transform="matrix(.91 .225 -.48 .71 494 476)"/>
+                  </g>
+                </template>
+              </g>
+              <use class="edge" :href="'#ap-' + key" fill="none" stroke="#fffaf1" stroke-opacity=".42" stroke-width="2" />
+            </g>
+          </g>
+          <g clip-path="url(#ap-recess)" class="switch-cap">
+            <g class="lift">
+              <g class="travel">
+                <use href="#ap-art" clip-path="url(#ap-switch)"/>
               </g>
             </g>
           </g>
         </svg>
       </div>
       <svg v-show="ready" viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
-        <!-- Light only the face of the key being pressed. -->
-        <g class="faces">
-          <path class="agent-face" d="M314 318 370 239Q380 226 402 230L515 257Q543 262 534 286L480 359Q472 371 450 365L323 333Q308 330 314 318Z" />
-          <path class="mode-face" d="M237 443 295 356Q302 343 323 348L446 381Q467 386 457 402L402 489Q396 501 371 495L247 462Q231 458 237 443Z" />
-          <path class="demo-face" d="M415 496 469 405Q477 390 497 396L627 430Q649 436 640 454L594 536Q584 554 559 548L427 512Q410 507 415 496Z" />
-        </g>
         <g class="alignment" stroke-dasharray="4 5"><path d="M495 260v120m159-81v148m84-168v58"/></g>
         <g class="agent-line">
           <path class="wide" d="M379 265 258 148H55"/>
@@ -121,7 +153,7 @@ onMounted(() => (ready.value = true))
   aspect-ratio: 970 / 733;
   container-type: inline-size;
 }
-.diagram, .diagram svg, .assembly-art img {
+.diagram, .diagram svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -136,12 +168,13 @@ onMounted(() => (ready.value = true))
   aspect-ratio: 1;
   filter: drop-shadow(2.5cqw 2cqw 1.75cqw rgb(65 39 13 / 19%));
 }
-.assembly-art img {
-  clip-path: polygon(0 0, 46% 0, 47.45% 28.15%, 78.6% 37.16%, 79% 36%, 100% 36%, 100% 100%, 0 100%);
-}
 :global(.dark .assembly-art) {
   filter: drop-shadow(2cqw 2cqw 2cqw rgb(0 0 0 / 50%));
 }
+.mechanism { overflow: visible; }
+.client-mark { color: #514237; }
+.wall { filter: blur(4px) drop-shadow(6px 13px 12px rgb(62 33 12 / 38%)); }
+.wall, .edge { opacity: 0; }
 /* Keep the cap aligned with the guide pins as its perspective changes. */
 .travel { transform-origin: 0 0; transform-box: view-box; }
 .seated .travel { transform: translate(9.85%, 31.5%) scale(.84); }
@@ -177,13 +210,11 @@ onMounted(() => (ready.value = true))
 .demo-key { --x: 42.5cqw; --y: 41cqw; --w: 24cqw; --h: 16cqw; }
 .switch-key { --x: 49cqw; --y: 7cqw; --w: 27.5cqw; --h: 23cqw; }
 .seated .switch-key { --x: 50.5cqw; --y: 28cqw; --w: 23cqw; --h: 15cqw; }
-.key { pointer-events: none; }
-.key::before, .key .legend { pointer-events: auto; }
-.key::before { content: ''; position: absolute; inset: 0; }
-.agent-key::before,.demo-key::before,.mode-key::before {
-  clip-path: polygon(30% 0, 100% 22%, 74% 100%, 0 75%);
-}
-.switch-key::before { clip-path: polygon(32% 0, 100% 16%, 100% 56%, 68% 100%, 0 86%, 0 48%); }
+.key { pointer-events: none; --face: polygon(30% 0, 100% 22%, 74% 100%, 0 75%); }
+.switch-key { --face: polygon(32% 0, 100% 16%, 100% 56%, 68% 100%, 0 86%, 0 48%); }
+.key::before, .key::after { position: absolute; inset: 0; clip-path: var(--face); pointer-events: auto; }
+.key::before { content: ''; }
+.key .legend { pointer-events: auto; }
 .legend {
   position: absolute;
   display: flex;
@@ -231,23 +262,78 @@ onMounted(() => (ready.value = true))
 .drawing:has(.switch-key:is(:hover,:focus-visible)) .feature-line,
 .drawing:has(.demo-key:is(:hover,:focus-visible)) .demo-line { color: var(--ap-safety); }
 .leaders g[class$="-line"] circle { fill: currentColor; }
-.leaders .faces path { opacity: 0; stroke-width: 2px; stroke: #c84100; fill: #ff7800; fill-opacity: .2; filter: none; }
-.drawing:has(.agent-key:is(:hover,:focus-visible,:active)) .agent-face,
-.drawing:has(.mode-key:is(:hover,:focus-visible,:active)) .mode-face,
-.drawing:has(.demo-key:is(:hover,:focus-visible,:active)) .demo-face { opacity: 1; }
-.drawing:has(.key:active) .faces path { fill-opacity: .38; }
+@media (prefers-reduced-motion: reduce), (hover: none) {
+  .drawing:has(.agent-key:is(:hover,:focus-visible,:active)) .agent-cap .edge,
+  .drawing:has(.mode-key:is(:hover,:focus-visible,:active)) .mode-cap .edge,
+  .drawing:has(.demo-key:is(:hover,:focus-visible,:active)) .demo-cap .edge {
+    opacity: 1;
+    stroke: #c84100;
+    fill: #ff7800;
+    fill-opacity: .13;
+  }
+}
+/* Only the cap and the end of its leader rise. The fixed hit area includes
+   the original face, so the pointer can't toggle its own hover state. */
 @media (prefers-reduced-motion: no-preference) {
-  .travel, .probe, .tip { transition: transform 350ms cubic-bezier(.18,.78,.22,1); }
-  .seated :is(.travel, .probe, .tip) { transition: transform 480ms cubic-bezier(.45,.04,.18,1); }
+  .drawing {
+    --key-time: 175ms;
+    --key-ease: cubic-bezier(.2,.78,.25,1);
+    --hover-height: 0;
+  }
+  @media (hover: hover) {
+    .drawing { --hover-height: 16; }
+    .key:hover::after { content: ''; transform: translateY(-1.65cqw); }
+  }
+  .drawing:has(.agent-key:hover) :is(.agent-cap, .agent-line),
+  .drawing:has(.mode-key:hover) :is(.mode-cap, .mode-line),
+  .drawing:has(.demo-key:hover) :is(.demo-cap, .demo-line),
+  .drawing:has(.switch-key:hover) :is(.switch-cap, .feature-line) { --rise: var(--hover-height); }
+  .drawing:has(.agent-key:focus-visible) :is(.agent-cap, .agent-line),
+  .drawing:has(.mode-key:focus-visible) :is(.mode-cap, .mode-line),
+  .drawing:has(.demo-key:focus-visible) :is(.demo-cap, .demo-line),
+  .drawing:has(.switch-key:focus-visible) :is(.switch-cap, .feature-line) { --rise: 16; }
+  .drawing:has(.key:active) :is(.keycap, .switch-cap, .leaders g) { --rise: 0; --key-time: 65ms; }
+
+  /* 1254 artwork units span 640.2 units of the 970-wide drawing. */
+  .lift {
+    transform: translateY(calc(-1.95876px * var(--rise, 0)));
+    transition: transform var(--key-time) var(--key-ease);
+  }
+  .wall, .edge {
+    opacity: min(1, var(--rise, 0));
+    transition: opacity var(--key-time) var(--key-ease);
+  }
+
+  /* Scale each diagonal about its fixed elbow. The short and long versions
+     use different spans. The orange key can also travel into the socket. */
+  .agent-line { --elbow: 148px; --span: 117; }
+  .mode-line { --elbow: 560px; --span: -108; }
+  .demo-line { --elbow: 598px; --span: -81; }
+  .feature-line { --span: 28; }
+  .seated .feature-line { --extra: 156; }
+  .agent-line .small { --elbow: 53px; --span: 212; }
+  .mode-line .small { --elbow: 611px; --span: -159; }
+  .demo-line .small { --elbow: 611px; --span: -94; }
+  .feature-line .small { --span: 123; }
+  .leaders :is(.agent-line, .mode-line, .demo-line) path { transform-origin: 0 var(--elbow); }
+  .leaders :is(.agent-line, .mode-line, .demo-line) path, .probe {
+    scale: 1 calc(1 - var(--rise, 0) / (var(--span) + var(--extra, 0)));
+    transition: scale var(--key-time) var(--key-ease);
+  }
+  .leaders circle {
+    translate: 0 calc(-1px * var(--rise, 0));
+    transition: translate var(--key-time) var(--key-ease);
+  }
+  .travel, .leaders .probe, .leaders .tip {
+    transition: transform 350ms cubic-bezier(.18,.78,.22,1),
+      translate var(--key-time) var(--key-ease), scale var(--key-time) var(--key-ease);
+  }
+  .seated :is(.travel, .leaders .probe, .leaders .tip) {
+    transition-duration: 480ms, var(--key-time), var(--key-time);
+    transition-timing-function: cubic-bezier(.45,.04,.18,1), var(--key-ease), var(--key-ease);
+  }
   .alignment { transition: opacity 170ms; }
   .legend { transition: color .15s, background .15s; }
-  .faces path { transition: opacity .14s; }
-}
-@media (hover:hover) and (prefers-reduced-motion: no-preference) {
-  .drawing:not(.seated):has(.switch-key:hover) .travel { transform: translate(.45%, 1.6%) scale(.993); transition-duration: 160ms; }
-  .drawing:not(.seated):has(.switch-key:hover) .tip { transform: translateY(9px); transition-duration: 160ms; }
-  .drawing:not(.seated):has(.switch-key:hover) .probe { transform: scaleY(1.322); transition-duration: 160ms; }
-  .drawing:not(.seated):has(.switch-key:hover) .probe.small { transform: scaleY(1.073); }
 }
 @container (max-width: 575px) {
   .leaders .wide, .construction { display: none; }

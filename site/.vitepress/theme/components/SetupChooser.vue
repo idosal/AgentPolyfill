@@ -74,6 +74,13 @@ defineExpose({ open })
         <div class="choices">
           <button v-for="option in options" :key="option.id" type="button"
             :aria-pressed="option.id === current" :data-value="option.id" @click="choose(option.id)">
+            <svg v-if="panel === 'agent'" class="client-mark" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
+              <use v-if="option.id" :href="'/agents.svg#' + option.id" width="24" height="24" />
+              <g v-else stroke="currentColor" stroke-width="1.8" fill="none">
+                <path d="m7 11 8-5m2 2v8M7 13l8 5" />
+                <circle cx="5" cy="12" r="3"/><circle cx="17" cy="5" r="3"/><circle cx="17" cy="19" r="3"/>
+              </g>
+            </svg>
             <span>{{ option.name }}<small v-if="option.note">{{ option.note }}</small></span>
             <svg v-if="option.id === current" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="m3 10 5 5 9-10" stroke="currentColor" stroke-width="2" />
@@ -126,6 +133,8 @@ h2 { font-size: clamp(22px, 5.5vw, 28px); line-height: 1.2; font-weight: 765; le
 }
 .choices button[aria-pressed="true"] { background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); }
 .choices button svg { flex-shrink: 0; }
+.client-mark { margin-right: .68em; }
+.choices button span { flex: 1; }
 .choices small { display: block; color: var(--vp-c-text-2); margin-top: 3px; font-size: 13px; font-weight: 450; }
 footer { padding-top: 12px; border-top: 1px solid var(--vp-c-divider); }
 footer, .review p { font-size: 14px; color: var(--vp-c-text-2); }
@@ -143,7 +152,14 @@ h3 { margin: 20px 0 9px; font-size: 16px; font-weight: 680; }
   .sheet { padding: 12px 16px; }
   .choices { column-gap: 9px; }
   .choices button { font-size: 14px; padding: 9px 5px; }
+  .client-mark { width: 17px; height: 17px; margin-right: .45em; }
   footer, a { font-size: 13px; }
   .review :deep(.ap-cmd) { padding: 3px 4px 3px 10px; gap: 4px; }
+}
+@media (max-width: 360px) {
+  .sheet { padding-inline: 10px; }
+  .choices { column-gap: 6px; }
+  .choices button { padding-inline: 3px; }
+  .choices button svg:last-child { width: 16px; }
 }
 </style>
