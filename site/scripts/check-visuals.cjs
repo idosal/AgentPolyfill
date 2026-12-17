@@ -11,7 +11,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
   const browser = await chromium.launch({executablePath:process.env.CHROME})
   const page = await browser.newPage({viewport:{width:1586,height:992},reducedMotion:'reduce',colorScheme:'light',permissions:['clipboard-read','clipboard-write']})
   page.setDefaultTimeout(7000)
-  page.on('pageerror',e=>problems.push(e.message))
+  page.on('pageerror',e=>{console.log('browser err',e.stack?.slice(0,650));problems.push(e.message)})
   page.on('response', res=>{if (res.status() >= 400 && res.url().startsWith(origin+'/')) problems.push('HTTP '+res.status()+' '+res.url())})
   page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'){console.log('console',m.text());if(/Hydration/i.test(m.text()))problems.push('hydration')}})
   const ready = async () => {
@@ -411,10 +411,13 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     renderPreview(portablePath)
     const offline=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'})
     offline.setDefaultTimeout(4800)
-    offline.on('pageerror',e=>{console.log('offline err',e.message);problems.push('offline '+e.message)})
+    offline.on('pageerror',e=>{console.log('offline err',e.message,e.stack?.slice(0,640));const mm=e.stack?.match(/preview-check.html:(\d+):(\d+)/);if(mm){const i=Number(mm[2]);const fragment=fs.readFileSync(portablePath,'utf8').split('\n')[Number(mm[1])-1].slice(i-290,i+160);if(!fragment.includes('base64,'))console.log('Preview code',fragment)};problems.push('offline '+e.message)})
     offline.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log('offline console',m.text().slice(0,250))})
     await offline.route('https://agentpolyfill.com/media/**', async route=>{
        const u=new URL(route.request().url());return route.fulfill({response:await offline.request.get(origin+u.pathname+u.search)})})
+    const scriptText=fs.readFileSync(portablePath,'utf8')
+    const position=scriptText.indexOf('.value.style.top="33px"')
+    if(position!==-1)console.log('Preview marker',scriptText.slice(position-415,position+50))
     await offline.goto(require('node:url').pathToFileURL(portablePath).href)
     await offline.locator('.try-feature select').waitFor()
     const logos=await offline.locator('.agents use').evaluateAll(nodes=>nodes.map(el=>el.getBBox().width))
@@ -449,6 +452,18 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await offline.close()
     fs.copyFileSync(portablePath,dir+'/AgentPolyfill-Interactive.html')
     console.log('Checked standalone preview, feature, agent, matrix, Tasks media, guide')
+    await go('/?agent=codex&feature=tasks')
+    await page.locator('#install-panel-install a.setup-link').click()
+    await page.locator('#codex').waitFor()
+    await page.goBack()
+    await page.locator('.try-feature select').waitFor()
+    assert.equal(await page.locator('.try-feature select').inputValue(),'tasks')
+    await page.setViewportSize({width:390,height:844})
+    await page.locator('#install-mode-bundle').click()
+    await page.locator('.try-feature select').selectOption('apps')
+    await page.locator('.preview-links button').click()
+    await page.locator('#example-4 .poster').evaluate(img=>img.decode())
+    console.log('Checked browser Back after jumping directly into the Codex guide')
     await go('/guide/plugin-authors')
     await capture('guide')
     await size(390,844)
@@ -488,6 +503,9 @@ function renderPreview(out) {
   let bundled=esbuild.buildSync({bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',logLevel:'silent',minify:true,stdin:{resolveDir:assets,contents:app}}).outputFiles[0].text
   // Keep the same router and translate local navigation to a file URL fragment.
   bundled=bundled.replace(/new URL\((\w+),\w+\.baseURI\)/g,'new URL($1,location.href)')
+  // In this single-document bundle, going Back can unmount a guide before its
+  // debounced outline has settled. Ignore a late callback on the removed marker.
+  bundled=bundled.replace(/(function \w+\(\w+\)\{)(?=[^{}]{0,600}?\.classList.remove\("active"\)[^{}]{0,700}?(\w+)\.value\.style\.top="33px")/g,'$1if(!$2.value)return;')
   const posters = Object.fromEntries(fs.readdirSync(dist+'/media/p').filter(f=>f.endsWith('.webp')).map(f=>['p/'+f,uri('media/p/'+f,'image/webp')]))
   posters['tasks-codex.jpg']=uri('media/tasks-codex.jpg','image/jpeg')
   bundled=bundled.replace(/await import\((\w+)\)/g,'await window.apArchive[$1]()')
