@@ -56,6 +56,16 @@ export default defineConfig({
   vite: {
     server: { fs: { allow: ['..'] } },
     define: { __MEDIA_VERSIONS__: JSON.stringify(mediaVersions) },
+    // VitePress 1.6.4 can run a queued outline update after Back has
+    // unmounted the guide. Remove this guard when upstream cancels it.
+    plugins: [{
+      name: 'guard-unmounted-guide-outline',
+      enforce: 'pre',
+      transform(source, id) {
+        if (!id.endsWith('/vitepress/dist/client/theme-default/composables/outline.js')) return
+        return source.replace('if (!isAsideEnabled.value)', 'if (!marker.value || !container.value || !isAsideEnabled.value)')
+      },
+    }],
   },
 
   // Each page's Markdown copy, written by scripts/agents.mjs after the build.

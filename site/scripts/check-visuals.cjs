@@ -407,6 +407,12 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.waitForSelector('#cursor-grok-build-and-grok-bot')
     assert(page.url().endsWith('/guide/plugin-authors#cursor-grok-build-and-grok-bot'))
     console.log('Checked matrix filters including publisher route')
+    const outlineFile='node_modules/vitepress/dist/client/theme-default/composables/outline.js'
+    if(fs.existsSync(outlineFile)){
+      const outline=fs.readFileSync(outlineFile,'utf8')
+      const start=outline.indexOf('function setActiveLink(')
+      console.log('Upstream outline',outline.slice(start,start+142))
+    }
     const portablePath=require('node:path').resolve('preview-check.html')
     renderPreview(portablePath)
     const offline=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'})
@@ -503,9 +509,6 @@ function renderPreview(out) {
   let bundled=esbuild.buildSync({bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',logLevel:'silent',minify:true,stdin:{resolveDir:assets,contents:app}}).outputFiles[0].text
   // Keep the same router and translate local navigation to a file URL fragment.
   bundled=bundled.replace(/new URL\((\w+),\w+\.baseURI\)/g,'new URL($1,location.href)')
-  // In this single-document bundle, going Back can unmount a guide before its
-  // debounced outline has settled. Ignore a late callback on the removed marker.
-  bundled=bundled.replace(/(function \w+\(\w+\)\{)(?=[^{}]{0,600}?\.classList.remove\("active"\)[^{}]{0,700}?(\w+)\.value\.style\.top="33px")/g,'$1if(!$2.value)return;')
   const posters = Object.fromEntries(fs.readdirSync(dist+'/media/p').filter(f=>f.endsWith('.webp')).map(f=>['p/'+f,uri('media/p/'+f,'image/webp')]))
   posters['tasks-codex.jpg']=uri('media/tasks-codex.jpg','image/jpeg')
   bundled=bundled.replace(/await import\((\w+)\)/g,'await window.apArchive[$1]()')
