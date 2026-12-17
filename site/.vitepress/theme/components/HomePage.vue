@@ -1,34 +1,54 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import InstallLine from './InstallLine.vue'
 import ModuleDiagram from './ModuleDiagram.vue'
 import PolyfillExplorer from './PolyfillExplorer.vue'
-import { agentGuide, installers, type Mode } from './setup'
+import { agentGuide, features, installers, previewFeature, selectionUrl, type Mode } from './setup'
 
 const mode = ref<Mode>('bundle')
 const selected = ref(installers[0].id)
 const host = computed(() => installers.find(entry => entry.id === selected.value) ?? installers[0])
+const feature = ref('')
+const preview = computed(() => previewFeature(mode.value, host.value, feature.value))
+const matrix = computed(() => selectionUrl('/compatibility', mode.value, host.value, feature.value))
+const explorer = ref<InstanceType<typeof PolyfillExplorer>>()
+const ready = ref(false)
 const featured = ['claude-code', 'codex', 'cursor-ide', 'opencode', 'pi', 'github-copilot-cli']
   .map(id => installers.find(entry => entry.id === id)!)
 
 function readSelection() {
-  const id = new URL(location.href).searchParams.get('agent')
+  const query = new URL(location.href).searchParams
+  const id = query.get('agent')
+  feature.value = features.find(item => item.id === query.get('feature'))?.id ?? ''
   const entry = installers.find(item => item.id === id)
   mode.value = entry ? 'install' : 'bundle'
   if (entry) selected.value = entry.id
 }
 
+async function selectAgent(id: string) {
+  mode.value = 'install'
+  selected.value = id
+  await nextTick()
+  const tab = document.getElementById('install-mode-install')
+  tab?.focus({ preventScroll: true })
+  const box = tab?.getBoundingClientRect()
+  if (box && (box.top < 70 || box.bottom > innerHeight)) tab?.scrollIntoView({ block: 'center' })
+}
+
 onMounted(() => {
+  ready.value = true
   readSelection()
   window.addEventListener('popstate', readSelection)
 })
 onBeforeUnmount(() => window.removeEventListener('popstate', readSelection))
 
 // Keep the publisher URL clean and preserve unrelated query parameters and hashes.
-watch([mode, selected], () => {
+watch([mode, selected, feature], () => {
   const url = new URL(location.href)
   if (mode.value === 'install') url.searchParams.set('agent', selected.value)
   else url.searchParams.delete('agent')
+  if (feature.value) url.searchParams.set('feature', feature.value)
+  else url.searchParams.delete('feature')
   if (url.href !== location.href) history.replaceState(history.state, '', url)
 })
 </script>
@@ -42,27 +62,29 @@ watch([mode, selected], () => {
         <p v-if="mode === 'bundle'">Bundle missing protocol support with your plugin. Your users install it once.</p>
         <p v-else>Add missing protocol support to your agent without changing your plugins.</p>
       </div>
-      <ModuleDiagram class="assembly" :mode="mode" :host="host" />
+      <ModuleDiagram v-model:feature="feature" class="assembly" :mode="mode" :host="host" :preview="preview" />
     </section>
-    <InstallLine v-model:mode="mode" v-model:selected="selected" :host="host" />
+    <InstallLine v-model:mode="mode" v-model:selected="selected" :host="host"
+      :preview="preview" :matrix="matrix" @example="explorer?.showExample()" />
 
-    <nav class="agents" aria-label="Agent setup guides">
+    <nav class="agents" aria-label="Agent setup">
       <div class="agent-links">
-        <span>Agent setup guides</span>
+        <span>{{ ready ? 'Choose an agent' : 'Agent setup guides' }}</span>
         <a href="/guide/getting-started#install">All {{ installers.length }} agents <span class="vpi-arrow-right" aria-hidden="true" /></a>
       </div>
-      <a
-        v-for="agent in featured" :key="agent.id"
-        :href="agentGuide(agent.id)"
-        :aria-label="agent.name + ' setup'"
+      <component
+        :is="ready ? 'button' : 'a'" v-for="agent in featured" :key="agent.id"
+        :href="ready ? undefined : agentGuide(agent.id)" :type="ready ? 'button' : undefined"
+        :aria-label="agent.name + ' setup'" :aria-pressed="ready ? mode === 'install' && selected === agent.id : undefined"
+        @click="selectAgent(agent.id)"
       >
         <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24">
           <use :href="'/agents.svg#' + agent.id" />
         </svg>
         {{ agent.name }}
-      </a>
+      </component>
     </nav>
-    <PolyfillExplorer :mode="mode" :host="host" />
+    <PolyfillExplorer ref="explorer" v-model:feature="feature" :mode="mode" :host="host" :preview="preview" :matrix="matrix" />
     <nav class="resources" aria-label="Project resources">
       <a href="/guide/build-a-polyfill">Build a polyfill <span class="vpi-arrow-right" aria-hidden="true" /></a>
       <a href="/guide/community">Community plugins <span class="vpi-arrow-right" aria-hidden="true" /></a>
@@ -158,7 +180,7 @@ h1 span { color: var(--ap-safety); }
   font-weight: 550;
 }
 .agent-links a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.agents > a, .resources a {
+.agents > :is(a, button), .resources a {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -172,7 +194,7 @@ h1 span { color: var(--ap-safety); }
   font-weight: 620;
   transition: color 160ms;
 }
-.agents > a::before, .resources a + a::before {
+.agents > :is(a, button)::before, .resources a + a::before {
   content: '';
   position: absolute;
   left: 0;
@@ -180,8 +202,9 @@ h1 span { color: var(--ap-safety); }
   border-left: 1px solid var(--ap-rule);
 }
 .agents svg { width: 1.58em; height: 1.58em; flex: none; }
-.agents > a:first-of-type svg { color: var(--ap-safety); width: 1.76em; height: 1.76em; }
-.agents a:hover, .resources a:hover { color: var(--vp-c-brand-1); }
+.agents > :is(a, button):first-of-type svg { color: var(--ap-safety); width: 1.76em; height: 1.76em; }
+.agents > button[aria-pressed="true"] { background: var(--vp-c-brand-soft); }
+.agents :is(a,button):hover, .agents > button[aria-pressed="true"], .resources a:hover { color: var(--vp-c-brand-1); }
 .resources {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -192,7 +215,7 @@ h1 span { color: var(--ap-safety); }
 .resources a { font-size: clamp(16px,1.28cqw,21px); }
 .resources span { color: var(--vp-c-brand-1); }
 @media (min-width: 900px) and (max-width: 1199px) {
-  .agents > a { font-size: max(13px,1.4cqw); }
+  .agents > :is(a, button) { font-size: max(13px,1.4cqw); }
   .agent-links { padding-left: 3%; }
 }
 @media (max-width: 899px) and (orientation: portrait), (max-width: 559px) {
@@ -232,9 +255,9 @@ h1 span { color: var(--ap-safety); }
   .agents { grid-template-columns: repeat(3,1fr); margin: 0 3%; padding: 12px 0; row-gap: 8px; }
   .agent-links { display: flex; justify-content: space-between; align-items: center; padding-inline: 1%; grid-column: 1 / -1; font-size: 15px; }
   .agent-links a { min-height: 32px; }
-  .agents > a { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
-  .agents > a:nth-of-type(3n+1)::before { display: none; }
-  .agents > a::before { height: 60%; }
+  .agents > :is(a, button) { font-size: clamp(14px,2.8cqw,19px); gap: 0.48em; }
+  .agents > :is(a, button):nth-of-type(3n+1)::before { display: none; }
+  .agents > :is(a, button)::before { height: 60%; }
   .resources { margin: 0 5% 32px; }
 }
 @media (min-width: 480px) and (max-width: 899px) {
@@ -263,12 +286,12 @@ h1 span { color: var(--ap-safety); }
   .resources { display: block; padding-top: 0; }
   .resources a { justify-content: space-between; min-height: 54px; border-bottom: 1px solid var(--vp-c-divider); }
   .resources a + a::before { display: none; }
-  .agents > a { font-size: clamp(12px,3.3cqw,17px); }
+  .agents > :is(a, button) { font-size: clamp(12px,3.3cqw,17px); }
 }
 @media (max-width: 410px) {
   .agents { grid-template-columns: repeat(2, 1fr); row-gap: 3px; }
-  .agents > a { font-size: 15px; }
-  .agents > a:nth-of-type(even)::before { display: block; }
-  .agents > a:nth-of-type(odd)::before { display: none; }
+  .agents > :is(a, button) { font-size: 15px; }
+  .agents > :is(a, button):nth-of-type(even)::before { display: block; }
+  .agents > :is(a, button):nth-of-type(odd)::before { display: none; }
 }
 </style>

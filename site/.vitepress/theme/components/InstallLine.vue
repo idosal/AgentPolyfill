@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import CopyCommand from './CopyCommand.vue'
-import { agentGuide, installers, type Installer, type Mode } from './setup'
+import { agentGuide, installers, type Installer, type Mode, type Preview } from './setup'
 
-const props = defineProps<{ host: Installer }>()
+const props = defineProps<{ host: Installer; preview: Preview; matrix: string }>()
+defineEmits<{ example: [] }>()
 const modes = [
   { id: 'bundle', name: 'Bundle in a plugin', href: '/guide/plugin-authors' },
   { id: 'install', name: 'Install in an agent', href: '/guide/getting-started#install' },
@@ -14,7 +15,13 @@ const hydrated = ref(false)
 onMounted(() => (hydrated.value = true))
 
 const codex = computed(() => props.host.id === 'codex')
-const contents = computed(() => props.host.includes?.join(', '))
+const command = computed(() => props.preview ? props.preview.command : props.host.command)
+const included = computed(() => props.preview ? props.preview.includes : props.host.includes)
+const contents = computed(() => included.value?.join(', '))
+const overview = computed(() => {
+  if (!codex.value) return
+  return included.value?.length === 1 ? 'Marketplace + 1 plugin' : 'Marketplace + ' + included.value?.length + ' plugins'
+})
 
 function onModeKey(event: KeyboardEvent) {
   const other = mode.value === 'bundle' ? 'install' : 'bundle'
@@ -27,7 +34,7 @@ function onModeKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="ap-install">
+  <div id="setup" class="ap-install">
     <div v-if="!hydrated" class="modes">
       <a v-for="entry in modes" :key="entry.id" :href="entry.href">{{ entry.name }}</a>
     </div>
@@ -41,10 +48,11 @@ function onModeKey(event: KeyboardEvent) {
     </div>
     <div v-show="mode === 'bundle'" id="install-panel-bundle"
       :role="hydrated ? 'tabpanel' : undefined" :aria-labelledby="hydrated ? 'install-mode-bundle' : undefined">
-      <CopyCommand command="npx agentpolyfill add" label="Bundle polyfills with your plugin" />
+      <CopyCommand :command="preview?.command ?? 'npx agentpolyfill add'" :label="preview ? 'Bundle ' + preview.name : 'Bundle polyfills with your plugin'" />
       <p class="requirements">Run in your plugin folder with <strong>Node.js 18+</strong>.</p>
       <div class="next-step">
-        <span>Choose features in the terminal.</span>
+        <span v-if="!preview">Choose features in the terminal.</span>
+        <a v-else class="setup-link" :href="matrix">{{ preview.advice }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
         <a class="setup-link" href="/guide/plugin-authors">Plugin author guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
       </div>
     </div>
@@ -58,27 +66,53 @@ function onModeKey(event: KeyboardEvent) {
         <span class="vpi-chevron-down" aria-hidden="true" />
       </label>
       <div aria-live="polite" class="instructions">
-        <CopyCommand v-if="host.command" :key="host.id" :command="host.command"
+        <CopyCommand v-if="command" :key="host.id" :command="command"
           :label="host.name + ' setup for ' + contents"
-          :overview="codex ? 'Marketplace + ' + host.includes?.length + ' plugins' : undefined">
+          :overview="overview">
           <template v-if="codex" #details>
             <p>{{ contents }}</p>
-            <p>{{ host.note }}</p>
+            <p>{{ preview?.id === 'files' ? 'Terminal · Codex 0.172+ · Node.js 20.3+' : host.note }}</p>
           </template>
         </CopyCommand>
-        <p v-if="!codex" class="note">
+        <p v-if="preview && !command" class="note">{{ preview.advice }}</p>
+        <p v-else-if="!codex" class="note">
           <strong v-if="contents">Includes {{ contents }}. </strong>{{ host.note }}
         </p>
         <a class="setup-link" :href="agentGuide(host.id)">
-          {{ codex ? 'Choose individual plugins in the Codex guide' : host.name + ' setup' }}
+          {{ codex && !preview ? 'Choose individual plugins in the Codex guide' : host.name + ' setup' }}
           <span class="vpi-arrow-right" aria-hidden="true" />
         </a>
       </div>
+    </div>
+    <div v-if="preview" class="preview-links">
+      <button type="button" class="setup-link" @click="$emit('example')">
+        {{ preview.name }} {{ preview.id === 'files' ? 'example' : 'demo' }}
+        <span class="vpi-arrow-down" aria-hidden="true" />
+      </button>
+      <span v-if="preview.id === 'files'">Experimental</span>
+      <span v-else-if="preview.id === 'ard'">Separate protocol</span>
+      <a v-if="mode === 'install'" :href="matrix" class="setup-link">Check compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
     </div>
   </div>
 </template>
 
 <style scoped>
+.ap-install { scroll-margin-top: calc(var(--vp-nav-height) + 16px); }
+.preview-links {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+.preview-links .setup-link { min-height: 42px; }
+@media (max-width: 440px) {
+  .ap-install:has(.preview-links) #install-panel-bundle :deep(.ap-cmd code) { font-size: clamp(13px, 3.85vw, 16px); }
+  #install-panel-bundle :deep(.ap-cmd) { gap: 4px; }
+  .preview-links { gap: 0 12px; }
+}
 .modes {
   display: flex;
   border-bottom: 1px solid var(--ap-rule);

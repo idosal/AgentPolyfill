@@ -1,10 +1,42 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, onBeforeUnmount, onMounted, watch } from 'vue'
 import { data } from '../../../compatibility.data.js'
 
 const views = { all: 'All support', bundle: 'Can bundle', builtin: 'Built in' }
 const view = ref('all')
 const feature = ref('')
+const agent = ref('')
+const current = computed(() => data.rows.find(row => row.anchor === agent.value))
+const chosen = computed(() => data.columns.find(col => col.id === feature.value))
+const setupLink = computed(() => {
+  const query = new URLSearchParams()
+  if (current.value) query.set('agent', agent.value)
+  if (feature.value) query.set('feature', feature.value)
+  return '/' + (query.size ? '?' + query : '') + '#setup'
+})
+
+function readFilters() {
+  if (typeof location === 'undefined') return
+  const query = new URL(location.href).searchParams
+  const filter = query.get('view')
+  view.value = filter && Object.hasOwn(views, filter) ? filter : 'all'
+  feature.value = data.columns.find(col => col.id === query.get('feature'))?.id ?? ''
+  agent.value = data.rows.find(row => row.anchor === query.get('agent'))?.anchor ?? ''
+}
+onMounted(() => {
+  readFilters()
+  window.addEventListener('popstate', readFilters)
+})
+onBeforeUnmount(() => window.removeEventListener('popstate', readFilters))
+watch([view, feature, agent], () => {
+  if (typeof location === 'undefined') return
+  const url = new URL(location.href)
+  for (const [name, value] of [['view', view.value === 'all' ? '' : view.value], ['feature', feature.value], ['agent', agent.value]]) {
+    if (value) url.searchParams.set(name, value)
+    else url.searchParams.delete(name)
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url)
+})
 const columns = computed(() => data.columns.filter(c => !feature.value || c.id === feature.value))
 const rows = computed(() => data.rows.flatMap(row => {
   const cells = row.cells.filter((_, i) => !feature.value || data.columns[i].id === feature.value)
@@ -16,12 +48,19 @@ const rows = computed(() => data.rows.flatMap(row => {
   const href = view.value === 'bundle'
     ? '/guide/plugin-authors#' + row.publisher
     : '/guide/getting-started#' + row.anchor
-  return cells.every(label => label === '—') ? [] : [{ name: row.name, href, cells }]
-}))
+  const pinned = row.anchor === agent.value
+  if (cells.every(label => label === '—') && !(pinned && view.value === 'all')) return []
+  return [{ name: row.name, href, cells, pinned }]
+}).sort((a,b) => Number(b.pinned) - Number(a.pinned)))
 </script>
 
 <template>
   <section class="matrix" aria-label="Host compatibility">
+    <div v-if="current || feature || view === 'bundle'" class="back">
+      <a :href="setupLink"><span class="vpi-arrow-right" aria-hidden="true" /> {{ current ? current.name + ' setup' : 'Plugin setup' }}</a>
+      <span v-if="current && chosen && current.cells[data.columns.indexOf(chosen)].label === '—'">No documented {{ chosen.name }} integration for {{ current.name }}.</span>
+      <button v-if="current" type="button" @click="agent = ''">Clear agent</button>
+    </div>
     <div class="tools">
       <div role="group" aria-label="Support type" class="switch">
         <button v-for="(name, key) in views" :key="key" type="button" :aria-pressed="view === key" @click="view = key">
@@ -55,7 +94,7 @@ const rows = computed(() => data.rows.flatMap(row => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.name">
+          <tr v-for="row in rows" :key="row.name" :class="{ pinned: row.pinned }">
             <th scope="row"><a :href="row.href">{{ row.name }}</a></th>
             <td v-for="(label, i) in row.cells" :key="columns[i].id" :data-support="label">
               {{ label }}
@@ -169,6 +208,13 @@ const rows = computed(() => data.rows.flatMap(row => {
   text-decoration: underline;
   color: var(--vp-c-brand-1);
 }
+.matrix .back { display: flex; gap: 4px 16px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.back .vpi-arrow-right { transform: rotate(180deg); }
+.matrix .back a, .matrix .back button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; color: var(--vp-c-brand-1); }
+.back button { margin-left: auto; }
+.back button:hover { text-decoration: underline; }
+.matrix tbody tr.pinned { background: var(--vp-c-brand-soft); }
+.matrix .pinned th a { color: var(--vp-c-brand-1); }
 .matrix td[data-support="Bundle"] { color: var(--vp-c-brand-1); font-weight: 550; }
 .matrix td[data-support="Native"] { color: var(--native); font-weight: 550; }
 .matrix td[data-support="Both"] {

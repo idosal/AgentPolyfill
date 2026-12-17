@@ -54,3 +54,67 @@ export const coverage = data.rows.map(row => ({
   ...row,
   features: data.columns.map((column, index) => ({ ...column, ...row.cells[index] })),
 }))
+
+export const features = data.columns
+
+export function selectionUrl(path: string, mode: Mode, host: Installer, feature: string) {
+  const params = new URLSearchParams()
+  if (mode === 'install') params.set('agent', host.id)
+  else if (path === '/compatibility') params.set('view', 'bundle')
+  if (feature) params.set('feature', feature)
+  return params.size ? path + '?' + params : path
+}
+
+// A checkmark describes the command on screen, never a completed installation.
+export function previewFeature(mode: Mode, host: Installer, id: string) {
+  const feature = features.find(item => item.id === id)
+  if (!feature) return
+  const { name } = feature
+  if (mode === 'bundle') {
+    const count = coverage.filter(row => row.features.some(f => f.id === id && f.bundle)).length
+    return {
+      id, name, seated: count > 0, status: 'Can bundle', advice: 'Bundle ' + name + ' for ' + count + ' agents.',
+      command: 'npx agentpolyfill add ' + id, includes: [name],
+    }
+  }
+  const cell = coverage.find(row => row.anchor === host.id)?.features.find(f => f.id === id)
+  if (!cell || cell.label === '—') {
+    return { id, name, seated: false, status: 'No integration', advice: 'No documented ' + name + ' integration for ' + host.name + '.' }
+  }
+  // Codex has a separate plugin per feature. Files and ARD are opt-in.
+  if (host.id === 'codex') {
+    const plugin = id === 'ard' ? 'ard-discovery' : 'mcp-' + id
+    return {
+      id, name, seated: true, status: 'Plugin',
+      advice: 'Add the marketplace once, then install ' + name + '.',
+      command: codexCommands[0] + '\ncodex plugin add ' + plugin + '@agent-polyfill',
+      includes: [name],
+    }
+  }
+  if (host.includes?.includes(name)) {
+    const advice = cell.builtin ? 'Claude Code handles supported events natively. The plugin adds webhooks.'
+      : name + ' is included in the ' + host.name + ' setup.'
+    return { id, name, seated: true, status: cell.builtin ? 'Both' : 'Included', advice,
+      command: host.command, includes: host.includes }
+  }
+  if (cell.label === 'Native + plugin') {
+    return { id, name, seated: false, status: 'Depends on UI', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
+  }
+  if (cell.builtin) {
+    const note = host.id === 'claude-code' ? {
+      skills: 'Claude Code 2.1.332+ supports Skills natively in beta.',
+      tasks: 'Eligible Claude Code profiles support Tasks natively.',
+      files: 'Claude Code supports Files in beta for directory connectors.',
+    }[id] : undefined
+    return { id, name, seated: false, status: cell.bundle ? 'Both' : 'Built in',
+      advice: note ?? (cell.bundle ? host.name + ' supports some ' + name + ' natively. A plugin covers additional cases.'
+        : host.name + ' has built-in support for ' + name + '. Check version and setup requirements.') }
+  }
+  const needsBundle = host.id === 'cursor-ide' && id !== 'server-cards'
+  const advice = needsBundle ? 'For Cursor IDE, use a plugin that bundles ' + name + '.'
+    : cell.label === 'Pi' || cell.label === 'Codex' ? 'Use the ' + cell.label + ' provider in ' + host.name + '.'
+    : 'Follow the ' + host.name + ' guide to set up ' + name + ' separately.'
+  return { id, name, seated: false, status: needsBundle ? 'Bundle only' : 'Separate setup', advice }
+}
+
+export type Preview = ReturnType<typeof previewFeature>

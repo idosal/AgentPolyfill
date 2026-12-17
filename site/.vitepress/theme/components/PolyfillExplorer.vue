@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { agentGuide, coverage, type Installer, type Mode } from './setup'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { agentGuide, coverage, type Installer, type Mode, type Preview } from './setup'
 import home from '../../../home.json'
 import media from '../../../media.json'
 import LaunchVideo from './LaunchVideo.vue'
@@ -26,8 +26,11 @@ const entries: Entry[] = [
   },
   ...home.polyfills, ...home.beyond,
 ]
-const props = defineProps<{ host: Installer; mode: Mode }>()
-const selected = ref(0)
+const props = defineProps<{ host: Installer; mode: Mode; preview: Preview; matrix: string }>()
+const featureId = defineModel<string>('feature', { required: true })
+const indexFor = (id: string) => Math.max(0, entries.findIndex(entry => entry.link === '/guide/' + id))
+const selected = ref(indexFor(featureId.value))
+watch(featureId, id => { selected.value = indexFor(id) })
 const hydrated = ref(false)
 const stacked = ref(false)
 let layout: MediaQueryList
@@ -55,17 +58,15 @@ const groups = computed(() => [
     (!row.cell.bundle && !row.cell.builtin && row.cell.label !== '—' || row.cell.label === 'Native + plugin')) },
 ].filter(group => group.rows.length))
 
-const advice = computed(() => {
-  const host = props.host
-  const match = support.value.find(row => row.id === host.id)?.cell
-  if (host.includes?.includes(feature.value)) return 'Included in the ' + host.name + ' setup above.'
-  if (!match || match.label === '—') return 'No documented ' + feature.value + ' integration for ' + host.name + '.'
-  if (match.label === 'Native + plugin') return 'OpenCode Desktop has built-in support. The terminal needs a separate plugin.'
-  if (match.builtin) return host.name + ' has built-in support. Check version and setup requirements.'
-  if (host.id === 'cursor-ide' && feature.value !== 'Server Cards') return 'For Cursor IDE, use a plugin that bundles ' + feature.value + '.'
-  if (match.label === 'Pi' || match.label === 'Codex') return 'Use the ' + match.label + ' provider in ' + host.name + '.'
-  return 'Follow the ' + host.name + ' guide to set up ' + feature.value + ' separately.'
-})
+async function showExample() {
+  selected.value = indexFor(featureId.value)
+  await nextTick()
+  const button = document.getElementById('choice-' + selected.value)
+  button?.focus({ preventScroll: true })
+  const anchor = stacked.value ? button : document.getElementById('polyfills')
+  anchor?.scrollIntoView({ block: 'start' })
+}
+defineExpose({ showExample })
 
 function duration(entry: Entry) {
   const seconds = entry.recording?.seconds ?? (entry.cut ? media.cuts.find(c => c.name === entry.cut)?.seconds : media.launch.seconds)
@@ -75,6 +76,7 @@ function duration(entry: Entry) {
 async function choose(index: number, event: MouseEvent) {
   const button = event.currentTarget as HTMLButtonElement
   selected.value = stacked.value && selected.value === index ? -1 : index
+  if (selected.value >= 0) featureId.value = index ? entries[index].link.split('/').pop()! : ''
   await nextTick()
   // On narrow screens the newly opened example follows its button. If the
   // previous example collapsed above it, keep the new selection in view.
@@ -88,7 +90,7 @@ async function choose(index: number, event: MouseEvent) {
   <section class="explorer" aria-labelledby="polyfills">
     <div class="heading">
       <h2 id="polyfills">Explore the polyfills</h2>
-      <a href="/compatibility">View compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      <a :href="matrix">View compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
     </div>
     <div class="examples" :style="{ '--count': entries.length }">
       <template v-for="(entry, index) in entries" :key="entry.link">
@@ -124,7 +126,7 @@ async function choose(index: number, event: MouseEvent) {
             <summary>{{ mode === 'bundle' ? 'Bundle ' + entry.name + ' in your plugin' : entry.name + ' in ' + host.name }}</summary>
             <CopyCommand v-if="mode === 'bundle'" :command="'npx agentpolyfill add ' + entry.link.split('/').pop()" :label="'Bundle ' + entry.name + ' in your plugin'" />
             <p v-else class="advice">
-              {{ advice }}
+              {{ preview?.advice }}
               <a :href="agentGuide(host.id)">{{ host.name }} setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
             </p>
             <dl class="coverage">
@@ -135,6 +137,7 @@ async function choose(index: number, event: MouseEvent) {
             </dl>
             <p v-if="entry.note">{{ entry.note }}</p>
             <p class="spec">{{ entry.spec }}</p>
+            <a href="#setup" class="to-setup">Back to setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
           </details>
         </div>
       </template>
@@ -146,6 +149,9 @@ async function choose(index: number, event: MouseEvent) {
 .explorer { margin: 0 3.6%; padding-block: 2.5cqw 5cqw; }
 .heading, .description { display: flex; align-items: center; justify-content: space-between; gap: 1.6cqw; }
 .heading { margin-bottom: 2.35cqw; }
+#polyfills { scroll-margin-top: calc(var(--vp-nav-height) + 14px); }
+.to-setup { margin-top: 12px; min-height: 36px; }
+.to-setup span { transform: rotate(-90deg); }
 .heading::after { content: ''; flex: 1; border-top: 1px solid var(--ap-rule); }
 .heading a { order: 1; }
 h2 {
