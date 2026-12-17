@@ -38,3 +38,10 @@ jobs:
           name: site-browser-review
           path: site/review/
           retention-days: 3
+      - name: Save the tested single-file preview
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: AgentPolyfill-Interactive
+          path: site/review/AgentPolyfill-Interactive.html
+          if-no-files-found: error
+          retention-days: 30

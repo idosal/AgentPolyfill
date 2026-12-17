@@ -133,6 +133,15 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     assert.equal(await page.evaluate(()=>document.activeElement.id),'choice-1')
     console.log('Checked active key, keyboard, contextual setup, targeted Codex commands, native and unsupported states, example and compatibility round trip')
     await go('/')
+    for (const value of ['no-preference','reduce']){
+      await page.emulateMedia({reducedMotion:value})
+      for (const id of ['install','bundle']){
+        await page.locator('#install-mode-'+id).click()
+        const trace=await page.locator('.delivery-leader path').evaluate(n=>n.getAnimations().map(a=>a.effect.getTiming().duration))
+        assert.deepEqual(trace,value==='reduce'?[]:[480])
+        console.log('Checked delivery trace',id,value,trace)
+      }
+    }
     const touch=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:true,hasTouch:true,reducedMotion:'no-preference'})
     touch.setDefaultTimeout(5600)
     await touch.goto(origin+'/')
@@ -408,6 +417,8 @@ const verify = (value,message) => { if(!value) problems.push(message) }
        const u=new URL(route.request().url());return route.fulfill({response:await offline.request.get(origin+u.pathname+u.search)})})
     await offline.goto(require('node:url').pathToFileURL(portablePath).href)
     await offline.locator('.try-feature select').waitFor()
+    const logos=await offline.locator('.agents use').evaluateAll(nodes=>nodes.map(el=>el.getBBox().width))
+    assert(logos.length===6 && logos.every(w=>w>0),JSON.stringify(logos))
     await offline.locator('.switch-key').click()
     assert.equal(await offline.locator('#install-panel-bundle code').textContent(),'npx agentpolyfill add apps')
     await offline.evaluate(()=>document.fonts.ready)
@@ -428,6 +439,13 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await offline.goBack()
     await offline.locator('.try-feature select').waitFor()
     assert.equal(await offline.locator('.try-feature select').inputValue(),'tasks')
+    await offline.setViewportSize({width:390,height:844})
+    await offline.locator('#install-mode-bundle').click()
+    await offline.locator('.try-feature select').selectOption('apps')
+    assert.equal(await offline.locator('#install-panel-bundle code').textContent(),'npx agentpolyfill add apps')
+    await offline.locator('.preview-links button').click()
+    await offline.locator('#example-4 .poster').evaluate(img=>img.decode())
+    assert(await offline.locator('#example-4 .poster').evaluate(img=>img.currentSrc.startsWith('data:image/')))
     await offline.close()
     fs.copyFileSync(portablePath,dir+'/AgentPolyfill-Interactive.html')
     console.log('Checked standalone preview, feature, agent, matrix, Tasks media, guide')
