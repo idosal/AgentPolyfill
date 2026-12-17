@@ -103,7 +103,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     assert.equal(await pick.inputValue(),'codex')
     await installer.locator('button').click()
     const payload=await page.evaluate(()=>navigator.clipboard.readText())
-    assert.equal(payload.split('\\n').length,2)
+    assert.equal(payload.split('\n').length,2)
     assert(payload.endsWith('codex plugin add mcp-events@agent-polyfill'))
     await feature.selectOption('apps')
     await capture('codex-apps')

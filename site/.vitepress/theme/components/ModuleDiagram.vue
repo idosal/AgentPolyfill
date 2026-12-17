@@ -64,10 +64,10 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
       </div>
       <svg viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
         <g class="alignment" stroke-dasharray="4 4"><path d="M475 247v120m179-88v148m96-263v158"/></g>
-        <g class="upper-leader" :key="String(preview?.seated)">
-          <path v-if="preview?.seated" d="M677 321L780 106h19"/>
-          <path v-else d="m746 139 31-33h22"/>
-          <circle :cx="preview?.seated ? 677 : 746" :cy="preview?.seated ? 321 : 139" r="4.5"/>
+        <g class="upper-leader">
+          <path d="M777 106h22"/>
+          <path class="probe" d="M746 139L777 106"/>
+          <circle class="tip" cx="746" cy="139" r="4.5"/>
         </g>
         <g class="gap-leader">
           <path d="m652 397 145-56h24"/>
@@ -152,7 +152,11 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
 }
 /* Keep the cap aligned with the guide pins as its perspective changes. */
 .travel { transform-origin: 0 0; transform-box: view-box; }
-.seated .travel { transform: translate(9.85%, 32.6%) scale(.84); }
+.seated .travel { transform: translate(9.85%, 31.5%) scale(.84); }
+/* The leader pivots about the label while its tip follows the same point on the key. */
+.probe { transform-origin: 777px 106px; }
+.seated .probe { transform: scale(3.226, 6.27); }
+.seated .tip { transform: translate(-69px, 174px); }
 .seated .alignment { opacity: 0; }
 .seated .gap-leader circle { fill: white; stroke: var(--ap-active); }
 .emphasis { font-weight: 750; color: var(--vp-c-brand-1); }
@@ -186,15 +190,16 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
   border-radius: 16%;
   -webkit-tap-highlight-color: transparent;
 }
-.seated .switch-key { top: 35%; width: 27%; height: 41%; }
+.seated .switch-key { top: 34%; width: 27%; height: 30%; }
 @media (prefers-reduced-motion: no-preference) {
-  .travel { transition: transform 350ms cubic-bezier(.18,.78,.22,1); }
-  .seated .travel { transition: transform 480ms cubic-bezier(.45,.04,.18,1); }
+  .travel, .probe, .tip { transition: transform 350ms cubic-bezier(.18,.78,.22,1); }
+  .seated :is(.travel, .probe, .tip) { transition: transform 480ms cubic-bezier(.45,.04,.18,1); }
   .alignment { transition: opacity 170ms; }
-  .upper-leader { animation: reveal 200ms ease-out; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .drawing:not(.seated):has(.switch-key:hover) .travel { transform: translate(.45%, 1.6%) scale(.993); transition-duration: 160ms; }
+  .drawing:not(.seated):has(.switch-key:hover) .tip { transform: translateY(10px); transition-duration: 160ms; }
+  .drawing:not(.seated):has(.switch-key:hover) .probe { transform: scaleY(1.303); transition-duration: 160ms; }
 }
 .construction { opacity: 0.38; }
 svg path, svg circle { vector-effect: non-scaling-stroke; }
