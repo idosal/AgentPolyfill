@@ -1,23 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import moduleImage from '../assets/module.webp'
-import { coverage, features, type Installer, type Mode, type Preview } from './setup'
+import { coverage, type Mode, type Preview } from './setup'
 
-const props = defineProps<{ mode: Mode; host: Installer; preview: Preview }>()
-const feature = defineModel<string>('feature', { required: true })
+const props = defineProps<{ agent: string; preview: Preview }>()
+const mode = defineModel<Mode>('mode', { required: true })
+defineEmits<{ choose: [panel: 'agent' | 'feature']; demo: [] }>()
 const ready = ref(false)
+const client = computed(() => coverage.find(row => row.anchor === props.agent)?.name)
 onMounted(() => (ready.value = true))
-const target = computed(() => props.mode === 'install'
-  ? coverage.find(row => row.anchor === props.host.id)
-  : undefined)
-const included = computed(() => props.mode === 'install' &&
-  (props.preview ? props.preview.includes : props.host.includes))
-const examples = computed(() => target.value
-  ? target.value.features.filter(f => !f.builtin && f.label !== '—').map(f => f.name).slice(0, 3)
-  : ['Apps', 'Events', 'Skills'])
-const native = computed(() => target.value?.features.filter(f => f.builtin).map(f => f.name))
-const suggestion = computed(() => features.find(f => f.name === (included.value || examples.value)[0]) ?? features[0])
-const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + suggestion.value.name)
 </script>
 
 <template>
@@ -27,7 +18,6 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
         <path d="M102 79h100m-50-50v100M142 270l198 60M151 276a331 331 0 0 1 390-222M418 26v346" stroke-dasharray="10 4" />
         <circle cx="152" cy="79" r="10" />
         <path d="m153 265 19 25" />
-        <path class="axis" d="m857 688 73-43m-46-1 24-14 25 14v30l-25 15-24-15Zm0 0 24 15 25-15m-25-14v59" />
       </svg>
       <!-- Two registered layers share the same image. The fixed rim occludes
            the five contacts as the module travels into the socket. -->
@@ -62,63 +52,65 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
           </g>
         </svg>
       </div>
-      <svg viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
-        <g class="alignment" stroke-dasharray="4 4"><path d="M475 247v120m179-88v148m96-263v158"/></g>
-        <g class="upper-leader">
-          <path d="M777 106h22"/>
-          <path class="probe" d="M746 139L777 106"/>
-          <circle class="tip" cx="746" cy="139" r="4.5"/>
+      <svg v-show="ready" viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
+        <!-- Light only the face of the key being pressed. -->
+        <g class="faces">
+          <path class="agent-face" d="M314 318 370 239Q380 226 402 230L515 257Q543 262 534 286L480 359Q472 371 450 365L323 333Q308 330 314 318Z" />
+          <path class="mode-face" d="M237 443 295 356Q302 343 323 348L446 381Q467 386 457 402L402 489Q396 501 371 495L247 462Q231 458 237 443Z" />
+          <path class="demo-face" d="M415 496 469 405Q477 390 497 396L627 430Q649 436 640 454L594 536Q584 554 559 548L427 512Q410 507 415 496Z" />
         </g>
-        <g class="gap-leader">
-          <path d="m652 397 145-56h24"/>
-          <circle cx="652" cy="397" r="4.5"/>
+        <g class="alignment" stroke-dasharray="4 5"><path d="M495 260v120m159-81v148m84-168v58"/></g>
+        <g class="agent-line">
+          <path class="wide" d="M379 265 258 148H55"/>
+          <path class="small" d="M379 265 203 53H23"/>
+          <circle cx="379" cy="265" r="5"/>
         </g>
-        <g class="native-leader">
-          <path d="m211 405-21-16H54"/>
-          <circle cx="211" cy="405" r="4.5"/>
+        <g class="mode-line">
+          <path class="wide" d="M273 452 128 560H43"/>
+          <path class="small" d="M273 452 119 611H23"/>
+          <circle cx="273" cy="452" r="5"/>
         </g>
-        <g class="delivery-leader" :key="mode + host.id">
-          <path d="m655 606 70-51h40" pathLength="1"/>
-          <circle cx="655" cy="606" r="4.5"/>
+        <g class="feature-line">
+          <path class="wide" d="M791 148H929"/>
+          <path class="small" d="M792 53H946"/>
+          <path class="probe wide" d="M740 176 791 148"/>
+          <path class="probe small" d="M740 176 792 53"/>
+          <circle class="tip" cx="740" cy="176" r="5"/>
+        </g>
+        <g class="demo-line">
+          <path class="wide" d="M570 517 685 598H914"/>
+          <path class="small" d="M570 517 742 611H946"/>
+          <circle cx="570" cy="517" r="5"/>
         </g>
       </svg>
-      <div class="legend upper" :key="mode + host.id + feature">
-        <b>{{ included ? 'Includes' : preview ? 'Preview' : mode === 'bundle' ? 'MCP examples' : 'Examples' }}</b>
-        <span v-for="name in included || (preview ? [preview.name] : examples)" :key="name"
-          :class="{ emphasis: preview?.name === name }">{{ name }} <i v-if="included" /></span>
-      </div>
-      <div class="legend gap">
-        <template v-if="preview"><b>Support</b>{{ preview.status }}</template>
-        <template v-else><b>Open slot</b>Missing<br />support</template>
-      </div>
-      <div class="legend native">
-        <b>Native</b>
-        <template v-if="native?.length">
-          <span v-for="name in native" :key="name" :class="{ emphasis: name === preview?.name }">{{ name }}</span>
-        </template>
-        <template v-else-if="target">None listed</template>
-        <template v-else>Built-in<br />features</template>
-      </div>
-      <div class="legend delivery">
-        <b>{{ mode === 'bundle' ? 'Bundle with' : 'Install in' }}</b>
-        {{ mode === 'bundle' ? 'Your plugin' : host.name }}
-      </div>
     </div>
 
+    <!-- Each key and its external label form one hit target and one tab stop. -->
     <template v-if="ready">
-      <label class="try-feature">
-        <span class="selected-name">{{ preview?.name || 'Try a feature' }} <span class="vpi-chevron-down" aria-hidden="true"/></span>
-        <select v-model="feature" aria-label="Preview a feature">
-          <option value="">All features</option>
-          <option v-for="item in features" :key="item.id" :value="item.id">{{ item.name }}{{ item.id === 'files' ? ' (experimental)' : '' }}</option>
-        </select>
-        <span v-if="preview" class="outcome">{{ preview.status }}</span>
-      </label>
-      <button class="switch-key" type="button" :aria-label="action" :title="action"
-        @click="feature = preview ? '' : suggestion.id">
-        <span class="visually-hidden">{{ action }}</span>
+      <button type="button" class="key agent-key" aria-haspopup="dialog"
+        :aria-label="'Choose agent, ' + (client || 'auto-detect')" @click="$emit('choose', 'agent')">
+        <span class="legend">{{ client || 'Agent' }} <i class="plus" aria-hidden="true" /></span>
       </button>
-      <span role="status" class="visually-hidden">{{ preview?.advice }}</span>
+      <button type="button" class="key switch-key" aria-haspopup="dialog"
+        :aria-label="'Choose polyfill, ' + (preview?.name || 'all features')" @click="$emit('choose', 'feature')">
+        <span class="legend">{{ preview?.name || 'Polyfill' }} <i class="plus" aria-hidden="true" /></span>
+      </button>
+      <button type="button" class="key mode-key" role="switch"
+        aria-label="Bundle in a plugin" :aria-checked="mode === 'bundle'"
+        @click="mode = mode === 'bundle' ? 'install' : 'bundle'">
+        <span class="legend">{{ mode === 'bundle' ? 'Bundle' : 'Install' }}
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h14l-4-4M17 13H3l4 4"/></svg>
+        </span>
+      </button>
+      <button type="button" class="key demo-key" @click="$emit('demo')"
+        :aria-label="preview?.id === 'files' ? 'View Files example' : 'Watch ' + (preview?.name || 'full') + ' demo'">
+        <span class="legend">{{ preview?.id === 'files' ? 'Example' : 'Demo' }}
+          <svg v-if="preview?.id !== 'files'" viewBox="0 0 20 20" aria-hidden="true">
+            <path fill="currentColor" stroke="none" d="M5 3Q5 1 7 2L18 9Q19 10 18 11L7 18Q5 19 5 17Z"/>
+          </svg>
+          <span v-else class="vpi-arrow-down" aria-hidden="true" />
+        </span>
+      </button>
     </template>
   </div>
 </template>
@@ -129,7 +121,7 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
   aspect-ratio: 970 / 733;
   container-type: inline-size;
 }
-.diagram, .drawing svg, .assembly-art img {
+.diagram, .diagram svg, .assembly-art img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -138,9 +130,9 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
 }
 .assembly-art {
   position: absolute;
-  left: 11.55%;
-  top: 2.32%;
-  width: 73.71%;
+  left: 17.5%;
+  top: 7.2%;
+  width: 66%;
   aspect-ratio: 1;
   filter: drop-shadow(2.5cqw 2cqw 1.75cqw rgb(65 39 13 / 19%));
 }
@@ -154,117 +146,119 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
 .travel { transform-origin: 0 0; transform-box: view-box; }
 .seated .travel { transform: translate(9.85%, 31.5%) scale(.84); }
 /* The leader pivots about the label while its tip follows the same point on the key. */
-.probe { transform-origin: 777px 106px; }
-.seated .probe { transform: scale(3.226, 6.27); }
-.seated .tip { transform: translate(-69px, 174px); }
+.probe { transform-origin: 791px 148px; }
+.seated .probe { transform: scale(2.2157, 6.5714); }
+.seated .tip { transform: translate(-62px, 156px); }
+.alignment { opacity: .48; }
 .seated .alignment { opacity: 0; }
-.seated .gap-leader circle { fill: white; stroke: var(--ap-active); }
-.emphasis { font-weight: 750; color: var(--vp-c-brand-1); }
-.try-feature {
+.construction { opacity: .27; clip-path: inset(0 0 0 28%); }
+.leaders .small { display: none; }
+.probe.small { transform-origin: 792px 53px; }
+.seated .probe.small { transform: scale(2.1923, 2.2683); }
+.diagram path, .diagram circle { vector-effect: non-scaling-stroke; }
+.leaders { color: var(--vp-c-text-2); }
+.leaders path { stroke-width: 1px; filter: drop-shadow(0 1px var(--ap-paper)); }
+.leaders circle { fill: var(--vp-c-text-1); stroke: var(--ap-paper); stroke-width: 1.4px; }
+.key {
+  /* Drawing coordinates, also used to anchor the corresponding caption. */
   position: absolute;
-  top: 16%;
-  left: 5.5%;
-  display: flex;
-  align-items: center;
+  left: var(--x);
+  top: var(--y);
+  width: var(--w);
+  height: var(--h);
   min-height: 44px;
-  color: var(--vp-c-brand-1);
-  font-size: clamp(14px, 2cqw, 17px);
-  font-weight: 640;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-  background: var(--ap-paper);
-}
-.try-feature select { cursor: pointer; position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; font-size: 16px; }
-.try-feature:focus-within { outline: 2px solid currentColor; outline-offset: 3px; }
-.selected-name { display: inline-flex; align-items: center; gap: .6em; padding-block: 3px; border-bottom: 1px solid currentColor; }
-.selected-name span { width: .8em; height: .8em; }
-.try-feature:hover .selected-name { border-bottom-width: 2px; }
-.outcome { display: none; }
-.switch-key {
-  position: absolute;
-  left: 47%;
-  width: 31%;
-  top: 5%;
-  height: 56%;
-  cursor: pointer;
-  border-radius: 16%;
+  min-width: 44px;
+  border-radius: 18%;
+  color: var(--vp-c-text-1);
   -webkit-tap-highlight-color: transparent;
 }
-.seated .switch-key { top: 34%; width: 27%; height: 30%; min-width: 44px; min-height: 44px; }
+.agent-key { --x: 32cqw; --y: 23.5cqw; --w: 22cqw; --h: 14.5cqw; }
+.mode-key { --x: 24cqw; --y: 36cqw; --w: 23cqw; --h: 15cqw; }
+.demo-key { --x: 42.5cqw; --y: 41cqw; --w: 24cqw; --h: 16cqw; }
+.switch-key { --x: 49cqw; --y: 7cqw; --w: 27.5cqw; --h: 23cqw; }
+.seated .switch-key { --x: 50.5cqw; --y: 28cqw; --w: 23cqw; --h: 15cqw; }
+.key { pointer-events: none; }
+.key::before, .key .legend { pointer-events: auto; }
+.key::before { content: ''; position: absolute; inset: 0; }
+.agent-key::before,.demo-key::before,.mode-key::before {
+  clip-path: polygon(30% 0, 100% 22%, 74% 100%, 0 75%);
+}
+.switch-key::before { clip-path: polygon(32% 0, 100% 16%, 100% 56%, 68% 100%, 0 86%, 0 48%); }
+.legend {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  white-space: nowrap;
+  font-size: clamp(15px, 2.45cqw, 21px);
+  font-weight: 640;
+  letter-spacing: -.018em;
+  line-height: 1.25;
+  min-height: 44px;
+  padding: .38em .45em;
+  border-radius: 6px;
+}
+.agent-key .legend, .mode-key .legend { left: calc(4cqw - var(--x)); }
+.switch-key .legend, .demo-key .legend { right: calc(var(--x) + var(--w) - 97cqw); }
+.agent-key .legend, .switch-key .legend { top: calc(15cqw - var(--y)); transform: translateY(-100%); }
+.mode-key .legend { top: calc(58cqw - var(--y)); }
+.demo-key .legend { top: calc(62cqw - var(--y)); }
+.legend :is(i,svg,span) { color: var(--vp-c-brand-1); }
+.legend svg {
+  width: 1.08em;
+  height: 1.08em;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.85;
+}
+.plus { width: .82em; height: .82em; position: relative; }
+.plus::before, .plus::after {
+  content: '';
+  width: 100%;
+  left: 0;
+  top: calc(50% - 1px);
+  position: absolute;
+  border-top: 2px solid;
+}
+.plus::after { transform: rotate(90deg); }
+.key:focus-visible { outline: none; }
+.key:focus-visible .legend { outline: 2px solid var(--vp-c-brand-1); outline-offset: 1px; }
+.key:is(:hover,:focus-visible,:active) .legend { color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft); }
+.drawing:has(.agent-key:is(:hover,:focus-visible)) .agent-line,
+.drawing:has(.mode-key:is(:hover,:focus-visible)) .mode-line,
+.drawing:has(.switch-key:is(:hover,:focus-visible)) .feature-line,
+.drawing:has(.demo-key:is(:hover,:focus-visible)) .demo-line { color: var(--ap-safety); }
+.leaders g[class$="-line"] circle { fill: currentColor; }
+.leaders .faces path { opacity: 0; stroke-width: 2px; stroke: #c84100; fill: #ff7800; fill-opacity: .2; filter: none; }
+.drawing:has(.agent-key:is(:hover,:focus-visible,:active)) .agent-face,
+.drawing:has(.mode-key:is(:hover,:focus-visible,:active)) .mode-face,
+.drawing:has(.demo-key:is(:hover,:focus-visible,:active)) .demo-face { opacity: 1; }
+.drawing:has(.key:active) .faces path { fill-opacity: .38; }
 @media (prefers-reduced-motion: no-preference) {
   .travel, .probe, .tip { transition: transform 350ms cubic-bezier(.18,.78,.22,1); }
   .seated :is(.travel, .probe, .tip) { transition: transform 480ms cubic-bezier(.45,.04,.18,1); }
   .alignment { transition: opacity 170ms; }
+  .legend { transition: color .15s, background .15s; }
+  .faces path { transition: opacity .14s; }
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+@media (hover:hover) and (prefers-reduced-motion: no-preference) {
   .drawing:not(.seated):has(.switch-key:hover) .travel { transform: translate(.45%, 1.6%) scale(.993); transition-duration: 160ms; }
-  .drawing:not(.seated):has(.switch-key:hover) .tip { transform: translateY(10px); transition-duration: 160ms; }
-  .drawing:not(.seated):has(.switch-key:hover) .probe { transform: scaleY(1.303); transition-duration: 160ms; }
+  .drawing:not(.seated):has(.switch-key:hover) .tip { transform: translateY(9px); transition-duration: 160ms; }
+  .drawing:not(.seated):has(.switch-key:hover) .probe { transform: scaleY(1.322); transition-duration: 160ms; }
+  .drawing:not(.seated):has(.switch-key:hover) .probe.small { transform: scaleY(1.073); }
 }
-.construction { opacity: 0.38; }
-svg path, svg circle { vector-effect: non-scaling-stroke; }
-.leaders path {
-  stroke-width: 1px;
-  filter: drop-shadow(0 1px var(--ap-paper));
+@container (max-width: 575px) {
+  .leaders .wide, .construction { display: none; }
+  .leaders .small { display: inline; }
+  .agent-key .legend, .mode-key .legend { left: calc(0px - var(--x)); }
+  .switch-key .legend, .demo-key .legend { right: calc(var(--x) + var(--w) - 100cqw); }
+  .legend { font-size: clamp(13px, 3.95cqw, 17px); padding-inline: .3em; }
+  .agent-key .legend, .switch-key .legend { top: calc(5.4cqw - var(--y)); }
+  .mode-key .legend, .demo-key .legend { top: calc(63cqw - var(--y)); }
 }
-.drawing:not(.seated) .alignment { opacity: 0.65; }
-.leaders circle { fill: var(--vp-c-text-1); stroke: var(--ap-paper); stroke-width: 1.3px; }
-.legend {
-  position: absolute;
-  font: 500 clamp(10px, 1.35cqw, 15px)/1.3 var(--vp-font-family-mono);
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
-}
-.legend b {
-  display: block;
-  margin-bottom: 0.45em;
-  padding-bottom: 0.24em;
-  border-bottom: 1px solid var(--ap-rule);
-  font-weight: 700;
-}
-.upper { left: 83.2%; top: 12.6%; width: 15.2%; }
-.upper span { display: flex; align-items: center; gap: 0.45em; text-transform: none; line-height: 1.45; white-space: nowrap; }
-.upper i { width: 0.73em; height: 0.39em; border: solid currentColor; border-width: 0 0 1.4px 1.4px; transform: rotate(-45deg); margin: 0 0 0.18em auto; }
-.gap { left: 85.6%; top: 43.3%; width: 11%; }
-/* Anchor both lines to the leader at y = 389 in the 733-unit drawing. */
-.native { left: 5.56%; top: calc(53.07% + 0.3em); }
-.native span { display: block; text-transform: none; }
-.native b { position: absolute; bottom: 100%; margin-bottom: 0.3em; border: none; }
-.delivery { left: 79.5%; top: 73.4%; width: 17%; }
-@media (prefers-reduced-motion: no-preference) {
-  .delivery-leader path { stroke-dasharray: 1; animation: trace 480ms cubic-bezier(.16,1,.3,1); }
-  .upper span { animation: reveal 400ms cubic-bezier(.16,1,.3,1) backwards; }
-  .upper span:nth-of-type(2) { animation-delay: 40ms; }
-  .upper span:nth-of-type(3) { animation-delay: 80ms; }
-  .upper span:nth-of-type(4) { animation-delay: 120ms; }
-  .upper span:nth-of-type(5) { animation-delay: 160ms; }
-  @keyframes reveal { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
-  @keyframes trace {
-    from { stroke-dashoffset: 1; stroke: var(--ap-safety); }
-    to { stroke-dashoffset: 0; stroke: currentColor; }
-  }
-}
-@container (max-width: 710px) {
-  .upper { width: 16.6%; }
-  .upper, .gap, .delivery { letter-spacing: 0; }
-}
-@container (max-width: 545px) {
-  .native, .native-leader, .gap, .gap-leader, .delivery, .delivery-leader,
-  .upper-leader, .upper { display: none; }
-  .assembly-art { left: 13%; width: 74%; }
-  .axis { transform: translateX(-5%); }
-  .construction { opacity: 0.28; }
-  .try-feature { left: 8%; top: 10%; }
-  .outcome { display: block; position: absolute; top: 88%; font-size: 12px; color: var(--vp-c-text-2); font-weight: 550; white-space: nowrap; }
-}
-@container (max-width: 380px) {
-  .try-feature { top: 2%; }
-}
-@container (max-width: 285px) {
-  .try-feature { right: 58%; left: auto; font-size: 13px; white-space: nowrap; top: 0; }
-}
-@container (max-width: 210px) {
-  .try-feature { font-size: 12px; right: 58%; top: -4%; }
-  .outcome { display: none; }
+@container (max-width: 315px) {
+  .legend { padding-inline: 3px; gap: .35em; }
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-const props = defineProps<{ command: string; label: string; overview?: string }>()
+const props = defineProps<{ command: string; label: string }>()
 const hydrated = ref(false)
 onMounted(() => (hydrated.value = true))
 const caption = computed(() => {
@@ -32,17 +32,19 @@ async function copy() {
   } catch {
     if (command !== props.command) return
     state.value = 'failed'
+    await nextTick()
     if (code.value) window.getSelection()?.selectAllChildren(code.value)
   }
 }
 </script>
 
 <template>
-  <div class="ap-cmd" :class="{ multiple: overview }">
-    <span v-if="overview" class="overview">{{ overview }}</span>
-    <div v-if="$slots.details" class="details"><slot name="details" /></div>
-    <code ref="code">{{ command }}</code>
-    <button v-if="hydrated" type="button" :data-copied="state === 'copied'"
+  <div class="ap-cmd" :class="{ long: command.length > 37 }">
+    <slot v-if="state !== 'failed'" name="summary">
+      <code ref="code">{{ command }}</code>
+    </slot>
+    <code v-else ref="code">{{ command }}</code>
+    <button v-if="hydrated" class="copy-command" type="button" :data-copied="state === 'copied'"
       :aria-label="caption + ' · ' + label" @click="copy">
       <svg v-if="state !== 'copied'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
         <rect x="5.25" y="5.25" width="8" height="8" rx="1.5" />
@@ -61,16 +63,5 @@ async function copy() {
 
 <style scoped>
 .ap-cmd { flex-wrap: wrap; }
-.multiple .overview {
-  flex: 1;
-  font: 550 14px/1.4 var(--vp-font-family-base);
-}
-.multiple .details { order: 1; }
-.multiple code {
-  order: 2;
-  flex-basis: 100%;
-  border-top: 1px solid var(--ap-rule);
-  user-select: text;
-}
 .error { width: 100%; font: 14px/1.4 var(--vp-font-family-base); }
 </style>

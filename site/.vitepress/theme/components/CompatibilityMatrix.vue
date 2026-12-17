@@ -6,11 +6,15 @@ const views = { all: 'All support', bundle: 'Can bundle', builtin: 'Built in' }
 const view = ref('all')
 const feature = ref('')
 const agent = ref('')
+const bundling = ref(false)
 const current = computed(() => data.rows.find(row => row.anchor === agent.value))
 const chosen = computed(() => data.columns.find(col => col.id === feature.value))
 const setupLink = computed(() => {
   const query = new URLSearchParams()
-  if (current.value) query.set('agent', agent.value)
+  if (current.value) {
+    query.set('agent', agent.value)
+    if (bundling.value) query.set('view', 'bundle')
+  }
   if (feature.value) query.set('feature', feature.value)
   return '/' + (query.size ? '?' + query : '') + '#setup'
 })
@@ -18,6 +22,7 @@ const setupLink = computed(() => {
 function readFilters() {
   if (typeof location === 'undefined') return
   const query = new URL(location.href).searchParams
+  bundling.value = query.get('setup') === 'bundle'
   const filter = query.get('view')
   view.value = filter && Object.hasOwn(views, filter) ? filter : 'all'
   feature.value = data.columns.find(col => col.id === query.get('feature'))?.id ?? ''
@@ -31,6 +36,7 @@ onBeforeUnmount(() => window.removeEventListener('popstate', readFilters))
 watch([view, feature, agent], () => {
   if (typeof location === 'undefined') return
   const url = new URL(location.href)
+  if (!agent.value) url.searchParams.delete('setup')
   for (const [name, value] of [['view', view.value === 'all' ? '' : view.value], ['feature', feature.value], ['agent', agent.value]]) {
     if (value) url.searchParams.set(name, value)
     else url.searchParams.delete(name)
@@ -57,7 +63,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 <template>
   <section class="matrix" aria-label="Host compatibility">
     <div v-if="current || feature || view === 'bundle'" class="back">
-      <a :href="setupLink"><span class="vpi-arrow-right" aria-hidden="true" /> {{ current ? current.name + ' setup' : 'Plugin setup' }}</a>
+      <a :href="setupLink"><span class="vpi-arrow-right" aria-hidden="true" /> {{ current && !bundling ? current.name + ' setup' : 'Plugin setup' }}</a>
       <span v-if="current && chosen && current.cells[data.columns.indexOf(chosen)].label === '—'">No documented {{ chosen.name }} integration for {{ current.name }}.</span>
       <button v-if="current" type="button" @click="agent = ''">Clear agent</button>
     </div>

@@ -35,7 +35,7 @@ export function load() {
         : separate[feature] ?? '—'
       return { label, bundle, builtin }
     })
-    return { name, anchor, publisher, cells }
+    return { id, name, anchor, publisher, cells }
   })
   return { columns, rows }
 }

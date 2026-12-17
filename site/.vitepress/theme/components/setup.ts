@@ -57,10 +57,12 @@ export const coverage = data.rows.map(row => ({
 
 export const features = data.columns
 
-export function selectionUrl(path: string, mode: Mode, host: Installer, feature: string) {
+export function selectionUrl(path: string, mode: Mode, agent: string, feature: string) {
   const params = new URLSearchParams()
-  if (mode === 'install') params.set('agent', host.id)
-  else if (path === '/compatibility') params.set('view', 'bundle')
+  if (agent) params.set('agent', agent)
+  if (mode === 'bundle' && (agent || path === '/compatibility')) params.set('view', 'bundle')
+  // Filtering the matrix must not change the setup path used by its Back link.
+  if (path === '/compatibility' && agent && mode === 'bundle') params.set('setup', 'bundle')
   if (feature) params.set('feature', feature)
   return params.size ? path + '?' + params : path
 }
@@ -71,19 +73,37 @@ const claudeNative: Record<string, string> = {
   files: 'Claude Code supports Files in beta for directory connectors.',
 }
 
-// A checkmark describes the command on screen, never a completed installation.
-export function previewFeature(mode: Mode, host: Installer, id: string) {
+// Use the host ID from the bundle manifest, which can differ from its guide anchor.
+export function bundleCommand(agent: string, feature: string) {
+  const row = coverage.find(item => item.anchor === agent)
+  if (row && !row.features.some(f => f.bundle && (!feature || feature === f.id))) return
+  return ['npx agentpolyfill add', feature, row && '--host ' + row.id].filter(Boolean).join(' ')
+}
+
+export function previewFeature(mode: Mode, host: Installer, id: string, agent = '') {
   const feature = features.find(item => item.id === id)
   if (!feature) return
   const { name } = feature
+  const cell = coverage.find(row => row.anchor === host.id)?.features.find(f => f.id === id)
+  const nativeNote = host.id === 'claude-code' ? claudeNative[id] : undefined
+  if (cell?.label === 'Native + plugin' && (mode === 'install' || agent)) {
+    return { id, name, seated: false, status: 'Depends on UI', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
+  }
   if (mode === 'bundle') {
+    const command = bundleCommand(agent, id)
+    if (!command) {
+      const advice = cell?.builtin
+        ? nativeNote ?? host.name + ' supports ' + name + ' natively.'
+        : name + ' can’t be bundled for ' + host.name + '.'
+      return { id, name, seated: false, status: cell?.builtin ? 'Built in' : 'No bundle', advice }
+    }
     const count = coverage.filter(row => row.features.some(f => f.id === id && f.bundle)).length
     return {
-      id, name, seated: count > 0, status: 'Can bundle', advice: 'Bundle ' + name + ' for ' + count + ' agents.',
-      command: 'npx agentpolyfill add ' + id, includes: [name],
+      id, name, seated: true, status: 'Can bundle',
+      advice: 'Bundle ' + name + ' for ' + (agent ? host.name : count + ' agents') + '.',
+      command, includes: [name],
     }
   }
-  const cell = coverage.find(row => row.anchor === host.id)?.features.find(f => f.id === id)
   if (!cell || cell.label === '—') {
     return { id, name, seated: false, status: 'No integration', advice: 'No documented ' + name + ' integration for ' + host.name + '.' }
   }
@@ -103,13 +123,9 @@ export function previewFeature(mode: Mode, host: Installer, id: string) {
     return { id, name, seated: true, status: cell.builtin ? 'Both' : 'Included', advice,
       command: host.command, includes: host.includes }
   }
-  if (cell.label === 'Native + plugin') {
-    return { id, name, seated: false, status: 'Depends on UI', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
-  }
   if (cell.builtin) {
-    const note = host.id === 'claude-code' ? claudeNative[id] : undefined
     return { id, name, seated: false, status: cell.bundle ? 'Both' : 'Built in',
-      advice: note ?? (cell.bundle ? host.name + ' supports some ' + name + ' natively. A plugin covers additional cases.'
+      advice: nativeNote ?? (cell.bundle ? host.name + ' supports some ' + name + ' natively. A plugin covers additional cases.'
         : host.name + ' has built-in support for ' + name + '. Check version and setup requirements.') }
   }
   const needsBundle = host.id === 'cursor-ide' && id !== 'server-cards'

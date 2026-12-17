@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { computed, nextTick, ref } from 'vue'
+import {
+  agentGuide, coverage, features, installers, previewFeature, type Installer, type Mode,
+} from './setup'
+import CopyCommand from './CopyCommand.vue'
+
+type Panel = 'agent' | 'feature' | 'commands'
+const props = defineProps<{
+  mode: Mode; agent: string; host: Installer; command?: string; matrix: string
+}>()
+const selected = defineModel<string>('selected', { required: true })
+const feature = defineModel<string>('feature', { required: true })
+const dialog = ref<HTMLDialogElement>()
+const panel = ref<Panel>('agent')
+const titles = { agent: 'Choose an agent', feature: 'Choose a polyfill', commands: 'Install in Codex' }
+const options = computed(() => {
+  if (panel.value === 'agent') {
+    const rows = installers.map(host => {
+      const row = coverage.find(item => item.anchor === host.id)!
+      const status = previewFeature(props.mode, host, feature.value, host.id)?.status
+      const note = props.mode === 'bundle' && !row.features.some(item => item.bundle) ? 'Agent install only' : ''
+      return { id: host.id, name: row.name, note: status || note }
+    })
+    if (props.mode === 'bundle') rows.unshift({ id: '', name: 'Auto-detect', note: '' })
+    return rows
+  }
+  return [{ id: '', name: props.mode === 'bundle' ? 'Choose in terminal' : 'Default setup', note: '' }, ...features.map(item => {
+    const status = props.agent ? previewFeature(props.mode, props.host, item.id, props.agent)?.status : ''
+    const note = [item.id === 'files' ? 'Experimental' : item.id === 'ard' ? 'Separate protocol' : '', status]
+    return { ...item, note: note.filter(Boolean).join(' · ') }
+  })]
+})
+const commands = computed(() => props.command?.split('\n') ?? [])
+const current = computed(() => panel.value === 'agent' ? props.agent : feature.value)
+
+async function open(name: Panel) {
+  panel.value = name
+  await nextTick()
+  dialog.value?.showModal()
+  dialog.value?.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus()
+}
+function choose(id: string) {
+  if (panel.value === 'agent') selected.value = id
+  else feature.value = id
+  dialog.value?.close()
+}
+defineExpose({ open })
+</script>
+
+<template>
+  <dialog ref="dialog" aria-labelledby="setup-heading" class="chooser"
+    @click.self="dialog?.close()">
+    <div class="sheet">
+      <header>
+        <h2 id="setup-heading">{{ titles[panel] }}</h2>
+        <button type="button" aria-label="Close" class="close" @click="dialog?.close()">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="m4 4 12 12M4 16 16 4" stroke="currentColor" stroke-width="1.7" />
+          </svg>
+        </button>
+      </header>
+      <div v-if="panel === 'commands' && command" class="review">
+        <p>{{ feature === 'files' ? 'Terminal · Codex 0.172+ · Node.js 20.3+' : host.note }}</p>
+        <h3>Add the marketplace once</h3>
+        <CopyCommand :command="commands[0]" label="Add the marketplace" />
+        <h3>{{ feature ? 'Install the plugin' : 'Install the plugins' }}</h3>
+        <div class="plugins">
+          <CopyCommand v-for="line in commands.slice(1)" :key="line" :command="line" :label="line" />
+        </div>
+        <a :href="agentGuide(host.id)">Codex guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      </div>
+      <template v-else>
+        <div class="choices">
+          <button v-for="option in options" :key="option.id" type="button"
+            :aria-pressed="option.id === current" :data-value="option.id" @click="choose(option.id)">
+            <span>{{ option.name }}<small v-if="option.note">{{ option.note }}</small></span>
+            <svg v-if="option.id === current" width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="m3 10 5 5 9-10" stroke="currentColor" stroke-width="2" />
+            </svg>
+          </button>
+        </div>
+        <footer>
+          <span>{{ mode === 'install' ? 'Install in an agent' : 'Bundle in a plugin' }}</span>
+          <a :href="matrix">Compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
+        </footer>
+      </template>
+    </div>
+  </dialog>
+</template>
+
+<style scoped>
+.chooser {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  border: 1px solid var(--vp-c-border);
+  width: min(560px, 94vw);
+  max-width: none;
+  max-height: 92dvh;
+  padding: 0;
+  overscroll-behavior: contain;
+  color: var(--vp-c-text-1);
+  background: var(--ap-paper);
+  border-radius: 15px;
+  box-shadow: 0 20px 72px rgb(22 13 4 / 22%);
+}
+.chooser::backdrop { background: rgb(15 11 8 / 52%); }
+:global(html:has(.chooser[open])) { overflow: hidden; }
+.sheet { padding: 18px 26px 16px; }
+header, footer, .choices button { display: flex; align-items: center; justify-content: space-between; }
+header { margin-bottom: 14px; }
+h2 { font-size: clamp(22px, 5.5vw, 28px); line-height: 1.2; font-weight: 765; letter-spacing: -.035em; }
+.close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; border-radius: 50%; }
+.close:hover, .choices button:hover { background: var(--vp-c-default-soft); }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.choices button {
+  text-align: left;
+  min-height: 54px;
+  padding: 10px;
+  font-weight: 560;
+  font-size: 16px;
+  letter-spacing: -.018em;
+  line-height: 1.25;
+  border-top: 1px solid var(--vp-c-divider);
+}
+.choices button[aria-pressed="true"] { background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); }
+.choices button svg { flex-shrink: 0; }
+.choices small { display: block; color: var(--vp-c-text-2); margin-top: 3px; font-size: 13px; font-weight: 450; }
+footer { padding-top: 12px; border-top: 1px solid var(--vp-c-divider); }
+footer, .review p { font-size: 14px; color: var(--vp-c-text-2); }
+a { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-height: 40px; font-weight: 600; color: var(--vp-c-brand-1); }
+a:hover { text-decoration: underline; }
+h3 { margin: 20px 0 9px; font-size: 16px; font-weight: 680; }
+.review a { margin-top: 10px; }
+.review :deep(.ap-cmd) { font-size: 13px; }
+.review :deep(.copy-command span) { display: none; }
+.plugins { border: 1px solid var(--ap-rule); border-radius: 9px; background: var(--vp-c-bg-soft); }
+.plugins :deep(.ap-cmd) { background: none; border: 0; border-radius: 0; }
+.plugins :deep(.ap-cmd + .ap-cmd) { border-top: 1px solid var(--vp-c-divider); }
+.review :deep(.copy-command) { min-width: 44px; min-height: 44px; }
+@media (max-width: 520px) {
+  .sheet { padding: 12px 16px; }
+  .choices { column-gap: 9px; }
+  .choices button { font-size: 14px; padding: 9px 5px; }
+  footer, a { font-size: 13px; }
+  .review :deep(.ap-cmd) { padding: 3px 4px 3px 10px; gap: 4px; }
+}
+</style>

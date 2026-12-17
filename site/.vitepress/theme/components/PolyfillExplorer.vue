@@ -65,6 +65,7 @@ async function showExample() {
   button?.focus({ preventScroll: true })
   const anchor = stacked.value ? button : document.getElementById('polyfills')
   anchor?.scrollIntoView({ block: 'start' })
+  document.querySelector<HTMLButtonElement>('#example-' + selected.value + ' .play')?.click()
 }
 defineExpose({ showExample })
 
@@ -123,8 +124,8 @@ async function choose(index: number, event: MouseEvent) {
             <a :href="entry.link">{{ index ? entry.name + ' guide' : 'Introduction' }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
           </div>
           <details v-if="entry.hosts && selected === index">
-            <summary>{{ mode === 'bundle' ? 'Bundle ' + entry.name + ' in your plugin' : entry.name + ' in ' + host.name }}</summary>
-            <CopyCommand v-if="mode === 'bundle'" :command="'npx agentpolyfill add ' + entry.link.split('/').pop()" :label="'Bundle ' + entry.name + ' in your plugin'" />
+            <summary>{{ mode === 'bundle' && preview?.command ? 'Bundle ' + entry.name + ' in your plugin' : entry.name + ' in ' + host.name }}</summary>
+            <CopyCommand v-if="mode === 'bundle' && preview?.command" :command="preview.command" :label="'Bundle ' + entry.name + ' in your plugin'" />
             <p v-else class="advice">
               {{ preview?.advice }}
               <a :href="agentGuide(host.id)">{{ host.name }} setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
