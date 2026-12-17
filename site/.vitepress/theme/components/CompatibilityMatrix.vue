@@ -213,7 +213,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 .matrix .back a, .matrix .back button { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; color: var(--vp-c-brand-1); }
 .back button { margin-left: auto; }
 .back button:hover { text-decoration: underline; }
-.matrix tbody tr.pinned { background: var(--vp-c-brand-soft); }
+.matrix tbody tr.pinned { background: color-mix(in srgb, var(--vp-c-brand-1) 9%, var(--vp-c-bg)); }
 .matrix .pinned th a { color: var(--vp-c-brand-1); }
 .matrix td[data-support="Bundle"] { color: var(--vp-c-brand-1); font-weight: 550; }
 .matrix td[data-support="Native"] { color: var(--native); font-weight: 550; }

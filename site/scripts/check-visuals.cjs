@@ -56,6 +56,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     const heroCode=page.locator('#install-panel-bundle code')
     await size(1440,900)
     await capture('initial')
+    await page.waitForTimeout(650)
     for(const pref of ['no-preference','reduce']){
       await page.emulateMedia({reducedMotion:pref})
       await page.mouse.move(1,1)
@@ -68,18 +69,18 @@ const verify = (value,message) => { if(!value) problems.push(message) }
           button.click()
           return Promise.resolve().then(()=>{
             const cap=document.querySelector('.travel')
-            const list=cap.getAnimations()
+            const list=cap.closest('.drawing').getAnimations({subtree:true})
             for(const a of list){a.pause();a.currentTime=0}
-            return list.map(a=>a.effect.getTiming().duration)
+            return list.filter(a=>a.effect.target===cap).map(a=>a.effect.getTiming().duration)
           })
         })
         console.log('motion',name,transitions)
         verify(pref==='reduce'?transitions.length===0:transitions.length===1,'motion '+name)
         for(const [index,t] of (pref==='reduce'?[.5]:[.02,.25,.45,.7,.98]).entries()){
-          await page.locator('.travel').evaluate((cap,t)=>{for(const a of cap.getAnimations())a.currentTime=t*a.effect.getTiming().duration},t)
+          await page.locator('.travel').evaluate((cap,t)=>{for(const a of cap.closest('.drawing').getAnimations({subtree:true}))a.currentTime=t*(cap.closest('.drawing').classList.contains('seated')?480:350)},t)
           await frame(index+1)
         }
-        await page.locator('.travel').evaluate(cap=>{for(const a of cap.getAnimations())a.finish()})
+        await page.locator('.travel').evaluate(cap=>{for(const a of cap.closest('.drawing').getAnimations({subtree:true}))a.finish()})
         await ready()
         await frame(6)
         assert.equal(await feature.inputValue(),index?'':'apps')
@@ -352,7 +353,7 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await choices.nth(1).click()
     assert.equal(await choices.nth(1).getAttribute('aria-expanded'),'false')
     await size(1440)
-    await page.locator('#example-0').waitFor()
+    await page.locator('#example-1').waitFor()
     const nojs=await browser.newPage({javaScriptEnabled:false,viewport:{width:390,height:844}})
     await nojs.goto(origin+'/')
     assert.equal(await nojs.locator('.modes a').count(),2)
@@ -378,6 +379,34 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     await page.waitForSelector('#cursor-grok-build-and-grok-bot')
     assert(page.url().endsWith('/guide/plugin-authors#cursor-grok-build-and-grok-bot'))
     console.log('Checked matrix filters including publisher route')
+    const portablePath=require('node:path').resolve('preview-check.html')
+    renderPreview(portablePath)
+    const offline=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'light',reducedMotion:'reduce'})
+    offline.setDefaultTimeout(4800)
+    offline.on('pageerror',e=>{console.log('offline err',e.message);problems.push('offline '+e.message)})
+    offline.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log('offline console',m.text().slice(0,250))})
+    await offline.route('https://agentpolyfill.com/media/**', async route=>{
+       const u=new URL(route.request().url());return route.fulfill({response:await offline.request.get(origin+u.pathname+u.search)})})
+    await offline.goto(require('node:url').pathToFileURL(portablePath).href)
+    await offline.locator('.try-feature select').waitFor()
+    await offline.locator('.switch-key').click()
+    assert.equal(await offline.locator('#install-panel-bundle code').textContent(),'npx agentpolyfill add apps')
+    await offline.evaluate(()=>document.fonts.ready)
+    preview('offline',await offline.screenshot({type:'jpeg',quality:84}))
+    await offline.locator('.agents button').filter({hasText:'Codex'}).click()
+    await offline.locator('.try-feature select').selectOption('events')
+    await offline.locator('.preview-links a').click()
+    await offline.locator('.matrix .pinned').waitFor()
+    await offline.locator('.matrix .back a').click()
+    await offline.locator('.try-feature select').waitFor()
+    assert.equal(await offline.locator('.try-feature select').inputValue(),'events')
+    await offline.locator('.try-feature select').selectOption('tasks')
+    const videosrc=await offline.locator('.ap-launch video source').last().getAttribute('src')
+    assert(videosrc.startsWith('https://agentpolyfill.com/media/tasks-codex.mp4'),videosrc)
+    await offline.locator('#install-panel-install a.setup-link').click()
+    await offline.waitForSelector('#codex')
+    await offline.close()
+    console.log('Checked standalone preview, feature, agent, matrix, Tasks media, guide')
     await go('/guide/plugin-authors')
     await capture('guide')
     await size(390,844)
@@ -396,3 +425,42 @@ const verify = (value,message) => { if(!value) problems.push(message) }
     else console.log('All browser checks passed')
   }
 })()
+
+// Build a private, portable copy of the tested site. No external preview host.
+function renderPreview(out) {
+  const fs = require('node:fs'),path=require('node:path')
+  const dist=path.resolve('.vitepress/dist'),assets=dist+'/assets'
+  const read=f=>fs.readFileSync(dist+'/'+f,'utf8')
+  const uri=(f,type)=>'data:'+type+';base64,'+fs.readFileSync(dist+'/'+f).toString('base64')
+  let html=read('index.html')
+  const css=read(html.match(/href="(\/assets\/style[^"]+.css)"/)[1]).replace(/url\((\/assets\/[^)]+\.woff2)\)/g,(_,name)=>'url('+uri(name,'font/woff2')+')')+'\n'+read('vp-icons.css')
+  const main=read(html.match(/<script type="module" src="([^"]+)"/)[1])
+  const map=JSON.parse(read('hashmap.json'))
+  const routes=Object.entries(map).flatMap(([key,v])=>['','.lean'].slice(0,key==='index.md'?2:1).map(t=>{
+    const name=key+'.'+v+t+'.js'
+    return JSON.stringify('/assets/'+name)+':()=>import('+JSON.stringify('./'+name)+')'
+  }))
+  const app='const archivedPages={'+routes.join(',')+'};window.apArchive=archivedPages;\n'+main.replace(/\bimport\((\w+)\)/,'archivedPages[$1]()')
+  if(!app.includes('archivedPages['))throw Error('no page loader')
+  const esbuild=require(require.resolve('esbuild',{paths:[process.cwd()]}))
+  let bundled=esbuild.buildSync({bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',logLevel:'silent',minify:true,stdin:{resolveDir:assets,contents:app}}).outputFiles[0].text
+  // Keep the same router and translate local navigation to a file URL fragment.
+  bundled=bundled.replace(/new URL\((\w+),\w+\.baseURI\)/g,'new URL($1,location.href)')
+  const posters = Object.fromEntries(fs.readdirSync(dist+'/media/p').filter(f=>f.endsWith('.webp')).map(f=>['p/'+f,uri('media/p/'+f,'image/webp')]))
+  posters['tasks-codex.jpg']=uri('media/tasks-codex.jpg','image/jpeg')
+  bundled=bundled.replace(/await import\((\w+)\)/g,'await window.apArchive[$1]()')
+  const shell='const __apPosters='+JSON.stringify(posters)+';\n'+'(function(){const w=window; const location=new URL("https://agentpolyfill.com/"); w.__VP_SITE_DATA__.router.prefetchLinks=false; function read(){let part=w.location.hash.slice(2);location.href=location.origin+(part.startsWith("/")?part:"/")} read(); w.addEventListener("popstate",read); function route(method,state,title,url){if(url)location.href=new URL(url,location.href);try{w.history[method](state,title,"#!"+location.pathname+location.search+location.hash)}catch{}} const history={get state(){return w.history.state},pushState(...args){route("pushState",...args)},replaceState(...args){route("replaceState",...args)}};\n'
+  const svg=read('agents.svg').replace('<svg ','<svg aria-hidden="true" style="position:absolute;width:0;height:0" ')
+  html=html.replace(/<link [^>]+>/g,'').replace(/<script type="module"[^>]*><\/script>/,'')
+     .replace('</head>',()=>'<style>'+css+'</style></head>')
+     .replace('<body>',()=>'<body>'+svg)
+     .replace('</body>',()=>'<script>'+shell+bundled.replace(/<\/script/gi,'<\\/script')+'\n})()</script></body>')
+     .replaceAll('/agents.svg#','#')
+     .replace(/\/assets\/module\.[\w.-]+\.webp/g,p=>uri(p,'image/webp'))
+     .replace(/\/mark(-dark|-light)?\.svg/g,p=>uri(p,'image/svg+xml'))
+     .replace(/(["'\x60])\/media\//g,'$1https://agentpolyfill.com/media/')
+     .replaceAll('src:"https://agentpolyfill.com/media/tasks-codex.mp4"', 'src:"/media/tasks-codex.mp4"')
+     .replaceAll('poster:"https://agentpolyfill.com/media/tasks-codex.jpg"', 'poster:"/media/tasks-codex.jpg"')
+     .replace(/\("https:\/\/agentpolyfill.com\/media\/"\+(\w+)\+"\?v="\+(\w+)\)/g,'(__apPosters[$1]||"https://agentpolyfill.com/media/"+$1+"?v="+$2)')
+  fs.writeFileSync(out,html)
+}

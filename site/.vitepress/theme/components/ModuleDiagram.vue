@@ -190,7 +190,7 @@ const action = computed(() => props.preview ? 'Reset preview' : 'Preview ' + sug
   border-radius: 16%;
   -webkit-tap-highlight-color: transparent;
 }
-.seated .switch-key { top: 34%; width: 27%; height: 30%; }
+.seated .switch-key { top: 34%; width: 27%; height: 30%; min-width: 44px; min-height: 44px; }
 @media (prefers-reduced-motion: no-preference) {
   .travel, .probe, .tip { transition: transform 350ms cubic-bezier(.18,.78,.22,1); }
   .seated :is(.travel, .probe, .tip) { transition: transform 480ms cubic-bezier(.45,.04,.18,1); }

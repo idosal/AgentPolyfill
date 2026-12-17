@@ -36,7 +36,7 @@ const stacked = ref(false)
 let layout: MediaQueryList
 function updateLayout() {
   stacked.value = layout.matches
-  if (!stacked.value && selected.value < 0) selected.value = 0
+  if (!stacked.value && selected.value < 0) selected.value = indexFor(featureId.value)
 }
 onMounted(() => {
   hydrated.value = true

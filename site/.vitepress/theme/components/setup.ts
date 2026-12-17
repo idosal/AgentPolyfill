@@ -65,6 +65,12 @@ export function selectionUrl(path: string, mode: Mode, host: Installer, feature:
   return params.size ? path + '?' + params : path
 }
 
+const claudeNative: Record<string, string> = {
+  skills: 'Claude Code 2.1.332+ supports Skills natively in beta.',
+  tasks: 'Eligible Claude Code profiles support Tasks natively.',
+  files: 'Claude Code supports Files in beta for directory connectors.',
+}
+
 // A checkmark describes the command on screen, never a completed installation.
 export function previewFeature(mode: Mode, host: Installer, id: string) {
   const feature = features.find(item => item.id === id)
@@ -101,11 +107,7 @@ export function previewFeature(mode: Mode, host: Installer, id: string) {
     return { id, name, seated: false, status: 'Depends on UI', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
   }
   if (cell.builtin) {
-    const note = host.id === 'claude-code' ? {
-      skills: 'Claude Code 2.1.332+ supports Skills natively in beta.',
-      tasks: 'Eligible Claude Code profiles support Tasks natively.',
-      files: 'Claude Code supports Files in beta for directory connectors.',
-    }[id] : undefined
+    const note = host.id === 'claude-code' ? claudeNative[id] : undefined
     return { id, name, seated: false, status: cell.bundle ? 'Both' : 'Built in',
       advice: note ?? (cell.bundle ? host.name + ' supports some ' + name + ' natively. A plugin covers additional cases.'
         : host.name + ' has built-in support for ' + name + '. Check version and setup requirements.') }
