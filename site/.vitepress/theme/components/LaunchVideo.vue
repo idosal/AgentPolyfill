@@ -9,6 +9,7 @@ const props = defineProps<{
   cut?: string
   recording?: { src: string; poster: string; width: number; height: number; seconds: number }
   alt?: string
+  recordedIn?: string
 }>()
 
 // Each choice mounts a fresh player, so switching examples stops playback.
@@ -93,14 +94,15 @@ function playbackFailed() {
         loading="lazy"
         decoding="async"
       />
-      <button v-if="hydrated && !started" ref="playButton" type="button" class="play" :aria-label="`${failed ? 'Retry' : 'Play'} the demo, ${seconds} seconds`" @click="play">
+      <button v-if="hydrated && !started" ref="playButton" type="button" class="play" :aria-label="`${failed ? 'Retry' : 'Play'} the demo${recordedIn ? ' recorded in ' + recordedIn : ''}, ${seconds} seconds`" @click="play">
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
           <path d="M4.5 2.9v10.2a.6.6 0 0 0 .92.5l8.03-5.1a.6.6 0 0 0 0-1L5.42 2.4a.6.6 0 0 0-.92.5z" />
         </svg>
-        <span aria-hidden="true">{{ failed ? 'Retry' : 'Play' }}<span class="long"> the demo</span></span>
+        <span aria-hidden="true">{{ failed ? 'Retry' : 'Play' }}<span v-if="!recordedIn" class="long"> the demo</span></span>
         <span class="len" aria-hidden="true">{{ seconds }} s</span>
       </button>
     </div>
+    <figcaption v-if="recordedIn && !failed" class="recording-agent">Recorded in {{ recordedIn }}</figcaption>
     <figcaption v-if="failed" role="status">Unable to play this recording. <a :href="src(clip.file)">Open the MP4</a></figcaption>
   </figure>
 </template>
@@ -116,6 +118,7 @@ function playbackFailed() {
   background: var(--ap-screen);
 }
 figcaption { margin-top: 12px; }
+.recording-agent { margin-top: .5em; font-size: .85em; color: var(--vp-c-text-2); }
 figcaption a { color: var(--vp-c-brand-1); text-decoration: underline; }
 .poster {
   position: absolute;

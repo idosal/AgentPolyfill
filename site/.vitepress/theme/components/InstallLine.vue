@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import CopyCommand from './CopyCommand.vue'
-import { agentGuide, type Installer, type Mode, type Preview } from './setup'
+import { agentGuide, coverage, requirements, type Installer, type Mode, type Preview } from './setup'
 
-const props = defineProps<{ host: Installer; preview: Preview; matrix: string; command?: string }>()
-defineEmits<{ review: [] }>()
+const props = defineProps<{ agent: string; host: Installer; preview: Preview; matrix: string; command?: string }>()
+defineEmits<{ review: []; choose: [] }>()
 const modes = [
   { id: 'bundle', name: 'Bundle in a plugin', href: '/guide/plugin-authors' },
   { id: 'install', name: 'Install in an agent', href: '/guide/getting-started#install' },
@@ -14,14 +14,32 @@ const hydrated = ref(false)
 onMounted(() => (hydrated.value = true))
 
 const bundle = computed(() => mode.value === 'bundle')
-const guide = computed(() => bundle.value ? modes[0].href : agentGuide(props.host.id))
+const publisher = computed(() => coverage.find(row => row.anchor === props.agent)?.publisher)
+const guide = computed(() => {
+  if (!bundle.value) return agentGuide(props.host.id)
+  return modes[0].href + (publisher.value ? '#' + publisher.value : '')
+})
+const guideName = computed(() => bundle.value
+  ? (props.agent ? props.host.name + ' author guide' : 'Plugin author guide')
+  : props.host.name + ' guide')
 const review = computed(() => props.command?.includes('\n'))
 const hint = computed(() => {
   if (!props.command) return props.preview?.advice || (bundle.value
     ? 'Use a separate install for ' + props.host.name + '.' : props.host.note)
-  if (bundle.value) return 'Plugin folder · Node.js 18+'
-  if (review.value) return props.preview ? 'Marketplace + ' + props.preview.name : 'Marketplace + ' + props.host.includes?.length + ' plugins'
-  return props.host.note
+  return bundle.value ? 'Plugin folder · Node.js 18+' : requirements(props.host, props.preview?.id)
+})
+const includes = computed(() => {
+  if (bundle.value || !props.command) return ''
+  const names = props.preview?.includes ?? props.host.includes
+  if (!names?.length) return ''
+  const list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0]
+  return (review.value ? 'Marketplace + ' : 'Includes ') + list
+})
+const individual = computed(() => {
+  const feature = props.preview?.id
+  if (!feature || !includes.value || review.value) return
+  if (props.host.id === 'claude-code') return '/guide/' + feature + '#install'
+  if (props.host.id === 'pi') return feature === 'apps' ? '/guide/apps#pi' : '/guide/getting-started#individual-pi-extensions'
 })
 
 function onModeKey(event: KeyboardEvent) {
@@ -57,21 +75,42 @@ function onModeKey(event: KeyboardEvent) {
         </template>
       </CopyCommand>
       <div v-else class="notice">
-        <p>{{ hint }}</p>
-        <a :href="bundle && !preview ? agentGuide(host.id) : guide">{{ bundle && !preview ? host.name + ' setup' : 'Guide' }}
+        <p>{{ hint }}<template v-if="preview?.unavailable && preview.id === 'files'"> Files is experimental.</template></p>
+        <div v-if="preview?.unavailable" class="alternatives">
+          <button type="button" @click="$emit('choose')" aria-haspopup="dialog">Choose another agent</button>
+          <a :href="'/compatibility?feature=' + preview.id">See {{ preview.name }} support <span class="vpi-arrow-right" aria-hidden="true" /></a>
+        </div>
+        <button v-else-if="bundle && (!preview || preview.separate)" type="button" @click="mode = 'install'">Install in {{ host.name }}</button>
+        <button v-else-if="preview?.needsBundle" type="button" @click="mode = 'bundle'">Bundle in a plugin</button>
+        <a v-else :href="agentGuide(host.id)">{{ host.name }} guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      </div>
+      <span role="status" class="visually-hidden">{{ preview?.advice || hint }} {{ includes }}</span>
+    </div>
+    <div v-if="!preview?.unavailable" class="help">
+      <div class="meta">
+        <button v-if="agent" type="button" class="change-agent" aria-haspopup="dialog"
+          :aria-label="host.name + ', change agent'" @click="$emit('choose')">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <use :href="'/agents.svg#' + agent" width="24" height="24" />
+          </svg>
+          {{ host.name }}
+          <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 7h14l-4-4M17 13H3l4 4"/>
+          </svg>
+        </button>
+        <span v-if="command">{{ hint }}</span>
+        <span v-if="preview?.id === 'files'">Experimental</span>
+        <span v-else-if="preview?.id === 'ard'">Separate protocol</span>
+      </div>
+      <div class="context">
+        <span v-if="includes" class="scope">{{ includes }}<template v-if="preview?.id === 'events' && host.id === 'claude-code'"> · Adds webhooks</template></span>
+        <a v-if="individual" :href="individual">Install {{ preview?.name }} only <span class="vpi-arrow-right" aria-hidden="true" /></a>
+        <a v-else-if="command" :href="guide">{{ guideName }}
           <span class="vpi-arrow-right" aria-hidden="true" />
         </a>
+        <a v-if="!command" :href="matrix">Compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
       </div>
-      <span role="status" class="visually-hidden">{{ preview?.advice || hint }}</span>
-    </div>
-    <div class="help">
-      <span v-if="command">{{ hint }}</span>
-      <span v-if="preview?.id === 'files'">Experimental</span>
-      <span v-else-if="preview?.id === 'ard'">Separate protocol</span>
-      <a v-if="command" :href="guide">{{ bundle ? 'Plugin author guide' : host.name + ' guide' }}
-        <span class="vpi-arrow-right" aria-hidden="true" />
-      </a>
-      <a v-if="preview || !command" :href="matrix">Compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
     </div>
   </div>
 </template>
@@ -118,8 +157,7 @@ function onModeKey(event: KeyboardEvent) {
   flex-wrap: nowrap;
   position: relative;
 }
-.ap-install :deep(code) { line-height: 1.38; letter-spacing: -.025em; text-wrap: balance; }
-.ap-install :deep(code) { padding-right: 4px; }
+.ap-install :deep(code) { line-height: 1.38; letter-spacing: -.025em; padding-right: 4px; }
 .ap-install :deep(.ap-cmd:has(.error)) { flex-wrap: wrap; }
 .ap-install :deep(.ap-cmd .copy-command) {
   min-height: 44px;
@@ -135,8 +173,6 @@ function onModeKey(event: KeyboardEvent) {
 }
 .ap-install :deep(.ap-cmd .copy-command:hover) { background: #a93400; }
 .ap-install :deep(.ap-cmd .copy-command:active) { transform: translateY(1px); }
-.ap-install :deep(.ap-cmd .error) { position: absolute; top: 100%; left: 0; padding-block: 6px; }
-#setup-result:has(.error) { margin-bottom: 46px; }
 .ap-install :deep(.ap-cmd.long code) { font-size: clamp(13px,1.06cqw,17px); }
 .ap-install .ap-cmd .inspect {
   padding: 0;
@@ -149,33 +185,55 @@ function onModeKey(event: KeyboardEvent) {
   font-weight: 600;
 }
 .ap-install .ap-cmd .inspect:hover { background: transparent; color: var(--vp-c-brand-1); }
-.notice, .help { display: flex; align-items: center; flex-wrap: wrap; gap: 0 18px; }
+.notice, .meta, .context { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; }
+.meta { align-content: center; }
+.alternatives { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; font-size: clamp(14px, 1.08cqw, 17px); }
+.notice .alternatives a { color: var(--vp-c-text-2); }
+.alternatives button { font-weight: 660; }
+.context { justify-content: flex-end; }
+.scope { margin-right: auto; color: var(--vp-c-text-1); }
+.change-agent { color: var(--vp-c-text-1); white-space: nowrap; }
+.change-agent svg:last-child, .notice button { color: var(--vp-c-brand-1); }
 .notice { font-size: clamp(16px, 1.2cqw, 20px); line-height: 1.4; min-height: 58px; }
 .notice p { flex: 1 1 220px; }
 .help {
+  display: grid;
+  grid-template-columns: subgrid;
   grid-column: 1 / -1;
   font-size: clamp(14px,1.02cqw,17px);
   color: var(--vp-c-text-2);
   line-height: 1.38;
   padding-top: 6px;
 }
-.help a:first-of-type { margin-left: auto; }
-.help a,.notice a {
+.help a, .help button, .notice a, .notice button {
   display: inline-flex;
   align-items: center;
   gap: .48em;
   font-weight: 550;
-  min-height: 34px;
-  color: var(--vp-c-brand-1);
+  min-height: 40px;
 }
-.help a:hover,.notice a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.help a, .notice a { color: var(--vp-c-brand-1); }
+.help :is(a,button):hover, .notice :is(a,button):hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 899px) and (orientation: portrait), (max-width: 559px) {
   .ap-install { grid-template-columns: minmax(0,1fr); border-top: 0; padding: 0 0 12px; gap: 8px; }
   .modes { justify-content: space-between; gap: 10px; }
   .modes :is(button,a) { font-size: clamp(14px,4.18vw,20px); }
   .ap-install :deep(.ap-cmd) { font-size: clamp(14px,4.15vw,18px); }
-  .help { padding: 0; gap: 0 12px; font-size: 13px; }
-  .help a:first-of-type { margin-left: 0; }
+  .help { display: flex; flex-wrap: wrap; align-items: center; padding: 0; gap: 0 12px; font-size: 13px; }
+  .meta, .context { gap: 0 12px; }
+  .meta:empty { display: none; }
+  .context { justify-content: flex-start; }
+  .help:has(.scope) { display: grid; grid-template-columns: 1fr auto; row-gap: 3px; }
+  .help:has(.scope) :is(.context,.meta) { display: contents; }
+  .help:has(.scope) .change-agent { grid-area: 1 / 1; justify-self: start; }
+  .help:has(.scope) .context a { grid-area: 1 / 2; }
+  .help:has(.scope) .meta span, .scope { grid-column: 1 / -1; }
+  .scope { grid-row: 2; text-wrap: pretty; }
+}
+@media (max-width: 360px) {
+  .ap-install { gap: 4px; }
+  .help:has(.scope) { column-gap: 6px; }
+  .help:has(.scope) .context a { text-align: right; justify-content: flex-end; }
 }
 .compact-label { display: none; }
 @media (max-width: 1040px) {

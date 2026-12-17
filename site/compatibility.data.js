@@ -14,7 +14,7 @@ const hosts = [
   { name: 'Muse Code', id: 'muse' },
   { name: 'Cursor IDE', id: 'cursor', publisher: 'cursor-grok-build-and-grok-bot', native: ['Apps'] },
   { name: 'T3 Code', id: 't3', native: ['Apps'], separate: { Events: 'Codex', Tasks: 'Pi', Files: 'Pi' } },
-  { name: 'Grok Bot', separate: { Skills: 'Connector', Events: 'Cloud / watcher', Tasks: 'Connector', 'Server Cards': 'Connector', ARD: 'Connector' } },
+  { name: 'Grok Bot', publisher: 'cursor-grok-build-and-grok-bot', separate: { Skills: 'Connector', Events: 'Cloud / watcher', Tasks: 'Connector', 'Server Cards': 'Connector', ARD: 'Connector' } },
 ]
 
 const slug = (name) => name.toLowerCase().replaceAll(' ', '-')

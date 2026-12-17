@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import moduleImage from '../assets/module.webp'
-import { coverage, type Mode, type Preview } from './setup'
+import { coverage, defaultFeatureLabel, recordedIn, type Mode, type Preview } from './setup'
 
 const props = defineProps<{ agent: string; preview: Preview }>()
 const mode = defineModel<Mode>('mode', { required: true })
 defineEmits<{ choose: [panel: 'agent' | 'feature']; demo: [] }>()
 const ready = ref(false)
 const caps = ['agent', 'mode', 'demo'] as const
+const demoAgents = computed(() => props.preview && recordedIn(props.preview.id))
+const destination = computed(() => mode.value === 'bundle' ? 'Install in an agent' : 'Bundle in a plugin')
 const client = computed(() => coverage.find(row => row.anchor === props.agent)?.name)
 onMounted(() => (ready.value = true))
 </script>
@@ -93,7 +95,7 @@ onMounted(() => (ready.value = true))
       <svg v-show="ready" viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
         <g class="alignment" stroke-dasharray="4 5"><path d="M495 260v120m159-81v148m84-168v58"/></g>
         <g class="agent-line">
-          <path class="wide" d="M379 265 258 148H55"/>
+          <path class="wide" d="M379 265 258 148H29"/>
           <path class="small" d="M379 265 203 53H23"/>
           <circle cx="379" cy="265" r="5"/>
         </g>
@@ -103,7 +105,7 @@ onMounted(() => (ready.value = true))
           <circle cx="273" cy="452" r="5"/>
         </g>
         <g class="feature-line">
-          <path class="wide" d="M791 148H929"/>
+          <path class="wide" d="M791 148H954"/>
           <path class="small" d="M792 53H946"/>
           <path class="probe wide" d="M740 176 791 148"/>
           <path class="probe small" d="M740 176 792 53"/>
@@ -120,23 +122,23 @@ onMounted(() => (ready.value = true))
     <!-- Each key and its external label form one hit target and one tab stop. -->
     <template v-if="ready">
       <button type="button" class="key agent-key" aria-haspopup="dialog"
-        :aria-label="'Choose agent, ' + (client || 'auto-detect')" @click="$emit('choose', 'agent')">
-        <span class="legend">{{ client || 'Agent' }} <i class="plus" aria-hidden="true" /></span>
+        :aria-label="client ? client + ', choose agent' : 'Choose agent, auto-detect'" @click="$emit('choose', 'agent')">
+        <span class="legend">{{ client || 'Choose agent' }} <i class="plus" aria-hidden="true" /></span>
       </button>
       <button type="button" class="key switch-key" aria-haspopup="dialog"
-        :aria-label="'Choose polyfill, ' + (preview?.name || 'all features')" @click="$emit('choose', 'feature')">
-        <span class="legend">{{ preview?.name || 'Polyfill' }} <i class="plus" aria-hidden="true" /></span>
+        :aria-label="preview ? preview.name + ', choose polyfill' : 'Choose polyfill, ' + defaultFeatureLabel(mode)" @click="$emit('choose', 'feature')">
+        <span class="legend">{{ preview?.name || 'Choose polyfill' }} <i class="plus" aria-hidden="true" /></span>
       </button>
-      <button type="button" class="key mode-key" role="switch"
-        aria-label="Bundle in a plugin" :aria-checked="mode === 'bundle'"
+      <button type="button" class="key mode-key" :aria-label="destination"
         @click="mode = mode === 'bundle' ? 'install' : 'bundle'">
-        <span class="legend">{{ mode === 'bundle' ? 'Bundle' : 'Install' }}
+        <span class="legend">{{ mode === 'bundle' ? 'Install' : 'Bundle' }}
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h14l-4-4M17 13H3l4 4"/></svg>
         </span>
       </button>
       <button type="button" class="key demo-key" @click="$emit('demo')"
-        :aria-label="preview?.id === 'files' ? 'View Files example' : 'Watch ' + (preview?.name || 'full') + ' demo'">
-        <span class="legend">{{ preview?.id === 'files' ? 'Example' : 'Demo' }}
+        :aria-label="preview?.id === 'files' ? 'View Files example' : 'Demo' + (demoAgents ? ' in ' + demoAgents + ', ' + preview?.name : ', watch full demo')">
+        <span class="legend">
+          <span>{{ preview?.id === 'files' ? 'Example' : 'Demo' }}<small v-if="demoAgents">{{ demoAgents }}</small></span>
           <svg v-if="preview?.id !== 'files'" viewBox="0 0 20 20" aria-hidden="true">
             <path fill="currentColor" stroke="none" d="M5 3Q5 1 7 2L18 9Q19 10 18 11L7 18Q5 19 5 17Z"/>
           </svg>
@@ -221,7 +223,7 @@ onMounted(() => (ready.value = true))
   align-items: center;
   gap: .5em;
   white-space: nowrap;
-  font-size: clamp(15px, 2.45cqw, 21px);
+  font-size: clamp(13px, 2.13cqw, 20px);
   font-weight: 640;
   letter-spacing: -.018em;
   line-height: 1.25;
@@ -231,10 +233,21 @@ onMounted(() => (ready.value = true))
 }
 .agent-key .legend, .mode-key .legend { left: calc(4cqw - var(--x)); }
 .switch-key .legend, .demo-key .legend { right: calc(var(--x) + var(--w) - 97cqw); }
+.agent-key .legend { left: calc(1.9cqw - var(--x)); }
+.switch-key .legend { right: calc(var(--x) + var(--w) - 99.2cqw); }
 .agent-key .legend, .switch-key .legend { top: calc(15cqw - var(--y)); transform: translateY(-100%); }
 .mode-key .legend { top: calc(58cqw - var(--y)); }
 .demo-key .legend { top: calc(62cqw - var(--y)); }
-.legend :is(i,svg,span) { color: var(--vp-c-brand-1); }
+.demo-key .legend { text-align: right; }
+.legend small {
+  display: block;
+  max-width: 9.5em;
+  font-size: .8em;
+  font-weight: 520;
+  color: var(--vp-c-text-2);
+  white-space: normal;
+}
+.legend :is(i,svg,.vpi-arrow-down) { color: var(--vp-c-brand-1); }
 .legend svg {
   width: 1.08em;
   height: 1.08em;
@@ -346,5 +359,9 @@ onMounted(() => (ready.value = true))
 }
 @container (max-width: 315px) {
   .legend { padding-inline: 3px; gap: .35em; }
+  .legend small { max-width: 8em; }
+}
+@container (max-width: 245px) {
+  .legend { font-size: 12px; }
 }
 </style>

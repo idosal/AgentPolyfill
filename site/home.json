@@ -20,6 +20,7 @@
       "cut": "events",
       "alt": "Claude Code watches a Cloudflare Worker. When the Worker throws a JSON parsing error, the idle session wakes and reports the error.",
       "note": "Muse Code can wake an idle terminal; the private-ticket trial still needed a follow-up to show the ticket. In Grok Bot, a watcher delivers alerts to a routine.",
+      "recordedIn": "Claude Code",
       "link": "/guide/events"
     },
     {
@@ -39,6 +40,7 @@
       "cut": "skills",
       "alt": "Codex lists skills from Hugging Face. The user approves loading huggingface-local-models, and Codex recommends Q4_K_M for a 7B model on a 16 GB Mac.",
       "note": "Muse Code lists publisher skills in its skill picker. Grok Bot read a public guide on retry with approval on the owner’s Mac. Claude Code has native beta support. Copilot CLI advertises native support.",
+      "recordedIn": "Codex",
       "link": "/guide/skills"
     },
     {
@@ -61,6 +63,7 @@
       "cut": "server-cards",
       "alt": "Claude Code and Codex each list the servers published by neon.com. The user selects Neon Docs and approves adding it to the host configuration.",
       "note": "Muse Code prepares an install command. The Grok Bot helper prepares connector settings or an installation draft for the owner.",
+      "recordedIn": "Claude Code and Codex",
       "link": "/guide/server-cards"
     },
     {
@@ -75,6 +78,7 @@
       "line": "Use an MCP tool’s interface with the mouse and keyboard, inline in Claude Code and Pi or in the OpenCode terminal’s side panel.",
       "cut": "apps",
       "alt": "Claude Code displays DOOM, a CPU chart and a draggable 3D model inline. A terminal without image support displays the chart with text characters.",
+      "recordedIn": "Claude Code",
       "link": "/guide/apps",
       "note": "Cursor IDE, the Antigravity App and T3 Code have native app surfaces. OpenCode Desktop 2.5 supports Apps with the experimental flag enabled. Copilot’s app surface is in VS Code."
     },
@@ -102,6 +106,7 @@
         "seconds": 10
       },
       "alt": "Codex approves a report, wakes when the job finishes and retrieves the result.",
+      "recordedIn": "Codex",
       "link": "/guide/tasks"
     },
     {
@@ -134,6 +139,7 @@
       "line": "Use Agentic Resource Discovery (ARD) to find servers in a domain’s ard.json directory or search a registry.",
       "cut": "ard",
       "alt": "Claude Code lists the MCP server published by buildkite.com. The user approves searching a local registry, which returns servers from Buildkite and Netlify.",
+      "recordedIn": "Claude Code",
       "link": "/guide/ard",
       "note": "Muse Code and Grok Bot support domain lookups only. Registry searches on supported hosts ask before sharing your query."
     }

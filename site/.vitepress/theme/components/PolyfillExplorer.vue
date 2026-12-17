@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { agentGuide, coverage, type Installer, type Mode, type Preview } from './setup'
+import { coverage, fullDemoAgents } from './setup'
 import home from '../../../home.json'
 import media from '../../../media.json'
 import LaunchVideo from './LaunchVideo.vue'
-import CopyCommand from './CopyCommand.vue'
 
 type Entry = {
   name: string
   link: string
   line: string
+  recordedIn?: string
   cut?: string
   alt?: string
   spec?: string
@@ -21,22 +21,24 @@ type Entry = {
 const entries: Entry[] = [
   {
     name: 'Full demo',
+    recordedIn: fullDemoAgents,
     link: '/guide/introduction',
     line: 'Watch Claude Code and Codex run an app, report an error, load a skill and discover MCP servers.',
   },
   ...home.polyfills, ...home.beyond,
 ]
-const props = defineProps<{ host: Installer; mode: Mode; preview: Preview; matrix: string }>()
-const featureId = defineModel<string>('feature', { required: true })
+const props = defineProps<{ feature: string; matrix: string; showMatrix: boolean }>()
+const emit = defineEmits<{ apply: [id: string] }>()
 const indexFor = (id: string) => Math.max(0, entries.findIndex(entry => entry.link === '/guide/' + id))
-const selected = ref(indexFor(featureId.value))
-watch(featureId, id => { selected.value = indexFor(id) })
+// The explorer follows the configurator. Only an explicit action sends a choice back.
+const selected = ref(indexFor(props.feature))
+watch(() => props.feature, id => { selected.value = indexFor(id) })
 const hydrated = ref(false)
 const stacked = ref(false)
 let layout: MediaQueryList
 function updateLayout() {
   stacked.value = layout.matches
-  if (!stacked.value && selected.value < 0) selected.value = indexFor(featureId.value)
+  if (!stacked.value && selected.value < 0) selected.value = indexFor(props.feature)
 }
 onMounted(() => {
   hydrated.value = true
@@ -46,10 +48,10 @@ onMounted(() => {
 })
 onBeforeUnmount(() => layout?.removeEventListener('change', updateLayout))
 
-const feature = computed(() => entries[selected.value]?.name)
+const featureName = computed(() => entries[selected.value]?.name)
 const support = computed(() => coverage.map(row => ({
   name: row.name, id: row.anchor,
-  cell: row.features.find(item => item.name === feature.value),
+  cell: row.features.find(item => item.name === featureName.value),
 })))
 const groups = computed(() => [
   { title: 'Can bundle', rows: support.value.filter(row => row.cell?.bundle) },
@@ -59,13 +61,18 @@ const groups = computed(() => [
 ].filter(group => group.rows.length))
 
 async function showExample() {
-  selected.value = indexFor(featureId.value)
+  selected.value = indexFor(props.feature)
   await nextTick()
   const button = document.getElementById('choice-' + selected.value)
   button?.focus({ preventScroll: true })
   const anchor = stacked.value ? button : document.getElementById('polyfills')
   anchor?.scrollIntoView({ block: 'start' })
-  document.querySelector<HTMLButtonElement>('#example-' + selected.value + ' .play')?.click()
+  const example = document.getElementById('example-' + selected.value)
+  const play = example?.querySelector<HTMLButtonElement>('.play')
+  if (play) play.click()
+  else example?.querySelector('video')?.play().catch(() => {
+    // The native controls stay available if autoplay is blocked.
+  })
 }
 defineExpose({ showExample })
 
@@ -74,10 +81,14 @@ function duration(entry: Entry) {
   return seconds ? Math.round(seconds) + ' s' : ''
 }
 
+function apply(entry: Entry) {
+  document.querySelector<HTMLVideoElement>('#example-' + selected.value + ' video')?.pause()
+  emit('apply', entry.link.slice('/guide/'.length))
+}
+
 async function choose(index: number, event: MouseEvent) {
   const button = event.currentTarget as HTMLButtonElement
   selected.value = stacked.value && selected.value === index ? -1 : index
-  if (selected.value >= 0) featureId.value = index ? entries[index].link.split('/').pop()! : ''
   await nextTick()
   // On narrow screens the newly opened example follows its button. If the
   // previous example collapsed above it, keep the new selection in view.
@@ -91,7 +102,7 @@ async function choose(index: number, event: MouseEvent) {
   <section class="explorer" aria-labelledby="polyfills">
     <div class="heading">
       <h2 id="polyfills">Explore the polyfills</h2>
-      <a :href="matrix">View compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
+      <a v-if="showMatrix" :href="matrix">View compatibility <span class="vpi-arrow-right" aria-hidden="true" /></a>
     </div>
     <div class="examples" :style="{ '--count': entries.length }">
       <template v-for="(entry, index) in entries" :key="entry.link">
@@ -118,18 +129,19 @@ async function choose(index: number, event: MouseEvent) {
             <p>Check the server, tool and destination before approving the download.</p>
             <a href="/guide/files#try-it">Try the test server <span class="vpi-arrow-right" aria-hidden="true" /></a>
           </div>
-          <LaunchVideo v-else-if="selected === index" :cut="entry.cut" :recording="entry.recording" :alt="entry.alt" />
+          <LaunchVideo v-else-if="selected === index" :cut="entry.cut" :recording="entry.recording" :alt="entry.alt" :recorded-in="entry.recordedIn" />
           <div class="description">
             <p>{{ entry.line }}</p>
-            <a :href="entry.link">{{ index ? entry.name + ' guide' : 'Introduction' }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
+            <div class="actions">
+              <button v-if="index" type="button" @click="apply(entry)">
+                {{ indexFor(feature) === index ? 'Back to setup' : 'Use this setup' }}
+                <span class="vpi-arrow-right" aria-hidden="true" />
+              </button>
+              <a :href="entry.link">{{ index ? entry.name + ' guide' : 'Introduction' }} <span class="vpi-arrow-right" aria-hidden="true" /></a>
+            </div>
           </div>
           <details v-if="entry.hosts && selected === index">
-            <summary>{{ mode === 'bundle' && preview?.command ? 'Bundle ' + entry.name + ' in your plugin' : entry.name + ' in ' + host.name }}</summary>
-            <CopyCommand v-if="mode === 'bundle' && preview?.command" :command="preview.command" :label="'Bundle ' + entry.name + ' in your plugin'" />
-            <p v-else class="advice">
-              {{ preview?.advice }}
-              <a :href="agentGuide(host.id)">{{ host.name }} setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
-            </p>
+            <summary>{{ entry.name }} support by agent</summary>
             <dl class="coverage">
               <div v-for="group in groups" :key="group.title">
                 <dt>{{ group.title }}</dt>
@@ -138,7 +150,6 @@ async function choose(index: number, event: MouseEvent) {
             </dl>
             <p v-if="entry.note">{{ entry.note }}</p>
             <p class="spec">{{ entry.spec }}</p>
-            <a href="#setup" class="to-setup">Back to setup <span class="vpi-arrow-right" aria-hidden="true" /></a>
           </details>
         </div>
       </template>
@@ -151,8 +162,12 @@ async function choose(index: number, event: MouseEvent) {
 .heading, .description { display: flex; align-items: center; justify-content: space-between; gap: 1.6cqw; }
 .heading { margin-bottom: 2.35cqw; }
 #polyfills { scroll-margin-top: calc(var(--vp-nav-height) + 14px); }
-.to-setup { margin-top: 12px; min-height: 36px; }
-.to-setup span { transform: rotate(-90deg); }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0 18px; }
+.actions button, .actions a { min-height: 42px; }
+.actions button { display: inline-flex; align-items: center; gap: .42em; font-weight: 650; color: var(--vp-c-brand-1); }
+.actions button:hover { text-decoration: underline; text-underline-offset: 4px; }
+.actions button span { transform: rotate(-90deg); }
+.actions button + a { color: var(--vp-c-text-2); }
 .heading::after { content: ''; flex: 1; border-top: 1px solid var(--ap-rule); }
 .heading a { order: 1; }
 h2 {
@@ -211,16 +226,17 @@ small { margin-left: 0.4em; }
   font-size: clamp(16px,1.23cqw,20px);
   line-height: 1.55;
 }
-.description { align-items: baseline; margin-top: 1.4em; }
+.description { align-items: baseline; margin-top: 1.15em; }
+.description:has(button) { display: block; }
+.description:has(button) .actions { margin-top: .3em; }
 .description p { max-width: 60ch; text-wrap: pretty; }
 .example a { font-size: 0.94em; }
-details { margin-top: 18px; font-size: 15px; color: var(--vp-c-text-2); }
-details p, details .ap-cmd { margin-top: 12px; }
+details { margin-top: 4px; font-size: 15px; color: var(--vp-c-text-2); }
+details p { margin-top: 12px; }
 .coverage { margin-top: 16px; font-size: 14px; line-height: 1.5; }
 .coverage div { display: grid; grid-template-columns: 8.5em 1fr; padding: 8px 0; border-block-start: 1px solid var(--vp-c-divider); }
 .coverage dt { font-weight: 630; color: var(--vp-c-text-1); }
 .coverage dd { margin: 0; }
-.advice a { margin-left: 4px; }
 .spec { font-size: 13px; }
 summary { cursor: pointer; color: var(--vp-c-brand-1); font-weight: 560; }
 .request {

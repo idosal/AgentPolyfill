@@ -1,5 +1,6 @@
 // An installer can include fewer features than the host supports.
 // Keep the diagram, clipboard contents and example instructions in agreement.
+import home from '../../../home.json'
 import { data } from '../../../compatibility.data.js'
 
 export type Mode = 'bundle' | 'install'
@@ -29,7 +30,7 @@ export const installers: Installer[] = [
     id: 'codex', name: 'Codex',
     command: codexCommands.join('\n'),
     includes: codexPlugins,
-    note: 'Terminal · Codex 0.172+ · Node.js 20+',
+    note: 'Terminal · Codex 0.170+ · Node.js 20+',
   },
   {
     id: 'pi', name: 'Pi',
@@ -47,6 +48,14 @@ export const installers: Installer[] = [
   { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks.' },
 ]
 
+export const defaultFeatureLabel = (mode: Mode) => mode === 'bundle' ? 'Choose in terminal' : 'Default setup'
+
+export function requirements(host: Installer, feature?: string) {
+  return host.id === 'codex' && feature === 'files'
+    ? 'Terminal · Codex 0.172+ · Node.js 20.3+'
+    : host.note
+}
+
 export const agentGuide = (id: string) => '/guide/getting-started#' + id
 
 // Reuse the matrix's manifest-backed results, including mixed native/plugin support.
@@ -56,6 +65,11 @@ export const coverage = data.rows.map(row => ({
 }))
 
 export const features = data.columns
+
+export const fullDemoAgents = 'Claude Code and Codex'
+export function recordedIn(id: string) {
+  return [...home.polyfills, ...home.beyond].find(entry => entry.link === '/guide/' + id)?.recordedIn
+}
 
 export function selectionUrl(path: string, mode: Mode, agent: string, feature: string) {
   const params = new URLSearchParams()
@@ -87,7 +101,7 @@ export function previewFeature(mode: Mode, host: Installer, id: string, agent = 
   const cell = coverage.find(row => row.anchor === host.id)?.features.find(f => f.id === id)
   const nativeNote = host.id === 'claude-code' ? claudeNative[id] : undefined
   if (cell?.label === 'Native + plugin' && (mode === 'install' || agent)) {
-    return { id, name, seated: false, status: 'Depends on UI', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
+    return { id, name, seated: false, status: 'Built in on desktop · Terminal plugin', advice: 'OpenCode Desktop supports Apps with its experimental flag. The terminal needs the Apps plugin.' }
   }
   if (mode === 'bundle') {
     const command = bundleCommand(agent, id)
@@ -95,17 +109,18 @@ export function previewFeature(mode: Mode, host: Installer, id: string, agent = 
       const advice = cell?.builtin
         ? nativeNote ?? host.name + ' supports ' + name + ' natively.'
         : name + ' can’t be bundled for ' + host.name + '.'
-      return { id, name, seated: false, status: cell?.builtin ? 'Built in' : 'No bundle', advice }
+      return { id, name, seated: false, status: cell?.builtin ? 'Built in' : 'No bundle', advice,
+        unavailable: !cell || cell.label === '—', separate: cell && !cell.builtin && cell.label !== '—' }
     }
     const count = coverage.filter(row => row.features.some(f => f.id === id && f.bundle)).length
     return {
-      id, name, seated: true, status: 'Can bundle',
+      id, name, seated: true, status: agent && cell?.builtin ? 'Built in + bundle' : 'Can bundle',
       advice: 'Bundle ' + name + ' for ' + (agent ? host.name : count + ' agents') + '.',
       command, includes: [name],
     }
   }
   if (!cell || cell.label === '—') {
-    return { id, name, seated: false, status: 'No integration', advice: 'No documented ' + name + ' integration for ' + host.name + '.' }
+    return { id, name, seated: false, status: 'No integration', unavailable: true, advice: 'No documented ' + name + ' integration for ' + host.name + '.' }
   }
   // Codex has a separate plugin per feature. Files and ARD are opt-in.
   if (host.id === 'codex') {
@@ -120,11 +135,11 @@ export function previewFeature(mode: Mode, host: Installer, id: string, agent = 
   if (host.includes?.includes(name)) {
     const advice = cell.builtin ? 'Claude Code handles supported events natively. The plugin adds webhooks.'
       : name + ' is included in the ' + host.name + ' setup.'
-    return { id, name, seated: true, status: cell.builtin ? 'Both' : 'Included', advice,
+    return { id, name, seated: true, status: cell.builtin ? 'Built in + plugin' : 'Included', advice,
       command: host.command, includes: host.includes }
   }
   if (cell.builtin) {
-    return { id, name, seated: false, status: cell.bundle ? 'Both' : 'Built in',
+    return { id, name, seated: false, status: cell.bundle ? 'Built in + bundle' : 'Built in',
       advice: nativeNote ?? (cell.bundle ? host.name + ' supports some ' + name + ' natively. A plugin covers additional cases.'
         : host.name + ' has built-in support for ' + name + '. Check version and setup requirements.') }
   }
@@ -132,7 +147,7 @@ export function previewFeature(mode: Mode, host: Installer, id: string, agent = 
   const advice = needsBundle ? 'For Cursor IDE, use a plugin that bundles ' + name + '.'
     : cell.label === 'Pi' || cell.label === 'Codex' ? 'Use the ' + cell.label + ' provider in ' + host.name + '.'
     : 'Follow the ' + host.name + ' guide to set up ' + name + ' separately.'
-  return { id, name, seated: false, status: needsBundle ? 'Bundle only' : 'Separate setup', advice }
+  return { id, name, seated: false, status: needsBundle ? 'Bundle only' : 'Separate setup', needsBundle, advice }
 }
 
 export type Preview = ReturnType<typeof previewFeature>

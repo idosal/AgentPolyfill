@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import {
-  agentGuide, coverage, features, installers, previewFeature, type Installer, type Mode,
+  agentGuide, coverage, defaultFeatureLabel, features, installers, previewFeature, requirements, type Installer, type Mode,
 } from './setup'
 import CopyCommand from './CopyCommand.vue'
 
@@ -14,22 +14,33 @@ const feature = defineModel<string>('feature', { required: true })
 const dialog = ref<HTMLDialogElement>()
 const panel = ref<Panel>('agent')
 const titles = { agent: 'Choose an agent', feature: 'Choose a polyfill', commands: 'Install in Codex' }
-const options = computed(() => {
-  if (panel.value === 'agent') {
-    const rows = installers.map(host => {
-      const row = coverage.find(item => item.anchor === host.id)!
-      const status = previewFeature(props.mode, host, feature.value, host.id)?.status
-      const note = props.mode === 'bundle' && !row.features.some(item => item.bundle) ? 'Agent install only' : ''
-      return { id: host.id, name: row.name, note: status || note }
+type Option = { id: string; name: string; note: string }
+type Group = { title: string; options: Option[] }
+const groups = computed<Group[]>(() => {
+  if (panel.value === 'feature') {
+    const options = features.map(item => {
+      const status = props.agent ? previewFeature(props.mode, props.host, item.id, props.agent)?.status : ''
+      const note = [item.id === 'files' ? 'Experimental' : item.id === 'ard' ? 'Separate protocol' : '', status]
+      return { ...item, note: note.filter(Boolean).join(' · ') }
     })
-    if (props.mode === 'bundle') rows.unshift({ id: '', name: 'Auto-detect', note: '' })
-    return rows
+    return [{ title: '', options: [{ id: '', name: defaultFeatureLabel(props.mode), note: '' }, ...options] }]
   }
-  return [{ id: '', name: props.mode === 'bundle' ? 'Choose in terminal' : 'Default setup', note: '' }, ...features.map(item => {
-    const status = props.agent ? previewFeature(props.mode, props.host, item.id, props.agent)?.status : ''
-    const note = [item.id === 'files' ? 'Experimental' : item.id === 'ard' ? 'Separate protocol' : '', status]
-    return { ...item, note: note.filter(Boolean).join(' · ') }
-  })]
+  const bundle = props.mode === 'bundle'
+  const available: Option[] = bundle ? [{ id: '', name: 'Auto-detect', note: '' }] : []
+  const other: Option[] = []
+  const unavailable: Option[] = []
+  for (const host of installers) {
+    const row = coverage.find(item => item.anchor === host.id)!
+    const preview = previewFeature(props.mode, host, props.feature, host.id)
+    const note = bundle && !row.features.some(item => item.bundle) ? 'Agent install only' : ''
+    const options = preview?.unavailable ? unavailable : preview && !preview.command ? other : available
+    options.push({ id: host.id, name: row.name, note: preview?.unavailable ? '' : preview?.status || note })
+  }
+  return [
+    { title: props.feature ? (bundle ? 'Bundle with your plugin' : 'Install with a command') : '', options: available },
+    { title: 'Built in or separate setup', options: other },
+    { title: 'No documented support', options: unavailable },
+  ].filter(group => group.options.length)
 })
 const commands = computed(() => props.command?.split('\n') ?? [])
 const current = computed(() => panel.value === 'agent' ? props.agent : feature.value)
@@ -38,7 +49,9 @@ async function open(name: Panel) {
   panel.value = name
   await nextTick()
   dialog.value?.showModal()
-  dialog.value?.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus()
+  const recovering = name === 'agent' && props.agent &&
+    previewFeature(props.mode, props.host, feature.value, props.agent)?.unavailable
+  dialog.value?.querySelector<HTMLButtonElement>(recovering ? '.choices button' : 'button[aria-pressed=true]')?.focus()
 }
 function choose(id: string) {
   if (panel.value === 'agent') selected.value = id
@@ -61,7 +74,7 @@ defineExpose({ open })
         </button>
       </header>
       <div v-if="panel === 'commands' && command" class="review">
-        <p>{{ feature === 'files' ? 'Terminal · Codex 0.172+ · Node.js 20.3+' : host.note }}</p>
+        <p>{{ requirements(host, feature) }}<template v-if="!feature || feature === 'skills'"> · Skills tested on Codex 0.172</template></p>
         <h3>Add the marketplace once</h3>
         <CopyCommand :command="commands[0]" label="Add the marketplace" />
         <h3>{{ feature ? 'Install the plugin' : 'Install the plugins' }}</h3>
@@ -71,8 +84,9 @@ defineExpose({ open })
         <a :href="agentGuide(host.id)">Codex guide <span class="vpi-arrow-right" aria-hidden="true" /></a>
       </div>
       <template v-else>
-        <div class="choices">
-          <button v-for="option in options" :key="option.id" type="button"
+        <div v-for="group in groups" :key="group.title" class="choices" role="group" :aria-label="group.title || titles[panel]">
+          <h3 v-if="group.title">{{ group.title }}</h3>
+          <button v-for="option in group.options" :key="option.id" type="button"
             :aria-pressed="option.id === current" :data-value="option.id" @click="choose(option.id)">
             <svg v-if="panel === 'agent'" class="client-mark" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true">
               <use v-if="option.id" :href="'/agents.svg#' + option.id" width="24" height="24" />
@@ -121,7 +135,10 @@ h2 { font-size: clamp(22px, 5.5vw, 28px); line-height: 1.2; font-weight: 765; le
 .close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; border-radius: 50%; }
 .close:hover, .choices button:hover { background: var(--vp-c-default-soft); }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.choices h3 { grid-column: 1 / -1; margin: 12px 0 6px; color: var(--vp-c-text-2); font-size: 14px; }
 .choices button {
+  min-width: 0;
+  overflow-wrap: anywhere;
   text-align: left;
   min-height: 54px;
   padding: 10px;

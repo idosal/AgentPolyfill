@@ -11,9 +11,14 @@ const caption = computed(() => {
 })
 const state = ref<'idle' | 'copied' | 'failed'>('idle')
 const code = ref<HTMLElement>()
+const box = ref<HTMLElement>()
+// Keep flags and arguments together visually without changing clipboard text.
+const parts = computed(() => props.command.split(/(\s+)/))
+let attempt = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
 function clear() {
+  attempt++
   clearTimeout(timer)
   state.value = 'idle'
 }
@@ -24,26 +29,29 @@ onBeforeUnmount(clear)
 async function copy() {
   const command = props.command
   clear()
+  const request = attempt
   try {
     await navigator.clipboard.writeText(command)
-    if (command !== props.command) return
+    if (request !== attempt || command !== props.command) return
     state.value = 'copied'
     timer = setTimeout(clear, 1800)
   } catch {
-    if (command !== props.command) return
+    if (request !== attempt || command !== props.command) return
     state.value = 'failed'
     await nextTick()
-    if (code.value) window.getSelection()?.selectAllChildren(code.value)
+    if (request !== attempt || !code.value) return
+    window.getSelection()?.selectAllChildren(code.value)
+    box.value?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 }
 </script>
 
 <template>
-  <div class="ap-cmd" :class="{ long: command.length > 37 }">
-    <slot v-if="state !== 'failed'" name="summary">
-      <code ref="code">{{ command }}</code>
-    </slot>
-    <code v-else ref="code">{{ command }}</code>
+  <div ref="box" class="ap-cmd" :class="{ long: command.length > 37 }">
+    <slot v-if="$slots.summary" name="summary" />
+    <code v-if="!$slots.summary || state === 'failed'" ref="code" :class="{ manual: !!$slots.summary }"><span
+      v-for="(part, i) in parts" :key="i" :class="{ arg: i % 2 === 0 }"
+    >{{ part }}</span></code>
     <button v-if="hydrated" class="copy-command" type="button" :data-copied="state === 'copied'"
       :aria-label="caption + ' · ' + label" @click="copy">
       <svg v-if="state !== 'copied'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -62,6 +70,8 @@ async function copy() {
 </template>
 
 <style scoped>
-.ap-cmd { flex-wrap: wrap; }
+.ap-cmd { flex-wrap: wrap; scroll-margin-block: calc(var(--vp-nav-height) + 8px) 12px; }
+.arg { display: inline-block; max-width: 100%; vertical-align: bottom; }
+.ap-cmd code.manual { order: 1; flex-basis: 100%; max-height: 44svh; overflow: auto; }
 .error { width: 100%; font: 14px/1.4 var(--vp-font-family-base); }
 </style>

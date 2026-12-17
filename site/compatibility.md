@@ -13,7 +13,7 @@ See which features each agent supports and which ones you can ship with your plu
 <CompatibilityMatrix />
 
 **Bundle** means a plugin can include the polyfill. **Native** means the host
-provides support. **Both** means the polyfill covers cases the host leaves
+provides support. **Native + bundle** (shown as **Both** in Markdown) means the polyfill covers cases the host leaves
 open. **Plugin** requires a separate install. Other cells name the provider
 or connector. A dash means there’s no documented integration.
 

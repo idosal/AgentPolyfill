@@ -47,7 +47,7 @@ const columns = computed(() => data.columns.filter(c => !feature.value || c.id =
 const rows = computed(() => data.rows.flatMap(row => {
   const cells = row.cells.filter((_, i) => !feature.value || data.columns[i].id === feature.value)
     .map(cell => {
-      if (view.value === 'all') return cell.label
+      if (view.value === 'all') return cell.label === 'Both' ? 'Native + bundle' : cell.label
       if (!cell[view.value]) return '—'
       return view.value === 'bundle' ? 'Bundle' : 'Native'
     })
@@ -223,7 +223,7 @@ const rows = computed(() => data.rows.flatMap(row => {
 .matrix .pinned th a { color: var(--vp-c-brand-1); }
 .matrix td[data-support="Bundle"] { color: var(--vp-c-brand-1); font-weight: 550; }
 .matrix td[data-support="Native"] { color: var(--native); font-weight: 550; }
-.matrix td[data-support="Both"] {
+.matrix td[data-support="Native + bundle"] {
   color: var(--vp-c-text-1);
   font-weight: 600;
   background: var(--vp-c-brand-soft);

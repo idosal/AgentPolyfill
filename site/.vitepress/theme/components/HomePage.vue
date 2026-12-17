@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, type Ref, watch } from 'vue'
 import InstallLine from './InstallLine.vue'
 import ModuleDiagram from './ModuleDiagram.vue'
 import PolyfillExplorer from './PolyfillExplorer.vue'
@@ -17,8 +17,22 @@ const command = computed(() => {
   return mode.value === 'bundle' ? bundleCommand(agent.value, '') : host.value.command
 })
 const matrix = computed(() => selectionUrl('/compatibility', mode.value, agent.value, feature.value))
+const headerLink = inject<Ref<string>>('compatibility-url')!
 const explorer = ref<InstanceType<typeof PolyfillExplorer>>()
 const chooser = ref<InstanceType<typeof SetupChooser>>()
+
+async function applyExample(id: string) {
+  feature.value = id
+  await nextTick()
+  const setup = document.getElementById('setup')
+  if (!setup) return
+  setup.querySelector<HTMLElement>('#setup-result button, #setup-result a')?.focus({ preventScroll: true })
+  if (setup.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) {
+    window.scrollTo({ top: 0 })
+  } else {
+    setup.scrollIntoView({ block: 'center' })
+  }
+}
 
 function readSelection() {
   const query = new URL(location.href).searchParams
@@ -31,9 +45,13 @@ function readSelection() {
 
 onMounted(() => {
   readSelection()
+  watch(matrix, href => { headerLink.value = href }, { immediate: true })
   window.addEventListener('popstate', readSelection)
 })
-onBeforeUnmount(() => window.removeEventListener('popstate', readSelection))
+onBeforeUnmount(() => {
+  headerLink.value = '/compatibility'
+  window.removeEventListener('popstate', readSelection)
+})
 
 // Keep the publisher URL clean and preserve unrelated query parameters and hashes.
 watch([mode, selected, feature], () => {
@@ -54,17 +72,18 @@ watch([mode, selected, feature], () => {
       <span v-for="corner in ['nw','ne','sw']" :key="corner" :class="['datum', corner]" aria-hidden="true" />
       <div class="intro">
         <h1 id="hero-title">Use the latest agentic protocols wherever your users are<span>.</span></h1>
-        <p v-if="mode === 'bundle'">Bundle missing protocol support with your plugin. Your users install it once.</p>
-        <p v-else>Add missing protocol support to your agent without changing your plugins.</p>
+        <p v-if="mode === 'bundle'">Bundle support for MCP Apps, Events, Skills and more with your plugin. Your users install it once.</p>
+        <p v-else>Add support for MCP Apps, Events, Skills and more to your agent without changing your plugins.</p>
       </div>
       <ModuleDiagram class="assembly" v-model:mode="mode" :agent="agent" :preview="preview"
         @choose="chooser?.open($event)" @demo="explorer?.showExample()" />
     </section>
-    <InstallLine v-model:mode="mode" :host="host" :preview="preview" :command="command" :matrix="matrix"
-      @review="chooser?.open('commands')" />
+    <InstallLine v-model:mode="mode" :agent="agent" :host="host" :preview="preview" :command="command" :matrix="matrix"
+      @choose="chooser?.open('agent')" @review="chooser?.open('commands')" />
     <SetupChooser ref="chooser" v-model:selected="selected" v-model:feature="feature"
       :mode="mode" :agent="agent" :host="host" :command="command" :matrix="matrix" />
-    <PolyfillExplorer ref="explorer" v-model:feature="feature" :mode="mode" :host="host" :preview="preview" :matrix="matrix" />
+    <PolyfillExplorer ref="explorer" :feature="feature" :matrix="matrix"
+      :show-matrix="!!command" @apply="applyExample" />
     <nav class="resources" aria-label="Project resources">
       <a href="/guide/build-a-polyfill">Build a polyfill <span class="vpi-arrow-right" aria-hidden="true" /></a>
       <a href="/guide/community">Community plugins <span class="vpi-arrow-right" aria-hidden="true" /></a>
@@ -109,7 +128,7 @@ watch([mode, selected, feature], () => {
 .ne { right: 2.1%; top: 2.5cqw; }
 .sw { left: 2.9%; bottom: 2.5cqw; }
 .intro {
-  padding-block: 4.7cqw;
+  padding-block: clamp(12px, 18svh - 84px, 4.7cqw);
 }
 h1 {
   margin-left: -0.035em;
@@ -126,7 +145,7 @@ h1 span { color: var(--ap-safety); }
   margin-top: 1.6cqw;
   font-size: clamp(18px, 1.85cqw, 31px);
   font-weight: 430;
-  line-height: 1.25;
+  line-height: 1.32;
   letter-spacing: -0.022em;
   color: var(--vp-c-text-2);
 }
@@ -179,7 +198,7 @@ h1 span { color: var(--ap-safety); }
   }
   .assembly {
     /* Reserve room for setup even with mobile browser controls visible. */
-    width: clamp(245px, 113svh - 434px, min(92cqw, 600px));
+    width: clamp(222px, 113svh - 466px, min(92cqw, 600px));
     margin-block: 35px 11px;
   }
   .ap-home .ap-install {
@@ -198,7 +217,7 @@ h1 span { color: var(--ap-safety); }
   .resources { margin: 0 5% 32px; }
 }
 @media (min-width: 480px) and (max-width: 899px) {
-  .assembly { width: clamp(228px, 120svh - 606px, min(95cqw, 644px)); }
+  .assembly { width: clamp(228px, 120svh - 624px, min(95cqw, 644px)); }
 }
 @media (min-width: 560px) and (max-width: 899px) and (orientation: landscape) {
   .intro { padding-block: 2.4cqw; }
@@ -211,13 +230,13 @@ h1 span { color: var(--ap-safety); }
   .intro { padding-block: 1.25cqw; }
   h1 { font-size: min(4.65cqw, 7.4svh); }
   .intro p { font-size: clamp(14px, 2.1cqw, 17px); margin-top: 8px; }
-  .assembly { width: min(100%, max(220px, 121svh - 190px)); margin-top: 24px; }
+  .assembly { width: min(100%, max(211px, 121svh - 200px)); margin-top: 32px; }
   .datum { display: none; }
   .ap-home .ap-install { margin-top: 6px; }
 }
 @media (max-width: 479px) and (max-height: 620px) {
-  .intro { padding-top: 14px; }
-  .assembly { margin-block: 33px 10px; }
+  .intro { padding-top: 12px; }
+  .assembly { margin-block: 28px 5px; }
 }
 @media (max-width: 599px) {
   .resources { display: block; padding-top: 0; }
