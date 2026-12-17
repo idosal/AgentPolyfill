@@ -88,7 +88,7 @@ body { -webkit-font-smoothing: antialiased; }
   width: calc(100% - 2vw);
   margin: 0 auto;
 }
-.VPNavBar.home .divider-line { background: var(--ap-rule); }
+.VPNavBar.home .divider-line { background: var(--vp-c-divider); }
 .VPNavBarTitle .title {
   font-size: 23px;
   font-weight: 815;
@@ -167,18 +167,18 @@ body { -webkit-font-smoothing: antialiased; }
 }
 @media (min-width: 768px) {
   .VPNavBar .content-body > .appearance::before { display: none; }
-  .VPNavBar .content-body > .social-links::before,
+  .VPNavBar .content-body > .social-links::before { display: none; }
   .VPNavBar .VPNavBarSearch::before {
     content: '';
     display: block;
     width: 1px;
     height: 28px;
     margin: 0 clamp(7px, 1vw, 16px);
-    background: var(--ap-rule);
+    background: var(--vp-c-divider);
   }
   .VPNavBar .VPNavBarExtra { display: none; }
   .VPNavBar :is(.VPNavBarSocialLinks,.VPNavBarAppearance) { display: flex; }
-  .VPNavBar .VPNavBarAppearance { margin-left: min(1vw,16px); }
+  .VPNavBar .VPNavBarAppearance { margin-inline: min(.65vw,12px); }
 }
 @media (max-width: 959px) {
   :root { --vp-nav-height: 60px; }

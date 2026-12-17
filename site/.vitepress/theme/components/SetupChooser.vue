@@ -134,26 +134,26 @@ header { margin-bottom: 14px; }
 h2 { font-size: clamp(22px, 5.5vw, 28px); line-height: 1.2; font-weight: 765; letter-spacing: -.035em; }
 .close { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -10px; border-radius: 50%; }
 .close:hover, .choices button:hover { background: var(--vp-c-default-soft); }
-.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 12px; }
 .choices h3 { grid-column: 1 / -1; margin: 12px 0 6px; color: var(--vp-c-text-2); font-size: 14px; }
 .choices button {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: left;
-  min-height: 54px;
+  min-height: 50px;
   padding: 10px;
   font-weight: 560;
   font-size: 16px;
   letter-spacing: -.018em;
   line-height: 1.25;
-  border-top: 1px solid var(--vp-c-divider);
+  border-radius: 7px;
 }
 .choices button[aria-pressed="true"] { background: var(--vp-c-brand-soft); color: var(--vp-c-brand-1); }
 .choices button svg { flex-shrink: 0; }
 .client-mark { margin-right: .68em; }
 .choices button span { flex: 1; }
 .choices small { display: block; color: var(--vp-c-text-2); margin-top: 3px; font-size: 13px; font-weight: 450; }
-footer { padding-top: 12px; border-top: 1px solid var(--vp-c-divider); }
+footer { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--vp-c-divider); }
 footer, .review p { font-size: 14px; color: var(--vp-c-text-2); }
 a { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; min-height: 40px; font-weight: 600; color: var(--vp-c-brand-1); }
 a:hover { text-decoration: underline; }
@@ -167,6 +167,7 @@ h3 { margin: 20px 0 9px; font-size: 16px; font-weight: 680; }
 .review :deep(.copy-command) { min-width: 44px; min-height: 44px; }
 @media (max-width: 520px) {
   .sheet { padding: 12px 16px; }
+  header { margin-bottom: 8px; }
   .choices { column-gap: 9px; }
   .choices button { font-size: 14px; padding: 9px 5px; }
   .client-mark { width: 17px; height: 17px; margin-right: .45em; }

@@ -1,6 +1,5 @@
 // An installer can include fewer features than the host supports.
 // Keep the diagram, clipboard contents and example instructions in agreement.
-import home from '../../../home.json'
 import { data } from '../../../compatibility.data.js'
 
 export type Mode = 'bundle' | 'install'
@@ -67,9 +66,7 @@ export const coverage = data.rows.map(row => ({
 export const features = data.columns
 
 export const fullDemoAgents = 'Claude Code and Codex'
-export function recordedIn(id: string) {
-  return [...home.polyfills, ...home.beyond].find(entry => entry.link === '/guide/' + id)?.recordedIn
-}
+
 
 export function selectionUrl(path: string, mode: Mode, agent: string, feature: string) {
   const params = new URLSearchParams()

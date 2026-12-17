@@ -1,27 +1,33 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import moduleImage from '../assets/module.webp'
-import { coverage, defaultFeatureLabel, recordedIn, type Mode, type Preview } from './setup'
+import { coverage, defaultFeatureLabel, type Mode, type Preview } from './setup'
 
 const props = defineProps<{ agent: string; preview: Preview }>()
 const mode = defineModel<Mode>('mode', { required: true })
-defineEmits<{ choose: [panel: 'agent' | 'feature']; demo: [] }>()
+defineEmits<{ choose: [panel: 'agent' | 'feature'] }>()
 const ready = ref(false)
-const caps = ['agent', 'mode', 'demo'] as const
-const demoAgents = computed(() => props.preview && recordedIn(props.preview.id))
-const destination = computed(() => mode.value === 'bundle' ? 'Install in an agent' : 'Bundle in a plugin')
+const modes = [
+  { id: 'bundle', name: 'Bundle', label: 'Bundle in a plugin' },
+  { id: 'install', name: 'Install', label: 'Install in an agent' },
+] as const
+const caps = ['agent', 'bundle', 'install'] as const
 const client = computed(() => coverage.find(row => row.anchor === props.agent)?.name)
 onMounted(() => (ready.value = true))
+
+function onModeKey(event: KeyboardEvent) {
+  const other = mode.value === 'bundle' ? 'install' : 'bundle'
+  const keys = { ArrowRight: other, ArrowLeft: other, Home: 'bundle', End: 'install' } as const
+  if (!Object.hasOwn(keys, event.key)) return
+  event.preventDefault()
+  mode.value = keys[event.key as keyof typeof keys]
+  nextTick(() => document.getElementById('install-mode-' + mode.value)?.focus({ preventScroll: true }))
+}
 </script>
 
 <template>
-  <div class="drawing" :class="{ seated: preview?.seated }">
+  <div class="drawing" :class="{ seated: preview?.seated }" :data-mode="mode">
     <div aria-hidden="true" class="diagram">
-      <svg viewBox="0 0 970 733" class="construction" fill="none" stroke="currentColor">
-        <path d="M102 79h100m-50-50v100M142 270l198 60M151 276a331 331 0 0 1 390-222M418 26v346" stroke-dasharray="10 4" />
-        <circle cx="152" cy="79" r="10" />
-        <path d="m153 265 19 25" />
-      </svg>
       <!-- Keep the case and hit targets fixed. All four keytops share the
            original artwork's coordinates, including the open socket. -->
       <div class="assembly-art">
@@ -32,8 +38,8 @@ onMounted(() => (ready.value = true))
               <path d="M0 0H581L596 355V396L725 434V479L921 522V485L970 477L989 459L1020 432H1254V1254H0Z"/>
             </clipPath>
             <path id="ap-agent" d="M285 520L397 365Q413 338 456 347L681 401Q729 413 706 450L606 598Q592 622 550 612L308 551Q279 544 285 520Z"/>
-            <path id="ap-mode" d="M136 765L249 594Q262 569 306 579L539 643Q578 653 562 686L457 852Q443 878 397 868L156 804Q121 794 136 765Z"/>
-            <path id="ap-demo" d="M486 861L590 690Q605 661 643 671L897 741Q941 752 918 790L828 949Q809 984 764 971L503 899Q473 890 486 861Z"/>
+            <path id="ap-bundle" d="M136 765L249 594Q262 569 306 579L539 643Q578 653 562 686L457 852Q443 878 397 868L156 804Q121 794 136 765Z"/>
+            <path id="ap-install" d="M486 861L590 690Q605 661 643 671L897 741Q941 752 918 790L828 949Q809 984 764 971L503 899Q473 890 486 861Z"/>
             <clipPath v-for="key in caps" :id="'ap-cut-' + key" :key="key">
               <use :href="'#ap-' + key" />
             </clipPath>
@@ -45,6 +51,14 @@ onMounted(() => (ready.value = true))
             <radialGradient id="ap-blank">
               <stop offset=".78" stop-color="#f5e7d7"/><stop offset="1" stop-color="#f5e7d7" stop-opacity="0"/>
             </radialGradient>
+            <!-- Recolour the original engraving and preserve the highlights and shadows. -->
+            <filter id="ap-selected" color-interpolation-filters="sRGB">
+              <feComponentTransfer>
+                <feFuncR type="linear" slope=".32" intercept=".69" />
+                <feFuncG type="linear" slope=".96" intercept="-.03" />
+                <feFuncB type="linear" slope="1.05" intercept="-.17" />
+              </feComponentTransfer>
+            </filter>
             <clipPath id="ap-switch">
               <path d="M570 0H1180V401L1020 418 982 463Q966 489 918 480V504
                 C918 521 897 520 896 504V475L877 470V497C876 511 855 509 854 495V464
@@ -64,11 +78,12 @@ onMounted(() => (ready.value = true))
           <path d="M592 354L990 465L965 499L925 524L722 480Q730 409 675 401L592 382Z" fill="url(#ap-rail)"/>
           <path d="M594 380L674 398Q727 407 719 447L703 442L594 414Z" fill="#f5e5d2"/>
           <path d="M725 452L935 504" fill="none" stroke="#fff3e7" stroke-width="1"/>
-          <g v-for="key in caps" :key="key" :class="['keycap', key + '-cap']">
+          <g v-for="key in caps" :key="key" :class="['keycap', key + '-cap', { selected: key === mode }]">
             <use class="wall" :href="'#ap-' + key" transform="translate(0 23)" fill="url(#ap-ivory)" />
             <g class="lift">
               <g :clip-path="'url(#ap-cut-' + key + ')'">
                 <use href="#ap-art"/>
+                <use v-if="key !== 'agent'" href="#ap-art" class="lit" filter="url(#ap-selected)"/>
                 <template v-if="key === 'agent'">
                   <!-- Continue the ivory surface behind the orange rail. -->
                   <path d="M592 368L742 392V449L592 406Z" fill="#f4e5d2"/>
@@ -95,12 +110,12 @@ onMounted(() => (ready.value = true))
       <svg v-show="ready" viewBox="0 0 970 733" class="leaders" fill="none" stroke="currentColor">
         <g class="alignment" stroke-dasharray="4 5"><path d="M495 260v120m159-81v148m84-168v58"/></g>
         <g class="agent-line">
-          <path class="wide" d="M379 265 258 148H29"/>
+          <path class="wide" d="M379 265 228 148H29"/>
           <path class="small" d="M379 265 203 53H23"/>
           <circle cx="379" cy="265" r="5"/>
         </g>
-        <g class="mode-line">
-          <path class="wide" d="M273 452 128 560H43"/>
+        <g class="bundle-line">
+          <path class="wide" d="M273 452 152 598H29"/>
           <path class="small" d="M273 452 119 611H23"/>
           <circle cx="273" cy="452" r="5"/>
         </g>
@@ -111,8 +126,8 @@ onMounted(() => (ready.value = true))
           <path class="probe small" d="M740 176 792 53"/>
           <circle class="tip" cx="740" cy="176" r="5"/>
         </g>
-        <g class="demo-line">
-          <path class="wide" d="M570 517 685 598H914"/>
+        <g class="install-line">
+          <path class="wide" d="M570 517 793 598H954"/>
           <path class="small" d="M570 517 742 611H946"/>
           <circle cx="570" cy="517" r="5"/>
         </g>
@@ -123,28 +138,20 @@ onMounted(() => (ready.value = true))
     <template v-if="ready">
       <button type="button" class="key agent-key" aria-haspopup="dialog"
         :aria-label="client ? client + ', choose agent' : 'Choose agent, auto-detect'" @click="$emit('choose', 'agent')">
-        <span class="legend">{{ client || 'Choose agent' }} <i class="plus" aria-hidden="true" /></span>
+        <span class="legend">{{ client || 'Agent' }} <i class="plus" aria-hidden="true" /></span>
       </button>
       <button type="button" class="key switch-key" aria-haspopup="dialog"
         :aria-label="preview ? preview.name + ', choose polyfill' : 'Choose polyfill, ' + defaultFeatureLabel(mode)" @click="$emit('choose', 'feature')">
-        <span class="legend">{{ preview?.name || 'Choose polyfill' }} <i class="plus" aria-hidden="true" /></span>
+        <span class="legend">{{ preview?.name || 'Polyfill' }} <i class="plus" aria-hidden="true" /></span>
       </button>
-      <button type="button" class="key mode-key" :aria-label="destination"
-        @click="mode = mode === 'bundle' ? 'install' : 'bundle'">
-        <span class="legend">{{ mode === 'bundle' ? 'Install' : 'Bundle' }}
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7h14l-4-4M17 13H3l4 4"/></svg>
-        </span>
-      </button>
-      <button type="button" class="key demo-key" @click="$emit('demo')"
-        :aria-label="preview?.id === 'files' ? 'View Files example' : 'Demo' + (demoAgents ? ' in ' + demoAgents + ', ' + preview?.name : ', watch full demo')">
-        <span class="legend">
-          <span>{{ preview?.id === 'files' ? 'Example' : 'Demo' }}<small v-if="demoAgents">{{ demoAgents }}</small></span>
-          <svg v-if="preview?.id !== 'files'" viewBox="0 0 20 20" aria-hidden="true">
-            <path fill="currentColor" stroke="none" d="M5 3Q5 1 7 2L18 9Q19 10 18 11L7 18Q5 19 5 17Z"/>
-          </svg>
-          <span v-else class="vpi-arrow-down" aria-hidden="true" />
-        </span>
-      </button>
+      <div role="tablist" aria-label="Set up AgentPolyfill" @keydown="onModeKey">
+        <button v-for="entry in modes" :key="entry.id" :id="'install-mode-' + entry.id"
+          type="button" role="tab" :class="['key', entry.id + '-key']" :aria-label="entry.label"
+          :aria-selected="mode === entry.id" :tabindex="mode === entry.id ? 0 : -1"
+          aria-controls="setup-result" @click="mode = entry.id">
+          <span class="legend"><i aria-hidden="true" class="indicator" />{{ entry.name }}</span>
+        </button>
+      </div>
     </template>
   </div>
 </template>
@@ -176,7 +183,21 @@ onMounted(() => (ready.value = true))
 .mechanism { overflow: visible; }
 .client-mark { color: #514237; }
 .wall { filter: blur(4px) drop-shadow(6px 13px 12px rgb(62 33 12 / 38%)); }
-.wall, .edge { opacity: 0; }
+.wall, .edge, .lit { opacity: 0; }
+.selected .lit { opacity: 1; }
+.drawing[data-mode="bundle"] .bundle-line,
+.drawing[data-mode="install"] .install-line,
+.key[aria-selected="true"] { color: var(--vp-c-brand-1); }
+.indicator {
+  width: .78em;
+  height: .78em;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.key[aria-selected="true"] .indicator {
+  background: currentColor;
+  box-shadow: inset 0 0 0 2px var(--ap-paper);
+}
 /* Keep the cap aligned with the guide pins as its perspective changes. */
 .travel { transform-origin: 0 0; transform-box: view-box; }
 .seated .travel { transform: translate(9.85%, 31.5%) scale(.84); }
@@ -186,7 +207,6 @@ onMounted(() => (ready.value = true))
 .seated .tip { transform: translate(-62px, 156px); }
 .alignment { opacity: .48; }
 .seated .alignment { opacity: 0; }
-.construction { opacity: .27; clip-path: inset(0 0 0 28%); }
 .leaders .small { display: none; }
 .probe.small { transform-origin: 792px 53px; }
 .seated .probe.small { transform: scale(2.1923, 2.2683); }
@@ -208,8 +228,8 @@ onMounted(() => (ready.value = true))
   -webkit-tap-highlight-color: transparent;
 }
 .agent-key { --x: 32cqw; --y: 23.5cqw; --w: 22cqw; --h: 14.5cqw; }
-.mode-key { --x: 24cqw; --y: 36cqw; --w: 23cqw; --h: 15cqw; }
-.demo-key { --x: 42.5cqw; --y: 41cqw; --w: 24cqw; --h: 16cqw; }
+.bundle-key { --x: 24cqw; --y: 36cqw; --w: 23cqw; --h: 15cqw; }
+.install-key { --x: 42.5cqw; --y: 41cqw; --w: 24cqw; --h: 16cqw; }
 .switch-key { --x: 49cqw; --y: 7cqw; --w: 27.5cqw; --h: 23cqw; }
 .seated .switch-key { --x: 50.5cqw; --y: 28cqw; --w: 23cqw; --h: 15cqw; }
 .key { pointer-events: none; --face: polygon(30% 0, 100% 22%, 74% 100%, 0 75%); }
@@ -223,40 +243,19 @@ onMounted(() => (ready.value = true))
   align-items: center;
   gap: .5em;
   white-space: nowrap;
-  font-size: clamp(13px, 2.13cqw, 20px);
-  font-weight: 640;
+  font-size: clamp(16px, 2.6cqw, 20px);
+  font-weight: 600;
   letter-spacing: -.018em;
   line-height: 1.25;
   min-height: 44px;
   padding: .38em .45em;
   border-radius: 6px;
 }
-.agent-key .legend, .mode-key .legend { left: calc(4cqw - var(--x)); }
-.switch-key .legend, .demo-key .legend { right: calc(var(--x) + var(--w) - 97cqw); }
-.agent-key .legend { left: calc(1.9cqw - var(--x)); }
-.switch-key .legend { right: calc(var(--x) + var(--w) - 99.2cqw); }
+.agent-key .legend, .bundle-key .legend { left: calc(3cqw - var(--x) - .45em); }
+.switch-key .legend, .install-key .legend { right: calc(var(--x) + var(--w) - 98.35cqw - .45em); }
 .agent-key .legend, .switch-key .legend { top: calc(15cqw - var(--y)); transform: translateY(-100%); }
-.mode-key .legend { top: calc(58cqw - var(--y)); }
-.demo-key .legend { top: calc(62cqw - var(--y)); }
-.demo-key .legend { text-align: right; }
-.legend small {
-  display: block;
-  max-width: 9.5em;
-  font-size: .8em;
-  font-weight: 520;
-  color: var(--vp-c-text-2);
-  white-space: normal;
-}
-.legend :is(i,svg,.vpi-arrow-down) { color: var(--vp-c-brand-1); }
-.legend svg {
-  width: 1.08em;
-  height: 1.08em;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.85;
-}
+.bundle-key .legend, .install-key .legend { top: calc(62cqw - var(--y)); }
+.legend .plus { color: var(--vp-c-brand-1); }
 .plus { width: .82em; height: .82em; position: relative; }
 .plus::before, .plus::after {
   content: '';
@@ -269,16 +268,17 @@ onMounted(() => (ready.value = true))
 .plus::after { transform: rotate(90deg); }
 .key:focus-visible { outline: none; }
 .key:focus-visible .legend { outline: 2px solid var(--vp-c-brand-1); outline-offset: 1px; }
-.key:is(:hover,:focus-visible,:active) .legend { color: var(--vp-c-brand-1); background: var(--vp-c-brand-soft); }
+.key:is(:hover,:focus-visible,:active) .legend { color: var(--vp-c-brand-1); }
+.key[aria-selected="true"] .legend { font-weight: 730; }
 .drawing:has(.agent-key:is(:hover,:focus-visible)) .agent-line,
-.drawing:has(.mode-key:is(:hover,:focus-visible)) .mode-line,
+.drawing:has(.bundle-key:is(:hover,:focus-visible)) .bundle-line,
 .drawing:has(.switch-key:is(:hover,:focus-visible)) .feature-line,
-.drawing:has(.demo-key:is(:hover,:focus-visible)) .demo-line { color: var(--ap-safety); }
+.drawing:has(.install-key:is(:hover,:focus-visible)) .install-line { color: var(--ap-safety); }
 .leaders g[class$="-line"] circle { fill: currentColor; }
 @media (prefers-reduced-motion: reduce), (hover: none) {
   .drawing:has(.agent-key:is(:hover,:focus-visible,:active)) .agent-cap .edge,
-  .drawing:has(.mode-key:is(:hover,:focus-visible,:active)) .mode-cap .edge,
-  .drawing:has(.demo-key:is(:hover,:focus-visible,:active)) .demo-cap .edge {
+  .drawing:has(.bundle-key:is(:hover,:focus-visible,:active)) .bundle-cap .edge,
+  .drawing:has(.install-key:is(:hover,:focus-visible,:active)) .install-cap .edge {
     opacity: 1;
     stroke: #c84100;
     fill: #ff7800;
@@ -293,19 +293,31 @@ onMounted(() => (ready.value = true))
     --key-ease: cubic-bezier(.2,.78,.25,1);
     --hover-height: 0;
   }
+  .lit { transition: opacity var(--key-time) var(--key-ease); }
+  /* The unselected key rests higher, so changing modes depresses one and releases the other. */
+  .drawing[data-mode="bundle"] :is(.install-cap, .install-line),
+  .drawing[data-mode="install"] :is(.bundle-cap, .bundle-line) { --rise: 6; }
   @media (hover: hover) {
     .drawing { --hover-height: 16; }
     .key:hover::after { content: ''; transform: translateY(-1.65cqw); }
   }
   .drawing:has(.agent-key:hover) :is(.agent-cap, .agent-line),
-  .drawing:has(.mode-key:hover) :is(.mode-cap, .mode-line),
-  .drawing:has(.demo-key:hover) :is(.demo-cap, .demo-line),
+  .drawing:has(.bundle-key:hover) :is(.bundle-cap, .bundle-line),
+  .drawing:has(.install-key:hover) :is(.install-cap, .install-line),
   .drawing:has(.switch-key:hover) :is(.switch-cap, .feature-line) { --rise: var(--hover-height); }
   .drawing:has(.agent-key:focus-visible) :is(.agent-cap, .agent-line),
-  .drawing:has(.mode-key:focus-visible) :is(.mode-cap, .mode-line),
-  .drawing:has(.demo-key:focus-visible) :is(.demo-cap, .demo-line),
+  .drawing:has(.bundle-key:focus-visible) :is(.bundle-cap, .bundle-line),
+  .drawing:has(.install-key:focus-visible) :is(.install-cap, .install-line),
   .drawing:has(.switch-key:focus-visible) :is(.switch-cap, .feature-line) { --rise: 16; }
-  .drawing:has(.key:active) :is(.keycap, .switch-cap, .leaders g) { --rise: 0; --key-time: 65ms; }
+  /* A selected key has less travel, even with the pointer still on it. */
+  .drawing:has(.bundle-key[aria-selected="true"]:is(:hover,:focus-visible)) :is(.bundle-cap, .bundle-line),
+  .drawing:has(.install-key[aria-selected="true"]:is(:hover,:focus-visible)) :is(.install-cap, .install-line) {
+    --rise: min(5, var(--hover-height));
+  }
+  .drawing:has(.agent-key:active) :is(.agent-cap, .agent-line),
+  .drawing:has(.bundle-key[aria-selected]:active) :is(.bundle-cap, .bundle-line),
+  .drawing:has(.install-key[aria-selected]:active) :is(.install-cap, .install-line),
+  .drawing:has(.switch-key:active) :is(.switch-cap, .feature-line) { --rise: 0; --key-time: 65ms; }
 
   /* 1254 artwork units span 640.2 units of the 970-wide drawing. */
   .lift {
@@ -320,16 +332,16 @@ onMounted(() => (ready.value = true))
   /* Scale each diagonal about its fixed elbow. The short and long versions
      use different spans. The orange key can also travel into the socket. */
   .agent-line { --elbow: 148px; --span: 117; }
-  .mode-line { --elbow: 560px; --span: -108; }
-  .demo-line { --elbow: 598px; --span: -81; }
+  .bundle-line { --elbow: 598px; --span: -146; }
+  .install-line { --elbow: 598px; --span: -81; }
   .feature-line { --span: 28; }
   .seated .feature-line { --extra: 156; }
   .agent-line .small { --elbow: 53px; --span: 212; }
-  .mode-line .small { --elbow: 611px; --span: -159; }
-  .demo-line .small { --elbow: 611px; --span: -94; }
+  .bundle-line .small { --elbow: 611px; --span: -159; }
+  .install-line .small { --elbow: 611px; --span: -94; }
   .feature-line .small { --span: 123; }
-  .leaders :is(.agent-line, .mode-line, .demo-line) path { transform-origin: 0 var(--elbow); }
-  .leaders :is(.agent-line, .mode-line, .demo-line) path, .probe {
+  .leaders :is(.agent-line, .bundle-line, .install-line) path { transform-origin: 0 var(--elbow); }
+  .leaders :is(.agent-line, .bundle-line, .install-line) path, .probe {
     scale: 1 calc(1 - var(--rise, 0) / (var(--span) + var(--extra, 0)));
     transition: scale var(--key-time) var(--key-ease);
   }
@@ -346,20 +358,19 @@ onMounted(() => (ready.value = true))
     transition-timing-function: cubic-bezier(.45,.04,.18,1), var(--key-ease), var(--key-ease);
   }
   .alignment { transition: opacity 170ms; }
-  .legend { transition: color .15s, background .15s; }
+  .legend { transition: color .15s; }
 }
 @container (max-width: 575px) {
-  .leaders .wide, .construction { display: none; }
+  .leaders .wide { display: none; }
   .leaders .small { display: inline; }
-  .agent-key .legend, .mode-key .legend { left: calc(0px - var(--x)); }
-  .switch-key .legend, .demo-key .legend { right: calc(var(--x) + var(--w) - 100cqw); }
-  .legend { font-size: clamp(13px, 3.95cqw, 17px); padding-inline: .3em; }
+  .agent-key .legend, .bundle-key .legend { left: calc(0px - var(--x)); }
+  .switch-key .legend, .install-key .legend { right: calc(var(--x) + var(--w) - 100cqw); }
+  .legend { font-size: clamp(13px, 4.1cqw, 17px); padding-inline: .3em; }
   .agent-key .legend, .switch-key .legend { top: calc(5.4cqw - var(--y)); }
-  .mode-key .legend, .demo-key .legend { top: calc(63cqw - var(--y)); }
+  .bundle-key .legend, .install-key .legend { top: calc(63cqw - var(--y)); }
 }
 @container (max-width: 315px) {
   .legend { padding-inline: 3px; gap: .35em; }
-  .legend small { max-width: 8em; }
 }
 @container (max-width: 245px) {
   .legend { font-size: 12px; }

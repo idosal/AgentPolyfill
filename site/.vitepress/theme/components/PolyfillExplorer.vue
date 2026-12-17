@@ -20,7 +20,7 @@ type Entry = {
 }
 const entries: Entry[] = [
   {
-    name: 'Full demo',
+    name: 'Overview',
     recordedIn: fullDemoAgents,
     link: '/guide/introduction',
     line: 'Watch Claude Code and Codex run an app, report an error, load a skill and discover MCP servers.',
@@ -59,22 +59,6 @@ const groups = computed(() => [
   { title: 'Separate setup', rows: support.value.filter(row => row.cell &&
     (!row.cell.bundle && !row.cell.builtin && row.cell.label !== '—' || row.cell.label === 'Native + plugin')) },
 ].filter(group => group.rows.length))
-
-async function showExample() {
-  selected.value = indexFor(props.feature)
-  await nextTick()
-  const button = document.getElementById('choice-' + selected.value)
-  button?.focus({ preventScroll: true })
-  const anchor = stacked.value ? button : document.getElementById('polyfills')
-  anchor?.scrollIntoView({ block: 'start' })
-  const example = document.getElementById('example-' + selected.value)
-  const play = example?.querySelector<HTMLButtonElement>('.play')
-  if (play) play.click()
-  else example?.querySelector('video')?.play().catch(() => {
-    // The native controls stay available if autoplay is blocked.
-  })
-}
-defineExpose({ showExample })
 
 function duration(entry: Entry) {
   const seconds = entry.recording?.seconds ?? (entry.cut ? media.cuts.find(c => c.name === entry.cut)?.seconds : media.launch.seconds)
@@ -158,7 +142,7 @@ async function choose(index: number, event: MouseEvent) {
 </template>
 
 <style scoped>
-.explorer { margin: 0 3.6%; padding-block: 2.5cqw 5cqw; }
+.explorer { margin: 0 4.5%; padding-block: 3.25cqw 5cqw; border-top: 1px solid var(--vp-c-divider); }
 .heading, .description { display: flex; align-items: center; justify-content: space-between; gap: 1.6cqw; }
 .heading { margin-bottom: 2.35cqw; }
 #polyfills { scroll-margin-top: calc(var(--vp-nav-height) + 14px); }
@@ -168,11 +152,9 @@ async function choose(index: number, event: MouseEvent) {
 .actions button:hover { text-decoration: underline; text-underline-offset: 4px; }
 .actions button span { transform: rotate(-90deg); }
 .actions button + a { color: var(--vp-c-text-2); }
-.heading::after { content: ''; flex: 1; border-top: 1px solid var(--ap-rule); }
-.heading a { order: 1; }
 h2 {
-  font-size: clamp(30px,3.03cqw,52px);
-  font-weight: 800;
+  font-size: clamp(28px,2.7cqw,44px);
+  font-weight: 745;
   letter-spacing: -0.035em;
   line-height: 1.12;
 }
@@ -193,8 +175,7 @@ a:hover, summary:hover { text-decoration: underline; text-underline-offset: 4px;
   column-gap: 5cqw;
   align-items: stretch;
 }
-.choice { grid-column: 1; border-top: 1px solid var(--ap-rule); }
-.choice:last-of-type { border-bottom: 1px solid var(--ap-rule); }
+.choice { grid-column: 1; border-bottom: 1px solid var(--vp-c-divider); }
 .choice > a, .choice button {
   display: flex;
   justify-content: space-between;
@@ -202,10 +183,10 @@ a:hover, summary:hover { text-decoration: underline; text-underline-offset: 4px;
   width: 100%;
   height: 100%;
   min-height: clamp(59px,4.75cqw,80px);
-  padding: 6px 2.4%;
+  padding: 6px 0;
   gap: 10px;
-  font-size: clamp(20px,1.75cqw,30px);
-  font-weight: 635;
+  font-size: clamp(18px,1.55cqw,26px);
+  font-weight: 590;
   line-height: 1.2;
   letter-spacing: -0.028em;
   text-align: left;
@@ -264,6 +245,5 @@ summary { cursor: pointer; color: var(--vp-c-brand-1); font-weight: 560; }
 }
 @media (max-width: 620px) {
   .heading, .description { align-items: flex-start; flex-direction: column; gap: 12px; }
-  .heading::after { display: none; }
 }
 </style>

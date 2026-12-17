@@ -22,7 +22,7 @@ const mediaVersions = Object.fromEntries(
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
 const description =
-  'Use the latest agentic protocols wherever your users are. Bundle support for MCP Apps, Events, Skills and more with your plugin. Your users install it once. You can also install support directly in your agent.'
+  'Use the latest agentic protocols wherever your users are. Bundle it into your plugin, or install it in your agent.'
 
 export default defineConfig({
   lang: 'en',

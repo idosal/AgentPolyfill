@@ -18,19 +18,19 @@ const command = computed(() => {
 })
 const matrix = computed(() => selectionUrl('/compatibility', mode.value, agent.value, feature.value))
 const headerLink = inject<Ref<string>>('compatibility-url')!
-const explorer = ref<InstanceType<typeof PolyfillExplorer>>()
 const chooser = ref<InstanceType<typeof SetupChooser>>()
 
 async function applyExample(id: string) {
   feature.value = id
   await nextTick()
-  const setup = document.getElementById('setup')
-  if (!setup) return
-  setup.querySelector<HTMLElement>('#setup-result button, #setup-result a')?.focus({ preventScroll: true })
-  if (setup.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) {
+  const result = document.getElementById('setup-result')
+  if (!result) return
+  result.querySelector<HTMLElement>('button, a')?.focus({ preventScroll: true })
+  // Keep the keys and the command together after returning from an example.
+  if (result.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) {
     window.scrollTo({ top: 0 })
   } else {
-    setup.scrollIntoView({ block: 'center' })
+    result.scrollIntoView({ block: 'end' })
   }
 }
 
@@ -68,21 +68,19 @@ watch([mode, selected, feature], () => {
 
 <template>
   <main class="ap-home">
-    <section class="hero" aria-labelledby="hero-title">
-      <span v-for="corner in ['nw','ne','sw']" :key="corner" :class="['datum', corner]" aria-hidden="true" />
+    <section id="setup" class="hero" aria-labelledby="hero-title">
       <div class="intro">
-        <h1 id="hero-title">Use the latest agentic protocols wherever your users are<span>.</span></h1>
-        <p v-if="mode === 'bundle'">Bundle support for MCP Apps, Events, Skills and more with your plugin. Your users install it once.</p>
-        <p v-else>Add support for MCP Apps, Events, Skills and more to your agent without changing your plugins.</p>
+        <h1 id="hero-title">Use the latest <span>agentic protocols</span> wherever your users are<span>.</span></h1>
+        <p>Bundle it into your plugin, or install it in your agent.</p>
       </div>
       <ModuleDiagram class="assembly" v-model:mode="mode" :agent="agent" :preview="preview"
-        @choose="chooser?.open($event)" @demo="explorer?.showExample()" />
+        @choose="chooser?.open($event)" />
+      <InstallLine v-model:mode="mode" :agent="agent" :host="host" :preview="preview" :command="command" :matrix="matrix"
+        @choose="chooser?.open('agent')" @review="chooser?.open('commands')" />
     </section>
-    <InstallLine v-model:mode="mode" :agent="agent" :host="host" :preview="preview" :command="command" :matrix="matrix"
-      @choose="chooser?.open('agent')" @review="chooser?.open('commands')" />
     <SetupChooser ref="chooser" v-model:selected="selected" v-model:feature="feature"
       :mode="mode" :agent="agent" :host="host" :command="command" :matrix="matrix" />
-    <PolyfillExplorer ref="explorer" :feature="feature" :matrix="matrix"
+    <PolyfillExplorer :feature="feature" :matrix="matrix"
       :show-matrix="!!command" @apply="applyExample" />
     <nav class="resources" aria-label="Project resources">
       <a href="/guide/build-a-polyfill">Build a polyfill <span class="vpi-arrow-right" aria-hidden="true" /></a>
@@ -99,63 +97,44 @@ watch([mode, selected, feature], () => {
   container-type: inline-size;
 }
 .hero {
-  position: relative;
   display: grid;
-  grid-template-columns: 45% 55%;
+  grid-template-columns: 48% minmax(0,1fr);
   align-items: center;
-  padding: 0 1% 0 4.45%;
+  margin: 0 4.5%;
+  padding: clamp(18px, 5svh - 15px, 3cqw) 0 clamp(38px, 6svh, 6cqw);
 }
-.datum {
-  position: absolute;
-  width: 1.37cqw;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  border: 1px solid;
-  color: var(--vp-c-text-2);
-  opacity: 0.7;
-  pointer-events: none;
-}
-.datum::before, .datum::after {
-  content: '';
-  position: absolute;
-  left: -78%;
-  top: 50%;
-  width: 256%;
-  border-top: 1px solid;
-}
-.datum::after { transform: rotate(90deg); }
-.nw { left: 2.9%; top: 2.5cqw; }
-.ne { right: 2.1%; top: 2.5cqw; }
-.sw { left: 2.9%; bottom: 2.5cqw; }
 .intro {
-  padding-block: clamp(12px, 18svh - 84px, 4.7cqw);
+  padding-top: clamp(0px, 28svh - 142px, 7cqw);
 }
 h1 {
-  margin-left: -0.035em;
-  font-size: min(4.96cqw, 10svh);
-  letter-spacing: -0.04em;
-  line-height: 1.035;
-  font-weight: 825;
+  margin-left: -.04em;
+  font-size: min(4.85cqw, 9.3svh);
+  letter-spacing: -.045em;
+  line-height: 1.055;
+  font-weight: 800;
   text-wrap: balance;
 }
-h1 span { color: var(--ap-safety); }
+h1 span:first-child { white-space: nowrap; }
+h1 span:last-child { color: var(--ap-safety); }
 .intro p {
-  max-width: 20em;
-  text-wrap: balance;
-  margin-top: 1.6cqw;
-  font-size: clamp(18px, 1.85cqw, 31px);
+  max-width: 18em;
+  margin-top: 1.7cqw;
+  font-size: clamp(18px, 1.88cqw, 31px);
   font-weight: 430;
-  line-height: 1.32;
-  letter-spacing: -0.022em;
+  line-height: 1.36;
+  letter-spacing: -.025em;
+  text-wrap: balance;
   color: var(--vp-c-text-2);
 }
 .assembly {
   justify-self: center;
-  width: min(100%, max(360px, 132svh - 319px));
-  margin-top: clamp(0px, 64px - 4.65cqw, 24px);
+  width: min(100%, max(320px, 124svh - 322px));
 }
 .ap-home .ap-install {
-  margin: 1.3cqw 4.45% 0;
+  justify-self: center;
+  grid-column: 2;
+  width: min(96%, 640px);
+  margin-top: clamp(12px, 1.3cqw, 22px);
 }
 .resources a {
   display: flex;
@@ -169,8 +148,8 @@ h1 span { color: var(--ap-safety); }
 .resources {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  margin: 0 3.6% 2cqw;
-  border-top: 1px solid var(--ap-rule);
+  margin: 0 4.5% 2cqw;
+  border-top: 1px solid var(--vp-c-divider);
   padding-top: 2cqw;
 }
 .resources a { font-size: clamp(16px,1.28cqw,21px); }
@@ -180,63 +159,64 @@ h1 span { color: var(--ap-safety); }
   .hero {
     display: flex;
     flex-direction: column;
-    padding: 0;
-    overflow: visible;
+    margin: 0 auto;
+    padding: clamp(20px, 3.8svh, 48px) 0 clamp(28px, 5svh, 48px);
   }
   .intro {
     width: min(90%, 560px);
-    padding: clamp(20px, 3.3svh, 36px) 0 0;
+    padding-top: 0;
   }
   h1 {
-    font-size: min(8.8cqw, 6.4svh, 55px);
-    line-height: 1.04;
+    font-size: min(10.25cqw, 5.65svh, 55px);
+    line-height: 1.055;
   }
   .intro p {
-    margin: clamp(10px, 1.5svh, 16px) 0 0;
-    font-size: clamp(16px, min(4.6cqw, 3.1svh), 23px);
-    line-height: 1.32;
+    margin-top: clamp(10px, 1.7svh, 16px);
+    font-size: clamp(16px, min(4.8cqw, 3.1svh), 23px);
   }
   .assembly {
-    /* Reserve room for setup even with mobile browser controls visible. */
-    width: clamp(222px, 113svh - 466px, min(92cqw, 600px));
-    margin-block: 35px 11px;
+    /* Leave the command in view when mobile browser controls are visible. */
+    width: clamp(230px, 80svh - 235px, min(94cqw, 600px));
+    margin-top: clamp(32px, 10svh - 39px, 60px);
   }
   .ap-home .ap-install {
     width: min(90%, 560px);
-    margin: 1svh auto clamp(16px, 3svh, 36px);
+    margin-top: clamp(12px, 6svh - 25px, 32px);
   }
-  .datum { width: 10px; }
-  .nw { display: none; }
-  .sw { display: none; }
-}
-/* The short leader puts the polyfill button in the top right corner. */
-@container (max-width: 1200px) {
-  .ne { display: none; }
 }
 @media (max-width: 899px) {
   .resources { margin: 0 5% 32px; }
 }
-@media (min-width: 480px) and (max-width: 899px) {
-  .assembly { width: clamp(228px, 120svh - 624px, min(95cqw, 644px)); }
+@media (min-width: 480px) and (max-width: 899px) and (orientation: portrait) {
+  .assembly {
+    width: clamp(245px, 96svh - 440px, min(93cqw, 600px));
+    margin-top: clamp(32px, 6svh - 10px, 48px);
+  }
+  .ap-home .ap-install { margin-top: 14px; }
+}
+@media (min-width: 900px) and (min-height: 491px) {
+  .assembly { margin-top: clamp(0px, max(122px - 8cqw, 180px - 21svh), 24px); }
 }
 @media (min-width: 560px) and (max-width: 899px) and (orientation: landscape) {
-  .intro { padding-block: 2.4cqw; }
   h1 { font-size: min(4.85cqw, 8.5svh); }
   .intro p { font-size: clamp(14px, 2.1cqw, 18px); }
-  .assembly { width: min(100%, max(190px, 132svh - 265px)); }
-  .datum { display: none; }
+  .assembly { width: min(100%, max(200px, 132svh - 268px)); margin-top: 18px; }
 }
 @media (min-width: 560px) and (orientation: landscape) and (max-height: 490px) {
-  .intro { padding-block: 1.25cqw; }
+  .hero { padding-top: 6px; }
   h1 { font-size: min(4.65cqw, 7.4svh); }
   .intro p { font-size: clamp(14px, 2.1cqw, 17px); margin-top: 8px; }
-  .assembly { width: min(100%, max(211px, 121svh - 200px)); margin-top: 32px; }
-  .datum { display: none; }
-  .ap-home .ap-install { margin-top: 6px; }
+  .assembly { width: min(100%, max(202px, 115svh - 220px)); margin-top: 26px; }
+  .ap-home .ap-install { margin-top: 8px; }
 }
-@media (max-width: 479px) and (max-height: 620px) {
-  .intro { padding-top: 12px; }
-  .assembly { margin-block: 28px 5px; }
+@media (min-width: 560px) and (max-width: 680px) and (max-height: 360px) {
+  .hero { grid-template-columns: 42% minmax(0,1fr); }
+  .ap-home .ap-install { width: 100%; }
+}
+@media (max-width: 559px) and (max-height: 620px) {
+  .hero { padding-top: 14px; }
+  .assembly { margin-top: 29px; }
+  .ap-home .ap-install { margin-top: 10px; }
 }
 @media (max-width: 599px) {
   .resources { display: block; padding-top: 0; }
