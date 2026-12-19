@@ -8,12 +8,14 @@ pageClass: ap-compatibility
 
 # Compatibility
 
-**Bundle** means you can include the polyfill in your plugin.
-[Cursor / Grok Build bundles](./guide/plugin-authors#cursor-grok-build-and-grok-bot) use the checkout CLI. Grok Bot lists the standalone integrations below while cloud loading of publisher bundles remains unverified.
-**Native** means the host provides the feature. **Both** means the host handles some cases and the polyfill covers others.
-**Plugin** means a separate install only. Some cells name the provider or connector. A dash means no documented integration.
+See which features each agent supports and which ones you can ship with your plugin.
 
 <CompatibilityMatrix />
+
+**Bundle** means a plugin can include the polyfill. **Native** means the host
+provides support. **Native + bundle** (shown as **Both** in Markdown) means the polyfill covers cases the host leaves
+open. **Plugin** requires a separate install. Other cells name the provider
+or connector. A dash means there’s no documented integration.
 
 ## What you can ship
 
@@ -25,6 +27,10 @@ a plugin. See the [publisher guide](./guide/plugin-authors) for setup and
 [Files](./guide/files) supports uploads and downloads with approval. It follows
 an experimental MCP draft. [ARD](./guide/ard) (Agentic Resource Discovery) is a
 separate protocol for looking up domains and registries.
+
+[Cursor and Grok Build bundles](./guide/plugin-authors#cursor-grok-build-and-grok-bot)
+use the checkout CLI. The table shows standalone integrations for Grok Bot.
+Cloud loading of publisher bundles remains unverified.
 
 ## Host notes
 

@@ -13,46 +13,53 @@ installs, loads and does the rest of its work without it.
 
 ## Set your plugin up
 
-In your plugin's folder, name the polyfill your plugin uses:
+In a plugin folder you trust, run the following command with Node.js 18 or later.
 
 ```sh
-npx agentpolyfill add events
-```
-
-If you trust the plugin's servers, you can let the command choose copies
-based on the capabilities each server advertises.
-
-```sh
-npx agentpolyfill add --auto --check
 npx agentpolyfill add --auto
 ```
 
-Both commands run configured stdio servers and contact Streamable HTTP
-endpoints. The preview exits 1 if it would change files. Neither command
-calls a tool. Automatic setup can detect Events, Apps, Skills, Tasks and
-Files. Add Server Cards and ARD explicitly with
-`npx agentpolyfill add server-cards ard`. For a server that needs credentials, name the polyfills
-yourself or supply a capability manifest. See the
-[discovery options](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill#choose-bundles-from-server-capabilities).
+The CLI reads your plugin manifests and selects available bundles for each
+host. It detects Apps, Events, Skills, Tasks and Files (experimental).
+Choose Server Cards and ARD [explicitly](#choose-polyfills-and-hosts) to
+configure their origins.
 
-Ship the generated files with your plugin. People who install it get the
-bundled copies without a separate AgentPolyfill install.
+**Discovery can start local MCP servers or contact configured HTTP endpoints**,
+even in a preview with `--check`. It never calls a tool. To choose without
+probing, run `npx agentpolyfill add` at a terminal or name a polyfill
+directly, such as `npx agentpolyfill add events`.
+
+The CLI prints each change and flags any steps you need to finish by hand.
+Ship the generated files with your plugin so your users get the bundled
+copies when they install it.
 
 In the [compatibility matrix](/compatibility), choose **Can bundle** to see
-the supported hosts for each feature. Choose a host name there for its
-packaging instructions.
+the supported hosts for each feature. Choose a host name for packaging
+instructions.
 
-The command needs Node.js 18 or later. It prints what it did for each host,
-file by file, and where it cannot make an edit safely it prints the lines for
-you to add.
+### Detect protocols from code
 
-To be asked instead of naming the polyfills, run `npx agentpolyfill add` on
-its own at a terminal. It shows what each host found in your folder can carry
-and asks which polyfills your server uses. Before it changes anything it
-prints the command for your choices, so the next run and your CI need no
-questions. Only a person at a terminal who named no polyfill is asked. In a
-script, in CI or with `--no-input`, the same run stops and prints the command
-to use.
+The repository CLI checks local JavaScript and TypeScript first. It recognizes
+MCP Apps from tool UI resources and Events from declared server extensions,
+for example. It labels matches `(source)` and probes unresolved servers with
+`--auto`.
+
+To preview without starting or contacting MCP servers, run the following
+command in your plugin folder if `npx agentpolyfill help` lists `--source-only`.
+
+```sh
+npx agentpolyfill add --source-only --check
+```
+
+If your npm version lacks this option, use the [repository CLI](#without-npm)
+with `node add-polyfill.cjs add --source-only --check`. Review unresolved servers
+and name any missing polyfills explicitly. Omit `--check` to bundle the matches.
+
+### Guided setup
+
+Run `npx agentpolyfill add` at a terminal to see what each host can carry.
+The CLI asks which polyfills your server uses and prints a repeatable command
+before making changes. In CI or with `--no-input`, name the polyfills directly.
 
 An agent can do the setup for you. The `add-polyfill` skill reads your
 server, runs the command with the polyfills named, and finishes the steps the
@@ -64,6 +71,27 @@ command leaves. In Claude Code it comes with the `polyfill-author` plugin:
 
 Other agents that read `SKILL.md` files can use the
 [skill's file](https://github.com/idosal/AgentPolyfill/tree/main/plugins/polyfill-author/skills/add-polyfill).
+
+### Server configuration
+
+For Pi, OpenCode or servers registered in code, list the development servers
+in a file inside your plugin, such as `dev.json`. Use their runtime names.
+Replace the example command with your own server command.
+
+```json
+{ "mcpServers": { "jobs": { "command": "node", "args": ["jobs.mjs"] } } }
+```
+
+Run the command for your agent. The file replaces the set of servers the CLI
+would otherwise inspect.
+
+```sh
+npx agentpolyfill add --auto --host pi --probe-config dev.json
+npx agentpolyfill add --auto --host opencode --probe-config dev.json
+```
+
+For Copilot CLI or Antigravity, choose the host with `--host copilot` or
+`--host antigravity`. For Cursor, follow the [repository CLI instructions](#cursor-grok-build-and-grok-bot).
 
 ### Without npm
 
@@ -161,6 +189,10 @@ command, until you give another `--ref` or clear it with `--no-ref`.
 
 | Option | What it does |
 | --- | --- |
+| `--auto` | Detects server capabilities and selects available bundles. The [repository CLI](#detect-protocols-from-code) checks local code first. |
+| `--source-only` | Detects protocols from local JavaScript and TypeScript without starting or contacting MCP servers. |
+| `--probe` | With `--auto`, requests a live inventory from every eligible server. |
+| `--probe-config <file>` | With `--auto`, reads server declarations from this file in the plugin folder. |
 | `--plugin <folder>` | The plugin's folder, when you run the command from elsewhere. |
 | `--host <hosts>` | The hosts for polyfills named without `@`, separated by commas. |
 | `--ask` | Asks once before the copy starts. `--no-ask` starts it without the question where the copy allows it. |
@@ -849,7 +881,7 @@ or the path to one file containing a `mcpServers` map. Give Cursor a separate
 file if another host also reads `.mcp.json`. The helpers accept anonymous
 HTTPS endpoints and `node` with one script such as
 `${CLAUDE_PLUGIN_ROOT}/publisher.mjs`. They do not reuse account credentials.
-Only probe publishers you trust. Auto-discovery starts the declared servers.
+Only probe publishers you trust. Discovery may start the declared servers.
 
 - `--auto` detects Skills, Events, Tasks and Files. Skills reads verify the
   selected guide. Files transfers require an approval response from the host.

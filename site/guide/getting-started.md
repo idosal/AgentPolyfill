@@ -76,12 +76,22 @@ Start `pi` to load them. For graphical Apps, run `/mcp-app` for the renderer set
 For ARD, Files (Pi 1.8+) or an individual extension, install from a clone. Pi loads local
 extensions in place, so keep the clone and use a single install source for each extension.
 
+#### Individual Pi extensions
+
+Clone the repository once, then run the install line for the extension you need.
+
 ```sh
 git clone https://github.com/idosal/AgentPolyfill.git
 cd AgentPolyfill
+pi install ./polyfills/events/pi/extension
+pi install ./polyfills/skills/pi/extension
+pi install ./polyfills/server-cards/pi/extension
+pi install ./polyfills/tasks/pi/extension
 pi install ./polyfills/ard/pi/extension
 pi install ./polyfills/files/pi/extension
 ```
+
+For Apps alone, follow the [Pi Apps instructions](./apps#pi).
 
 ### OpenCode
 

@@ -1,59 +1,77 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-// wrap: false keeps the command on one line, scrolling sideways if it must
-// (Chrome breaks at <wbr> even under white-space: nowrap, so none are added).
-// A command of several lines shows each on its own line; where one is too
-// long for the box, it wraps between words, indented under its first word.
-const props = withDefaults(defineProps<{ command: string; label?: string; wrap?: boolean }>(), { wrap: true })
-const lines = computed(() => props.command.split('\n').map((line) => line.split(' ')))
-const copied = ref(false)
-// Where a wrapped command may break: after a space, after a dot, after "//",
-// and after a slash that ends a path segment. Each piece between those is kept
-// whole, so neither a URL nor a flag like --marketplace splits at a hyphen.
-const parts = computed(() => props.command.split(/(?<=\s|\.|[^/:]\/|\/\/)/))
+const props = defineProps<{ command: string; label: string }>()
+const hydrated = ref(false)
+onMounted(() => (hydrated.value = true))
+const caption = computed(() => {
+  const count = props.command.split('\n').length
+  const verb = state.value === 'copied' ? 'Copied' : 'Copy'
+  return count > 1 ? verb + ' ' + count + ' commands' : verb
+})
+const state = ref<'idle' | 'copied' | 'failed'>('idle')
+const code = ref<HTMLElement>()
+const box = ref<HTMLElement>()
+// Keep flags and arguments together visually without changing clipboard text.
+const parts = computed(() => props.command.split(/(\s+)/))
+let attempt = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+function clear() {
+  attempt++
+  clearTimeout(timer)
+  state.value = 'idle'
+}
+
+watch(() => props.command, clear)
+onBeforeUnmount(clear)
+
 async function copy() {
+  const command = props.command
+  clear()
+  const request = attempt
   try {
-    await navigator.clipboard.writeText(props.command)
-    copied.value = true
-    clearTimeout(timer)
-    timer = setTimeout(() => (copied.value = false), 1600)
+    await navigator.clipboard.writeText(command)
+    if (request !== attempt || command !== props.command) return
+    state.value = 'copied'
+    timer = setTimeout(clear, 1800)
   } catch {
-    copied.value = false
+    if (request !== attempt || command !== props.command) return
+    state.value = 'failed'
+    await nextTick()
+    if (request !== attempt || !code.value) return
+    window.getSelection()?.selectAllChildren(code.value)
+    box.value?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
   }
 }
 </script>
 
 <template>
-  <div class="ap-cmd">
-    <code v-if="lines.length > 1" class="lines" :aria-label="label"><span v-for="(words, i) in lines" :key="i" class="line"><template v-for="(word, j) in words" :key="j">{{ j ? ' ' : '' }}<span class="piece">{{ word }}</span></template></span></code>
-    <code v-else-if="wrap" :aria-label="label"><template v-for="(part, i) in parts" :key="i"><wbr v-if="i" /><span class="piece">{{ part }}</span></template></code>
-    <code v-else :aria-label="label">{{ command }}</code>
-    <button type="button" :data-copied="copied" :aria-label="copied ? 'Copied' : 'Copy command'" @click="copy">
-      <svg v-if="!copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+  <div ref="box" class="ap-cmd" :class="{ long: command.length > 37 }">
+    <slot v-if="$slots.summary" name="summary" />
+    <code v-if="!$slots.summary || state === 'failed'" ref="code" :class="{ manual: !!$slots.summary }"><span
+      v-for="(part, i) in parts" :key="i" :class="{ arg: i % 2 === 0 }"
+    >{{ part }}</span></code>
+    <button v-if="hydrated" class="copy-command" type="button" :data-copied="state === 'copied'"
+      :aria-label="caption + ' · ' + label" @click="copy">
+      <svg v-if="state !== 'copied'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
         <rect x="5.25" y="5.25" width="8" height="8" rx="1.5" />
         <path d="M10.75 5.25V3.75a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5" />
       </svg>
       <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
         <path d="M3 8.5l3.25 3.25L13 5" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
-      <span>{{ copied ? 'Copied' : 'Copy' }}</span>
+      <span>{{ caption }}</span>
     </button>
+    <span role="status" :class="state === 'failed' ? 'error' : 'visually-hidden'">
+      {{ state === 'failed' ? 'Clipboard unavailable. Copy the selected text manually.' : state === 'copied' ? 'Copied to clipboard.' : '' }}
+    </span>
   </div>
 </template>
 
 <style scoped>
-.piece {
-  white-space: nowrap;
-}
-code.lines {
-  white-space: normal;
-}
-.line {
-  display: block;
-  padding-left: 2ch;
-  text-indent: -2ch;
-}
+.ap-cmd { flex-wrap: wrap; scroll-margin-block: calc(var(--vp-nav-height) + 8px) 12px; }
+.arg { display: inline-block; max-width: 100%; vertical-align: bottom; }
+.ap-cmd code.manual { order: 1; flex-basis: 100%; max-height: 44svh; overflow: auto; }
+.error { width: 100%; font: 14px/1.4 var(--vp-font-family-base); }
 </style>

@@ -12,16 +12,16 @@ const hosts = [
   { name: 'Hermes', anchor: 'hermes-agent', native: ['Events'] },
   { name: 'Antigravity', native: ['Apps'] },
   { name: 'Muse Code', id: 'muse' },
-  { name: 'Cursor IDE', id: 'cursor', native: ['Apps'] },
+  { name: 'Cursor IDE', id: 'cursor', publisher: 'cursor-grok-build-and-grok-bot', native: ['Apps'] },
   { name: 'T3 Code', id: 't3', native: ['Apps'], separate: { Events: 'Codex', Tasks: 'Pi', Files: 'Pi' } },
-  { name: 'Grok Bot', separate: { Skills: 'Connector', Events: 'Cloud / watcher', Tasks: 'Connector', 'Server Cards': 'Connector', ARD: 'Connector' } },
+  { name: 'Grok Bot', publisher: 'cursor-grok-build-and-grok-bot', separate: { Skills: 'Connector', Events: 'Cloud / watcher', Tasks: 'Connector', 'Server Cards': 'Connector', ARD: 'Connector' } },
 ]
 
 const slug = (name) => name.toLowerCase().replaceAll(' ', '-')
 
 export function load() {
   const columns = features.map((name) => ({ name, id: slug(name) }))
-  const rows = hosts.map(({ name, id = slug(name), anchor = slug(name), native = [], separate = {} }) => {
+  const rows = hosts.map(({ name, id = slug(name), anchor = slug(name), publisher = slug(name), native = [], separate = {} }) => {
     const cells = columns.map(({ name: feature, id: extension }) => {
       const file = new URL(`../polyfills/${extension}/${id}/bundle-manifest.json`, import.meta.url)
       const bundle = existsSync(file)
@@ -35,7 +35,7 @@ export function load() {
         : separate[feature] ?? '—'
       return { label, bundle, builtin }
     })
-    return { name, anchor, publisher: slug(name), cells }
+    return { id, name, anchor, publisher, cells }
   })
   return { columns, rows }
 }
