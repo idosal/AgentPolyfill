@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
+import { useData } from 'vitepress'
 import moduleImage from '../assets/module.webp'
 import { coverage, defaultFeatureLabel, type Mode, type Preview } from './setup'
 
+const { theme } = useData<{ logo: { light: string } }>()
 const props = defineProps<{ agent: string; preview: Preview; guided: boolean }>()
 const mode = defineModel<Mode>('mode', { required: true })
 defineEmits<{ choose: [panel: 'agent' | 'feature', trigger: EventTarget | null] }>()
@@ -34,6 +36,7 @@ function onModeKey(event: KeyboardEvent) {
         <svg viewBox="0 0 1254 1254" class="mechanism">
           <defs>
             <image id="ap-art" :href="moduleImage" width="1254" height="1254" fetchpriority="high" />
+            <clipPath id="ap-nameplate"><path d="M120 933l52 14-2 48-52-14Z"/></clipPath>
             <clipPath id="ap-case">
               <path d="M0 0H581L596 355V396L725 434V479L921 522V485L970 477L989 459L1020 432H1254V1254H0Z"/>
             </clipPath>
@@ -74,6 +77,12 @@ function onModeKey(event: KeyboardEvent) {
             </linearGradient>
           </defs>
           <use href="#ap-art" clip-path="url(#ap-case)"/>
+          <!-- Continue the brushed finish across the old stamp and engrave the current mark. -->
+          <g clip-path="url(#ap-nameplate)">
+            <use href="#ap-art" transform="matrix(1.5 .135 0 1 -5 -1.35)"/>
+          </g>
+          <image :href="theme.logo.light" width="48" height="48" transform="matrix(1 .276 -.04 .96 122 935)"
+            style="filter: grayscale(1) brightness(.45) sepia(.24) drop-shadow(0 1px .5px #fff4e3)"/>
           <!-- Rebuild the narrow strip of metal hidden by the contacts. -->
           <path d="M592 354L990 465L965 499L925 524L722 480Q730 409 675 401L592 382Z" fill="url(#ap-rail)"/>
           <path d="M594 380L674 398Q727 407 719 447L703 442L594 414Z" fill="#f5e5d2"/>

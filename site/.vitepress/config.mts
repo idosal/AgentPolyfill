@@ -4,13 +4,14 @@ import { defineConfig } from 'vitepress'
 
 const repo = 'https://github.com/idosal/AgentPolyfill'
 const site = 'https://agentpolyfill.com'
-// The link-preview card (og/og.html, rendered to public/og.jpg). Its hash is in
-// the URL, so services that cached an older card fetch the new one.
-const ogVersion = createHash('sha256')
-  .update(readFileSync(new URL('../public/og.jpg', import.meta.url)))
-  .digest('hex')
-  .slice(0, 12)
-const ogImage = `${site}/og.jpg?v=${ogVersion}`
+// The mark and the social card have stable file names. Give caches a new
+// URL whenever og/render.mjs produces different artwork.
+function artwork(name: string) {
+  const bytes = readFileSync(new URL('../public/' + name, import.meta.url))
+  return '/' + name + '?v=' + createHash('sha256').update(bytes).digest('hex').slice(0, 12)
+}
+const ogImage = site + artwork('og.jpg')
+const ogAlt = 'AgentPolyfill. Use the latest agentic protocols wherever your users are. An orange key with a white slash and two brass pins.'
 // A recording from the repository keeps its file name when it is recorded
 // again, so Recording.vue puts its hash in the URL, as it does for the cuts: a
 // browser, or the video Worker's cache in a data centre, that kept the old one
@@ -32,21 +33,20 @@ export default defineConfig({
   lastUpdated: false,
 
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/mark.svg' }],
+    ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: artwork('favicon-32.png') }],
+    ['link', { rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: artwork('mark.svg') }],
+    ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: artwork('apple-touch-icon.png') }],
     ['meta', { name: 'theme-color', content: '#f8f1e9' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'AgentPolyfill' }],
-    ['meta', { property: 'og:title', content: 'AgentPolyfill' }],
-    ['meta', { property: 'og:description', content: description }],
-    ['meta', { property: 'og:url', content: site }],
     ['meta', { property: 'og:image', content: ogImage }],
+    ['meta', { property: 'og:image:type', content: 'image/jpeg' }],
     ['meta', { property: 'og:image:width', content: '1200' }],
     ['meta', { property: 'og:image:height', content: '630' }],
-    ['meta', { property: 'og:image:alt', content: 'AgentPolyfill. Use the latest agentic protocols wherever your users are. An orange module fits into an open slot.' }],
+    ['meta', { property: 'og:image:alt', content: ogAlt }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:title', content: 'AgentPolyfill' }],
-    ['meta', { name: 'twitter:description', content: description }],
     ['meta', { name: 'twitter:image', content: ogImage }],
+    ['meta', { name: 'twitter:image:alt', content: ogAlt }],
   ],
 
   sitemap: { hostname: site },
@@ -75,8 +75,18 @@ export default defineConfig({
     const preload = font ? [['link', { rel: 'preload', href: font, as: 'font', type: 'font/woff2', crossorigin: '' }]] : []
     if (pageData.isNotFound || pageData.relativePath === '404.md') return preload
     const page = pageData.relativePath.replace(/\.md$/, '')
+    const url = new URL(page.replace(/(^|\/)index$/, '$1'), site + '/').href
+    const pageTitle = pageData.title || 'AgentPolyfill'
+    const title = pageTitle.includes('AgentPolyfill') ? pageTitle : pageTitle + ' | AgentPolyfill'
+    const summary = pageData.description || description
     return [
       ...preload,
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+      ['meta', { property: 'og:title', content: title }],
+      ['meta', { property: 'og:description', content: summary }],
+      ['meta', { name: 'twitter:title', content: title }],
+      ['meta', { name: 'twitter:description', content: summary }],
       ['link', { rel: 'alternate', type: 'text/markdown', href: `/${page}.md`, title: 'This page as Markdown' }],
       ['link', { rel: 'alternate', type: 'text/plain', href: '/llms.txt', title: 'llms.txt' }],
     ]
@@ -87,7 +97,7 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: { light: '/mark-light.svg', dark: '/mark-dark.svg', alt: '' },
+    logo: { light: artwork('mark-light.svg'), dark: artwork('mark-dark.svg'), alt: '' },
     siteTitle: 'AgentPolyfill',
 
     nav: [

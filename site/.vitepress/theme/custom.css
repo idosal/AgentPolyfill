@@ -94,7 +94,7 @@ body { -webkit-font-smoothing: antialiased; }
   font-weight: 815;
   letter-spacing: -0.035em;
 }
-.VPNavBarTitle .logo { width: 1em; height: 1em; margin-right: 0.52em; }
+.VPNavBarTitle .logo { width: 1.12em; height: 1.12em; margin-right: 0.38em; }
 .VPNavBar:not(.has-sidebar) .VPNavBarTitle .title {
   font-size: clamp(23px, 2.12vw, 35px);
 }
