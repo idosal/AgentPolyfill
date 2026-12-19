@@ -11,7 +11,8 @@ npx agentpolyfill add events
 | Command | What it does |
 | --- | --- |
 | `add events` | Add Events on the hosts found in this plugin. Name a pair such as `events@codex` to choose a host. |
-| `add --auto` | Inspect trusted stdio and HTTP servers and select bundles from their capabilities. |
+| `add --auto` | Read server code and probe unresolved servers to select bundles for each host. |
+| `add --source-only` | Select bundles from local JavaScript and TypeScript without starting or contacting MCP servers. |
 | `list` | Show what each host has and what it can bundle or offer. |
 | `doctor` | Inspect installed files and capability hints offline. Add `--json` for machine-readable output. |
 | `check` | Preview a refresh. It exits 1 if a file would change. |
@@ -61,17 +62,47 @@ to the test Bot.
 
 ## Choose bundles from server capabilities
 
-In a plugin you trust, let the installer ask each configured MCP server which
-extensions it supports. Automatic setup can select Events, Apps, Skills,
-Tasks and Files. Add Server Cards and ARD explicitly.
+Run the preview in a plugin you trust, then apply the changes.
 
 ```sh
 npx agentpolyfill add --auto --check
 npx agentpolyfill add --auto
 ```
 
-Both commands run trusted stdio commands with your privileges and contact
-configured Streamable HTTP endpoints. Use HTTPS for remote servers. Plain
+In the repository CLI, `--auto` starts with each server's declared entry point. For local JavaScript
+and TypeScript it reads literal MCP registrations, discovery replies and tool
+metadata. For example, a model-visible `registerAppTool` can select Apps, and
+a server declaring `io.modelcontextprotocol/events` can select Events. The
+CLI follows relative imports inside the plugin and labels matches `(source)`.
+It skips unsupported bundles for each host. Add Server Cards and ARD explicitly.
+
+**For CI without MCP startup or network discovery**, run this from the plugin
+folder with a CLI that lists `--source-only` in `help`.
+
+```sh
+npx agentpolyfill add --source-only --check
+```
+
+If your npm version lacks this option, run the CLI from a checkout of this
+repository in the same plugin folder.
+
+```sh
+node /path/to/AgentPolyfill/examples/plugin-with-polyfill/add-polyfill.cjs add --source-only --check
+```
+
+Omit `--check` to bundle the matches. This mode reports unresolved servers and
+stops without changes if it cannot select any family. Source analysis is
+conservative. A missing match never excludes a server, removes a bundle or
+changes the server command. Use a local CLI with `--from /path/to/AgentPolyfill`
+and local release assets if you also need to avoid downloading the CLI or bundles.
+
+**Both `--auto` and `--auto --check` can start local commands with your privileges
+and contact configured Streamable HTTP endpoints.** The CLI probes servers
+whose code is unavailable or ambiguous, including other languages and dynamic
+registrations. Codex also needs a probe to confirm a Skills-only server.
+Use `--auto --probe` to request a live inventory for every eligible server.
+Naming families with `--auto` or passing `--auto --prune` also requests a live
+inventory. Use HTTPS for remote servers. Plain
 HTTP is limited to loopback. The installer follows no redirects and does not
 read your host's credentials. For servers that require authentication, name
 the extension explicitly or supply a capability manifest.
@@ -91,11 +122,11 @@ and reads the tool catalog only for hosts that can use Apps metadata. It never
 calls a tool. A server that closes the initial discovery pipe without a reply
 gets one legacy handshake retry within the same ten-second deadline.
 
-For example, if `jobs` advertises Tasks and `clock` has no extensions, Codex
+For example, if a live probe finds Tasks on `jobs` and no extensions on `clock`, Codex
 gets one Tasks bundle that skips `clock`. Each host gets its own selection.
 The probe runs during development. Installing the resulting plugin adds no
-extra probe. A plain check fingerprints declarations, local entry scripts
-and common package lockfiles up to 8 MiB each. It cannot detect changes in
+extra probe. A plain check fingerprints declarations, local entry scripts,
+the local modules read during detection and common package lockfiles. It cannot detect changes in
 accounts or remote services.
 
 Codex asks for a tool list during startup even when a publisher only serves
@@ -132,7 +163,7 @@ npx agentpolyfill add --auto --prune
 ```
 
 Refresh with the same `--probe-config` if you used one. By default, a refresh
-reports copies that are no longer needed. Only `--prune` removes them. It
+keeps existing bundles. Only `--auto --prune` removes obsolete automatic copies. It
 requires a complete result and leaves manual choices and edited settings in
 place. Review the preview before pruning. An incomplete probe can still
 confirm a family, but cannot rule out any families for that server.
@@ -140,7 +171,7 @@ confirm a family, but cannot rule out any families for that server.
 The installer can read local declarations for Claude Code, Codex, Copilot CLI,
 Antigravity, Hermes, Cursor / Grok Bot and Muse Code. For Pi, OpenCode or servers registered in
 code, give it a development file inside the plugin. This replaces the set of
-commands to probe. Keep the same server names you register at runtime.
+servers to inspect. Keep the same server names you register at runtime.
 
 ```json
 { "mcpServers": { "jobs": { "command": "node", "args": ["jobs.mjs"] } } }
@@ -158,7 +189,7 @@ Remote servers, unresolved settings, changing tool catalogs and incomplete
 probes keep runtime discovery for installed families. The probe cannot predict
 what a different account will see. If access varies by account, leave that
 server out of the development file and name the families it may need. To
-avoid starting any servers, use the manual option below.
+avoid starting any servers, use `--source-only` or supply the inventory below.
 
 ### Share one Codex launcher for Tasks and Files
 

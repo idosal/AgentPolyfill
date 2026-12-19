@@ -38,8 +38,18 @@ command without stopping to ask.
 The command adds a polyfill to the hosts the plugin already supports. It does
 not port the plugin to a new host.
 
-**The extensions.** Read the MCP server the plugin declares (its code, or the
-capabilities it returns from `initialize`) and match what it uses:
+**The extensions.** Read the MCP server the plugin declares. If the CLI's
+`help` lists `--source-only`, preview with
+`npx --yes agentpolyfill add --source-only --check`. The preview can exit 1
+when it would change files. Check the output for unresolved servers.
+
+For a custom wrapper or dynamic registration, trace the declared entry point
+to the real server capabilities and model-visible tools. Look at the active
+configuration and follow imports. Ignore client capabilities, examples and
+unused registrations. Never infer that a protocol is absent from a missing
+source match. If the publisher trusts the servers and wants a live check,
+`add --auto --probe --check` can start them or contact HTTP endpoints.
+Otherwise name the families you verified in the code. Match what the server uses.
 
 | Polyfill | The server |
 |---|---|

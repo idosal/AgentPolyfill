@@ -183,8 +183,11 @@ ${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map
   --no-combine        keep this plugin's servers with its own bundled copy
   --combine           let bundled copies share one process again (the default)
                       These four options can name polyfills, as in --ask=ard,skills.
-  --auto              probe trusted stdio and HTTP servers for bundles (also
-                      with --check). Never calls a tool. Use only in your plugin.
+  --auto              read local JS/TS server code first, then probe unresolved
+                      stdio and HTTP servers, even with --check. Use trusted plugins.
+  --source-only       select from local source without starting or contacting
+                      MCP servers. Implies --auto. Use --check to preview.
+  --probe             with --auto, probe all eligible servers for a live inventory
   --task-tool <server:tool>  allow this job in Cursor / Grok Bot. Repeat for each job.
                       Both --host cursor and --host grok-bot use .cursor-plugin/plugin.json.
   --unified           share one Codex helper for Tasks and Files on a single local server
@@ -224,7 +227,7 @@ const LIST_FLAG = { origins: '--origin', registries: '--registry', relays: '--re
 const PUBLIC_RELAY = 'https://mcp-events-public-relay.idosalomon.workers.dev'
 const CHOICES = ['--ask', '--no-ask', '--combine', '--no-combine']
 const VALUES = ['--task-tool', '--probe-config', '--capabilities', '--plugin', '--from', '--assets', '--host', '--ref', '--owner', ...Object.keys(LIST_FLAGS)]
-const SWITCHES = [...CHOICES, '--auto', '--prune', '--unified', '--no-unified', '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
+const SWITCHES = [...CHOICES, '--auto', '--source-only', '--probe', '--prune', '--unified', '--no-unified', '--offer', '--no-offer', '--remove', '--list', '--check', '--no-input', '--no-ref']
 
 function hostIds(value) {
   const ids = []
@@ -279,6 +282,11 @@ function options(args, verb) {
   if (verb === 'doctor' && (opts.picks.length || opts.lists.length || opts.scoped.size ||
       Object.keys(opts).some(k => !['hosts', 'picks', 'scoped', 'lists', 'plugin', 'json', 'fix', 'explain', 'check', 'no-input'].includes(k)))) throw conflict()
   if (verb === 'update' && opts.picks.length) throw conflict()
+  if (opts['source-only']) {
+    if (opts.prune || opts.probe) throw conflict()
+    opts.auto = true
+  }
+  if (opts.probe && !opts.auto) throw Error('Use --probe with --auto.')
   if (opts.auto && (opts.capabilities || opts.remove || opts.list || opts.offer)) throw conflict()
   if ((opts.unified || opts['no-unified']) && (opts.remove || opts.offer || opts.list || (opts.unified && opts['no-unified']))) throw conflict()
   if (opts.taskTools && (opts.offer || opts.prune || opts.remove || opts.list)) throw conflict()
@@ -415,8 +423,7 @@ async function discover(exchange, notify, legacy, inspectApps) {
     for (const id of ids) {
       const value = declared[prefix + id]
       if (value === undefined || (legacy && id !== 'skills')) continue
-      if (!probeObject(value) || (id === 'files' && value.revision != null) ||
-          (id === 'skills' && !probeObject(caps.resources))) {
+      if (!validExtension(id, value, caps.resources)) {
         incomplete = true
         continue
       }
@@ -441,6 +448,17 @@ function probeObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+// Live discovery and source inspection use the same protocol requirements.
+function validExtension(id, declaration, resources) {
+  return probeObject(declaration) && (id !== 'files' || declaration.revision == null) &&
+    (id !== 'skills' || probeObject(resources))
+}
+
+function appResource(uri, visibility) {
+  return typeof uri === 'string' && uri.startsWith('ui://') &&
+    (visibility === undefined || Array.isArray(visibility) && visibility.includes('model'))
+}
+
 async function discoverApps(exchange, base, found) {
   let cursor
   const seen = new Set()
@@ -452,9 +470,8 @@ async function discoverApps(exchange, base, found) {
     for (const tool of result.tools) {
       if (typeof tool?.name !== 'string' || !tool.name) return false
       const visibility = tool._meta?.ui?.visibility
-      if (visibility !== undefined && !(Array.isArray(visibility) && visibility.includes('model'))) continue
       const uri = tool._meta?.ui?.resourceUri ?? tool._meta?.['ui/resourceUri']
-      if (typeof uri === 'string' && uri.startsWith('ui://')) found.add('apps')
+      if (appResource(uri, visibility)) found.add('apps')
     }
     cursor = result.nextCursor
     if (cursor !== undefined && (typeof cursor !== 'string' || !cursor)) return false
@@ -695,7 +712,7 @@ function probeEntries(ctx, override, origins) {
   return entries
 }
 
-function probeLaunch({ id, dir, state }, name, server, override) {
+function probeLaunch({ id, dir, state }, name, server, override, sourceOnly = false) {
   if (id === 'codex' && !override) server = skillsPublisher({ dir, state }, name, server)
   if (!server || server.enabled === false || server.disabled || server.url !== undefined || server.serverUrl !== undefined ||
       server.headers || server.oauth || server.auth || server.inputs) return
@@ -706,7 +723,7 @@ function probeLaunch({ id, dir, state }, name, server, override) {
     server = structuredClone(server)
     unwrapCodexServer(server, state)
   }
-  if (server.env_vars?.length) return
+  if (!sourceOnly && server.env_vars?.length) return
   const expand = value => {
     if (typeof value !== 'string') throw Error('Expected a string')
     const roots = id === 'cursor' ? /\$\{(?:CURSOR|CLAUDE)_PLUGIN_ROOT\}/g : id === 'copilot' ? /\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}/g : /\$\{(?:CLAUDE_|CODEX_)?PLUGIN_ROOT\}/g
@@ -715,10 +732,17 @@ function probeLaunch({ id, dir, state }, name, server, override) {
     return expanded
   }
   const argv = Array.isArray(server.command) ? server.command : [server.command, ...array(server.args, 'args')]
-  const [command, ...args] = argv.map(expand)
+  // Host-only values after the script (e.g. an API token) need not be
+  // resolved to read source. Keep their position so a dynamic script or
+  // runner can never cause a later argument to be mistaken for the entry.
+  const [command, ...args] = argv.map((arg, index) => {
+    if (!sourceOnly || index === 0) return expand(arg)
+    try { return expand(arg) } catch { return '' }
+  })
   if (!command || args.some(arg => arg === '--bundled' || /^--agentpolyfill-.*-bundle$/.test(arg)) ||
       args.some(arg => /(?:^|[/\\])offer-polyfill(?:\.codex)?\.mjs$/.test(arg))) return
   const cwd = pluginPath(root, expand(server.cwd ?? '.'))
+  if (sourceOnly) return { command, args, cwd }
   const env = probeEnvironment()
   if (id === 'claude-code') env.CLAUDE_PLUGIN_ROOT = root
   if (['antigravity', 'hermes', 'copilot'].includes(id)) env.PLUGIN_ROOT = root
@@ -726,18 +750,344 @@ function probeLaunch({ id, dir, state }, name, server, override) {
   return { command, args, cwd, env }
 }
 
+// The installer also runs from stdin, without a parser dependency. Recognize
+// only balanced JS/TS literals and specific MCP registration sites. Keep
+// unknown values distinct from missing properties. Never load a plugin module.
+const UNKNOWN = Symbol('dynamic source')
+const JS_SOURCE = /\.[cm]?[jt]s$/i
+
+function sourceTokens(text) {
+  const words = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w$]+|\.\.\.|===?|=>|&&|\|\||\?\?|./gy
+  const close = new Map([['(', ')'], ['[', ']'], ['{', '}']])
+  let at = text.startsWith('#!') ? text.indexOf('\n') + 1 : 0
+  let remaining = 100000
+  function group(end, depth) {
+    if (depth > 80) throw Error('Deep source')
+    const tokens = []
+    while (at < text.length) {
+      words.lastIndex = at
+      const word = words.exec(text)?.[0]
+      if (!word || --remaining < 0) throw Error('Complex source')
+      at += word.length
+      if (word === end) return tokens
+      if (/^\s|^\/\/|^\/\*/.test(word)) continue
+      if (word === '"' || word === "'" || word === '`') {
+        const start = at
+        let dynamic = false
+        while (at < text.length && text[at] !== word) {
+          if (text[at] === '\\') { dynamic = true; at += 2 }
+          else if (word === '`' && text.startsWith('$' + '{', at)) {
+            dynamic = true
+            at += 2
+            group('}', depth + 1)
+          } else at++
+        }
+        if (at >= text.length) throw Error('Unterminated string')
+        tokens.push({ literal: dynamic ? UNKNOWN : text.slice(start, at) })
+        at++
+      } else if (word === '/') {
+        if (text[at] === '*') throw Error('Unterminated comment')
+        const previous = tokens.at(-1)
+        if ((previous?.open === '(' || typeof previous === 'string' && /^[\w$]/.test(previous)) &&
+            /^\s*[0-9]/.test(text.slice(at, at + 16))) {
+          tokens.push(word)
+          continue
+        }
+        if (![undefined, '=', 'return', '!', ',', ':', '=>', '&&', '||', '?'].includes(previous)) throw Error('Ambiguous slash')
+        let bracket = false
+        while (at < text.length && (bracket || text[at] !== '/')) {
+          if (text[at] === '\\') at++
+          else if (text[at] === '[') bracket = true
+          else if (text[at] === ']') bracket = false
+          at++
+        }
+        if (at++ >= text.length) throw Error('Unterminated pattern')
+        tokens.push({ literal: UNKNOWN })
+      } else if (close.has(word)) {
+        tokens.push({ open: word, items: group(close.get(word), depth + 1) })
+      } else if ([')', ']', '}'].includes(word)) throw Error('Unbalanced source')
+      else tokens.push(word)
+    }
+    if (end) throw Error('Unbalanced source')
+    return tokens
+  }
+  return group('', 0)
+}
+
+function sourceParts(tokens) {
+  const parts = []
+  let start = 0
+  for (let i = 0; i <= tokens.length; i++) {
+    if (i !== tokens.length && tokens[i] !== ',') continue
+    if (i > start || i !== tokens.length) parts.push(tokens.slice(start, i))
+    start = i + 1
+  }
+  return parts
+}
+
+function sourceModule(tokens, load, scan) {
+  const bindings = new Map()
+  const exports = new Map()
+  const appCalls = new Set(['registerAppTool'])
+  const servers = new Set(['mcp', 'server'])
+  let budget = 100000
+  // Resolve only data. Calls, lookups on arbitrary objects, templates with
+  // substitutions and conditional values never become literal evidence.
+  function value(expr) {
+    if ((budget -= expr.length + 1) < 0) throw Error('Complex expression')
+    const [first, next] = expr
+    if (expr.length > 1 && next !== 'as' && next !== 'satisfies') {
+      if (expr.length === 3 && next === '+') {
+        const a = value([first]), b = value([expr[2]])
+        if (typeof a === 'string' && typeof b === 'string' && a.length + b.length < 4096) return a + b
+      }
+      return UNKNOWN
+    }
+    if (first?.literal !== undefined) return first.literal
+    if (first === 'true' || first === 'false') return first === 'true'
+    if (first?.open === '(') return value(first.items)
+    if (first?.open === '[') return sourceParts(first.items).map(value)
+    if (first?.open !== '{') return bindings.get(first) ?? UNKNOWN
+    const obj = Object.create(null)
+    for (const part of sourceParts(first.items)) {
+      const [key, colon, ...rest] = part
+      if (key === '...') {
+        const extra = value(part.slice(1))
+        if (probeObject(extra) && !extra[UNKNOWN]) {
+          budget -= Object.keys(extra).length
+          Object.assign(obj, extra)
+          continue
+        }
+      } else {
+        const name = key?.open === '[' ? value(key.items) : key?.literal ?? key
+        if (typeof name === 'string' && (colon === ':' || part.length === 1)) {
+          obj[name] = value(colon ? rest : part)
+          continue
+        }
+      }
+      // A later spread or computed property can replace any earlier field.
+      for (const name of Object.keys(obj)) delete obj[name]
+      obj[UNKNOWN] = true
+    }
+    return obj
+  }
+
+  const field = (obj, name) => obj === UNKNOWN || (obj?.[UNKNOWN] && !Object.hasOwn(obj, name)) ? UNKNOWN : obj?.[name]
+  function capabilities(caps, legacy = false) {
+    if (!probeObject(caps)) { scan.dynamic = true; return }
+    const extensions = field(caps, 'extensions')
+    const tools = field(caps, 'tools')
+    if (tools !== undefined) {
+      scan.tools = true
+      if (!probeObject(tools) || field(tools, 'listChanged')) scan.dynamic = true
+    }
+    if (extensions === undefined) return
+    if (!probeObject(extensions) || extensions[UNKNOWN]) scan.dynamic = true
+    for (const family of DETECTABLE) {
+      if (family === 'apps' || (legacy && family !== 'skills')) continue
+      const declared = field(extensions, 'io.modelcontextprotocol/' + family)
+      if (declared === undefined) continue
+      if (!validExtension(family, declared, field(caps, 'resources')) ||
+          (family === 'files' && field(declared, 'revision') === UNKNOWN)) scan.dynamic = true
+      else scan.found.add(family)
+    }
+  }
+
+  function tool(config, app = false) {
+    scan.listed = true
+    const meta = field(config, '_meta')
+    const ui = field(meta, 'ui')
+    const visibility = field(ui, 'visibility')
+    const uri = field(ui, 'resourceUri') ?? field(meta, 'ui/resourceUri')
+    if (!probeObject(config) || [meta, ui, visibility, uri].includes(UNKNOWN) || (Array.isArray(visibility) && visibility.includes(UNKNOWN))) {
+      scan.dynamic = true
+      return
+    }
+    if (appResource(uri, visibility)) scan.found.add('apps')
+    else if (app && uri === undefined) scan.dynamic = true
+  }
+
+  function response(method, result) {
+    if (method === 'tools/list') {
+      if (!Array.isArray(result?.tools) || result.nextCursor !== undefined) scan.dynamic = true
+      else for (const entry of result.tools) tool(entry)
+    } else {
+      const legacy = method === 'initialize'
+      if (!legacy && (!Array.isArray(result?.supportedVersions) || !result.supportedVersions.includes('2026-07-28'))) {
+        scan.dynamic = true
+        return
+      }
+      capabilities(result?.capabilities, legacy)
+    }
+  }
+
+  // Only consider a return value in the matching request handler. Capability
+  // objects in client requests, test data or unrelated settings don't count.
+  const catalogMethods = new Set(['server/discover', 'tools/list', 'initialize'])
+  function handlers(body, methodSwitch) {
+    for (let i = 0; i < body.length; i++) {
+      const word = body[i]
+      let method, branch
+      if (methodSwitch && word === 'case') {
+        method = body[i + 1]?.literal
+        if (!catalogMethods.has(method)) continue
+        branch = body
+      } else if (word === 'if') {
+        const condition = body[i + 1]?.items ?? []
+        if (condition.at(-3) !== 'method' || !['===', '=='].includes(condition.at(-2))) continue
+        method = condition.at(-1)?.literal
+        if (!catalogMethods.has(method)) continue
+        if (condition.some(item => ['&&', '||', '?'].includes(item))) { scan.dynamic = true; continue }
+        branch = body[i + 2]?.open === '{' ? body[i + 2].items : body
+      } else continue
+      const start = branch === body ? i + (word === 'case' ? 3 : 2) : 0
+      const at = branch[start]?.open === '{' ? branch[start].items : branch
+      const j = at === branch ? start : 0
+      const index = at[j] === 'return' ? j + 1 : at[j] === 'result' && at[j + 1] === '=' ? j + 2
+        : at[j + 1] === '.' && at[j + 2] === 'result' && at[j + 3] === '=' ? j + 4 : -1
+      if (index === -1 || at[index]?.open !== '{') { scan.dynamic = true; continue }
+      const result = value([at[index]])
+      response(method, result.result ?? result)
+    }
+  }
+
+  function visit(body, top, methodSwitch = false) {
+    for (let i = 0; i < body.length; i++) {
+      const word = body[i], next = body[i + 1]
+      if (word === 'import' && top && next?.open !== '(') {
+        const named = next?.open === '{' ? next.items : []
+        const spec = next?.literal ?? (body[i + 2] === 'from' && body[i + 3]?.literal)
+        if (typeof spec !== 'string') { scan.dynamic = true; continue }
+        const local = spec.startsWith('.') && load(spec)
+        for (const [name, , alias = name] of sourceParts(named)) {
+          if (local) bindings.set(alias, local.get(name) ?? UNKNOWN)
+          if (name === 'registerAppTool' && spec.startsWith('@modelcontextprotocol/ext-apps')) appCalls.add(alias)
+        }
+      }
+      if (word === 'const' && top && typeof next === 'string' && next !== 'as') {
+        let j = i + 2
+        if (body[j] === ':') while (j < i + 12 && body[j] !== '=') j++
+        if (body[j] !== '=') continue
+        const stop = body[j + 2] === '+' ? j + 4 : j + 2
+        const v = ['?', '&&', '||', '??', '.', '+', '-'].includes(body[stop]) || body[stop]?.open === '('
+          ? UNKNOWN : value(body.slice(j + 1, stop))
+        bindings.set(next, v)
+        if (body[i - 1] === 'export') exports.set(next, v)
+      }
+      if (word?.open) {
+        const dispatch = body[i - 2] === 'switch' && body[i - 1]?.items?.at(-1) === 'method'
+        visit(word.items, false, dispatch)
+        continue
+      }
+      // A literal declaration followed by mutation is only partial evidence.
+      if (['extensions', 'capabilities', 'tools'].includes(word) &&
+          (body[i - 1] === '.' && next === '=' || next?.open === '[' && body[i + 2] === '=' ||
+            next === '.' && (body[i + 3] === '=' || ['push', 'splice'].includes(body[i + 2])))) {
+        scan.dynamic = true
+      }
+      if (next?.open !== '(') continue
+      if (word === 'import' || word === 'setRequestHandler' ||
+          word === 'assign' && ['capabilities', 'extensions'].includes(next.items[0]) ||
+          word === 'require' && next.items[0]?.literal?.startsWith?.('.')) scan.dynamic = true
+      const ctor = body[i - 1] === 'new' && ['Server', 'McpServer'].includes(word)
+      const app = appCalls.has(word)
+      const member = body[i - 1] === '.' && ['registerCapabilities', 'registerTool'].includes(word)
+      if (!ctor && !app && !member) continue
+      const receiver = body[i - 2]
+      if (member && !servers.has(receiver) && !(typeof receiver === 'string' && /Server$/.test(receiver))) continue
+      if (ctor && receiver === '=') servers.add(body[i - 3])
+      // A conditional or deferred registration needs a live catalog.
+      const before = i - (member || app && body[i - 1] === '.' ? 3 : ctor ? 2 : 1)
+      if (!top || ['&&', '||', '?', ':', '=>', 'else', 'function'].includes(body[before]) ||
+          body[before]?.open === '(' && ['if', 'for', 'while'].includes(body[before - 1])) {
+        scan.dynamic = true
+        continue
+      }
+      const args = sourceParts(next.items)
+      if (ctor) {
+        const caps = args[1] && field(value(args[1]), 'capabilities')
+        if (caps !== undefined) capabilities(caps)
+      } else if (word === 'registerCapabilities') capabilities(value(args[0] ?? []))
+      else tool(value(args[app ? 2 : 1] ?? []), app)
+    }
+    handlers(body, methodSwitch)
+  }
+  visit(tokens, true)
+  return exports
+}
+
+// Follow the script operand only. An argument ending in .js may just be data.
+// Resolve relative JS/TS imports inside this plugin, without running loaders,
+// consulting node_modules, following links or scanning the working directory.
+function publisherSource(dir, launch, cache) {
+  if (!launch) return
+  const { command, args, cwd } = launch
+  const runner = path.basename(command).replace(/\.exe$/i, '')
+  let entry
+  if (['node', 'nodejs', 'tsx', 'ts-node', 'bun', 'deno'].includes(runner)) {
+    let i = (runner === 'bun' || runner === 'deno') && args[0] === 'run' ? 1 : 0
+    while (['--experimental-strip-types', '--strip-types', '--enable-source-maps', '--no-warnings'].includes(args[i])) i++
+    if (args[i] === '--') i++
+    entry = args[i]
+  } else if (command.includes('/') || command.includes(path.sep)) entry = command
+  if (!entry || entry.startsWith('-') || !JS_SOURCE.test(entry)) return
+  const root = path.resolve(cwd, entry)
+  if (cache.has(root)) return cache.get(root)
+  if (cache.size >= 128) return
+  const scan = { found: new Set(), files: new Map(), dynamic: false }
+  const modules = new Map()
+  let remaining = 4 * 1024 * 1024
+  function read(file) {
+    const key = path.relative(dir, file).split(path.sep).join('/')
+    if (path.isAbsolute(key) || key.toLowerCase().split('/').some(p => ['..', 'node_modules', '.git'].includes(p))) throw Error('External source')
+    if (modules.has(file)) return modules.get(file)
+    if (modules.size >= 32 || !JS_SOURCE.test(file)) throw Error('Unsupported module')
+    const stat = fs.lstatSync(withoutLinks(dir, key))
+    if (!stat.isFile() || stat.size > 1024 * 1024 || stat.size > remaining) throw Error('Large source')
+    const bytes = fs.readFileSync(file)
+    remaining -= bytes.length
+    scan.files.set(file, digest(bytes))
+    modules.set(file, new Map())
+    const exports = sourceModule(sourceTokens(bytes.toString('utf8')), spec => {
+      const target = path.resolve(path.dirname(file), spec)
+      const candidates = path.extname(target) ? [target] : ['.js', '.ts', '.mjs', '.cjs'].map(ext => target + ext)
+      // NodeNext TypeScript sources often name the emitted file in imports.
+      if (/\.[cm]?ts$/i.test(file) && /\.[cm]?js$/i.test(target)) candidates.push(target.slice(0, -2) + 'ts')
+      for (const candidate of candidates) {
+        try { return read(candidate) } catch (error) {
+          if (error.code !== 'ENOENT') break
+        }
+      }
+      scan.unresolved = scan.dynamic = true
+    }, scan)
+    modules.set(file, exports)
+    return exports
+  }
+  try { read(root) } catch { scan.unresolved = scan.dynamic = true }
+  cache.set(root, scan)
+  return scan
+}
+
 // A check must not launch the publisher. Fingerprint the resolved declarations
 // and small local entry scripts. Never store argv, environment values or replies.
 const HINT_LIFETIME = 7 * 86400000
 const LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'uv.lock', 'poetry.lock']
 
-function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inputs, origins) {
+function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inputs, origins, sources = new Map()) {
+  const cache = new Map(), dependencies = new Map()
   const declarations = new Map(entries)
   const scripts = new Map()
   const targets = new Map()
   for (const [name, server] of entries) {
     let launch
-    try { launch = probeLaunch(ctx, name, server, config) } catch { continue }
+    try { launch = probeLaunch(ctx, name, server, config) } catch { /* Host expansion may only affect the environment. */ }
+    try {
+      const source = publisherSource(ctx.dir, launch || probeLaunch(ctx, name, server, config, true), cache)
+      if (source) {
+        sources.set(name, source)
+        for (const [file, hash] of source.files) dependencies.set(file, hash)
+      }
+    } catch { /* An unresolved command needs runtime discovery. */ }
     if (!launch) continue
     const paths = new Set()
     targets.set(name, paths)
@@ -763,12 +1113,26 @@ function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inpu
     } catch { shared.push(null) } // Unreadable evidence cannot justify an exclusion.
   }
   const relative = [...scripts].map(([file, hash]) => [path.relative(ctx.dir, file).split(path.sep).join('/'), hash])
+  // Keep the original hash stable for installations predating source scans.
+  // Include imported files in live exclusions and offline freshness checks.
+  const extra = []
+  for (const [file, hash] of dependencies) {
+    if (scripts.has(file)) {
+      if (scripts.get(file) !== hash) throw Error('The server scripts changed during discovery. Retry --auto.')
+      continue
+    }
+    extra.push([path.relative(ctx.dir, file).split(path.sep).join('/'), hash])
+    scripts.set(file, hash)
+  }
+  // The empty set matters too. A previously missing module can appear
+  // without changing the entry script. Older receipts have no sourceHash.
+  const sourceHash = sources.size ? digest(JSON.stringify(extra)) : undefined
   // Keep paths local. A missing script, an outside dependency or a lockfile
   // alone is never sufficient evidence for excluding a server.
   if (inputs) for (const [name, paths] of targets) {
-    if (!paths.size) continue
+    if (!paths.size || sources.get(name)?.unresolved) continue
     const rows = []
-    const required = new Set([...paths, ...shared])
+    const required = new Set([...paths, ...(sources.get(name)?.files.keys() ?? []), ...shared])
     for (const file of required) {
       if (!scripts.has(file)) break
       const key = path.relative(ctx.dir, file).split(path.sep).join('/')
@@ -783,7 +1147,7 @@ function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inpu
   // The compatibility launcher is installed after the probe. Check the original
   // publisher on refresh, but bind each runtime exclusion to the installed argv.
   const publishers = ctx.id === 'codex' && !config ? entries.map(([name, server]) => [name, skillsPublisher(ctx, name, server)]) : entries
-  return { hash: digest(JSON.stringify([ctx.id, publishers, relative])), declarations: digest(JSON.stringify(publishers)) }
+  return { sourceHash, hash: digest(JSON.stringify([ctx.id, publishers, relative])), declarations: digest(JSON.stringify(publishers)) }
 }
 
 // Only reference evidence for excluded servers. Share hashes of common files
@@ -892,7 +1256,7 @@ function doctor(contexts, opts) {
       if (meta) {
         if (!hashes.has(meta.config)) hashes.set(meta.config, probeFingerprint(ctx, meta.config))
         const current = hashes.get(meta.config)
-        const stale = current.hash !== meta.hash
+        const stale = current.hash !== meta.hash || (meta.sourceHash !== undefined && current.sourceHash !== meta.sourceHash)
         info.discovery = stale ? 'inputs changed' : hint && !freshHint(hint) ? 'expired' : 'automatic'
         const untouched = digest(files.entry(settings.file).next ?? '') === meta.settings
         if (!untouched) info.settings = 'locally changed'
@@ -955,7 +1319,8 @@ function checkProbeInputs(ctx) {
     if (!checked.has(config)) checked.set(config, probeFingerprint(ctx, config))
     const hint = ctx.files.json(withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder') + '/bundle.json'), {}).value.autoDiscovery
     if (hint && !freshHint(hint)) throw Error('Automatic capability hints expired. Run add --auto to refresh. No servers were started.')
-    if (checked.get(config).hash !== hash) {
+    const current = checked.get(config)
+    if (current.hash !== hash || (record.probe.sourceHash !== undefined && current.sourceHash !== record.probe.sourceHash)) {
       throw Error(HOSTS[ctx.id].title + ': MCP declarations or entry scripts changed. Run add --auto' +
         (config ? ' --probe-config ' + quoted(config) : '') + ' to refresh capability hints. No servers were started.')
     }
@@ -985,7 +1350,10 @@ function canPrune(ctx, form, record, profile) {
   return true
 }
 
-async function autoCapabilities(contexts, override) {
+async function autoCapabilities(contexts, opts) {
+  const override = opts['probe-config']
+  const sourceOnly = opts['source-only']
+  const forceProbe = opts.probe || opts.prune || opts.picks.length > 0
   const jobs = new Map()
   const rows = []
   const profiles = new Map()
@@ -1001,22 +1369,28 @@ async function autoCapabilities(contexts, override) {
       console.error(HOSTS[ctx.id].title + ': no publisher servers found. Use --auto --probe-config <file> for servers registered in code.')
       continue
     }
-    const inputs = new Map()
+    const inputs = new Map(), sources = new Map()
     profiles.set(ctx.id, {
-      config: override, inputs, ...probeFingerprint(ctx, override, entries, inputs, origins),
+      config: override, inputs, ...probeFingerprint(ctx, override, entries, inputs, origins, sources),
       inventory: new Map(), recommended: new Set(), noTools: new Set(), incomplete: false
     })
     for (const [name, server] of servers) {
+      const source = server && sources.get(name)
+      const inspectApps = !!(HOSTS[ctx.id].names.apps || ctx.state.bundles?.apps)
+      const resolved = source?.found.size && !source.dynamic && !(inspectApps && source.tools && !source.listed) &&
+        !(ctx.id === 'codex' && source.found.has('skills') && !override)
       let launch
-      try {
-        const url = httpTarget(server)
-        launch = url ? { url, owner: ctx.id, name } : probeLaunch(ctx, name, server, override)
-      } catch { /* Needs host configuration. */ }
+      if (!sourceOnly && (forceProbe || !resolved)) {
+        try {
+          const url = httpTarget(server)
+          launch = url ? { url, owner: ctx.id, name } : probeLaunch(ctx, name, server, override)
+        } catch { /* Needs host configuration. */ }
+      }
       // A shared manifest or several aliases can name the same process.
       const key = launch && JSON.stringify(launch)
       if (launch && !jobs.has(key)) jobs.set(key, { launch, inspectApps: false })
-      if (launch && (HOSTS[ctx.id].names.apps || ctx.state.bundles?.apps)) jobs.get(key).inspectApps = true
-      rows.push({ id: ctx.id, name, job: jobs.get(key) })
+      if (launch && inspectApps) jobs.get(key).inspectApps = true
+      rows.push({ id: ctx.id, name, job: jobs.get(key), source, resolved })
     }
   }
   if (!rows.length) throw Error('No servers to inspect. Name the families without --auto to install them directly.')
@@ -1029,22 +1403,37 @@ async function autoCapabilities(contexts, override) {
     }
   }
   await Promise.all(Array.from({ length: Math.min(jobs.size, 4) }, worker))
-  for (const { id, name, job } of rows) {
+  for (const { id, name, job, source, resolved } of rows) {
     const label = HOSTS[id].title + ' / ' + name + ': '
     const profile = profiles.get(id)
     const result = job?.result
-    if (result && (result.found.size || !result.incomplete)) {
-      for (const form of result.found) profile.recommended.add(form)
-      console.log(label + ([...result.found].sort().join(', ') || 'no matching extensions'))
+    // Source can recommend a family, never exclude a server, remove a bundle
+    // or rewrite its launch command. Prefer a complete live answer when present.
+    const found = new Set(result?.found)
+    if (!result || result.incomplete) {
+      for (const form of source?.found ?? []) found.add(form)
+    }
+    if (found.size || (result && !result.incomplete)) {
+      for (const form of found) profile.recommended.add(form)
+      console.log(label + ([...found].sort().join(', ') || 'no matching extensions') +
+        (!result ? ' (source)' : found.size > result.found.size ? ' (source and probe)' : ''))
     }
     if (result && !result.dynamic && !result.incomplete) {
       profile.inventory.set(name, result.found)
       if (id === 'codex' && !override && result.noTools && result.found.has('skills')) profile.noTools.add(name)
     } else {
       profile.incomplete = true
+      if (!job && resolved && (!forceProbe || sourceOnly)) continue
+      if (sourceOnly) {
+        console.error(label + 'source discovery incomplete. Review the server or run --auto in a trusted plugin to probe it.')
+        continue
+      }
       console.error(label + (result?.dynamic ? 'catalog can change' : job ? 'discovery incomplete' : 'no static stdio command or supported HTTP URL') +
         '. Runtime discovery stays on for installed families. Name any additional families explicitly.')
     }
+  }
+  if (sourceOnly && !opts.picks.length && ![...profiles.values()].some(p => p.recommended.size)) {
+    throw Error('Could not select bundles from source. Name the families or run --auto in a trusted plugin. Nothing was changed.')
   }
   return profiles
 }
@@ -1224,11 +1613,12 @@ async function main(input = process.argv.slice(2)) {
   const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state }))
   const prune = new Set()
   if (opts.auto) {
-    opts.profiles = await autoCapabilities(contexts, opts['probe-config'])
+    opts.profiles = await autoCapabilities(contexts, opts)
     for (const ctx of contexts) {
       const profile = opts.profiles.get(ctx.id)
       if (!profile) continue
-      if (profile.hash !== probeFingerprint(ctx, profile.config).hash) throw Error('The server scripts changed during discovery. Retry --auto.')
+      const fresh = probeFingerprint(ctx, profile.config)
+      if (profile.hash !== fresh.hash || profile.sourceHash !== fresh.sourceHash) throw Error('The server scripts changed during discovery. Retry --auto.')
       for (const [form, record] of Object.entries(ctx.state.bundles ?? {})) {
         if (!record.probe?.managed || profile.recommended.has(form) || opts.picks.length) continue
         if (!canPrune(ctx, form, record, profile)) {
@@ -1480,7 +1870,7 @@ async function main(input = process.argv.slice(2)) {
         if (profile && DETECTABLE.includes(form)) {
           const managed = !opts.picks.length && (!everything(id).includes(form) || record.probe?.managed === true)
           const settings = files.entry(withoutLinks(dir, record.folder + '/bundle.json')).next
-          record.probe = { config: profile.config, hash: profile.hash, declarations: profile.declarations, managed, settings: digest(settings ?? '') }
+          record.probe = { config: profile.config, hash: profile.hash, sourceHash: profile.sourceHash, declarations: profile.declarations, managed, settings: digest(settings ?? '') }
         } else if (opts.capabilities) delete record.probe
         else if (record.probe && opts.picks.length) record.probe.managed = false
         if (!ctx.state.bundles) ctx.state.bundles = {}

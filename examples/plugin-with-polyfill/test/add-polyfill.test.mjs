@@ -4097,6 +4097,9 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
   const local = ['--from', REPO]
   const auto = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events') }) })
   assert.match(ok(run(['add', '--auto', '--plugin', auto.dir, ...local])), /events bundled/)
+  const source = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: sourceCommand('./clock.mjs') }),
+    'clock.mjs': read(join(EXAMPLES, 'codex/server.mjs')) })
+  assert.match(ok(run(['add', '--source-only', '--plugin', source.dir, ...local])), /clock: events \(source\)/)
   assert.match(ok(run(['list', ...local])), /Can bundle: .*events/)
   const before = contents(p.dir)
   assert.match(ok(run(['add', 'events', ...local])), /events bundled/)
@@ -4184,6 +4187,179 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
 
 const autoServer = (mode, ...args) => ({ command: process.execPath, args: [join(HERE, 'auto-server.mjs'), mode, ...args], cwd: '.' })
 const autoArgs = ['--from', REPO, '--auto']
+
+const sourceCommand = (entry, ...args) => ({ command: 'node', cwd: '.', args: [entry, ...args] })
+const sourceArgs = ['--from', REPO, '--source-only']
+
+test('--auto reads actual clock and report server code without launching either publisher', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    clock: sourceCommand('./clock.mjs'), jobs: sourceCommand('./jobs.mjs', 'job-started')
+  }), 'clock.mjs': "import { writeFileSync } from 'node:fs'\nwriteFileSync('clock-started', '')\n" + read(join(EXAMPLES, 'codex/server.mjs')),
+    'jobs.mjs': read(join(HERE, 'report-server.mjs')) })
+  fails(p, [...autoArgs, '--check'], /clock: events \(source\)/)
+  const ran = p.run(...autoArgs)
+  assert.match(ok(ran), /jobs: apps, files, tasks \(source\)/)
+  assert.doesNotMatch(ran.stderr + ran.stdout, /starts trusted|incomplete|private-signature/)
+  const records = p.json('.codex-plugin/.add-polyfill.json').bundles
+  assert.deepEqual(Object.keys(records).sort(), ['events', 'files', 'tasks'])
+  for (const form of Object.keys(records)) {
+    const file = 'lib/' + form + '/bundle.json'
+    if (existsSync(join(p.dir, file))) assert.equal(p.json(file).skipServers, undefined)
+  }
+  again(p, ...autoArgs)
+  ok(p.run(...sourceArgs, '--check'))
+  assert.equal(existsSync(join(p.dir, 'job-started')), false)
+  assert.equal(existsSync(join(p.dir, 'clock-started')), false)
+  // An explicit probe or removal decision still requires a live inventory.
+  ok(p.run(...autoArgs, '--probe'))
+  assert.equal(read(join(p.dir, 'job-started')), 'server/discover\n')
+  assert.equal(existsSync(join(p.dir, 'clock-started')), true)
+  assert.deepEqual(p.json('lib/events/bundle.json').skipServers, ['jobs'])
+  ok(p.run(...autoArgs, '--prune'))
+  assert.equal(read(join(p.dir, 'job-started')), 'server/discover\n'.repeat(2))
+})
+
+test('--auto combines local source with a live dynamic publisher and isolates exclusions', () => {
+  const log = join(scratch, 'request-log')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    reports: sourceCommand('./report.mjs', 'source-started'),
+    feed: sourceCommand('./dynamic.mjs', 'events', log)
+  }), 'report.mjs': read(join(HERE, 'report-server.mjs')), 'dynamic.mjs': read(join(HERE, 'auto-server.mjs')) })
+  const ran = p.run(...autoArgs)
+  assert.match(ok(ran), /reports: apps, files, tasks \(source\)/)
+  assert.match(ran.stdout, /feed: events\n/)
+  assert.equal(read(log), 'server/discover\n')
+  assert.equal(existsSync(join(p.dir, 'source-started')), false)
+  assert.deepEqual(p.json('lib/tasks/bundle.json').skipServers, ['feed'])
+  assert.equal(existsSync(join(p.dir, 'lib/events/bundle.json')), false)
+})
+
+test('--source-only follows local TS constants, root variables and SDK aliases and checks dependencies offline', () => {
+  const server = { command: 'tsx', args: ['${CLAUDE_PLUGIN_ROOT}/src/server.ts', '--key', '${SECRET_TOKEN}'], env_vars: ['SECRET_TOKEN'] }
+  const args = [...sourceArgs, '--probe-config', 'dev.json']
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({ demo: server }),
+    'src/info.ts': "const prefix = 'io.modelcontextprotocol/'\nexport const features = { [prefix + 'events']: {} } as const\n",
+    'src/server.ts': [
+      "import { registerAppTool as attach } from '@modelcontextprotocol/ext-apps/server'",
+      "import { features as extensions } from './info.js'",
+      "const ui: AppMeta = { resourceUri: 'ui://demo/main' }",
+      "const server = new McpServer({ name: 'demo', version: '1' }, { capabilities: { extensions } })",
+      "attach(server, 'demo', { _meta: { ui } }, async () => ({}))"
+    ].join('\n') })
+  const ran = p.run(...args)
+  assert.match(ok(ran), /demo: apps, events \(source\)/)
+  assert.doesNotMatch(ran.stderr + ran.stdout, /SECRET_TOKEN|source discovery incomplete/)
+  assert.doesNotMatch(p.read('.add-polyfill-pi.json'), /SECRET_TOKEN|ui:\/\/demo/)
+  again(p, ...args)
+  ok(p.run('--from', REPO, '--check'))
+  write(join(p.dir, 'src/info.ts'), 'export const features = {}')
+  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  const update = p.run(...args)
+  assert.match(ok(update), /demo: apps \(source\)/)
+  assert.match(update.stderr, /kept events/)
+  assert.ok(p.json('.add-polyfill-pi.json').bundles.events)
+})
+
+test('--source-only notices an import that appears after the first scan and rejects unresolved entry paths', () => {
+  const server = sourceCommand('./index.mjs')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ server, unknown: sourceCommand('${CMD}', './other.mjs') }),
+    'index.mjs': "import './extra.mjs'\nserver.registerCapabilities({ extensions: { 'io.modelcontextprotocol/events': {} } })",
+    'other.mjs': "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/files': {} } })" })
+  const first = p.run(...sourceArgs)
+  assert.match(ok(first), /server: events \(source\)/)
+  assert.match(first.stderr, /unknown: source discovery incomplete/)
+  assert.doesNotMatch(first.stdout, /files bundled/)
+  ok(p.run('--from', REPO, '--check'))
+  write(join(p.dir, 'extra.mjs'), "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })")
+  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  assert.match(ok(p.run(...sourceArgs)), /server: events, tasks \(source\)/)
+})
+
+test('--source-only reads model-visible Apps and server extensions from a Pi development declaration', () => {
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({
+    sdk: sourceCommand('./server.cjs'), jobs: sourceCommand('./report.mjs', 'must-not-run')
+  }), 'report.mjs': read(join(HERE, 'report-server.mjs')),
+    'server.cjs': [
+      "const extensions = { 'io.modelcontextprotocol/skills': {}, 'io.modelcontextprotocol/events': {} }",
+      'server.registerCapabilities({ resources: {}, extensions })',
+      "server.registerTool('view', { _meta: { 'ui/resourceUri': 'ui://example/legacy' } }, handler)"
+    ].join('\n') })
+  const ran = p.run(...sourceArgs, '--probe-config', 'dev.json')
+  assert.match(ok(ran), /sdk: apps, events, skills \(source\)/)
+  assert.match(ran.stdout, /jobs: apps, files, tasks \(source\)/)
+  assert.match(ran.stdout, /apps bundled/)
+  assert.equal(existsSync(join(p.dir, 'must-not-run')), false)
+})
+
+test('--source-only ignores decoys, app-only tools, invalid capabilities, disabled and external code', () => {
+  const outside = join(scratch, 'outside.mjs')
+  const app = "registerAppTool(server, 'chart', { _meta: { ui: { resourceUri: 'ui://example/chart' } } }, handler)"
+  write(outside, app)
+  const p = plugin({ ...ownerFiles.pi, 'dev.json': mcp({
+    data: sourceCommand('./decoy.mjs', './sample.mjs'),
+    disabled: { ...sourceCommand('./sample.mjs'), disabled: true },
+    remote: { url: 'https://example.invalid/mcp' },
+    external: sourceCommand(outside),
+    linked: sourceCommand('./linked.mjs'),
+    launcher: { command: 'node', args: ['-e', 'process.exit(1)', './sample.mjs'] },
+    tooBig: sourceCommand('./large.mjs'),
+    imported: sourceCommand('./import.mjs')
+  }), 'sample.mjs': app, 'large.mjs': app + '\n' + ' '.repeat(1024 * 1024),
+    'import.mjs': "import '../outside.mjs'",
+    'decoy.mjs': [
+      '// ' + app, '/* ' + app + ' */', 'const doc = ' + JSON.stringify(app),
+      'const sample = ' + String.fromCharCode(96) + app + String.fromCharCode(96),
+      "const fake = /registerAppTool(server, 'chart', {}, handler)/",
+      "const clientCapabilities = { extensions: { 'io.modelcontextprotocol/tasks': {} } }",
+      "if (false) { " + app + " }",
+      "if (false) server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/events': {} } })",
+      "client.registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })",
+      "registerAppTool(server, 'unrelated', {}, handler)",
+      "switch (fixture) { case 'tools/list': return { tools: [{_meta:{ui:{resourceUri:'ui://x'}}}] } }",
+      "server.registerTool('hide', { _meta: { ui: { resourceUri: 'ui://demo/hide', visibility: ['app'] } } }, handler)",
+      "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/skills': {}, 'io.modelcontextprotocol/files': { revision: 'old' } } })"
+    ].join('\n') })
+  symlinkSync(outside, join(p.dir, 'linked.mjs'))
+  fails(p, [...sourceArgs, '--probe-config', 'dev.json'], /Could not select bundles from source/)
+})
+
+test('--auto probes mutated declarations and trusts a complete live reply over the initial literal', () => {
+  const log = join(scratch, 'mutated')
+  const source = read(join(EXAMPLES, 'codex/server.mjs'))
+    .replace("const revision =", "if (process.argv[2]) capabilities.extensions = { 'io.modelcontextprotocol/tasks': {} }\nconst revision =")
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ jobs: sourceCommand('./jobs.mjs', log) }),
+    'jobs.mjs': "import { appendFileSync } from 'node:fs'\nappendFileSync(process.argv[2], 'start')\n" + source })
+  const ran = p.run(...autoArgs)
+  assert.match(ok(ran), /jobs: tasks\n/)
+  assert.doesNotMatch(ran.stdout, /events bundled/)
+  assert.equal(read(log), 'start')
+})
+
+test('--source-only never starts a process or contacts an HTTP server, including during a partial preview', () => {
+  const started = join(scratch, 'started')
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({
+    feed: autoServer('events', started), http: { url: 'http://127.0.0.1:9999/mcp' },
+    local: sourceCommand('./report.mjs', started)
+  }), 'report.mjs': read(join(HERE, 'report-server.mjs')),
+    'deny.cjs': [
+      "require('node:child_process').spawn = global.fetch = () => {",
+      "  require('node:fs').writeFileSync(" + JSON.stringify(started) + ", 'executed')",
+      "  throw Error('Unexpected MCP connection') }"
+    ].join('\n') })
+  for (const args of [['--prune'], ['--probe'], ['--offer'], ['--remove', 'events'], ['--capabilities', 'dev.json']]) {
+    fails(p, [...sourceArgs, ...args], /Conflicting options/)
+  }
+  const original = snapshot(p.root)
+  const ran = spawnSync(process.execPath, ['--require', './deny.cjs', SCRIPT, 'add', ...autoArgs, '--source-only', '--check'],
+    { cwd: p.dir, encoding: 'utf8' })
+  assert.equal(ran.status, 1)
+  assert.match(ran.stdout, /local: apps, files, tasks \(source\)/)
+  assert.match(ran.stderr, /http: source discovery incomplete/)
+  assert.match(ran.stderr, /feed: source discovery incomplete/)
+  assert.doesNotMatch(ran.stderr, /starts trusted|contacts configured/)
+  assert.deepEqual(snapshot(p.root), original)
+  assert.equal(existsSync(started), false)
+})
 
 test('Codex adapts only tool-less Skills publishers, stays idempotent and restores the shared file', () => {
   const docs = { command: 'node', args: ['./feed.mjs', 'skills-only'], cwd: '.', env: { LABEL: 'private-literal' } }
