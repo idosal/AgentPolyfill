@@ -1,9 +1,9 @@
 {
   "name": "ard-discovery-opencode",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
-  "description": "Agentic Resource Discovery (ARD v0.91 draft) for OpenCode: find MCP servers by domain or by asking a registry you choose, and add one once OpenCode's permission rules allow it.",
+  "description": "Agentic Resource Discovery (ARD v1.0) for OpenCode: find MCP servers by domain or by asking a registry you choose, and add one once OpenCode's permission rules allow it.",
   "engines": {
     "node": ">=22.18"
   },

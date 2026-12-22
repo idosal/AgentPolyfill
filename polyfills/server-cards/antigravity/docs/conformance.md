@@ -18,7 +18,7 @@ configuration, formatting and offer modules
 ([`../../claude-code/mod/hooks`](../../claude-code/mod/hooks)) and the Codex
 form's fetch and checks, built into its committed
 [`plugin/dist/server.mjs`](../plugin/dist/server.mjs). "shared" tests are the
-90 rule tests from [`claude-code/mod/tests`](../../claude-code/mod/tests),
+99 rule tests from [`claude-code/mod/tests`](../../claude-code/mod/tests),
 which this form's `npm test` runs against the same sources; the others are in
 [`adapter.test.ts`](../test/adapter.test.ts).
 
@@ -83,10 +83,10 @@ npm ci
 npm test
 ```
 
-`npm test` runs **124 tests**. They need loopback access for their local web
+`npm test` runs **145 tests**. They need loopback access for their local web
 server, and use a temporary `HOME`.
 
-- **90 shared rule tests:** `card`, `configure`, `discover`, `format` and
+- **99 shared rule tests:** `card`, `configure`, `discover`, `format` and
   `offer` from [`claude-code/mod/tests`](../../claude-code/mod/tests).
 - **34 adapter tests** in [`adapter.test.ts`](../test/adapter.test.ts): the
   plan in Antigravity's terms (P-1 to P-5), the file (W-1 to W-5), the gate
@@ -96,6 +96,8 @@ server, and use a temporary `HOME`.
   arguments an editor sees and a lazy call refused), and the bundle (B-1,
   byte-identical to a fresh build; B-2, the manifest meets Antigravity's
   schema and a copy of `plugin/` alone starts).
+- **12 tests of copies** bundled in another plugin, in
+  [`bundled.test.ts`](../test/bundled.test.ts).
 
 `agy plugin validate --strict` passes for `plugin/` (Antigravity CLI 1.5.17;
 its one note is that there's no logo).

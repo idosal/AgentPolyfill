@@ -2,7 +2,7 @@
 // log, and which servers it uses.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { ORDERS, serveFiles } from './fixture-files-server.mjs';
@@ -397,8 +397,7 @@ test('one decision covers a local file, its storage and the retry; declining sen
         const c = await codex(httpServer(f.url));
         const path = join(c.home, 'receipt.txt');
         const bytes = 'private upload fixture';
-        const { writeFileSync } = await import('node:fs');
-        writeFileSync(path, bytes);
+            writeFileSync(path, bytes);
         const args = { file: { localPath: path } };
         c.respond = () => ({ action: 'decline' });
         await c.fetch('upload_and_export', args);
@@ -419,7 +418,6 @@ test('server metadata refusal, invalid retry state and a repeated upload request
     const f = await fixture({settings: {upload: {}, maxInlineBytes: 0}});
     const c = await codex(httpServer(f.url));
     const path = join(c.home, 'receipt.txt');
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(path, 'synthetic private fixture');
     for (const [tool, expected, calls, writes] of [
         ['reject_metadata', /rejected the file call/, 1, 0],
@@ -438,11 +436,33 @@ test('server metadata refusal, invalid retry state and a repeated upload request
     }
 });
 
+test('an upload request in the _meta of an input_required result is answered as well, and never beside questions', async () => {
+    for (const inMeta of [true, { inputRequests: null }, { inputRequests: {} }, { inputRequests: { k: { method: 'elicitation/create', params: { message: 'Name?' } } } }] as const) {
+        const f = await fixture({ settings: { upload: {}, maxInlineBytes: 0 }, inMeta });
+        const c = await codex(httpServer(f.url));
+        const path = join(c.home, 'receipt.txt');
+        writeFileSync(path, 'synthetic private fixture');
+        const answered = inMeta === true || inMeta.inputRequests === null;
+        const result = await c.fetch('staged_upload', { file: { localPath: path } });
+        assert.match(result.text, answered ? /answered/ : /The tool did not run/);
+        assert.equal(result.isError ?? false, !answered);
+        assert.equal(f.calls().length, answered ? 2 : 1);
+        assert.equal(f.transfers.length, answered ? 1 : 0);
+        if (answered) {
+            const again = await c.fetch('repeat_upload', { file: { localPath: path } });
+            assert.match(again.text, /second upload/);
+            assert.equal(f.calls().length, 4);
+            assert.equal(f.transfers.length, 2);
+        }
+        assert.equal(c.asked.length, answered ? 2 : 1);
+        assert.doesNotMatch(c.raw + c.log(), /synthetic private fixture|staging-secret-/);
+    }
+});
+
 test('successive uploads can show the same independently determined media type', async () => {
     const f = await fixture({ settings: { upload: {} } });
     const c = await codex(httpServer(f.url));
     const path = join(c.home, 'receipt.txt');
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(path, 'synthetic receipt');
     for (let i = 0; i < 2; i++) {
         const result = await c.fetch('staged_upload', { file: { localPath: path } });
@@ -462,7 +482,7 @@ test('a host with native downloads alone can still approve a staged upload', asy
     assert.ok(nativeDownload.isError);
     assert.equal(f.calls().length, 0);
     const path = join(c.home, 'receipt.txt');
-    (await import('node:fs')).writeFileSync(path, 'receipt');
+    writeFileSync(path, 'receipt');
     c.respond = choose('call');
     const result = await c.fetch('staged_upload', {file:{localPath:path}});
     assert.ok(!result.isError, result.text);
@@ -485,7 +505,6 @@ test('ordinary short staging state cannot suppress the next question with a file
     const f = await fixture({settings:{upload:{}, maxInlineBytes:0}});
     const c = await codex(httpServer(f.url));
     const path = join(c.home, 'receipt.txt');
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(path, 'fixture bytes');
     const args = {file:{localPath:path}, note:'short staging state'};
     c.respond = choose('call');

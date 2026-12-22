@@ -269,6 +269,9 @@ const MAX_WAITING_BYTES = 24 * 1024 * 1024;
 const MAX_MISSED = 256;
 const HEADER = /^[\x20-\x7e]{1,2048}$/;
 
+/** The relay cannot be used right now, for a reason that may pass: it is down, busy or out of reach. */
+export class RelayAway extends LocalError {}
+
 export class RelayClient {
     readonly url: string;
     #o: RelayOptions;
@@ -324,7 +327,7 @@ export class RelayClient {
         if (this.#closed) return Promise.reject(new LocalError('the relay connection is closed'));
         this.#open ??= this.#dial().catch(async () => {
             this.#open = undefined;
-            throw new LocalError(await this.#diagnose());
+            throw await this.#diagnose();
         });
         return this.#open;
     }
@@ -363,7 +366,7 @@ export class RelayClient {
     }
 
     /** A refused WebSocket says nothing about why, so ask the same address over plain HTTP. Only the status is used: the relay's own words are not repeated. */
-    async #diagnose(): Promise<string> {
+    async #diagnose(): Promise<LocalError> {
         const where = `the relay at ${this.url}`;
         try {
             const mailbox = await this.#mailboxId();
@@ -383,21 +386,21 @@ export class RelayClient {
                 req.on('error', reject);
                 req.end();
             });
-            if (status === 403 && this.#o.settings.plugin) return `${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`;
-            if (status === 403) return `${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`;
-            if (status === 401) return `${where} refused this project's mailbox key.`;
+            if (status === 403 && this.#o.settings.plugin) return new LocalError(`${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`);
+            if (status === 403) return new LocalError(`${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`);
+            if (status === 401) return new LocalError(`${where} refused this project's mailbox key.`);
             if (status === 503)
-                return this.#o.settings.isPublic || this.#o.settings.plugin
+                return new RelayAway(this.#o.settings.isPublic || this.#o.settings.plugin
                     ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}.`
-                    : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
-            if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
-            if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
-            if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}` : ''}.`;
-            if (status === 101) return `${where} accepted the connection on a second try; try again.`;
-            return `${where} answered status ${status}. Is that address an mcp-events relay?`;
+                    : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`);
+            if (status === 410) return new LocalError(`${where} has blocked this mailbox; ${host.relaySetup}.`);
+            if (status === 426) return new LocalError(`${where} accepts these credentials, but the WebSocket could not be opened.`);
+            if (status === 429) return new RelayAway(`${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? 'set up a relay of your own (/mcp-events:relay-setup)'}` : ''}.`);
+            if (status === 101) return new RelayAway(`${where} accepted the connection on a second try; try again.`);
+            return new (status >= 500 ? RelayAway : LocalError)(`${where} answered status ${status}. Is that address an mcp-events relay?`);
         } catch (e) {
             const sys = (e as { code?: unknown })?.code;
-            return `cannot reach ${where}${typeof sys === 'string' && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ''}`;
+            return new RelayAway(`cannot reach ${where}${typeof sys === 'string' && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ''}`);
         }
     }
 
@@ -432,7 +435,7 @@ export class RelayClient {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 this.#pending.delete(n);
-                reject(new LocalError(`the relay did not answer (${m.t})`));
+                reject(new RelayAway(`the relay did not answer (${m.t})`));
             }, REQUEST_TIMEOUT_MS);
             this.#pending.set(n, { resolve, reject, timer });
             this.#send({ ...m, n });
@@ -562,7 +565,7 @@ export class RelayClient {
         this.#ws = undefined;
         for (const [n, p] of this.#pending) {
             clearTimeout(p.timer);
-            p.reject(new LocalError('the relay connection closed'));
+            p.reject(new RelayAway('the relay connection closed'));
             this.#pending.delete(n);
         }
         for (const f of this.#flush.values()) f.done();

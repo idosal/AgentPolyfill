@@ -103,6 +103,8 @@ started. It reads no other per-tool rule.
     and aren't answered, and Codex is told so.
   - Each question is put once, and answered once, even if Codex calls
     `provide_task_input` twice at once.
+  - An answer that doesn't fit the server's form, or that holds a secret from
+    your config, isn't sent. Codex is told, and the question stays open.
   - The answers go only to the task's own server, and only while the server of
     that name in your config is reached as it was when the task started (the
     same address, or the same command). Otherwise nothing about the task is
@@ -165,6 +167,9 @@ started. It reads no other per-tool rule.
   session (`MCP_TASKS_WAKE_GAP_S`, `MCP_TASKS_WAKES_PER_HOUR`). Only an answer
   the person gives clears a task's minute, and the hourly limit still holds,
   so a server can't keep waking a session by asking question after question.
+- **One window wakes a session at a time,** and what it told is saved before
+  another may. A window that closes while Codex is taking a wake waits up to
+  three seconds for it, then counts the wake as delivered.
 
 ## What is stored
 
@@ -181,7 +186,10 @@ by you: folders 0700, set again on folders that already exist, and files
   - finished tasks are removed a week after they finish, each time the plugin
     starts and each time it saves that session; a session with nothing left,
     not heard from in two weeks, is removed when the plugin starts;
-- **which process polls a session's tasks** (`owner.pid`);
+- **which process holds a session** and follows its tasks (`owner.v2`, with
+  `owner.pid` to keep older versions out); one that is waking it (`telling.v1`);
+  and one that is writing its file (`store.v1`). They hold random names and
+  process ids, nothing about a task;
 - **a log,** with secrets taken out.
 
 The server's task id can be a bearer token for the task (the specification

@@ -9,6 +9,10 @@ const FIRST_REVISION = '2026-07-28';
 const CLIENT_INFO = { name: 'mcp-events-grok-bot', version: '0.1.0' };
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 20000;
+/** How much of a server's list is kept to show, and how far a named event type is looked for past it. */
+const MAX_TYPES = 200;
+const MAX_LIST_PAGES = 20;
+const MAX_FIND_PAGES = 100;
 
 export type DeliveryMode = 'poll' | 'push' | 'webhook';
 
@@ -51,10 +55,28 @@ const V2026_META = {
     'io.modelcontextprotocol/clientInfo': CLIENT_INFO
 };
 
+const CODES: Record<number, string> = {
+    [-32020]: 'the routing headers did not match',
+    [-32023]: 'not found',
+    [-32024]: 'forbidden',
+    [-32025]: 'resource exhausted',
+    [-32026]: 'not supported',
+    [-32027]: 'the server could not reach or verify the webhook address',
+    [-32600]: 'invalid request',
+    [-32601]: 'method not found',
+    [-32602]: 'invalid parameters',
+    [-32603]: 'internal error'
+};
+
+/** What a server's error code says, in the client's own words. The server's text is never repeated: it would reach a model. */
+export function describeCode(code: number): string {
+    return `the server answered error ${code}${CODES[code] ? ` (${CODES[code]})` : ''}`;
+}
+
 export class RpcError extends Error {
     readonly code: number;
-    constructor(code: number, message: string) {
-        super(message);
+    constructor(code: number) {
+        super(describeCode(code));
         this.name = 'RpcError';
         this.code = code;
     }
@@ -240,11 +262,10 @@ function tryExtractRpcError(contentType: string, raw: string, expectedId?: numbe
             const rec = m as { id?: unknown; error?: unknown };
             if (!rec.error || typeof rec.error !== 'object') return false;
             return expectedId === undefined || rec.id === expectedId || rec.id === null || rec.id === undefined;
-        }) as { error?: { code?: unknown; message?: unknown } } | undefined;
+        }) as { error?: { code?: unknown } } | undefined;
         if (!match?.error) return null;
         const code = typeof match.error.code === 'number' ? match.error.code : -32000;
-        const message = typeof match.error.message === 'string' && match.error.message ? match.error.message : `JSON-RPC error ${code}`;
-        return new RpcError(code, message);
+        return new RpcError(code);
     } catch {
         return null;
     }
@@ -258,12 +279,12 @@ function parseJsonRpcResponse(contentType: string, raw: string, expectedId: numb
         throw new ProtocolError('Upstream returned invalid JSON.');
     }
     const match = messages.find((m) => typeof m === 'object' && m !== null && (m as { id?: unknown }).id === expectedId) as
-        | { result?: unknown; error?: { code?: number; message?: string } }
+        | { result?: unknown; error?: { code?: number } }
         | undefined;
     if (!match) throw new ProtocolError('Upstream returned no JSON-RPC response for request.');
     if (match.error) {
         const code = typeof match.error.code === 'number' ? match.error.code : -32000;
-        throw new RpcError(code, match.error.message || `JSON-RPC error ${code}`);
+        throw new RpcError(code);
     }
     if (!('result' in match)) throw new ProtocolError('Upstream returned no JSON-RPC result.');
     return match.result;
@@ -440,23 +461,37 @@ export class UpstreamMcpClient {
                 this.session = undefined;
             }
             if (err instanceof RpcError && s.declaration === 'pre-standard' && err.code <= -32011 && err.code >= -32015) {
-                throw new RpcError(err.code - 12, err.message);
+                throw new RpcError(err.code - 12);
             }
             throw err;
         }
     }
 
-    async listEventTypes(): Promise<{ declaration: 'extensions' | 'pre-standard'; eventTypes: EventType[] }> {
+    /**
+     * The server's event types: the first 200, and `more` when it has others. With `find`, the pages
+     * after those are read too until the event type of that name turns up, and it is included.
+     */
+    async listEventTypes(find?: string): Promise<{ declaration: 'extensions' | 'pre-standard'; eventTypes: EventType[]; more: boolean }> {
         const s = await this.initialize();
         if (!s.declaration) throw new Error(s.outsideTheSpec || 'Server does not advertise MCP Events.');
         const out: EventType[] = [];
+        const seen = new Set<string>();
+        let found = find === undefined;
+        let more = false;
         let cursor: string | undefined;
-        for (let page = 0; page < 20; page++) {
-            const res = (await this.#request('events/list', cursor ? { cursor } : {})) as {
-                events?: Array<{ name?: unknown; description?: unknown; delivery?: unknown; inputSchema?: unknown; payloadSchema?: unknown }>;
-                nextCursor?: unknown;
-            };
-            for (const e of res?.events ?? []) {
+        for (let page = 0; page < MAX_FIND_PAGES && !(found && more); page++) {
+            let res;
+            try {
+                res = (await this.#request('events/list', cursor === undefined ? {} : { cursor })) as {
+                    events?: Array<{ name?: unknown; description?: unknown; delivery?: unknown; inputSchema?: unknown; payloadSchema?: unknown }>;
+                    nextCursor?: unknown;
+                };
+            } catch (err) {
+                // An empty string is a cursor like any other. A server that means the end by it, and refuses it, has no more pages.
+                if (cursor === '' && err instanceof RpcError) break;
+                throw err;
+            }
+            for (const e of Array.isArray(res?.events) ? res.events : []) {
                 const delivery = Array.isArray(e.delivery)
                     ? e.delivery.filter((d): d is DeliveryMode => d === 'poll' || d === 'push' || d === 'webhook')
                     : [];
@@ -465,7 +500,11 @@ export class UpstreamMcpClient {
                     continue;
                 }
                 const scan = scanHeaders(e.inputSchema);
-                if ('invalid' in scan) continue;
+                if ('invalid' in scan || out.some((t) => t.name === e.name)) continue;
+                const wanted = e.name === find;
+                if (out.length >= MAX_TYPES) more = true;
+                if (out.length >= MAX_TYPES && !wanted) continue;
+                found ||= wanted;
                 out.push({
                     name: e.name,
                     description: typeof e.description === 'string' ? e.description.slice(0, 2000) : undefined,
@@ -474,12 +513,14 @@ export class UpstreamMcpClient {
                     payloadSchema: e.payloadSchema,
                     headers: scan.declarations
                 });
-                if (out.length >= 200) break;
             }
-            if (typeof res?.nextCursor !== 'string' || !res.nextCursor) break;
-            cursor = res.nextCursor;
+            const next = res?.nextCursor;
+            if (typeof next !== 'string' || seen.has(next)) return { declaration: s.declaration, eventTypes: out, more };
+            seen.add(next);
+            cursor = next;
+            if (page + 1 >= MAX_LIST_PAGES) more = true;
         }
-        return { declaration: s.declaration, eventTypes: out };
+        return { declaration: s.declaration, eventTypes: out, more };
     }
 
     async poll(

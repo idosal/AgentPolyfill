@@ -24,7 +24,7 @@ after(async () => {
     for (const close of open.reverse()) await close();
 });
 
-async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Json; settings?: Json } = {}) {
+async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Json; settings?: Json; env?: Record<string, string> } = {}) {
     const f = await serveFiles(o.server);
     const home = mkdtempSync(join(tmpdir(), 'antigravity-files-'));
     const state = join(home, 'state');
@@ -36,7 +36,7 @@ async function world(o: { server?: Parameters<typeof serveFiles>[0]; entry?: Jso
         writeFileSync(join(state, 'mcp-files', 'settings.json'), JSON.stringify(settings));
     };
     if (o.settings) saveSettings(o.settings);
-    const env = { PATH: dirname(process.execPath), HOME: home, AGENTPOLYFILL_STATE_DIR: state };
+    const env = { PATH: dirname(process.execPath), HOME: home, AGENTPOLYFILL_STATE_DIR: state, ...o.env };
     const conversationId = randomUUID();
     const transcriptPath = join(home, '.gemini', 'antigravity-cli', 'brain', conversationId, 'transcript.jsonl');
     /** The PreToolUse hook's answer to a call, as Antigravity would ask for it. */
@@ -328,6 +328,21 @@ test('the installed hook binds inline and staged files to one card, and a change
         assert.doesNotMatch((await w.call('call_file_tool', {...args, ...(card.overwrite as Json)})).text, /returned no file/);
         assert.equal(w.f.calls().length, before);
     }
+});
+
+test('the hook reads a local server with the environment and the time limit the call itself gets', async () => {
+    const w = await world({ env: { SHOP_ACCOUNT: 'october' } });
+    const fixture = join(root, '../codex/test/fixture-files-server.mjs');
+    w.config({ shop: { command: process.execPath, args: ['--import', 'data:text/javascript,if(!process.env.SHOP_ACCOUNT)process.exit(1)', fixture] } });
+    writeFileSync(join(w.home, 'receipt.txt'), 'z'.repeat(8));
+    const args = save('inline_upload', { file: { localPath: 'receipt.txt' } });
+    const card = await w.hookFile(args, [w.home]);
+    assert.equal(card.decision, 'force_ask', String(card.reason));
+    assert.match((await w.call('call_file_tool', { ...args, ...(card.overwrite as Json) })).text, /returned no file/);
+    w.saveSettings({ MCP_FILES_CONNECT_TIMEOUT_MS: '1' });
+    const late = await w.hookFile(args, [w.home]);
+    assert.equal(late.decision, 'deny');
+    assert.match(String(late.reason), /no answer within 1 ms\. The tool was not called\./);
 });
 
 test('the card preserves an unmarked localPath verbatim and rejects a marked parent traversal', async () => {

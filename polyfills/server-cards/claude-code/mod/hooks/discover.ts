@@ -14,6 +14,7 @@
 
 import { CARD_TYPE, hasMarkup, hasUserinfo, type ServerCard, validateCard } from './card'
 import { byteLength, cachedGet, type Fetch, type Store } from './http'
+import { latestVersion } from './versions'
 
 export const CATALOG_TYPE = 'application/ai-catalog+json'
 const REGISTRY_TYPES = ['application/ai-registry+json', 'application/ai-registry']
@@ -37,6 +38,8 @@ export type Source = {
 
 export type FoundServer = {
   identifier: string
+  /** the catalog's name for it */
+  displayName?: string
   /** catalogs that list this entry, in the order they were read */
   listedIn: string[]
   /** where the card came from: a URL, or "inline in <catalog>" */
@@ -68,6 +71,9 @@ export type Discovery = {
   otherEntries: Record<string, number>
   problems: string[]
 }
+
+/** What was there or may have been, and could not be read: not the same as absent. */
+export const unreadSources = (d: Discovery) => d.sources.filter(s => s.state === 'error' || s.state === 'invalid')
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -297,6 +303,26 @@ export const readCard = (card: unknown): { card: ServerCard } | { errors: string
   return errors.length ? { errors } : { card: card as ServerCard }
 }
 
+/**
+ * AI Catalog, Multi-Version Entries: a catalog may list several versions of one
+ * identifier, and a client that needs only the latest picks it by `version`
+ * when each is a semantic version, else by `updatedAt`. Returns the usable card
+ * entries that are not the latest; where neither orders them, all but the first.
+ */
+const supersededCards = (entries: readonly Record<string, unknown>[]) => {
+  const versions = new Map<string, Record<string, unknown>[]>()
+  for (const e of entries)
+    if (e.type === CARD_TYPE && typeof e.identifier === 'string' && (e.url !== undefined) !== (e.data !== undefined))
+      versions.set(e.identifier, [...(versions.get(e.identifier) ?? []), e])
+  const out = new Set<Record<string, unknown>>()
+  for (const list of versions.values()) {
+    if (list.length < 2) continue
+    const latest = latestVersion(list)
+    for (const e of list) if (e !== latest) out.add(e)
+  }
+  return out
+}
+
 export type DiscoverOptions = {
   /**
    * Further catalogs to read for the domain, beside /.well-known/ai-catalog.json.
@@ -325,7 +351,8 @@ export const discover = async (
     sources: [],
     servers: [],
     registries: [],
-    otherEntries: {},
+    // No prototype: an entry's type is the publisher's text ("constructor", say).
+    otherEntries: Object.create(null),
     problems: [],
   }
   const byId = new Map<string, FoundServer>()
@@ -339,6 +366,7 @@ export const discover = async (
     // What a catalog names is judged by where that catalog came from: a public
     // catalog reached from a local one is still public.
     const catalogIsLocal = isPrivateHost(new URL(catalogUrl.split('#')[0]!).hostname)
+    const superseded = supersededCards(entries)
     for (const entry of entries) {
       if (++entryCount > MAX_ENTRIES) {
         result.problems.push(`stopped after ${MAX_ENTRIES} catalog entries`)
@@ -357,6 +385,7 @@ export const discover = async (
         continue
       }
       if (type === CARD_TYPE) {
+        if (superseded.has(entry)) continue
         const known = byId.get(id)
         if (known) {
           if (!known.listedIn.includes(catalogUrl)) known.listedIn.push(catalogUrl)
@@ -364,6 +393,7 @@ export const discover = async (
         }
         const found: FoundServer = {
           identifier: id,
+          ...(typeof entry.displayName === 'string' ? { displayName: entry.displayName } : {}),
           listedIn: [catalogUrl],
           cardFrom: hasData ? `inline in ${catalogUrl}` : String(entry.url),
           isLocal: catalogIsLocal,
@@ -421,7 +451,8 @@ export const discover = async (
     }
   }
 
-  const readCatalog = async (url: string, kind: SourceKind, depth: number, needsVersion = true) => {
+  // `after`: the catalog whose entries come first, whichever answers first.
+  const readCatalog = async (url: string, kind: SourceKind, depth: number, needsVersion = true, after?: Promise<void>) => {
     if (seenCatalogs.has(url)) return
     seenCatalogs.add(url)
     const source: Source = { url, kind, state: 'absent' }
@@ -443,6 +474,7 @@ export const discover = async (
       }
       source.state = 'found'
       source.note = `${parsed.entries.length} entries`
+      await after
       await readEntries(parsed.entries, url, depth)
     } catch (err) {
       source.state = 'error'
@@ -490,13 +522,13 @@ export const discover = async (
     if (u && mayFollow(u, isLocal)) extras.push({ url: u.href, requireVersion: c.requireVersion !== false })
     else result.problems.push(`${c.url}: not an HTTPS URL on a public host; not read`)
   }
-  const [, links] = await Promise.all([
-    Promise.all([
-      readCatalog(`${origin}/.well-known/ai-catalog.json`, 'ai-catalog', 1),
-      ...extras.slice(0, MAX_LINKS).map(c => readCatalog(c.url, 'extra', 1, c.requireVersion)),
-    ]),
-    readLinks(),
-  ])
+  // Fetched together, read in order: the first catalog to list an identifier gives its card.
+  let catalogs = readCatalog(`${origin}/.well-known/ai-catalog.json`, 'ai-catalog', 1)
+  for (const c of extras.slice(0, MAX_LINKS)) {
+    const after = catalogs
+    catalogs = Promise.all([after, readCatalog(c.url, 'extra', 1, c.requireVersion, after)]).then(() => {})
+  }
+  const [, links] = await Promise.all([catalogs, readLinks()])
   const follow = links.filter(l => !seenCatalogs.has(l.url))
   if (follow.length > MAX_LINKS)
     result.problems.push(`the page has ${follow.length} catalog links; only the first ${MAX_LINKS} were read`)

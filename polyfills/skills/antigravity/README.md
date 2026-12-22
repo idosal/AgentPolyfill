@@ -203,8 +203,10 @@ folder see these placeholders too.** They say they require this Antigravity
 plugin.
 
 At most 100 placeholders are kept, including retained entries for temporarily
-unreachable servers. `list_skills` and loads by URI reach entries beyond that
-cap. Discovery removes stale placeholders for removed or disabled servers.
+unreachable servers. A server whose skills can't be listed now keeps the
+placeholders it had, and its skills can still be loaded by URI. `list_skills`
+and loads by URI reach entries beyond that cap. Discovery removes stale
+placeholders for removed or disabled servers.
 Removing the plugin leaves them: turn it off and let its server run once to
 clean them up first, or remove only its exact-shape folders yourself.
 

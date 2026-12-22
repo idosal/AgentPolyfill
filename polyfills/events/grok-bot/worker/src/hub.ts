@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { newWebhookSecret, randomBase64Url, randomHex, sha256Base64Url, verifyWebhook } from './crypto.ts';
 import {
+    describeCode,
     EventsError,
     HttpStatusError,
     isAuthenticatedServer,
@@ -65,6 +66,8 @@ type WatchRow = {
     refresh_before_ms: number | null;
     next_poll_ms: number | null;
     max_age_ms: number | null;
+    relisted_ms: number | null;
+    relisted_fresh: number | null;
     events_count: number;
     created_at: string;
     last_event_at: string | null;
@@ -158,6 +161,10 @@ const DEFAULT_MAX_PENDING_EVENTS = 5000;
 const TOKEN_REFRESH_LEAD_MS = 60_000;
 const WEBHOOK_START_TIMEOUT_MS = 90_000;
 const POLL_TIMEOUT_MS = 8_000;
+/** How soon a failed poll or renewal is tried again: well inside the time a renewal starts ahead of its lease's end. */
+const RETRY_MS = 30_000;
+/** A server that ends a subscription again this soon after its event type was listed again means it. */
+const RELIST_GAP_MS = 60_000;
 const TRACE_LIMIT = 100;
 
 function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
@@ -167,7 +174,7 @@ function envInt(value: string | undefined, fallback: number, min: number, max: n
 }
 
 function normalizeCursor(raw: unknown): string | null {
-    return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_CURSOR ? raw : null;
+    return typeof raw === 'string' && raw.length <= MAX_CURSOR ? raw : null;
 }
 
 function nextUpdatedAt(previous?: string): string {
@@ -211,8 +218,10 @@ function computeRefreshAt(refreshBefore: string | null | undefined, now = Date.n
     if (typeof refreshBefore === 'string') {
         const parsed = Date.parse(refreshBefore);
         if (Number.isFinite(parsed)) {
-            const lead = Math.max(60_000, Math.min(5 * 60_000, Math.floor((parsed - now) * 0.2)));
-            return Math.min(now + MAX_REFRESH_WAIT_MS, Math.max(now + 10_000, parsed - lead));
+            const left = Math.max(0, parsed - now);
+            const lead = Math.max(60_000, Math.min(5 * 60_000, Math.floor(left * 0.2)));
+            // However short the grant is, the refresh comes before it ends.
+            return Math.min(now + MAX_REFRESH_WAIT_MS, Math.max(now + Math.min(10_000, Math.max(250, left * 0.6)), parsed - lead));
         }
     }
     return now + MAX_REFRESH_WAIT_MS;
@@ -397,6 +406,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
         `);
         // Non-destructive schema upgrades for existing Durable Objects.
         this.#ensureColumn('watches', 'server_url', 'TEXT');
+        this.#ensureColumn('watches', 'relisted_ms', 'INTEGER');
+        this.#ensureColumn('watches', 'relisted_fresh', 'INTEGER');
         this.#ensureColumn('servers', 'revocation_endpoint', 'TEXT');
         this.#ensureColumn('servers', 'requested_scope', 'TEXT');
         this.#ensureColumn('servers', 'auth_status', 'TEXT');
@@ -592,9 +603,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             watch.id,
             watch.server,
             watch.note,
-            occ.name || watch.event,
+            typeof occ.name === 'string' && occ.name ? occ.name : watch.event,
             occ.eventId,
-            occ.timestamp || now,
+            typeof occ.timestamp === 'string' && occ.timestamp ? occ.timestamp : now,
             now,
             JSON.stringify(occ.data ?? {})
         );
@@ -1110,11 +1121,30 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
     }
 
     async #refreshWatchHeaders(watch: WatchRow, client: UpstreamMcpClient): Promise<HeaderDeclaration[] | null> {
-        const { eventTypes } = await client.listEventTypes();
+        const { eventTypes } = await client.listEventTypes(watch.event);
         const found = eventTypes.find((t) => t.name === watch.event);
         if (!found || !found.delivery.includes(watch.mode)) return null;
         this.#sql.exec("UPDATE watches SET headers_json = ? WHERE id = ? AND status != 'ended'", JSON.stringify(found.headers), watch.id);
         return found.headers;
+    }
+
+    /**
+     * The server ended the subscription because its event type was removed or changed (NotFound or
+     * Unsupported): the watch goes on against the type as it is listed now, once a minute at most.
+     * A server may refuse a poll cursor from before the change with the same error, so a second
+     * refusal of a poll is answered once from now on. Returns false when the watch is over.
+     */
+    #startOver(watch: WatchRow, code: number): boolean {
+        const recent = Date.now() - (watch.relisted_ms ?? 0) <= RELIST_GAP_MS;
+        const fresh = recent && watch.mode === 'poll' && code === EventsError.Unsupported && watch.cursor !== null && !watch.relisted_fresh;
+        if (recent && !fresh) return false;
+        if (fresh) this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) starts again from now: the server no longer takes the position it had, so some events may have been missed.`);
+        this.#sql.exec(
+            `UPDATE watches SET status = 'retrying', error = ?, relisted_ms = ?, relisted_fresh = ?, subscription_id = NULL${fresh ? ', cursor = NULL' : ''},
+             refresh_before_ms = CASE mode WHEN 'webhook' THEN ? END, next_poll_ms = CASE mode WHEN 'poll' THEN ? END WHERE id = ? AND status != 'ended'`,
+            describeCode(code), Date.now(), fresh ? 1 : 0, Date.now(), Date.now(), watch.id
+        );
+        return true;
     }
 
     async #pollDueWatches(servers: Map<string, UpstreamServerConfig>): Promise<void> {
@@ -1235,8 +1265,9 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 appended = true;
             }
             const nextCursor = cursorUnchanged ? normalizeCursor(res.cursor) : savedCursor;
+            // More is waiting: at once, unless this batch brought nothing new, so a server that always says so cannot spin the loop.
             const delay = res.hasMore
-                ? Math.min(minPollMs, 200)
+                ? (appended ? Math.min(minPollMs, 200) : minPollMs)
                 : Math.max(minPollMs, Math.min(300_000, typeof res.nextPollMs === 'number' && Number.isFinite(res.nextPollMs) ? res.nextPollMs : DEFAULT_POLL_MS));
             this.#sql.exec(
                 "UPDATE watches SET status = 'active', error = NULL, cursor = ?, next_poll_ms = ? WHERE id = ?",
@@ -1252,11 +1283,14 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             }
             if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
                 const updated = await rediscover().catch(() => null);
-                if (!updated && !signal.aborted) return this.#endWatch(watch, msg);
+                const current = this.#currentWatch(watch.id);
+                if (!current) return;
+                if (updated && this.#startOver(current, err.code)) return;
+                if (updated || !signal.aborted) return this.#endWatch(watch, msg);
             }
             this.#sql.exec(
                 "UPDATE watches SET status = 'retrying', error = ?, next_poll_ms = ? WHERE id = ? AND status != 'ended'",
-                msg, Date.now() + Math.max(minPollMs, 30_000), watch.id
+                msg, Date.now() + Math.max(minPollMs, RETRY_MS), watch.id
             );
         }
     }
@@ -1321,6 +1355,16 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             };
 
             try {
+                // The server ended this subscription: whether, and how, it offers the event type now comes first.
+                if (snapshot.relisted_ms !== null && snapshot.subscription_id === null) {
+                    const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg));
+                    if (!currentRenewal()) continue;
+                    if (!updated) {
+                        this.#endWatch(watch, `Event "${watch.event}" is no longer available via webhook after rediscovery.`);
+                        continue;
+                    }
+                    headers = updated;
+                }
                 let res;
                 try {
                     res = await doRenew(cfg, headers);
@@ -1371,16 +1415,15 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                 }
                 if (err instanceof RpcError && (err.code === EventsError.NotFound || err.code === EventsError.Unsupported)) {
                     const updated = await this.#refreshWatchHeaders(watch, this.#makeClient(watch.server, cfg)).catch(() => null);
-                    if (!currentRenewal()) continue;
-                    if (!updated) {
-                        this.#endWatch(watch, msg);
-                        continue;
-                    }
+                    const current = currentRenewal();
+                    if (!current) continue;
+                    if (!updated || !this.#startOver(current, err.code)) this.#endWatch(watch, msg);
+                    continue;
                 }
                 this.#sql.exec(
                     "UPDATE watches SET status = 'retrying', error = ?, refresh_before_ms = ? WHERE id = ?",
                     msg,
-                    Date.now() + 5 * 60_000,
+                    Date.now() + RETRY_MS,
                     watch.id
                 );
             }
@@ -1546,30 +1589,28 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
             this.#trace('webhook', 'gap', { watch });
         } else if (body.type === 'terminated') {
             this.#trace('webhook', 'terminated', { watch });
-            const errObj = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown; message?: unknown }) : null;
+            const errObj = typeof body.error === 'object' && body.error !== null ? (body.error as { code?: unknown }) : null;
             const code = typeof errObj?.code === 'number' ? errObj.code : null;
-            const reasonStr = typeof body.reason === 'string' ? body.reason.toLowerCase() : '';
-            const fatal =
-                code === EventsError.Forbidden ||
-                code === EventsError.NotFound ||
-                code === EventsError.Unsupported ||
-                code === -32602 ||
-                reasonStr === 'forbidden' ||
-                reasonStr === 'deleted' ||
-                reasonStr === 'revoked';
-            if (fatal) {
-                const msg = typeof errObj?.message === 'string' ? errObj.message : `Terminated by server (${reasonStr || code}).`;
-                this.#endWatch(watch, msg, true);
+            const reason = ['forbidden', 'deleted', 'revoked'].find((r) => r === String(body.reason).toLowerCase());
+            // Said in the Worker's own words: the server's text would reach a model.
+            const why = code !== null ? describeCode(code) : reason ?? 'no reason given';
+            const changed = code === EventsError.NotFound || code === EventsError.Unsupported;
+            if (changed && this.#startOver(watch, code)) {
+                this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) was ended by the server (${why}); it starts again if the event type is still offered.`);
+            } else if (changed || code === EventsError.Forbidden || code === -32602 || reason) {
+                this.#endWatch(watch, `Terminated by server (${why}).`, true);
             } else {
-                const msg = typeof errObj?.message === 'string' ? errObj.message : 'Subscription terminated by server; scheduling renewal.';
                 this.#sql.exec(
                     "UPDATE watches SET status = 'retrying', error = ?, refresh_before_ms = ? WHERE id = ?",
-                    msg,
+                    `Subscription terminated by server (${why}); scheduling renewal.`,
                     Date.now() + 5_000,
                     watch.id
                 );
-                this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) terminated by server (${reasonStr || 'transient'}); attempting renewal.`);
+                this.#appendNotice(watch.id, `Watch ${watch.id} (${watch.server}/${watch.event}) terminated by server (${why}); attempting renewal.`);
             }
+        } else if (typeof body.type === 'string') {
+            // A body with a top-level `type` is a control envelope, never an event. One of a kind not known here is taken and left.
+            this.#trace('webhook', 'ignored', { watch });
         } else if (typeof body.eventId === 'string' && body.eventId.length > 0) {
             const occ: Occurrence = {
                 eventId: body.eventId,
@@ -1761,7 +1802,8 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                                     description: t.description,
                                     delivery: t.delivery,
                                     arguments: t.inputSchema
-                                }))
+                                })),
+                                ...(res.more ? { more: 'This server offers more event types than are listed here. watch_event takes any of them by name.' } : {})
                             });
                         } catch (err) {
                             unavailable.push({ name: serverName, why: err instanceof Error ? err.message : String(err) });
@@ -1804,7 +1846,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     return ok(`Already watching ${existing.server} / ${existing.event} as ${existing.id} (${existing.mode}, status: ${existing.status}). Use unwatch_event ${existing.id} to stop it.`);
                 }
 
-                const { eventTypes } = await this.#withSession(serverName, cfg, (client) => client.listEventTypes());
+                const { eventTypes } = await this.#withSession(serverName, cfg, (client) => client.listEventTypes(eventName));
                 const type = eventTypes.find((t) => t.name === eventName);
                 if (!type) {
                     return fail(`Server "${serverName}" has no event type "${eventName}". Available: ${eventTypes.map((t) => t.name).join(', ') || 'none'}`);
@@ -1900,6 +1942,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                     }
                     const cursor = normalizeCursor(initial.cursor);
                     const delay = Math.max(minPollMs, Math.min(300_000, typeof initial.nextPollMs === 'number' && Number.isFinite(initial.nextPollMs) ? initial.nextPollMs : DEFAULT_POLL_MS));
+                    const firstDelay = initial.hasMore ? Math.min(minPollMs, 200) : delay;
                     this.#sql.exec(
                         `INSERT INTO watches (id, server, server_url, event, arguments_json, note, mode, status, cursor, headers_json, next_poll_ms, max_age_ms, created_at, seen_json)
                          VALUES (?, ?, ?, ?, ?, ?, 'poll', 'active', ?, ?, ?, ?, ?, '[]')`,
@@ -1911,7 +1954,7 @@ export class GrokEventsHub extends DurableObject<HubEnv> {
                         note,
                         cursor,
                         JSON.stringify(type.headers),
-                        Date.now() + delay,
+                        Date.now() + firstDelay,
                         maxAgeMs,
                         nowIso
                     );

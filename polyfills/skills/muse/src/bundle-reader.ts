@@ -27,6 +27,8 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
     const wires = new Map<string, Connection>();
     const held = new Map<string, { host: SkillsHost; hash: string; file?: { uri: string; text?: string } }>();
     const loading = new Set<string>();
+    /** Why a publisher's last listing failed, by server, until one succeeds. */
+    const listFailed = new Map<string, string>();
     const shutdown = new AbortController();
     let asking = false;
 
@@ -77,6 +79,7 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
         const view = inspect();
         async function list(name: string) {
             let wire = wires.get(name);
+            listFailed.delete(name);
             try {
                 if (!wire?.connected) {
                     wire = new Connection(name, table.servers[name]!, { client: { name: 'mcp-skills-muse', version } });
@@ -86,7 +89,7 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
                 if (permitted(name, view) && declarationOf(wire).declared) {
                     return (await new SkillsHost(() => wire, { cacheBytes: 0 }).list(name)).skills;
                 }
-            } catch { /* An unavailable publisher has no current native entries. */ }
+            } catch (error) { listFailed.set(name, describeError(error)); } // It has no current native entries.
             await wire?.close();
             return [];
         }
@@ -129,7 +132,9 @@ export function skillsService(scopes: OwnerScope[], session: string, version: st
                     if (server && missing.length) return result(missing);
                     if (args.server !== undefined) check(server);
                     const rows = await catalog();
-                    return result([...rows.filter(r => !server || r.source === server), ...missing]);
+                    const failed = [...listFailed].filter(([name]) => permitted(name, view) && (!server || name === server))
+                        .map(([server, why]) => ({ server, unavailable: `Its skills could not be listed (${why}). List skills again to retry.` }));
+                    return result([...rows.filter(r => !server || r.source === server), ...missing, ...failed]);
                 }
                 if (args.server !== undefined) check(server);
                 const scope = active.get(sourceOf(server)?.owner ?? '');

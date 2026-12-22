@@ -324,14 +324,15 @@ These are the rows where Codex differs:
 
 ### Proof
 
-- **Per rule:** 116 tests, run with `npm test`.
-  - 90 are the shared rule tests from `../claude-code/mod/tests` (card,
+- **Per rule:** 153 tests, run with `npm test`.
+  - 99 are the shared rule tests from `../claude-code/mod/tests` (card,
     configure, discover, format, offer), run against the committed bundle.
   - 24 are this form's own: the fetch guard (F-), the Codex plan (C-), and
     the server as Codex runs it (E-), over stdio, with a stand-in `codex`
     command and a web on 127.0.0.1.
   - 2 check the bundle: it is byte-identical to a fresh build, and a copy of
     `plugin/` alone starts and lists its tools.
+  - 28 are for copies bundled in another plugin.
 - **The real host:** Checked in Codex CLI 0.170.0 and 0.172.0. Not checked: a
   card with headers from a public server, and the form as the TUI or the
   desktop app draws it. The headers path (`codex app-server`

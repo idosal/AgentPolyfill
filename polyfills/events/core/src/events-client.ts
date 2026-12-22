@@ -20,6 +20,7 @@ import * as z from 'zod';
 import { isHttp, type HeadersHelper, type UpstreamConfig } from './upstream.ts';
 import { routingHeaders, scanHeaders, type HeaderDeclaration } from './routing-headers.ts';
 import { describeError, LocalError, secrets, tameSchema } from './untrusted.ts';
+import { shownEvent } from './format.ts';
 import { host } from './host.ts';
 
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
@@ -33,6 +34,18 @@ export type DeliveryMode = 'poll' | 'push' | 'webhook';
 export type EventType = { name: string; description?: string; delivery: DeliveryMode[]; inputSchema?: unknown; payloadSchema?: unknown; /** Arguments mirrored into HTTP headers (`x-mcp-header`). */ headers: HeaderDeclaration[] };
 export type Occurrence = { eventId: string; name: string; timestamp: string; data: Record<string, unknown>; cursor?: string | null };
 type Json = Record<string, unknown>;
+/** What a saved watch needs to know of its event type. */
+export type Declared = Pick<EventType, 'name' | 'delivery' | 'headers'>;
+type RawEventType = { name: string; delivery: string[]; [k: string]: unknown };
+type ListPage = { events: RawEventType[]; nextCursor?: string };
+type LaterPages = { types: Map<string, Declared>; cursor?: string; rest?: ListPage; seen: Set<string>; pages: number; over: boolean; reading?: Promise<void> };
+/** How far a saved watch's event type is looked for past the pages an agent asked for: pages of the server's, and types. */
+const LATER_PAGES = 100;
+const LATER_TYPES = 20000;
+const RELISTEN_MIN_MS = 1000;
+const RELISTEN_MAX_MS = 300000;
+/** A stream of change notices that lasted this long was a working one. */
+const RELISTEN_STEADY_MS = 60000;
 
 /** Error codes the extension defines (SEP-3415, Error Handling). */
 export const EventsError = { NotFound: -32023, Forbidden: -32024, ResourceExhausted: -32025, Unsupported: -32026, CallbackEndpointError: -32027, HeaderMismatch: -32020 } as const;
@@ -174,6 +187,8 @@ export function fingerprintOf(cfg: UpstreamConfig, grantId?: string): string {
     return createHash('sha256').update(JSON.stringify(grantId ? {id, grantId} : id)).digest('hex').slice(0, 24);
 }
 
+const digest = (page: { events: unknown; nextCursor?: string }) => createHash('sha256').update(JSON.stringify([page.events, page.nextCursor !== undefined])).digest('hex');
+
 // Probe and serve on the same pipe. LocalOpening owns it during negotiation.
 class LocalTransport extends StdioClientTransport {}
 
@@ -222,14 +237,18 @@ export class EventsConnection {
     }
     // The server cursor may be sensitive. Only a random, connection-local
     // handle reaches the model. Keep at most one partly consumed response.
-    #next?: { token: string; cursor?: string; rest?: z.infer<typeof ListResult>; seen: Set<string> };
+    #next?: { token: string; cursor?: string; rest?: ListPage; seen: Set<string> };
+    /** The pages after `#next`, read only when a saved watch needs a type that is on none before it. */
+    #later?: LaterPages;
     #page?: Promise<EventType[]>;
     #generation = 0;
     #watchHeaders = new Map<string, HeaderDeclaration[]>();
     get nextCursor() { return this.#next?.token; }
     listWarning?: string;
-    rememberHeaders(type: EventType) {
+    /** The headers a watched event type declares, kept while its page is not the one shown. */
+    rememberHeaders(type: Pick<EventType, 'name' | 'headers'>) {
         if (type.headers.length) this.#watchHeaders.set(type.name, type.headers);
+        else this.#watchHeaders.delete(type.name);
     }
     forgetHeaders(event: string) { this.#watchHeaders.delete(event); }
     #resetCatalog() {
@@ -238,14 +257,17 @@ export class EventsConnection {
         this.#generation++;
         this.#clearTypes();
         this.#next = undefined;
+        this.#later = undefined;
         this.#page = undefined;
         this.listWarning = undefined;
-        this.#watchHeaders.clear();
     }
     log: (s: string) => void = () => {};
     /** Called after the list of event types was read again because the server said it changed. */
     onListChanged?: () => void;
-    #listening?: { close: () => Promise<void> };
+    /** Set while this connection has asked for change notices, or is about to again. */
+    #listening?: object;
+    /** What the first page held when it was last read, to tell whether a change was missed. */
+    #firstPage?: string;
     #relisting = false;
     #relistAgain = false;
     #relistTimer?: NodeJS.Timeout;
@@ -462,12 +484,38 @@ export class EventsConnection {
      * (`listChanged: true`): opts in with `eventsListChanged` on a `subscriptions/listen` stream.
      */
     async #listenForChanges(): Promise<void> {
-        if (this.extension?.listChanged !== true || this.#listening || !this.client) return;
-        try {
-            this.#listening = await this.client.listen({ eventsListChanged: true } as never, { timeout: 15000 });
-        } catch (e) {
-            this.log(`${this.name}: could not listen for changes to its event types (${describeError(e)})`);
+        const client = this.client;
+        if (this.extension?.listChanged !== true || this.#listening || !client) return;
+        const mine = (this.#listening = {});
+        const current = () => this.connected && this.client === client && this.#listening === mine;
+        // Over HTTP the stream can end by itself (a proxy, a restart, a long silence) while the
+        // connection stays in use. The SDK does not ask again, so it is asked again here.
+        for (let wait = RELISTEN_MIN_MS, opened = 0; current(); wait = Math.min(wait * 2, RELISTEN_MAX_MS)) {
+            try {
+                const stream = await client.listen({ eventsListChanged: true } as never, { timeout: 15000 });
+                if (!current()) return void stream.close().catch(() => {});
+                if (opened) await this.#missedChange();
+                opened = Date.now();
+                if ((await stream.closed) === 'local') return;
+                if (Date.now() - opened >= RELISTEN_STEADY_MS) wait = RELISTEN_MIN_MS;
+            } catch (e) {
+                if (!current()) return;
+                // Refused, or never opened: left alone until the event types are listed again.
+                if (!opened || errorCode(e) !== undefined) {
+                    this.#listening = undefined;
+                    this.log(`${this.name}: could not listen for changes to its event types (${describeError(e)})`);
+                    return;
+                }
+            }
+            await new Promise<void>((done) => setTimeout(done, Math.round(wait * (0.5 + Math.random() / 2))).unref());
         }
+    }
+
+    /** After a time without change notices: the event types are listed again only if the first page is no longer what it was. */
+    async #missedChange(): Promise<void> {
+        const before = this.#firstPage;
+        const now = await this.#req('events/list', {}, ListResult).catch(() => undefined);
+        if (now && before !== undefined && before === this.#firstPage && digest(now) !== before) await this.#relist();
     }
 
     /** `notifications/events/list_changed`: read the event types again. */
@@ -518,6 +566,7 @@ export class EventsConnection {
         this.#clearTypes();
         if (!this.declaration) return [];
         this.#next = undefined;
+        this.#later = undefined;
         this.#page = undefined;
         const out = await this.#readPage(++this.#generation);
         void this.#listenForChanges();
@@ -536,38 +585,98 @@ export class EventsConnection {
         return this.#page;
     }
 
-    async #readPage(generation: number, resume?: { cursor?: string; rest?: z.infer<typeof ListResult>; seen: Set<string> }) {
+    /**
+     * The event type by that name, as a saved watch needs it. A type past the pages listed so far is
+     * looked for in the later ones, up to LATER_PAGES of them, without changing the page an agent is
+     * shown or its token. Each page is read once for all watches. Undefined when it is not found.
+     */
+    async find(name: string): Promise<Declared | undefined> {
+        for (;;) {
+            const known = this.knownEventTypes.find((t) => t.name === name);
+            if (known) return known;
+            if (!this.connected) return undefined;
+            if (!this.#later && this.#next) this.#later = { types: new Map(), cursor: this.#next.cursor, rest: this.#next.rest, seen: new Set(this.#next.seen), pages: 0, over: false };
+            const later = this.#later;
+            if (!later) return undefined;
+            const found = later.types.get(name);
+            if (found || later.over) return found;
+            await (later.reading ??= this.#readLater(later).finally(() => (later.reading = undefined)));
+        }
+    }
+
+    async #readLater(later: LaterPages): Promise<void> {
+        const generation = this.#generation;
+        try {
+            const r = later.rest ?? (await this.#listPage(later.cursor));
+            if (generation !== this.#generation) return void (later.over = true);
+            this.publisherAccess?.check();
+            later.rest = undefined;
+            for (const e of r.events) {
+                const type = this.#accept(e);
+                if (type) later.types.set(type.name, { name: type.name, delivery: type.delivery, headers: type.headers });
+            }
+            later.cursor = r.nextCursor;
+            later.over = r.nextCursor === undefined || r.nextCursor.length > 4096 || later.seen.has(r.nextCursor) || ++later.pages >= LATER_PAGES || later.types.size >= LATER_TYPES;
+            if (r.nextCursor !== undefined) later.seen.add(r.nextCursor);
+        } catch (e) {
+            // Not asked for again until the event types are listed anew.
+            later.over = true;
+            this.log(`${this.name}: the later pages of its event types could not be read (${describeError(e)})`);
+        }
+    }
+
+    /** One page of `events/list`. An empty string is a cursor like any other; a server that means the end by it and refuses it has no more pages. */
+    async #listPage(cursor: string | undefined): Promise<ListPage> {
+        try {
+            return (await this.#req('events/list', cursor === undefined ? {} : { cursor }, ListResult)) as ListPage;
+        } catch (e) {
+            if (cursor === '' && errorCode(e) !== undefined) return { events: [] };
+            throw e;
+        }
+    }
+
+    /** An event type as the server lists it, checked and cleaned; undefined when it is left out. */
+    #accept(e: RawEventType): EventType | undefined {
+        const delivery = e.delivery.filter((d): d is DeliveryMode => d === 'poll' || d === 'push' || d === 'webhook');
+        if (this.acceptDelivery && !this.acceptDelivery(delivery)) return undefined;
+        // A name is any text of a reasonable length with no control characters in it.
+        // eslint-disable-next-line no-control-regex
+        if (!delivery.length || typeof e.name !== 'string' || !e.name.length || e.name.length > 128 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(e.name)) return undefined;
+        // Not one that is, or holds, a secret this process knows (a server echoing back its token as a name).
+        if (secrets.scrub(e.name) !== e.name) return undefined;
+        // An event type whose header annotations break the transport's rules is left out (SEP-3415).
+        const scan = scanHeaders(e.inputSchema);
+        if ('invalid' in scan) {
+            this.log(`${this.name}: ${shownEvent(e.name)} is left out because an x-mcp-header annotation in its inputSchema is invalid (${scan.invalid})`);
+            return undefined;
+        }
+        return { name: e.name, description: typeof e.description === 'string' ? secrets.scrub(e.description).slice(0, 2000) : undefined, delivery: [...new Set(delivery)], inputSchema: secrets.scrubDeep(tameSchema(e.inputSchema)), payloadSchema: secrets.scrubDeep(tameSchema(e.payloadSchema)), headers: scan.declarations };
+    }
+
+    async #readPage(generation: number, resume?: { cursor?: string; rest?: ListPage; seen: Set<string> }) {
         const out: EventType[] = [];
         const seen = new Set(resume?.seen);
         let cursor = resume?.cursor, rest = resume?.rest;
         let warning: string | undefined;
         for (let page = 0; page < 20; page++) {
-            const r = rest ?? await this.#req('events/list', cursor ? { cursor } : {}, ListResult);
+            const r = rest ?? await this.#listPage(cursor);
             if (generation !== this.#generation || !this.connected) throw new LocalError('The event catalog changed. List its event types again.');
             this.publisherAccess?.check();
+            if (!resume && page === 0) this.#firstPage = digest(r);
             rest = undefined;
             for (const [index, e] of r.events.entries()) {
-                const delivery = (e.delivery as string[]).filter((d): d is DeliveryMode => d === 'poll' || d === 'push' || d === 'webhook');
-                if (this.acceptDelivery && !this.acceptDelivery(delivery)) continue;
-                // A name is any text of a reasonable length with no control characters in it.
-                // eslint-disable-next-line no-control-regex
-                if (!delivery.length || typeof e.name !== 'string' || !e.name.length || e.name.length > 128 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(e.name)) continue;
-                // Not one that is, or holds, a secret this process knows (a server echoing back its token as a name).
-                if (secrets.scrub(e.name) !== e.name) continue;
-                // An event type whose header annotations break the transport's rules is left out (SEP-3415).
-                const scan = scanHeaders(e.inputSchema);
-                if ('invalid' in scan) {
-                    this.log(`${this.name}: an event type is left out because an x-mcp-header annotation in its inputSchema is invalid (${scan.invalid})`);
-                    continue;
-                }
-                out.push({ name: e.name, description: typeof e.description === 'string' ? secrets.scrub(e.description).slice(0, 2000) : undefined, delivery: [...new Set(delivery)], inputSchema: secrets.scrubDeep(tameSchema(e.inputSchema)), payloadSchema: secrets.scrubDeep(tameSchema(e.payloadSchema)), headers: scan.declarations });
+                const type = this.#accept(e);
+                if (!type || out.some((t) => t.name === type.name)) continue;
+                out.push(type);
                 if (out.length === 200) {
                     if (index + 1 < r.events.length) rest = { events: r.events.slice(index + 1), nextCursor: r.nextCursor };
                     break;
                 }
             }
             cursor = undefined;
-            if (rest || !r.nextCursor) break;
+            if (rest || r.nextCursor === undefined) break;
+            // An empty cursor given again is how some servers say there is no more.
+            if (r.nextCursor === '' && seen.has('')) break;
             if (r.nextCursor.length > 4096 || seen.size >= 512 || seen.has(r.nextCursor)) {
                 warning = 'The server returned a repeated cursor or exceeded the pagination limit.';
                 break;
@@ -576,7 +685,7 @@ export class EventsConnection {
             cursor = r.nextCursor;
             if (out.length === 200) break;
         }
-        this.#next = rest || cursor ? { token: randomUUID(), cursor, rest, seen } : undefined;
+        this.#next = rest || cursor !== undefined ? { token: randomUUID(), cursor, rest, seen } : undefined;
         this.listWarning = warning;
         for (const type of out) if (this.#watchHeaders.has(type.name)) this.#watchHeaders.set(type.name, type.headers);
         if (resume) this.#advance(out);

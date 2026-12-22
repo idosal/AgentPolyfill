@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import httpx
 
-from agentpolyfill_a2a.agent import STRUCTURED, AdapterError, Agent
+from agentpolyfill_a2a.agent import STRUCTURED, AdapterError, Agent, limit_response
 from agentpolyfill_a2a.server import EXT, REV, Adapter
 
 URL = "https://agent.example"
@@ -140,6 +140,64 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(AdapterError, "unconfirmed"):
             await self.call("tasks/update", taskId=first, inputResponses=answers)
         self.assertEqual(len(self.remote.messages), 3)
+
+    async def test_a_reply_the_agent_refused_or_never_got_can_be_sent_again(self):
+        handle = (await self.start())["taskId"]
+        self.remote.ask(1)
+        (key,) = (await self.call("tasks/get", taskId=handle))["inputRequests"]
+        answers = {key: {"action": "accept", "content": {"option": "once"}}}
+        serve = self.remote.http
+
+        def failing(fail):
+            def http(request):
+                if request.method == "POST" and json.loads(request.content)["method"] == "SendMessage":
+                    return fail(request)
+                return serve(request)
+            return http
+
+        def dropped(kind):
+            def fail(request):
+                raise kind("failed", request=request)
+            return fail
+
+        def error(code):
+            return lambda request: httpx.Response(200, json={
+                "jsonrpc": "2.0", "id": json.loads(request.content)["id"], "error": {"code": code, "message": "no"}})
+
+        refused = [dropped(httpx.ConnectError), error(-32600), error(-32602), error(-32004),
+                   *(lambda request, status=status: httpx.Response(status) for status in (401, 403, 429))]
+        for number, fail in enumerate(refused):
+            with self.subTest(refused=number):
+                self.http._transport = httpx.MockTransport(failing(fail))
+                with self.assertRaisesRegex(AdapterError, "did not take this reply"):
+                    await self.call("tasks/update", taskId=handle, inputResponses=answers)
+        self.assertEqual(len(self.remote.messages), 1)
+        self.http._transport = httpx.MockTransport(serve)
+        self.reconnect()
+        await self.call("tasks/update", taskId=handle, inputResponses=answers)
+        await self.call("tasks/update", taskId=handle, inputResponses=answers)
+        self.assertEqual(len(self.remote.messages), 2)
+
+        # The agent may have acted on any of these, so the reply is not sent again.
+        self.http.event_hooks = {"response": [limit_response]}
+        uncertain = [dropped(httpx.ReadTimeout), dropped(httpx.ConnectTimeout), dropped(httpx.ReadError),
+                     dropped(httpx.RemoteProtocolError), error(-32603), error(-32006), error(-32099),
+                     lambda request: httpx.Response(200, text="not JSON"),
+                     lambda request: httpx.Response(200, headers={"content-length": "9" * 9}),
+                     *(lambda request, status=status: httpx.Response(status) for status in (500, 502, 503, 504))]
+        for number, fail in enumerate(uncertain, 2):
+            self.remote.ask(number)
+            (key,) = (await self.call("tasks/get", taskId=handle))["inputRequests"]
+            answers = {key: {"action": "accept", "content": {"option": "once"}}}
+            with self.subTest(uncertain=number - 2):
+                self.http._transport = httpx.MockTransport(failing(fail))
+                with self.assertRaises(Exception) as failed:
+                    await self.call("tasks/update", taskId=handle, inputResponses=answers)
+                self.assertNotIn("did not take", str(failed.exception))
+                self.http._transport = httpx.MockTransport(serve)
+                with self.assertRaisesRegex(AdapterError, "unconfirmed"):
+                    await self.call("tasks/update", taskId=handle, inputResponses=answers)
+                self.assertEqual(len(self.remote.messages), 2)
 
     async def test_two_questions_replay_and_artifact(self):
         created = await self.start()

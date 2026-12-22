@@ -69,8 +69,8 @@ const discover = (): Promise<void> =>
                 try {
                     await c.connect(timeout);
                 } catch {
-                    if (retry) defer();
-                    unavailable.push({ name, why: c.needsSignIn ? (c.error ?? 'needs sign-in') : `could not connect (${c.error ?? 'no answer'})` });
+                    defer(undefined, true);
+                    unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
                     log(`${name}: not connected: ${c.error}`);
                     return;
                 }
@@ -88,9 +88,10 @@ const discover = (): Promise<void> =>
                     await c.list();
                     if (stopping || withdrawn.has(name)) return c.close();
                     connections.set(name, c);
+                    for (const s of sessions.values()) s.manager.resume(name);
                     log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                 } catch (e) {
-                    if (retry) defer();
+                    defer(undefined, true);
                     unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                     await c.close();
                 }
@@ -263,7 +264,10 @@ bridge.onClose = () => void stop();
 // Orphaned: whoever started this is gone, and stdin may not say so.
 const parent = process.ppid;
 const tick = setInterval(() => {
-    if (process.ppid !== parent) void stop();
+    if (process.ppid !== parent) return void stop();
+    // Another helper may still have held a session's watches when this one first looked.
+    for (const s of sessions.values()) if (!s.manager.owner && s.start()) log(`[${s.id.slice(1, 9)}] the helper that ran this session's watches has gone; this one runs them now`);
+    rechecks.revisit(new Set([...sessions.values()].flatMap((s) => s.manager.waitingFor)));
 }, 5000);
 tick.unref();
 

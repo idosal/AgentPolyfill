@@ -30,7 +30,10 @@ export const MAX_ARGS = 400;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOOL_NAME = /^[A-Za-z0-9_.\/-]{1,128}$/;
 
-export type Settings = Pick<AppOptions, 'downloads' | 'allowed' | 'limits'>;
+/** `childEnv` and `connectTimeoutMs` say how a server is reached, as the call itself does. A ticket isn't for them. */
+export type Settings = Pick<AppOptions, 'downloads' | 'allowed' | 'limits' | 'childEnv' | 'connectTimeoutMs'>;
+/** Antigravity stops the hook after 30 seconds (plugin/hooks.json), which leaves the call without a question. */
+const HOOK_CONNECT_MS = 20_000;
 
 /** The settings as plain values, the same each time they are the same: what is compared, and what a ticket is for. */
 export const settingsKey = (s: Settings) => ({ downloads: s.downloads, allowed: s.allowed ? [...s.allowed].sort() : null, limits: s.limits ?? LIMITS });
@@ -97,8 +100,8 @@ export async function review(args: Json, table: ServerTable, settings: Settings,
     try {
         if (!mayContainHandle(args.arguments)) return { ...initial, binding: '', args };
         const server = String(args.server), tool = String(args.tool);
-        connection = new FilesConnection(server, table.servers[server]!, { name: 'files-approval', version: '1' });
-        await connection.connect(10000);
+        connection = new FilesConnection(server, table.servers[server]!, { name: 'files-approval', version: '1' }, settings.childEnv);
+        await connection.connect(Math.min(settings.connectTimeoutMs ?? 10000, HOOK_CONNECT_MS));
         const offer = connection.offer;
         const definition = (await connection.listTools()).find(t => t.name === tool);
         if (!offer.offered || !definition) return { deny: 'The file tool is unavailable.' };

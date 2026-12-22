@@ -20,6 +20,8 @@ export const BUNDLE = join(ROOT, 'plugin', 'extensions', 'mcp-events', 'extensio
 export const SOURCE = join(ROOT, 'src', 'extension.ts');
 export const FIXTURE = join(ROOT, '..', 'claude-code', 'test', 'fixture-events-server.ts');
 const REGISTER = join(ROOT, 'test', 'fake-sdk', 'register.mjs');
+/** A clock a minute ahead while TEST_LATER is there (../claude-code/test/later.cjs). */
+export const LATER = `--require=${JSON.stringify(join(ROOT, '..', 'claude-code', 'test', 'later.cjs'))}`;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // Every folder made here is removed when the test process ends, failed or not.

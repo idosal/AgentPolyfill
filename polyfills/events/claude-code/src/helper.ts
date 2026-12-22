@@ -469,8 +469,8 @@ void Promise.all(
         try {
             await c.connect(timeout);
         } catch {
-            if (retry) defer();
-            if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
+            defer(undefined, true);
+            unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
             log(`${name}: not connected: ${c.error}`);
             return;
         }
@@ -494,7 +494,7 @@ void Promise.all(
             c.onListChanged = () => catalogSent && sendCatalog();
             log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard, which is used unless MCP_EVENTS_PRE_STANDARD=off' : ''})`);
         } catch (e) {
-            if (retry) defer();
+            defer(undefined, true);
             unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
             await c.close();
         }
@@ -526,6 +526,7 @@ tick = setInterval(() => {
         log("the session that ran this project's watches has gone; this one runs them now");
         sendCatalog();
     }
+    rechecks.revisit(manager.waitingFor);
     // Nothing offers events, nothing is watched, nothing waits to be shown, and nobody has asked for a
     // while: stand by. The hooks module starts this again when a tool is called.
     const watched = manager.watches.filter((w) => w.status !== 'ended').length;

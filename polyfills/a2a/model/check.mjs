@@ -6,4 +6,5 @@ runChecks(import.meta.dirname, [
   ["deduplicating.cfg", "A2AReplay.tla", "holds"],
   ["no-id.cfg", "A2AReplay.tla", "NoWrongQuestion"],
   ["no-remote-dedup.cfg", "A2AReplay.tla", "AtMostOneEffect"],
+  ["release-uncertain.cfg", "A2AReplay.tla", "AtMostOneEffect"],
 ]);

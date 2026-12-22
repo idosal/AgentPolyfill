@@ -188,8 +188,8 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                     try {
                         await c.connect(timeout);
                     } catch {
-                        if (retry) defer();
-                        if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
+                        defer(undefined, true);
+                        unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
                         log(`${name}: not connected: ${c.error}`);
                         return;
                     }
@@ -207,9 +207,10 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                         remember(key, true);
                         if (stopping) return c.close();
                         connections.set(name, c);
+                        if (retry) s?.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
-                        if (retry) defer();
+                        defer(undefined, true);
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
@@ -399,6 +400,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
             // Orphaned: the Copilot that started this is gone, and nobody will send SIGTERM.
             if (!alive(parent)) return void stop().then(() => process.exit(0));
             if (s && !s.manager.owner && s.start()) log(`[${s.id.slice(0, 8)}] the process that ran this session's watches has gone; this one runs them now`);
+            if (s && discovered) rechecks.revisit(s.manager.waitingFor);
             if (++ticks % 6 === 0) void reconcile().catch(() => {});
         } catch (e) {
             // A file the claim needs could not be read or written: tried again at the next tick.

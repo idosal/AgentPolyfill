@@ -1,14 +1,13 @@
 ---
-description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install and search approval for the full plugin, and discovery on sites named by a plugin that carries ARD.
+description: Find MCP servers by domain, or by task through a registry you approve, with Agentic Resource Discovery (ARD v1.0). Install steps for each host.
 ---
 
 # ARD discovery
 
 `ard-discovery` adds the consumer side of
 [Agentic Resource Discovery](https://github.com/ards-project/ard-spec) (ARD)
-for MCP servers. ARD is a draft ("Proposal") published by the ards-project
-on GitHub. It is not an MCP specification, and it can still change. The
-plugin finds servers in two ways:
+for MCP servers. ARD is published by the ards-project on GitHub and is not an
+MCP specification. The plugin finds servers in two ways:
 
 - **By domain.** It reads a domain's `/.well-known/ard.json` and the `rel="ard"`
   links on its pages, beside the AI Catalog.
@@ -69,8 +68,9 @@ In Muse Code and Grok Bot there is no registry search, so no query is sent.
 
 :::
 
-It implements ARD v0.91 at commit `f073b1ea9b`: §5.1 (domain discovery), §5.3
-(registry search) and Appendix B (error codes), for MCP Server Cards only.
+It implements ARD v1.0 at commit `26273d71ca`: §4 (entries and versions), §5.1
+(domain discovery), §5.3 (registry search) and Appendix B (error codes), for MCP
+Server Cards only.
 
 ## Install
 
@@ -100,8 +100,7 @@ agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/a
 ```
 
 ```bash [Copilot CLI]
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install ard-discovery@agent-polyfill
 ```
 
@@ -573,5 +572,5 @@ its card. No live registry search or upstream ARD conformance run is claimed.
 
 On GitHub, in [`polyfills/ard/claude-code`](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/ard/claude-code):
 the full [`README.md`](https://github.com/idosal/AgentPolyfill/blob/main/polyfills/ard/claude-code/README.md),
-with one row for each rule ARD v0.91 puts on a consumer of MCP Server Cards and
+with one row for each rule ARD v1.0 puts on a consumer of MCP Server Cards and
 the test that covers it, test results and interoperability notes.

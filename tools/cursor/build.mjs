@@ -33,6 +33,6 @@ for (const extension of ['skills', 'tasks', 'events', 'files', 'server-cards', '
     }))
     const settings = ['ard', 'server-cards'].includes(extension)
         ? { lists: { origins: { max: 64, kind: 'origin' } }, required: ['origins'] } : undefined
-    const manifest = { extension, host: 'cursor', version: '0.1.0', folder, files, entry: {}, settings }
+    const manifest = { extension, host: 'cursor', version: '0.1.1', folder, files, entry: {}, settings }
     write(join(adapter, 'bundle-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 }

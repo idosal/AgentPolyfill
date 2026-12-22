@@ -86,6 +86,6 @@ test('the complete runtime import graph contains only the lookup, checks and pre
     platform: 'node', format: 'esm', metafile: true, write: false })
   const shared = '../claude-code/mod/hooks/'
   assert.deepEqual(Object.keys(metafile.inputs).sort(), ['src/scoped/tools.ts',
-    ...['card', 'configure', 'discover', 'format', 'http', 'scoped/describe', 'sha256'].map(name => `${shared}${name}.ts`)].sort())
+    ...['card', 'configure', 'discover', 'format', 'http', 'scoped/describe', 'sha256', 'versions'].map(name => `${shared}${name}.ts`)].sort())
   assert.deepEqual(Object.values(metafile.outputs).flatMap(out => out.imports), [])
 })

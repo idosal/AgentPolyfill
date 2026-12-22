@@ -107,11 +107,11 @@ export function createScopedDescribe({ origins, hostName, addCommand }: ScopedOp
     const count = result.servers.filter(s => s.card).length
     lines.push(`MCP servers listed: ${result.servers.length} (${count} with a valid Server Card). Server Cards are advisory.`)
     result.servers.forEach((server, i) => {
-      lines.push('', formatServer(server, i + 1))
+      lines.push('', formatServer(server, i + 1, hostName))
       const card = server.card
       if (!card) return
       card.remotes?.forEach((remote, index) => {
-        const planned = planAdd(card, index, {}, undefined, 'local', server.isLocal)
+        const planned = planAdd(card, index, {}, undefined, 'local', server.isLocal, hostName)
         const label = `${hostName} add command for remote #${index}`
         if ('plan' in planned) {
           const command = addCommand(planned.plan, remote)

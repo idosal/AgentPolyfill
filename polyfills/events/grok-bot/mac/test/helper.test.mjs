@@ -275,6 +275,26 @@ test('a backlog comes a page at a time, none dropped', async (t) => {
     assert.equal(ids.size, 180);
 });
 
+test('events the server no longer had are said to be missing, and an answer without a cursor leaves no position', async (t) => {
+    const x = setup(t);
+    x.hub.watches.push(watch(x.pub.resource, 'gap'));
+    await connect(x.d, HUB, CODE);
+    const w = new Watcher(x.d);
+    await w.round();
+    await w.round();
+    assert.deepEqual(x.hub.results, [{ watch: 'w-gap', events: [], cursor: 'g1' }, { watch: 'w-gap', events: [], cursor: null, skipped: true }]);
+});
+
+test('an event type past the first page of the list is watched', async (t) => {
+    const x = setup(t);
+    x.pub.pages = true;
+    x.hub.watches.push(watch(x.pub.resource));
+    await connect(x.d, HUB, CODE);
+    assert.equal(x.hub.servers[0].more, true, 'the cloud is told that the list goes on');
+    await new Watcher(x.d).round();
+    assert.deepEqual(x.hub.results, [{ watch: 'w-job-1', events: [], cursor: 'RUNNING' }]);
+});
+
 test('asks for what the server wants, or for nothing when it names no permissions', async (t) => {
     const a = setup(t, { scopeInChallenge: 'jobs' });
     await connect(a.d, HUB, CODE);

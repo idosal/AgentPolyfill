@@ -2,13 +2,15 @@
 //
 // One file per session (`<base>/threads/<id>/tasks.json`), private to the user (0700 folders, 0600
 // files), written whole to a temporary file and renamed into place, so a crash never leaves half
-// of it. A task is known to the model by a local id of this plugin's (`t-` and six hex digits);
+// of it. Several windows can write one session's file, so each change is made to what the file holds
+// then, with the others kept out. A task is known to the model by a local id of this plugin's (`t-` and six hex digits);
 // the server's taskId never reaches the model or a wake line.
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Identity } from './identity.ts';
+import { claimSessionOwner, withStoreLock } from './owner.ts';
 import type { InputRequest, TaskStatus } from './protocol.ts';
 
 /** What became of a task, as this client sees it. */
@@ -105,10 +107,12 @@ const storeFile = (dir: string, identity?: Identity) => join(dir, pathComponent(
 export class TaskStore {
     readonly dir: string;
     readonly #file: string;
+    readonly #identity?: Identity;
     #data: File;
 
     constructor(base: string, thread: string, identity?: Identity) {
         const root = sessionsRoot(base, identity);
+        this.#identity = identity;
         this.dir = join(root, thread);
         this.#file = storeFile(this.dir, identity);
         // Each folder on the way private, an existing one too.
@@ -148,13 +152,34 @@ export class TaskStore {
         }
     }
 
+    /** Changes what the file holds now, with every other process kept out until it is saved. */
+    #edit<T>(change: () => T): T {
+        if (!existsSync(this.dir)) private0700(this.dir);
+        return withStoreLock(this.dir, () => {
+            this.reload();
+            return change();
+        });
+    }
+
     add(t: TaskRecord): void {
-        this.#data.tasks.push(t);
-        this.save();
+        this.#edit(() => {
+            this.#data.tasks.push(t);
+            this.save();
+        });
+    }
+
+    /** Lets something else write the file, with every other process kept out, and reads what it left. */
+    replacedBy(write: () => void): void {
+        withStoreLock(this.dir, write);
+        this.reload();
     }
 
     /** Applies a change to one task and saves. */
     update(id: string, change: (t: TaskRecord) => void): TaskRecord | undefined {
+        return this.#edit(() => this.#update(id, change));
+    }
+
+    #update(id: string, change: (t: TaskRecord) => void): TaskRecord | undefined {
         const t = this.get(id);
         if (!t) return undefined;
         change(t);
@@ -171,13 +196,15 @@ export class TaskStore {
     }
 
     recordWake(at = Date.now()): void {
-        this.#data.wakes = [...this.wakes(at), at];
-        this.save(at);
+        this.#edit(() => {
+            this.#data.wakes = [...this.wakes(at), at];
+            this.save(at);
+        });
     }
 
     save(now = Date.now()): void {
         // Finished tasks are let go after a week.
-        this.#data.tasks = this.#data.tasks.filter((t) => t.outcome === 'open' || now - Date.parse(t.checkedAt ?? t.startedAt) < KEEP_FINISHED_MS);
+        this.#data.tasks = this.#data.tasks.filter((t) => kept(t, now));
         this.#data.wakes = (this.#data.wakes ?? []).filter((x) => now - x < 3600 * 1000);
         const tmp = `${this.#file}.${process.pid}.tmp`;
         writeFileSync(tmp, JSON.stringify(this.#data, null, 1), { mode: 0o600 });
@@ -191,10 +218,19 @@ export class TaskStore {
     /** Whether nothing is left here and the session hasn't been heard from in two weeks. */
     idle(now = Date.now()): boolean {
         if (this.#data.tasks.length) return false;
-        try {
-            return now - statSync(this.#file).mtimeMs > KEEP_IDLE_SESSION_MS;
-        } catch {
-            return true;
-        }
+        return now - statSync(existsSync(this.#file) ? this.#file : this.dir).mtimeMs > KEEP_IDLE_SESSION_MS;
+    }
+
+    /** Lets go what is past its time: finished tasks, and the folder of an idle session that no window holds. */
+    prune(now = Date.now()): void {
+        if (!this.#data.tasks.every((t) => kept(t, now))) this.#edit(() => this.save(now));
+        if (!this.idle(now)) return;
+        const release = claimSessionOwner(this.dir, this.#identity);
+        if (!release) return;
+        this.reload();
+        if (this.idle(now)) rmSync(this.dir, { recursive: true, force: true });
+        else release();
     }
 }
+
+const kept = (t: TaskRecord, now: number) => t.outcome === 'open' || now - Date.parse(t.checkedAt ?? t.startedAt) < KEEP_FINISHED_MS;

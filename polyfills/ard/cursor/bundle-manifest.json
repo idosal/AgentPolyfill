@@ -1,13 +1,13 @@
 {
   "extension": "ard",
   "host": "cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "lib/agentpolyfill/ard",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "194df34e6af49f85dffd2058d86cb8a6876f940286b7513661f3705ea8f51028"
+      "sha256": "7f377cbba031028bb2a7b884a0ee4215ff94a30f6999e797b0b160137737bf51"
     },
     {
       "from": "LICENSE",

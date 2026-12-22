@@ -63,7 +63,7 @@ R12 is the one MUST that is neither met nor a limit of the host; see the row.
 | R34 | 781 | View MUST declare all display modes it supports | view | n/a | Binds the view (the app). |
 | R35 | 782 | View MUST check if the requested mode is in `availableDisplayModes` | view | n/a | Binds the view (the app). |
 | R36 | 783 | View MUST handle the response mode differing from the requested mode. | view | n/a | Binds the view (the app). |
-| R37 | 786 | Host MUST NOT switch the View to a display mode that does not appear in its `appCapabilities.availableDisplayModes`, if set. | host | met (no test) | Checked in host.ts and again in the mod (and the header offers only declared modes). The test covers the modes an app declares, not a refused one. |
+| R37 | 786 | Host MUST NOT switch the View to a display mode that does not appear in its `appCapabilities.availableDisplayModes`, if set. | host | met | Checked in host.ts and again in the mod (and the header offers only declared modes). A container that asks for a mode the app leaves out shows it inline (test: host-context.test.mjs in the Pi form, which runs the same host.ts). |
 | R38 | 787 | Host MUST return the resulting mode (whether updated or not) | host | met | Test: an app can ask to fill the terminal, move to a pane, and come back |
 | R39 | 788 | If the requested mode is not available, Host SHOULD return the current display mode | host | met (no test) |  |
 | R40 | 789 | Host MAY decline display mode requests from Views that did not declare said modes | host | n/a (MAY, not taken up) |  |

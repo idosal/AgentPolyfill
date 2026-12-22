@@ -3,10 +3,12 @@ import './bundle-kit-cases.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, test } from 'node:test';
+import { describe, test, type TestContext } from 'node:test';
+import { EventsConnection, type Occurrence } from '../../core/src/events-client.ts';
 import { sessionDir } from '../../core/src/store.ts';
 import { askTyped, confirmationKey, confirmFromPrompt, monitorDecision, monitorStarted } from '../src/muse-confirm.ts';
 
@@ -14,6 +16,7 @@ import { WAKE_HEADER as CODEX_WAKE_HEADER } from '../../codex/src/threads.ts';
 import { FIXTURE, Helper, sleep, temp, waitFor } from '../../codex/test/harness.ts';
 import { availablePublishers } from '../src/publisher-access.ts';
 import { museWatchQuestion, readMuseServers } from '../src/muse.ts';
+import { nextOccurrence } from '../src/poll.ts';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const HELPER = join(ROOT, 'plugin/dist/inbox.mjs');
@@ -131,7 +134,107 @@ async function watchActive(h: Helper, w: World, args: Record<string, unknown> = 
     return id;
 }
 
+describe('waiting for the next event', () => {
+    type Page = { events: Occurrence[]; cursor?: string | null; hasMore?: boolean };
+    const at = (eventId: string, ms: number): Occurrence => ({ eventId, name: 'ticket.created', timestamp: new Date(Date.now() + ms).toISOString(), data: {} });
+    /** What a stand-in publisher answers each poll with, in order; the cursors it was sent. */
+    function publisher(t: TestContext, answers: (() => Page)[]) {
+        const cursors: (string | null)[] = [];
+        const wire = EventsConnection.prototype;
+        // A test may call this more than once: mocks stacked on each other are not all undone at its end.
+        t.mock.restoreAll();
+        t.mock.method(wire, 'connect', async () => {});
+        t.mock.method(wire, 'close', async () => {});
+        t.mock.method(wire, 'list', async () => [{ name: 'ticket.created', delivery: ['poll'], headers: [] }]);
+        t.mock.method(wire, 'poll', async (p: { cursor: string | null }) => {
+            cursors.push(p.cursor);
+            return answers.shift()!();
+        });
+        return cursors;
+    }
+    const next = () => nextOccurrence('https://publisher.example/mcp', 'tickets', 'ticket.created', AbortSignal.timeout(20000));
+    const fails = (as: { code?: number; status?: number }) => () => {
+        throw Object.assign(new Error('refused'), as);
+    };
+
+    test("it is taken when the publisher's clock is behind; what the publisher replays first is not", async t => {
+        const cursors = publisher(t, [
+            () => ({ events: [at('old-1', -90000)], cursor: 'c1', hasMore: true }),
+            () => ({ events: [at('old-2', -60000)], cursor: 'c2', hasMore: false }),
+            () => ({ events: [at('new', -30000)], cursor: 'c3' })
+        ]);
+        assert.equal((await next())?.eventId, 'new');
+        assert.deepEqual(cursors, [null, 'c1', 'c2']);
+    });
+
+    test('a poll that fails is made again from the same cursor; one the publisher refuses ends the wait', async t => {
+        const cursors = publisher(t, [() => ({ events: [], cursor: 'c1' }), fails({ status: 503 }), () => ({ events: [at('new', 0)], cursor: 'c2' })]);
+        assert.equal((await next())?.eventId, 'new');
+        assert.deepEqual(cursors, [null, 'c1', 'c1']);
+        for (const as of [{ code: -32023 }, { code: -32024 }, { status: 401 }]) {
+            const refused = publisher(t, [() => ({ events: [], cursor: 'c1' }), fails(as)]);
+            await assert.rejects(next(), /refused/);
+            assert.equal(refused.length, 2);
+        }
+    });
+});
+
+describe('a publisher the wait must not give up on', () => {
+    type Answer = { events: Occurrence[]; cursor?: string | null; hasMore?: boolean };
+    const at = (eventId: string, ms: number): Occurrence => ({ eventId, name: 'ticket.created', timestamp: new Date(Date.now() + ms).toISOString(), data: {} });
+    async function serve(t: TestContext, answers: Answer[], types = [['ticket.created']]) {
+        const cursors: unknown[] = [];
+        const http = createServer(async (req, res) => {
+            let raw = '';
+            for await (const c of req) raw += c;
+            const { id, method, params = {} } = JSON.parse(raw || '{}') as { id?: number; method?: string; params?: { cursor?: string | null } };
+            if (id === undefined) return void res.writeHead(202).end();
+            const page = Number(params.cursor ?? 0);
+            const result = method === 'events/list' ? { events: types[page]!.map(name => ({ name, delivery: ['poll'] })), ...(types[page + 1] && { nextCursor: String(page + 1) }) }
+                : method === 'events/poll' ? (cursors.push(params.cursor), { nextPollMs: 1000, ...answers[Math.min(cursors.length, answers.length) - 1]! })
+                : { supportedVersions: ['2026-07-28'], capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }, ttlMs: 0, cacheScope: 'private' };
+            res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result: { resultType: 'complete', ...result } }));
+        });
+        await new Promise<void>(done => http.listen(0, '127.0.0.1', done));
+        t.after(() => { http.closeAllConnections(); http.close(); });
+        const url = `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp`;
+        return { cursors, next: () => nextOccurrence(url, 'tickets', 'ticket.created', AbortSignal.timeout(15000)) };
+    }
+
+    test('one whose events have no position is asked from now on each time, and an old event given again is not taken as new', async t => {
+        const p = await serve(t, [{ events: [at('old', -60000)], cursor: null }, { events: [at('old', -60000)] }, { events: [at('new', -30000)], cursor: null }]);
+        assert.equal((await p.next())?.eventId, 'new');
+        assert.deepEqual(p.cursors, [null, null, null]);
+    });
+
+    test('one that says more is waiting is asked again at once', async t => {
+        const p = await serve(t, [...[1, 2, 3, 4, 5].map(n => ({ events: [at(`old-${n}`, -60000)], cursor: `c${n}`, hasMore: true })), { events: [at('new', 60000)], cursor: 'c6' }]);
+        const started = Date.now();
+        assert.equal((await p.next())?.eventId, 'new');
+        assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
+    });
+
+    test('one that lists the event past its first page is polled for it', async t => {
+        const p = await serve(t, [{ events: [at('new', 60000)], cursor: 'c1' }], [Array.from({ length: 200 }, (_, i) => `filler.${i}`), ['ticket.created']]);
+        assert.equal((await p.next())?.eventId, 'new');
+    });
+});
+
 describe('the helper in Muse', () => {
+    test('a watch asked for right after its server went away is looked up on a new connection', async () => {
+        const w = museWorld();
+        const h = await startMuse(w.env());
+        try {
+            assert.match((await call(h, 'list_event_types')).text, /ticket\.created/);
+            for (const pid of spawnSync('pgrep', ['-P', String(h.child.pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)) process.kill(Number(pid));
+            await sleep(500);
+            await watchActive(h, w);
+        } finally {
+            await h.stop();
+            rmSync(w.dir, { recursive: true, force: true });
+        }
+    });
+
     test('with no connection chosen, every Muse connection is used; naming some limits it to those', async () => {
         const w = museWorld({}, null);
         try {
@@ -270,6 +373,31 @@ describe('the helper in Muse', () => {
             await waitFor(() => w.stored('T-9'), 15000, 'the second event in the store');
             await h.stop();
             assert.match(JSON.parse(w.say('the next run').out).hookSpecificOutput.additionalContext, /1 new event \[event e2;/);
+        } finally {
+            await h.stop();
+            rmSync(w.dir, { recursive: true, force: true });
+        }
+    });
+
+    for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = museWorld();
+        const on = join(w.dir, 'upstream.jsonl.on');
+        writeFileSync(on, '');
+        museSettings(w.dir, { tickets: { type: 'stdio', command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_UPSTREAM: join(w.dir, 'upstream.jsonl'), FIXTURE_LATE: down ? 'down' : '1' } } });
+        const env = w.env({ NODE_OPTIONS: '--require=' + JSON.stringify(join(ROOT, '../claude-code/test/later.cjs')), TEST_LATER: on });
+        let h = await startMuse(env);
+        try {
+            await watchActive(h, w);
+            await h.stop();
+            rmSync(on);
+            h = await startMuse(env);
+            await waitFor(async () => /not available in this session/.test((await call(h, 'list_watches')).text), 15000, 'the watch without its server');
+            if (down) assert.match((await call(h, 'list_event_types')).text, /"unavailable": \[\s*\{\s*"name": "tickets"/);
+            writeFileSync(on, '');
+            if (!down) await call(h, 'list_event_types');
+            await waitFor(async () => /"status": "active"/.test((await call(h, 'list_watches')).text), 15000, 'the watch to run again');
+            w.emit('ticket.created', { id: 'T-5' });
+            await waitFor(() => w.stored('T-5'), 15000, 'the event in the store');
         } finally {
             await h.stop();
             rmSync(w.dir, { recursive: true, force: true });

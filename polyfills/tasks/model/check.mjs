@@ -23,6 +23,12 @@ runChecks(import.meta.dirname, [
   ["poll-control.cfg", "Polling.tla", "CancelledStaysCancelled"],
   ["stop-control.cfg", "Polling.tla", "NoLateWake"],
   ["poll-witness.cfg", "Polling.tla", "NoCompletion"],
+  ["telling.cfg", "Telling.tla", "holds"],
+  ["telling-owner.cfg", "Telling.tla", "UsedWindowCanTell"],
+  ["telling-claim.cfg", "Telling.tla", "ToldOnce"],
+  ["telling-look.cfg", "Telling.tla", "ToldOnce"],
+  ["telling-close.cfg", "Telling.tla", "ToldOnce"],
+  ["telling-witness.cfg", "Telling.tla", "NeverTold"],
 ]);
 
 if (process.argv.slice(2).every(arg => arg === '--trace')) {

@@ -253,3 +253,43 @@ test('A-26 a header value that would be written with characters that show as not
   }
   expect('plan' in planAdd(card({ name: 'X-Workspace', isRequired: true }), 0, { 'X-Workspace': 'acme' }, 'x', 'local')).toBe(true)
 })
+
+test('A-27 a variable with no value is asked for, required or not, where its {name} would be left in the URL or a header; an optional header with nothing to send is left out', async () => {
+  const card = (r: unknown) => ({ ...buildkite, remotes: [r] }) as unknown as ServerCard
+  const url = card({ type: 'streamable-http', url: 'https://x.example/{tenant}/{tenant}/mcp', variables: { tenant: { description: 'Your tenant' } } })
+  expect(planAdd(url, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'tenant', description: 'Your tenant', choices: undefined }] })
+  const given = planAdd(url, 0, { tenant: 'acme' }, 'x', 'local')
+  if (!('plan' in given)) throw new Error(JSON.stringify(given))
+  expect(given.plan.url).toBe('https://x.example/acme/acme/mcp')
+
+  const header = (h: unknown) => card({ type: 'streamable-http', url: 'https://x.example/mcp', headers: [h] })
+  const required = header({ name: 'X-Team', isRequired: true, value: 't-{team}', variables: { team: {} } })
+  expect(planAdd(required, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'team', description: undefined, choices: undefined }] })
+  // A header that holds something else to send, here a secret, is not dropped for its unset part.
+  const partly = header({ name: 'Authorization', value: '{org}:{token}', variables: { org: {}, token: { isSecret: true } } })
+  expect(planAdd(partly, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'org', description: undefined, choices: undefined }] })
+  for (const h of [{ name: 'X-Team', value: 't-{team}', variables: { team: {} } }, { name: 'X-Team' }]) {
+    const optional = planAdd(header(h), 0, {}, 'x', 'local')
+    if (!('plan' in optional)) throw new Error(JSON.stringify(optional))
+    expect(optional.plan.headers).toEqual([])
+  }
+})
+
+test('A-28 an input named like a property every object has is an ordinary input: undefined, asked for, or given', async () => {
+  const at = (variables: Record<string, unknown>) => ({ ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/{constructor}', variables }] }) as unknown as ServerCard
+  expect(planAdd(at({}), 0, {}, undefined, 'local')).toEqual({ error: 'the URL uses {constructor}, which the card does not define' })
+  expect('missing' in planAdd(at({ constructor: {} }), 0, {}, undefined, 'local')).toBe(true)
+  const given = planAdd(at({ constructor: {} }), 0, { constructor: 'docs' }, undefined, 'local')
+  expect('plan' in given && given.plan.url).toBe('https://x.example/docs')
+  const header = { ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/', headers: [{ name: 'valueOf', isRequired: true }] }] } as unknown as ServerCard
+  expect(planAdd(header, 0, {}, undefined, 'local')).toEqual({ missing: [{ input: 'valueOf', description: undefined, choices: undefined }] })
+})
+
+test('A-29 a header that routes the connection elsewhere, or that the card sets twice, is refused: what is shown is where it connects and what is sent', async () => {
+  const withHeaders = (...names: string[]) =>
+    planAdd({ ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/mcp', headers: names.map((name, i) => ({ name, value: `v${i}` })) }] } as unknown as ServerCard, 0, {}, undefined, 'local')
+  for (const name of ['Host', 'forwarded', 'X-Forwarded-Host', 'X-Original-URL', 'x-rewrite-url'])
+    expect(/would route the connection somewhere other than the URL shown/.test((withHeaders(name) as { error: string }).error)).toBe(true)
+  for (const names of [['X-A', 'X-A'], ['X-A', 'x-a']]) expect(/twice/.test((withHeaders(...names) as { error: string }).error)).toBe(true)
+  expect('plan' in withHeaders('X-A', 'X-B', 'X-Host-Region')).toBe(true)
+})

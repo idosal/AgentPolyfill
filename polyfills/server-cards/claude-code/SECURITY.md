@@ -121,7 +121,9 @@ time.
 - **Headers:** header names and values are checked for line breaks. A value
   that would be written, from the card or given, is refused if it holds a
   character that shows as nothing, so the value written is the one you were
-  asked about.
+  asked about. A remote that sets a header proxies route by (`Host`,
+  `Forwarded` and the `X-Forwarded-*` ones among them), or sets one header
+  twice, is refused.
 
 ### Secrets
 

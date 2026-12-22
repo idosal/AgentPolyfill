@@ -582,7 +582,9 @@ an IDE. If you try it there, an issue saying how it went is welcome.
   configuration are removed from it.
 - `claude --debug` shows the hooks module's side.
 - If a server adds Events support, list event types again after one minute.
-  The delay increases after repeated misses, up to five minutes.
+  The delay increases after repeated misses, up to five minutes. While a
+  saved watch waits for a server, the helper looks for it again by itself, at
+  the same intervals.
 
 For bugs and questions, [open an issue](https://github.com/idosal/AgentPolyfill/issues)
 that names `mcp-events`, with your Claude Code version, your operating system

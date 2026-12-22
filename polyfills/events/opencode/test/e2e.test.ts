@@ -163,6 +163,14 @@ describe('mcp-events across an OpenCode restart', () => {
         const wakes = (await world.messages(session)).filter((m) => m.type === 'synthetic' && textOf(m).includes('[mcp-events]'));
         assert.equal(wakes.length, 1);
     });
+
+    test('a session deleted while it watches is not tried again', async () => {
+        await world.api('DELETE', `/api/session/${session}`);
+        emit('ticket.created', { title: 'Too late' });
+        const log = () => readFileSync(`${world.home}/.local/share/opencode/mcp-events/mcp-events.log`, 'utf8');
+        const failed = await waitFor(() => /(OpenCode (no longer|did not take).*)/.exec(log())?.[1], 15000, 'the refused wake');
+        assert.match(failed, /no longer has this session; not trying to wake this session again/);
+    });
 });
 
 describe('mcp-events by webhook, inside OpenCode', () => {

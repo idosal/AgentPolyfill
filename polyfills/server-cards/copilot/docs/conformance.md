@@ -16,7 +16,7 @@ The full [client rules table](../../claude-code/README.md#client-rules) gives
 the source and tests for D-1 to D-9, V-1 to V-3, C-1 to C-3, S-1 to S-6 and
 I-1 to I-4. Those shared rules carry over because the Copilot plugin bundles
 the same card, discovery, cache, configuration, formatting and offer modules,
-and runs the same 90 rule tests against its committed
+and runs the same 99 rule tests against its committed
 [`plugin/dist/server.mjs`](../plugin/dist/server.mjs).
 [`build.mjs`](../build.mjs) builds those tests against that bundle. This
 keeps the shared table's limits too: S-3 is not met.
@@ -75,10 +75,10 @@ npm ci
 npm test
 ```
 
-`npm test` runs **114 tests**. They need loopback access for their local web
+`npm test` runs **140 tests**. They need loopback access for their local web
 server.
 
-- **90 shared rule tests:** `card`, `configure`, `discover`, `format` and
+- **99 shared rule tests:** `card`, `configure`, `discover`, `format` and
   `offer` from [`claude-code/mod/tests`](../../claude-code/mod/tests),
   against the committed bundle.
 - **10 plan tests:** C-1 to C-10, the Copilot plan, its command line, and which `copilot` is run.
@@ -87,6 +87,8 @@ server.
   does, and a web on 127.0.0.1.
 - **2 bundle tests:** the committed bundle is what the sources build, and the
   installed folder holds what the manifest names.
+- **17 tests of copies** bundled in another plugin, in
+  [`bundled.test.ts`](../test/bundled.test.ts).
 
 Checked in Copilot CLI 1.0.115 and in VS Code 1.147.0's Copilot harness, on
 macOS, installed from a clone of this repository as a marketplace.
@@ -105,8 +107,7 @@ Not checked:
 - S-3's live comparison, negotiation of each older protocol revision, or a
   public name that resolves to a private address.
 - An install from GitHub (`copilot plugin marketplace add idosal/AgentPolyfill`)
-  in 1.0.115, in the interactive TUI, or in VS Code. Checked in Copilot CLI
-  1.0.105.
+  in VS Code. In Copilot CLI 1.0.124 its server connects and lists its tools.
 - The form under `--yolo`, allow-all or autopilot in the interactive session.
 - An upstream conformance pass: the MCP conformance suite has no Server Card
   scenarios.

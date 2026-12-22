@@ -38,14 +38,16 @@ class Config:
     """Round-trip the selected profile. Check for concurrent host writes before replacing it."""
 
     def __init__(self, path):
+        # A linked configuration keeps the format of its own name, whatever file it points to.
+        self.format = path.suffix
         self.path = path.resolve()
         self.before = self.path.read_bytes() if self.path.exists() else None
         raw = (self.before or b"").decode()
         self.yaml = YAML()
         self.yaml.preserve_quotes = True
-        if path.suffix == ".toml":
+        if self.format == ".toml":
             self.data = tomlkit.parse(raw)
-        elif path.suffix == ".yaml":
+        elif self.format == ".yaml":
             self.data = self.yaml.load(raw) if raw.strip() else {}
         else:
             self.data = json.loads(raw) if raw.strip() else {}
@@ -54,9 +56,9 @@ class Config:
         self.initial = self.render()
 
     def render(self):
-        if self.path.suffix == ".toml":
+        if self.format == ".toml":
             return tomlkit.dumps(self.data)
-        if self.path.suffix == ".yaml":
+        if self.format == ".yaml":
             stream = io.StringIO()
             self.yaml.dump(self.data, stream)
             return stream.getvalue()

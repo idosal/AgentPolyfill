@@ -247,6 +247,42 @@ describe('webhook delivery through the relay', { concurrency: false }, () => {
         }
     });
 
+    test('a saved watch that starts while the relay is down waits for it, at the same address, and collects what arrived', async () => {
+        const port = await freePort();
+        let relay = await startRelay({ ACCESS_KEY: ACCESS }, undefined, port);
+        const stateDir = relay.stateDir;
+        const w = world({ FIXTURE_ALLOW_HTTP: '1' });
+        const env = { MCP_EVENTS_RELAY_URL: relay.origin, MCP_EVENTS_RELAY_ACCESS_KEY: ACCESS };
+        let plugin = await startPlugin(w, 'sess-a', env);
+        let monitor = startMonitor(w);
+        try {
+            const r = await plugin.call('watch_event', { server: 'tickets', event: 'deploy.finished' });
+            assert.equal(r.isError, false, r.text);
+            await waitFor(() => granted(w) === 1, 8000, 'the subscription');
+            const sub = subscription(w);
+            monitor.stop();
+            await plugin.stop();
+            await relay.stop(true);
+            plugin = await startPlugin(w, 'sess-a', env);
+            monitor = startMonitor(w);
+            const listed = await waitFor(async () => {
+                const { text } = await plugin.call('list_watches');
+                return /cannot reach the relay/.test(text) ? text : undefined;
+            }, 15000, 'the relay to be missed');
+            assert.match(listed, /retrying/);
+            relay = await startRelay({ ACCESS_KEY: ACCESS }, stateDir, port);
+            await waitFor(() => granted(w) === 2, 20000, 'the subscription to be made again');
+            assert.equal(subscription(w).url, sub.url);
+            assert.equal((await deliver(subscription(w), deploy('evt_relay_back', { service: 'relay-back', status: 'ok' }))).status, 200);
+            await waitFor(() => monitor.lines.find((l) => l.includes('service=relay-back')), 10000, 'the event');
+            assert.equal(monitor.lines.filter((l) => /stopped/.test(l)).length, 0);
+        } finally {
+            monitor.stop();
+            await plugin.stop();
+            await relay.stop();
+        }
+    });
+
     test('the public relay, turned on by name: no access key, the same checks, and the user is told whose server it is', async () => {
         // A stand-in for the public relay: the same Worker and settings (wrangler.public.jsonc), run locally.
         const relay = await startRelay({}, undefined, 0, 'wrangler.public.jsonc');

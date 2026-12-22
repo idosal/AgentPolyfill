@@ -157,6 +157,9 @@ export class HermesSession {
         const was = this.manager.owner;
         const owner = this.manager.start();
         if (owner && !was) {
+            // The helper that ran this session until now may have counted wakes since this one first read them.
+            this.budget.reload();
+            if (this.budget.noticeHanded) this.budget.pause();
             this.#delivery = new Delivery(this.spool, { values: this.#values });
             // A batch handed to Hermes by a helper that ended before it heard back: it may have woken
             // the session, so it counts as handed over and as a wake, and is never handed over again.
@@ -180,6 +183,8 @@ export class HermesSession {
 
     /** The person wrote to the session: waking starts again if it had stopped at its hourly limit, and what waits is handed over. */
     spoke(): void {
+        // The count belongs to the helper that runs the session's watches.
+        if (!this.manager.owner) return;
         if (this.budget.spoke()) this.#log('the user is back: waking starts again');
         this.#retryMs = 0;
         if (this.#delivery?.pending) this.announce();

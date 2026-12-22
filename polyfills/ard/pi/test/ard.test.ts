@@ -152,3 +152,11 @@ test("A-12 a registry's result names and descriptions are one line with nothing 
   assert.match(r.text, /a result whose identifier holds control or hidden characters was skipped/)
   assert.doesNotMatch(r.text, /mcp\.example\.com\/other/)
 })
+
+test('A-13 when no registry answered, the answer says so, not that nothing matched', async () => {
+  const s = mockSession(), c = context('Send the search')
+  s.deps.fetch = async () => ({ status: 503, ok: false, headers: {}, text: '' })
+  const r = await tools(s.session, 'https://registry.example')[1]!.run({ query: 'find docs' }, c.ctx)
+  assert.match(r.text, /No registry answered/)
+  assert.doesNotMatch(r.text, /No MCP Server Cards matched/)
+})

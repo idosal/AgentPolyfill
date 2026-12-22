@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Listed } from '../../core/src/skills.ts';
-import { skillIds } from '../src/app.ts';
+import { Fixture, scenarioOf, skill } from '../../core/test-fixtures/harness.ts';
+import { App, skillIds } from '../src/app.ts';
 import { inSkill, oddPath, stateDir } from '../src/plugin.ts';
 import { stubContent, stubDescription } from '../src/words.ts';
 
@@ -69,6 +70,25 @@ test('two skills of one server with the same name are marked in the listing (X9)
     const b = listed('docs', 'guide', 'skill://b/guide/SKILL.md');
     const out = statusText({ skills: [a, b], refused: [], loaded: [], servers: [{ name: 'docs', skills: 2, directoryRead: false }], unavailable: [], without: [], ids: skillIds([a, b]) });
     assert.equal(out.match(/another skill of this server has the same name/g)?.length, 2);
+});
+
+test('list_skills says when a server could not list its skills, and stops saying so once it can', async t => {
+    const f = new Fixture(scenarioOf([skill('notes')], { listError: true }));
+    const app = new App();
+    try {
+        await app.start({ servers: { docs: f.config }, skipped: {} });
+        const list = async () => (await app.call('list_skills', {}, { sessionID: 's' } as unknown as Parameters<App['call']>[2])).text;
+        assert.match(await list(), /"docs": 0 skills\. Its skills could not be listed \(the server answered error -32603/);
+        f.change(sc => { delete sc.listError; });
+        // The next look is ten seconds after the last.
+        const now = Date.now();
+        t.mock.method(Date, 'now', () => now + 11_000);
+        const listed = await list();
+        assert.match(listed, /"docs": 1 skill\./);
+        assert.doesNotMatch(listed, /could not be listed/);
+    } finally {
+        await app.stop();
+    }
 });
 
 test('plugin/package.json makes the folder an installable package: this form, its bundle, nothing to install', async () => {

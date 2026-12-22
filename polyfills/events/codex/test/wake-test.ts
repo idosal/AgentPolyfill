@@ -45,6 +45,28 @@ describe('which session', () => {
         }
     });
 
+    test('a saved watch whose server could not be reached at first runs by itself once it can', async () => {
+        const w = world({ FIXTURE_LATE: 'down' });
+        const on = `${w.upstream}.on`;
+        const thread = newThread();
+        writeFileSync(on, '');
+        let h = await startHelper(w, { MCP_EVENTS_WAKE_GAP_S: '0' });
+        try {
+            await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, thread);
+            await untilActive(h, thread);
+            await h.stop();
+            rmSync(on);
+            h = await startHelper(w, { MCP_EVENTS_WAKE_GAP_S: '0' });
+            assert.match((await h.call('list_watches', {}, thread)).text, /not available in this session/);
+            writeFileSync(on, '');
+            // Nobody calls a tool: the event wakes the session all the same.
+            w.emit('ticket.created', { title: 'later' });
+            await waitFor(() => w.queued().length === 1, 20000, 'the wake');
+        } finally {
+            await h.stop();
+        }
+    });
+
     test('a second process with the same session open only lists its watches, and runs them once the first is gone', async () => {
         const w = world();
         const thread = newThread();

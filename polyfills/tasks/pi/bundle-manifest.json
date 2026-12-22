@@ -1,12 +1,12 @@
 {
   "extension": "tasks",
   "host": "pi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "vendor/tasks",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "f5975ca7478407a38bafb9e97e99b7b5faf307854b604ad722c9eb19d3dbedfb" },
-    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "b97171b0878ca7606401220aa2d9d8f64de4cbccd8c542dd23384ba53ac2b2e2" },
-    { "from": "bundle/version.json", "to": "version.json", "sha256": "e528b7fa213b0d2bff68274d8ec70e49e8bbcf1be10b890b068d368a1add19cc" },
+    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "76d55a7be84783fe199acf04fb23fb3b4806f4b0ac315234c21d4602de8c97bd" },
+    { "from": "bundle/version.json", "to": "version.json", "sha256": "5ef3de10d823fe6ff269638310f88aeb2d81512761696991f52e5395b0a0d200" },
     { "from": "bundle/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "843b54b09164d0d1abbc8799a1989f0cff179ecb5e0ce05a6037877ee4805b3c" }
   ],

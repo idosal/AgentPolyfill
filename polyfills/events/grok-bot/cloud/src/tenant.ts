@@ -24,7 +24,7 @@
 // No login ever reaches this hub.
 
 import { DurableObject } from 'cloudflare:workers';
-import { HttpStatusError, RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType } from './shared/mcp-client.ts';
+import { EventsError, HttpStatusError, RpcError, UpstreamMcpClient, preStandardPolicy, validateEndpointUrl, type EventType, type HeaderDeclaration } from './shared/mcp-client.ts';
 
 export type Env = {
     KEYS: DurableObjectNamespace<Tenant>;
@@ -45,12 +45,15 @@ export type Env = {
 type Row = Record<string, SqlStorageValue>;
 type Watch = { id: string; server: string; event: string; args: Record<string, unknown>; note: string | null; cursor: string | null; created: string;
     /** Watched from the user's Mac, with the login in its Keychain. `waiting` until the Mac has checked it once: for the user to sign in, or just for its next round. */
-    mac?: boolean; waiting?: 'sign-in' | 'first check' };
-type MacServer = { url: string; types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[] };
+    mac?: boolean; waiting?: 'sign-in' | 'first check';
+    /** The arguments its event type repeats as headers. */
+    headers?: HeaderDeclaration[] };
+/** `more`: the server lists more types than these. */
+type MacServer = { url: string; types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[]; more?: boolean };
 /** What the Mac helper sends: results for its watches, the event types of servers it is signed in to, and servers it no longer is. */
 export type Sync = {
-    results?: { watch?: unknown; events?: unknown; cursor?: unknown; problem?: unknown }[];
-    servers?: { url?: unknown; types?: unknown }[];
+    results?: { watch?: unknown; events?: unknown; cursor?: unknown; skipped?: unknown; problem?: unknown }[];
+    servers?: { url?: unknown; types?: unknown; more?: unknown }[];
     signedOut?: unknown[];
 };
 export type Reported = { eventId: string; watch: string; note: string | null; server: string; event: string; timestamp: string; untrustedData: string };
@@ -60,6 +63,8 @@ export type Stalled = { lastCheck: string | null; since: string; waiting: number
 const MAX_WATCHES = 32;
 const MAX_EVENT_BYTES = 2048;
 const KEEP_EVENTS = 100;
+/** The most answers taken from one watch in a check, while the server says it has more. */
+const MAX_PAGES = 10;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 // Grok gives a check about 30 seconds, and checks less often after failed ones.
@@ -114,9 +119,10 @@ export function client(server: string, env: Env): UpstreamMcpClient {
     return new UpstreamMcpClient(server, { url: serverUrl(server, allowHttp) }, preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD)(server), allowHttp);
 }
 
-export async function eventTypes(c: UpstreamMcpClient): Promise<EventType[]> {
+/** The server's first 200 event types, and the one named `find` wherever it is in the list. */
+export async function eventTypes(c: UpstreamMcpClient, find?: string): Promise<EventType[]> {
     await c.initialize();
-    return (await c.listEventTypes()).eventTypes;
+    return (await c.listEventTypes(find)).eventTypes;
 }
 
 // ---- Encryption at rest -------------------------------------------------------------------------
@@ -179,8 +185,9 @@ export class Tenant extends DurableObject<Env> {
         this.#sql.exec('UPDATE watch SET sealed = ? WHERE id = ?', await seal(key, secret), id);
     }
 
+    /** What a poll finds after its watch was stopped, or the key's data was deleted, is not stored. */
     async #keep(secret: Uint8Array, key: CryptoKey, item: Reported) {
-        this.#sql.exec('INSERT OR IGNORE INTO event (id, watch, received, sealed) VALUES (?, ?, ?, ?)',
+        this.#sql.exec("INSERT OR IGNORE INTO event (id, watch, received, sealed) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM watch WHERE id = ?2 OR ?2 = 'mac')",
             await eventRowId(secret, item.eventId), item.watch, Date.now(), await seal(key, item));
     }
 
@@ -233,16 +240,18 @@ export class Tenant extends DurableObject<Env> {
         const url = serverUrl(server, this.env.DEV_ALLOW_HTTP === '1');
         const signedIn = (await this.#macServers(key)).find((s) => s.url === url);
         if (signedIn) {
-            offered(signedIn.types);
+            // The Mac looks for a name that isn't on the first pages, and says when the server has none.
+            if (!signedIn.more || signedIn.types.some((t) => t.name === event)) offered(signedIn.types);
             await this.#insert(key, { ...watch, mac: true, waiting: 'first check' });
             return { watch: watch.id, alreadyHappened: [] as Reported[], needsSignIn: false };
         }
         try {
             const c = client(server, this.env);
-            const types = await eventTypes(c);
+            const types = await eventTypes(c, event);
             offered(types);
-            const first = await c.poll({ name: event, arguments: args, cursor: null }, types.find((t) => t.name === event)!.headers);
-            await this.#insert(key, { ...watch, cursor: first.cursor ?? null });
+            const { headers } = types.find((t) => t.name === event)!;
+            const first = await c.poll({ name: event, arguments: args, cursor: null }, headers);
+            await this.#insert(key, { ...watch, cursor: first.cursor ?? null, headers });
             return { watch: watch.id, alreadyHappened: first.events.map((e) => report(watch, e)), needsSignIn: false };
         } catch (e) {
             if (!(await needsSignIn(e, url))) throw e;
@@ -272,7 +281,7 @@ export class Tenant extends DurableObject<Env> {
                 .map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema }));
             if (JSON.stringify(types).length > MAX_TYPES_BYTES) for (const t of types) delete t.inputSchema;
             const url = serverUrl(s.url, this.env.DEV_ALLOW_HTTP === '1');
-            this.#sql.exec('INSERT INTO server (id, sealed) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed', await eventRowId(secret, 'server:' + url), await seal(key, { url, types } satisfies MacServer));
+            this.#sql.exec('INSERT INTO server (id, sealed) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed', await eventRowId(secret, 'server:' + url), await seal(key, { url, types, more: s.more === true || s.types.length >= 200 } satisfies MacServer));
         }
         const watches = new Map((await this.#watches(key)).filter((w) => w.mac).map((w) => [w.id, w]));
         for (const url of (Array.isArray(body.signedOut) ? body.signedOut : []).slice(0, 16)) {
@@ -294,6 +303,7 @@ export class Tenant extends DurableObject<Env> {
             if (w.waiting === 'sign-in') await this.#keep(secret, key, said(w, 'started', 'agentpolyfill.watch_started', 'The user signed in and this watch is running. Only changes from now on are reported, so check the current state once if a connector can.'));
             for (const e of (Array.isArray(r.events) ? r.events : []).slice(0, KEEP_EVENTS))
                 if (e && typeof e.eventId === 'string' && typeof e.name === 'string' && typeof e.timestamp === 'string') await this.#keep(secret, key, report(w, e));
+            if (r.skipped === true) await this.#keep(secret, key, skipped(w));
             const next: Watch = { ...w, waiting: undefined, cursor: typeof r.cursor === 'string' || r.cursor === null ? r.cursor : w.cursor };
             if (w.waiting || next.cursor !== w.cursor) await this.#update(key, next);
             watches.set(w.id, next);
@@ -319,7 +329,7 @@ export class Tenant extends DurableObject<Env> {
     #polling = new Set<string>();
 
     /**
-     * Poll every watch once and return the events of the last day. It answers within
+     * Poll every watch and return the events of the last day. It answers within
      * CHECK_DEADLINE_MS and doesn't fail for a publisher's sake: Grok's trigger stops after failed
      * checks. With poll false (the key is over its rate limit) it only returns what is stored.
      */
@@ -337,7 +347,10 @@ export class Tenant extends DurableObject<Env> {
                     await this.#keep(secret, key, { eventId: 'mac:away:' + macSeen, watch: 'mac', note: null, server: 'the user\'s Mac', event: 'agentpolyfill.mac_away', timestamp: new Date().toISOString(),
                         untrustedData: `The user's Mac last checked at ${macSeen}. Watches on servers they signed in to are paused until it is on.` });
                 const types = new Map<string, Promise<EventType[]>>();
-                const polls = Promise.all(watches.filter((w) => !w.mac && !this.#polling.has(w.id)).map((w) => this.#poll(secret, key, w, types)
+                const due = watches.filter((w) => !w.mac && !this.#polling.has(w.id));
+                // Only KEEP_EVENTS are kept, so a backlog takes no more than its watch's share of them; the rest comes with later checks.
+                const share = Math.floor(KEEP_EVENTS / Math.max(1, due.length));
+                const polls = Promise.all(due.map((w) => this.#poll(secret, key, w, types, share)
                     .catch((e) => { errors.push(`${w.id}: ${e instanceof RpcError || e instanceof Error ? e.message : String(e)}`); })));
                 // A slow publisher finishes after the answer; what it sends comes with the next check.
                 this.ctx.waitUntil(polls);
@@ -356,17 +369,31 @@ export class Tenant extends DurableObject<Env> {
         return { events, ...(errors.length ? { errors } : {}) };
     }
 
-    async #poll(secret: Uint8Array, key: CryptoKey, w: Watch, types: Map<string, Promise<EventType[]>>) {
+    async #poll(secret: Uint8Array, key: CryptoKey, w: Watch, types: Map<string, Promise<EventType[]>>, share: number) {
         this.#polling.add(w.id);
         try {
             const c = client(w.server, this.env);
             let known = types.get(w.server);
             if (!known) types.set(w.server, (known = eventTypes(c)));
             else await c.initialize();
-            const decl = (await known).find((t) => t.name === w.event)?.headers;
-            const r = await c.poll({ name: w.event, arguments: w.args, cursor: w.cursor }, decl);
-            for (const e of r.events) await this.#keep(secret, key, report(w, e));
-            if (r.cursor !== undefined) await this.#update(key, { ...w, cursor: r.cursor });
+            let headers = (await known).find((t) => t.name === w.event)?.headers ?? w.headers;
+            // A watch made before its headers were kept, on a type past those listed: looked for once.
+            if (!headers) headers = (await eventTypes(c, w.event)).find((t) => t.name === w.event)?.headers ?? [];
+            let cursor = w.cursor;
+            for (let pages = 0, got = 0; pages < MAX_PAGES; pages++) {
+                const sent = cursor;
+                const r = await c.poll({ name: w.event, arguments: w.args, cursor: sent }, headers).catch(async (e) => {
+                    // The server's headers changed: read them again with the next check.
+                    if (e instanceof RpcError && e.code === EventsError.HeaderMismatch) await this.#update(key, { ...w, cursor: sent, headers: undefined });
+                    throw e;
+                });
+                for (const e of r.events) await this.#keep(secret, key, report(w, e));
+                if (r.truncated && sent !== null) await this.#keep(secret, key, skipped(w));
+                cursor = r.cursor ?? null;
+                await this.#update(key, { ...w, cursor, headers });
+                got += r.events.length;
+                if (!r.hasMore || cursor === null || cursor === sent || got >= share) break;
+            }
         } finally {
             this.#polling.delete(w.id);
         }
@@ -424,6 +451,8 @@ function report(w: Watch, e: { eventId: string; name: string; timestamp: string;
     if (data.length > MAX_EVENT_BYTES) data = data.slice(0, MAX_EVENT_BYTES) + '…';
     return { eventId: `${w.id}:${e.eventId}`, watch: w.id, note: w.note, server: w.server, event: e.name, timestamp: e.timestamp, untrustedData: data };
 }
+
+const skipped = (w: Watch) => said(w, `skipped:${new Date().toISOString()}`, 'agentpolyfill.events_skipped', 'Some events were missed: the server no longer had everything since the last check.');
 
 // What the hub itself has to say about a watch, told apart by its "agentpolyfill." event name.
 function said(w: Watch, id: string, event: string, text: string): Reported {

@@ -194,3 +194,21 @@ test('the skill listing explains when Muse cannot inspect another participating 
     assert.ok(rows.some(row => row.server === 'beta' && row.unavailable.includes('muse plugins inspect beta --json')));
     assert.ok(rows.some(row => row.source === 'plugin:alpha:feed'));
 });
+
+test('a publisher whose listing fails is named with the reason, and a later listing clears it', async t => {
+    const { p, install, start } = copies(t);
+    const root = install('alpha');
+    const scenario = scenarioOf([guide]);
+    writeFileSync(join(root, 'scenario.json'), JSON.stringify({ ...scenario, listError: true }));
+    const h = start('alpha');
+    const listing = async (args = {}) => JSON.parse((await h.call('list_skills', args, p.session)).text);
+    for (const args of [{}, { server: 'plugin:alpha:feed' }]) {
+        const rows = await listing(args);
+        assert.equal(rows.length, 1);
+        assert.equal(rows[0].server, 'plugin:alpha:feed');
+        assert.match(rows[0].unavailable, /could not be listed \(the server answered error -32603/);
+    }
+    writeFileSync(join(root, 'scenario.json'), JSON.stringify(scenario));
+    const rows = await listing();
+    assert.deepEqual(rows.map(r => r.source), ['plugin:alpha:feed']);
+});

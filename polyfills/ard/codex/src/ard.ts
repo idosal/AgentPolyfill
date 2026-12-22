@@ -16,15 +16,15 @@ import { formatDiscovery, formatOffered } from '../../../server-cards/claude-cod
 import { readOffered } from '../../../server-cards/claude-code/mod/hooks/offer'
 import type { Tool } from '../../../server-cards/codex/src/mcp'
 import { addTool, askPerson, Session, shownText } from '../../../server-cards/codex/src/tools'
-import { HIDDEN, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
+import { HIDDEN, nothingFound, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
 import { originOf } from '../../claude-code/mod/hooks/urls'
 
-export { search, searchEndpoint, originOf }
+export { nothingFound, search, searchEndpoint, originOf }
 
 export const DISCOVER = 'ard_discover'
 export const SEARCH = 'ard_search'
-export const BY = 'ard-discovery (ARD v0.91 draft)'
-// ARD v0.91 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
+export const BY = 'ard-discovery (ARD v1.0)'
+// ARD v1.0 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
 // (a manifest, which need not carry specVersion) and MUST honour rel="ard".
 export const ARD_SOURCES: DiscoverOptions = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: BY }
 /** The longest query the question shows, and so the longest that is sent (as in the Claude Code form). */
@@ -124,14 +124,14 @@ export async function prepareSearch(session: Session, args: Record<string, unkno
 export async function runSearch(session: Session, query: string, endpoints: string[]): Promise<string> {
   const s = await search(session.deps.fetch, query, endpoints)
   const lines = [
-    `Registry search for "${query.slice(0, 200)}" (ARD v0.91 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
+    `Registry search for "${query.slice(0, 200)}" (ARD v1.0 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
     'Registries asked:',
     ...s.registries.map(r => `  - ${r.endpoint}: ${r.state === 'ok' ? `${r.results} results` : `failed (${(r.note ?? '').slice(0, 200)})`}`),
   ]
   if (s.skipped) lines.push(`(${s.skipped} results of other types were ignored.)`)
   if (s.problems.length) lines.push('Problems:', ...s.problems.map(p => `  - ${p.slice(0, 300)}`))
   if (!s.entries.length) {
-    lines.push('No MCP Server Cards matched.')
+    lines.push(nothingFound(s))
     return shownText(lines.join('\n'))
   }
   // ARD's sources go with the entries, so a publisher that lists its
@@ -155,7 +155,7 @@ export function tools(session: Session, defaultRegistry: string, h: ArdHost = CO
   const discoverTool: Tool = {
     name: DISCOVER,
     description:
-      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
+      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
       `Use when the person wants to connect ${h.name} to a service by its domain and asks for ARD, or the AI Catalog lists nothing. Read-only: public documents from that domain and the card URLs its catalogs name.`,
     inputSchema: {
       type: 'object',
@@ -215,5 +215,5 @@ export function tools(session: Session, defaultRegistry: string, h: ArdHost = CO
 }
 
 export const INSTRUCTIONS =
-  'Agentic Resource Discovery (ARD v0.91 draft) for MCP servers: ard_discover reads a domain\'s ard.json and AI Catalog; ard_search sends a query to an ARD registry, a third party, after the person approves it in a form; add_mcp_server adds a server either one showed, after the person approves that too. ' +
+  'Agentic Resource Discovery (ARD v1.0) for MCP servers: ard_discover reads a domain\'s ard.json and AI Catalog; ard_search sends a query to an ARD registry, a third party, after the person approves it in a form; add_mcp_server adds a server either one showed, after the person approves that too. ' +
   "A registry's order is relevance, not trust; a result is confirmed only when its publisher's own catalog lists it."

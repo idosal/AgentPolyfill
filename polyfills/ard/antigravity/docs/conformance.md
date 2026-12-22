@@ -2,13 +2,13 @@
 
 The Antigravity plugin implements:
 
-- **ARD v0.91**, a draft published by the
+- **ARD v1.0** (17 December 2026), published by the
   [ards-project](https://github.com/ards-project/ard-spec) on GitHub, outside
   MCP, at commit
-  [`f073b1ea9b`](https://github.com/ards-project/ard-spec/tree/f073b1ea9b):
-  §5.1 (domain discovery: `ard.json` and `rel="ard"`), §5.3 (registry
-  search) and Appendix B (error codes), for MCP Server Cards only. It is not
-  an MCP specification.
+  [`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca):
+  §4 (entries and versions), §5.1 (domain discovery), §5.3 (registry search)
+  and Appendix B (error codes), for MCP Server Cards only. It is not an MCP
+  specification.
 - MCP Server Cards ([SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md),
   Final) and the [AI Catalog](https://github.com/Agent-Card/ai-catalog) v0.9,
   for the cards it finds. Those rules, with this plugin's bundled code, are in
@@ -16,7 +16,7 @@ The Antigravity plugin implements:
 
 ## Client rules
 
-One row for each rule ARD v0.91 puts on a consumer of MCP Server Cards, with
+One row for each rule ARD v1.0 puts on a consumer of MCP Server Cards, with
 the test in this form's suite that covers it. "shared registry" tests are
 [`claude-code/mod/tests/registry.test.ts`](../../claude-code/mod/tests/registry.test.ts);
 "shared cards" tests are the Server Cards rule tests from
@@ -32,10 +32,15 @@ code is the Codex form's ([`../../codex/src/ard.ts`](../../codex/src/ard.ts)).
 |---|---|---|---|---|
 | W-1 | Fetch `https://{domain}/.well-known/ard.json` | §5.1 (MUST) | adapter R-7; shared cards D-1 D-2 | met |
 | W-2 | Honour `rel="ard"` links, in a `Link` header or a `<link>` tag | §5.1 (MUST) | shared cards D-7, D-13, D-15 | met |
-| W-3 | `/.well-known/ai-catalog.json` may be read as well | §5.1 (MAY) | shared cards D-1 D-2 | met: always read |
+| W-3 | Fetch `/.well-known/ai-catalog.json` and honour `rel="ai-catalog"` too | §5.1 (MUST) | shared cards D-1 D-2, D-7 | met |
 | W-4 | An `ard.json` manifest need not carry an AI Catalog `specVersion` | ARD manifest | adapter R-7; shared cards D-9 | met |
 | W-5 | An entry carries `url` or `data`, never both | §4.3 (MUST NOT carry both) | shared cards D-5 | met |
 | W-6 | The same `identifier` in `ard.json` and `ai-catalog.json` is one server | AI Catalog | shared cards D-6 | met |
+| W-7 | Expand an entry with the ARD base JSON-LD context, then its own `@context` | §4 (MUST) | none | partly: the core terms are read by their plain names. A core term written with a prefix that `@context` declares isn't recognised, and terms from other namespaces are ignored |
+| W-8 | Don't refuse a well-known document for its media type | §5.1 (MUST NOT) | shared cards D-18 | met: any JSON object with `entries` is read |
+| W-9 | Don't read the absence of every path and link as a domain that publishes nothing | §5.1 (MUST NOT) | shared cards F-3 | met |
+| W-10 | Show an entry's `displayName` as given | §4.2 (SHOULD) | shared cards D-18 | met: shown with the server, beside the card's own name |
+| W-11 | Of several versions of one `identifier` in a document, use the latest | §4.6; AI Catalog | shared cards D-16 | met |
 
 ### Registry search (§5.3)
 
@@ -44,11 +49,12 @@ code is the Codex form's ([`../../codex/src/ard.ts`](../../codex/src/ard.ts)).
 | R-1 | A registry entry's `url` is a base URL, and the client appends `/search` | §5.3 | shared registry R-1 | met |
 | R-2 | `POST /search` with `query.text` (required), `filter` and `federation` | §5.3.1, §5.3.2, §5.4 | shared registry R-2 | met: `filter.type` is the Server Card type; `federation` is `"referrals"`, so the client decides which referrals to follow |
 | R-3 | A referral's `url` is the complete search endpoint, and the client MUST NOT append `/search` | §5.3 (MUST NOT) | shared registry R-3 | met: one hop, at most three referrals |
-| R-4 | A result MUST carry `identifier`; its `url` addresses the artifact (the card), not the ARD entry | §5.3.2 | shared registry R-4 | met: results without one are skipped, and each card is fetched and checked with the Server Cards rules |
+| R-4 | A result carries `identifier`, `type` and one of `url` or `data`; its `url` addresses the artifact (the card), not the ARD entry | §5.3.2 | shared registry R-4 | met: results without an `identifier` are skipped, one without a `type` is read as a Server Card, and each card is fetched and checked with the Server Cards rules |
 | R-5 | `score` is relevance only, and MUST NOT be read as trust | §5.3.2, §5.3.3 (MUST NOT) | shared registry R-5 | met: it orders the results as the registry ranked them, and is used for nothing else |
 | R-6 | Standard error codes | Appendix B | shared registry R-6 | met: reported as `HTTP <code> (<errorCode>: <message>)` |
 | R-7 | The publisher is the `<publisher>` domain of `urn:air:<publisher>:…` | Appendix C | shared cards O-5 | met |
 | R-8 | A claim to a publisher's name needs that publisher's attestation | §4.5.1 | shared cards O-2 to O-4, O-8; adapter R-6 | partly: trust manifests aren't verified. The publisher's own catalogs are read instead, and a result is confirmed only if they list the server |
+| R-9 | Of the versions several registries return for one `identifier`, keep the latest | §4.6, §5.3.2 | shared registry R-9 | met |
 
 ### This plugin's own rules
 
@@ -73,11 +79,11 @@ npm ci
 npm test
 ```
 
-`npm test` runs **115 tests**:
+`npm test` runs **135 tests**:
 
-- **102 shared rule tests:** ARD's registry client (12, from
+- **114 shared rule tests:** ARD's registry client (15, from
   [`claude-code/mod/tests`](../../claude-code/mod/tests)) and the Server
-  Cards core's (90, from
+  Cards core's (99, from
   [`server-cards/claude-code/mod/tests`](../../../server-cards/claude-code/mod/tests)),
   built from the same sources as the bundle.
 - **13 adapter tests** in [`adapter.test.ts`](../test/adapter.test.ts):
@@ -85,6 +91,8 @@ npm test
   web with an `ard.json` and a registry, and a temporary `HOME`) and B-1 (the
   bundle is byte-identical to a fresh build, and a copy of `plugin/` alone
   starts).
+- **8 tests of copies** bundled in another plugin, in
+  [`bundled.test.ts`](../test/bundled.test.ts).
 
 `agy plugin validate --strict` passes for `plugin/` (Antigravity CLI 1.5.17).
 

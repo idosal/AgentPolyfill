@@ -56,3 +56,44 @@ test('plugin/package.json makes the folder an installable package: this form, it
   assert.equal(pkg.private, true)
   for (const k of ['dependencies', 'peerDependencies', 'optionalDependencies', 'scripts']) assert.equal(pkg[k], undefined, k)
 })
+
+test('a change is refused while what the plugin added before cannot be read: the kept servers are not written over', async () => {
+  const kept = { docs: { type: 'remote', url: 'https://docs.example.com/mcp' } }
+  const stored: unknown[] = []
+  let failing = true
+  const ctx = {
+    location: { directory: '/project', project: { id: 'p1' } },
+    storage: {
+      get: async () => { if (failing) throw new Error('database is locked'); return structuredClone(kept) },
+      set: async (_key: string, value: unknown) => void stored.push(value),
+    },
+    mcp: { transform: async () => {}, list: async () => ({ data: [] }), reload: async () => {} },
+  }
+  const added = new B.AddedServers(ctx)
+  await added.start()
+  const config = { type: 'remote', url: 'https://tickets.example.com/mcp' }
+  await assert.rejects(added.add('tickets', config), /could not read.*Nothing was changed/)
+  await assert.rejects(added.remove('docs'), /could not read.*Nothing was changed/)
+  assert.deepEqual(stored, [])
+  failing = false
+  await added.add('tickets', config)
+  assert.deepEqual(stored, [{ ...kept, tickets: config }])
+})
+
+test('a server name that JavaScript objects inherit is free until a server has it', async () => {
+  let kept: unknown
+  const ctx = {
+    location: { directory: '/p', project: { id: 'p2' } },
+    storage: { get: async () => kept, set: async (_: string, value: unknown) => void (kept = structuredClone(value)) },
+    mcp: { list: async () => ({ data: [] }), reload: async () => {}, transform: async () => {} },
+  }
+  const added = new B.AddedServers(ctx)
+  await added.start()
+  for (const name of ['constructor', '__proto__']) {
+    assert.equal(await added.taken(name), false, name)
+    assert.equal(name in added.added, false, name)
+    await added.add(name, { type: 'remote', url: `https://${name.replaceAll('_', '')}.example/mcp` })
+    assert.equal(await added.taken(name), true, name)
+  }
+  assert.deepEqual(Object.keys(added.added), ['constructor', '__proto__'])
+})

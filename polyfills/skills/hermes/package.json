@@ -1,7 +1,7 @@
 {
   "name": "mcp-skills-hermes",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "A Hermes Agent plugin that adds the client side of the MCP Skills extension (SEP-2640): skills served by your MCP servers are listed among Hermes's skills, and loaded on demand after Hermes asks you.",
   "engines": {

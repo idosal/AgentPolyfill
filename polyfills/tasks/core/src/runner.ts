@@ -46,9 +46,10 @@ export class TaskRunner {
         return (this.#o.now ?? Date.now)();
     }
 
-    /** Polls every open task of the store (after a restart, from where each left off: C7). */
+    /** Polls every open task of the store that isn't followed yet (after a restart, from where each left off: C7). */
     start(): void {
-        for (const t of this.#o.store.all()) if (t.outcome === 'open') this.schedule(t.id, 0);
+        for (const t of this.#o.store.all())
+            if (t.outcome === 'open' && !this.#timers.has(t.id) && !this.#polls.has(t.id)) this.schedule(t.id, 0);
     }
 
     /** Attach before waiting for the first poll. Keep that poll to cover the gap
@@ -56,7 +57,8 @@ export class TaskRunner {
     follow(id: string, conn: TasksConnection): void {
         const t = this.#o.store.get(id);
         if (this.#stopped || t?.outcome !== 'open') return;
-        this.schedule(id);
+        // One created past `working` has its result, error or questions waiting for the first read.
+        this.schedule(id, t.status === 'working' ? undefined : 0);
         this.#listen(t, conn);
     }
 
@@ -219,6 +221,8 @@ export class TaskRunner {
         const message = t.statusMessage;
         let told = false;
         const updated = store.update(id, (r) => {
+            // Another window can have cancelled it since it was read.
+            if (r.outcome !== 'open') return;
             r.status = answer.status;
             r.statusMessage = answer.statusMessage;
             r.lastUpdatedAt = answer.lastUpdatedAt;
@@ -241,10 +245,11 @@ export class TaskRunner {
                     told = true;
                 }
             }
-        })!;
-        if (updated.outcome !== 'open') this.stopPolling(id);
+        });
+        if (updated?.outcome !== 'open') this.stopPolling(id);
+        if (!updated) return t;
         if (before !== updated.status) this.#o.log?.(`${before} \u2192 ${updated.status}`);
-        if (before !== updated.status || message !== updated.statusMessage) this.#o.onChange?.(updated);
+        if (before !== updated.status || updated.outcome !== 'open' || message !== updated.statusMessage) this.#o.onChange?.(updated);
         if (told) this.#o.onAnnounce(updated);
         if (updated.outcome === 'open') this.schedule(id);
         return updated;
@@ -261,12 +266,16 @@ export class TaskRunner {
 
     #finish(t: TaskRecord, outcome: 'expired' | 'gone' | 'refused', why?: string): TaskRecord {
         this.stopPolling(t.id);
+        let ended = false;
         const r = this.#o.store.update(t.id, (x) => {
+            if (x.outcome !== 'open') return;
+            ended = true;
             x.outcome = outcome;
             x.announce = 'finished';
             x.checkedAt = new Date(this.#now).toISOString();
             if (why) x.refused = why;
-        })!;
+        });
+        if (!r || !ended) return r ?? t;
         this.#o.onChange?.(r);
         this.#o.onAnnounce(r);
         return r;

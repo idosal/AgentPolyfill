@@ -3,7 +3,7 @@
 This covers `ard-discovery` for Codex. The other forms have their own:
 [Claude Code](../claude-code/SECURITY.md), [Pi](../pi/SECURITY.md), [OpenCode](../opencode/SECURITY.md).
 
-This plugin finds MCP servers through Agentic Resource Discovery (ARD v0.91):
+This plugin finds MCP servers through Agentic Resource Discovery (ARD v1.0):
 in a domain's `ard.json`, and by asking an ARD registry, a service someone
 else runs. Everything it finds is someone else's claim. It checks each card,
 and adds a server to Codex's MCP configuration only once you accept it in

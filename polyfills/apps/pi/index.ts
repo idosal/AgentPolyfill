@@ -1,4 +1,4 @@
-import { terminalInput } from './input.ts';
+import { rendererKey, terminalInput } from './input.ts';
 import { copyToClipboard, getPackageDir, VERSION } from '@earendil-works/pi-coding-agent';
 import type { TextContent, ImageContent } from '@earendil-works/pi-ai';
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext, ToolDefinition } from '@earendil-works/pi-coding-agent';
@@ -195,7 +195,8 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                 let closed = false;
                 const finish = () => { if (!closed) { closed = true; overlay?.hide(); done(); } };
                 type Mode = 'inline' | 'fullscreen' | 'pip';
-                let inspecting = false;
+                // The user is in a picker, or running a view tool they chose there. Only the second may ask for approval.
+                let inspecting = false, running = false;
                 let mode: Mode = 'inline', overlay: OverlayHandle | undefined;
                 let theme = ctx.ui.theme.appearance;
                 const counts = new Map<string, number>();
@@ -203,7 +204,7 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                 const valid = () => !active.signal.aborted && validResult(item, ctx);
                 const actions = hostActions({
                     confirm: async (title: string, body: string) => {
-                        if (!valid() || inspecting) return false;
+                        if (!valid() || (inspecting && !running)) return false;
                         const was = overlay;
                         was?.setHidden(true);
                         try { return await ctx.ui.confirm(title, body, {signal:active.signal}) && valid(); }
@@ -211,7 +212,7 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                     },
                     copy: copyToClipboard,
                     inspectImage: async (image: ReviewedImage) => {
-                        if (!valid() || inspecting || !ctx.model?.input.includes('image')) return false;
+                        if (!valid() || (inspecting && !running) || !ctx.model?.input.includes('image')) return false;
                         const preview = new AppSurface(protocol, () => {});
                         if (protocol) preview.setImage(image.data, {cols:image.cells[0].length, rows:image.cells.length});
                         else preview.setCells(image.cells, image.cells[0].length);
@@ -301,6 +302,7 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                     inspecting = true;
                     const was = overlay;
                     was?.setHidden(true);
+                    const show = () => { if (was === overlay && !closed) was?.setHidden(false); };
                     try {
                         if (section === 'logs') {
                             await ctx.ui.select('App log · most recent first', logs.length ? logs.slice().reverse() : ['No messages yet'], {signal:active.signal});
@@ -325,10 +327,12 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                         if (input === undefined || !valid()) return;
                         const args = JSON.parse(input || '{}');
                         if (!args || Array.isArray(args) || typeof args !== 'object') throw Error('Expected a JSON object.');
+                        running = true;
+                        show();
                         const reply = await r?.callViewTool(name, args);
                         ctx.ui.notify(reviewText(JSON.stringify(reply?.result)), 'info');
                     } catch (e) { ctx.ui.notify(displayError(e), 'warning'); }
-                    finally { inspecting = false; if (was === overlay && !closed) was?.setHidden(false); }
+                    finally { inspecting = running = false; show(); }
                 }
                 const component = {
                     invalidate: () => surface.invalidate(),
@@ -354,11 +358,8 @@ export function createViewer(pi: ExtensionAPI, bridge: typeof nativeBridge, snap
                         const key = input.key;
                         if (key === 'ctrl+g' || key === 'ctrl+l' || key === 'ctrl+o') { void inspectView(key === 'ctrl+l' ? 'logs' : key === 'ctrl+o' ? 'controls' : 'tools'); return; }
                         if (key === 'escape' || key === 'ctrl+c') { active.abort(); finish(); return; }
-                        const parts = key.split('+');
-                        const base = parts.pop() || '+';
-                        const mapped = base === 'enter' ? 'return' : base === 'space' ? ' ' : base;
-                        void renderer.then(r => r?.input({ kind: 'key', key: mapped,
-                            shift: parts.includes('shift'), ctrl: parts.includes('ctrl'), meta: parts.includes('alt') })).catch(() => {});
+                        const event = rendererKey(key);
+                        if (event) void renderer.then(r => r?.input(event)).catch(() => {});
                     } };
                 return { ...component, render: (width: number) => overlay ? [] : component.render(width),
                     dispose: () => {

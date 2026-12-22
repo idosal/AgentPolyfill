@@ -156,14 +156,11 @@ It states:
     documents no plugin hooks, so the forms aren't supported there. Nothing
     is published to Antigravity's Marketplace. Remove one with
     `agy plugin uninstall <plugin>`.
-  - In Copilot CLI: clone the repository, run
-    `copilot plugin marketplace add ./AgentPolyfill`, then
-    `copilot plugin install <plugin>@agent-polyfill` (tested with 1.0.115;
-    Events needs `copilot --experimental`). From GitHub,
-    `copilot plugin marketplace add idosal/AgentPolyfill` (checked in Copilot
-    CLI 1.0.105; not checked in 1.0.115, in the interactive TUI, or in VS
-    Code). `copilot plugin uninstall
-    <plugin>@agent-polyfill` removes one.
+  - In Copilot CLI: `copilot plugin marketplace add idosal/AgentPolyfill`,
+    then `copilot plugin install <plugin>@agent-polyfill` (checked in 1.0.124,
+    not in VS Code; Events needs `copilot --experimental`). From a clone,
+    `copilot plugin marketplace add ./AgentPolyfill` (tested with 1.0.115).
+    `copilot plugin uninstall <plugin>@agent-polyfill` removes one.
   - In Hermes Agent: `hermes plugins install
     idosal/AgentPolyfill/polyfills/<extension>/hermes/plugin --enable`
     (Hermes v0.23.4, the version tested; Node 20 or newer on the gateway's
@@ -491,7 +488,8 @@ The settings, election and claim store the kits share are in
    `node examples/plugin-with-polyfill/test/real-hosts/run.mjs` loads one
    plugin with every copy a host can carry in each host installed on your
    machine, so run it after adding a copy to see that it lists beside the
-   others.
+   others. Add `--shared` to give Claude Code, Codex and Copilot CLI one plugin
+   with one server list.
 4. **Document it**: a "Bundle <Extension> in another plugin" section in the
    adapter's README, a "Bundled copy" section in its `SECURITY.md`, and the
    host's row in the [guide for plugin authors](site/guide/plugin-authors.md)

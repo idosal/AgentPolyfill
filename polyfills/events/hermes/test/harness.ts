@@ -16,6 +16,8 @@ import { fileURLToPath } from 'node:url';
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const HELPER = join(ROOT, 'src', 'helper.ts');
 export const FIXTURE = join(ROOT, '..', 'claude-code', 'test', 'fixture-events-server.ts');
+/** A clock a minute ahead while TEST_LATER is there (../claude-code/test/later.cjs). */
+export const LATER = `--require=${JSON.stringify(join(ROOT, '..', 'claude-code', 'test', 'later.cjs'))}`;
 
 /** A loopback callback for the fixture, which verifies and delivers signed webhooks by HTTP. */
 export async function localWebhookEnv(): Promise<Record<string, string>> {

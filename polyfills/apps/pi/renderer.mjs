@@ -41,7 +41,7 @@ export function originalMcpResult(result) {
 }
 
 /** @param {any} options */
-export async function openRenderer({ helper = defaultHelper(), nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true, canNotifyCancellation = isCurrent }) {
+export async function openRenderer({ helper = defaultHelper(), nodeExecutable = process.execPath, userAgent = 'Pi (AgentPolyfill)', onChild = undefined, server, config, tool, input, result, cwd, cols, rows, onFrame, onImage, onTool, allowTool, confirmOpen, signal:callerSignal, native, kittyGraphics = false, trueColor = undefined, onRequest = undefined, theme = undefined, modes = undefined, modelContext = true, images = false, hover = false, audit = undefined, onLog = undefined, isCurrent = () => true, canNotifyCancellation = isCurrent }) {
     const { decodeRows } = await import('../claude-code/mod/helper/row-frames.mjs');
     const lifetime = new AbortController();
     const signal = callerSignal ? AbortSignal.any([callerSignal, lifetime.signal]) : lifetime.signal;
@@ -71,14 +71,16 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
         lines.close();
     });
     const viewId = randomUUID();
+    // `modes` lists the display modes the host has besides inline, or is true for all of them.
+    const offers = mode => modes === true || (Array.isArray(modes) && modes.includes(mode));
     // Each request has 20 seconds, except opening the view: it starts Chrome,
     // which can take longer on a cold machine, and the startup timer bounds it.
-    async function post(route, body, { startup = false } = {}) {
+    async function post(route, body, { startup = false, limit = 20000 } = {}) {
         signal.throwIfAborted();
         const { url, token } = await ready.promise;
         const response = await fetch(url + route, {
             method: 'POST', headers: { 'content-type': 'application/json', 'x-mcp-apps-cli-token': token },
-            body: JSON.stringify({ viewId, ...body }), signal: startup ? signal : AbortSignal.any([signal, AbortSignal.timeout(20000)])
+            body: JSON.stringify({ viewId, ...body }), signal: startup ? signal : AbortSignal.any([signal, AbortSignal.timeout(limit)])
         });
         const answer = await response.json();
         if (!response.ok || !answer.ok) throw new Error(answer.error ?? 'Renderer request failed');
@@ -140,9 +142,9 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
         if (!isCurrent() || !native.current()) throw Error('The originating connection changed.');
         const openingResult = native.result ?? result;
         await post('/open', { server, toolName: tool, toolInput: input, toolResult: openingResult,
-            serverTools: Boolean(allowTool), resources: native.hasResources, actions: Boolean(onRequest), clipboard: Boolean(onRequest && clipboard),
+            serverTools: Boolean(allowTool), resources: native.hasResources, actions: Boolean(onRequest), modelContext, clipboard: Boolean(onRequest && clipboard),
             changes:native.changes, prompts:native.hasPrompts,
-            rowPatches:true, fullscreen: Boolean(modes), pip: Boolean(modes), kittyGraphics, images, hover, theme, mode: onImage ? 'image' : 'cells', cols, maxRows: rows, userAgent }, { startup: true });
+            rowPatches:true, fullscreen: offers('fullscreen'), pip: offers('pip'), kittyGraphics, images, hover, theme, mode: onImage ? 'image' : 'cells', cols, maxRows: rows, userAgent }, { startup: true });
         signal.throwIfAborted();
         // Preserve the order of a physical gesture across separate HTTP requests.
         let queued = Promise.resolve();
@@ -151,6 +153,8 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
             queued = next.catch(() => {});
             return next;
         }
+        // The tool can wait for the user to approve a request it makes. Input and resizing continue meanwhile.
+        const callViewTool = (name, args) => queued.then(() => post('/pi/view-tool', {name, args}, {limit:250000}));
         if (!openingResult && native.outcome) {
             void native.outcome.then(outcome => {
                 if (signal?.aborted || !native.current()) return;
@@ -161,7 +165,7 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
         const unsubscribe = native.subscribe?.(kind => { void enqueue('/pi/change', {kind}).catch(() => {}); }, close);
         if (unsubscribe) void closed.promise.then(unsubscribe);
         return { close, controls: () => enqueue('/controls', {}), focus: control => enqueue('/focus-control', {control}), viewTools: () => enqueue('/pi/view-tools', {}),
-            callViewTool: (name, args) => enqueue('/pi/view-tool', {name, args}), closed: closed.promise, input: event => enqueue('/input', { event }),
+            callViewTool, closed: closed.promise, input: event => enqueue('/input', { event }),
             theme: theme => enqueue('/theme', {theme}),
             resize: (cols, maxRows, display) => enqueue('/resize', { cols, maxRows, display }) };
     }

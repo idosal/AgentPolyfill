@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "pi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "vendor/skills",
   "files": [
     {
@@ -12,12 +12,12 @@
     {
       "from": "bundle/bundled.js",
       "to": "bundled.js",
-      "sha256": "e32994a94f651bd9e48e83bd6997f1d0a2efdd41bd499d7d649a6197eb825e0a"
+      "sha256": "dc1d7ef9cca0ed8e495f1ad4322a36083d66c9c91bd74080b0174d953de87882"
     },
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "c6a6911703205018819f60529f3e41943fa37149720436bfde48302aeadfd10a"
+      "sha256": "5c30952bc2beb4c2683666a9281f2ed5f5e030df12bd30ba90169e771dd191c1"
     },
     {
       "from": "bundle/LICENSE",

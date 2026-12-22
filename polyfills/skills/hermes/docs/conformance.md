@@ -1,6 +1,6 @@
 # Skills client conformance for Hermes
 
-mcp-skills 0.2.0 implements the [Final text of SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/2eb3a8e345aaee53461a3c5c5f6900659d3ecb27/seps/2640-skills-extension.md).
+mcp-skills 0.2.1 implements the [Final text of SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/2eb3a8e345aaee53461a3c5c5f6900659d3ecb27/seps/2640-skills-extension.md).
 Of 60 client rules, 53 are met, six have a stated exception (D2, V8, W1, X5,
 X9 and X13b) and F1 is inapplicable. The [shared rule list](../../core/docs/sep-2640-client-rules.md)
 gives the full text. The [shared client](../../codex/docs/conformance.md)
@@ -14,7 +14,7 @@ supplies the protocol behavior unless the table specifies a Hermes requirement.
 | C2 | No `resources/directory/read` without `directoryRead: true`. | met | Shared client. |
 | G1 | `skills/get` takes the URI of a skill's `SKILL.md`. | met | Shared client. |
 | S2 | Pagination with `nextCursor`. | met | Shared client. |
-| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing is read again after `ttlMs`, at most every ten seconds; the stubs follow from the next session. |
+| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing is read again after `ttlMs`, at most every ten seconds; the stubs follow from the next session. A server whose listing fails keeps the stubs it had. |
 
 ## What a skill is
 

@@ -15,19 +15,19 @@ import { ACTIONS, AddedServers, addTool, memoryStore, registerTools, removeTool,
 import type { Context, Plugin } from '../../../server-cards/opencode/src/opencode'
 import { shownBySession } from '../../../server-cards/opencode/src/plugin'
 import { askByDefault, askByDefaultOff } from '../../../server-cards/opencode/src/consent'
-import { HIDDEN, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
+import { HIDDEN, nothingFound, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
 import { originOf } from '../../claude-code/mod/hooks/urls'
 
 // What the tests run against.
-export { search, searchEndpoint, originOf, UNSEEN }
+export { nothingFound, search, searchEndpoint, originOf, UNSEEN }
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.1'
+export const VERSION = '0.1.2'
 export const NAMESPACE = 'ard'
-export const BY = 'ard-discovery (ARD v0.91 draft)'
+export const BY = 'ard-discovery (ARD v1.0)'
 /** The permission action a search is put to OpenCode's rules as. Resource: the registry hosts it goes to. */
 export const SEARCH_ACTION = 'ard_search'
-// ARD v0.91 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
+// ARD v1.0 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
 // (a manifest, which need not carry specVersion) and MUST honour rel="ard".
 export const ARD_SOURCES: DiscoverOptions = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: BY }
 /** The longest query sent (as in the other forms), so a permission request can show all of it. */
@@ -52,7 +52,7 @@ export function tools(t: ToolSet, defaultRegistry: string): Tool[] {
   const discoverTool: Tool = {
     name: 'discover',
     description:
-      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
+      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
       'Use when the person wants to connect OpenCode to a service by its domain and asks for ARD, or the AI Catalog lists nothing. Read-only: public documents from that domain and the card URLs its catalogs name.',
     input: { type: 'object', properties: { domain: { type: 'string', description: 'A domain ("buildkite.com") or a page URL on it.' } }, required: ['domain'], additionalProperties: false },
     run: async (args, call) => {
@@ -155,14 +155,14 @@ export function tools(t: ToolSet, defaultRegistry: string): Tool[] {
       const s = await search(post, query, endpoints)
       if (refused !== undefined) throw refused
       const lines = [
-        `Registry search for "${query.slice(0, 200)}" (ARD v0.91 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
+        `Registry search for "${query.slice(0, 200)}" (ARD v1.0 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
         'Registries asked:',
         ...s.registries.map(r => `  - ${r.endpoint}: ${r.state === 'ok' ? `${r.results} results` : `failed (${(r.note ?? '').slice(0, 200)})`}`),
       ]
       if (s.skipped) lines.push(`(${s.skipped} results of other types were ignored.)`)
       if (s.problems.length) lines.push('Problems:', ...s.problems.map(p => `  - ${p.slice(0, 300)}`))
       if (!s.entries.length) {
-        lines.push('No MCP Server Cards matched.')
+        lines.push(nothingFound(s))
         return { text: shownText(lines.join('\n')) }
       }
       const r = await readOffered(t.deps, s.entries, ARD_SOURCES)
@@ -176,7 +176,7 @@ export function tools(t: ToolSet, defaultRegistry: string): Tool[] {
 }
 
 export const NAMESPACE_DESCRIPTION =
-  "Agentic Resource Discovery (ARD v0.91 draft) for MCP servers: discover reads a domain's ard.json and AI Catalog; search sends a query to an ARD registry, a third party, once OpenCode's permission rules allow it; add_mcp_server adds a server either one showed, once they allow that too. " +
+  "Agentic Resource Discovery (ARD v1.0) for MCP servers: discover reads a domain's ard.json and AI Catalog; search sends a query to an ARD registry, a third party, once OpenCode's permission rules allow it; add_mcp_server adds a server either one showed, once they allow that too. " +
   "A registry's order is relevance, not trust; a result is confirmed only when its publisher's own catalog lists it."
 
 export async function setup(ctx: Context, env: NodeJS.ProcessEnv = process.env) {

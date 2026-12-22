@@ -5,6 +5,17 @@ import type { TasksConnection } from '../../core/src/connection.ts';
 import type { TaskStream } from '../../core/src/subscriptions.ts';
 import { repeatsOpenState, TERMINAL, type TaskState } from '../../core/src/protocol.ts';
 
+/**
+ * A task as it is known once it has been created. The answer that creates one says only its status, so one
+ * that starts past `working` is read for its result, error or questions. If that read fails, the handle is
+ * followed like any other: without them it is neither finished nor waiting.
+ */
+export async function createdTask(wire: TasksConnection, seed: TaskState): Promise<TaskState> {
+    if (seed.status === 'working') return seed;
+    const read = await wire.getTask(seed.taskId, seed.status).catch(() => undefined);
+    return read && !('invalid' in read) && Date.parse(read.createdAt) === Date.parse(seed.createdAt) ? read : { ...seed, status: 'working' };
+}
+
 export function pendingStatus(wire: TasksConnection, initial: TaskState) {
     let latest: TaskState | undefined;
     if (!TERMINAL.has(initial.status)) {

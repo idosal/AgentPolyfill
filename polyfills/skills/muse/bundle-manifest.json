@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "muse",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "folder": "lib/skills",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/skills-bundle.mjs",
       "to": "skills-bundle.mjs",
-      "sha256": "5ebdcac5728a48a997f0641c18f1f6f6a33ec7283346d93bebb22b707c151ac6"
+      "sha256": "664a1ef72485078d11bfbc4398c9b0a28e8d289b78bbe0de6a667698f4e7e736"
     },
     {
       "from": "bundle/skills-prompt.mjs",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "341b441bc3467ade68ffc0d37b7eb6dab21b94c3e1a7a25132d0b6c2a66fec11"
+      "sha256": "03af40d8afaad8a5f1c10397ef5f4e8512a81e777b834415ec943d539d66284a"
     },
     {
       "from": "LICENSE",
@@ -55,7 +55,7 @@
             "command": [
               "node",
               "{folder}/skills-bundle.mjs",
-              "--skills=0.4.1"
+              "--skills=0.4.2"
             ]
           }
         ]
@@ -74,7 +74,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/skills-prompt.mjs",
-              "--skills=0.4.1",
+              "--skills=0.4.2",
               "--prompt"
             ],
             "timeoutMs": 10000
@@ -86,7 +86,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/skills-open.mjs",
-              "--skills=0.4.1",
+              "--skills=0.4.2",
               "--open"
             ],
             "timeoutMs": 10000

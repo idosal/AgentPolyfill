@@ -6,11 +6,11 @@
 // tools, the approval, inject_message, events: true) is tested in a real Hermes by e2e_test.py.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { plainWake } from '../src/session.ts';
-import { eventIdsIn, localWebhookEnv, newSession, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
+import { plainWake, sessionId } from '../src/session.ts';
+import { eventIdsIn, LATER, localWebhookEnv, newSession, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
 
 const watchIdOf = (text: string) => /as (w-[0-9a-f]{6})/.exec(text)?.[1];
 const WAKE_HEAD = '[mcp-events] (Sent by the mcp-events plugin, not typed by the user.)';
@@ -136,6 +136,62 @@ describe('push and poll', () => {
             assert.match(h.wakes[0]!.text, / event e2;/);
             assert.deepEqual(eventIdsIn((await h.call('recent_events', {}, session)).text), ['e1', 'e2']);
             assert.match((await h.call('get_event', { id: 'e2' }, session)).text, /"title": "two, while stopped"/);
+        } finally {
+            await h.stop();
+        }
+    });
+
+    test('saved watches run by themselves once the helper that ran them has gone, with its count of wakes', async () => {
+        const w = world();
+        const session = newSession('chat');
+        const env = { MCP_EVENTS_WAKE_GAP_S: '0' };
+        const first = await startHelper(w, env);
+        const second = await (async () => {
+            await first.call('watch_event', { server: 'tickets', event: 'ticket.created' }, session);
+            await untilActive(first, session);
+            w.emit('ticket.created', { title: 'zero' });
+            await waitFor(() => first.wakes.length === 1, 20000, 'the first wake');
+            const h = await startHelper(w, env);
+            await waitFor(async () => /"elsewhere"/.test((await h.call('list_watches', {}, session)).text), 10000, 'the second helper to see the first');
+            return h;
+        })();
+        try {
+            w.emit('ticket.created', { title: 'one' });
+            await waitFor(() => first.wakes.length === 2, 20000, 'the second wake');
+            await second.request('spoke', { session });
+            await first.stop();
+            w.emit('ticket.created', { title: 'two' });
+            await waitFor(() => second.wakes.length === 1, 20000, 'the wake by the second helper');
+            const file = join(w.state, 'sessions', sessionId(session), 'wakes.json');
+            await waitFor(() => (JSON.parse(readFileSync(file, 'utf8')) as { wakes: number[] }).wakes.length === 3, 5000, 'all three wakes to be counted');
+        } finally {
+            await first.stop();
+            await second.stop();
+        }
+    });
+
+    for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = world({ FIXTURE_LATE: down ? 'down' : '1' });
+        const session = newSession('chat');
+        const on = `${w.upstream}.on`;
+        const env = { MCP_EVENTS_WAKE_GAP_S: '0', NODE_OPTIONS: LATER, TEST_LATER: on };
+        writeFileSync(on, '');
+        let h = await startHelper(w, env);
+        try {
+            await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, session);
+            await untilActive(h, session);
+        } finally {
+            await h.stop();
+        }
+        rmSync(on);
+        h = await startHelper(w, env);
+        try {
+            await waitFor(async () => /not available in this session/.test((await h.call('list_watches', {}, session)).text), 15000, 'the watch without its server');
+            writeFileSync(on, '');
+            if (!down) await h.call('list_event_types', {}, session);
+            await untilActive(h, session);
+            w.emit('ticket.created', { title: 'later' });
+            await waitFor(() => h.wakes.length === 1, 20000, 'the wake');
         } finally {
             await h.stop();
         }

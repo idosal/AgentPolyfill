@@ -57,6 +57,19 @@ class ConnectionSettingsTest(unittest.TestCase):
                 configure.remove(host, "research")
                 self.assertEqual(self.query(command)["agents"], [])
 
+    def test_a_config_linked_to_a_file_of_another_name_keeps_its_format(self):
+        for host, text in (("codex", '# mine\nmodel = "o"\n'), ("hermes", "# mine\nmodel: o\n")):
+            with self.subTest(host=host):
+                _, path = configure.host_path(host)
+                path.parent.mkdir(parents=True)
+                real = self.home / f"{host}-settings"
+                real.write_text(text)
+                path.symlink_to(real)
+                configure.setup(host, "design", "https://design.example", None)
+                self.assertTrue(path.is_symlink())
+                self.assertTrue(real.read_text().startswith(text))
+                self.assertIn("design", configure.Config(path).data["mcp_servers"])
+
     def test_edit_credentials_and_protect_unrelated_config(self):
         token = (self.home / "private.token").resolve()
         token.write_text("SYNTHETIC")

@@ -227,12 +227,11 @@ trusts. In short:
 
 It implements:
 
-- **ARD v0.91** at commit
-  [`f073b1ea9b`](https://github.com/ards-project/ard-spec): §5.1 (domain
-  discovery: `ard.json` and `rel="ard"`), §5.3 (registry search) and Appendix
-  B (error codes), for MCP Server Cards only. ARD is a draft ("Proposal") from
-  Google, R.V. Guha and Hugging Face. It isn't an MCP specification, and it
-  can still change.
+- **ARD v1.0** (17 December 2026) at commit
+  [`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca):
+  §4 (entries and versions), §5.1 (domain discovery), §5.3 (registry search)
+  and Appendix B (error codes), for MCP Server Cards only. ARD comes from the
+  ards-project on GitHub. It isn't an MCP specification.
 - MCP Server Cards
   ([SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md),
   Final) and the [AI Catalog](https://github.com/Agent-Card/ai-catalog) v0.9,
@@ -240,7 +239,7 @@ It implements:
 
 ### Client rules
 
-Both forms follow the same ARD rules (W-1 to W-6, R-1 to R-8, P-1, B-1) and
+Both forms follow the same ARD rules (W-1 to W-11, R-1 to R-9, P-1, B-1) and
 Server Cards rules, with the same code. The full tables are with the Claude
 Code forms: [ARD's client rules](../claude-code/README.md#client-rules) and
 [mcp-server-cards'](../../server-cards/claude-code/README.md#client-rules).
@@ -262,14 +261,16 @@ the rows where Codex differs:
 
 ### Proof
 
-- **Per rule:** 118 tests, run with `npm test`.
-  - ARD's 12 registry rule tests and the Server Cards core's 90 rule tests,
+- **Per rule:** 154 tests, run with `npm test`.
+  - ARD's 15 registry rule tests and the Server Cards core's 99 rule tests,
     from the Claude Code forms' test folders, run against the committed
     bundle.
-  - 14 of this form's own (A-), over stdio, with a stand-in `codex` command
+  - 15 of this form's own (A-), over stdio, with a stand-in `codex` command
     and a local registry on 127.0.0.1.
-  - 2 bundle checks: it is byte-identical to a fresh build, and a copy of
-    `plugin/` alone starts and lists its tools.
+  - 3 bundle checks: it is byte-identical to a fresh build, a copy of
+    `plugin/` alone starts and lists its tools, and both forms choose the
+    latest version of an entry with the same code.
+  - 22 of copies bundled in another plugin.
 - **The real host:** Checked in Codex CLI 0.172.0. Not checked against
   Hugging Face Discover. Not checked: the search form as Codex's TUI draws
   it.

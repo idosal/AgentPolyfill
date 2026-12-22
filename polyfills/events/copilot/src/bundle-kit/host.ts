@@ -41,3 +41,6 @@ export async function startupRows(session: BundleSession) {
         return rows;
     }
 }
+
+/** Claude Code starts the servers in a list it shares with Copilot. Only Copilot sets COPILOT_PLUGIN_ROOT for them. */
+export const startedByClaudeCode = (env = process.env) => Boolean(env.CLAUDE_PLUGIN_DATA && !env.COPILOT_PLUGIN_ROOT);

@@ -1,5 +1,5 @@
 ---
-description: A plugin you installed carries its own copy of the Events polyfill. What the copy does on your machine, how to turn it off for one plugin or for all of them, and where its files are, host by host.
+description: What the Events copy inside a plugin does on your machine, how to turn it off for one plugin or for all of them, and where its files are.
 ---
 
 # Events that came with a plugin

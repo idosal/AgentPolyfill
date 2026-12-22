@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -65,11 +66,11 @@ class Session(unittest.TestCase):
             on_unload=self.addCleanup)
         plugin.register(self.ctx)
 
-    def fixture(self, name):
+    def fixture(self, name, **env):
         log = self.home / name
         log.touch()
         proc = subprocess.Popen([shutil.which("node"), str(FIXTURE), "--http", "0"],
-                                env={"FIXTURE_LOG": str(log)}, stdout=subprocess.PIPE, text=True)
+                                env={"FIXTURE_LOG": str(log), **env}, stdout=subprocess.PIPE, text=True)
         def close():
             proc.kill()
             proc.wait(5)
@@ -86,6 +87,27 @@ class Session(unittest.TestCase):
     def yes(self, question, choices):
         self.questions.append(question)
         return choices[-1]
+
+    def test_time_spent_on_the_question_is_not_taken_from_the_call(self):
+        # Ten minutes pass in a second for the helper: the answer takes seven and the server another seven.
+        fast = self.home / "fast.mjs"
+        fast.write_text("const real = AbortSignal.timeout.bind(AbortSignal);\n"
+                        "AbortSignal.timeout = (ms) => real(ms < 600000 ? ms : ms / 600);\n")
+        node = self.home / "node"
+        node.write_text('#!/bin/sh\nexec "%s" --import "%s" "$@"\n' % (shutil.which("node"), fast.as_uri()))
+        node.chmod(0o755)
+        self.enterContext(patch.dict("os.environ", {"AGENTPOLYFILL_NODE": str(node)}))
+        self.server = self.fixture("slow", FIXTURE_SLOW_MS="700")
+
+        def late(question, choices):
+            if not self.questions:
+                time.sleep(0.7)
+            return self.yes(question, choices)
+
+        self.ctx.ask_choice = late
+        answer = self.command("call shop slow")
+        self.assertEqual(self.calls("slow"), ["slow"])
+        self.assertIn("Below is the tool's result", answer)
 
     def test_gateway_question_renders_literal_markdown(self):
         page = "brief||draft|| **part** [file](name)"

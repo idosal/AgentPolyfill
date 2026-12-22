@@ -454,7 +454,8 @@ The changes for all hosts are in
 - **Configuration changes.** The plugin checks the current server definitions
   at each turn, tool call and wake. While a portable package server is active,
   it also checks once a second and retires withdrawn watches. Without a package
-  server, a native configuration edit takes effect at the next host interaction.
+  server, an edit to a server in use takes effect at the next turn, tool call or
+  event, and a server you add is used from the next turn or tool call.
 - **No new watches in YOLO.** Where Hermes approves without asking (above),
   no watch starts, and where the plugin can't tell (another Hermes version,
   `plugins.isolation: host`), none either. Unattended runs with an approve mode

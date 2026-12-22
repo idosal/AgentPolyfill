@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { HIDDEN, search, searchEndpoint, type Post } from './registry'
+import { hasMarkup, HIDDEN, nothingFound, search, searchEndpoint, type Post } from './registry'
 import { originOf } from './urls'
 
 const PLUGIN = 'ard-discovery'
@@ -8,13 +8,15 @@ const SEARCH = 'ard_search'
 // mcp-server-cards (a dependency in plugin.json) reads the catalogs, checks
 // the cards, shows them with its picker and adds the one chosen.
 const PRESENT = 'mcp__mcp-server-cards__present_server_cards'
-const BY = 'ard-discovery (ARD v0.91 draft)'
-// ARD v0.91 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
+const BY = 'ard-discovery (ARD v1.0)'
+// ARD v1.0 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
 // (a manifest, which need not carry specVersion) and MUST honour rel="ard".
 const ARD_SOURCES = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'] }
 // The plugin ships with no registry: which one sees the person's words is theirs to choose.
 const NO_REGISTRY =
   'No ARD registry is set, and this search names none. Ask the person which registry to search (a registry base URL, or a domain whose catalog lists one) and pass it as `registry`; they can also set one under the plugin in /config.'
+
+const PLAIN_WORDS = 'Write the search in plain words, without `, <, > or square brackets, so the person sees exactly what is sent.'
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
 /** Text for the person's prompt: control characters out, one line, capped. */
@@ -26,11 +28,23 @@ const UNSEEN = HIDDEN
 const shown = (v: string, max: number) => v.replace(new RegExp(UNSEEN.source, 'gu'), ' ').replace(/\s+/g, ' ').trim().slice(0, max)
 /** The longest registry the ask names, and so the longest searched. */
 const SHOWN_REGISTRY = 200
-/** Why a registry could not be named in the ask exactly as it is searched, or undefined: shown() would change it. */
-const unshowable = (registry: string, from: string) =>
-  registry.length > SHOWN_REGISTRY || UNSEEN.test(registry) || /\s/.test(registry)
-    ? `${from} must be at most ${SHOWN_REGISTRY} characters, with no spaces, control characters or direction marks, so the person sees exactly where the search goes.`
-    : undefined
+/**
+ * Where a search with this registry goes, or why it can't be asked about. The
+ * ask, the catalog lookup and the request all use this one parse, so the host
+ * shown is the host reached. For a domain, `endpoint` is asked only if its
+ * catalogs list no registry.
+ */
+const placeOf = (registry: string, from: string): { endpoint: string; domain?: string } | { error: string } => {
+  if (registry.length > SHOWN_REGISTRY || UNSEEN.test(registry) || /\s/.test(registry))
+    return { error: `${from} must be at most ${SHOWN_REGISTRY} characters, with no spaces, control characters or direction marks, so the person sees exactly where the search goes.` }
+  const isUrl = /^https?:\/\//i.test(registry)
+  const endpoint = searchEndpoint(isUrl ? registry : `https://${registry}`)
+  if (typeof endpoint !== 'string') return endpoint
+  const u = new URL(endpoint)
+  if (u.username || u.password) return { error: `${from} must not have a user name or password before its host, so the person sees exactly where the search goes.` }
+  if (hasMarkup(endpoint)) return { error: `${from} must not hold \`, <, > or square brackets (other than an IPv6 host's), so the person sees exactly where the search goes.` }
+  return isUrl ? { endpoint } : { endpoint, domain: u.host }
+}
 /** Where a search's registry came from, for a refusal. */
 const registryFrom = (input: Record<string, unknown>) => (str(input.registry) !== undefined ? 'The `registry` in this search' : 'The `registry` setting')
 
@@ -109,7 +123,7 @@ export const register: Register = (on, options) => {
       name: DISCOVER,
       isDeferred: false,
       description:
-        'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog that mcp-server-cards reads, and shows each MCP Server Card through mcp-server-cards (checked, with its Add picker). ' +
+        'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog that mcp-server-cards reads, and shows each MCP Server Card through mcp-server-cards (checked, with its Add picker). ' +
         'Use when the person wants to connect Claude Code to a service by its domain and discover_mcp_servers found nothing, or when they ask for ARD. Read-only: public documents from that domain and the card URLs its catalogs name.',
       inputSchema: {
         type: 'object',
@@ -168,14 +182,15 @@ export const register: Register = (on, options) => {
     // there is nothing to ask about, and nothing is sent.
     if (!named) return { decision: 'deny' as const, reason: NO_REGISTRY }
     // The ask names the registry as it is searched, as it shows the query.
-    const unnamed = unshowable(named, registryFrom(input))
-    if (unnamed) return { decision: 'deny' as const, reason: unnamed }
+    const place = placeOf(named, registryFrom(input))
+    if ('error' in place) return { decision: 'deny' as const, reason: place.error }
+    if (hasMarkup(str(input.query) ?? '')) return { decision: 'deny' as const, reason: PLAIN_WORDS }
     if (e.approver === undefined)
       return { decision: 'deny' as const, reason: 'A search sends your words to a registry someone else runs, and nobody can be asked in this session.' }
     const query = shown(str(input.query) ?? '', SHOWN_QUERY)
-    const reason = /^https?:\/\//i.test(named)
-      ? `Send this search to ${named}, and to up to three registries it refers to? "${query}"`
-      : `Send this search to the registries that ${named} lists (up to three), and to up to three registries they refer to? "${query}"`
+    const reason = place.domain === undefined
+      ? `Send this search to ${place.endpoint}, and to up to three registries it refers to? "${query}"`
+      : `Send this search to the registries that ${place.domain} lists (up to three), or to ${place.endpoint} if it lists none, and to up to three registries they refer to? "${query}"`
     return { decision: 'ask' as const, reason }
   }).catch(($, e, next) => ({
     decision: 'ask' as const,
@@ -192,17 +207,18 @@ export const register: Register = (on, options) => {
       return { deny: `Keep the search under ${SHOWN_QUERY} characters, so the person sees all of it before it is sent.` }
     if (UNSEEN.test(query))
       return { deny: 'Write the search on one line, without control characters, direction marks or hidden characters, so the person sees exactly what is sent.' }
+    if (hasMarkup(query)) return { deny: PLAIN_WORDS }
     const asked = (str(input.registry) ?? defaultRegistry).trim()
     if (!asked) return { deny: NO_REGISTRY }
-    const unnamed = unshowable(asked, registryFrom(input))
-    if (unnamed) return { deny: unnamed }
+    const place = placeOf(asked, registryFrom(input))
+    if ('error' in place) return { deny: place.error }
 
     // A domain whose catalogs list registries (application/ai-registry+json) is
     // used through those entries, read by mcp-server-cards under its address
     // rules; anything else is taken as a registry base URL.
     let endpoints: string[] = []
-    if (!/^https?:\/\//i.test(asked)) {
-      const listed = await present($, { by: BY, domain: asked, ...ARD_SOURCES })
+    if (place.domain !== undefined) {
+      const listed = await present($, { by: BY, domain: place.domain, ...ARD_SOURCES })
       if ('deny' in listed && listed.deny.includes('needs the mcp-server-cards plugin')) return { deny: listed.deny }
       if (!('deny' in listed))
         for (const r of listed.registries) if (r.url) {
@@ -210,21 +226,17 @@ export const register: Register = (on, options) => {
           if (typeof ep === 'string') endpoints.push(ep)
         }
     }
-    if (!endpoints.length) {
-      const ep = searchEndpoint(/^https?:\/\//i.test(asked) ? asked : `https://${asked}`)
-      if (typeof ep !== 'string') return { deny: ep.error }
-      endpoints = [ep]
-    }
+    if (!endpoints.length) endpoints = [place.endpoint]
     const s = await search(post($), query, endpoints)
     const lines = [
-      `Registry search for "${query.slice(0, 200)}" (ARD v0.91 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
+      `Registry search for "${query.slice(0, 200)}" (ARD v1.0 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
       'Registries asked:',
       ...s.registries.map(r => `  - ${r.endpoint}: ${r.state === 'ok' ? `${r.results} results` : `failed (${(r.note ?? '').slice(0, 200)})`}`),
     ]
     if (s.skipped) lines.push(`(${s.skipped} results of other types were ignored.)`)
     if (s.problems.length) lines.push('Problems:', ...s.problems.map(p => `  - ${p.slice(0, 300)}`))
     if (!s.entries.length) {
-      lines.push('No MCP Server Cards matched.')
+      lines.push(nothingFound(s))
       return { result: lines.join('\n') }
     }
     const hosts = [...new Set(s.entries.map(x => new URL(x.listedIn).host))].join(', ')

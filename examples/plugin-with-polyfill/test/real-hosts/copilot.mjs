@@ -12,7 +12,7 @@ export async function prepare(c) {
     // can belong to a different installation.
     const version = process.env.COPILOT_CLI_DIST_DIR
         ? json(join(process.env.COPILOT_CLI_DIST_DIR, 'package.json')).version
-        : /Copilot binary version: (\S+)/.exec(command(c.bin, ['--binary-version']))?.[1];
+        : /GitHub Copilot CLI (\d+\.\d+\.\d+)/.exec(command(c.bin, ['--version']))?.[1];
     if (!version) throw Error('Cannot identify installed Copilot version');
     const runtime = process.env.COPILOT_CLI_DIST_DIR || join(process.env.COPILOT_PACKAGE_CACHE, version);
     if (json(join(runtime, 'package.json')).version !== version) throw Error('Copilot runtime version differs from the binary');
@@ -34,7 +34,8 @@ export async function prepare(c) {
     try {
         await client.start();
         const installed = (await client.rpc.plugins.list()).plugins.find(p => p.enabled && p.name === owner);
-        command(process.execPath, [join(installed.rootPath, 'lib/ard/choice.mjs'), 'on']);
+        const { bundles } = json(join(installed.rootPath, '.add-polyfill-copilot.json'));
+        command(process.execPath, [join(installed.rootPath, bundles.ard.folder, 'choice.mjs'), 'on']);
     } finally { await client.stop(); }
     console.log('Copilot ARD enabled with choice.mjs on. MCP_TASKS_FALLBACK=1 exposes the seven bundled Tasks tools.');
 }
@@ -55,6 +56,8 @@ export async function inspect(c, full) {
         const { servers } = await session.rpc.mcp.list();
         c.unique('server', servers.map(r => r.name));
         if (!full && servers.some(r => r.name === 'ard-discovery')) c.problem('full ARD server remained after removal');
+        const own = ['feed', owner + '-ard', owner + '-cards', 'ard-discovery'];
+        for (const r of servers) if (r.source === 'plugin' && !own.includes(r.name)) c.problem('unexpected plugin server ' + r.name);
         for (const r of servers) if (r.source === 'plugin' && (r.error || r.status === 'failed')) c.problem(JSON.stringify(r));
         const extensions = ['events', 'tasks', 'files'];
         const active = extensions.filter(f => !c.auto || f !== 'tasks');

@@ -1,13 +1,13 @@
 {
   "extension": "server-cards",
   "host": "cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "lib/agentpolyfill/server-cards",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "fe8226dc7d8d7e803add54cfe23b422d4421be43dfefda95b33883df21f3167a"
+      "sha256": "f14b4ad6ffe07a77dfe2136290d717dde56b010ab746997e383228c3c368dc3f"
     },
     {
       "from": "LICENSE",

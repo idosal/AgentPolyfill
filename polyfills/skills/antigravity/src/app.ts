@@ -9,7 +9,7 @@ import { directoryText, fileText, loadedText } from '../../codex/src/format.ts';
 import { plain } from './stubs.ts';
 import { recordHeld } from './held.ts';
 import { redeemTicket, TICKET_ARG, writePrivate } from '../../../server-cards/antigravity/src/gate.ts';
-import { CLIENT, preparedEntry, readDigest, sourceTable, textArg, versionOf, type SkillSource } from './approval.ts';
+import { CLIENT, listedEntry, preparedEntry, readDigest, sourceTable, textArg, versionOf, type SkillSource } from './approval.ts';
 import { isOff, SERVER, SIGN_IN } from './config.ts';
 import { stubName, syncStubs, withStubLock, type StubIdentity } from './stubs.ts';
 
@@ -102,7 +102,9 @@ export class App {
     #sync() {
         try {
             writePrivate(join(this.store.dir, 'catalog.json'), JSON.stringify(this.catalog.listed().map(({ label, entry }) => ({ label, entry }))));
-            const keep = new Set(this.unavailable.filter(u => this.#table.servers[u.name]).map(u => u.name));
+            // A server still being looked at for the first time keeps its stubs, as one not reachable now does.
+            const unread = [...this.#checks.pending.keys()].filter(name => !this.#listedAt.has(name));
+            const keep = new Set([...this.unavailable.map(u => u.name), ...unread].filter(name => this.#table.servers[name]));
             this.#omitted = withStubLock(this.store.dir, () => syncStubs(this.#o.stubRoot, this.#off ? [] : this.offered, this.#off ? new Set() : keep, this.#o.stubs)).omitted;
         } catch (e) { this.#o.log?.(`stubs: ${describeError(e)}`); }
     }
@@ -114,7 +116,7 @@ export class App {
         // The hook uses current config too. Reconnect on a move so its question cannot
         // approve a new origin while this process still reads from the old one.
         if (c && JSON.stringify(cfg) !== JSON.stringify(c.cfg)) {
-            await c.close(); this.conns.delete(server); this.catalog.forget(server);
+            await c.close(); this.conns.delete(server); this.#listedAt.delete(server); this.catalog.forget(server);
             for (const host of this.#threads.values()) host.forget(server);
             c = undefined;
         }
@@ -140,6 +142,7 @@ export class App {
                     const c = this.conns.get(name);
                     if (c && JSON.stringify(c.cfg) !== JSON.stringify(this.#table.servers[name])) {
                         this.conns.delete(name);
+                        this.#listedAt.delete(name);
                         this.catalog.forget(name);
                         for (const host of this.#threads.values()) host.forget(name);
                         await c.close();
@@ -154,8 +157,11 @@ export class App {
                     const last = this.#listedAt.get(name);
                     if (!this.conns.has(name)) await this.#probe(name);
                     else if (!last || this.#now() - last.at >= Math.max(last.ttl, 10000)) {
+                        let why: string | undefined;
                         try { await this.#ensure(name); await this.#list(name); }
-                        catch (error) { this.unavailable.push({ name, why: describeError(error) }); }
+                        catch (error) { why = describeError(error); }
+                        this.#checks.clearNotes(name, this);
+                        if (why !== undefined) this.unavailable.push({ name, why });
                     }
                     if (returned && !this.#off) this.#sync();
                 });
@@ -176,9 +182,9 @@ export class App {
                 if (!ticket.conversationId) throw new LocalError('the ticket has no conversation');
                 const host = this.#thread(ticket.conversationId);
                 // Seed this conversation from the server's current entry (its listing, or skills/get for a
-                // skill the listing doesn't hold, as the hook did); refuse if anything changed after the hook.
-                await host.list(server);
-                const current = host.listed(server).find(l => l.entry.uri === uri) ?? await host.get(server, uri);
+                // skill the listing doesn't hold, or when it can't be read, as the hook did); refuse if anything
+                // changed after the hook.
+                const current = await listedEntry(host, server, uri);
                 if ((await versionOf(server, current.entry, fingerprint)).digest !== v.digest) throw new LocalError('the skill changed on the server after it was put to the user, so it is not loaded');
                 const asked = !v.approval || !this.store.isApproved(v.approval);
                 const loaded = await host.load(server, uri, { expect: v.hash });

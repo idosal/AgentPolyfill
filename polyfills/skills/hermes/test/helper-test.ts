@@ -43,8 +43,8 @@ class Fixture {
         temps.push(this.dir);
         this.set(skills);
     }
-    set(skills: ReturnType<typeof skill>[]): void {
-        writeFileSync(this.scenario, JSON.stringify({ listed: skills.map((s) => s.entry), files: Object.assign({}, ...skills.map((s) => s.files)), ttlMs: 0 }));
+    set(skills: ReturnType<typeof skill>[], extra: Json = {}): void {
+        writeFileSync(this.scenario, JSON.stringify({ ...extra, listed: skills.map((s) => s.entry), files: Object.assign({}, ...skills.map((s) => s.files)), ttlMs: 0 }));
     }
     get config(): Json {
         return { command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_SCENARIO: this.scenario, FIXTURE_LOG: this.log } };
@@ -144,6 +144,27 @@ describe('listing', () => {
         assert.equal(await run({ servers: { docs: { command: process.execPath, args: ['-e', 'process.exit(1)'] } }, skipped: {} }), 1, 'granted but not reachable now: kept');
         assert.equal(await run({ servers: {}, skipped: { docs: 'it is not named for this plugin' } }), 0, 'left out: removed');
         assert.deepEqual(JSON.parse(readFileSync(join(state, 'stubs', 'index.json'), 'utf8')), []);
+    });
+
+    test('a server still being looked at, or whose listing fails, keeps its stubs', async () => {
+        const docs = new Fixture([skill('acme/refunds')]);
+        const state = mkdtempSync(join(tmpdir(), 'skills-hermes-state-'));
+        temps.push(state);
+        const run = async (config: Json) => {
+            const h = new Helper(state);
+            open.push(h);
+            await h.request('initialize', { state, servers: { docs: config }, skipped: {} });
+            return h;
+        };
+        const count = async (h: Helper, method: string, params: Json = {}) => ((await h.request(method, params)).stubs as unknown[]).length;
+        const first = await run(docs.config);
+        assert.equal(await count(first, 'stubs'), 1);
+        first.stop();
+        const slow = await run({ command: process.execPath, args: ['-e', 'setTimeout(() => {}, 60000)'] });
+        assert.equal(await count(slow, 'call', { name: 'list_skills', arguments: {}, session: 's1' }), 1, 'still being looked at');
+        slow.stop();
+        docs.set([skill('acme/refunds')], { listError: true });
+        assert.equal(await count(await run(docs.config), 'stubs'), 1, 'its listing failed');
     });
 
     test('list_skills names each skill as Hermes lists it, and the servers left alone', async () => {

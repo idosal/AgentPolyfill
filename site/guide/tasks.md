@@ -16,7 +16,7 @@ input. Muse Code and Grok Bot can start, check and cancel a job. Ask for its
 status to get the result. Muse can collect a typed answer in the same chat.
 Grok can collect a single-choice preference when the connector enables it.
 
-### How updates arrive
+## How updates arrive
 
 The shared client requests status updates for each open task through
 `subscriptions/listen`. These [Tasks notifications](https://modelcontextprotocol.io/extensions/tasks/overview)
@@ -50,7 +50,9 @@ codex plugin add mcp-tasks@agent-polyfill
 Requires Codex 0.172+ and Node 20+. For a local checkout, pass its path alone to
 `codex plugin marketplace add`, without `--sparse`. When you start a task, review
 the server, tool and arguments in the start form. Declining leaves the job
-unstarted. If the job later asks a question, enter your answer in its form.
+unstarted. If the job later asks a question, enter your answer in its form. If
+the session is open in several windows, one you have used tells you once when
+the task finishes.
 [Codex setup, limits and walkthrough](https://github.com/idosal/AgentPolyfill/tree/main/polyfills/tasks/codex).
 
 ### Pi

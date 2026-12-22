@@ -22,21 +22,17 @@ Details are in [Spec and conformance](#spec-and-conformance).
 
 ## Install
 
-From a clone of this repository (checked in Copilot CLI 1.0.115):
-
 ```bash
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install mcp-events@agent-polyfill
 ```
 
-Copilot loads a plugin from a local marketplace where it is, without copying
-it, so keep the clone; `git pull` in it brings the next version.
-From GitHub, `copilot plugin marketplace add idosal/AgentPolyfill` adds the
-same marketplace (Copilot reads its `.github/plugin/marketplace.json`), and
-Copilot keeps its own copy. Checked in Copilot CLI 1.0.105. Not checked in
-1.0.115, in the interactive TUI, or in VS Code. The install is one folder,
-[`plugin/`](plugin/), of about 0.6 MB: a manifest and one JavaScript file.
+Copilot keeps its own copy of the plugin. From a clone, use
+`copilot plugin marketplace add ./AgentPolyfill`. Copilot then loads the plugin
+from the clone without copying it, so keep the folder; `git pull` in it brings
+the next version. The install from GitHub was checked in Copilot CLI 1.0.124,
+and not in VS Code. The install is one folder, [`plugin/`](plugin/), of about
+0.6 MB: a manifest and one JavaScript file.
 
 You need:
 

@@ -92,6 +92,18 @@ test('paste, raw Unicode, Kitty layout and shortcuts follow their respective bro
     assert.equal(terminalInput('\x1b[98765~'), undefined);
 });
 
+test('paging, keypad and shifted keys reach the renderer under the names it knows', async () => {
+    const {rendererKey, terminalInput} = await import('../input.ts');
+    const pressed = data => {
+        const event = rendererKey(terminalInput(data).key);
+        return event && [event.shift && 'shift', event.ctrl && 'ctrl', event.meta && 'alt', event.key].filter(Boolean).join(' ');
+    };
+    const sent = {'\x1b[5~':'pageup', '\x1b[6~':'pagedown', '\x1b[5;2~':'shift pageup', '\x1b[E':undefined,
+        '\x1b[97:65;2u':'shift A', '\x1b[97;2u':'shift A', '\x1b[27;2;65~':'shift A', '\x1b[97u':'a', 'A':'A', '\x1b[1;2A':'shift up',
+        '\x1b[13;2u':'shift return', '\x1b[32;2u':'shift  ', '\x1b[43;5u':'ctrl +', '\x1b[97;5u':'ctrl a', '\x1ba':'alt a'};
+    assert.deepEqual(Object.keys(sent).map(pressed), Object.values(sent));
+});
+
 test('a truecolor 2×3 photo shape reaches Pi as one cell with the original RGB', async () => {
     const {composeFrame} = await import('../../claude-code/mod/helper/render.mjs');
     const image = {width:16, height:16, data:new Uint8Array(16 * 16 * 4)};

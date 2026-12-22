@@ -38,7 +38,14 @@ test('Cursor loads a standalone copy and offers only the reviewed target to its 
   const web = await localWeb({
     '/.well-known/ai-catalog.json': { body: { specVersion: '1.0', entries: [
       { identifier, type: 'application/mcp-server-card+json', url: '{origin}/card.json' },
+      { identifier: 'urn:air:localhost:revisions', type: 'application/mcp-server-card+json', url: '{origin}/revisions.json' },
     ] } },
+    '/revisions.json': { body: {
+      $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
+      name: 'com.example/revisions', version: '1.0.0', description: 'One protocol revision per remote.',
+      remotes: ['2025-06-18', '2026-07-28', '2099-01-01'].map(revision => (
+        { type: 'streamable-http', url: '{origin}/' + revision, supportedProtocolVersions: [revision] })),
+    } },
     '/card.json': { body: {
       $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json',
       name: 'com.example/docs', title: 'Example Docs', version: '1.0.0', description: 'Synthetic documentation.',
@@ -68,6 +75,18 @@ test('Cursor loads a standalone copy and offers only the reviewed target to its 
   assert.equal(link.pathname, '/mcp/install')
   assert.equal(link.searchParams.get('name'), 'example-docs')
   assert.deepEqual(JSON.parse(Buffer.from(link.searchParams.get('config')!, 'base64').toString()), { url })
+  await t.test('a remote is offered when Cursor speaks a protocol revision it lists, whichever one this server speaks with Cursor', async () => {
+    const line = (revision: string) => found.text.split('\n').find(l => l.includes('/' + revision))!
+    for (const [remote, revision] of ['2025-06-18', '2026-07-28'].entries()) {
+      assert.doesNotMatch(line(revision), /NOT usable/)
+      const result = await add({ identifier: 'urn:air:localhost:revisions', remote, url: web.origin + '/' + revision })
+      assert.equal(result.isError, false, result.text)
+    }
+    assert.match(line('2099-01-01'), /NOT usable: Cursor speaks none of these versions/)
+    const refused = await add({ identifier: 'urn:air:localhost:revisions', remote: 2, url: web.origin + '/2099-01-01' })
+    assert.equal(refused.isError, true)
+    assert.doesNotMatch(refused.text, /cursor:\/\//)
+  })
   await t.test('a fresh plugin process must discover the target for itself', async () => {
     const fresh = launch()
     const result = await fresh.call('add_mcp_server', args)

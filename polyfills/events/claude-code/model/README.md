@@ -689,11 +689,11 @@ Pi gathers copies at session start. A full extension already in the inventory su
 
 | Host and bundled Events version | Implementation | Bundled regression | Installed-host script |
 | --- | --- | --- | --- |
-| Pi 1.6.0, Events 0.2.3 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
-| OpenCode 2.4.1, Events 0.2.2 | [Location registry](../../opencode/src/bundles.ts) | [Host lifecycle](../../opencode/test/bundle-host.test.ts), [election](../../opencode/test/bundles.test.ts) | [Installed plugins](../../opencode/test/real-bundles.ts) |
-| Hermes 0.23.6, Events 0.4.2 | [Bundle entry](../../hermes/plugin/__init__.py), [profile registry](../../hermes/plugin/_bundled.py) | [Bundle lifecycle](../../hermes/test/test_bundle.py) | [Installed gateway](../../hermes/test/bundled_gateway.py) |
-| Copilot CLI 1.0.121, Events 0.2.2 | [Bundled extension](../../copilot/src/bundled.ts) | [Session allocation](../../copilot/test/bundled-test.ts) | [Installed CLI](../../copilot/test/real-bundles.mjs) with `--terminal` |
-| Antigravity CLI 1.5.25, Events 0.2.2 | [Bundled server](../../antigravity/src/bundle-main.ts) | [Claims and tickets](../../antigravity/test/bundled.test.ts) | [Installed CLI](../../antigravity/test/real-bundles.mjs) |
-| Muse Code 1.4.25, Events 0.3.2 | [Bundled server](../../muse/src/bundled.ts), [typed choice](../../muse/src/bundle-policy.ts) | [Bundle cases](../../muse/test/bundle-cases.ts) | [Installed CLI](../../muse/test/real-bundles.ts), [terminal choice](../../muse/test/terminal-choice.py) |
+| Pi 1.6.0, Events 0.2.4 | [Session registry](../../pi/src/bundled.ts) | [Bundle lifecycle](../../pi/test/bundled-test.ts) | [Installed packages](../../pi/test/bundle-test.ts) |
+| OpenCode 2.4.1, Events 0.2.3 | [Location registry](../../opencode/src/bundles.ts) | [Host lifecycle](../../opencode/test/bundle-host.test.ts), [election](../../opencode/test/bundles.test.ts) | [Installed plugins](../../opencode/test/real-bundles.ts) |
+| Hermes 0.23.6, Events 0.4.3 | [Bundle entry](../../hermes/plugin/__init__.py), [profile registry](../../hermes/plugin/_bundled.py) | [Bundle lifecycle](../../hermes/test/test_bundle.py) | [Installed gateway](../../hermes/test/bundled_gateway.py) |
+| Copilot CLI 1.0.124, Events 0.2.3 | [Bundled extension](../../copilot/src/bundled.ts) | [Session allocation](../../copilot/test/bundled-test.ts) | [Installed CLI](../../copilot/test/real-bundles.mjs) with `--terminal` |
+| Antigravity CLI 1.5.25, Events 0.2.3 | [Bundled server](../../antigravity/src/bundle-main.ts) | [Claims and tickets](../../antigravity/test/bundled.test.ts) | [Installed CLI](../../antigravity/test/real-bundles.mjs) |
+| Muse Code 1.4.25, Events 0.3.3 | [Bundled server](../../muse/src/bundled.ts), [typed choice](../../muse/src/bundle-policy.ts) | [Bundle cases](../../muse/test/bundle-cases.ts) | [Installed CLI](../../muse/test/real-bundles.ts), [terminal choice](../../muse/test/terminal-choice.py) |
 
 From the repository root, `node tools/formal-verification/run.mjs events` runs the Events suites and the shared-store observation. `node polyfills/events/claude-code/model/bundled/check.mjs` checks the bundled model configurations. Add `--trace` to print witness steps.

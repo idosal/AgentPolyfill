@@ -34,21 +34,16 @@ so it's a separate plugin, [`ard-discovery`](../../ard/copilot/README.md).
 
 ## Install
 
-From a clone of this repository (checked in Copilot CLI 1.0.115):
-
 ```bash
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install mcp-server-cards@agent-polyfill
 ```
 
-Copilot loads a plugin from a local marketplace where it is, without copying
-it, so keep the clone; `git pull` in it brings the next version.
-From GitHub, `copilot plugin marketplace add idosal/AgentPolyfill` adds the
-same marketplace (Copilot reads its `.github/plugin/marketplace.json`), and
-Copilot keeps its own copy. Checked in Copilot CLI 1.0.105. Not checked in
-1.0.115, in the interactive TUI, or in VS Code. Start a new Copilot session
-afterwards.
+Copilot keeps its own copy of the plugin. From a clone, use
+`copilot plugin marketplace add ./AgentPolyfill`. Copilot then loads the plugin
+from the clone without copying it, so keep the folder; `git pull` in it brings
+the next version. The install from GitHub was checked in Copilot CLI 1.0.124,
+and not in VS Code. Start a new Copilot session afterwards.
 
 You need:
 
@@ -274,7 +269,7 @@ It implements the client side of the MCP Server Cards extension:
 Each client rule, how Copilot meets it and where it is tested, is in
 [`docs/conformance.md`](docs/conformance.md). The shared rules (D-1 to D-9,
 V-1 to V-3, C-1 to C-3, S-1 to S-6, I-1 to I-4) are the same code and the
-same 90 tests as in the other forms, run here against the committed bundle.
+same tests as in the other forms, run here against the committed bundle.
 This form's own tests cover the Copilot plan and its command line (C-1 to
 C-10) and the server as Copilot starts it (E-1 to E-12): the form, existing
 names, secrets, headers, failure, stand-down and hidden characters. One rule

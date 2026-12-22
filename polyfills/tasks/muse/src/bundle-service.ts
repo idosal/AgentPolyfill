@@ -1,4 +1,4 @@
-import { pendingStatus } from './status.ts';
+import { createdTask, pendingStatus } from './status.ts';
 import { TextInbox } from './text-inbox.ts';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -115,9 +115,10 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             if (!permitted(p)) return failure('The publisher changed during the start. Check the publisher before retrying.');
             if (outcome.kind === 'result') return text({ source: p.source, status: 'completed', result: outcome.result });
             if (outcome.kind !== 'task') return failure('Unconfirmed task start. Check the publisher before retrying.');
-            const job = { publisher: p.native, fingerprint: wire.fingerprint, state: outcome.task, next: 0, expires: Date.now() + 3600000 };
+            const state = await createdTask(wire, outcome.task);
+            const job = { publisher: p.native, fingerprint: wire.fingerprint, state, next: 0, expires: Date.now() + 3600000 };
             const choices = new ChatChoices([], inbox(p));
-            remember(id, job, outcome.task, choices);
+            remember(id, job, state, choices);
             if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices, take: pendingStatus(wire, job.state) });
             saved = true;
             return result(id, p, job);

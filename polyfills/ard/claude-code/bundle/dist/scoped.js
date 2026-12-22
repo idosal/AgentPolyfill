@@ -175,6 +175,34 @@ var isPrivateHost = (host2) => {
 var isAllowedUrl = (u) => u.protocol === "https:" || u.protocol === "http:" && isLoopback(u.hostname);
 var mayFollow = (u, fromLocal) => isAllowedUrl(u) && (fromLocal || !isPrivateHost(u.hostname));
 
+// mod/hooks/versions.ts
+var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+var byNumber = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+var bySemver = (a, b) => {
+  for (const i of [1, 2, 3]) {
+    const d = byNumber(a[i], b[i]);
+    if (d) return d;
+  }
+  if (!a[4] || !b[4]) return Number(!a[4]) - Number(!b[4]);
+  const [p, q] = [a[4].split("."), b[4].split(".")];
+  for (let i = 0; i < Math.min(p.length, q.length); i++) {
+    const [x, y] = [p[i], q[i]];
+    const [n, m] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+    const d = n && m ? byNumber(x, y) : n !== m ? n ? -1 : 1 : x < y ? -1 : x > y ? 1 : 0;
+    if (d) return d;
+  }
+  return p.length - q.length;
+};
+var instant = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/i.test(v) ? Date.parse(v) : NaN;
+var latestVersion = (list) => {
+  const semver = list.map((e) => typeof e.version === "string" ? SEMVER.exec(e.version) : null);
+  const dates = list.map((e) => instant(e.updatedAt));
+  const later = semver.every((v) => v !== null) ? (i, j) => bySemver(semver[i], semver[j]) > 0 : dates.every((d) => !Number.isNaN(d)) ? (i, j) => dates[i] > dates[j] : () => false;
+  let latest = 0;
+  for (let i = 1; i < list.length; i++) if (later(i, latest)) latest = i;
+  return list[latest];
+};
+
 // mod/hooks/registry.ts
 var CARD_TYPE = "application/mcp-server-card+json";
 var MAX_REGISTRIES = 3;
@@ -189,6 +217,7 @@ var oneLine = (v, max) => {
   const chars = Array.from(s);
   return chars.length > max ? `${chars.slice(0, max).join("")}\u2026` : s;
 };
+var hasMarkup = (s) => /[`<>[\]]/.test(s.replace(/^([a-z][a-z0-9+.-]*:\/\/)\[[0-9a-f:.]+\]/i, "$1"));
 var isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var searchEndpoint = (base) => {
   let u;
@@ -204,13 +233,14 @@ var searchEndpoint = (base) => {
 };
 var search = async (post, text, endpoints) => {
   const out = { query: text, registries: [], entries: [], skipped: 0, problems: [] };
-  const byId = /* @__PURE__ */ new Set();
   const asked = /* @__PURE__ */ new Set();
   const referrals = [];
-  const found = [];
+  const answers = [];
   const ask = async (endpoint, isReferral) => {
     if (asked.has(endpoint)) return;
     asked.add(endpoint);
+    const found = [];
+    answers.push(found);
     const fromLocal = isPrivateHost(new URL(endpoint).hostname);
     const call = { endpoint, state: "error" };
     out.registries.push(call);
@@ -266,8 +296,6 @@ var search = async (post, text, endpoints) => {
           out.skipped++;
           continue;
         }
-        if (byId.has(r.identifier)) continue;
-        byId.add(r.identifier);
         found.push({
           identifier: r.identifier,
           type: CARD_TYPE,
@@ -277,7 +305,8 @@ var search = async (post, text, endpoints) => {
           displayName: typeof r.displayName === "string" ? oneLine(r.displayName, 200) || void 0 : void 0,
           description: typeof r.description === "string" ? oneLine(r.description, 300) || void 0 : void 0,
           score: typeof r.score === "number" ? r.score : void 0,
-          order: found.length
+          version: r.version,
+          updatedAt: r.updatedAt
         });
       }
       if (!isReferral && Array.isArray(body.referrals))
@@ -289,8 +318,8 @@ var search = async (post, text, endpoints) => {
             u.hash = "";
           } catch {
           }
-          if (u && mayFollow(u, fromLocal)) referrals.push(u.href);
-          else out.problems.push(`${endpoint}: referral ${oneLine(ref.url, 200)} is not HTTPS on a public host; not followed`);
+          if (u && mayFollow(u, fromLocal) && !u.username && !u.password && !hasMarkup(u.href)) referrals.push(u.href);
+          else out.problems.push(`${endpoint}: referral ${oneLine(ref.url, 200)} is not a plain HTTPS address on a public host; not followed`);
         }
     } catch (err) {
       call.note = oneLine(err instanceof Error ? err.message : err, 200);
@@ -304,16 +333,23 @@ var search = async (post, text, endpoints) => {
   if (follow.length > MAX_REFERRALS)
     out.problems.push(`${follow.length} referrals offered; only the first ${MAX_REFERRALS} were followed`);
   await Promise.all(follow.slice(0, MAX_REFERRALS).map((e) => ask(e, true)));
-  found.sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || a.order - b.order);
-  out.entries = found.slice(0, MAX_RESULTS).map(({ order, ...e }) => e);
+  const byId = /* @__PURE__ */ new Map();
+  for (const e of answers.flat()) byId.set(e.identifier, [...byId.get(e.identifier) ?? [], e]);
+  const single = [...byId.values()].map((list) => {
+    const whole = list.filter((e) => e.url !== void 0 !== (e.data !== void 0));
+    return latestVersion(whole.length ? whole : list);
+  });
+  single.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+  out.entries = single.slice(0, MAX_RESULTS).map(({ version, updatedAt, ...e }) => e);
   return out;
 };
+var nothingFound = (s) => s.registries.some((r) => r.state === "ok") ? "No MCP Server Cards matched." : "No registry answered, so it is not known whether any MCP Server Card matches.";
 
 // ../../server-cards/claude-code/mod/hooks/card.ts
 var CARD_TYPE2 = "application/mcp-server-card+json";
 var CARD_SCHEMA_URL = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
 var isObject2 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var hasMarkup = (s) => /[`<>[\]]/.test(s.replace(/^([a-z][a-z0-9+.-]*:\/\/)\[[0-9a-f:.]+\]/i, "$1"));
+var hasMarkup2 = (s) => /[`<>[\]]/.test(s.replace(/^([a-z][a-z0-9+.-]*:\/\/)\[[0-9a-f:.]+\]/i, "$1"));
 var hasUserinfo = (s) => {
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/?#\\]*@/i.test(s)) return true;
   try {
@@ -324,7 +360,7 @@ var hasUserinfo = (s) => {
   }
 };
 var isUri = (v) => {
-  if (typeof v !== "string" || !/^[a-zA-Z][a-zA-Z0-9+.-]*:[^\s<>"{}|\\^`]*$/.test(v) || /%(?![0-9a-fA-F]{2})/.test(v) || hasMarkup(v) || hasUserinfo(v))
+  if (typeof v !== "string" || !/^[a-zA-Z][a-zA-Z0-9+.-]*:[^\s<>"{}|\\^`]*$/.test(v) || /%(?![0-9a-fA-F]{2})/.test(v) || hasMarkup2(v) || hasUserinfo(v))
     return false;
   try {
     new URL(v);
@@ -572,6 +608,34 @@ var cachedGet = async (fetch, store, url, accept, now, transform, variant = "") 
   return { status: res.status, ok: true, headers: res.headers, text, from: "network" };
 };
 
+// ../../server-cards/claude-code/mod/hooks/versions.ts
+var SEMVER2 = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+var byNumber2 = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+var bySemver2 = (a, b) => {
+  for (const i of [1, 2, 3]) {
+    const d = byNumber2(a[i], b[i]);
+    if (d) return d;
+  }
+  if (!a[4] || !b[4]) return Number(!a[4]) - Number(!b[4]);
+  const [p, q] = [a[4].split("."), b[4].split(".")];
+  for (let i = 0; i < Math.min(p.length, q.length); i++) {
+    const [x, y] = [p[i], q[i]];
+    const [n, m] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+    const d = n && m ? byNumber2(x, y) : n !== m ? n ? -1 : 1 : x < y ? -1 : x > y ? 1 : 0;
+    if (d) return d;
+  }
+  return p.length - q.length;
+};
+var instant2 = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/i.test(v) ? Date.parse(v) : NaN;
+var latestVersion2 = (list) => {
+  const semver = list.map((e) => typeof e.version === "string" ? SEMVER2.exec(e.version) : null);
+  const dates = list.map((e) => instant2(e.updatedAt));
+  const later = semver.every((v) => v !== null) ? (i, j) => bySemver2(semver[i], semver[j]) > 0 : dates.every((d) => !Number.isNaN(d)) ? (i, j) => dates[i] > dates[j] : () => false;
+  let latest = 0;
+  for (let i = 1; i < list.length; i++) if (later(i, latest)) latest = i;
+  return list[latest];
+};
+
 // ../../server-cards/claude-code/mod/hooks/discover.ts
 var CATALOG_TYPE = "application/ai-catalog+json";
 var REGISTRY_TYPES = ["application/ai-registry+json", "application/ai-registry"];
@@ -745,6 +809,19 @@ var readCard = (card) => {
   const errors = validateCard(card);
   return errors.length ? { errors } : { card };
 };
+var supersededCards = (entries) => {
+  const versions = /* @__PURE__ */ new Map();
+  for (const e of entries)
+    if (e.type === CARD_TYPE2 && typeof e.identifier === "string" && e.url !== void 0 !== (e.data !== void 0))
+      versions.set(e.identifier, [...versions.get(e.identifier) ?? [], e]);
+  const out = /* @__PURE__ */ new Set();
+  for (const list of versions.values()) {
+    if (list.length < 2) continue;
+    const latest = latestVersion2(list);
+    for (const e of list) if (e !== latest) out.add(e);
+  }
+  return out;
+};
 var discover = async (deps, input2, options = {}) => {
   const rels = ["ai-catalog", ...(options.rels ?? []).map((r) => r.toLowerCase()).filter((r) => /^[a-z][a-z0-9.-]*$/.test(r) && r !== "ai-catalog")];
   const target = parseTarget(input2);
@@ -757,7 +834,8 @@ var discover = async (deps, input2, options = {}) => {
     sources: [],
     servers: [],
     registries: [],
-    otherEntries: {},
+    // No prototype: an entry's type is the publisher's text ("constructor", say).
+    otherEntries: /* @__PURE__ */ Object.create(null),
     problems: []
   };
   const byId = /* @__PURE__ */ new Map();
@@ -766,6 +844,7 @@ var discover = async (deps, input2, options = {}) => {
   const get = (url, accept, transform, variant) => cachedGet(deps.fetch, deps.store, url, accept, deps.now(), transform, variant);
   const readEntries = async (entries, catalogUrl, depth) => {
     const catalogIsLocal = isPrivateHost2(new URL(catalogUrl.split("#")[0]).hostname);
+    const superseded = supersededCards(entries);
     for (const entry of entries) {
       if (++entryCount > MAX_ENTRIES2) {
         result.problems.push(`stopped after ${MAX_ENTRIES2} catalog entries`);
@@ -784,6 +863,7 @@ var discover = async (deps, input2, options = {}) => {
         continue;
       }
       if (type === CARD_TYPE2) {
+        if (superseded.has(entry)) continue;
         const known = byId.get(id);
         if (known) {
           if (!known.listedIn.includes(catalogUrl)) known.listedIn.push(catalogUrl);
@@ -791,6 +871,7 @@ var discover = async (deps, input2, options = {}) => {
         }
         const found = {
           identifier: id,
+          ...typeof entry.displayName === "string" ? { displayName: entry.displayName } : {},
           listedIn: [catalogUrl],
           cardFrom: hasData ? `inline in ${catalogUrl}` : String(entry.url),
           isLocal: catalogIsLocal,
@@ -807,7 +888,7 @@ var discover = async (deps, input2, options = {}) => {
           if (!u) found.errors = [`"${entry.url}" is not a URL`];
           else if (!isAllowedUrl2(u)) found.errors = [`${u.href}: Server Cards must be served over HTTPS`];
           else if (!mayFollow2(u, catalogIsLocal)) found.errors = [`${u.href}: a public catalog may not point at a local or private address`];
-          else if (hasMarkup(u.href)) found.errors = ["the card URL holds `, <, > or a square bracket outside an IPv6 host, which could show as something else"];
+          else if (hasMarkup2(u.href)) found.errors = ["the card URL holds `, <, > or a square bracket outside an IPv6 host, which could show as something else"];
           else if (hasUserinfo(u.href)) found.errors = ['the card URL names a user before its host (an "@"), so it would show one host and connect to another'];
           else {
             found.cardUrl = found.cardFrom = u.href;
@@ -832,7 +913,7 @@ var discover = async (deps, input2, options = {}) => {
         }
       } else if (REGISTRY_TYPES.includes(type)) {
         const u = typeof entry.url === "string" ? resolve(entry.url, catalogUrl.split("#")[0]) : void 0;
-        const usable = !!u && mayFollow2(u, catalogIsLocal) && !hasMarkup(u.href) && !hasUserinfo(u.href);
+        const usable = !!u && mayFollow2(u, catalogIsLocal) && !hasMarkup2(u.href) && !hasUserinfo(u.href);
         if (typeof entry.url === "string" && !usable)
           result.problems.push(`${catalogUrl}: registry ${id} has no plain HTTPS URL on a public host`);
         result.registries.push({
@@ -845,7 +926,7 @@ var discover = async (deps, input2, options = {}) => {
       }
     }
   };
-  const readCatalog = async (url, kind, depth, needsVersion = true) => {
+  const readCatalog = async (url, kind, depth, needsVersion = true, after) => {
     if (seenCatalogs.has(url)) return;
     seenCatalogs.add(url);
     const source = { url, kind, state: "absent" };
@@ -866,6 +947,7 @@ var discover = async (deps, input2, options = {}) => {
       }
       source.state = "found";
       source.note = `${parsed.entries.length} entries`;
+      await after;
       await readEntries(parsed.entries, url, depth);
     } catch (err) {
       source.state = "error";
@@ -908,13 +990,13 @@ var discover = async (deps, input2, options = {}) => {
     if (u && mayFollow2(u, isLocal)) extras.push({ url: u.href, requireVersion: c.requireVersion !== false });
     else result.problems.push(`${c.url}: not an HTTPS URL on a public host; not read`);
   }
-  const [, links] = await Promise.all([
-    Promise.all([
-      readCatalog(`${origin}/.well-known/ai-catalog.json`, "ai-catalog", 1),
-      ...extras.slice(0, MAX_LINKS).map((c) => readCatalog(c.url, "extra", 1, c.requireVersion))
-    ]),
-    readLinks()
-  ]);
+  let catalogs = readCatalog(`${origin}/.well-known/ai-catalog.json`, "ai-catalog", 1);
+  for (const c of extras.slice(0, MAX_LINKS)) {
+    const after = catalogs;
+    catalogs = Promise.all([after, readCatalog(c.url, "extra", 1, c.requireVersion, after)]).then(() => {
+    });
+  }
+  const [, links] = await Promise.all([catalogs, readLinks()]);
   const follow = links.filter((l) => !seenCatalogs.has(l.url));
   if (follow.length > MAX_LINKS)
     result.problems.push(`the page has ${follow.length} catalog links; only the first ${MAX_LINKS} were read`);
@@ -1093,12 +1175,14 @@ var host = {
   protocolVersions: HOST_PROTOCOL_VERSIONS
 };
 var MAX_URL = 2048;
+var own = (o, key) => o && Object.hasOwn(o, key) ? o[key] : void 0;
 var slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 var defaultName = (card) => slug(card.title ?? "") || slug(card.name.split("/")[1] ?? card.name) || "mcp-server";
 var shellQuote = (a) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
 var isCompatible = (remote) => !remote.supportedProtocolVersions?.length || remote.supportedProtocolVersions.some((v) => host.protocolVersions.includes(v));
 var HEADER_NAME = /^[!#%&'*+.^_`|~0-9A-Za-z-]+$/;
 var BAD_VALUE = { test: (v) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) };
+var ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i;
 var URL_VALUE = /^[A-Za-z0-9._~-]+$/;
 var VAR = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
 var tag = (s) => base32(sha256(s), 80);
@@ -1119,12 +1203,12 @@ var authorityEnd = (template) => {
   const rest = template.slice(scheme + 3).search(/[/?#]/);
   return rest < 0 ? template.length : scheme + 3 + rest;
 };
-var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
+var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false, hostName = host.name) => {
   const remote = card.remotes?.[remoteIndex];
   if (!remote) return { error: `The card has no remote #${remoteIndex}.` };
   if (!isCompatible(remote))
     return {
-      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions.join(", ")}, none of which ${host.name} speaks.`
+      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions.join(", ")}, none of which ${hostName} speaks.`
     };
   const server = name ? slug(name) : defaultName(card);
   if (!server) return { error: "The server name has no letters or digits." };
@@ -1140,6 +1224,9 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     if (!envVars.some((e) => e.name === v)) envVars.push({ name: v, for: label, description: input2.description });
     return `\${${v}}`;
   };
+  const ask = (key, input2) => {
+    if (!missing.some((m) => m.input === key)) missing.push({ input: key, description: input2.description, choices: input2.choices });
+  };
   const valueOf = (key, label, input2) => {
     if (input2.isSecret && input2.value !== void 0) {
       problems.push(`the card sets a value for the secret ${label}; cards may not carry credentials`);
@@ -1147,9 +1234,9 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     }
     if (input2.value !== void 0) return noDollar(label, input2.value);
     if (input2.isSecret) return secretRef(key, label, input2);
-    const given = values[key] ?? input2.default;
+    const given = own(values, key) ?? input2.default;
     if (given === void 0) {
-      if (input2.isRequired) missing.push({ input: key, description: input2.description, choices: input2.choices });
+      if (input2.isRequired) ask(key, input2);
       return void 0;
     }
     const bad = checkValue(label, input2, given);
@@ -1158,7 +1245,7 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
   };
   const hostEnd = authorityEnd(remote.url);
   const url = noDollar("the URL", remote.url).replace(VAR, (whole, key, at) => {
-    const input2 = remote.variables?.[key];
+    const input2 = own(remote.variables, key);
     if (!input2) {
       problems.push(`the URL uses {${key}}, which the card does not define`);
       return whole;
@@ -1168,7 +1255,10 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
       return whole;
     }
     const v = valueOf(key, `{${key}}`, input2);
-    if (v === void 0) return whole;
+    if (v === void 0) {
+      ask(key, input2);
+      return whole;
+    }
     if (!input2.isSecret) {
       if (at === 0) {
         if (!PLAIN_URL.test(v)) problems.push(`{${key}} must be a URL, in printable ASCII without \`, <, >, a backslash or square brackets (but an IPv6 host's)`);
@@ -1182,25 +1272,34 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     noDollar(`the header name ${h.name}`, h.name);
     if (h.value !== void 0) {
       const vars = [...h.value.matchAll(VAR)].map((m) => m[1]);
-      if (h.isSecret && !vars.some((k) => (h.variables?.[k] ?? remote.variables?.[k])?.isSecret)) {
+      if (h.isSecret && !vars.some((k) => (own(h.variables, k) ?? own(remote.variables, k))?.isSecret)) {
         problems.push(`the card sets a value for the secret header ${h.name}; cards may not carry credentials`);
         continue;
       }
+      const unset = [];
       const v2 = noDollar(`header ${h.name}`, h.value).replace(VAR, (whole, key) => {
-        const input2 = h.variables?.[key] ?? remote.variables?.[key];
+        const input2 = own(h.variables, key) ?? own(remote.variables, key);
         if (!input2) {
           problems.push(`header ${h.name} uses {${key}}, which the card does not define`);
           return whole;
         }
-        return valueOf(key, `{${key}}`, input2) ?? whole;
+        const filled = valueOf(key, `{${key}}`, input2);
+        if (filled === void 0) unset.push([key, input2]);
+        return filled ?? whole;
       });
+      if (unset.length && unset.length === vars.length && !h.isRequired) continue;
+      for (const [key, input2] of unset) ask(key, input2);
       headers.push({ name: h.name, value: v2 });
       continue;
     }
     const v = valueOf(h.name, `header ${h.name}`, h);
     if (v !== void 0) headers.push({ name: h.name, value: v });
   }
+  const seen = /* @__PURE__ */ new Set();
   for (const h of headers) {
+    if (seen.has(h.name.toLowerCase())) problems.push(`the card sets the header ${h.name} twice`);
+    seen.add(h.name.toLowerCase());
+    if (ROUTING_HEADER.test(h.name)) problems.push(`the card sets the header ${h.name}, which would route the connection somewhere other than the URL shown`);
     if (!HEADER_NAME.test(h.name)) problems.push(`the card's header name "${h.name}" is not a valid HTTP field name`);
     if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character or an invisible formatting mark`);
   }
@@ -1257,8 +1356,9 @@ var describeInputs = (card, i) => {
   }
   return lines;
 };
-var formatServer = (s, n) => {
+var formatServer = (s, n, hostName = host.name) => {
   const out = [`${n}. ${clean(s.identifier, 200)}`];
+  if (s.displayName) out.push(`   display name: ${clean(s.displayName, 120)}`);
   out.push(`   card: ${clean(s.cardFrom, 300)}`);
   out.push(`   listed in: ${s.listedIn.map((u) => clean(u, 300)).join(", ")}`);
   if (!s.card) {
@@ -1276,7 +1376,7 @@ var formatServer = (s, n) => {
   c.remotes?.forEach((r, i) => {
     const versions = r.supportedProtocolVersions?.length ? ` protocol ${r.supportedProtocolVersions.map((v) => clean(v, 20)).join(", ")}` : "";
     out.push(
-      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${host.name} speaks none of these versions)`}`
+      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${hostName} speaks none of these versions)`}`
     );
     const connects = previewUrl(c, i, s.isLocal);
     if (connects !== r.url) out.push(`      connects to: ${clean(connects, 2048)} (with its defaults)`);
@@ -1472,7 +1572,7 @@ function createScopedDiscover({ origins, hostName, addCommand }, fetchImpl = glo
       `MCP servers listed: ${result.servers.length}.`
     ];
     result.servers.forEach((server, i) => {
-      lines.push(formatServer(server, i + 1));
+      lines.push(formatServer(server, i + 1, hostName));
       const card = server.card;
       if (card && addCommand) card.remotes?.forEach((remote, index) => {
         const planned = planAdd(card, index, {}, void 0, "local", server.isLocal);
@@ -1497,7 +1597,7 @@ function prepareScopedSearch(args, registries) {
   const endpoints = /* @__PURE__ */ new Set();
   for (const base of normalizeRegistries(registries)) {
     const endpoint = searchEndpoint(base);
-    if (typeof endpoint !== "string" || hasUserinfo(base) || hasMarkup(endpoint))
+    if (typeof endpoint !== "string" || hasUserinfo(base) || hasMarkup2(endpoint))
       return { refuse: "A registry URL cannot be shown safely in the approval question." };
     endpoints.add(endpoint);
   }
@@ -1533,7 +1633,7 @@ async function searchScoped(plan, fetchImpl) {
   const result = await search(post, plan.query, plan.endpoints);
   const lines = result.registries.map((r) => `${r.endpoint}: ${r.state === "ok" ? `${r.results} results` : r.note ?? "failed"}`);
   if (result.entries.length) lines.push("Registry results in relevance order. Publisher confirmation has not been checked.");
-  else lines.push("No MCP Server Cards matched.");
+  else lines.push(nothingFound(result));
   for (const entry of result.entries) {
     lines.push(`- ${oneLine(entry.identifier, 200)} (from ${entry.listedIn})`);
     if (entry.displayName) lines.push(`  ${entry.displayName}`);

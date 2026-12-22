@@ -26,10 +26,10 @@ export { ADD, ADD_CHOICES, askPerson, choiceSchema, discoverTool, Session, shown
 export * from '../../../server-cards/copilot/src/copilot'
 export * from '../../../server-cards/copilot/src/host'
 export { addTool, askText, resolveAdd } from '../../../server-cards/copilot/src/tools'
-export { ARD_SOURCES, BY, DISCOVER, INSTRUCTIONS, noRegistry, registrySetting, SEARCH, SEARCH_CHOICES, SHOWN_QUERY, SHOWN_REGISTRY, search, searchEndpoint, originOf } from '../../codex/src/ard'
+export { ARD_SOURCES, BY, DISCOVER, INSTRUCTIONS, noRegistry, registrySetting, SEARCH, SEARCH_CHOICES, SHOWN_QUERY, SHOWN_REGISTRY, nothingFound, search, searchEndpoint, originOf } from '../../codex/src/ard'
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.2'
+export const VERSION = '0.1.3'
 
 // ard_search is marked not read-only: it sends the person's words to a third party, and Copilot's
 // permission rules (and VS Code's) may read the hint.

@@ -1,6 +1,6 @@
 # Conformance: the ARD consumer rules, for OpenCode
 
-Every rule ARD v0.91 (a draft) puts on a consumer of MCP Server Cards, and the
+Every rule ARD v1.0 puts on a consumer of MCP Server Cards, and the
 rules this plugin adds, as the Claude Code form lists them
 ([its README](../../claude-code/README.md)), with the OpenCode plugin's state
 and where it is tested. The registry client is the Claude Code form's
@@ -18,8 +18,8 @@ registry), and `units` ([`test/units.test.ts`](../test/units.test.ts)).
 Also checked in OpenCode 2.4.1: buildkite.com's `ard.json`, and a search of
 the repository's demo registry.
 
-**Summary:** 19 rules. 17 met, 1 partly met (R-8, as in the other forms), 1
-met with a stated exception (Q-3).
+**Summary:** 25 rules. 22 met, 2 partly met (W-7 and R-8, as in the other
+forms), 1 met with a stated exception (Q-3).
 
 ## Discovery
 
@@ -27,10 +27,15 @@ met with a stated exception (Q-3).
 |---|---|---|---|
 | W-1 | Fetch `https://{domain}/.well-known/ard.json` | met | `shared`; `e2e` |
 | W-2 | Honour `rel="ard"` links | met | `shared` |
-| W-3 | `/.well-known/ai-catalog.json` may be read as well | met | `shared` |
+| W-3 | Fetch `/.well-known/ai-catalog.json` and honour `rel="ai-catalog"` too | met | `shared` |
 | W-4 | An `ard.json` manifest need not carry `specVersion` | met | `e2e` |
 | W-5 | An entry carries `url` or `data`, never both | met | `shared` |
 | W-6 | The same `identifier` in both documents is one server | met | `shared` |
+| W-7 | Expand an entry with the ARD base JSON-LD context, then its own `@context` | partly | The core terms are read by their plain names. A core term written with a prefix that `@context` declares isn't recognised, and terms from other namespaces are ignored. No test |
+| W-8 | Don't refuse a well-known document for its media type | met | `shared` |
+| W-9 | Don't read the absence of every path and link as a domain that publishes nothing | met | `shared` |
+| W-10 | Show an entry's `displayName` as given | met | `shared` |
+| W-11 | Of several versions of one `identifier` in a document, use the latest | met | `shared` |
 
 ## Registry search
 
@@ -39,11 +44,12 @@ met with a stated exception (Q-3).
 | R-1 | A registry's base URL gets `/search` appended | met | `units`; `e2e` |
 | R-2 | `POST /search` with `query.text`, `filter` and `federation` | met | `shared`; `e2e` |
 | R-3 | A referral's `url` is the endpoint itself; one hop | met | `shared`; `e2e` |
-| R-4 | A result carries `identifier`; its `url` is the card | met | `shared`; `e2e` |
+| R-4 | A result carries `identifier`, `type` and one of `url` or `data`; its `url` is the card | met | `shared`; `e2e` |
 | R-5 | `score` is relevance, never trust | met | `shared` |
 | R-6 | Standard error codes | met | `shared` |
 | R-7 | The publisher is the domain in `urn:air:<publisher>:…` | met | `shared` |
 | R-8 | A claim to a publisher's name needs that publisher's attestation | partly | Trust manifests aren't verified; a result counts as confirmed only when the publisher's own catalog lists it with a valid card. `shared` |
+| R-9 | Of the versions several registries return for one `identifier`, keep the latest | met | `shared` |
 
 ## What the plugin adds
 

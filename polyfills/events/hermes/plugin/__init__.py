@@ -72,6 +72,7 @@ class Runtime:
         self.unavailable = ""
         self.retired = False
         self.started_with: Optional[tuple] = None
+        self._watched: Optional[_helper.Helper] = None
 
     def wanted(self, config=None) -> tuple[dict, dict]:
         """Current server definitions subject to this plugin's grants and native Events ownership."""
@@ -178,13 +179,24 @@ class Runtime:
             self.started_with = (servers, skipped)
             self.unavailable = ""
             if servers.keys() - personal_names:
-                _helper.spawn(self._watch_packages, helper)
+                self._watch_servers(helper)
             return helper
 
-    def _watch_packages(self, helper) -> None:
+    def _watch_servers(self, helper) -> None:
+        """Looks at the configuration between turns too, once a second, until the helper is replaced."""
+        if helper is not None and self._watched is not helper:
+            self._watched = helper
+            _helper.spawn(self._until_changed, helper)
+
+    def _until_changed(self, helper) -> None:
         while not helper.closed:
             time.sleep(1)
-            if self.helper is not helper or self.restart_if_changed():
+            if self.helper is not helper:
+                return
+            if self.restart_if_changed():
+                # Nobody may write for hours: the watches on the servers still in use run again now.
+                if self.wanted()[0] and self.has_saved_watches():
+                    self.ensure()
                 return
 
     def _on_request(self, method: str, params: dict, servers=None) -> Any:
@@ -194,8 +206,11 @@ class Runtime:
         if not isinstance(key, str) or not key or not isinstance(text, str):
             return {"ok": False, "why": "a wake without a session or text"}
         try:
-            if servers is not None and self.wanted()[0] != servers:
-                return {"ok": False, "why": "the server configuration changed"}
+            if servers is not None:
+                now = self.wanted()[0]
+                if any(now.get(name) != cfg for name, cfg in servers.items()):
+                    self._watch_servers(self.helper)
+                    return {"ok": False, "why": "the server configuration changed"}
             ok = bool(self.ctx.inject_message(text, role="user", session_key=key))
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "why": f"Hermes refused the message ({exc})"}

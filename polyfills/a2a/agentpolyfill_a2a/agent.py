@@ -13,6 +13,16 @@ from a2a.client.card_resolver import A2ACardResolver
 from a2a.client.client import ClientCallContext
 from a2a.client.transports.jsonrpc import JsonRpcTransport
 from a2a.types import a2a_pb2 as a2a
+from a2a.utils.errors import (
+    ContentTypeNotSupportedError,
+    ExtensionSupportRequiredError,
+    InvalidParamsError,
+    InvalidRequestError,
+    JSONParseError,
+    MethodNotFoundError,
+    UnsupportedOperationError,
+    VersionNotSupportedError,
+)
 
 STRUCTURED = "https://github.com/a2aproject/experimental-ext-structured-input/tree/main/v1"
 
@@ -21,6 +31,26 @@ class AdapterError(Exception):
     def __init__(self, message, code=-32602, data=None):
         super().__init__(message)
         self.code, self.data = code, data
+
+
+# Errors that refuse a request before acting on it. InternalError and
+# InvalidAgentResponseError are not here: they can follow a message the agent used.
+REFUSED = (
+    ContentTypeNotSupportedError, ExtensionSupportRequiredError, InvalidParamsError, InvalidRequestError,
+    JSONParseError, MethodNotFoundError, UnsupportedOperationError, VersionNotSupportedError,
+)
+
+
+def not_taken(exc):
+    """Why a failed send certainly had no effect, or None if the agent may have acted on it."""
+    if isinstance(exc, REFUSED):
+        return "it refused the request"
+    if isinstance(exc.__cause__, httpx.ConnectError):
+        return "it could not be reached"
+    if isinstance(exc.__cause__, httpx.HTTPStatusError):
+        return {401: "it did not accept the configured credentials", 403: "it did not accept the configured credentials",
+                429: "it is limiting requests"}.get(exc.__cause__.response.status_code)
+    return None
 
 
 def origin(url):

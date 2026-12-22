@@ -1,13 +1,13 @@
 {
   "extension": "files",
   "host": "cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "lib/agentpolyfill/files",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "f112def723507336e4816d96a6d8cd61927b06b06d2ac56e1e040000e0583485"
+      "sha256": "1198a60ca138aa61885420d34cc116be2acbf4961e9532048bfea8a009845282"
     },
     {
       "from": "LICENSE",

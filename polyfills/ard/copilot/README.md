@@ -39,26 +39,22 @@ the request, or set `ARD_DISCOVERY_REGISTRY`. With neither, a search is
 refused and nothing is sent. Copilot shows you a form before every search,
 naming the registry and the exact query.
 
-ARD is a draft (v0.91) published by the ards-project on GitHub, not an MCP
-specification. The revision this plugin follows is in
+ARD is published by the ards-project on GitHub and isn't an MCP
+specification. This plugin follows v1.0; the revision is in
 [Spec and conformance](#spec-and-conformance).
 
 ## Install
 
-From a clone of this repository (checked in Copilot CLI 1.0.115):
-
 ```bash
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install ard-discovery@agent-polyfill
 ```
 
-Copilot loads a plugin from a local marketplace where it is, without copying
-it, so keep the clone. From GitHub, `copilot plugin marketplace add idosal/AgentPolyfill` adds the
-same marketplace (Copilot reads its `.github/plugin/marketplace.json`), and
-Copilot keeps its own copy. Checked in Copilot CLI 1.0.105. Not checked in
-1.0.115, in the interactive TUI, or in VS Code. Start a new Copilot session
-afterwards. It works on
+Copilot keeps its own copy of the plugin. From a clone, use
+`copilot plugin marketplace add ./AgentPolyfill`. Copilot then loads the plugin
+from the clone without copying it, so keep the folder; `git pull` in it brings
+the next version. The install from GitHub was checked in Copilot CLI 1.0.124,
+and not in VS Code. Start a new Copilot session afterwards. It works on
 its own; installing [`mcp-server-cards`](../../server-cards/copilot/README.md)
 beside it is optional (each has its own `add_mcp_server`, and Copilot keeps
 them apart by server name).
@@ -210,11 +206,11 @@ trusts. In short:
 
 It implements, as the other forms do:
 
-- **ARD v0.91** at commit
-  [`f073b1ea9b`](https://github.com/ards-project/ard-spec): §5.1 (domain
-  discovery: `ard.json` and `rel="ard"`), §5.3 (registry search) and Appendix
-  B (error codes), for MCP Server Cards only. ARD is a draft ("Proposal"); it
-  isn't an MCP specification, and it can still change.
+- **ARD v1.0** (17 December 2026) at commit
+  [`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca):
+  §4 (entries and versions), §5.1 (domain discovery), §5.3 (registry search)
+  and Appendix B (error codes), for MCP Server Cards only. ARD comes from the
+  ards-project on GitHub. It isn't an MCP specification.
 - MCP Server Cards
   ([SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md),
   Final) and the [AI Catalog](https://github.com/Agent-Card/ai-catalog) v0.9,
@@ -222,8 +218,8 @@ It implements, as the other forms do:
 
 Each rule, how Copilot meets it and where it is tested, is in
 [`docs/conformance.md`](docs/conformance.md). All forms follow the same ARD
-and Server Cards rules with the same code; here the shared tests (ARD's 12
-registry tests and the Server Cards core's 90) run against the committed
+and Server Cards rules with the same code; here the shared tests (ARD's
+registry tests and the Server Cards core's) run against the committed
 bundle, and this form's own (A-1 to A-20) run the bundled server over stdio
 as Copilot starts it: consent, what is sent, what a registry may say, hidden
 characters, and the add flow. One rule isn't met, as in every form: S-3, the

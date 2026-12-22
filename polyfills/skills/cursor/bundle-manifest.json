@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "lib/agentpolyfill/skills",
   "files": [
     {

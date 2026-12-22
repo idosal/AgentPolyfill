@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 import type { ServerCard } from '../hooks/card'
 import { planAdd } from '../hooks/configure'
-import { formatServer } from '../hooks/format'
+import { discover, type Deps } from '../hooks/discover'
+import { formatDiscovery, formatServer } from '../hooks/format'
 import { plainText } from '../hooks/card'
 import { fixtures } from './fixtures'
 
@@ -64,4 +65,38 @@ test('X-6 characters that show as nothing (tag characters, variation selectors, 
   const text = formatServer({ identifier: 'urn:x\u{e0041}', listedIn: ['c'], cardFrom: 'c', card, isLocal: false, errors: [] }, 1)
   expect(/[\u00ad\u2028\u2029\ufe00-\ufe0f]|[\u{e0000}-\u{e0fff}]/u.test(text)).toBe(false)
   expect(text.includes('Builds then more')).toBe(true)
+})
+
+test('F-3 a catalog that could not be read is not reported as a domain that publishes none', async () => {
+  const answered = async (answer: (url: string) => { status: number; text: string; headers?: Record<string, string> }) => {
+    const deps: Deps = {
+      fetch: async url => {
+        const { status, text, headers = {} } = answer(url)
+        return { status, ok: status === 200, headers, text }
+      },
+      store: { get: async () => undefined, set: async () => {}, delete: async () => {}, keys: async () => [] },
+      now: () => 0,
+    }
+    const d = await discover(deps, 'example.com')
+    if ('error' in d) throw new Error(d.error)
+    return formatDiscovery(d)
+  }
+  const none = /has no catalog at the addresses above, so no Server Cards were found there/
+  const unread = /could not be read, so it is not known whether https:\/\/example\.com publishes Server Cards/
+  const absent = await answered(() => ({ status: 404, text: '' }))
+  expect(none.test(absent)).toBe(true)
+  expect(unread.test(absent)).toBe(false)
+  // A catalog is one way to list a server: having none is not a statement that the domain has no servers.
+  expect(/publishes no|there are no/.test(absent)).toBe(false)
+  for (const answer of [
+    () => ({ status: 500, text: '' }),
+    (url: string) => ({ status: url.endsWith('.json') ? 403 : 200, text: '' }),
+    (url: string) => ({ status: 200, text: url.endsWith('.json') ? '{"specVersion":"2.0","entries":[]}' : '<html>' }),
+    (url: string) => (url === 'https://example.com/' ? { status: 200, text: '', headers: { link: '</c.json>; rel="ai-catalog"' } } : { status: url.endsWith('/c.json') ? 500 : 404, text: '' }),
+    () => { throw new Error('getaddrinfo ENOTFOUND') },
+  ]) {
+    const text = await answered(answer)
+    expect(none.test(text)).toBe(false)
+    expect(unread.test(text)).toBe(true)
+  }
 })

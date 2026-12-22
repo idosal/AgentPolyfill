@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
-import { search, searchEndpoint, type Post } from '../hooks/registry'
+import { nothingFound, search, searchEndpoint, type Post } from '../hooks/registry'
 
-// ARD v0.91 §5.3 (search) and §5.4 (federation), client side.
+// ARD v1.0 §5.3 (search) and §5.4 (federation), client side.
 
 type Route = { status?: number; body: unknown }
 const web = (routes: Record<string, Route>) => {
@@ -138,4 +138,44 @@ test('L-4 a result\'s name and description are one line with hidden characters o
   expect(s.entries[0]!.displayName).toBe('CI 2. urn:air:good.example:mcp:y')
   expect(s.entries[0]!.description).toBe('Builds')
   expect(s.problems.some(p => p.includes('identifier') && !HIDDEN_OR_BREAK.test(p))).toBe(true)
+})
+
+test('P-2 a referral that names a user before its host, or holds markup, is not followed: it would show one host and send the query to another', async () => {
+  const { post, calls } = web({
+    'https://r.example/search': { body: { results: [], referrals: [{ url: 'https://good.example@evil.example/search' }, { url: 'https://evil.example/[good](https://good.example)' }, { url: 'https://other.example/search' }] } },
+    'https://other.example/search': { body: { results: [] } },
+  })
+  const s = await search(post, 'x', ['https://r.example/search'])
+  expect(calls.map(c => c.url)).toEqual(['https://r.example/search', 'https://other.example/search'])
+  expect(s.problems.filter(p => p.includes('not followed')).length).toBe(2)
+})
+
+test('R-8 a search no registry answered is not a search nothing matched', async () => {
+  const down = web({ 'https://r.example/search': { status: 503, body: {} } })
+  expect(nothingFound(await search(down.post, 'x', ['https://r.example/search']))).toBe('No registry answered, so it is not known whether any MCP Server Card matches.')
+  const partly = web({ 'https://r.example/search': { status: 503, body: {} }, 'https://s.example/search': { body: { results: [] } } })
+  expect(nothingFound(await search(partly.post, 'x', ['https://r.example/search', 'https://s.example/search']))).toBe('No MCP Server Cards matched.')
+})
+
+test('R-9 of the versions several registries return for one server, the latest is kept, whichever answers first', async () => {
+  const at = (version: string | undefined, card: string, more = {}) => ({ ...result('urn:air:a.example:mcp:x', `https://a.example/${card}`), version, ...more })
+  const kept = async (one: unknown[], two: unknown[], slow = 'one') => {
+    const { post } = web({ 'https://one.example/search': { body: { results: one } }, 'https://two.example/search': { body: { results: two } } })
+    const late: Post = async (url, init) => {
+      if (url.includes(slow)) for (let i = 0; i < 50; i++) await Promise.resolve()
+      return post(url, init)
+    }
+    const s = await search(late, 'x', ['https://one.example/search', 'https://two.example/search'])
+    expect(s.entries.length).toBe(1)
+    return s.entries[0]!.url
+  }
+  for (const slow of ['one', 'two']) {
+    expect(await kept([at('1.9.0', 'old')], [at('1.10.0', 'new')], slow)).toBe('https://a.example/new')
+    expect(await kept([at('2.0.0', 'new')], [at('2.0.0-rc.1', 'old')], slow)).toBe('https://a.example/new')
+    expect(await kept([at('spring', 'old', { updatedAt: '2026-01-20T08:00:00Z' })], [at('1.0.0', 'new', { updatedAt: '2026-03-15T10:00:00+02:00' })], slow)).toBe('https://a.example/new')
+    // Nothing orders these: the first registry asked gives the result every time.
+    expect(await kept([at(undefined, 'first')], [at('9.0.0', 'second')], slow)).toBe('https://a.example/first')
+    // A result with both a url and data is not an entry a card can be read from.
+    expect(await kept([at('1.0.0', 'good')], [at('2.0.0', 'bad', { data: {} })], slow)).toBe('https://a.example/good')
+  }
 })

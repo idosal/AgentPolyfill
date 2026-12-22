@@ -217,8 +217,8 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                     try {
                         await c.connect(timeout);
                     } catch {
-                        if (retry) defer();
-                        if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
+                        defer(undefined, true);
+                        unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
                         log(`${name}: not connected: ${c.error}`);
                         return;
                     }
@@ -232,9 +232,10 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                         await c.list();
                         if (!active()) return c.close();
                         connections.set(name, c);
+                        for (const s of sessions.values()) s.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);
                     } catch (e) {
-                        if (retry) defer();
+                        defer(undefined, true);
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
@@ -251,9 +252,9 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                 delivery: 'queue', resume: true });
             return { ok: true };
         } catch (e) {
-            const why = describeError(e);
-            if (/not ?found/i.test(why)) return { ok: false, why: 'OpenCode no longer has this session', unreachable: true };
-            return { ok: false, why: `OpenCode did not take the message (${why})` };
+            // OpenCode names this error (Session.NotFoundError) and gives it no message.
+            if (/not ?found/i.test(String((e as { name?: unknown })?.name))) return { ok: false, why: 'OpenCode no longer has this session', unreachable: true };
+            return { ok: false, why: `OpenCode did not take the message (${describeError(e)})` };
         }
     };
 
@@ -321,7 +322,9 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
             if (!live()) return 'The call ended.';
             const fallback = connections.get(server);
             if (scope && !fallback && Object.hasOwn(skipped, server)) return `Error: ${skipped[server]}`;
-            if (!fallback?.knownEventTypes.some(t => t.name === event))
+            // A connection that was lost took the list of event types with it.
+            await s.manager.reconnect(server).catch(() => {});
+            if (!fallback || !await fallback.find(event))
                 return 'Error: Unknown event type. List this server’s events before starting a watch.';
             expected ??= fallback.cfg;
             await approve(false);
@@ -392,6 +395,7 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
     const tick = setInterval(() => {
         if (!active()) return;
         for (const s of sessions.values()) if (!s.manager.owner && s.start()) log(`[${s.id.slice(-8)}] the process that ran this session's watches has gone; this one runs them now`);
+        rechecks.revisit(new Set([...sessions.values()].flatMap((s) => s.manager.waitingFor)));
     }, 5000);
     tick.unref?.();
 

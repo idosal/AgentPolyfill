@@ -20,11 +20,12 @@ const tools = [
     {name:'reset', description:'Reset the board.', inputSchema:object, _meta:{ui:{visibility:['model']}}}
 ];
 const html = `<!doctype html><title>Board</title>
-<h1>Board</h1><p id="count">waiting</p><p id="status">ready</p><p id="hover">HOVER ?</p>
+<h1>Board</h1><p id="count">waiting</p><p id="status">ready</p><p id="hover">HOVER ?</p><p id="host"></p><p id="width"></p>
 <button id="bump" autofocus>Bump</button> <button id="reset">Reset</button> <button id="notes">Notes</button>
 <script>
 const send = m => parent.postMessage({jsonrpc:'2.0', ...m}, '*');
 const show = (id, text) => { document.getElementById(id).textContent = text; };
+const width = context => { if (context?.containerDimensions) show('width', 'WIDTH ' + context.containerDimensions.width + ' PX'); };
 addEventListener('wheel', event => show('status', event.deltaY > 0 ? 'WHEEL DOWN' : 'WHEEL UP'), {passive:true});
 const pending = new Map();
 let next = 1;
@@ -37,6 +38,7 @@ addEventListener('message', ({source, data:m}) => {
   if (source !== parent) return;
   const waiter = pending.get(m.id);
   if (waiter) { pending.delete(m.id); m.error ? waiter.fail(Error(m.error.message)) : waiter.ok(m.result); }
+  if (m.method === 'ui/notifications/host-context-changed') width(m.params);
   if (m.method === 'ui/notifications/tool-input') show('status', 'input ' + JSON.stringify(m.params.arguments));
   if (m.method === 'ui/notifications/tool-result') show('count', 'COUNT ' + m.params.structuredContent.count);
 });
@@ -48,6 +50,8 @@ document.getElementById('notes').onclick = () => call('resources/read', {uri:'bo
 call('ui/initialize', {protocolVersion:'2026-01-26', appInfo:{name:'board', version:'1'}, appCapabilities:{}})
   .then(r => {
     show('hover', 'HOVER ' + (r.hostContext?.deviceCapabilities?.hover ? 'yes' : 'no'));
+    show('host', 'MODES ' + r.hostContext?.availableDisplayModes + (r.hostCapabilities?.updateModelContext ? ' CONTEXT' : ' NO CONTEXT'));
+    width(r.hostContext);
     send({method:'ui/notifications/initialized'});
   });
 </script>`;

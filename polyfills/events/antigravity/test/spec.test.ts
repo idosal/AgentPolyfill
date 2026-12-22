@@ -7,11 +7,11 @@
 // Claude Code form's test/spec-test.ts.
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { eventIdsIn, newThread, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
+import { ROOT, eventIdsIn, newThread, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
 
 const freePort = () =>
     new Promise<number>((done) => {
@@ -163,6 +163,30 @@ describe('push and poll', () => {
             assert.match((await h.call('get_event', { id: 'e1' }, thread)).text, /"title": "one"/);
             assert.match((await h.call('get_event', { id: 'e2' }, thread)).text, /"title": "two, while closed"/);
             assert.equal(w.queued().length, 2, 'woken once for each');
+        } finally {
+            await h.stop();
+        }
+    });
+});
+
+describe('a server that is not there at first', () => {
+    for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = world({ FIXTURE_LATE: down ? 'down' : '1' });
+        const on = `${w.upstream}.on`;
+        const env = { MCP_EVENTS_WAKE_GAP_S: '0', NODE_OPTIONS: `--require=${JSON.stringify(join(ROOT, '../claude-code/test/later.cjs'))}`, TEST_LATER: on };
+        const thread = newThread();
+        writeFileSync(on, '');
+        let h = await startHelper(w, env);
+        try {
+            await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, thread);
+            await untilActive(h, thread);
+            await h.stop();
+            rmSync(on);
+            h = await startHelper(w, env);
+            assert.match((await h.call('list_watches', {}, thread)).text, /not available in this session/);
+            writeFileSync(on, '');
+            w.emit('ticket.created', { title: 'later' });
+            await waitFor(() => w.queued().length === 1, 20000, 'the wake');
         } finally {
             await h.stop();
         }

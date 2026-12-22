@@ -65,7 +65,7 @@ function catalogText(server: string, session: string, registered: Set<string>): 
     const text = statusText({ skills, names, loaded: loaded.get(session) ?? [], refused: app.catalog.refused(server || undefined),
         servers: [...app.conns].filter(([s]) => !server || s === server).map(([name, c]) => {
             const dec = declarationOf(c);
-            return {name, skills: skills.filter(l => l.label === name).length, disabled: 0, directoryRead: dec.declared && dec.directoryRead};
+            return {name, skills: skills.filter(l => l.label === name).length, disabled: 0, directoryRead: dec.declared && dec.directoryRead, listFailed: app.listFailed.get(name)};
         }), unavailable: app.unavailable.filter(s => !server || s.name === server), without: server ? [] : app.without,
         skipped: server ? [] : app.skipped, omitted: server ? 0 : Math.max(0, skills.filter(l => !l.declined).length - MAX_STUBS)
     }, bundle.identity).replaceAll("Codex's skill list", "Hermes's skill list");

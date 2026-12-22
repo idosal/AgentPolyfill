@@ -30,7 +30,7 @@ export function createScopedDiscover({ origins, hostName, addCommand }: Discover
       `MCP servers listed: ${result.servers.length}.`,
     ]
     result.servers.forEach((server, i) => {
-      lines.push(formatServer(server, i + 1))
+      lines.push(formatServer(server, i + 1, hostName))
       const card = server.card
       if (card && addCommand) card.remotes?.forEach((remote, index) => {
         const planned = planAdd(card, index, {}, undefined, 'local', server.isLocal)

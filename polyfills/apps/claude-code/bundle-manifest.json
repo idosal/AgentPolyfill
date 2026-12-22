@@ -107,7 +107,7 @@
     {
       "from": "bundle/hooks/kit/host.ts",
       "to": "hooks/kit/host.ts",
-      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+      "sha256": "d0b5cd1ba24dc65f6f88a43262d7f0a1fff024bd3c862bbf524b013d8ef4d7ab"
     },
     {
       "from": "bundle/hooks/kit/layout.ts",

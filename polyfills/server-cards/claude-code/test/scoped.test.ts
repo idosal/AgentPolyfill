@@ -106,3 +106,16 @@ test('a union retains first-seen order and serves the last origin even when the 
   assert.ok('discovery' in await describe(other))
   assert.equal(calls.length, 2)
 })
+
+test('what a remote is refused for names the host the copy runs in', async () => {
+  const { fetchImpl } = web({
+    [catalog]: () => Response.json({ specVersion: '1.0', entries: [
+      { identifier: 'later', type: CARD_TYPE, data: { ...card, remotes: [{ ...card.remotes[0], supportedProtocolVersions: ['2099-01-01'] }] } },
+    ] }),
+  })
+  const result = await createScopedDescribe({ ...options, hostName: 'Another host' }, fetchImpl)!(origin)
+  assert.ok('text' in result)
+  assert.match(result.text, /NOT usable: Another host speaks none of these versions/)
+  assert.match(result.text, /none of which Another host speaks/)
+  assert.doesNotMatch(result.text, /Claude Code/)
+})

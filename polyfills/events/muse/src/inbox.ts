@@ -141,8 +141,8 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
                     try {
                         await c.connect(timeout);
                     } catch {
-                        if (retry) defer();
-                        if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
+                        defer(undefined, true);
+                        unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
                         log(`${name}: not connected: ${c.error}`);
                         return;
                     }
@@ -160,9 +160,10 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
                         remember(key, true);
                         if (stopping) { await c.close(); return; }
                         connections.set(name, c);
+                        for (const s of sessions.values()) s.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
-                        if (retry) defer();
+                        defer(undefined, true);
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
@@ -225,7 +226,9 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
                 if (!conn) return { text: `The watch is not started: no MCP server by that name offers events. Known: ${[...connections.keys()].join(', ') || 'none'}`, isError: true };
                 try { conn.publisherAccess?.check(); }
                 catch { return {text:'Access to this publisher was disabled.',isError:true}; }
-                if (!conn.knownEventTypes.some((t) => t.name === args.event)) return { text: `The watch is not started: server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`, isError: true };
+                // A connection that was lost took the list of event types with it.
+                await s.manager.reconnect(conn.name).catch(() => {});
+                if (!await conn.find(String(args.event))) return { text: `The watch is not started: server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`, isError: true };
                 const asked = { server: String(args.server), event: String(args.event), arguments: args.arguments, note: typeof args.note === 'string' ? args.note : undefined, maxAgeMs: typeof args.maxAgeMs === 'number' ? args.maxAgeMs : undefined };
                 const why = unshowable(asked);
                 if (why) return { text: `The watch is not started: ${why}.`, isError: true };
@@ -284,6 +287,7 @@ export function inbox(env: NodeJS.ProcessEnv, base: string, scoped?: ServerTable
 
     const tick = setInterval(() => {
         for (const s of sessions.values()) if (!s.manager.owner) s.start();
+        rechecks.revisit(new Set([...sessions.values()].flatMap((s) => s.manager.waitingFor)));
     }, 5000);
     tick.unref();
 

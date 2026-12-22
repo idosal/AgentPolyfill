@@ -213,12 +213,32 @@ test('Claude Code leaves an existing hooks module in place and gives its relativ
   assert.match(out, /offerPolyfills\(on\)/)
 })
 
-test('Claude Code keeps inline hooks and prints the registration', () => {
-  const hooks = { hooks: {} }
-  const p = plugin({ [claude]: { ...manifest, hooks } })
-  assert.match(ok(p.run('events')), /"modules": \["\.\/offer-polyfill\.ts"\]/)
-  assert.deepEqual(p.json(claude).hooks, hooks)
-  assert.equal(existsSync(join(p.dir, 'hooks/hooks.json')), false)
+test('Claude Code moves inline hooks into a hooks file with its module, and removal puts them back', () => {
+  const events = { SessionStart: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }
+  for (const hooks of [events, { hooks: events }, { hooks: {} }]) {
+    const p = plugin({ [claude]: { ...manifest, hooks } })
+    const before = contents(p.dir)
+    const from = ['--from', bundleSource().source]
+    assert.doesNotMatch(ok(p.run(...from, 'events')), /"modules"/)
+    assert.equal(p.json(claude).hooks, './hooks/claude-polyfills.json')
+    assert.deepEqual(p.json('hooks/claude-polyfills.json'), { hooks: hooks.hooks ?? hooks, modules: ['../vendor/events/hooks/bundled.ts'] })
+    checkedAgain(p, from)
+    ok(p.run(...from, '--remove', 'all'))
+    assert.deepEqual(contents(p.dir), before)
+  }
+  // A hook the author adds to the file later goes back with the rest.
+  const p = plugin({ [claude]: { ...manifest, hooks: events } })
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  const file = p.json('hooks/claude-polyfills.json')
+  write(join(p.dir, 'hooks/claude-polyfills.json'), { ...file, hooks: { ...events, Stop: events.SessionStart } })
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json(claude).hooks, { ...events, Stop: events.SessionStart })
+  assert.equal(existsSync(join(p.dir, 'hooks')), false)
+  // A list of hook files is the author's arrangement.
+  const listed = plugin({ [claude]: { ...manifest, hooks: ['./a.json'] }, 'a.json': { hooks: events } })
+  assert.match(ok(listed.run('events')), /"modules": \["\.\/offer-polyfill\.ts"\]/)
+  assert.deepEqual(listed.json(claude).hooks, ['./a.json'])
 })
 
 test('the marketplace that lists the plugin gets the allowlist entry', () => {
@@ -372,6 +392,247 @@ test('Codex accepts an inline MCP server map', () => {
   ok(p.run('events'))
   assert.deepEqual(p.json(codex).mcpServers.clock.args, ['./offer-polyfill.mjs', '--', 'clock'])
   assert.equal(existsSync(join(p.dir, '.mcp.json')), false)
+})
+
+test('Codex keeps the servers of a list with no mcpServers object', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  // Codex ignores the servers beside an mcpServers object, so the author's go inside it.
+  const { mcpServers, ...rest } = p.json('.mcp.json')
+  assert.deepEqual(rest, {})
+  assert.deepEqual(mcpServers.clock, stdio)
+  assert.equal(Object.keys(mcpServers).length, 2)
+  again(p, ...from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  const offer = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+  ok(offer.run('--offer', 'events'))
+  assert.deepEqual(offer.json('.mcp.json').mcpServers.clock.args, ['./offer-polyfill.mjs', '--', stdio.command, ...stdio.args])
+  // The list Claude Code reads stays as the author wrote it.
+  const dual = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': { clock: stdio } })
+  const before = contents(dual.dir)
+  ok(dual.run(...from, 'events'))
+  assert.deepEqual(dual.json('.codex-plugin/mcp-servers.json').mcpServers.clock, stdio)
+  assert.deepEqual(dual.json('.mcp.json'), { clock: stdio })
+  ok(dual.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(dual.dir), before)
+  ok(dual.run(...from, 'events'))
+  write(join(dual.dir, '.mcp.json'), { clock: { ...stdio, args: ['changed.mjs'] } })
+  assert.match(ok(dual.run(...from)), /no longer matches \.mcp\.json for clock\./)
+})
+
+test('Codex and Copilot in one plugin each start only their own copies', () => {
+  const args = ['--from', EXAMPLES, '--origin', 'https://cards.example']
+  const own = './.codex-plugin/mcp-servers.json'
+  for (const list of [{ clock: stdio }, mcp({ clock: stdio })]) {
+    for (const picks of [['server-cards@copilot', 'server-cards@codex'], ['server-cards@codex', 'server-cards@copilot'], ['server-cards@codex,copilot']]) {
+      const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': list })
+      const before = contents(p.dir)
+      for (const pick of picks) ok(p.run(...args, pick))
+      const shared = p.json('.mcp.json')
+      assert.deepEqual(Object.keys(shared.mcpServers ?? shared), ['clock', 'acme-deploys-cards'])
+      assert.match(JSON.stringify(shared), /lib\/server-cards[\w-]*\/server\.mjs/)
+      assert.equal(p.json(codex).mcpServers, own)
+      const codexList = p.json(own).mcpServers
+      assert.deepEqual(Object.keys(codexList), ['clock', 'acme-deploys-cards'])
+      assert.deepEqual(codexList.clock, stdio)
+      assert.match(codexList['acme-deploys-cards'].args[0], /^\.\/lib\/server-cards[\w-]*\/helper\.js$/)
+      checkedAgain(p, args.slice(0, 2))
+      ok(p.run(...args.slice(0, 2), '--remove', 'all'))
+      assert.deepEqual(contents(p.dir), before)
+    }
+  }
+})
+
+test('Codex session hooks stay out of a hooks file Copilot reads', () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const before = contents(p.dir)
+  ok(p.run(...from, 'events', 'tasks'))
+  assert.equal(existsSync(join(p.dir, 'hooks/hooks.json')), false)
+  assert.equal(p.json(codex).hooks, './.codex-plugin/hooks.json')
+  assert.equal(p.json('.codex-plugin/hooks.json').hooks.SessionStart.length, 2)
+  checkedAgain(p, from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('adding another polyfill keeps the ones Codex and Copilot both have, and a repeat changes no file', () => {
+  const args = ['--from', EXAMPLES, '--host', 'codex,copilot']
+  const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const before = contents(p.dir)
+  const codexNames = () => Object.keys(p.json('.codex-plugin/mcp-servers.json').mcpServers)
+  ok(p.run(...args, 'server-cards', '--origin', 'https://cards.example'))
+  assert.deepEqual(codexNames(), ['clock', 'acme-deploys-cards'])
+  // Copilot's copy has the same name in its own list.
+  ok(p.run(...args, 'tasks'))
+  assert.deepEqual(codexNames(), ['clock', 'acme-deploys-cards', 'acme-deploys-tasks'])
+  const settled = contents(p.dir)
+  ok(p.run(...args))
+  assert.deepEqual(contents(p.dir), settled)
+  ok(p.run(...args, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('a refresh gives a Codex and Copilot plugin from an earlier version separate lists', () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  // An earlier version put Codex's servers and session hooks in the files Copilot reads.
+  ok(p.run(...from, 'events', 'tasks', 'skills'))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-events', 'acme-deploys-tasks', 'acme-deploys-skills'])
+  write(join(p.dir, 'plugin.json'), manifest)
+  ok(p.run(...from, 'server-cards@copilot', '--origin', 'https://cards.example'))
+  ok(p.run(...from))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-cards'])
+  assert.deepEqual(Object.keys(p.json('.codex-plugin/mcp-servers.json').mcpServers).sort(),
+    ['acme-deploys-events', 'acme-deploys-skills', 'acme-deploys-tasks', 'clock'])
+  assert.equal(existsSync(join(p.dir, 'hooks/hooks.json')), false)
+  assert.equal(p.json('.codex-plugin/hooks.json').hooks.SessionStart.length, 2)
+  checkedAgain(p, from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  assert.deepEqual(p.json(codex), manifest)
+})
+
+test('a refresh repairs a Codex list whose servers an earlier version left beside mcpServers', () => {
+  const from = ['--from', EXAMPLES]
+  const record = '.codex-plugin/.add-polyfill.json'
+  const legacy = extra => {
+    const p = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+    ok(p.run(...from, 'skills'))
+    const { clock, ...added } = p.json('.mcp.json').mcpServers
+    write(join(p.dir, '.mcp.json'), { clock, mcpServers: { ...added, ...extra } })
+    write(join(p.dir, record), { ...p.json(record), containers: [{ file: '.mcp.json', path: ['mcpServers'], value: {} }] })
+    return p
+  }
+  const p = legacy()
+  assert.match(ok(p.run(...from)), /moved your servers into mcpServers, where Codex reads them/)
+  assert.deepEqual(Object.keys(p.json('.mcp.json')), ['mcpServers'])
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-skills'])
+  checkedAgain(p, from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  // Servers the author put inside the object make the arrangement theirs.
+  const mixed = legacy({ other: stdio })
+  const before = read(join(mixed.dir, '.mcp.json'))
+  assert.match(ok(mixed.run(...from)), /clock: listed beside the mcpServers object in \.mcp\.json, where Codex does not look/)
+  assert.equal(read(join(mixed.dir, '.mcp.json')), before)
+})
+
+test('Codex servers written in the manifest go back into it on removal', () => {
+  const from = ['--from', EXAMPLES]
+  for (const mcpServers of [{ clock: stdio }, mcp({ clock: stdio })]) {
+    for (const other of [{}, { [claude]: manifest }, { 'plugin.json': manifest }]) {
+      const p = plugin({ [codex]: { ...manifest, mcpServers }, ...other })
+      const before = contents(p.dir)
+      ok(p.run(...from, 'events', 'skills'))
+      assert.equal(typeof p.json(codex).mcpServers, 'string')
+      checkedAgain(p, from)
+      ok(p.run(...from, '--remove', 'all'))
+      assert.deepEqual(contents(p.dir), before)
+    }
+  }
+})
+
+test("Codex's own list starts servers written for Claude Code from the plugin folder", () => {
+  const from = ['--from', EXAMPLES]
+  const theirs = { clock: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server.mjs', '--data=${CLAUDE_PLUGIN_ROOT}/data'], env: { HOMEDIR: '${CLAUDE_PLUGIN_ROOT}' } },
+    odd: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/a.mjs'], cwd: 'sub' }, net: remote }
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp(theirs) })
+  const before = contents(p.dir)
+  assert.doesNotMatch(ok(p.run(...from, 'skills@codex')), /no longer matches/)
+  const list = () => p.json('.codex-plugin/mcp-servers.json').mcpServers
+  const clock = { command: 'node', args: ['./server.mjs', '--data=./data'], env: { HOMEDIR: '.' }, cwd: '.' }
+  assert.deepEqual(list().clock, clock)
+  assert.deepEqual([list().odd, list().net], [theirs.odd, theirs.net])
+  assert.deepEqual(p.json('.mcp.json'), mcp(theirs))
+  checkedAgain(p, from)
+  // A list an earlier version copied as it was is corrected.
+  write(join(p.dir, '.codex-plugin/mcp-servers.json'), mcp({ ...list(), clock: theirs.clock }))
+  assert.match(ok(p.run(...from)), /starts your servers from the plugin folder/)
+  assert.deepEqual(list().clock, clock)
+  checkedAgain(p, from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('Claude Code and Copilot in one plugin get entries and hooks each of them accepts', { concurrency: false }, () => {
+  const args = ['--from', EXAMPLES, '--origin', 'https://cards.example', '--registry', 'https://registry.example']
+  for (const list of [undefined, { clock: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/s.mjs'] } }]) {
+    const p = plugin({ [claude]: manifest, 'plugin.json': manifest, ...(list && { '.mcp.json': list }) })
+    const before = contents(p.dir)
+    ok(p.run(...args, 'events', 'server-cards', 'ard', '--host', 'claude-code,copilot'))
+    const shared = p.json('.mcp.json')
+    for (const name of ['cards', 'ard']) {
+      const entry = (shared.mcpServers ?? shared)['acme-deploys-' + name]
+      // Claude Code drops a server whose type is "local" and does not fill in PLUGIN_ROOT.
+      assert.equal(Object.hasOwn(entry, 'type'), false)
+      assert.match(entry.args[0], /^\$\{CLAUDE_PLUGIN_ROOT\}\/lib\//)
+    }
+    assert.equal(JSON.stringify(p.json('hooks/hooks.json')).includes('sessionStart'), false)
+    assert.equal(p.json('hooks.json').hooks.sessionStart.length, 2)
+    if (onPath('claude')) assert.match(ok(hostRun('claude', ['plugin', 'validate', '.'], p.dir)), /Validation passed/)
+    checkedAgain(p, args.slice(0, 2))
+    ok(p.run(...args.slice(0, 2), '--remove', 'all'))
+    assert.deepEqual(contents(p.dir), before)
+  }
+})
+
+test('Pi does not list the extensions folder that Copilot setup made', () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin({ 'package.json': { ...manifest, pi: {} }, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const before = contents(p.dir)
+  ok(p.run(...from, 'events', '--host', 'pi,copilot'))
+  const listed = p.json('package.json').pi.extensions
+  assert.equal(listed.length, 1)
+  checkedAgain(p, from)
+  assert.deepEqual(p.json('package.json').pi.extensions, listed)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(p.dir), before)
+})
+
+test('copies that Git ignores are named with the lines that keep them', { skip: spawnSync('git', ['--version']).status !== 0 && 'no git' }, () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }), 'lib/mine.js': '//\n', '.gitignore': '' })
+  rmSync(join(p.root, '.git'), { recursive: true })
+  const git = (...args) => spawnSync('git', ['-C', p.dir, ...args], { encoding: 'utf8' })
+  assert.equal(git('init', '-q').status, 0)
+  assert.doesNotMatch(ok(p.run(...from, 'events')), /Git ignores/)
+  writeFileSync(join(p.dir, '.gitignore'), 'dist/\nlib/\n')
+  const out = ok(p.run(...from))
+  assert.match(out, /Git ignores \d+ files that your plugin needs/)
+  const lines = out.slice(out.indexOf('at the end of the .gitignore')).split('\n').filter(line => /^ {4}[!/]/.test(line)).map(line => line.trim())
+  writeFileSync(join(p.dir, '.gitignore'), ['dist/', 'lib/', ...lines, ''].join('\n'))
+  assert.doesNotMatch(ok(p.run(...from)), /Git ignores/)
+  assert.equal(git('add', '-A').status, 0)
+  const all = Object.keys(contents(p.dir)).filter(name => !name.endsWith('/') && !name.startsWith('.git/'))
+  assert.deepEqual(all.filter(name => !git('ls-files').stdout.split('\n').includes(name)), ['lib/mine.js'])
+  git('rm', '-rq', '--cached', '.')
+  // A folder that Git ignores as a whole is not where the plugin is committed.
+  writeFileSync(join(p.dir, '.gitignore'), '*\n')
+  assert.doesNotMatch(ok(p.run(...from)), /Git ignores/)
+})
+
+test('a run names each copy once, and a check names every file', () => {
+  const from = ['--from', EXAMPLES]
+  const p = plugin()
+  assert.match(ok(p.run(...from, 'events')), /^ {2}vendor\/events: \d+ files copied$/m)
+  assert.doesNotMatch(ok(p.run(...from, 'server-cards', '--origin', 'https://cards.example')), /\.ts: copied/)
+  rmSync(join(p.dir, 'vendor/events/hooks'), { recursive: true })
+  const check = p.run(...from, '--check')
+  assert.equal(check.status, 1)
+  assert.match(check.stdout, /vendor\/events\/hooks\/bundled\.ts: copied/)
+  assert.match(ok(p.run(...from, '--remove', 'all')), /^ {2}vendor\/events: \d+ files removed$/m)
+})
+
+test('the command name can follow the options', () => {
+  const p = plugin()
+  const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: scratch, encoding: 'utf8' })
+  assert.equal(ok(run('--plugin', p.dir, 'doctor')), ok(run('doctor', '--plugin', p.dir)))
+  ok(run('--plugin', p.dir, '--from', EXAMPLES, 'add', 'events'))
+  ok(run('--from', EXAMPLES, '--plugin', p.dir, 'remove', 'events'))
+  assert.equal(existsSync(join(p.dir, 'vendor')), false)
 })
 
 test('Codex with only remote servers needs a local server and changes nothing', () => {

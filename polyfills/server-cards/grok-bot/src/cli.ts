@@ -72,7 +72,7 @@ export async function run(argv: string[], fetchImpl: typeof fetch = globalThis.f
     const local = isLoopback(new URL(target).hostname)
     found = [{ identifier: directCard.name, listedIn: [], cardFrom: target, cardUrl: target, card: directCard, isLocal: local, errors: [] }]
   } else {
-    const d = await discover(deps, target, a.ard ? { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: 'ARD v0.91 draft' } : {})
+    const d = await discover(deps, target, a.ard ? { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: 'ARD v1.0' } : {})
     if ('error' in d) return { code: 1, out: d.error }
     found = d.servers
     problems = d.problems

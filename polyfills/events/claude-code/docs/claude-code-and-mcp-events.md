@@ -34,7 +34,7 @@ clauses with the code and test for each, is in
 | The server advertises under `capabilities.extensions["io.modelcontextprotocol/events"]` | Read from there. **Outside the SEP, by default:** where that is absent, the top-level `events` key of the earlier design sketch (the form ChatGPT reads) is read too. `MCP_EVENTS_PRE_STANDARD=off` stops that, and the user is then told why such a server is left alone. | same |
 | A client MUST NOT send `events/*` to a server that has not advertised the extension | Checked on every request, including after a reconnect. With the default above, "advertised" includes the earlier form; with `MCP_EVENTS_PRE_STANDARD=off` it is the SEP's rule exactly. | `spec`: "with the form from before the standard turned off…" |
 | A client MAY declare the extension in its per-request capabilities | Declared. | `test/interop` |
-| `events/list`, following `nextCursor` | Yes (up to 200 event types). | `e2e` |
+| `events/list`, following `nextCursor` | Yes (up to 200 event types are shown at a time; a watch can name one on a later page). | `e2e`, `spec` |
 | On `notifications/events/list_changed`, list again (opt in with `eventsListChanged` on `subscriptions/listen`) | Opts in when the server declares `listChanged: true`, and lists again on the notice. | `spec`: "a server that says its event types change…" |
 
 ### Poll

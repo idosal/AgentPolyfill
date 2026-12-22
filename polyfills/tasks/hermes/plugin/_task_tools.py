@@ -115,6 +115,8 @@ def task_decision(question, args, typed, command, slash_choice, form):
                     typed = None
             elif field:
                 typed = {field: typed}
+        if "task" not in args:  # The server asked before it created the task.
+            return {"unavailable": f"/{command} start can't show this question; ask for the task in the chat instead"}
         if not isinstance(typed, dict):
             return {"unavailable": f'{message}\n{json.dumps(question["schema"])}\n'
                     f'Use /{command} input {args["task"]} ' +

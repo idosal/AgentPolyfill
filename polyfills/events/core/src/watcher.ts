@@ -17,10 +17,10 @@
 
 import { randomBytes } from 'node:crypto';
 import { dirname } from 'node:path';
-import { errorCode, EventsConnection, EventsError, type DeliveryMode, type Occurrence } from './events-client.ts';
+import { errorCode, EventsConnection, EventsError, type Declared, type DeliveryMode, type Occurrence } from './events-client.ts';
 import { shownEvent } from './format.ts';
 import { mailboxIdOf } from './relay-protocol.ts';
-import { dropLegacyMailboxKey, legacyMailboxKey, readRelaySettings, RelayClient, serverMailboxKey } from './relay.ts';
+import { dropLegacyMailboxKey, legacyMailboxKey, readRelaySettings, RelayAway, RelayClient, serverMailboxKey } from './relay.ts';
 import { host } from './host.ts';
 import { publicAddress } from './tunnel.ts';
 import { describeError, isoDate, LocalError, secrets } from './untrusted.ts';
@@ -37,6 +37,8 @@ const FIRST_MESSAGE_MS = 60000;
 const MAX_BACKOFF_MS = 60000;
 /** The longest `watch_event` waits for a server to take a new watch before it answers. */
 const START_WAIT_MS = 10000;
+/** The longest a saved watch waits for its event type to be found in the later pages of a server's list, once per watch. */
+const FIND_WAIT_MS = 10000;
 const SEEN_LIMIT = 500;
 /** The largest event taken (the SEP's webhook examples stop at 256 KiB), and the deepest nesting. */
 const MAX_EVENT_BYTES = 256 * 1024;
@@ -114,7 +116,9 @@ export class WatchManager {
     #withdrawn = new Set<string>();
     #reconnecting = new WeakMap<EventsConnection, Promise<void>>();
     /** When a watch last had its event type listed again after the server ended it, so that it does not loop. */
-    #relisted = new Map<string, number>();
+    #relisted = new Map<string, { at: number; fromNow: boolean }>();
+    /** Watches that have waited for their event type to be found once: after that it is looked for beside their requests. */
+    #sought = new WeakSet<Watch>();
     /** Where webhooks arrive: with a relay, one mailbox per MCP server (by name); otherwise one receiver (''). */
     #sinks = new Map<string, Promise<Sink>>();
     /** The project's one mailbox from before 0.7.0, opened only to move the watches still there to their servers' mailboxes. */
@@ -255,13 +259,19 @@ export class WatchManager {
         if (this.owner) this.project.release();
     }
 
+    /** Connects `server` again if its connection was lost: the list of its event types went with it. */
+    async reconnect(server: string): Promise<void> {
+        const conn = this.connections.get(server);
+        if (conn && (conn.connected === false || this.#reconnecting.has(conn))) await this.#conn(server);
+    }
+
     async add(p: { server: string; event: string; arguments?: Json; note?: string; maxAgeMs?: number }): Promise<Watch> {
         if (!this.owner) throw new LocalError(`another ${host.other} (pid ${this.holder?.pid}) runs ${host.scope} watches; watch from there, or close it`);
         const conn = this.connections.get(p.server);
         if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(', ') || 'none'}`);
         // A closed session loses its catalog. Re-list before validating a new watch.
-        if (conn.connected === false || this.#reconnecting.has(conn)) await this.#conn(p.server);
-        const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event);
+        await this.reconnect(p.server);
+        const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event) ?? (await conn.find?.(p.event));
         if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`);
         const mode = this.#mode(conn, type.delivery);
         if (mode === 'webhook') await this.#rx(p.server); // fail now, not later, if no public URL can be had
@@ -273,6 +283,7 @@ export class WatchManager {
             arguments: p.arguments ?? {},
             note: p.note,
             ...(typeof p.maxAgeMs === 'number' && Number.isSafeInteger(p.maxAgeMs) && p.maxAgeMs > 0 ? { maxAgeMs: p.maxAgeMs } : {}),
+            ...(type.headers ? { headers: type.headers } : {}),
             mode,
             cursor: null, // null = from now on
             createdAt: new Date().toISOString(),
@@ -337,6 +348,12 @@ export class WatchManager {
         if (!this.owner) return;
         this.#withdrawn.delete(server);
         for (const w of this.watches) if (w.server === server && w.status !== 'ended' && !this.#runs.has(w.id) && this.connections.has(server)) this.#run(w);
+    }
+
+    /** The servers that saved watches wait for: this process runs the watches, and has no connection to these. */
+    get waitingFor(): string[] {
+        if (!this.owner) return [];
+        return [...new Set(this.watches.filter((w) => w.status !== 'ended' && !this.connections.has(w.server) && !this.#withdrawn.has(w.server)).map((w) => w.server))];
     }
 
     async remove(id: string): Promise<Watch> {
@@ -407,8 +424,8 @@ export class WatchManager {
         }
         // Restored watches bypass watch() and may predate native host support.
         // Keep their cursors on disk for the next session that needs the fallback.
-        if (conn.acceptDelivery && (!conn.acceptDelivery([w.mode]) ||
-            !conn.knownEventTypes.some(type => type.name === w.event))) {
+        const known = (conn.knownEventTypes ?? conn.eventTypes)?.find((t) => t.name === w.event);
+        if (conn.acceptDelivery && (!conn.acceptDelivery([w.mode]) || (!known && !conn.nextCursor))) {
             this.#status(w, 'elsewhere');
             return;
         }
@@ -423,8 +440,15 @@ export class WatchManager {
             this.#fail(w, 'a webhook subscription needs a connection that carries your credentials (the Events extension requires an authenticated caller); this one no longer has any. Watch it again once it does');
             return;
         }
+        if (w.headers) conn.rememberHeaders?.(known ?? { name: w.event, headers: w.headers });
         const ac = new AbortController();
-        const loop = w.mode === 'push' ? this.#push(w, ac.signal) : w.mode === 'poll' ? this.#poll(w, ac.signal) : this.#webhook(w, ac.signal);
+        const start = () => (w.mode === 'push' ? this.#push(w, ac.signal) : w.mode === 'poll' ? this.#poll(w, ac.signal) : this.#webhook(w, ac.signal));
+        // Where the host takes some event types itself, a type on a later page is found first: only one left to this plugin is run.
+        const loop = !conn.acceptDelivery || known ? start() : this.#declaration(conn, w, FIND_WAIT_MS, ac.signal).then((type) => {
+            if (type) return start();
+            if (!ac.signal.aborted) this.#status(w, 'elsewhere');
+            return undefined;
+        });
         const entry = { ac, unwatch: false, done: Promise.resolve() };
         entry.done = loop
             .catch((e) => void this.#fail(w, describeError(e)))
@@ -460,6 +484,34 @@ export class WatchManager {
         return conn;
     }
 
+    /**
+     * The server's connection, for a request about this watch. A watch saved by a version that did not
+     * keep the header declarations of its event type has the type looked for first, wherever the
+     * server lists it, and what it declares is kept with the watch.
+     */
+    async #connFor(w: Watch, signal: AbortSignal): Promise<EventsConnection> {
+        const conn = await this.#conn(w.server);
+        if (!w.headers && !conn.stdio) {
+            await this.#declaration(conn, w, this.#sought.has(w) ? 0 : FIND_WAIT_MS, signal);
+            this.#sought.add(w);
+        }
+        return conn;
+    }
+
+    /** Looks for the watch's event type in the server's list, later pages included, and keeps the headers it declares now. Undefined when it is not found in that time. */
+    async #declaration(conn: EventsConnection, w: Watch, waitMs: number, signal?: AbortSignal): Promise<Declared | undefined> {
+        const found = conn.find ? conn.find(w.event) : (conn.knownEventTypes ?? conn.eventTypes)?.find((t) => t.name === w.event);
+        const over = new AbortController();
+        const type = await Promise.race([found, sleep(waitMs, signal ? AbortSignal.any([signal, over.signal]) : over.signal).then(() => undefined)]).finally(() => over.abort());
+        if (!type?.headers) return type;
+        conn.rememberHeaders?.(type);
+        if (JSON.stringify(w.headers) !== JSON.stringify(type.headers)) {
+            w.headers = type.headers;
+            this.#saveSoon();
+        }
+        return type;
+    }
+
     /** `events/unsubscribe`. If the server says the routing headers did not match its declaration, the event types are listed again and it is tried once more. */
     async #unsubscribe(conn: EventsConnection, w: Watch, url: string): Promise<void> {
         const params = { name: w.event, arguments: w.arguments, delivery: { url } };
@@ -468,6 +520,7 @@ export class WatchManager {
         } catch (e) {
             if (errorCode(e) !== EventsError.HeaderMismatch) throw e;
             await conn.list();
+            await this.#declaration(conn, w, FIND_WAIT_MS);
             await conn.unsubscribe(params);
         }
     }
@@ -498,18 +551,24 @@ export class WatchManager {
     /**
      * The server ended the subscription (or refused it for good). If the event type was removed
      * or changed, the list is read again and, where the type is still offered, the watch starts
-     * over against it. Otherwise the watch is removed, and the session is told.
+     * over against it. A server may refuse a poll cursor from before the change with the same error:
+     * one refused again straight away is given up, once, for a watch from now on. Otherwise the watch
+     * is removed, and the session is told.
      */
     async #ended(w: Watch, code: number | undefined, how: string): Promise<'restart' | undefined> {
-        if (code !== undefined && RELIST.has(code) && Date.now() - (this.#relisted.get(w.id) ?? 0) > 60000) {
-            this.#relisted.set(w.id, Date.now());
+        const last = this.#relisted.get(w.id);
+        const again = last !== undefined && Date.now() - last.at <= 60000;
+        const fromNow = again && !last.fromNow && w.mode === 'poll' && code === EventsError.Unsupported && w.cursor !== null;
+        if (code !== undefined && RELIST.has(code) && (!again || fromNow)) {
+            this.#relisted.set(w.id, { at: Date.now(), fromNow });
             const conn = this.connections.get(w.server);
             try {
                 if (conn?.connected) await conn.list();
-                const type = (conn?.knownEventTypes ?? conn?.eventTypes)?.find((t) => t.name === w.event);
+                const type = conn && (await this.#declaration(conn, w, FIND_WAIT_MS));
                 if (conn && type) {
                     w.mode = this.#mode(conn, type.delivery);
-                    this.notice(`Watch ${w.id} (${w.server} · ${shownEvent(w.event)}): ${how} (error ${code}); the event type is still offered, so the watch starts again against it as it is now.`, w.id);
+                    if (fromNow) w.cursor = null;
+                    this.notice(`Watch ${w.id} (${w.server} · ${shownEvent(w.event)}): ${how} (error ${code}); the event type is still offered, so the watch starts again against it as it is now${fromNow ? ', from now on, and some events may have been missed' : ''}.`, w.id);
                     this.#status(w, 'starting');
                     return 'restart';
                 }
@@ -580,7 +639,10 @@ export class WatchManager {
         const code = errorCode(e);
         if (code !== undefined && FATAL.has(code)) return { ended: code };
         // The headers sent no longer match what the server expects of this event type: read its descriptor again.
-        if (code === EventsError.HeaderMismatch) await this.connections.get(w.server)?.list().catch(() => undefined);
+        if (code === EventsError.HeaderMismatch) {
+            const conn = this.connections.get(w.server);
+            await conn?.list().then(() => this.#declaration(conn, w, FIND_WAIT_MS)).catch(() => undefined);
+        }
         this.#status(w, 'retrying', describeError(e));
         return undefined;
     }
@@ -590,7 +652,7 @@ export class WatchManager {
         while (!signal.aborted) {
             let conn: EventsConnection;
             try {
-                conn = await this.#conn(w.server);
+                conn = await this.#connFor(w, signal);
             } catch (e) {
                 if (signal.aborted) break;
                 this.#status(w, 'retrying', describeError(e));
@@ -716,7 +778,7 @@ export class WatchManager {
         const floor = within(Number(this.#env.MCP_EVENTS_MIN_POLL_MS), 100, 3600 * 1000, DEFAULT_POLL_FLOOR_MS);
         while (!signal.aborted) {
             try {
-                const conn = await this.#conn(w.server);
+                const conn = await this.#connFor(w, signal);
                 if (signal.aborted) break;
                 const sent = w.cursor;
                 const r = await conn.poll({ name: w.event, arguments: w.arguments, cursor: w.cursor, maxEvents: 100, ...(w.maxAgeMs ? { maxAgeMs: w.maxAgeMs } : {}) });
@@ -868,7 +930,24 @@ export class WatchManager {
         }
     }
 
+    /** A saved watch outlives a relay that is down when it starts: it keeps its address and waits for the relay to come back. */
     async #webhook(w: Watch, signal: AbortSignal): Promise<'restart' | undefined> {
+        let backoff = 2000;
+        while (!signal.aborted) {
+            try {
+                return await this.#receive(w, signal);
+            } catch (e) {
+                if (!(e instanceof RelayAway)) throw e;
+                if (signal.aborted) break;
+                this.#status(w, 'retrying', describeError(e));
+                await sleep(jitter(backoff), signal);
+                backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+            }
+        }
+        return undefined;
+    }
+
+    async #receive(w: Watch, signal: AbortSignal): Promise<'restart' | undefined> {
         const sink = await this.#rx(w.server);
         let kept = w.webhook;
         // A watch at the project's one mailbox of before 0.7.0 moves to its server's own.
@@ -893,7 +972,6 @@ export class WatchManager {
         let over: { code?: number } | undefined;
         const wake = new AbortController();
         const onAbort = () => wake.abort();
-        signal.addEventListener('abort', onAbort, { once: true });
         const { id, url } = await sink.add(
             {
                 secret,
@@ -930,10 +1008,11 @@ export class WatchManager {
         let subscribed = false;
         let ended: number | undefined;
         let refused = false;
+        signal.addEventListener('abort', onAbort, { once: true });
         try {
             while (!signal.aborted && !over && !refused) {
                 try {
-                    const conn = await this.#conn(w.server);
+                    const conn = await this.#connFor(w, signal);
                     if (signal.aborted) break;
                     const sent = w.cursor;
                     const r = await conn.subscribe({ name: w.event, arguments: w.arguments, delivery: { mode: 'webhook', url, secret }, cursor: w.cursor, ttlMs: sink.lasting ? TTL_LASTING_MS : TTL_SESSION_MS, ...(w.maxAgeMs ? { maxAgeMs: w.maxAgeMs } : {}) });

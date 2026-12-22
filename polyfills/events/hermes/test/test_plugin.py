@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -98,6 +99,39 @@ class Plugin(unittest.TestCase):
         self.assertTrue(h.closed)
         self.assertEqual(h.requested, ("suspend", {"servers": ["t"]}))
         self.assertIsNone(self.rt.helper)
+
+    def test_a_server_added_between_turns_does_not_hold_up_a_wake(self):
+        used = {"t": {"command": "x", "args": []}}
+        self.rt.wanted = lambda: ({**used, "new": {"command": "y", "args": []}}, {})
+        self.assertEqual(self.rt._on_request("wake", {"session": "k1", "text": "x"}, used), {"ok": True})
+        self.assertEqual(self.ctx.injected, [("k1", "x")])
+
+    def test_a_server_changed_between_turns_starts_the_helper_again_for_its_saved_watches(self):
+        class Helper:
+            closed = False
+
+            def request(self, method, params, timeout):
+                self.requested = (method, params)
+
+            def close(self):
+                self.closed = True
+        h, used = Helper(), {"t": {"command": "x", "args": []}, "u": {"command": "u", "args": []}}
+        self.rt.helper, self.rt.started_with = h, (used, {})
+        started = []
+        self.rt.ensure = lambda: started.append(self.rt.helper)
+        self.rt.has_saved_watches = lambda: True
+        self.rt.wanted = lambda: ({**used, "t": {"command": "z", "args": []}}, {})
+        r = self.rt._on_request("wake", {"session": "k1", "text": "x"}, used)
+        self.assertEqual(r, {"ok": False, "why": "the server configuration changed"})
+        self.assertFalse(h.closed, "the helper hears the answer first")
+        for _ in range(50):
+            if started:
+                break
+            time.sleep(0.1)
+        self.assertEqual(started, [None], "nobody has to write for the watches to run again")
+        self.assertTrue(h.closed)
+        self.assertEqual(h.requested, ("suspend", {"servers": ["t"]}))
+        self.assertEqual(self.ctx.injected, [])
 
     def test_the_grant_is_the_plugins_own_setting(self):
         # plugins.entries.mcp-events.settings.servers, read with ctx.get_config; not Hermes's mcp_allowlist.

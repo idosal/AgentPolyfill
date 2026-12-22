@@ -137,6 +137,9 @@ export function appRequests({confirm, send, copy, display, launch}) {
     };
 }
 
+/** What the side panel gives a view beyond inline: it can fill the screen, but not float, and model context has no place. */
+export const panelOffers = {modes:['fullscreen'], modelContext:false};
+
 /** Whether this OpenCode serves MCP Apps: 2.5 or later, with `mcp_apps` turned on. */
 export async function appsEnabled(client, location, signal) {
     if (typeof client?.experimental?.mcp?.app?.call !== 'function') return false;

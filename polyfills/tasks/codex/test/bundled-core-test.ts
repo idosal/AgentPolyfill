@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, LINE_PREFIX, PLUGIN, TOOLS, TaskApp, wakeText, type AppOptions, type Identity } from '../../core/src/app.ts';
 import { TasksConnection } from '../../core/src/connection.ts';
+import { readTask } from '../../core/src/protocol.ts';
 import type { CallContext } from '../../core/src/host.ts';
+import { claimSessionOwner } from '../../core/src/owner.ts';
 import { TaskStore, type TaskRecord } from '../../core/src/store.ts';
 import { mergeServerTables } from '../../core/src/upstream.ts';
 import { FIXTURE, idOf, newThread, temp, waitFor, world } from './harness.ts';
@@ -222,6 +224,35 @@ test('C17: completion while a form is open retires the question before tasks/upd
     assert.equal(store.get(task.id)?.outcome, 'completed');
 });
 
+for (const changed of [false, true]) test('a poll that lands while a form is open ' + (changed ? 'with another question discards the answer' : 'with the same question keeps the answer'), async t => {
+    const app = new TaskApp(options()), session = newThread();
+    t.after(() => app.stop());
+    const task = finished('t-abcdef');
+    const store = app.session(session).store;
+    const asking = (message: string, lastUpdatedAt: string) => {
+        const read = readTask({ taskId: task.taskId, status: 'input_required', createdAt: task.createdAt, lastUpdatedAt, ttlMs: null, inputRequests: { k1: {
+            method: 'elicitation/create', params: { mode: 'form', message, requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } }
+        } } });
+        assert.ok(!('invalid' in read));
+        return read;
+    };
+    // The task was created waiting for input, so the store holds its status and not yet the question.
+    store.add({ ...task, status: 'input_required', outcome: 'open', result: undefined, announce: undefined });
+    const later = new Date(Date.parse(task.lastUpdatedAt) + 1000).toISOString();
+    const sent: unknown[] = [];
+    app.conns.set(task.server, {
+        name: task.server, connected: true, async close() {},
+        async getTask() { return asking('Name?', later); },
+        async updateTask(_id: string, responses: unknown) { sent.push(responses); }
+    } as unknown as TasksConnection);
+    const reply = await app.call('provide_task_input', { task: task.id }, { ...ctx, ask: async () => {
+        store.update(task.id, r => Object.assign(r, asking(changed ? 'Address?' : 'Name?', later)));
+        return { action: 'accept', content: { name: 'Ada' } };
+    } }, session);
+    assert.match(reply.text, changed ? /No answers were sent/ : /Sent 1 answer/);
+    assert.deepEqual(sent, changed ? [] : [{ k1: { action: 'accept', content: { name: 'Ada' } } }]);
+});
+
 for (const legacy of ['0', '1', 'strict']) test('stdio negotiates on one pipe unless discovery closes it, legacy=' + legacy, async t => {
     const root = temp(), log = join(root, 'log'), pids = join(root, 'pids');
     const connection = new TasksConnection('jobs', {
@@ -292,4 +323,109 @@ test('a partial Tasks catalog returns available names while another probe contin
         assert.match(result.text, /Still checking stalled/);
     }
     assert.equal(readFileSync(stalled, 'utf8'), '1');
+});
+
+/** An app with one open connection that answers from a script. */
+function connected(t: { after: (fn: () => unknown) => void }, answers: Partial<TasksConnection>, extra: Partial<AppOptions> = {}) {
+    const o = { ...options(), table: { servers: { jobs: { command: 'unused' } }, skipped: {} }, ...extra } as AppOptions;
+    const app = new TaskApp(o);
+    app.conns.set('jobs', { name: 'jobs', cfg: { command: 'unused' }, connected: true, fingerprint: 'f', close: async () => {}, listenTask: () => undefined, ...answers } as unknown as TasksConnection);
+    t.after(() => app.stop());
+    return { app, o };
+}
+
+test('an answer sent from one window leaves what another window saved meanwhile', async t => {
+    const session = newThread(), now = new Date().toISOString();
+    const waiting: TaskRecord = { id: 't-aaaaaa', server: 'jobs', tool: 'ask', args: {}, taskId: 'upstream', status: 'input_required', outcome: 'open', createdAt: now, lastUpdatedAt: now,
+        startedAt: now, ttlMs: null, fingerprint: 'f', seenKeys: ['k1'], answeredKeys: [], inputRequests: { k1: { method: 'elicitation/create', params: { message: 'Name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } } } };
+    let base = '';
+    const { app, o } = connected(t, {
+        getTask: async () => ({ ...waiting, resultType: 'complete' }) as never,
+        updateTask: async () => {
+            // The window that polls the task sees it finish, and tells the session, before the acknowledgement arrives here.
+            const other = new TaskStore(base, session);
+            other.update('t-aaaaaa', x => { x.status = 'completed'; x.outcome = 'completed'; x.result = { content: [{ type: 'text', text: 'hello' }] }; x.announced = 'finished'; });
+            other.recordWake();
+        }
+    });
+    base = o.base;
+    new TaskStore(base, session).add(waiting);
+    // Another process holds the session, so this window only answers.
+    const release = claimSessionOwner(join(base, 'threads', session))!;
+    t.after(release);
+    const answer = await app.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => ({ action: 'accept', content: { name: 'Ada' } }) }, session);
+    assert.match(answer.text, /Sent 1 answer/);
+    const saved = new TaskStore(base, session);
+    assert.equal(saved.get('t-aaaaaa')?.outcome, 'completed');
+    assert.deepEqual(saved.get('t-aaaaaa')?.answeredKeys, ['k1']);
+    assert.equal(saved.wakes().length, 1);
+});
+
+test('at start, results past their week and sessions idle for two go, and what another window holds stays', async t => {
+    const o = options();
+    const long = (days: number) => new Date(Date.now() - days * 24 * 3600 * 1000);
+    const [old, recent, idle, held] = Array.from({ length: 4 }, () => newThread()) as [string, string, string, string];
+    const add = (session: string, id: string, days: number) => {
+        const { announce, ...task } = finished(id);
+        const store = new TaskStore(o.base, session);
+        store.add({ ...task, checkedAt: long(days).toISOString() });
+        // Written when the task ended, not now.
+        writeFileSync(join(store.dir, 'tasks.json'), JSON.stringify({ tasks: [{ ...task, checkedAt: long(days).toISOString() }], wakes: [] }));
+    };
+    add(old, 't-aaaaa1', 8);
+    add(recent, 't-aaaaa2', 6);
+    for (const session of [idle, held]) {
+        const store = new TaskStore(o.base, session);
+        store.save();
+        utimesSync(join(store.dir, 'tasks.json'), long(15), long(15));
+    }
+    t.after(claimSessionOwner(join(o.base, 'threads', held))!);
+    const app = new TaskApp(o);
+    t.after(() => app.stop());
+    app.resumeAll();
+    const saved = (session: string) => readFileSync(join(o.base, 'threads', session, 'tasks.json'), 'utf8');
+    assert.doesNotMatch(saved(old), /t-aaaaa1/);
+    assert.match(saved(recent), /t-aaaaa2/);
+    assert.equal(existsSync(join(o.base, 'threads', idle)), false);
+    assert.equal(existsSync(join(o.base, 'threads', held)), true);
+});
+
+test('an answer to a running task that does not fit its form, or holds a configured secret, is not sent', async t => {
+    const session = newThread(), now = new Date().toISOString();
+    const sent: unknown[] = [];
+    const requestedSchema = { type: 'object', properties: { name: { type: 'string', maxLength: 8 } }, required: ['name'] };
+    const waiting: TaskRecord = { id: 't-aaaaaa', server: 'jobs', tool: 'ask', args: {}, taskId: 'upstream', status: 'input_required', outcome: 'open', createdAt: now, lastUpdatedAt: now,
+        startedAt: now, ttlMs: null, fingerprint: 'f', seenKeys: ['k1'], answeredKeys: [], inputRequests: { k1: { method: 'elicitation/create', params: { message: 'Name?', requestedSchema } } } };
+    const { app, o } = connected(t, { getTask: async () => ({ ...waiting }) as never, updateTask: async (_id, responses) => { sent.push(responses); } },
+        { holdsSecret: v => JSON.stringify(v).includes('s3cret') });
+    new TaskStore(o.base, session).add(waiting);
+    const answer = (content: Record<string, unknown>) => app.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => ({ action: 'accept', content }) }, session);
+    for (const content of [{}, { name: 5 }, { name: 'much too long' }, { name: 'Ada', more: true }, { name: 's3cret' }])
+        assert.match((await answer(content)).text, /Nothing was sent to the server/, JSON.stringify(content));
+    assert.deepEqual(sent, []);
+    assert.match((await answer({ name: 'Ada' })).text, /Sent 1 answer/);
+    assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ k1: { action: 'accept', content: { name: 'Ada' } } }]);
+});
+
+test('where one window starts all tasks of a session, a notice it cannot tell is told once by another', async t => {
+    const o = options(), session = newThread();
+    const wakes: string[] = [];
+    const window = (name: string) => {
+        const app = new TaskApp({ ...o, requireOwner: true, batchMs: 0, wake: async () => { wakes.push(name); return { ok: true }; } });
+        t.after(() => app.stop());
+        return app;
+    };
+    const first = window('first'), second = window('second');
+    const { store, owner } = first.session(session);
+    assert.ok(owner);
+    second.noteTurn(session, { visible: true, userStarted: true });
+    assert.equal((await second.call('start_task', { server: 'jobs', tool: 'slow' }, ctx, session)).text, 'Another window is handling tasks for this session.');
+    store.add(finished('t-aaaaaa'));
+    for (let i = 0; i < 4; i++) {
+        first.recheck();
+        second.recheck();
+        await new Promise(done => setTimeout(done, 30));
+    }
+    assert.deepEqual(wakes, ['second']);
+    assert.equal(new TaskStore(o.base, session).get('t-aaaaaa')?.announced, 'finished');
 });

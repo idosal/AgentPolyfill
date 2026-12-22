@@ -1,5 +1,5 @@
 ---
-description: What makes something a polyfill, how the polyfills plug into each host (Claude Code, Codex, Pi, OpenCode, Antigravity, Copilot CLI, Hermes Agent), where they stop, and the four generic host changes that would remove the limits in each.
+description: What makes something a polyfill, how the polyfills plug into each host, where they stop, and the host changes that would remove those limits.
 ---
 
 # How it works

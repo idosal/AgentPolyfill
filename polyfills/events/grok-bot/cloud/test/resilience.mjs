@@ -18,9 +18,18 @@ const step = (s) => console.log('·', s);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SLOW_MS = 15_000;
 
-// ---- A publisher with one poll-delivered event type, which can take SLOW_MS to answer a poll ----
+// ---- A publisher whose slow.tick can take SLOW_MS to answer a poll. burst.tick has a backlog, and
+// far.tick, which repeats an argument as a header, is on a later page of the list ----
 
 const publisher = { slow: false, ticks: 0, polls: 0 };
+const backlog = { cursors: [], ready: false };
+const far = { regions: [] };
+const tick = (name, id) => ({ eventId: id, name, timestamp: new Date().toISOString(), data: {} });
+const PAGES = [
+    [{ name: 'slow.tick', description: 'A tick', delivery: ['poll'], inputSchema: { type: 'object' } }, { name: 'burst.tick', delivery: ['poll'], inputSchema: { type: 'object' } },
+        ...Array.from({ length: 198 }, (_, i) => ({ name: `filler.${i}`, delivery: ['poll'], inputSchema: { type: 'object' } }))],
+    [{ name: 'far.tick', delivery: ['poll'], inputSchema: { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } } }],
+];
 const server = createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -28,7 +37,18 @@ const server = createServer(async (req, res) => {
     if (m.id === undefined) return res.writeHead(202).end();
     const reply = (result) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
     if (m.method === 'server/discover') return reply({ protocolVersion: '2026-07-28', capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }, serverInfo: { name: 'slow', version: '0' } });
-    if (m.method === 'events/list') return reply({ events: [{ name: 'slow.tick', description: 'A tick', delivery: ['poll'], inputSchema: { type: 'object' } }] });
+    if (m.method === 'events/list') return m.params?.cursor === 'page-2' ? reply({ events: PAGES[1] }) : reply({ events: PAGES[0], nextCursor: 'page-2' });
+    if (m.method === 'events/poll' && m.params.name === 'far.tick') {
+        far.regions.push(req.headers['mcp-param-region']);
+        return reply({ events: [], cursor: 'f' });
+    }
+    if (m.method === 'events/poll' && m.params.name === 'burst.tick') {
+        backlog.cursors.push(m.params.cursor);
+        if (!backlog.ready) return reply({ events: [], cursor: 'b0' });
+        // Three batches, the first after a gap, then an answer with no position to go on from.
+        const n = backlog.cursors.filter((c) => c !== null).length;
+        return reply(n <= 3 ? { events: [tick('burst.tick', `b${n}`)], cursor: `b${n}`, hasMore: n < 3, truncated: n === 1 } : { events: [] });
+    }
     if (m.method === 'events/poll') {
         publisher.polls++;
         if (publisher.slow) await pause(SLOW_MS);
@@ -58,13 +78,43 @@ async function call(name, args) {
     assert.ok(!r.isError, `${name}: ${JSON.stringify(r.value)}`);
     return r.value;
 }
-const sync = async (key) => (await fetch(`${HUB}/helper/sync`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: '{}' })).json();
+const sync = async (key, body = {}) => (await fetch(`${HUB}/helper/sync`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` }, body: JSON.stringify(body) })).json();
 
 try {
     const w = await call('watch_event', { server: PUB, event: 'slow.tick', note: 'Report ticks' });
     const key = w.key;
     assert.equal(w.routineStalled, undefined, 'a new key has no routine yet, and is not told it stopped');
     step(`watching ${PUB} with a new key`);
+
+    // A backlog is taken in one check, and events the server no longer had are said to be missing.
+    const b = await call('watch_event', { server: PUB, event: 'burst.tick' });
+    backlog.ready = true;
+    const drained = (await call('check_events', { key: b.key })).events;
+    assert.deepEqual(backlog.cursors, [null, 'b0', 'b1', 'b2']);
+    assert.deepEqual(drained.filter((e) => e.event === 'burst.tick').map((e) => e.eventId), ['b1', 'b2', 'b3'].map((e) => `${b.watch}:${e}`));
+    assert.equal(drained.filter((e) => e.event === 'agentpolyfill.events_skipped').length, 1);
+    await call('check_events', { key: b.key });
+    await call('check_events', { key: b.key });
+    assert.deepEqual(backlog.cursors.slice(4), ['b3', null], 'an answer without a cursor leaves no position to go on from');
+    step('hasMore is followed within one check, a gap is said once, and a missing cursor means from now on');
+
+    // An event type past the first 200 can be watched, with the header it asks for.
+    await call('watch_event', { server: PUB, event: 'far.tick', arguments: { region: 'eu' }, key: b.key });
+    await call('check_events', { key: b.key });
+    assert.deepEqual(far.regions, ['eu', 'eu']);
+    step('an event type on a later page of the list is watched, with its header on every poll');
+
+    // On a server the user's Mac is signed in to, the Mac looks for a name its first pages don't have.
+    const [MAC, types] = ['https://signed-in.example/mcp', [{ name: 'near.tick', delivery: ['poll'] }]];
+    await sync(b.key, { servers: [{ url: MAC, types }] });
+    const absent = await raw('watch_event', { server: MAC, event: 'far.tick', key: b.key });
+    assert.ok(absent.isError);
+    assert.match(String(absent.value), /has no event "far.tick"/);
+    await sync(b.key, { servers: [{ url: MAC, types, more: true }] });
+    const later = await call('watch_event', { server: MAC, event: 'far.tick', key: b.key });
+    assert.ok((await sync(b.key)).watches.some((x) => x.id === later.watch && x.event === 'far.tick'));
+    step('a type past the first pages of a server the Mac is signed in to is left for the Mac to find');
+    await call('delete_my_data', { key: b.key });
 
     // A slow publisher doesn't make the check fail or time out.
     publisher.slow = true;
@@ -132,6 +182,18 @@ try {
     step('a key no routine ever checked: told to create the routine');
 
     for (const k of [key, fresh.key]) await call('delete_my_data', { key: k });
+
+    // What a poll finds after its watch was stopped (or the key's data deleted) is not stored.
+    const gone = await call('watch_event', { server: PUB, event: 'slow.tick' });
+    publisher.slow = true;
+    started = Date.now();
+    await call('check_events', { key: gone.key });
+    await call('unwatch_event', { key: gone.key, watch: gone.watch });
+    await pause(SLOW_MS - (Date.now() - started) + 1500);
+    publisher.slow = false;
+    assert.deepEqual((await call('check_events', { key: gone.key })).events, []);
+    await call('delete_my_data', { key: gone.key });
+    step('what a slow poll finds after its watch was stopped is dropped');
 
     // Over the key's rate limit (120 a minute), a check still answers with what is stored. A burst can
     // straddle the limiter's window, so keep checking until the limit applies: 250 checks fill one window.

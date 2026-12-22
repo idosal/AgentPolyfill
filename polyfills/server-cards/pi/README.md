@@ -209,7 +209,7 @@ This form follows the same pinned revisions as the other Server Cards forms:
 Each client rule, how it is met on Pi and where it is tested, is in
 [`docs/conformance.md`](docs/conformance.md). The shared rules (D-1 to D-9,
 V-1 to V-3, C-1 to C-3, S-1 to S-6, I-1 to I-4) are the same code and the
-same 90 tests as in the other forms, run here against the committed Pi
+same tests as in the other forms, run here against the committed Pi
 bundle; the Pi form's own tests cover the question, Pi's command line and
 headers, existing names, cancellation, the session, stand-down, redirects
 and body bounds. Tests in a real Pi run `pi mcp add` and check what Pi then

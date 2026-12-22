@@ -26,6 +26,9 @@ type Service = {
   isEnded: boolean
   isDelivering: boolean
   isMoreWaiting: boolean
+  /** How long the last failed hand-over waits to be tried again, until one succeeds. */
+  retryMs?: number
+  isRetrying?: boolean
   /** When the helper was started again after it stopped by itself, to bound that. */
   restarts: number[]
   problemShown: boolean
@@ -386,10 +389,20 @@ async function deliver($: BundleHost, where: Endpoint, state: Service): Promise<
       if (spool) state.submitted = { spool, upto: batch.upto }
       await post($, where, '/ack', { upto: batch.upto, ...(spool ? { spool } : {}) })
       state.submitted = undefined
+      state.retryMs = undefined
       state.isMoreWaiting = true // look once more: the spool may hold more than one batch
     } while (state.isMoreWaiting && !state.isEnded)
   } catch (error) {
     debug($, `events could not be shown now: ${plain(error)}`)
+    // The helper says once that events wait, so they are asked for again here.
+    if (state.isRetrying || state.isEnded) return
+    state.isRetrying = true
+    state.retryMs = Math.min((state.retryMs ?? 2500) * 2, 5 * 60 * 1000)
+    $.clock.after(state.retryMs, () => {
+      state.isRetrying = false
+      if (!state.enabled || state.isEnded || state.isStandingBy) return
+      void state.helper?.then((now) => deliver($, now, state)).catch(() => {})
+    })
   } finally {
     state.isDelivering = false
   }

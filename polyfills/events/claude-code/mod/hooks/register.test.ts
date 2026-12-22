@@ -3,7 +3,7 @@
 // prompt. No helper process runs here; test/ covers the helper.
 
 import type { EngineInterface, On } from 'claude-code'
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import { bundleInventory, isThePersons } from './tools'
 
 // The test environment has timers; the mod API's types leave them out.
@@ -12,7 +12,7 @@ declare const setTimeout: (fn: () => void, ms: number) => unknown
 type Call = { route: string; body: Record<string, unknown>; authorization: string | undefined }
 
 /** Stands in for the engine and for a helper that says the lines in `says`, one batch per step. */
-function standIn(on: On, o: { native?: boolean; webhook?: boolean; node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean; connect?: (server: string) => Awaited<ReturnType<EngineInterface['mcp']['connect']>> }) {
+function standIn(on: On, o: { native?: boolean; webhook?: boolean; node?: string; says: string[][]; take?: () => Record<string, unknown>; attended?: boolean; off?: boolean; fails?: (route: string) => boolean; refuses?: () => boolean; connect?: (server: string) => Awaited<ReturnType<EngineInterface['mcp']['connect']>> }) {
   const seen = { registered: [] as { name: string; isDeferred?: unknown }[], spawned: [] as string[][], calls: [] as Call[], submitted: [] as string[], order: [] as string[] }
   let step: () => void = () => {}
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -53,6 +53,7 @@ function standIn(on: On, o: { native?: boolean; webhook?: boolean; node?: string
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(answer) } }
   })
   on('prompt.submit', (_, e) => {
+    if (o.refuses?.()) throw new Error('not now')
     seen.submitted.push(e.text)
     seen.order.push('submit')
     return { text: e.text, origin: e.origin }
@@ -122,6 +123,35 @@ test('a batch whose acknowledgement was lost (the helper restarted after the sub
   expect(seen.submitted).toEqual(['[mcp-events] one', '[mcp-events] two'])
   expect(seen.order.filter((s) => s !== '/verdict')).toEqual(['/take', 'submit', '/ack', '/ack', '/take', 'submit', '/ack', '/take'])
   expect(seen.calls.filter((c) => c.route === '/ack').map((c) => [c.body.upto, c.body.spool])).toEqual([[40, 's'], [40, 's'], [60, 's']])
+})
+
+test('events Claude Code did not take are tried again by themselves, less and less often, until it does or the session ends', async ($, on) => {
+  const clock = mock.clock(on)
+  let refusing = true
+  let taken = 0
+  const { seen } = standIn(on, {
+    node: 'v22.3.0',
+    says: [[READY, JSON.stringify({ t: 'pending' })]],
+    take: () => (seen.submitted.length ? {} : (taken++, { lines: ['[mcp-events] one'], upto: 40, spool: 's' })),
+    refuses: () => refusing,
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await settle()
+  expect(taken).toBe(1)
+  await clock.advance(5000)
+  await settle()
+  expect(taken).toBe(2)
+  await clock.advance(5000)
+  await settle()
+  expect(taken).toBe(2)
+  refusing = false
+  await clock.advance(5000)
+  await settle()
+  expect(seen.submitted).toEqual(['[mcp-events] one'])
+  await clock.advance(600_000)
+  await settle()
+  expect(seen.submitted).toEqual(['[mcp-events] one'])
+  expect(seen.calls.filter((c) => c.route === '/ack').map((c) => c.body.upto)).toEqual([40])
 })
 
 test('the catalog joins the instructions only while there is something to watch, and watch_event is then loaded from the start', async ($, on) => {

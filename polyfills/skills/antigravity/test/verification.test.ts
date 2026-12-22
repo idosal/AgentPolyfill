@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { checkEntry, resolveRef } from '../../core/src/skills.ts';
@@ -100,4 +100,36 @@ test('A moved server is asked about and reconnected; old held files do not carry
     assert.ok(!result.isError, result.text);
     assert.equal(st.questions.length, 2); assert.match(st.questions[1]!.message, /server has moved/);
     assert.deepEqual(second.requests('resources/read').map(r => r.params.uri), [s.uri]);
+});
+
+test('A server that could not list its skills is named once, and no longer once it can', async () => {
+    let now = 1_000_000;
+    const f = new Fixture(scenarioOf([skill('notes')], { listError: true })), st = await startApp({ docs: f }, { now: () => now });
+    const list = async () => { now += 11_000; return (await st.call('list_skills', {})).text; };
+    for (let i = 0; i < 2; i++) assert.equal((await list()).match(/Not used: "docs"/g)?.length, 1);
+    f.change(s => { delete s.listError; });
+    const listed = await list();
+    assert.match(listed, /- notes/); assert.doesNotMatch(listed, /Not used/);
+});
+
+test('A skill of a server that cannot list its skills still loads by its URI', async () => {
+    const s = skill('notes');
+    const st = await startApp({ docs: new Fixture(scenarioOf([s], { listError: true })) }, { answers: ['load'] });
+    const loaded = await st.call('load_skill', { server: 'docs', uri: s.uri });
+    assert.ok(!loaded.isError, loaded.text);
+    assert.equal(st.questions.length, 1);
+    assert.match(loaded.text, /Body of notes/);
+});
+
+test('A server still being looked at keeps its stubs when list_skills answers without it', async () => {
+    const f = new Fixture(scenarioOf([skill('notes')])), first = await startApp({ docs: f });
+    const stubs = () => readdirSync(first.stubRoot).filter(n => n.startsWith('mcp-skills-served--')).length;
+    assert.equal(stubs(), 1);
+    await first.app.stop();
+    writeConfig(first.env.HOME!, { docs: { command: process.execPath, args: ['-e', 'setTimeout(() => {}, 60000)'] } });
+    const app = new App({ env: first.env, store: first.store, stubRoot: first.stubRoot });
+    try {
+        assert.match((await app.call('list_skills', {})).text, /Still checking "docs"/);
+        assert.equal(stubs(), 1);
+    } finally { await app.stop(); }
 });

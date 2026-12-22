@@ -31,9 +31,9 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // In the order of the sidebar. The page's description (front matter) is its
 // line in llms.txt.
 const SECTIONS = [
-  ['Start', ['guide/introduction', 'guide/getting-started', 'compatibility']],
+  ['Start', ['guide/introduction', 'guide/plugin-authors', 'guide/getting-started', 'compatibility']],
   ['Polyfills', [...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1))],
-  ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/plugin-authors', 'guide/contributing', 'guide/community']],
+  ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security', 'guide/bundled-events', 'guide/bundled-copies']],
   ['Project', ['about']],
 ]

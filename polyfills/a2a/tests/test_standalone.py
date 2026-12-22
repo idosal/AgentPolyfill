@@ -215,6 +215,15 @@ class ApprovalHookTest(unittest.TestCase):
             def redeem(arguments, name=tool):
                 return run("redeem", {"tool": name, "args": arguments})
 
+            # A character that shows as nothing, or turns the line around, is shown as its escape.
+            hidden = "Pay 10\u202e00\u200b \U000e0041"
+            for name, more in ((tool, {"message": hidden}),
+                               ("answer_delegation", {"question": "q", "prompt": hidden, "answer": {"note": hidden}})):
+                card = run("check", {"conversationId": "owner", "toolCall": {
+                    "name": f"mcp_swatch_{name}", "args": {"delegation": "opaque", "destination": URL, **more}}})
+                self.assertTrue(card["reason"].replace("\n", "").isprintable(), ascii(card["reason"]))
+                self.assertIn("Pay 10\\u202e00\\u200b \\udb40\\udc41", card["reason"])
+
             self.assertFalse(redeem(args).get("ok"))
             self.assertFalse(redeem({**approved(), "message": "different"}).get("ok"))
             self.assertFalse(redeem(approved(), "answer_delegation").get("ok"))

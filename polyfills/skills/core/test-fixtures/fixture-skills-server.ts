@@ -17,6 +17,7 @@
 //     unlisted       entries only skills/get returns
 //     files          { uri: { text } | { blob (base64) } , mimeType? }
 //     dirs           { directory uri: Resource[] }  (resources/directory/read)
+//     listError      true: skills/list answers an error
 //     pageSize       entries per skills/list page (default: all)
 //     ttlMs          the freshness hint (default 0); null leaves ttlMs and cacheScope out
 //   FIXTURE_LOG        append one line per message received (optional)
@@ -77,6 +78,7 @@ function handle(m: Json): void {
             case 'resources/list':
                 return void reply({ resultType: 'complete', resources: [], ...cache(s) });
             case 'skills/list': {
+                if (s.listError === true) throw rpcError(-32603, 'The catalog is down');
                 const all = entries(s, 'listed');
                 const size = typeof s.pageSize === 'number' ? s.pageSize : all.length || 1;
                 const from = typeof p.cursor === 'string' ? Number(p.cursor) : 0;

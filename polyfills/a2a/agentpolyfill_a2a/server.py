@@ -15,7 +15,7 @@ import httpx
 from a2a.types import a2a_pb2 as a2a
 from a2a.utils.errors import TaskNotCancelableError, TaskNotFoundError
 
-from .agent import AdapterError, Agent, limit_response
+from .agent import AdapterError, Agent, limit_response, not_taken
 from .tasks import content, question, snapshot
 from .antigravity import Foreground, RESUME
 from .reviewed import ANSWER, CONFIRM, Reviewed
@@ -112,7 +112,8 @@ class Adapter:
                 if q.key in responses and self.db.execute(
                     "SELECT 1 FROM unconfirmed WHERE handle=? AND question=?", receipt
                 ).fetchone():
-                    raise AdapterError("This reply was already attempted but is unconfirmed. Check the delegation.")
+                    raise AdapterError("This reply was already attempted but is unconfirmed, so it is not sent again. "
+                                       "Check the delegation: if the agent still waits, answer it there or cancel the delegation.")
                 return {}
             if not isinstance(responses[q.key], dict):
                 raise AdapterError("Expected an elicitation response.")
@@ -122,8 +123,19 @@ class Adapter:
                 return {}
             self.db.execute("INSERT INTO unconfirmed VALUES (?,?)", receipt)
 
-        # A lost acknowledgement is not permission to replay the reply.
-        result = await self.agent.send(reply)
+        # A lost acknowledgement is not permission to replay the reply. A reply the
+        # agent certainly did not take leaves the question open to a new answer.
+        try:
+            result = await self.agent.send(reply)
+        except Exception as exc:
+            reason = not_taken(exc)
+            if reason is None:
+                raise
+            with self.db:
+                self.db.execute("DELETE FROM unconfirmed WHERE handle=? AND question=?", receipt)
+                self.db.execute("DELETE FROM answers WHERE handle=? AND question=?", receipt)
+            raise AdapterError(f"The agent did not take this reply: {reason}. "
+                               "Check the delegation, then answer again.", -32603) from exc
         kind = result.WhichOneof("payload")
         if kind == "task":
             matches = result.task.id == task.id and result.task.context_id == task.context_id

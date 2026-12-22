@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { createRuntime } from '../src/runtime.ts';
 import { NATIVE_EVENTS_TOOL } from '../src/native.ts';
@@ -109,4 +110,48 @@ test('a rejected catalog lookup or an uncertain creation cannot trigger a fallba
     assert.match(await watch(), /did not confirm/);
     assert.equal(w.asks.length, 1);
     assert.equal(w.wakes.length, 0);
+});
+
+test('a watch asked for right after its server went away is looked up on a new connection', async t => {
+    const w = host(t), ctx = w.context('test'), log = `${w.upstream}.log`;
+    await ctx.mcp.transform(e => e.update('personal', c => { Object.assign((c as { environment: Json }).environment, { FIXTURE_LOG: log }); }));
+    const call = { sessionID: 'ses_test', messageID: 'msg_test', id: 'call', agent: 'build', signal: new AbortController().signal };
+    const runtime = await createRuntime(ctx, { ...process.env, MCP_EVENTS_ASK_BY_DEFAULT: '0' });
+    w.stop.push(runtime.stop);
+    assert.match(await runtime.execute('list_event_types', { server: 'personal' }, call), /ticket\.created/);
+    const pids = new Set(readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { pid: number }).pid));
+    assert.ok(pids.size, 'the server started');
+    for (const pid of pids) try { process.kill(pid); } catch { /* already gone */ }
+    await new Promise(r => setTimeout(r, 500));
+    assert.match(await runtime.execute('watch_event', { ...request, arguments: {} }, call), /Watching/);
+});
+
+for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async t => {
+    const w = host(t), ctx = w.context('test'), on = `${w.upstream}.on`;
+    await ctx.mcp.transform(e => e.update('personal', c => { Object.assign((c as { environment: Json }).environment, { FIXTURE_LATE: down ? 'down' : '1' }); }));
+    const call = { sessionID: 'ses_test', messageID: 'msg_test', id: 'call', agent: 'build', signal: new AbortController().signal };
+    const start = async () => {
+        const runtime = await createRuntime(ctx, { ...process.env, MCP_EVENTS_ASK_BY_DEFAULT: '0' });
+        w.stop.push(runtime.stop);
+        return runtime;
+    };
+    const until = async (done: () => Promise<boolean> | boolean) => {
+        for (const end = Date.now() + 15000; !(await done()); await new Promise(r => setTimeout(r, 50))) assert.ok(Date.now() < end, 'timed out');
+    };
+    writeFileSync(on, '');
+    const first = await start();
+    assert.match(await first.execute('watch_event', { ...request, arguments: {} }, call), /Watching/);
+    await first.stop();
+    rmSync(on);
+    const second = await start();
+    const watches = () => second.execute('list_watches', {}, call);
+    await until(async () => /not available in this session/.test(await watches()));
+    if (down) assert.match(await second.execute('list_event_types', {}, call), /"unavailable": \[\s*\{\s*"name": "[^"]+",\s*"why": "could not connect/);
+    writeFileSync(on, '');
+    const now = Date.now;
+    t.mock.method(Date, 'now', () => now() + 61000);
+    if (!down) await second.execute('list_event_types', {}, call);
+    await until(async () => /"status": "active"/.test(await watches()));
+    appendFileSync(w.upstream, JSON.stringify({ eventId: 'evt_later', name: request.event, timestamp: new Date().toISOString(), data: {} }) + '\n');
+    await until(() => w.wakes.length === 1);
 });

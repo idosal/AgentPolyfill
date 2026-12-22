@@ -118,6 +118,7 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
     // server label and configuration, independently of watch identity.
     const PROBE_TTL_MS = 60_000;
     const retry = new DiscoveryRetry();
+    const waited = new DiscoveryRetry();
     const probeFile = join(base, 'servers-without-events.json');
     const without: Record<string, number> = (() => {
         try {
@@ -335,6 +336,15 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         for (const s of sessions.values()) {
             if (!s.manager.owner && s.start()) log(`[${s.id.slice(0, 8)}] the process that ran this session's watches has gone; this one runs them now`);
             s.recheck();
+        }
+        // A server that saved watches wait for (it could not be reached, or offered no events) is asked
+        // again without a call, at growing intervals up to five minutes.
+        for (const name of new Set([...sessions.values()].flatMap((s) => s.manager.waitingFor))) {
+            if (!Object.hasOwn(table.servers, name) || probes.has(name)) continue;
+            const key = discoveryKey([owner?.id, name, table.servers[name]]);
+            if (waited.blocked(name, key)) continue;
+            waited.miss(name, key);
+            void discover(name, new Set([name]));
         }
     }, 5000);
     tick.unref();

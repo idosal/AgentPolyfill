@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 export const here = dirname(fileURLToPath(import.meta.url));
 export const repo = join(here, '../../../..');
 export const owner = 'orchard';
+// These hosts read the same .mcp.json at the root of a plugin.
+export const sharing = ['claude-code', 'codex', 'copilot'];
 export const manifest = { name: owner, version: '1.0.0', description: 'Local inventory fixture' };
 export const fixture = join(repo, 'polyfills/tasks/codex/test/fixture-tasks-server.mjs');
 export const json = file => JSON.parse(readFileSync(file, 'utf8'));

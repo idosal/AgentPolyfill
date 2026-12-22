@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { here, repo, owner as defaultOwner, manifest, fixture, command, tree, write, json } from './common.mjs';
+import { here, repo, owner as defaultOwner, manifest, fixture, command, tree, write, json, sharing } from './common.mjs';
 
 const [host, root, bin, mode] = process.argv.slice(2);
 const clockTest = mode === '--clock' ? await import('./clock.mjs') : undefined;
 const auto = !!clockTest || mode === '--auto';
+const shared = mode === '--shared';
 const owner = clockTest ? 'minute-clock' : defaultOwner;
 const plugin = join(root, 'source', owner), market = join(root, 'market'), installed = join(market, owner);
 const metrics = {};
@@ -61,6 +62,7 @@ const c = { host, owner, clock: !!clockTest, root, bin, plugin, market, installe
 let installer = join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs');
 const assets = existsSync(join(root, 'assets')) ? ['--assets', join(root, 'assets')] : [];
 const setup = (...args) => command(process.execPath, [installer, ...args, ...assets, '--from', repo, '--plugin', plugin, '--host', host]);
+const setupAll = (...args) => command(process.execPath, [installer, ...args, ...assets, '--from', repo, '--plugin', plugin, '--host', sharing.join(',')]);
 function pack(dir) {
     const [archive] = JSON.parse(command('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', root], { cwd: dir }));
     return join(root, archive.filename);
@@ -125,6 +127,11 @@ function publisher() {
         put('dev.json', { mcpServers: { feed: { command: 'node', args: ['feed.mjs'] } } });
         put('.npmignore', 'dev.json\n');
     }
+    if (shared) {
+        for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', 'plugin.json']) put(file, manifest);
+        // Claude Code and Copilot CLI both fill this variable in.
+        return put('.mcp.json', { mcpServers: { feed: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/feed.mjs'], cwd: '.' } } });
+    }
     const server = { command: 'node', args: ['${PLUGIN_ROOT}/feed.mjs'] };
     switch (host) {
         case 'claude-code':
@@ -174,7 +181,8 @@ try {
         if (lists.some(l => l.registries)) flags.push('--registry', 'http://127.0.0.1:9/registry');
         if (auto) automatic();
         else {
-            setup(...c.families, ...flags);
+            if (shared) setupAll('events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files', '--origin', 'http://127.0.0.1:9', '--registry', 'http://127.0.0.1:9/registry');
+            else setup(...c.families, ...flags);
             cpSync(plugin, installed, { recursive: true });
         }
         row.setup = c.families;
@@ -219,7 +227,7 @@ try {
         }
     } finally {
         try {
-            setup('remove', 'all');
+            (shared ? setupAll : setup)('remove', 'all');
             const after = tree(plugin);
             const diff = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => before[k] !== after[k]);
             row.restored = diff.length ? 'no' : 'yes';

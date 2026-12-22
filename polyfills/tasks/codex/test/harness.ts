@@ -138,6 +138,15 @@ export class FakeCodex {
         });
     }
 
+    /** The id of the latest request. */
+    get last(): number {
+        return this.#next - 1;
+    }
+
+    notify(method: string, params: Json): void {
+        this.child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method, params }) + '\n');
+    }
+
     async initialize(capabilities: Json = { elicitation: {} }): Promise<Json> {
         return (await this.request('initialize', { protocolVersion: '2025-06-18', capabilities, clientInfo: { name: 'codex-mcp-client', version: '0.172.0' } })).result as Json;
     }

@@ -2,17 +2,16 @@
 
 The effective tool list and the start approval apply to plugin servers and personal servers alike.
 
-How this client (mcp-tasks for Codex, 0.1.4) stands against SEP-2663 (Final)
+How this client (mcp-tasks for Codex, 0.1.5) stands against SEP-2663 (Final)
 and the ext-tasks specification at revision 2026-07-28, at commit `cc9aaac` of
 `modelcontextprotocol/ext-tasks`. The rules, with their ids and where each is
 written, are in [`../../core/docs/client-rules.md`](../../core/docs/client-rules.md).
 
 **Result:** 22 rule ids (C0, C0b, C0c, C1 to C19).
 
-- **Met:** 19.
+- **Met:** 20.
 - **Met by design:** C3, with no test of its own.
 - **Met, with a difference in presentation:** C10, below.
-- **Not used:** C17, a MAY.
 
 The upstream MCP conformance suite has no client scenarios for Tasks
 (modelcontextprotocol/conformance#374), so there is no suite run.
@@ -23,8 +22,12 @@ Tests:
 - `test/flow-test.ts`, `test/http-test.ts` and `test/standdown-test.ts`: the
   helper as Codex runs it, against `test/fixture-tasks-server.mjs`, over stdio
   and HTTP.
+- `test/windows-test.ts`: one session open in several windows.
 - `test/hardening-test.ts`: hardening: the question, the wake budget, secrets,
   and what a server sends.
+- `test/server-test.ts`: the plugin's own MCP server, over a pair of streams.
+- `test/owner-test.ts`: which window holds a session, and writes to its file.
+- `test/subscriptions-test.ts`: the `subscriptions/listen` streams.
 - `test/plugin-test.ts`: the committed bundle, the manifests, `.mcp.json`.
 - `test/interop/fastmcp-interop.ts`: against FastMCP 4.2.6 with fastmcp-tasks
   4.2.6, 10 of 10 (`npm run interop`).
@@ -34,7 +37,7 @@ Tests:
 | C0 | MUST (derived) | Every request on the plugin's connection carries the declaration in `_meta["io.modelcontextprotocol/clientCapabilities"]` (`core/src/connection.ts`, `request()`; the SDK frames `server/discover` and `tools/list` the same way). | flow "an accepted task is polled…" (every `tools/call` and `tasks/get` declares it); interop "FastMCP gives no task to a client that doesn't declare the extension" |
 | C0b | MUST (derived) | The same on `tasks/get`, `tasks/update`, `tasks/cancel`. The fixture answers -32021 without it. | flow "an accepted task…", "cancel sends tasks/cancel…" |
 | C0c | MUST (derived) | A server is used only if it advertises the extension on revision 2026-07-28 or later (`offersTasks`). | flow "C0c: a server that advertises the extension on a 2025 revision only…" |
-| C1 | MUST | `classify()` takes a `CallToolResult` or a `CreateTaskResult` for `tools/call`; `start_task` returns the first and follows the second. | core "C1"; flow "a plain result comes back at once"; interop "a plain result" |
+| C1 | MUST | `classify()` takes a `CallToolResult` or a `CreateTaskResult` for `tools/call`; `start_task` returns the first and follows the second. A task is taken in any status. One created past `working` is read at once. | core "C1", "C1: a task may be created in any status…"; flow "a task created finished, failed or waiting…", "a plain result comes back at once"; interop "a plain result" |
 | C2 | MUST | A task for any other request is invalid (`TASK_AUGMENTABLE`). The SDK refuses one on `tools/list` too. | core "C2" |
 | C3 | SHOULD | Which requests may be answered with a task is one set (`TASK_AUGMENTABLE`), separate from the code that follows a task. | by design |
 | C4 | MUST, SHOULD | An `input_required` task's `inputRequests` are read on every poll. New ones wake the session; `provide_task_input` answers them. | flow "input_required: the session is woken…"; interop "input_required" |
@@ -50,7 +53,7 @@ Tests:
 | C14 | MUST NOT | Cancelling sends `tasks/cancel`; `notifications/cancelled` is never sent for a task. | flow "cancel sends tasks/cancel…", "an accepted task…" |
 | C15 | MAY | After `tasks/cancel` the task is no longer polled. | flow "cancel sends tasks/cancel and stops polling"; interop "cancel" (FastMCP reports it cancelled) |
 | C16 | MUST | Over Streamable HTTP, `tasks/get`, `tasks/update` and `tasks/cancel` carry `Mcp-Name: <taskId>` and `Mcp-Method` (`tasksFetch`). | http "C16"; core "C16"; interop "FastMCP refuses tasks/get with an Mcp-Name that isn't the task's" (the rule matters to the server), and every other interop check passes with ours |
-| C17 | MAY | Not used: the client polls. | |
+| C17 | MAY | One `subscriptions/listen` stream per task, declaring the extension. A stream's update is checked against its acknowledgement, subscription and task id. Polling goes on beside it, less often. | flow "C17…" (two tests); `test/subscriptions-test.ts` |
 | C18 | MAY | `get_task` shows the status message to the model, as the server's data, cleaned and bounded. | hardening "a failed task's error…" (its status message); core "server text is shown as data" |
 | C19 | MAY | The lifecycle is the plugin's tools: start, status, input, result, cancel. | flow, throughout |
 
@@ -98,6 +101,11 @@ only the person answers. The presentation isn't quite, and the README says so.
 | Codex's `enabled_tools`/`disabled_tools` honoured | flow "a tool Codex is told not to use is not started" |
 | Secrets kept out of what reaches Codex, and out of arguments | http "a header from the config is sent, and never shown to Codex" (the server echoes it back); hardening "secrets are found whole…", "object keys are scrubbed…" |
 | The question shows the arguments exactly as sent | hardening "the question shows every argument exactly as sent…", "the length limit is on the text as shown" |
+| A finished task is told once, whichever window started it, follows it or closes | flow "a task started in a second window is told once…", "a notice held by the window that polls…", "two windows that can both be woken…", "a window that closes while Codex takes its wake…"; the model |
+| Windows that write one session's file keep each other's changes | owner "windows that write one session…" |
+| A call Codex cancels, or a question left past its time, is taken back | flow "a call Codex cancels…"; server |
+| An answer that doesn't fit the form, or holds a secret, isn't sent | bundled-core "an answer to a running task that does not fit…" |
+| Finished tasks and idle sessions are let go at start | bundled-core "at start, results past their week…" |
 | A wake budget | hardening "wakes have a budget…" |
 | A task stays with the server it started on | hardening "a task is followed only on the server it started on" |
 | A server's form and results rebuilt and cleaned | hardening "a server's form is rebuilt…", "every result block is rebuilt…" |

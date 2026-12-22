@@ -2,7 +2,7 @@
 
 Revision: **Final, commit `2eb3a8e`**, [published specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/2eb3a8e345aaee53461a3c5c5f6900659d3ecb27/seps/2640-skills-extension.md).
 Rule IDs follow the [Codex table](../../codex/docs/conformance.md). This table
-describes Antigravity adapter 0.1.2.
+describes Antigravity adapter 0.1.3.
 
 On CLI 1.5.25 a plugin skill uses the host’s qualified server name for its origin, placeholder, approval and supporting reads. The same manifest, content and ticket checks apply to personal and plugin servers. The adapter refreshes plugin eligibility before using a cached listing.
 

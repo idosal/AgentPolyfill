@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -182,6 +183,16 @@ def mouse(button, col, row, settle=.3):
         pump(settle)
 
 
+def resize(cols):
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, cols, 0, 0))
+    proc.send_signal(signal.SIGWINCH)
+    pump(2)
+
+
+def app_width():
+    return int(re.search(r"WIDTH (\d+) PX", screen.text()).group(1))
+
+
 def type_text(text):
     for char in text:
         key(char.encode(), .03)
@@ -221,10 +232,19 @@ try:
     see("A tool returned an app. Run /mcp-app to open it.")
     run_command()
     see("Open MCP App?", 'Open the app "board" returned for "show_board"?', "External destinations: none.")
+    # The person can resize the terminal while they review the app: it opens at the panel's new size.
+    resize(COLS - 20)
     key(b"\r")
+    see(" PX")
+    pump(2)
+    narrow = app_width()
+    resize(COLS)
+    assert narrow < app_width(), "the app opened %d pixels wide in a narrower panel" % narrow
     # The panel takes input once it says so; the app's first frame comes a moment before.
     # OpenCode reports the mouse by default, so the app is told it can hover.
     see("COUNT 0", 'input {"label":"terminal"}', "HOVER yes", "Bump", "Click, scroll or type in the app")
+    # The panel can fill the screen but not float, and OpenCode has no place for model context.
+    see("MODES inline,fullscreen NO CONTEXT")
     col, row = find("Bump")
     mouse(0, col + 1, row, 1)
     see("Call this MCP tool?", '"tool": "bump"')

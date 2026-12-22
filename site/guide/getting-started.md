@@ -107,6 +107,9 @@ opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/server-car
 opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/ard/opencode/plugin'
 ```
 
+If a command stops with a Git error, run it again. `opencode plugin list` can
+come back empty while OpenCode is still loading a new plugin.
+
 The plugins run in OpenCode’s server, which loads them for the terminal UI and
 for OpenCode Desktop. Events and Skills were also checked in Desktop. Server
 Cards and ARD were not.
@@ -137,12 +140,11 @@ conversation, [enable the Events sidecar](https://github.com/idosal/AgentPolyfil
 
 ### GitHub Copilot CLI
 
-Add a clone as a local marketplace. Copilot loads plugins directly from this
-directory, so keep it after installation. Tested with Copilot CLI 1.0.115.
+Add this repository as a marketplace, then install the plugins you want.
+Tested with Copilot CLI 1.0.124.
 
 ```sh
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install mcp-events@agent-polyfill
 copilot plugin install mcp-tasks@agent-polyfill
 copilot plugin install mcp-files@agent-polyfill

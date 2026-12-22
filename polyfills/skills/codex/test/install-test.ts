@@ -126,7 +126,9 @@ describe('installed by Codex', () => {
         assert.deepEqual(skillFiles(installed).filter((f) => f.includes('served')), [], 'nothing is written into the plugin\'s folder');
     });
 
-    const codex = spawnSync('codex', ['--version'], { encoding: 'utf8' }).status === 0 ? 'codex' : undefined;
+    // Even --version makes a temporary folder in Codex's home.
+    const away = homes();
+    const codex = spawnSync('codex', ['--version'], { env: { ...process.env, HOME: away.home, USERPROFILE: away.home, CODEX_HOME: away.codexHome }, encoding: 'utf8' }).status === 0 ? 'codex' : undefined;
     test('in Codex itself: the installed plugin\'s stubs stay through a reinstall, and a new session lists them', { skip: codex ? false : 'codex is not installed here', timeout: 180_000 }, async () => {
         const { home, codexHome, f, tmp } = homes();
         const project = join(temp(), 'project');

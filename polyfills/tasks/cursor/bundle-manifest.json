@@ -1,13 +1,13 @@
 {
   "extension": "tasks",
   "host": "cursor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "folder": "lib/agentpolyfill/tasks",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "98b9150ed96fdc337646d748da67b162bc7a097e814a32607768aadae1d964dc"
+      "sha256": "8711f4aa8f2544a2a0d5e93caddfcb05d187b3fc31a88817803a4860c95f374a"
     },
     {
       "from": "LICENSE",

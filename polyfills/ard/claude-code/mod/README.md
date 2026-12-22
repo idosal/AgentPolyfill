@@ -1,6 +1,6 @@
 # ard-discovery
 
-Agentic Resource Discovery (ARD v0.91, a draft) for Claude Code. Claude finds
+Agentic Resource Discovery (ARD v1.0) for Claude Code. Claude finds
 MCP servers in a domain's `/.well-known/ard.json` and `rel="ard"` links, or by
 searching an ARD registry. A search sends your query text to that registry,
 and Claude Code asks you before each one. No registry is set by default: you

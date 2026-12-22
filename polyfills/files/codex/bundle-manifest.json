@@ -1,18 +1,18 @@
 {
   "extension": "files",
   "host": "codex",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "folder": "lib/files",
   "files": [
     {
       "from": "bundle/helper.js",
       "to": "helper.js",
-      "sha256": "ded75f7c94efa42a00287e972013c4605542354ca27c40c7d19205b38919b69c"
+      "sha256": "64248fd2d2950284bb4302f376212a7a2ca5403850f892f6b03ce8ae54cff225"
     },
     {
       "from": "bundle/package.json",
       "to": "package.json",
-      "sha256": "15edcd6edbc7261ba54af5fbc1c2c7a05294b8939ad9d93e26e10cb5251b6804"
+      "sha256": "5b5f4ce29219161ede1e9522eb8276ad4dd5f1956f4aec9e5df9c00b50e7a8d4"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

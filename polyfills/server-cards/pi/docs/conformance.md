@@ -16,7 +16,7 @@ The full [client rules table](../../claude-code/README.md#client-rules) gives
 the source and tests for D-1 to D-9, V-1 to V-3, C-1 to C-3, S-1 to S-6 and
 I-1 to I-4. Those shared rules carry over because Pi bundles the same card,
 discovery, cache, configuration, formatting and offer modules, and runs the
-same 90 rule tests against its committed
+same 99 rule tests against its committed
 [`extension/dist/index.js`](../extension/dist/index.js).
 [`src/index.ts`](../src/index.ts) exports the shared modules;
 [`build.mjs`](../build.mjs) directs the test imports to that bundle. This
@@ -73,10 +73,10 @@ Run from `polyfills/server-cards/pi`, with Node.js 22 on PATH:
 npm test
 ```
 
-It runs **117 tests**. Checked with Node.js 22.22.1 and Pi 1.6.0. The tests
+It runs **140 tests**. Checked with Node.js 22.22.1 and Pi 1.6.0. The tests
 need loopback access for their local HTTP server.
 
-- **90 shared rule tests:** `card`, `configure`, `discover`, `format` and
+- **99 shared rule tests:** `card`, `configure`, `discover`, `format` and
   `offer` from [`claude-code/mod/tests`](../../claude-code/mod/tests), against
   the committed Pi bundle. These exercise the shared functions; the Pi
   adapter tests cover the restrictions applied after shared planning.
@@ -96,6 +96,9 @@ need loopback access for their local HTTP server.
   [`bundle.test.ts`](../test/bundle.test.ts). It builds into a temporary
   directory and compares bytes; it also checks the extension manifest.
   Running the tests does not rebuild the shipping bundle in place.
+- **14 tests of copies** bundled in another package, in
+  [`copied.test.ts`](../test/copied.test.ts) and
+  [`real-bundles.mjs`](../test/real-bundles.mjs).
 
 The three answer tests are named:
 

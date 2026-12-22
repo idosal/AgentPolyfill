@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PLUGIN, type Identity } from './identity.ts';
 
@@ -72,7 +72,39 @@ export type ReleaseOwner = () => void;
 export function claimSessionOwner(session: string, identity?: Identity): ReleaseOwner | undefined {
     // All leaders sharing this store must recognize the same marker after a takeover.
     const marker = identity?.storeBase === undefined ? FULL_MARKER : COPY_MARKER;
-    const lock = join(session, 'owner.v2');
+    return claim(session, 'owner.v2', staging => {
+        const barrier = join(staging, 'legacy');
+        writeFileSync(barrier, marker, { mode: 0o600 });
+        return migrateLegacy(session, barrier);
+    });
+}
+
+/** Claim the telling of a session: of the windows that could wake it, one does at a time. */
+export const claimTelling = (session: string): ReleaseOwner | undefined => claim(session, 'telling.v1');
+
+const pause = new Int32Array(new SharedArrayBuffer(4));
+/**
+ * Runs a short synchronous change to a session's file with every other process kept out of it. After two
+ * seconds it runs all the same: a holder that is suspended must not stop this session.
+ */
+export function withStoreLock<T>(session: string, change: () => T): T {
+    const end = Date.now() + 2000;
+    let release = claim(session, 'store.v1');
+    // With nobody holding it, the folder itself can't be written: the change reports that.
+    for (let failures = 0; !release && Date.now() < end && (existsSync(join(session, 'store.v1')) || ++failures < 5);) {
+        Atomics.wait(pause, 0, 0, 5);
+        release = claim(session, 'store.v1');
+    }
+    try {
+        return change();
+    } finally {
+        release?.();
+    }
+}
+
+/** Claims `name` in a session's folder until released or this process exits. `confirm` can still refuse it once it is held. */
+function claim(session: string, name: string, confirm: (staging: string) => boolean = () => true): ReleaseOwner | undefined {
+    const lock = join(session, name);
     let contents: string[];
     try {
         contents = readdirSync(lock);
@@ -99,13 +131,11 @@ export function claimSessionOwner(session: string, identity?: Identity): Release
     try {
         staging = mkdtempSync(join(session, '.owner-'));
         const candidate = join(staging, 'lock');
-        const barrier = join(staging, 'legacy');
         mkdirSync(candidate, { mode: 0o700 });
         writeFileSync(join(candidate, token), '', { mode: 0o600 });
-        writeFileSync(barrier, marker, { mode: 0o600 });
         renameSync(candidate, lock);
         published = true;
-        held = migrateLegacy(session, barrier);
+        held = confirm(staging);
         if (held) return () => removeToken(lock, token);
     } catch {
         // Another claimant published first, the filesystem refused, or a legacy owner changed.

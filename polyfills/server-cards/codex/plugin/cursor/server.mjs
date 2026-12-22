@@ -12,6 +12,14 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const MAX_CONFIG_BYTES = 1024 * 1024
 const { version } = createRequire(import.meta.url)('../.cursor-plugin/plugin.json')
 
+/**
+ * Protocol revisions Cursor 3.34 negotiates with a remote server: it opens with
+ * 2025-11-25, accepts the older ones, and uses 2026-07-28 when a Streamable
+ * HTTP server asks for it. Only used to skip a remote that lists none of them.
+ * The revision Cursor speaks with this plugin says nothing about them.
+ */
+const CURSOR_PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
+
 async function readConfig(path) {
   // An absent entry is safe to add. An existing, dangling symlink is not.
   try {
@@ -105,23 +113,15 @@ function addTool(session) {
 
 if (isMain(import.meta.url)) {
   host.name = 'Cursor'
+  host.protocolVersions = CURSOR_PROTOCOL_VERSIONS
   const session = new Session({ fetch: nodeFetch({ userAgent: `${NAME}/${version} (Cursor)` }), store: memoryStore(), now: Date.now })
   const discovery = discoverTool(session, { name: DISCOVER, description: 'Find and validate the MCP Server Cards published by a domain. Reads its AI Catalog and the cards it lists.' })
   const off = /^(1|true|on|yes)$/i.test(process.env.MCP_SERVER_CARDS_DISABLED ?? '')
-  const cursorDiscovery = {
-    ...discovery,
-    run(args, ctx) {
-      // Match the publisher's supported revisions against the one this
-      // client negotiated. Add can only select a card from this session.
-      host.protocolVersions = [ctx.protocol]
-      return discovery.run(args, ctx)
-    },
-  }
   serve({
     name: NAME,
     version,
     instructions: off ? undefined : instructions,
-    tools: off ? [] : [cursorDiscovery, addTool(session)],
+    tools: off ? [] : [discovery, addTool(session)],
     log: logger(NAME, process.env),
   })
 }
