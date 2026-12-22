@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -231,6 +231,12 @@ test(
         await humanStatus.done;
         assert.match(humanStatus.out,/T-104/);
         assert.equal(down.lastAccepted.batch, prior.lastAccepted.batch);
+        // The system gives a watcher's number to another process after a restart: that one is no watcher.
+        const [project] = readdirSync(join(home, 'projects')), ownerFile = join(home, 'projects', project, 'owner.json');
+        writeFileSync(ownerFile, JSON.stringify({ session: 'grok', pid: process.pid }), { mode: 0o600 });
+        const earlier = new Date(Date.now() - 3600_000);
+        utimesSync(ownerFile, earlier, earlier);
+        assert.equal((await status()).owner.processAlive, false);
         const resumed = command('follow');
         await waitFor(() => resumed.err.includes('Held batch ' + batch), 'restarted sender did not hold the delivery');
         const active = await status();

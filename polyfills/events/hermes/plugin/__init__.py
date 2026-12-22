@@ -31,6 +31,7 @@ HERE = Path(__file__).resolve().parent
 WORDS = json.loads((HERE / "dist" / "words.json").read_text(encoding="utf-8"))
 WAKE_PREFIX = "[mcp-events]"
 GATED = {"watch_event", "unwatch_event"}
+RESTART_MAX = 300  # seconds
 
 
 def standdown(name: str, cfg: dict) -> Optional[str]:
@@ -73,6 +74,13 @@ class Runtime:
         self.retired = False
         self.started_with: Optional[tuple] = None
         self._watched: Optional[_helper.Helper] = None
+        # How long to wait before a helper that ended by itself starts again, in seconds.
+        self._restart_in = 1
+
+    def down(self) -> bool:
+        """Whether no helper runs: none was started, or the one that was has ended."""
+        helper = self.helper
+        return helper is None or helper.closed
 
     def wanted(self, config=None) -> tuple[dict, dict]:
         """Current server definitions subject to this plugin's grants and native Events ownership."""
@@ -178,9 +186,32 @@ class Runtime:
             self.helper = helper
             self.started_with = (servers, skipped)
             self.unavailable = ""
+            _helper.spawn(self._revive, helper)
             if servers.keys() - personal_names:
                 self._watch_servers(helper)
             return helper
+
+    def _revive(self, helper) -> None:
+        """Starts the helper again if it ends by itself while watches are saved: the next one resumes
+        them. One that keeps ending is started less and less often."""
+        def ended_by_itself():
+            with self._lock:
+                return not self.retired and self.helper is helper
+
+        began = time.monotonic()
+        while not helper.closed:
+            time.sleep(1)
+        if time.monotonic() - began > RESTART_MAX:
+            self._restart_in = 1
+        while ended_by_itself() and self.has_saved_watches():
+            wait, self._restart_in = self._restart_in, min(self._restart_in * 2, RESTART_MAX)
+            logger.warning("mcp-events: the helper ended by itself; it starts again in %d s", wait)
+            time.sleep(wait)
+            try:
+                if ended_by_itself() and self.wanted()[0]:
+                    self.ensure()
+            except Exception as exc:  # noqa: BLE001 - tried again after a longer wait
+                logger.warning("mcp-events: the helper could not start again (%s)", exc)
 
     def _watch_servers(self, helper) -> None:
         """Looks at the configuration between turns too, once a second, until the helper is replaced."""
@@ -372,14 +403,14 @@ def register(ctx) -> None:
         # message is what the model wrote for it: that isn't the person writing.
         if key and not kwargs.get("parent_session_id"):
             _helper.spawn(rt.spoke, key)
-        if rt.helper is None and rt.has_saved_watches():
+        if rt.down() and rt.has_saved_watches():
             _helper.spawn(rt.ensure)
         return None
 
     def on_session_open(**kwargs):
-        # A local session opened. If watches were saved before the gateway last stopped, start the
-        # helper, which resumes them; otherwise it starts at the first tool call.
-        if rt.helper is None and rt.has_saved_watches():
+        # A local session opened. If watches were saved before the gateway or the helper last stopped,
+        # start the helper, which resumes them; otherwise it starts at the first tool call.
+        if rt.down() and rt.has_saved_watches():
             _helper.spawn(rt.ensure)
 
     ctx.register_hook("pre_tool_call", pre_tool_call)

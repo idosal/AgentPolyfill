@@ -110,7 +110,7 @@ class Member(kit.Member):
     def session(self, **kwargs):
         self.group.refresh()
         for service in list(self.group.services.values()):
-            if (service.leader is self and service.helper is None and service.owner.active_turn(kwargs)
+            if (service.leader is self and service.down() and service.owner.active_turn(kwargs)
                     and service.has_saved_watches()):
                 _helper.spawn(service.ensure)
 

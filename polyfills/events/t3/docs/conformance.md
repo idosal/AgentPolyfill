@@ -64,7 +64,7 @@ the shared client in-process, named to the server as this form names it;
 the watcher it starts and a stand-in `t3`. Running the suite means running a
 checkout of code this repository doesn't hold; neither has been run. The
 shared client this form bundles passes the four scenarios in the Codex and Pi
-forms ([Pi's results](../../pi/docs/conformance.md#the-upstream-conformance-suite)).
+forms ([Pi's results](../../pi/docs/conformance.md#protocol-limits)).
 
 To run them, from a checkout of the suite at that commit with its
 dependencies installed (`npm ci`), and this folder ready (`npm ci` here, in

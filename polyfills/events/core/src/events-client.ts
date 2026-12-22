@@ -42,6 +42,8 @@ type LaterPages = { types: Map<string, Declared>; cursor?: string; rest?: ListPa
 /** How far a saved watch's event type is looked for past the pages an agent asked for: pages of the server's, and types. */
 const LATER_PAGES = 100;
 const LATER_TYPES = 20000;
+/** How soon a server that refuses the same request in a new session too is given another one. */
+const NEW_SESSION_MS = 60000;
 const RELISTEN_MIN_MS = 1000;
 const RELISTEN_MAX_MS = 300000;
 /** A stream of change notices that lasted this long was a working one. */
@@ -275,6 +277,8 @@ export class EventsConnection {
     #keys = new Map<string, (id: string | number) => void>();
     readonly #opening = new LocalOpening();
     #closed = false;
+    /** When a request of each method last found its session gone, until one is answered. */
+    #lost = new Map<string, number>();
 
     /**
      * Whether this server may be used if it speaks the design sketch that came before SEP-3415 (the
@@ -546,7 +550,25 @@ export class EventsConnection {
         if (!this.client) throw new Error(`server ${this.name} is not connected`);
         // A client MUST NOT send events/* to a server that has not advertised the extension.
         if (!this.declaration) throw new LocalError('this server does not advertise the Events extension');
-        const sent = (this.client.request({ method, params }, schema, options as never) as Promise<z.infer<T>>).catch((e: unknown) => {
+        const client = this.client;
+        const session = (client.transport as { sessionId?: string } | undefined)?.sessionId;
+        const sent = (client.request({ method, params }, schema, options as never) as Promise<z.infer<T>>).then((answer) => {
+            this.#lost.delete(method);
+            return answer;
+        }, (e: unknown) => {
+            // A server that no longer knows its Mcp-Session-Id (it restarted, say) answers 404, and a new
+            // session has to be started: the next use connects again. One that answers 404 whatever the
+            // session is not asked for a new one each time.
+            if (session && errorCode(e) === undefined && (e as { status?: unknown } | null)?.status === 404) {
+                const open = this.client === client && !this.#closed;
+                if (!open || Date.now() - (this.#lost.get(method) ?? 0) >= NEW_SESSION_MS) {
+                    if (open) {
+                        this.#lost.set(method, Date.now());
+                        void this.close();
+                    }
+                    throw new LocalError('the server ended the session; connecting again');
+                }
+            }
             // Refused for its credentials, on a connection whose headers come from a headersHelper: the
             // next use connects again, which runs the helper again (a short-lived token has run out).
             if (isHttp(this.cfg) && this.cfg.headersHelper && errorCode(e) === undefined && /\b(401|403)\b|unauthori[sz]ed|invalid_token/i.test(e instanceof Error ? e.message : '')) void this.close();

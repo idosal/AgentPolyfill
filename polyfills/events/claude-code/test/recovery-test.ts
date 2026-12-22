@@ -4,12 +4,12 @@
 // that session is taken off the list. (model/delivery.qnt: storedTwice, stranded, seenForgotten.)
 
 import assert from 'node:assert/strict';
-import fs, { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { Delivery } from '../../core/src/delivery.ts';
-import { ProjectState, Spool, type Watch } from '../src/store.ts';
+import { peekSpool, ProjectState, Spool, type Watch } from '../src/store.ts';
 import { WatchManager } from '../src/watcher.ts';
 import { sleep, temp } from './harness.ts';
 
@@ -126,6 +126,52 @@ describe('what an earlier helper left behind', () => {
         } finally {
             await b.m.stop();
         }
+    });
+
+    test('what an earlier session never showed is shown whatever became of its watch and of its process id', async () => {
+        const dir = temp();
+        oneWatch(dir);
+        const a = new Spool(dir, 'sess-a');
+        a.append({ kind: 'event', watch: 'w-gone', server: 's', event: 'x', eventId: 'last', data: {} });
+        a.append({ kind: 'notice', watch: 'w-gone', text: 'Watch w-gone ended. It has been removed.' });
+        const project = new ProjectState(dir, '/project/recovery');
+        // Listed by an earlier version, before a restart gave its process id to another process.
+        const file = join(project.dir, 'sessions.json');
+        writeFileSync(file, JSON.stringify({ sessions: [{ session: 'sess-a', pid: process.ppid }] }));
+        utimesSync(file, new Date(0), new Date(0));
+        const b = session(dir, 'sess-b');
+        b.m.start();
+        await until(() => b.streams.length === 1);
+        await b.m.stop();
+        assert.deepEqual(b.spool.all().map((r) => r.eventId ?? r.text), ['last', 'Watch w-gone ended. It has been removed.']);
+        const c = session(dir, 'sess-c');
+        writeFileSync(join(b.spool.dir, 'delivered.pos'), JSON.stringify({ bytes: Buffer.byteLength(readFileSync(b.spool.file, 'utf8')) }));
+        c.m.start();
+        await until(() => c.streams.length === 1);
+        await c.m.stop();
+        assert.deepEqual(c.spool.all(), [], 'and shown once');
+    });
+
+    test('everything not shown is read from an earlier spool, wherever in a character the reading of its shown part starts', () => {
+        for (let pad = 0; pad < 4; pad++) {
+            const dir = temp();
+            const spool = new Spool(dir, 'sess-a');
+            const row = (eventId: string, text: string) => ({ kind: 'event' as const, watch: 'w-rec', server: 's', event: 'x', eventId, data: { text } });
+            spool.append(row('pad', 'a'.repeat(pad)));
+            spool.appendMany(Array.from({ length: 30 }, (_, i) => row(`shown-${i}`, '€'.repeat(60_000))));
+            const delivered = readFileSync(spool.file).length;
+            writeFileSync(join(spool.dir, 'delivered.pos'), JSON.stringify({ bytes: delivered }));
+            spool.append(row('waiting', 'x'));
+            const peek = peekSpool(dir, 'sess-a');
+            assert.deepEqual(peek.records.filter((r) => r.end > peek.delivered).map((r) => r.rec.eventId), ['waiting'], `after ${pad} more bytes`);
+            assert.equal(peek.records.at(-1)!.end, peek.size);
+            fs.rmSync(dir, { recursive: true });
+        }
+        const dir = temp();
+        const spool = new Spool(dir, 'sess-a');
+        for (let i = 0; i < 9; i++) spool.append({ kind: 'event', watch: 'w-rec', server: 's', event: 'x', eventId: `big-${i}`, data: { text: 'x'.repeat(2 * 1024 * 1024) } });
+        assert.equal(peekSpool(dir, 'sess-a').records.length, 9, 'however much is waiting');
+        fs.rmSync(dir, { recursive: true });
     });
 
     // Found by TLC on the model of 0.5.0 (model/README.md, "seen forgotten"): the next session took

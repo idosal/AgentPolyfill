@@ -21,7 +21,7 @@ import { readCodexServers } from '../../codex/src/codex-config.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { configureHost } from '../../core/src/host.ts';
 import { readRelaySettings } from '../../core/src/relay.ts';
-import { pruneSessions } from '../../core/src/store.ts';
+import { claimant, pruneSessions } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp } from '../../core/src/upstream.ts';
@@ -227,7 +227,7 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
     });
     log(`mcp-events ${VERSION} for T3 Code: watcher started (${table.servers ? Object.keys(table.servers).length : 0} configured server(s))`);
 
-    // Saved threads that ended long ago have nobody left to read their events.
+    // What was stored for threads that ended long ago, and that they showed, is of no more use.
     try {
         const gone = pruneSessions(base, '');
         if (gone) log(`removed the stored events of ${gone} thread(s) not heard from in two weeks`);
@@ -240,7 +240,7 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
             } catch {
                 // none saved
             }
-            if (!any && Date.now() - statSync(p).mtimeMs > 14 * 24 * 3600 * 1000) rmSync(p, { recursive: true, force: true });
+            if (!any && Date.now() - statSync(p).mtimeMs > 14 * 24 * 3600 * 1000 && !claimant(p)?.runs) rmSync(p, { recursive: true, force: true });
         }
     } catch {
         // best effort

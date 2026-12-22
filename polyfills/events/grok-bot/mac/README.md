@@ -7,7 +7,7 @@ Grok can't lend its own sign-in to an extension, and a login shouldn't pass thro
 1. The user asks Grok to tell them about something on that server. Grok calls the [Events Cloud](../cloud), the user's own copy or the hosted one, which answers with a one-time code.
 2. Grok copies the helper from the [AgentPolyfill plugin](../../../../plugins/grok-bot) to the user's Mac and runs it there with the code, through the Grok Bot app. Depending on the user's Grok settings, Grok may ask them to allow each first. There is nothing to download, and nothing for them to copy.
 3. A page opens on their Mac. It says what will be watched, what the login may do, where it is kept and where the events go. They continue to the server's own sign-in page.
-4. The helper installs itself and runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened. Grok's routine reports it.
+4. The helper installs itself and runs in the background. Once a minute it collects the watches Grok asked for, asks the server with `events/poll`, and hands back what happened, up to 100 events of a watch each time and the rest the next. Grok's routine reports it. If the Events Cloud refuses something, the other watches go on, and a notification on the Mac says what was refused.
 
 Later watches on the same server need no new sign-in. The Mac has to be on and awake for events to arrive; after a sleep, the helper continues from where it was.
 

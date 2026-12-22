@@ -25,7 +25,7 @@ import { host } from './host.ts';
 import { publicAddress } from './tunnel.ts';
 import { describeError, isoDate, LocalError, secrets } from './untrusted.ts';
 import { MAX_CURSOR, newSecret, Receiver, ReplayGuard, type Hook } from './webhooks.ts';
-import { alive, peekSpool, saveDeliveredPosition, type ProjectState, type Spool, type SpoolRecord, type Watch } from './store.ts';
+import { peekSpool, runs, saveDeliveredPosition, type ProjectState, type Spool, type SpoolRecord, type Watch } from './store.ts';
 
 type Json = Record<string, unknown>;
 /** How soon a poll may follow the last one, whatever the server says (MCP_EVENTS_MIN_POLL_MS). */
@@ -114,6 +114,8 @@ export class WatchManager {
     #runs = new Map<string, { ac: AbortController; done: Promise<void>; unwatch: boolean; revoke?: boolean }>();
     /** Servers the host has withdrawn from this session (suspend): nothing more is taken from them. */
     #withdrawn = new Set<string>();
+    /** This process has said that it has the session open (Spool.hold). */
+    #held = false;
     #reconnecting = new WeakMap<EventsConnection, Promise<void>>();
     /** When a watch last had its event type listed again after the server ended it, so that it does not loop. */
     #relisted = new Map<string, { at: number; fromNow: boolean }>();
@@ -152,6 +154,14 @@ export class WatchManager {
     /** Claims the project and resumes its saved watches from their cursors. Returns whether this session runs them; a session that does not may ask again later. */
     start(): boolean {
         if (this.owner) return true;
+        if (!this.#held) {
+            try {
+                this.spool.hold?.();
+                this.#held = true;
+            } catch {
+                // tried again when this is asked again; at worst another process removes what was all shown
+            }
+        }
         const c = this.project.claim(this.session);
         this.owner = c.owner;
         if (!c.owner) {
@@ -175,10 +185,11 @@ export class WatchManager {
      * What earlier helpers of this project left behind, read before the watches run:
      *   - an event already in a listed session's spool counts as seen, though its watch was not
      *     saved after it (the helper stopped between the two writes), so it is not written again;
-     *   - an event an earlier session stored and never handed over (Claude Code closed while its
-     *     wake waited) is appended to this session's spool, in one write, unless it was handed over
-     *     somewhere or is here already; then that session counts it as handed over and is taken off
-     *     the list. A session whose helper still runs is left alone.
+     *   - what an earlier session stored and never handed over (Claude Code closed while its wake
+     *     waited), a notice and an event of a watch that has ended since included, is appended to
+     *     this session's spool, in one write, unless it was handed over somewhere or is here already;
+     *     then that session counts it as handed over and is taken off the list. A session whose
+     *     helper still runs is left alone.
      * Everything is read, and the carry worked out, before anything is written; the seen ids are
      * saved before any session is taken off the list, since after that nothing else would say the
      * events in its spool were seen. If they cannot be saved, nothing is taken off: the next helper
@@ -189,23 +200,24 @@ export class WatchManager {
         const base = dirname(dirname(this.spool.dir));
         const mine = new Set(this.watches.map((w) => w.id));
         this.project.list(this.session);
-        const key = (r: SpoolRecord) => `${r.watch}\0${r.eventId}`;
+        const key = (r: SpoolRecord) => `${r.watch}\0${r.eventId ?? `${r.receivedAt} ${r.text}`}`;
         const isEvent = (r: SpoolRecord) => r.kind === 'event' && typeof r.watch === 'string' && mine.has(r.watch) && typeof r.eventId === 'string';
-        const here = new Set(this.spool.all().filter(isEvent).map(key));
+        const here = new Set(this.spool.all().map(key));
         const handed = new Set<string>();
         const found = new Map<string, Set<string>>();
         const waiting: SpoolRecord[] = [];
         const settle: { session: string; dir: string; size: number }[] = [];
-        for (const { session, pid } of this.project.listed()) {
+        for (const { session, pid, start, at } of this.project.listed()) {
             if (session === this.session) continue;
             // Still running (another window that lost the claim a moment ago): not ours to take from.
-            if (pid !== process.pid && alive(pid)) continue;
+            if (pid !== process.pid && runs({ pid, start }, at)) continue;
             const peek = peekSpool(base, session);
             for (const { rec, end } of peek.records) {
-                if (!isEvent(rec)) continue;
-                let ids = found.get(rec.watch!);
-                if (!ids) found.set(rec.watch!, (ids = new Set()));
-                ids.add(rec.eventId!);
+                if (isEvent(rec)) {
+                    let ids = found.get(rec.watch!);
+                    if (!ids) found.set(rec.watch!, (ids = new Set()));
+                    ids.add(rec.eventId!);
+                }
                 if (end <= peek.delivered) handed.add(key(rec));
                 else waiting.push(rec);
             }
@@ -257,6 +269,8 @@ export class WatchManager {
         for (const sink of this.#sinks.values()) await (await sink.catch(() => undefined))?.close();
         if (this.#legacy) await (await this.#legacy.catch(() => undefined))?.client.close();
         if (this.owner) this.project.release();
+        if (this.#held) this.spool.release?.();
+        this.#held = false;
     }
 
     /** Connects `server` again if its connection was lost: the list of its event types went with it. */

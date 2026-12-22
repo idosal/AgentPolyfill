@@ -21,7 +21,7 @@ import { EventsConnection, preStandardPolicy } from '../../core/src/events-clien
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
 import { readRelaySettings, withPluginRelay } from '../../core/src/relay.ts';
-import { pruneSessions, writeAtomic } from '../../core/src/store.ts';
+import { claimant, pruneSessions, writeAtomic } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type ServerTable } from '../../core/src/upstream.ts';
@@ -306,7 +306,7 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
         }
     };
 
-    // Saved sessions that ended long ago have nobody left to read their events.
+    // What was stored for sessions that ended long ago, and that they showed, is of no more use.
     try {
         const gone = pruneSessions(base, '');
         if (gone) log(`removed the stored events of ${gone} session(s) not heard from in two weeks`);
@@ -321,7 +321,7 @@ export function runtime(owner?: BundleMember, serving?: string, inventory?: Serv
             } catch {
                 // none saved
             }
-            if (!any && Date.now() - statSync(dir).mtimeMs > 14 * 24 * 3600 * 1000) rmSync(dir, { recursive: true, force: true });
+            if (!any && Date.now() - statSync(dir).mtimeMs > 14 * 24 * 3600 * 1000 && !claimant(dir)?.runs) rmSync(dir, { recursive: true, force: true });
         }
     } catch {
         // best effort

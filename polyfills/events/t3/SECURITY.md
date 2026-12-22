@@ -136,7 +136,8 @@ readable only by you:
 - each thread's watches, with their cursors and webhook secrets
   (`threads/<thread>/`);
 - each thread's events (`sessions/<thread>/`), removed two weeks after the last
-  one;
+  one, once the thread has shown them all and is closed. Events it never showed
+  are kept for a year;
 - hashed server configurations with a recent negative Events check, reused for one minute;
 - a log, with secrets taken out.
 

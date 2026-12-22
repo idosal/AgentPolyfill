@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { configureHost } from '../../core/src/host.ts';
-import { pruneSessions } from '../../core/src/store.ts';
+import { claimant, pruneSessions } from '../../core/src/store.ts';
 import type { Unavailable } from '../../core/src/tools.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
 import { isHttp, type UpstreamConfig } from '../../core/src/upstream.ts';
@@ -150,7 +150,7 @@ async function resumeSaved(): Promise<void> {
         if (any) keys.push(key);
         else {
             try {
-                if (Date.now() - statSync(watchesDir(base, id)).mtimeMs > 14 * 24 * 3600 * 1000) rmSync(watchesDir(base, id), { recursive: true, force: true });
+                if (Date.now() - statSync(watchesDir(base, id)).mtimeMs > 14 * 24 * 3600 * 1000 && !claimant(watchesDir(base, id))?.runs) rmSync(watchesDir(base, id), { recursive: true, force: true });
             } catch {
                 // best effort
             }

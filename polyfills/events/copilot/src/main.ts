@@ -383,7 +383,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
         });
     }
 
-    // Saved sessions that ended long ago have nobody left to read their events.
+    // What was stored for sessions that ended long ago, and that they showed, is of no more use.
     try {
         const gone = pruneSessions(base, '');
         if (gone) log(`removed the stored events of ${gone} session(s) not heard from in two weeks`);

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fingerprintOf } from '../events-client.ts';
-import { PEEK_BYTES, peekSpool, ProjectState, saveDeliveredPosition, Spool, type SpoolRecord, type Watch } from '../store.ts';
+import { claimant, peekSpool, ProjectState, saveDeliveredPosition, Spool, type SpoolRecord, type Watch } from '../store.ts';
 import type { UpstreamConfig } from '../upstream.ts';
 import { WakeBudget } from '../wake.ts';
 import { moveRecords, privateStore, readState } from './takeover.ts';
@@ -15,6 +15,9 @@ type Options = {
     allowed: (publisher: string) => boolean;
 };
 
+/** More than this waiting is not copied at startup: those watches stay with the package, which still shows it. */
+const CARRY_MAX_BYTES = 16 * 1024 * 1024;
+
 // Events the package stored and never showed go with their watches. They are
 // copied first, then marked as shown in the package's store, and the watches
 // move last, so a run cut short is finished by the next one and shows nothing
@@ -25,7 +28,7 @@ function carryWaiting(from: string, base: string, session: string, watches: Watc
     const { dir, size, delivered, records } = peekSpool(from, session);
     // A batch handed over by a helper that ended before it heard back counts as shown.
     const shown = Math.max(delivered, new WakeBudget({ gapMs: 0, perHour: 0 }, join(dir, 'wakes.json')).handed?.upto ?? 0);
-    if (size - shown > PEEK_BYTES) return new Set(watches.map(w => w.id));
+    if (size - shown > CARRY_MAX_BYTES) return new Set(watches.map(w => w.id));
     const waiting = records.filter(r => r.end > shown).map(r => r.rec);
     if (!waiting.length) return staying;
     if (waiting.some(r => staying.has(r.watch ?? ''))) return new Set([...staying, ...waiting.map(r => r.watch ?? '')]);
@@ -46,7 +49,7 @@ export function takeOverWatches(session: string, options: Options) {
     const folder = host === 'pi' ? 'watches' : 'threads';
     const target = join(base, folder, session);
     const file = (dir: string) => join(dir, 'watches.json');
-    const busy = (dir: string) => readState<{ pid: number }>(join(dir, 'owner.json'))?.pid === process.pid;
+    const busy = (dir: string) => readState<{ pid: number }>(join(dir, 'owner.json'))?.pid === process.pid && claimant(dir)?.runs === true;
     for (const owner of new Set(origins.values())) {
         if (!/^[a-z0-9_.@-]+$/i.test(owner) || owner === '.' || owner === '..') continue;
         const dir = join(bundled, owner, folder, session);

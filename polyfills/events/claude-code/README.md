@@ -417,7 +417,8 @@ Watches belong to the project folder and survive a restart. When you start
 Claude Code there again, a watch picks up where it stopped, and events from
 the meantime arrive if the server, or your relay, kept them. Events that had
 arrived but hadn't been shown yet when Claude Code closed (their wake was held
-back; see [Limits](#limits)) are shown in the next session there.
+back; see [Limits](#limits)) are shown in the next session there, if it starts
+within a year.
 
 ### How the parts fit together
 

@@ -83,7 +83,11 @@ export function createTools(conns: () => EventsConnection[], unavailable: () => 
             if (cursor !== undefined) {
                 if (!only || selected.length !== 1) throw new LocalError('Specify the single server that issued the page.');
                 const server = selected[0]!;
-                if (cursor === 'first') await server.list();
+                // A session the server has ended is started again, which lists its event types too.
+                if (cursor === 'first') await server.list().catch(async (e: unknown) => {
+                    if (server.connected !== false) throw e;
+                    await manager.reconnect(server.name);
+                });
                 else await server.continueList(cursor);
                 if (!canReadCatalog(server)) throw new LocalError('This catalog is no longer available.');
             }

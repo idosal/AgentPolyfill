@@ -5,7 +5,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { boundedFetch, EventsConnection, EVENTS_EXTENSION, preStandardPolicy, webhookOnly } from '../src/events-client.ts';
+import { createTools } from '../../core/src/tools.ts';
+import { boundedFetch, EventsConnection, EVENTS_EXTENSION, preStandardPolicy, SUB_ID, webhookOnly } from '../src/events-client.ts';
 import { encodeHeaderValue, paramHeaders, routingHeaders, scanHeaders } from '../src/routing-headers.ts';
 import { ProjectState, Spool, type Watch } from '../src/store.ts';
 import { LocalError } from '../src/untrusted.ts';
@@ -712,6 +713,115 @@ describe('push', () => {
             assert.equal(r.streams.length, 1);
         } finally {
             await r.m.stop();
+        }
+    });
+});
+
+describe('a server that has forgotten its session (Mcp-Session-Id) answers 404', () => {
+    /** A server that keeps sessions, as servers from before 2026-07-28 do. `restart` forgets them. */
+    async function sessions(o: { mode: 'poll' | 'push'; always404?: string }) {
+        const known = new Set<string>();
+        const seen: string[] = [];
+        const events: { eventId: string }[] = [];
+        const open = new Set<() => void>();
+        const http = createServer(async (req: IncomingMessage, res) => {
+            let raw = '';
+            for await (const c of req) raw += c;
+            if (req.method !== 'POST') return void res.writeHead(405).end();
+            const { id, method, params } = JSON.parse(raw) as { id?: number; method: string; params: { cursor?: string | null } };
+            const answer = (status: number, body: object, headers = {}) => void res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify({ jsonrpc: '2.0', id: id ?? null, ...body }));
+            if (method === 'server/discover') return answer(200, { error: { code: -32601, message: 'Method not found' } });
+            if (method === 'initialize') {
+                const session = `session-${seen.filter((m) => m === 'initialize').length}`;
+                known.add(session);
+                seen.push(method);
+                return answer(200, { result: { protocolVersion: '2025-11-25', capabilities: { events: {} }, serverInfo: { name: 's', version: '1' } } }, { 'mcp-session-id': session });
+            }
+            if (!known.has(String(req.headers['mcp-session-id'])) || method === o.always404) {
+                seen.push(`404 ${method}`);
+                return answer(404, { error: { code: -32001, message: 'Session not found' } });
+            }
+            if (id === undefined) return void res.writeHead(202).end();
+            seen.push(method);
+            if (method === 'events/list') return answer(200, { result: { events: [{ name: 'x', delivery: [o.mode] }] } });
+            const from = typeof params.cursor === 'string' ? Number(params.cursor) : events.length;
+            if (method === 'events/poll') return answer(200, { result: { events: events.slice(from), cursor: String(events.length), nextPollMs: 100 } });
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            const say = (kind: string, p: object) => res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method: `notifications/events/${kind}`, params: { ...p, _meta: { [SUB_ID]: id } } })}\n\n`);
+            say('active', { cursor: String(from), heartbeatMs: 300 });
+            events.slice(from).forEach((e, i) => say('event', { ...e, cursor: String(from + i + 1) }));
+            const beat = setInterval(() => say('heartbeat', { cursor: String(events.length) }), 200);
+            open.add(() => {
+                clearInterval(beat);
+                res.destroy();
+            });
+        });
+        await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+        const dir = temp();
+        const conn = new EventsConnection('s', { url: `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp` }, { preStandard: true });
+        await conn.connect(5000);
+        await conn.list();
+        const m = new WatchManager({ connections: new Map([['s', conn]]), project: new ProjectState(dir, '/project/sessions'), spool: new Spool(dir, 'sess'), session: 'sess', env: { MCP_EVENTS_MIN_POLL_MS: '100' } });
+        m.start();
+        return {
+            conn, m, seen,
+            stored: () => m.spool.all().map((r) => r.eventId),
+            emit: (eventId: string) => void events.push({ eventId, name: 'x', timestamp: '2026-11-24T00:00:00Z', data: {} } as never),
+            restart: () => {
+                known.clear();
+                for (const end of open) end();
+                open.clear();
+            },
+            stop: async () => {
+                for (const end of open) end();
+                await m.stop();
+                await conn.close();
+                http.closeAllConnections();
+                http.close();
+            }
+        };
+    }
+
+    for (const mode of ['poll', 'push'] as const)
+        test(`${mode}: the watch starts a new session and goes on from its cursor`, async () => {
+            const s = await sessions({ mode });
+            try {
+                const w = await s.m.add({ server: 's', event: 'x' });
+                await until(() => w.cursor === '0');
+                s.restart();
+                s.emit('while-away');
+                await until(() => s.stored().includes('while-away'), 8000);
+                assert.equal(s.seen.filter((m) => m === 'initialize').length, 2, s.seen.join(', '));
+                assert.equal(w.status, 'active');
+            } finally {
+                await s.stop();
+            }
+        });
+
+    test('list_event_types reads the event types in a new session', async () => {
+        const s = await sessions({ mode: 'poll' });
+        try {
+            s.restart();
+            const tools = createTools(() => [s.conn], () => [], s.m);
+            const answer = await tools.call('list_event_types', { server: 's', cursor: 'first' });
+            assert.equal(answer.isError, undefined, answer.text);
+            assert.match(answer.text, /"name": "x"/);
+            assert.equal(s.seen.filter((m) => m === 'initialize').length, 2);
+        } finally {
+            await s.stop();
+        }
+    });
+
+    test('one that answers 404 in every session is asked again later, not given session after session', async () => {
+        const s = await sessions({ mode: 'poll', always404: 'events/poll' });
+        try {
+            const w = await s.m.add({ server: 's', event: 'x' });
+            await until(() => s.seen.filter((m) => m === '404 events/poll').length >= 4, 12000);
+            assert.equal(s.seen.filter((m) => m === 'initialize').length, 2, s.seen.join(', '));
+            assert.equal(w.status, 'retrying');
+            assert.equal(s.conn.connected, true, 'what else uses the connection is left alone');
+        } finally {
+            await s.stop();
         }
     });
 });

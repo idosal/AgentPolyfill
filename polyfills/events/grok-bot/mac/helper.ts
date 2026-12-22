@@ -30,6 +30,10 @@ const CHECK_MS = 60_000;
 const REFUSALS = 3;
 /** The most events one watch hands back in a round; the rest come with the next. */
 const ROUND_EVENTS = 100;
+/** The most of an event's data that is handed back: the cloud keeps no more of it. */
+const EVENT_CHARS = 2048;
+/** The most handed back in one request. The cloud refuses one over 512 KiB. */
+const SYNC_BYTES = 384 * 1024;
 const TIMEOUT_MS = 20_000;
 const KEY_RE = /^ape_[A-Za-z0-9_-]{43}$/;
 const CODE_RE = /^apl_[A-Za-z0-9_-]{43}$/;
@@ -39,6 +43,9 @@ type State = { version: 1; links: Record<string, { hub: string; operator: string
 type Watch = { id: string; server: string; event: string; arguments: Record<string, unknown>; cursor: string | null; created: string; fresh: boolean };
 /** `skipped`: the server said some events since the last check are gone. */
 type Result = { watch: string; events?: Occurrence[]; cursor?: string | null; skipped?: true; problem?: string };
+type Sync = { results?: Result[]; servers?: ReturnType<typeof typesOf>[]; signedOut?: string[] };
+/** Something the cloud is to know: whose it is (`from`), `about` what, the requests it takes, in order, and what to do once the cloud has taken them all. */
+type Report = { from: string; about: string; parts: Sync[]; taken?: () => unknown };
 /** From the cloud: Grok's routine has not checked since then, or never has. */
 type Stalled = { since?: unknown; never?: unknown };
 type Store = { read(): Promise<any>; write(value: unknown): Promise<void>; forget(): Promise<void>; serializeRefresh?<T>(fn: () => Promise<T>): Promise<T> };
@@ -89,6 +96,14 @@ const profileOf = (l: Pick<Login, 'id' | 'url' | 'issuer' | 'scope'>) => ({ labe
 // ---- The Events Cloud ----------------------------------------------------------------------------
 
 class Gone extends Error {}
+/** The cloud answered, and did not take what it was sent. */
+class Refused extends Error {
+    readonly status: number;
+    constructor(status: number) {
+        super(`The Events Cloud answered HTTP ${status}.`);
+        this.status = status;
+    }
+}
 
 export function hubOf(value: string): string {
     const url = URL.canParse(value) ? new URL(value) : undefined;
@@ -103,7 +118,9 @@ async function cloud(d: Deps, hub: string, path: string, body: unknown, key?: st
     const text = await res.text();
     if (res.status === 410) throw new Gone('This watch key was deleted.');
     if (res.status === 404 && path === '/helper/link') throw Error('This code was already used or is older than 15 minutes. Ask Grok to start the sign-in again.');
-    if (!res.ok) throw Error(`The Events Cloud answered HTTP ${res.status}.`);
+    // Too many requests is about this Mac, not about what this one held.
+    if (res.status === 429) throw Error('The Events Cloud answered HTTP 429.');
+    if (!res.ok) throw new Refused(res.status);
     return JSON.parse(text);
 }
 
@@ -125,7 +142,16 @@ async function connection(d: Deps, l: Login): Promise<EventsConnection> {
     return conn;
 }
 
-const typesOf = (l: Login, conn: EventsConnection) => ({ url: l.url, types: conn.eventTypes.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema })), more: conn.nextCursor !== undefined });
+const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+
+/** The first 200 event types, which is what the cloud keeps: without their arguments, and then without their descriptions, if they are too large. */
+function typesOf(l: Login, conn: EventsConnection) {
+    let types: { name: string; description?: string; delivery: string[]; inputSchema?: unknown }[] =
+        conn.eventTypes.slice(0, 200).map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema }));
+    if (bytes(types) > SYNC_BYTES) types = types.map(({ inputSchema: _, ...t }) => t);
+    if (bytes(types) > SYNC_BYTES) types = types.map(({ description: _, ...t }) => t);
+    return { url: l.url, types, more: conn.nextCursor !== undefined || conn.eventTypes.length > types.length };
+}
 
 const said = (e: unknown) => String((e as Error)?.message) + ' ' + String(((e as Error)?.cause as Error)?.message ?? '');
 /** Only the user can fix it: the login was ended, or can't be renewed. */
@@ -144,9 +170,23 @@ function refusal(e: unknown, w: Watch, host: string): string | undefined {
 }
 function slim(e: Occurrence): Occurrence {
     // Whatever the server sends back, a login it holds doesn't leave this Mac.
-    const safe = secrets.scrubDeep({ eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: e.data ?? {} });
-    const data = JSON.stringify(safe.data);
-    return data.length > 4096 ? { ...safe, data: { truncated: data.slice(0, 4096) } } : safe;
+    const { eventId, name, timestamp, data } = secrets.scrubDeep({ eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: e.data ?? {} });
+    const text = JSON.stringify(data);
+    return { eventId: eventId.length > 512 ? sha(eventId) : eventId, name: name.slice(0, 256), timestamp: typeof timestamp === 'string' ? timestamp.slice(0, 64) : timestamp,
+        data: text.length > EVENT_CHARS ? { truncated: text.slice(0, EVENT_CHARS) } : data };
+}
+
+/** One watch's result, in as many parts as its size takes. Only the last one moves the watch on. */
+function partsOf(r: Result): Sync[] {
+    const parts: Occurrence[][] = [[]];
+    let size = 0;
+    for (const e of r.events ?? []) {
+        const n = bytes(e) + 1;
+        if (size && size + n > SYNC_BYTES) { parts.push([]); size = 0; }
+        parts.at(-1)!.push(e);
+        size += n;
+    }
+    return parts.map((events, i) => ({ results: [i < parts.length - 1 ? { watch: r.watch, events } : { ...r, ...(r.events ? { events } : {}) }] }));
 }
 
 async function check(conn: EventsConnection, w: Watch): Promise<Result> {
@@ -161,7 +201,9 @@ async function check(conn: EventsConnection, w: Watch): Promise<Result> {
     let since = w.fresh && cursor === null ? { maxAgeMs: Math.max(0, Date.now() - Date.parse(w.created)) } : {};
     // A page at a time, up to ROUND_EVENTS: the cursor handed back is the one after the last page sent.
     for (let pages = 0; pages < 10 && events.length < ROUND_EVENTS; pages++) {
-        const r = await conn.poll({ name: w.event, arguments: w.arguments, cursor, ...since });
+        const r = await conn.poll({ name: w.event, arguments: w.arguments, cursor, maxEvents: ROUND_EVENTS - events.length, ...since });
+        // More than was asked for, and than the cloud keeps: this page is asked for again next time.
+        if (events.length && events.length + r.events.length > ROUND_EVENTS) break;
         events.push(...r.events.map(slim));
         // Without a position to go on from, nothing was skipped.
         skipped ||= r.truncated === true && cursor !== null;
@@ -178,6 +220,10 @@ export class Watcher {
     #open = new Map<string, EventsConnection>();
     #told = new Set<string>();
     #refusals = new Map<string, number>();
+    /** Logins whose event types the cloud has since they last connected. */
+    #listed = new Set<string>();
+    /** What the cloud refused, and how many times in a row. */
+    #untaken = new Map<string, number>();
     readonly d: Deps;
     constructor(d: Deps) { this.d = d; }
 
@@ -201,9 +247,7 @@ export class Watcher {
         if (!KEY_RE.test(key)) throw Error('The watch key is missing from the Keychain. Ask Grok to sign in again.');
         const { watches, routineStalled } = (await cloud(this.d, hub, '/helper/sync', {}, key)) as { watches: Watch[]; routineStalled?: Stalled };
         if (routineStalled && this.#once(`stalled:${link}:${String(routineStalled.since)}`)) this.#stalled(routineStalled);
-        const results: Result[] = [];
-        const servers: ReturnType<typeof typesOf>[] = [];
-        const signedOutOf: string[] = [];
+        const reports: Report[] = [];
         for (const l of logins) {
             const mine = watches.filter((w) => w.server === l.url);
             if (!mine.length) continue;
@@ -211,17 +255,23 @@ export class Watcher {
             try {
                 let conn = this.#open.get(l.id);
                 if (!conn?.connected) {
+                    this.#listed.delete(l.id);
                     this.#open.set(l.id, (conn = await connection(this.d, l)));
-                    servers.push(typesOf(l, conn));
                 }
+                if (!this.#listed.has(l.id)) reports.push({ from: l.id, about: `the event types of ${host}`, parts: [{ servers: [typesOf(l, conn)] }], taken: () => this.#listed.add(l.id) });
+                // A problem is said once, and counts as said when the cloud has it.
+                const report = (w: Watch, r: Result) => {
+                    const problem = r.problem && w.id + r.problem;
+                    if (problem ? !this.#told.has(problem) : r.events!.length || r.skipped || r.cursor !== w.cursor || w.fresh)
+                        reports.push({ from: w.id, about: `what ${host} sent for ${w.event}`, parts: partsOf(r), taken: () => problem && this.#told.add(problem) });
+                };
                 for (const w of mine) {
                     try {
-                        const r = await check(conn, w);
-                        if (r.problem ? this.#once(w.id + r.problem) : r.events!.length || r.skipped || r.cursor !== w.cursor || w.fresh) results.push(r);
+                        report(w, await check(conn, w));
                     } catch (e) {
                         if (ended(e) || refused(e)) throw e;
                         const problem = refusal(e, w, host);
-                        if (problem) { if (this.#once(w.id + problem)) results.push({ watch: w.id, problem }); continue; }
+                        if (problem) { report(w, { watch: w.id, problem }); continue; }
                         this.d.say(`${host}: could not check ${w.event}, trying again in a minute.`);
                         await this.#close(l.id);
                         break;
@@ -236,14 +286,60 @@ export class Watcher {
                     this.d.say(times ? `${host}: refused the login, trying again in a minute.` : `${host}: could not connect, trying again in a minute.`);
                     continue;
                 }
-                this.#refusals.delete(l.id);
-                // Say so once, and stop asking: only a new sign-in helps.
-                for (const w of mine) results.push({ watch: w.id, problem: `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and follow its result.` });
-                signedOutOf.push(l.url);
-                await changeState(this.d.dir, (s) => { for (const x of s.logins) if (x.id === l.id) x.ended = true; });
+                // Say so once, and stop asking: only a new sign-in helps. Until the cloud has it, Grok can't ask for one.
+                const problem = `The user's login to ${host} has ended. To go on, call sign_in for ${l.url} and follow its result.`;
+                reports.push({ from: l.id, about: `the news that the login to ${host} has ended`, parts: [{ results: mine.map((w) => ({ watch: w.id, problem })), signedOut: [l.url] }], taken: async () => {
+                    this.#refusals.delete(l.id);
+                    await changeState(this.d.dir, (s) => { for (const x of s.logins) if (x.id === l.id) x.ended = true; });
+                } });
             }
         }
-        if (results.length || servers.length || signedOutOf.length) await cloud(this.d, hub, '/helper/sync', { results, servers, signedOut: signedOutOf }, key);
+        await this.#hand((body) => cloud(this.d, hub, '/helper/sync', body, key), reports);
+    }
+
+    /**
+     * Hands the reports to the cloud, together as far as they fit in a request. When one is refused,
+     * each of its reports is sent by itself, so that only the one that can't be taken stays behind.
+     */
+    async #hand(send: (body: Sync) => Promise<unknown>, reports: Report[]) {
+        const groups: Report[][] = [];
+        let room = 0;
+        for (const r of reports) {
+            const size = r.parts.length > 1 ? Infinity : bytes(r.parts[0]);
+            if (size <= room && groups.at(-1)!.length < 16) groups.at(-1)!.push(r); // the cloud reads 16 servers a request
+            else { groups.push([r]); room = size === Infinity ? 0 : SYNC_BYTES; }
+            room -= Math.min(size, room);
+        }
+        for (const group of groups) {
+            if (group.length > 1) {
+                const parts = group.map((r) => r.parts[0]!);
+                const together = await send({ results: parts.flatMap((p) => p.results ?? []), servers: parts.flatMap((p) => p.servers ?? []), signedOut: parts.flatMap((p) => p.signedOut ?? []) })
+                    .then(() => true, (e) => { if (!(e instanceof Refused)) throw e; return false; });
+                if (together) { for (const r of group) await this.#taken(r); continue; }
+            }
+            for (const r of group) {
+                try {
+                    for (const part of r.parts) await send(part);
+                } catch (e) {
+                    if (!(e instanceof Refused)) throw e;
+                    this.#refused(r, e);
+                    continue;
+                }
+                await this.#taken(r);
+            }
+        }
+    }
+    async #taken(r: Report) {
+        this.#untaken.delete(r.from + r.about);
+        await r.taken?.();
+    }
+    /** Said here, as Grok can't: at once if the cloud refused what was sent, and after a few rounds if it failed. */
+    #refused(r: Report, e: Refused) {
+        const times = (this.#untaken.get(r.from + r.about) ?? 0) + 1;
+        this.#untaken.set(r.from + r.about, times);
+        const line = `The Events Cloud refused ${r.about} (HTTP ${e.status}), so Grok can't tell you. Trying again every minute.`;
+        this.d.say(line);
+        if (times === (e.status < 500 ? 1 : REFUSALS)) this.d.notify?.(line);
     }
 
     /**

@@ -5,7 +5,7 @@
 // the watches never writes it.
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { eventIdsIn, type Helper, newThread, sleep, startHelper, untilActive, waitFor, world, type World } from './harness.ts';
@@ -31,6 +31,28 @@ async function crash(w: World, h: Helper): Promise<void> {
 const runsTheWatches = (h: Helper, thread: string) => async () => /"status": "active"/.test((await h.call('list_watches', {}, thread, 'queue')).text);
 
 describe('a session open in two windows', () => {
+    test('a window that starts removes the old folders of closed sessions, and not that of one still open elsewhere', async () => {
+        const w = world(), open = newThread(), closed = newThread();
+        const first = await startHelper(w, ENV);
+        let second: Helper | undefined;
+        const folder = (thread: string) => join(w.state, 'threads', thread);
+        try {
+            await first.call('list_watches', {}, open);
+            await first.call('list_watches', {}, closed);
+            // As a helper that has ended leaves it.
+            writeFileSync(join(folder(closed), 'owner.json'), JSON.stringify({ session: closed, pid: 2 ** 22 + 1 }));
+            const old = new Date(Date.now() - 20 * 24 * 3600_000);
+            for (const thread of [open, closed]) utimesSync(folder(thread), old, old);
+            second = await startHelper(w, ENV);
+            await waitFor(() => !existsSync(folder(closed)), 10000, "the closed session's folder to go");
+            await sleep(200);
+            assert.ok(existsSync(join(folder(open), 'owner.json')));
+        } finally {
+            await second?.stop();
+            await first.stop();
+        }
+    });
+
     test('the window that runs the watches dies while codex queue runs: the other takes over, counts that wake from the record, and does not hand the batch over again', async () => {
         const w = world();
         const thread = newThread();

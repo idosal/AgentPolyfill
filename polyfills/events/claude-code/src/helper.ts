@@ -151,7 +151,7 @@ const delivery = new Delivery(spool, {
 // How often events may wake this session (see wake.ts). Kept with the session's events, so a
 // helper that restarts carries on counting.
 const budget = new WakeBudget(wakeLimits(env), join(spool.dir, 'wakes.json'));
-// Sessions that ended more than two weeks ago have nobody left to read their events.
+// What was stored for sessions that ended more than two weeks ago, and that they showed, is of no more use.
 try {
     const gone = pruneSessions(base, session);
     if (gone) log(`removed the stored events of ${gone} session(s) that ended more than two weeks ago`);

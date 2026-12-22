@@ -3,7 +3,7 @@
 
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ProjectState } from '../../core/src/store.ts';
@@ -122,6 +122,24 @@ test('a watcher that was stopped resumes every saved watch when it starts again,
     assert.match(sent.message, /1 new event/);
     assert.match(watcherLog(w), /resumed the watches of 1 thread\(s\)/);
     await other.stop();
+});
+
+test('the watcher removes the old folders of ended threads, and not one a running process holds', async () => {
+    const w = make();
+    const [held, ended] = [newThread(), newThread()].map((t) => join(w.state, 'threads', folderOf(t))) as [string, string];
+    const holder = new ProjectState(w.state, 'held', { dir: held });
+    assert.equal(holder.claim('another watcher').owner, true);
+    mkdirSync(ended);
+    const old = new Date(Date.now() - 20 * 24 * 3600_000);
+    for (const dir of [held, ended]) utimesSync(dir, old, old);
+    const s = await startServer(w, newThread());
+    await s.call('list_watches');
+    await waitFor(() => !existsSync(ended), 10000, "the ended thread's folder to go");
+    await sleep(200);
+    const kept = existsSync(join(held, 'owner.json'));
+    holder.release();
+    await s.stop();
+    assert.ok(kept);
 });
 
 test('a watch still held by a watcher that is ending runs by itself once that one has gone', async () => {
