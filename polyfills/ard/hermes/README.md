@@ -74,7 +74,7 @@ Every `ard_search` returns a `pre_tool_call` approve directive whose rule
 key is the registry host and a digest of the whole request: the endpoint,
 the query and the referral. A decline or an unanswerable approval sends no
 search request. The query is shown in full; markup, control characters,
-userinfo and invisible direction marks are refused. Hermes owns the
+userinfo and invisible characters are refused. Hermes owns the
 once/session/always options. A lasting grant covers that exact query to that
 endpoint only: any other words are asked about again, and the question says
 so. This plugin does not store grants of its own. Where Hermes approves

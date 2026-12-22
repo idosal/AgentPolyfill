@@ -154,8 +154,11 @@ export class App {
                     const last = this.#listedAt.get(name);
                     if (!this.conns.has(name)) await this.#probe(name);
                     else if (!last || this.#now() - last.at >= Math.max(last.ttl, 10000)) {
+                        let why: string | undefined;
                         try { await this.#ensure(name); await this.#list(name); }
-                        catch (error) { this.unavailable.push({ name, why: describeError(error) }); }
+                        catch (error) { why = describeError(error); }
+                        this.#checks.clearNotes(name, this);
+                        if (why !== undefined) this.unavailable.push({ name, why });
                     }
                     if (returned && !this.#off) this.#sync();
                 });

@@ -9,6 +9,11 @@ test('AH-1 search validates exactly visible words and registry before any networ
   const s = new ArdSession({ fetch: async (...args) => { seen.push(args); throw new Error('unexpected') }, store: memoryStore(), now: Date.now })
   for (const a of [{ query: 'find tools' }, { query: '[hidden](bad)', registry: 'https://registry.example' }, { query: 'a\nb', registry: 'https://registry.example' }, { query: 'x'.repeat(301), registry: 'https://registry.example' }, { query: 'hello', registry: 'https://good@bad.example' }])
     await assert.rejects(s.prepareSearch(a))
+  // Tag characters, a variation selector, a soft hyphen, a joiner and a blank Braille pattern show as nothing.
+  for (const hidden of ['\u{E0073}\u{E0065}\u{E0063}', '\ufe0f', '\u00ad', '\u034f', '\u2800']) {
+    await assert.rejects(s.prepareSearch({ query: 'find' + hidden + 'tools', registry: 'https://registry.example' }), /invisible characters/)
+    await assert.rejects(s.prepareSearch({ query: 'find tools', registry: 'https://registry.example/a' + hidden }), /plain URL or domain/)
+  }
   assert.equal(seen.length, 0)
   const p = await s.prepareSearch({ query: 'find tools', registry: 'https://registry.example/base' })
   assert.equal(p.endpoint, 'https://registry.example/base/search')

@@ -101,3 +101,13 @@ test('A moved server is asked about and reconnected; old held files do not carry
     assert.equal(st.questions.length, 2); assert.match(st.questions[1]!.message, /server has moved/);
     assert.deepEqual(second.requests('resources/read').map(r => r.params.uri), [s.uri]);
 });
+
+test('A server that could not list its skills is named once, and no longer once it can', async () => {
+    let now = 1_000_000;
+    const f = new Fixture(scenarioOf([skill('notes')], { listError: true })), st = await startApp({ docs: f }, { now: () => now });
+    const list = async () => { now += 11_000; return (await st.call('list_skills', {})).text; };
+    for (let i = 0; i < 2; i++) assert.equal((await list()).match(/Not used: "docs"/g)?.length, 1);
+    f.change(s => { delete s.listError; });
+    const listed = await list();
+    assert.match(listed, /- notes/); assert.doesNotMatch(listed, /Not used/);
+});

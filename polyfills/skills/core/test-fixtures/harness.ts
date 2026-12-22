@@ -17,6 +17,7 @@ export type Scenario = {
     revision?: string;
     serverName?: string;
     listed?: Entry[];
+    listError?: boolean;
     unlisted?: Entry[];
     getAnswers?: Record<string, Entry>;
     files?: Record<string, { text?: string; blob?: string; mimeType?: string }>;

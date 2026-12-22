@@ -222,33 +222,37 @@ How a polyfill is built depends on what the host lets third-party code do.
   layout existing polyfills use.
 - **Pi:** a Pi extension in `polyfills/<polyfill>/pi/`, with its installable
   manifest and bundle in `extension/`. Read the existing Pi forms' README,
-  SECURITY.md and `docs/conformance.md` before writing part 3. Events,
-  Skills, Server Cards and ARD have Pi forms; Apps does not. The forms were
-  tested with Pi 1.6.0 and require Node 22 or newer. Lead install instructions
-  with `pi install git:github.com/idosal/AgentPolyfill`: Events, Skills and
-  Server Cards together, loaded from Pi's copy of the repository under
-  `~/.pi/agent/git/`. Nothing for Pi is published to npm or Pi's package
+  SECURITY.md and `docs/conformance.md` before writing part 3. Apps, Events,
+  Skills, Server Cards, Tasks, Files and ARD have Pi forms. They require Pi
+  1.6 (Files needs 1.8) and Node 22 or newer. Lead install instructions
+  with `pi install git:github.com/idosal/AgentPolyfill`: Apps, Events, Skills,
+  Server Cards and Tasks together, loaded from Pi's copy of the repository
+  under `~/.pi/agent/git/`. Nothing for Pi is published to npm or Pi's package
   gallery, and nothing is built on install. List a new Pi form's
   `./polyfills/<polyfill>/pi/extension/dist/index.js` in the root
   `package.json`'s `pi.extensions` to include it. ARD is left out on purpose,
   as in the Claude Code bundle: its search sends the words of your request
-  to a registry after asking each time. For ARD or any one form alone,
-  clone `https://github.com/idosal/AgentPolyfill.git`, enter `AgentPolyfill`,
+  to a registry after asking each time. Files is left out because it is
+  experimental. For ARD, Files or any other form alone
+  (Apps is in `./polyfills/apps/pi`), clone
+  `https://github.com/idosal/AgentPolyfill.git`, enter `AgentPolyfill`,
   and use `pi install ./polyfills/<polyfill>/pi/extension`; Pi loads the
   path where it is, so keep the clone. Use one way per form: repository
   addresses and local paths identify separate packages, so installing both
   loads a form twice. Document `pi update --extensions` for installed
-  packages, `pi remove git:github.com/idosal/AgentPolyfill` for all three
-  and Pi's repository copy, and `pi remove ./polyfills/<polyfill>/pi/extension`
+  packages, `pi remove git:github.com/idosal/AgentPolyfill` for all of
+  them and Pi's repository copy, and `pi remove ./polyfills/<polyfill>/pi/extension`
   from the same clone for a local install. For one run without installing,
   use `pi -e git:github.com/idosal/AgentPolyfill` or the local extension path.
-  Removal leaves `mcp-events/` and `mcp-skills/` in Pi's agent folder and
-  added servers in `mcp.json`.
+  Removal leaves `mcp-events/`, `mcp-skills/` and `mcp-tasks/` in Pi's agent
+  folder and added servers in `mcp.json`.
 - **OpenCode:** a V2 server plugin in `polyfills/<polyfill>/opencode/`, with
   its bundle and `package.json` in `plugin/`; OpenCode runs it inside its own
   server, once per project folder. Read the existing OpenCode forms' README,
   SECURITY.md and `docs/conformance.md` before writing part 3. Events,
-  Skills, Server Cards and ARD have OpenCode forms; Apps does not. The forms
+  Skills, Server Cards, Tasks, Files and ARD have OpenCode forms; Apps has an
+  experimental form that shows apps in the terminal's side panel and needs
+  OpenCode 2.5. The other forms
   need OpenCode 2.4 or newer and were tested with 2.4.1, the version pinned
   in `tools/opencode`. Install with
   `opencode plugin add 'github:idosal/AgentPolyfill#main::path:polyfills/<polyfill>/opencode/plugin'`;
@@ -256,8 +260,8 @@ How a polyfill is built depends on what the host lets third-party code do.
 - **Antigravity:** an Antigravity plugin in `polyfills/<polyfill>/antigravity/`,
   with its MCP server (`mcp_config.json`) and `PreToolUse` hook (`hooks.json`)
   in `plugin/`. Read the existing Antigravity forms' README, SECURITY.md and
-  `docs/conformance.md` before writing part 3. Events, Skills, Server Cards
-  and ARD have Antigravity forms; Apps does not, as the App shows MCP Apps
+  `docs/conformance.md` before writing part 3. Events, Skills, Server Cards,
+  Files and ARD have Antigravity forms; Apps does not, as the App shows MCP Apps
   itself. Checked in CLI v1.5.17 and App
   v2.35.1 (ARD in the CLI only). The IDE documents no plugin hooks, so the
   forms aren't supported there. They need Node 20 or newer. Install from GitHub
@@ -279,7 +283,7 @@ How a polyfill is built depends on what the host lets third-party code do.
   consequential step asks the person itself: an extension through
   `session.ui`, an MCP server through an elicitation form. Read the existing
   Copilot forms' README, SECURITY.md and `docs/conformance.md` before writing
-  part 3. Events, Server Cards and ARD have Copilot forms; Copilot has Skills
+  part 3. Events, Server Cards, Tasks, Files and ARD have Copilot forms; Copilot has Skills
   and Apps built in. They were tested with Copilot CLI 1.0.115; Events and a
   Server Cards add also in VS Code 1.147.0's Copilot harness.
 - **Hermes Agent:** a Hermes plugin in `polyfills/<polyfill>/hermes/`, with
@@ -293,12 +297,12 @@ How a polyfill is built depends on what the host lets third-party code do.
   consequential step goes to Hermes's own approval from a `pre_tool_call`
   hook, which fails closed where nobody can answer. Where Hermes would
   approve without asking (`--yolo`, `/yolo`, `hermes -z`,
-  `approvals.mode: off`), refuse the step instead, as all four forms do with
+  `approvals.mode: off`), refuse the step instead, as the Events, Skills, Server Cards and ARD forms do with
   `tools/hermes/shared/_servers.py`'s `approvals_bypassed`: it evaluates the
   test Hermes's approval gate uses (unpublished), and where that can't be
   evaluated it refuses too, rather than guess. Read the existing Hermes forms' README, SECURITY.md and
-  `docs/conformance.md` before writing part 3. Events, Skills, Server Cards
-  and ARD have Hermes forms; Apps doesn't yet. Checked in Hermes Agent
+  `docs/conformance.md` before writing part 3. Events, Skills, Server Cards,
+  Tasks, Files and ARD have Hermes forms; Apps doesn't yet. Checked in Hermes Agent
   v0.23.4, which `tools/hermes/setup.sh` installs from its release tag.
   Install with
   `hermes plugins install idosal/AgentPolyfill/polyfills/<polyfill>/hermes/plugin --enable`.

@@ -189,7 +189,7 @@ function statusFor(session: string, only?: string): string {
             .filter(([n]) => only === undefined || n === only)
             .map(([n, c]) => {
                 const d = declarationOf(c);
-                return { name: n, skills: offered.filter((l) => l.label === n).length, disabled: 0, directoryRead: d.declared && d.directoryRead };
+                return { name: n, skills: offered.filter((l) => l.label === n).length, disabled: 0, directoryRead: d.declared && d.directoryRead, listFailed: app!.listFailed.get(n) };
             }),
         unavailable: only === undefined ? app.unavailable : app.unavailable.filter((u) => u.name === only),
         without: only === undefined ? app.without : [],

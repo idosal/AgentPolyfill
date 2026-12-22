@@ -253,3 +253,24 @@ test('A-26 a header value that would be written with characters that show as not
   }
   expect('plan' in planAdd(card({ name: 'X-Workspace', isRequired: true }), 0, { 'X-Workspace': 'acme' }, 'x', 'local')).toBe(true)
 })
+
+test('A-27 a variable with no value is asked for, required or not, where its {name} would be left in the URL or a header; an optional header with nothing to send is left out', async () => {
+  const card = (r: unknown) => ({ ...buildkite, remotes: [r] }) as unknown as ServerCard
+  const url = card({ type: 'streamable-http', url: 'https://x.example/{tenant}/{tenant}/mcp', variables: { tenant: { description: 'Your tenant' } } })
+  expect(planAdd(url, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'tenant', description: 'Your tenant', choices: undefined }] })
+  const given = planAdd(url, 0, { tenant: 'acme' }, 'x', 'local')
+  if (!('plan' in given)) throw new Error(JSON.stringify(given))
+  expect(given.plan.url).toBe('https://x.example/acme/acme/mcp')
+
+  const header = (h: unknown) => card({ type: 'streamable-http', url: 'https://x.example/mcp', headers: [h] })
+  const required = header({ name: 'X-Team', isRequired: true, value: 't-{team}', variables: { team: {} } })
+  expect(planAdd(required, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'team', description: undefined, choices: undefined }] })
+  // A header that holds something else to send, here a secret, is not dropped for its unset part.
+  const partly = header({ name: 'Authorization', value: '{org}:{token}', variables: { org: {}, token: { isSecret: true } } })
+  expect(planAdd(partly, 0, {}, 'x', 'local')).toEqual({ missing: [{ input: 'org', description: undefined, choices: undefined }] })
+  for (const h of [{ name: 'X-Team', value: 't-{team}', variables: { team: {} } }, { name: 'X-Team' }]) {
+    const optional = planAdd(header(h), 0, {}, 'x', 'local')
+    if (!('plan' in optional)) throw new Error(JSON.stringify(optional))
+    expect(optional.plan.headers).toEqual([])
+  }
+})

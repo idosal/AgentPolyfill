@@ -1,6 +1,6 @@
 ---- MODULE A2AReplay ----
 EXTENDS Naturals
-CONSTANTS Correlated, RemoteDedup, ClaimBeforeSend
+CONSTANTS Correlated, RemoteDedup, ClaimBeforeSend, ReleaseUncertain
 Q == 1..2
 VARIABLES pending, phase, captured, receipts, seen, effects, mismatched
 vars == <<pending, phase, captured, receipts, seen, effects, mismatched>>
@@ -30,6 +30,16 @@ Send == /\ phase = "checked" /\ phase' = "sent"
                             THEN [effects EXCEPT ![pending] = @ + 1] ELSE effects
         /\ UNCHANGED <<pending, receipts, captured>>
 
+\* The request never reached the remote, or the remote refused it before acting on it.
+Refuse == /\ phase = "checked" /\ phase' = "refused"
+          /\ UNCHANGED <<pending, captured, receipts, seen, effects, mismatched>>
+
+\* Only a certain refusal gives the reservation back. ReleaseUncertain also gives it
+\* back after a lost acknowledgement, when the remote may have acted on the reply.
+Release == /\ phase = "refused" \/ (ReleaseUncertain /\ phase = "sent")
+           /\ receipts' = receipts \ {captured} /\ phase' = "idle" /\ captured' = 0
+           /\ UNCHANGED <<pending, seen, effects, mismatched>>
+
 Commit == /\ phase = "sent" /\ receipts' = receipts \cup {captured}
           /\ phase' = "idle" /\ captured' = 0
           /\ UNCHANGED <<pending, seen, effects, mismatched>>
@@ -38,7 +48,7 @@ Commit == /\ phase = "sent" /\ receipts' = receipts \cup {captured}
 Restart == /\ phase # "idle" /\ phase' = "idle" /\ captured' = 0
            /\ UNCHANGED <<pending, receipts, seen, effects, mismatched>>
 
-Next == (\E q \in Q: ReadAnswer(q)) \/ Advance \/ Send \/ Commit \/ Restart
+Next == (\E q \in Q: ReadAnswer(q)) \/ Advance \/ Send \/ Refuse \/ Release \/ Commit \/ Restart
 Spec == Init /\ [][Next]_vars
 NoWrongQuestion == ~mismatched
 AtMostOneEffect == \A q \in Q: effects[q] <= 1

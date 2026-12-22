@@ -374,6 +374,49 @@ test('Codex accepts an inline MCP server map', () => {
   assert.equal(existsSync(join(p.dir, '.mcp.json')), false)
 })
 
+test('Codex keeps the servers of a list with no mcpServers object', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  // Codex ignores the servers beside an mcpServers object, so the author's go inside it.
+  const { mcpServers, ...rest } = p.json('.mcp.json')
+  assert.deepEqual(rest, {})
+  assert.deepEqual(mcpServers.clock, stdio)
+  assert.equal(Object.keys(mcpServers).length, 2)
+  again(p, ...from)
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  const offer = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+  ok(offer.run('--offer', 'events'))
+  assert.deepEqual(offer.json('.mcp.json').mcpServers.clock.args, ['./offer-polyfill.mjs', '--', stdio.command, ...stdio.args])
+  // The list Claude Code reads stays as the author wrote it.
+  const dual = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': { clock: stdio } })
+  const before = contents(dual.dir)
+  ok(dual.run(...from, 'events'))
+  assert.deepEqual(dual.json('.codex-plugin/mcp-servers.json').mcpServers.clock, stdio)
+  assert.deepEqual(dual.json('.mcp.json'), { clock: stdio })
+  ok(dual.run(...from, '--remove', 'all'))
+  assert.deepEqual(contents(dual.dir), before)
+  ok(dual.run(...from, 'events'))
+  write(join(dual.dir, '.mcp.json'), { clock: { ...stdio, args: ['changed.mjs'] } })
+  assert.match(ok(dual.run(...from)), /no longer matches \.mcp\.json for clock\./)
+})
+
+test('a Copilot server registered in a list with no mcpServers object is still found after Codex adds one', () => {
+  const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': { clock: stdio } })
+  const from = ['--from', EXAMPLES]
+  ok(p.run(...from, 'server-cards@copilot', '--origin', 'https://cards.example'))
+  assert.deepEqual(Object.keys(p.json('.mcp.json')), ['clock', 'acme-deploys-cards'])
+  ok(p.run(...from, 'skills@codex'))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-cards', 'acme-deploys-skills'])
+  ok(p.run(...from))
+  again(p, ...from)
+  ok(p.run(...from, '--remove', 'server-cards@copilot'))
+  assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-skills'])
+  ok(p.run(...from, '--remove', 'all'))
+  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+})
+
 test('Codex with only remote servers needs a local server and changes nothing', () => {
   const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ net: remote }) })
   const before = snapshot(p.dir)

@@ -153,6 +153,10 @@ export const planAdd = (
     return `\${${v}}`
   }
 
+  const ask = (key: string, input: Input) => {
+    if (!missing.some(m => m.input === key)) missing.push({ input: key, description: input.description, choices: input.choices })
+  }
+
   // One variable's value: pre-set, supplied, default, or a ${VAR} for a secret.
   const valueOf = (key: string, label: string, input: Input): string | undefined => {
     if (input.isSecret && input.value !== undefined) {
@@ -164,7 +168,7 @@ export const planAdd = (
     if (input.isSecret) return secretRef(key, label, input)
     const given = values[key] ?? input.default
     if (given === undefined) {
-      if (input.isRequired) missing.push({ input: key, description: input.description, choices: input.choices })
+      if (input.isRequired) ask(key, input)
       return undefined
     }
     const bad = checkValue(label, input, given)
@@ -186,7 +190,11 @@ export const planAdd = (
       return whole
     }
     const v = valueOf(key, `{${key}}`, input)
-    if (v === undefined) return whole
+    if (v === undefined) {
+      // Required or not, the URL can't be used with its {name} left in.
+      ask(key, input)
+      return whole
+    }
     if (!input.isSecret) {
       if (at === 0) {
         if (!PLAIN_URL.test(v)) problems.push(`{${key}} must be a URL, in printable ASCII without \`, <, >, a backslash or square brackets (but an IPv6 host's)`)
@@ -207,14 +215,21 @@ export const planAdd = (
         problems.push(`the card sets a value for the secret header ${h.name}; cards may not carry credentials`)
         continue
       }
+      const unset: [string, Input][] = []
       const v = noDollar(`header ${h.name}`, h.value).replace(VAR, (whole, key: string) => {
         const input = h.variables?.[key] ?? remote.variables?.[key]
         if (!input) {
           problems.push(`header ${h.name} uses {${key}}, which the card does not define`)
           return whole
         }
-        return valueOf(key, `{${key}}`, input) ?? whole
+        const filled = valueOf(key, `{${key}}`, input)
+        if (filled === undefined) unset.push([key, input])
+        return filled ?? whole
       })
+      // An optional header none of whose variables has a value is left out. Any
+      // other is not sent with a {name} left in: its unset variables are asked for.
+      if (unset.length && unset.length === vars.length && !h.isRequired) continue
+      for (const [key, input] of unset) ask(key, input)
       headers.push({ name: h.name, value: v })
       continue
     }

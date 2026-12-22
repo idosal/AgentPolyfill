@@ -2979,6 +2979,10 @@ function undoEntry(ctx, record, previousLists, entry) {
       if (!Object.keys(doc.value).length && file !== ctx.manifest.file) removeFile(ctx, file, 'removed empty bundle entry')
       continue
     }
+    // Setup for Codex moves the servers at the top of a shared file into an mcpServers object.
+    const moved = doc.value.mcpServers
+    if (ctx.id === 'copilot' && file !== ctx.manifest.file && edit.path.length === 1 && !Object.hasOwn(doc.value, edit.path[0]) &&
+        moved && typeof moved === 'object') edit.path.unshift('mcpServers')
     let node = doc.value
     for (const key of edit.path.slice(0, -1)) node = node?.[key]
     const key = edit.path.at(-1)
@@ -4534,9 +4538,16 @@ function codexConfig({ dir, files, manifest }) {
     return { doc: manifest, servers: object(inline.mcpServers ?? inline, 'mcpServers') }
   }
   const doc = files.json(pluginPath(dir, declaration ?? '.mcp.json'), declaration === undefined ? {} : undefined)
-  const config = object(doc.value, doc.file)
-  if (config.mcpServers === undefined) config.mcpServers = {}
-  return { doc, servers: object(config.mcpServers, 'mcpServers') }
+  doc.value = wrappedServers(object(doc.value, doc.file))
+  return { doc, servers: object(doc.value.mcpServers, 'mcpServers') }
+}
+
+/** Codex also reads a file that lists its servers at the top, but ignores those beside an mcpServers object. */
+function wrappedServers(config) {
+  if (config.mcpServers !== undefined) return config
+  const isServer = ([, value]) => value !== null && typeof value === 'object' && !Array.isArray(value)
+  const entries = Object.entries(config)
+  return { ...Object.fromEntries(entries.filter(entry => !isServer(entry))), mcpServers: Object.fromEntries(entries.filter(isServer)) }
 }
 
 function codexServerFile(ctx, { doc, servers } = codexConfig(ctx)) {
@@ -4713,7 +4724,10 @@ function codexDrift(ctx, lines) {
   const fork = './.codex-plugin/mcp-servers.json'
   const from = ctx.state.forkedFrom ?? (ctx.files.entry(pluginPath(ctx.dir, HOSTS['claude-code'].manifest)).next ? '.mcp.json' : undefined)
   if (ctx.manifest.value.mcpServers !== fork || !from) return
-  const servers = name => ctx.files.json(pluginPath(ctx.dir, name), {}).value?.mcpServers
+  const servers = name => {
+    const value = ctx.files.json(pluginPath(ctx.dir, name), null).value
+    return value && wrappedServers(value).mcpServers
+  }
   const shared = servers(from)
   const own = servers(fork)
   if (!shared || typeof shared !== 'object' || !own || typeof own !== 'object') return
@@ -4757,7 +4771,7 @@ function codexUnfork(ctx, lines) {
   const own = ctx.files.json(pluginPath(ctx.dir, fork), {})
   const shared = ctx.files.json(pluginPath(ctx.dir, from), {})
   if (own.text === undefined || shared.text === undefined) return
-  if (!isDeepStrictEqual(own.value, shared.value)) {
+  if (!isDeepStrictEqual(own.value, wrappedServers(shared.value))) {
     const back = declared === null ? `remove "mcpServers" from ${HOSTS.codex.manifest}` : `set "mcpServers" in ${HOSTS.codex.manifest} to ${JSON.stringify(declared)}`
     lines.push(`  ${fork.slice(2)} stays, because you changed it since setup made it from ${from}, and Codex still reads its servers from it. To go back to one list, copy what you want to keep into ${from}, ${back}, and delete the file.`)
     return

@@ -128,10 +128,10 @@ test('A-7 every search asks the person, naming the registry and the query; refus
   const asked = await $.tool.check({ tool: SEARCH, input, tool_use_id: 'a7', approver: 'person' } as never)
   expect(asked.decision).toBe('ask')
   expect(String((asked as { reason?: string }).reason)).toBe(
-    'Send this search to https://registry.example/api, and to up to three registries it refers to? "why did my [2K CI build fail"',
+    'Send this search to https://registry.example/api/search, and to up to three registries it refers to? "why did my [2K CI build fail"',
   )
   const byDomain = await $.tool.check({ tool: SEARCH, input: { query: 'x', registry: 'publisher.example' }, tool_use_id: 'a7b', approver: 'person' } as never)
-  expect(String((byDomain as { reason?: string }).reason).startsWith('Send this search to the registries that publisher.example lists (up to three), and to up to three registries they refer to?')).toBe(true)
+  expect(String((byDomain as { reason?: string }).reason).startsWith('Send this search to the registries that publisher.example lists (up to three), or to https://publisher.example/search if it lists none, and to up to three registries they refer to?')).toBe(true)
   const nobody = await $.tool.check({ tool: SEARCH, input } as never)
   expect(nobody.decision).toBe('deny')
   beneath.decision = 'deny'
@@ -237,7 +237,7 @@ test('A-11 a registry over 200 characters, or with spaces, control characters or
   expect(handed).toEqual([])
   // One the ask can name exactly is asked about, and searched, as before.
   const fine = await $.tool.check({ tool: SEARCH, input: { query, registry: 'https://registry.example/api' }, tool_use_id: 'a11e', approver: 'person' } as never)
-  expect(String((fine as { reason?: string }).reason)).toBe(`Send this search to https://registry.example/api, and to up to three registries it refers to? "${query}"`)
+  expect(String((fine as { reason?: string }).reason)).toBe(`Send this search to https://registry.example/api/search, and to up to three registries it refers to? "${query}"`)
   await $.tool.run({ tool: SEARCH, tool_use_id: 'a11f', query, registry: 'https://registry.example/api' } as never)
   expect(posted).toEqual(['https://registry.example/api/search'])
 })
@@ -273,4 +273,41 @@ test('A-13 a registry\'s failure is one line in the answer: its error message ca
   const rows = text.split('\n').filter(l => l.startsWith('  - '))
   expect(rows.length).toBe(1)
   expect(rows[0]!.startsWith('  - https://registry.example/api/search: failed (HTTP 503 (UNAVAILABLE: busy Registries asked: - https://good.example/search: 9 results))')).toBe(true)
+})
+
+test('A-14 the ask names the host the search reaches, however the registry is written; one with a user name before its host is refused', async ($, on) => {
+  const handed = cards(on)
+  const posted: string[] = []
+  on('http.fetch', (_, e) => {
+    posted.push(e.url)
+    return { value: { status: 200, ok: true, headers: {}, text: '{"results":[]}' } }
+  })
+  on('tool.check', { tool: SEARCH }, () => ({ decision: 'allow' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const query = 'check my CI'
+  for (const registry of ['https://good.example@evil.example/', 'https://good.example:x@evil.example/', 'good.example@evil.example']) {
+    const checked = await $.tool.check({ tool: SEARCH, input: { query, registry }, tool_use_id: 'a14', approver: 'person' } as never)
+    expect(checked.decision).toBe('deny')
+    expect(String((checked as { reason?: string }).reason)).toContain('must not have a user name or password')
+    const ran = await $.tool.run({ tool: SEARCH, tool_use_id: 'a14b', query, registry } as never)
+    expect(String((ran as { deny?: string }).deny)).toContain('must not have a user name or password')
+  }
+  expect(posted).toEqual([])
+  expect(handed).toEqual([])
+  // A backslash ends the host, and look-alike letters are another name: both are shown as they are reached.
+  for (const [registry, endpoint] of [
+    ['https://evil.example\\.good.example/', 'https://evil.example/.good.example/search'],
+    ['https://r\u0435gistry.example/v1', 'https://xn--rgistry-7gg.example/v1/search'],
+  ]) {
+    posted.length = 0
+    const asked = await $.tool.check({ tool: SEARCH, input: { query, registry }, tool_use_id: 'a14c', approver: 'person' } as never)
+    expect(String((asked as { reason?: string }).reason)).toBe(`Send this search to ${endpoint}, and to up to three registries it refers to? "${query}"`)
+    await $.tool.run({ tool: SEARCH, tool_use_id: 'a14d', query, registry } as never)
+    expect(posted).toEqual([endpoint!])
+  }
+  const byDomain = await $.tool.check({ tool: SEARCH, input: { query, registry: 'evil.example\\.good.example' }, tool_use_id: 'a14e', approver: 'person' } as never)
+  expect(String((byDomain as { reason?: string }).reason)).toContain('the registries that evil.example lists (up to three), or to https://evil.example/.good.example/search if it lists none')
+  // The catalogs read are those of the domain shown.
+  await $.tool.run({ tool: SEARCH, tool_use_id: 'a14f', query, registry: 'evil.example\\.good.example' } as never)
+  expect(handed.map(h => h.domain)).toEqual(['evil.example'])
 })

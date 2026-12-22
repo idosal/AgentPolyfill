@@ -4,7 +4,7 @@ import { hasMarkup, hasUserinfo } from '../../../server-cards/claude-code/mod/ho
 import { discover } from '../../../server-cards/claude-code/mod/hooks/discover'
 import { formatOffered } from '../../../server-cards/claude-code/mod/hooks/format'
 import { readOffered } from '../../../server-cards/claude-code/mod/hooks/offer'
-import { search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
+import { HIDDEN, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
 import { originOf } from '../../claude-code/mod/hooks/urls'
 export * from '../../../server-cards/claude-code/mod/hooks/card'
 export * from '../../../server-cards/claude-code/mod/hooks/http'
@@ -22,7 +22,7 @@ export const TOOLS = [...cardTools('ard_discover', 'ard_add_mcp_server', 'ard_re
   }, required: ['query'] } }]
 export const INSTRUCTIONS = 'ARD v0.91 is a draft. Show discovery/search results and publisher confirmation. Registry relevance is not trust. Each ard_search goes through Hermes approval, including referrals. Add with ard_add_mcp_server, remove with ard_remove_mcp_server; these are separate from Server Cards tools. Never pass secret values.'
 type SearchPlan = { query: string; endpoint: string; referral: boolean; additional: string[] }
-const UNSEEN = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/
+const UNSEEN = HIDDEN
 export class ArdSession extends CardSession {
   readonly referrals = new Map<string, Set<string>>()
   async prepareSearch(a: Record<string, unknown>, defaultRegistry = ''): Promise<SearchPlan> {

@@ -49,6 +49,8 @@ export class App {
     #closed = false;
     readonly conns = new Map<string, Connection>();
     readonly unavailable: ServerNote[] = [];
+    /** Why a connected server's last listing failed, by server, until one succeeds. */
+    readonly listFailed = new Map<string, string>();
     readonly without: string[] = [];
     readonly skipped: string[] = [];
     /** The listings, and what this session loaded ("the held entry"). */
@@ -157,12 +159,14 @@ export class App {
             const { skills, refused } = await this.#list(name);
             this.#log(`${name}: ${skills.length} skill(s), ${refused.length} left out (protocol revision ${c.revision}${d.directoryRead ? ', lists directories' : ''})`);
         } catch (e) {
+            this.listFailed.set(name, describeError(e));
             this.#log(`${name}: skills/list failed (${describeError(e)}); its skills can still be loaded by URI`);
         }
     }
 
     async #list(name: string) {
         const result = await this.host.list(name);
+        this.listFailed.delete(name);
         this.#listedAt.set(name, { at: this.#now(), ttlMs: result.skills[0]?.ttlMs ?? 0 });
         return result;
     }
@@ -199,6 +203,7 @@ export class App {
                     await this.#list(name);
                 }
             } catch (e) {
+                this.listFailed.set(name, describeError(e));
                 this.#log(name + ': skills/list failed (' + describeError(e) + ')');
                 this.#listedAt.set(name, { at: this.#now(), ttlMs: 0 });
             }
@@ -246,7 +251,7 @@ export class App {
                 .filter(([name]) => only === undefined || name === only)
                 .map(([name, c]) => {
                     const d = declarationOf(c);
-                    return { name, skills: offered.filter((l) => l.label === name).length, disabled: 0, directoryRead: d.declared && d.directoryRead };
+                    return { name, skills: offered.filter((l) => l.label === name).length, disabled: 0, directoryRead: d.declared && d.directoryRead, listFailed: this.listFailed.get(name) };
                 }),
             unavailable: only === undefined ? this.unavailable : this.unavailable.filter((u) => u.name === only),
             without: only === undefined ? this.without : this.without.filter(name => name === only),

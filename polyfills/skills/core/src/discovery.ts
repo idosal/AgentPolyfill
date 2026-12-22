@@ -37,6 +37,10 @@ export class SkillChecks {
     }
 }
 
+/** What follows a server's line in list_skills when its last listing failed; `why` is describeError's text. */
+export const listFailure = (why: string | undefined) =>
+    why === undefined ? '' : ` Its skills could not be listed (${why}), so some may be missing here. List skills again to retry.`;
+
 export function partialStatus(status: string, pending: string) {
     if (!pending) return status;
     return [status.replace(/^None of your (?:configured )?MCP servers[^\n]*\n?/, ''), pending].filter(Boolean).join('\n');

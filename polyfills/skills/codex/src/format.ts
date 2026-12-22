@@ -11,6 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { mediaTypeOf, rootOf, type DirectoryChild, type Listed, type Loaded, type ReadFile, type Refused, type SkillEntry } from '../../core/src/skills.ts';
 import { countHidden, oneLine, shownText } from '../../core/src/untrusted.ts';
+import { listFailure } from '../../core/src/discovery.ts';
 import { plain } from './stubs.ts';
 import { DEFAULT_IDENTITY, type Identity } from '../../core/src/identity.ts';
 
@@ -34,12 +35,12 @@ export function relativeTo(skillUri: string, fileUri: string): string {
 export type ServerNote = { name: string; why: string };
 
 /** Every served skill, for `list_skills`. */
-export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }, identity: Identity = DEFAULT_IDENTITY): string {
+export function statusText(o: { skills: Listed[]; refused: Refused[]; loaded: { label: string; uri: string }[]; servers: { name: string; skills: number; disabled: number; directoryRead: boolean; listFailed?: string }[]; unavailable: ServerNote[]; without: string[]; skipped: string[]; names: Map<Listed, string>; omitted: number }, identity: Identity = DEFAULT_IDENTITY): string {
     const out: string[] = [];
     if (!o.servers.length) out.push('None of your MCP servers serves skills over the MCP Skills extension (or none could be connected to for it).');
     for (const s of o.servers) {
         const mine = o.skills.filter((l) => l.label === s.name);
-        out.push(`MCP server ${q(s.name)}: ${mine.length} skill${mine.length === 1 ? '' : 's'}${s.disabled ? `, and ${s.disabled} turned off in Codex (not listed, not loadable)` : ''}${s.directoryRead ? ', lists directories' : ''}.`);
+        out.push(`MCP server ${q(s.name)}: ${mine.length} skill${mine.length === 1 ? '' : 's'}${s.disabled ? `, and ${s.disabled} turned off in Codex (not listed, not loadable)` : ''}${s.directoryRead ? ', lists directories' : ''}.${listFailure(s.listFailed)}`);
         const counts = new Map<string, number>();
         for (const l of mine) counts.set(l.entry.frontmatter.name, (counts.get(l.entry.frontmatter.name) ?? 0) + 1);
         for (const l of mine.slice(0, 300)) {

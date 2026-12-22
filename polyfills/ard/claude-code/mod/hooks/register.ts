@@ -26,11 +26,22 @@ const UNSEEN = HIDDEN
 const shown = (v: string, max: number) => v.replace(new RegExp(UNSEEN.source, 'gu'), ' ').replace(/\s+/g, ' ').trim().slice(0, max)
 /** The longest registry the ask names, and so the longest searched. */
 const SHOWN_REGISTRY = 200
-/** Why a registry could not be named in the ask exactly as it is searched, or undefined: shown() would change it. */
-const unshowable = (registry: string, from: string) =>
-  registry.length > SHOWN_REGISTRY || UNSEEN.test(registry) || /\s/.test(registry)
-    ? `${from} must be at most ${SHOWN_REGISTRY} characters, with no spaces, control characters or direction marks, so the person sees exactly where the search goes.`
-    : undefined
+/**
+ * Where a search with this registry goes, or why it can't be asked about. The
+ * ask, the catalog lookup and the request all use this one parse, so the host
+ * shown is the host reached. For a domain, `endpoint` is asked only if its
+ * catalogs list no registry.
+ */
+const placeOf = (registry: string, from: string): { endpoint: string; domain?: string } | { error: string } => {
+  if (registry.length > SHOWN_REGISTRY || UNSEEN.test(registry) || /\s/.test(registry))
+    return { error: `${from} must be at most ${SHOWN_REGISTRY} characters, with no spaces, control characters or direction marks, so the person sees exactly where the search goes.` }
+  const isUrl = /^https?:\/\//i.test(registry)
+  const endpoint = searchEndpoint(isUrl ? registry : `https://${registry}`)
+  if (typeof endpoint !== 'string') return endpoint
+  const u = new URL(endpoint)
+  if (u.username || u.password) return { error: `${from} must not have a user name or password before its host, so the person sees exactly where the search goes.` }
+  return isUrl ? { endpoint } : { endpoint, domain: u.host }
+}
 /** Where a search's registry came from, for a refusal. */
 const registryFrom = (input: Record<string, unknown>) => (str(input.registry) !== undefined ? 'The `registry` in this search' : 'The `registry` setting')
 
@@ -168,14 +179,14 @@ export const register: Register = (on, options) => {
     // there is nothing to ask about, and nothing is sent.
     if (!named) return { decision: 'deny' as const, reason: NO_REGISTRY }
     // The ask names the registry as it is searched, as it shows the query.
-    const unnamed = unshowable(named, registryFrom(input))
-    if (unnamed) return { decision: 'deny' as const, reason: unnamed }
+    const place = placeOf(named, registryFrom(input))
+    if ('error' in place) return { decision: 'deny' as const, reason: place.error }
     if (e.approver === undefined)
       return { decision: 'deny' as const, reason: 'A search sends your words to a registry someone else runs, and nobody can be asked in this session.' }
     const query = shown(str(input.query) ?? '', SHOWN_QUERY)
-    const reason = /^https?:\/\//i.test(named)
-      ? `Send this search to ${named}, and to up to three registries it refers to? "${query}"`
-      : `Send this search to the registries that ${named} lists (up to three), and to up to three registries they refer to? "${query}"`
+    const reason = place.domain === undefined
+      ? `Send this search to ${place.endpoint}, and to up to three registries it refers to? "${query}"`
+      : `Send this search to the registries that ${place.domain} lists (up to three), or to ${place.endpoint} if it lists none, and to up to three registries they refer to? "${query}"`
     return { decision: 'ask' as const, reason }
   }).catch(($, e, next) => ({
     decision: 'ask' as const,
@@ -194,15 +205,15 @@ export const register: Register = (on, options) => {
       return { deny: 'Write the search on one line, without control characters, direction marks or hidden characters, so the person sees exactly what is sent.' }
     const asked = (str(input.registry) ?? defaultRegistry).trim()
     if (!asked) return { deny: NO_REGISTRY }
-    const unnamed = unshowable(asked, registryFrom(input))
-    if (unnamed) return { deny: unnamed }
+    const place = placeOf(asked, registryFrom(input))
+    if ('error' in place) return { deny: place.error }
 
     // A domain whose catalogs list registries (application/ai-registry+json) is
     // used through those entries, read by mcp-server-cards under its address
     // rules; anything else is taken as a registry base URL.
     let endpoints: string[] = []
-    if (!/^https?:\/\//i.test(asked)) {
-      const listed = await present($, { by: BY, domain: asked, ...ARD_SOURCES })
+    if (place.domain !== undefined) {
+      const listed = await present($, { by: BY, domain: place.domain, ...ARD_SOURCES })
       if ('deny' in listed && listed.deny.includes('needs the mcp-server-cards plugin')) return { deny: listed.deny }
       if (!('deny' in listed))
         for (const r of listed.registries) if (r.url) {
@@ -210,11 +221,7 @@ export const register: Register = (on, options) => {
           if (typeof ep === 'string') endpoints.push(ep)
         }
     }
-    if (!endpoints.length) {
-      const ep = searchEndpoint(/^https?:\/\//i.test(asked) ? asked : `https://${asked}`)
-      if (typeof ep !== 'string') return { deny: ep.error }
-      endpoints = [ep]
-    }
+    if (!endpoints.length) endpoints = [place.endpoint]
     const s = await search(post($), query, endpoints)
     const lines = [
       `Registry search for "${query.slice(0, 200)}" (ARD v0.91 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,

@@ -136,6 +136,22 @@ describe('Capability Negotiation', () => {
         assert.equal(stubs(st.stubRoot).length, 1);
     });
 
+    test('S4: list_skills says when a server could not list its skills, and stops saying so once it can', async () => {
+        let now = 1_000_000;
+        const f = new Fixture(scenarioOf([skill('notes')], { listError: true }));
+        const st = await startApp({ docs: f }, { now: () => now });
+        assert.match(await ok(st, 'list_skills', {}), /"docs": 0 skills\. Its skills could not be listed \(the server answered error -32603/);
+        f.change((sc) => { delete sc.listError; });
+        now += 11_000;
+        const listed = await ok(st, 'list_skills', {});
+        assert.match(listed, /"docs": 1 skill\.\n- notes/);
+        assert.doesNotMatch(listed, /could not be listed/);
+        // A later failure keeps the skills already listed, and says some may be missing.
+        f.change((sc) => { sc.listError = true; });
+        now += 11_000;
+        assert.match(await ok(st, 'list_skills', {}), /"docs": 1 skill\. Its skills could not be listed/);
+    });
+
     test('S4: the listing is read again only after its ttlMs has run out', async () => {
         let now = 1_000_000;
         const s = skill('git-workflow');

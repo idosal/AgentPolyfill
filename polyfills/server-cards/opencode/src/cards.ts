@@ -175,7 +175,7 @@ export class AddedServers {
 
   /** What is kept for this project now, as another OpenCode server or window may have changed it. */
   async #read(): Promise<Record<string, RemoteConfig>> {
-    const kept = await this.#ctx.storage.get(this.#key).catch(() => undefined)
+    const kept = await this.#ctx.storage.get(this.#key)
     const out: Record<string, RemoteConfig> = {}
     if (kept && typeof kept === 'object' && !Array.isArray(kept))
       for (const [name, cfg] of Object.entries(kept as Record<string, unknown>)) {
@@ -186,7 +186,7 @@ export class AddedServers {
   }
 
   async start(): Promise<void> {
-    this.#added = await this.#read()
+    this.#added = await this.#read().catch(() => ({}))
     this.#registered ??= this.#ctx.mcp.transform(editor => {
       // What OpenCode has before this transform: its files, and other plugins' transforms.
       this.names = new Set(editor.list().map(([n]) => n))
@@ -198,12 +198,17 @@ export class AddedServers {
   /** Whether OpenCode has a server of that name that this plugin did not add. */
   async taken(name: string): Promise<boolean> {
     await this.#ctx.mcp.list().catch(() => undefined) // rebuilds the configuration, so `names` is current
-    return this.names.has(name) || name in this.#added || name in (await this.#read())
+    return this.names.has(name) || name in this.#added || name in (await this.#read().catch(() => ({})))
   }
 
-  /** Changes one entry of what is kept, read afresh, so no stale copy undoes another change. */
+  /**
+   * Changes one entry of what is kept, read afresh, so no stale copy undoes another change.
+   * What can't be read is not written over: it may hold other servers.
+   */
   async #change(update: (kept: Record<string, RemoteConfig>) => void): Promise<void> {
-    const kept = await this.#read()
+    const kept = await this.#read().catch(error => {
+      throw new Error(`This plugin could not read the servers it keeps in OpenCode's storage (${error instanceof Error ? error.message : String(error)}). Nothing was changed. Try again.`)
+    })
     update(kept)
     await this.#ctx.storage.set(this.#key, kept as unknown as Record<string, unknown>)
     this.#added = kept

@@ -666,6 +666,8 @@ The key starts with your plugin's name, as in `<your-plugin>-events` or
 - Events serves the local stdio servers your plugin declares with a `cwd`
   inside the plugin, and its Streamable HTTP servers that need no sign-in
   held by Codex. The command names a local server that has no `cwd`.
+- If your `.mcp.json` lists servers without an `mcpServers` object, the command
+  moves them into one. Codex ignores servers that sit beside that object.
 - A server whose header value comes from an environment variable needs that
   variable's name in `env_vars` of the copy's launcher too.
   Without it the server is not served, and the Events tools name the missing

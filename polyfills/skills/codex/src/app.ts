@@ -64,6 +64,8 @@ export class App {
     readonly #checks = new SkillChecks();
     readonly conns = new Map<string, Connection>();
     readonly unavailable: ServerNote[] = [];
+    /** Why a connected server's last listing failed, by server, until one succeeds. */
+    readonly listFailed = new Map<string, string>();
     readonly without: string[] = [];
     readonly skipped: string[] = [];
     /** The listings, read at the start and when they run out. */
@@ -202,12 +204,14 @@ export class App {
             const { skills, refused } = await this.#list(name);
             this.#log(`${name}: ${skills.length} skill(s), ${refused.length} left out (protocol revision ${c.revision}${d.directoryRead ? ', lists directories' : ''})`);
         } catch (e) {
+            this.listFailed.set(name, describeError(e));
             this.#log(`${name}: skills/list failed (${describeError(e)}); its skills can still be loaded by URI`);
         }
     }
 
     async #list(name: string) {
         const result = await this.catalog.list(name);
+        this.listFailed.delete(name);
         this.#listedAt.set(name, { at: this.#now(), ttlMs: result.skills[0]?.ttlMs ?? 0 });
         return result;
     }
@@ -250,6 +254,7 @@ export class App {
                     await this.#list(name);
                 }
             } catch (e) {
+                this.listFailed.set(name, describeError(e));
                 this.#log(name + ': skills/list failed (' + describeError(e) + ')');
                 this.#listedAt.set(name, { at: this.#now(), ttlMs: 0 });
             }
@@ -353,7 +358,7 @@ export class App {
                     const d = declarationOf(c);
                     const listed = this.catalog.listed(name);
                     const shown = offered.filter((l) => l.label === name).length;
-                    return { name, skills: shown, disabled: only === undefined || only === name ? listed.length - this.offered.filter((l) => l.label === name).length : 0, directoryRead: d.declared && d.directoryRead };
+                    return { name, skills: shown, disabled: only === undefined || only === name ? listed.length - this.offered.filter((l) => l.label === name).length : 0, directoryRead: d.declared && d.directoryRead, listFailed: this.listFailed.get(name) };
                 }),
             unavailable: [
                 ...this.unavailable.filter(u => !this.#o.logins?.get(u.name)?.notice),
