@@ -86,6 +86,21 @@ function checkSettings(settings, where) {
   if (any !== undefined && settings.required?.length) fail(' takes required or requiredAny, not both')
   if (settings.fixed?.includes('ask') && settings.ask !== true) fail('.ask must be true when settings.fixed names ask')
 }
+
+/**
+ * A copy says its version in up to three places: the manifest, the arguments its launcher starts with
+ * (--tasks=0.1.6) and a JSON file it brings along. A copy in which they differ may not start.
+ */
+function checkVersion({ version, entry, files }, adapter, where) {
+  const fail = (what, other) => { throw Error(`${where}: version is ${version}, but ${what} says ${other}`) }
+  for (const [argument, other] of JSON.stringify(entry ?? {}).matchAll(/--[a-z-]+=(\d+\.\d+\.\d+)(?![\d.])/g)) if (other !== version) fail(argument, other)
+  for (const { from } of files) {
+    if (!/(?:^|\/)(?:version|release)\.json$/.test(from ?? '')) continue
+    const other = JSON.parse(readFileSync(resolve(adapter, from), 'utf8')).version
+    if (other !== undefined && other !== version) fail(from, other)
+  }
+}
+
 const stale = []
 const unpublished = new Set()
 let files = 0
@@ -113,6 +128,7 @@ for (const file of manifests()) {
     entry.sha256 = hash
     changed = true
   }
+  checkVersion(manifest, adapter, where)
   if (changed && !check) {
     // One entry per line when the manifest already is, and the file's own indentation otherwise.
     const indent = /^( +|\t)"/m.exec(text)?.[1] ?? '  '

@@ -33,6 +33,23 @@ test('one input collects a literal string or finite number and shows who asked',
     }
 });
 
+test('a field with a format says what it takes, and an answer that misses it is not sent', async () => {
+    const schema = form({ when: { type: 'string', format: 'date' } });
+    const good = dialog('2026-03-31');
+    assert.deepEqual(await askPi(good.ctx)(message, schema, 'input'), { action: 'accept', content: { when: '2026-03-31' } });
+    assert.match(good.screens[0].title, /"when" \u00b7 a date, as 2026-03-31/);
+    assert.deepEqual(await askPi(dialog('31 March').ctx)(message, schema, 'input'),
+        { unavailable: 'the answer did not match the requested form: "when" has to be a date, as 2026-03-31' });
+    // The full review shows the whole form, its format included.
+    const paged = dialog(options => options.at(-1) ?? '{"when":"31 March"}');
+    assert.deepEqual(await askPi(paged.ctx)(message + ' details'.repeat(150), schema, 'input'),
+        { unavailable: 'the answer did not match the requested form: "when" has to be a date, as 2026-03-31' });
+    assert.ok(paged.screens.some(s => s.title.includes('"format": "date"')));
+    const other = dialog('x');
+    assert.ok('unavailable' in await askPi(other.ctx)(message, form({ host: { type: 'string', format: 'hostname' } }), 'input'));
+    assert.equal(other.screens.length, 0);
+});
+
 test('boolean and titled enums map an explicit selection to its original typed value', async () => {
     for (const [rule, value] of [
         [{ type: 'boolean' }, false],

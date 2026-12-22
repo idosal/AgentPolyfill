@@ -11,7 +11,7 @@ import { Redactor, secrets } from '../../core/src/untrusted.ts';
 import { progress, present, resultHandlers } from './handoff.ts';
 import { askPi } from './forms.ts';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const empty: ServerTable = { servers: {}, skipped: {} };
 
 function servers(pi: ExtensionAPI, ctx: ExtensionContext): ServerTable {
@@ -58,11 +58,13 @@ export default function mcpTasks(pi: ExtensionAPI) {
                 const active = current;
                 if (!active || !piRunsMcp(pi.getCommands())) return asPiResult({ text: 'MCP Tasks is unavailable in this Pi session.', isError: true });
                 const targets = new Redactor();
-                return asPiResult(await active.app.call(tool.name, (args ?? {}) as Record<string, unknown>, {
+                const answer = await active.app.call(tool.name, (args ?? {}) as Record<string, unknown>, {
                     onResult: present(pi, ctx, signal, name => ({name, config:active.table.servers[name]!}), targets),
                     ask: askPi(ctx, signal), signal, meta: {}, revision: '2026-07-28',
                     toolAllowed: (server, name) => toolIsExposed(server, name, ctx.tools)
-                }, active.id), targets);
+                }, active.id);
+                if (!signal?.aborted) answer.delivered?.();
+                return asPiResult(answer, targets);
             }
         });
     }

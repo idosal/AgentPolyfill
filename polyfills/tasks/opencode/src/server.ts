@@ -6,10 +6,10 @@ import { OpenCodeServers } from '../../../events/opencode/src/config.ts';
 import type { Context } from '../../../events/opencode/src/opencode.ts';
 import { TaskApp, TOOLS } from '../../core/src/app.ts';
 import { supportsForm } from '../../core/src/forms.ts';
-import type { AskForm, FormAnswer, ToolAnswer } from '../../core/src/host.ts';
+import type { AskForm, ToolAnswer } from '../../core/src/host.ts';
 import { TaskStore } from '../../core/src/store.ts';
 import type { ServerTable } from '../../core/src/upstream.ts';
-import { formPrompt, formAnswer } from './form-input.ts';
+import { formPrompt, formReply } from './form-input.ts';
 import { secrets } from '../../core/src/untrusted.ts';
 import { Dialog } from './rpc.ts';
 
@@ -19,7 +19,7 @@ type Question = {
     ticket: string; proof?: string; title: string; message: string; input: boolean;
     finish: (answer: Reply | { unavailable: string }) => void;
 };
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const SESSION_ID = /^ses_[A-Za-z0-9]{10,80}$/;
 
 function asText(answer: ToolAnswer): string {
@@ -82,9 +82,7 @@ export default Plugin.define({
                 if ('unavailable' in reply) return reply;
                 if (reply.action !== 'accept') return { action: reply.action };
                 if (!input) return { action: 'accept', content: { decision: kind === 'start' ? 'start' : 'accept' } };
-                const content = formAnswer(reply.value, requested);
-                const answer: FormAnswer = content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
-                return answer;
+                return formReply(reply.value, requested);
             };
 
         const servers = new OpenCodeServers(ctx as unknown as Context);
@@ -155,6 +153,7 @@ export default Plugin.define({
                             return result;
                         }
                     }, call.sessionID);
+                    if (!call.signal.aborted) answer.delivered?.();
                     return { content: asText(answer) };
                 }
             });

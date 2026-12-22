@@ -18,16 +18,19 @@ const step = (s) => console.log('·', s);
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const SLOW_MS = 15_000;
 
-// ---- A publisher whose slow.tick can take SLOW_MS to answer a poll. burst.tick has a backlog, and
-// far.tick, which repeats an argument as a header, is on a later page of the list ----
+// ---- A publisher whose slow.tick can take SLOW_MS to answer a poll. burst.tick has a backlog,
+// flood.tick one larger than a check returns, and far.tick, which repeats an argument as a header,
+// is on a later page of the list ----
 
 const publisher = { slow: false, ticks: 0, polls: 0 };
 const backlog = { cursors: [], ready: false };
 const far = { regions: [] };
+let flood = 0;
 const tick = (name, id) => ({ eventId: id, name, timestamp: new Date().toISOString(), data: {} });
 const PAGES = [
     [{ name: 'slow.tick', description: 'A tick', delivery: ['poll'], inputSchema: { type: 'object' } }, { name: 'burst.tick', delivery: ['poll'], inputSchema: { type: 'object' } },
-        ...Array.from({ length: 198 }, (_, i) => ({ name: `filler.${i}`, delivery: ['poll'], inputSchema: { type: 'object' } }))],
+        { name: 'flood.tick', delivery: ['poll'], inputSchema: { type: 'object' } },
+        ...Array.from({ length: 197 }, (_, i) => ({ name: `filler.${i}`, delivery: ['poll'], inputSchema: { type: 'object' } }))],
     [{ name: 'far.tick', delivery: ['poll'], inputSchema: { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } } }],
 ];
 const server = createServer(async (req, res) => {
@@ -41,6 +44,10 @@ const server = createServer(async (req, res) => {
     if (m.method === 'events/poll' && m.params.name === 'far.tick') {
         far.regions.push(req.headers['mcp-param-region']);
         return reply({ events: [], cursor: 'f' });
+    }
+    if (m.method === 'events/poll' && m.params.name === 'flood.tick') {
+        const from = m.params.cursor === null ? 0 : Number(m.params.cursor), to = Math.min(flood, from + (m.params.maxEvents ?? Infinity));
+        return reply({ events: Array.from({ length: to - from }, (_, i) => tick('flood.tick', `f${from + i}`)), cursor: String(to), hasMore: to < flood });
     }
     if (m.method === 'events/poll' && m.params.name === 'burst.tick') {
         backlog.cursors.push(m.params.cursor);
@@ -97,6 +104,39 @@ try {
     await call('check_events', { key: b.key });
     assert.deepEqual(backlog.cursors.slice(4), ['b3', null], 'an answer without a cursor leaves no position to go on from');
     step('hasMore is followed within one check, a gap is said once, and a missing cursor means from now on');
+
+    // A backlog larger than is kept is taken over several checks, whole.
+    const f = await call('watch_event', { server: PUB, event: 'flood.tick' });
+    flood = 250;
+    const flooded = new Set();
+    for (let i = 0; i < 3; i++) for (const e of (await call('check_events', { key: f.key })).events) flooded.add(e.event === 'flood.tick' ? e.eventId : e.event);
+    assert.equal(flooded.size, 250, [...flooded].filter((x) => x.startsWith('agentpolyfill')).join());
+    step('250 waiting events are returned over three checks, none missed');
+
+    // What the user's Mac hands back between two checks is kept up to 100 events; that others were missed is said, once.
+    const from = 'https://mac.example/mcp';
+    await sync(f.key, { servers: [{ url: from, types: [{ name: 'mac.tick', delivery: ['poll'] }] }] });
+    const m = await call('watch_event', { server: from, event: 'mac.tick', key: f.key });
+    const hand = (start, n, cursor) => sync(f.key, { results: [{ watch: m.watch, cursor, events: Array.from({ length: n }, (_, i) => tick('mac.tick', `m${start + i}`)) }] });
+    const check = async () => {
+        const mine = (await call('check_events', { key: f.key })).events.filter((e) => e.watch === m.watch);
+        return { ids: mine.filter((e) => e.event === 'mac.tick').map((e) => e.eventId.split(':')[1]), missed: mine.filter((e) => e.event === 'agentpolyfill.events_skipped').map((e) => e.eventId) };
+    };
+    await hand(0, 60, '1');
+    assert.deepEqual((await check()).missed, []);
+    await hand(60, 90, '2');
+    const second = await check();
+    assert.ok(second.ids.includes('m149') && second.ids.includes('m60'));
+    assert.deepEqual(second.missed, [], 'only events that a check had returned made room');
+    for (let i = 0; i < 3; i++) await hand(150 + i * 60, 60, `3.${i}`);
+    const third = await check();
+    assert.equal(third.missed.length, 1);
+    assert.ok(third.ids.includes('m329') && !third.ids.includes('m150'));
+    assert.deepEqual((await check()).missed, third.missed, 'not said again');
+    await hand(330, 130, '4');
+    assert.equal((await check()).missed.filter((x) => !third.missed.includes(x)).length, 1, 'more than 100 at once');
+    await call('delete_my_data', { key: f.key });
+    step('events dropped before any check returned them are said to be missing');
 
     // An event type past the first 200 can be watched, with the header it asks for.
     await call('watch_event', { server: PUB, event: 'far.tick', arguments: { region: 'eu' }, key: b.key });

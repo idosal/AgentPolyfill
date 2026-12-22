@@ -48,7 +48,7 @@ jobs:
       fail-fast: false
       matrix:
         # Cover both sides of the Linux host file API change.
-        claude: ["2.1.329", "2.1.332", "2.1.347"]
+        claude: ["2.1.329", "2.1.332", "2.1.355"]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -105,7 +105,7 @@ jobs:
         run: helper-rs/build-into-plugin.sh
       - name: Install the publisher and open its chart on both host versions
         run: |
-          for version in 2.1.332 2.1.347; do
+          for version in 2.1.332 2.1.355; do
             npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$version"
             claude --version
             python3 -B test/bundled-host.py --helper mod/helper/bin/linux-x64/mcp-apps-cli-helper

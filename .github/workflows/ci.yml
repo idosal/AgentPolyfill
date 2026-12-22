@@ -102,6 +102,8 @@ jobs:
       # written again: node tools/bundle-manifest.mjs
       - name: Each bundle manifest's hashes match the files it lists
         run: node tools/bundle-manifest.mjs --check
+      - name: The suites that run on macOS
+        run: node --test tools/macos/suites.test.mjs
       - name: README compatibility matches the site and bundle manifests
         run: node site/scripts/sync-compatibility.mjs --check
       - name: Claude Code

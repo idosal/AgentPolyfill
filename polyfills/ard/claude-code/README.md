@@ -246,7 +246,7 @@ Codex differs.
 | W-1 | Fetch `https://{domain}/.well-known/ard.json` | §5.1 (MUST) | A-1; mcp-server-cards D-1, B-6 | met |
 | W-2 | Honour `rel="ard"` links, in a `Link` header or a `<link>` tag | §5.1 (MUST) | A-1; mcp-server-cards D-7, B-6 | met |
 | W-3 | Fetch `/.well-known/ai-catalog.json` and honour `rel="ai-catalog"` too | §5.1 (MUST) | mcp-server-cards D-1, D-7 | met: read by `mcp-server-cards` |
-| W-4 | An `ard.json` manifest need not carry an AI Catalog `specVersion` | ARD manifest | A-1; mcp-server-cards D-9 | met |
+| W-4 | An ARD document, at either well-known path, behind either link relation or nested, need not carry `specVersion` | §5.1, §D.2 | A-1; mcp-server-cards D-9, O-8 | met |
 | W-5 | An entry carries `url` or `data`, never both | §4.3 (MUST NOT carry both) | mcp-server-cards D-5 | met |
 | W-6 | The same `identifier` in `ard.json` and `ai-catalog.json` is one server | AI Catalog | mcp-server-cards D-6 | met |
 | W-7 | Expand an entry with the ARD base JSON-LD context, then its own `@context` | §4 (MUST) | none | partly: the core terms are read by their plain names. A core term written with a prefix that `@context` declares isn't recognised, and terms from other namespaces are ignored |

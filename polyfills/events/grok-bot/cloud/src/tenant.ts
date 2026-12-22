@@ -187,8 +187,26 @@ export class Tenant extends DurableObject<Env> {
 
     /** What a poll finds after its watch was stopped, or the key's data was deleted, is not stored. */
     async #keep(secret: Uint8Array, key: CryptoKey, item: Reported) {
+        const id = await eventRowId(secret, item.eventId), sealed = await seal(key, item);
         this.#sql.exec("INSERT OR IGNORE INTO event (id, watch, received, sealed) SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM watch WHERE id = ?2 OR ?2 = 'mac')",
-            await eventRowId(secret, item.eventId), item.watch, Date.now(), await seal(key, item));
+            id, item.watch, Math.max(Date.now(), this.#given() + 1), sealed);
+    }
+
+    /** When a check last returned what is stored, in milliseconds: an event received later has not been given to Grok. */
+    #given(): number {
+        return Number(this.#meta('given') ?? Date.parse(this.#meta('lastCheck') ?? '')) || 0;
+    }
+
+    /**
+     * Keeps the last day's events, KEEP_EVENTS at most. A watch that loses events which no check has
+     * returned says so, once until the next check.
+     */
+    async #trim(secret: Uint8Array, key: CryptoKey) {
+        const given = this.#given();
+        const drop = (where: string, value: number) => this.#sql.exec(`DELETE FROM event WHERE ${where} RETURNING watch, received`, value).toArray();
+        const lost = new Set([...drop('received < ?', Date.now() - KEEP_MS), ...drop('id NOT IN (SELECT id FROM event ORDER BY received DESC, rowid DESC LIMIT ?)', KEEP_EVENTS)]
+            .filter((r: Row) => Number(r.received) > given).map((r: Row) => String(r.watch)));
+        if (lost.size) for (const w of await this.#watches(key)) if (lost.has(w.id)) await this.#keep(secret, key, dropped(w, given));
     }
 
     #meta(k: string): string | undefined {
@@ -301,13 +319,16 @@ export class Tenant extends DurableObject<Env> {
                 continue;
             }
             if (w.waiting === 'sign-in') await this.#keep(secret, key, said(w, 'started', 'agentpolyfill.watch_started', 'The user signed in and this watch is running. Only changes from now on are reported, so check the current state once if a connector can.'));
-            for (const e of (Array.isArray(r.events) ? r.events : []).slice(0, KEEP_EVENTS))
+            const events = Array.isArray(r.events) ? r.events : [];
+            if (events.length > KEEP_EVENTS) await this.#keep(secret, key, dropped(w, this.#given()));
+            for (const e of events.slice(0, KEEP_EVENTS))
                 if (e && typeof e.eventId === 'string' && typeof e.name === 'string' && typeof e.timestamp === 'string') await this.#keep(secret, key, report(w, e));
             if (r.skipped === true) await this.#keep(secret, key, skipped(w));
             const next: Watch = { ...w, waiting: undefined, cursor: typeof r.cursor === 'string' || r.cursor === null ? r.cursor : w.cursor };
             if (w.waiting || next.cursor !== w.cursor) await this.#update(key, next);
             watches.set(w.id, next);
         }
+        if (Array.isArray(body.results) && body.results.length) await this.#trim(secret, key);
         // The helper tells the user on their Mac if Grok's routine has stopped checking.
         const stalled = await this.stalled(this.#ms('ROUTINE_NOTIFY_MS', NOTIFY_MS));
         return { watches: [...watches.values()].map((w) => ({ id: w.id, server: serverUrl(w.server, this.env.DEV_ALLOW_HTTP === '1'), event: w.event, arguments: w.args, cursor: w.cursor, created: w.created, fresh: !!w.waiting })),
@@ -336,6 +357,7 @@ export class Tenant extends DurableObject<Env> {
     async checkEvents(secret: Uint8Array, poll = true) {
         const key = await aes(secret);
         await this.#touch();
+        this.#setMeta('given', String(this.#given()));
         this.#setMeta('lastCheck', new Date().toISOString());
         const errors: string[] = [];
         if (!poll) errors.push('Not polled this time: too many requests for this key. These are the events already received.');
@@ -362,9 +384,9 @@ export class Tenant extends DurableObject<Env> {
                 errors.push(`Could not poll this time: ${e instanceof Error ? e.message : String(e)}`);
             }
         }
-        this.#sql.exec('DELETE FROM event WHERE received < ?', Date.now() - KEEP_MS);
-        this.#sql.exec('DELETE FROM event WHERE id NOT IN (SELECT id FROM event ORDER BY received DESC LIMIT ?)', KEEP_EVENTS);
+        await this.#trim(secret, key);
         const rows = this.#sql.exec('SELECT sealed FROM event ORDER BY received, rowid').toArray();
+        this.#setMeta('given', String(Date.now()));
         const events = await Promise.all(rows.map((r: Row) => unseal<Reported>(key, String(r.sealed))));
         return { events, ...(errors.length ? { errors } : {}) };
     }
@@ -382,7 +404,7 @@ export class Tenant extends DurableObject<Env> {
             let cursor = w.cursor;
             for (let pages = 0, got = 0; pages < MAX_PAGES; pages++) {
                 const sent = cursor;
-                const r = await c.poll({ name: w.event, arguments: w.args, cursor: sent }, headers).catch(async (e) => {
+                const r = await c.poll({ name: w.event, arguments: w.args, cursor: sent, maxEvents: share - got }, headers).catch(async (e) => {
                     // The server's headers changed: read them again with the next check.
                     if (e instanceof RpcError && e.code === EventsError.HeaderMismatch) await this.#update(key, { ...w, cursor: sent, headers: undefined });
                     throw e;
@@ -453,6 +475,8 @@ function report(w: Watch, e: { eventId: string; name: string; timestamp: string;
 }
 
 const skipped = (w: Watch) => said(w, `skipped:${new Date().toISOString()}`, 'agentpolyfill.events_skipped', 'Some events were missed: the server no longer had everything since the last check.');
+
+const dropped = (w: Watch, since: number) => said(w, `dropped:${since}`, 'agentpolyfill.events_skipped', `Some events were missed: only the last ${KEEP_EVENTS} events of the last day are kept until they are asked for.`);
 
 // What the hub itself has to say about a watch, told apart by its "agentpolyfill." event name.
 function said(w: Watch, id: string, event: string, text: string): Reported {

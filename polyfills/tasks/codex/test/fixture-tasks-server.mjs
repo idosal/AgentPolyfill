@@ -91,6 +91,7 @@ function create(tool, args) {
     if (tool === 'ask') later(() => {
         const field = { type: 'string', title: 'Your name' };
         if (process.env.FIXTURE_PATTERN_FORM === '1') field.pattern = '^[A-Z]+$';
+        if (process.env.FIXTURE_FORMAT) field.format = process.env.FIXTURE_FORMAT;
         const requestedSchema = { type: 'object', properties: { name: field }, required: ['name'] };
         set(t, 'input_required', { inputRequests: { [`k${++t.keyN}`]: {
             method: 'elicitation/create', params: { mode: 'form', message: 'What is your name?', requestedSchema }

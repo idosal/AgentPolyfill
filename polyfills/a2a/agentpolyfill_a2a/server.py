@@ -23,7 +23,7 @@ from .grok import GrokConnector
 
 REV = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
-INFO = {"name": "agentpolyfill-a2a", "version": "0.2.0"}
+INFO = {"name": "agentpolyfill-a2a", "version": "0.2.1"}
 CAPS = {"tools": {}, "extensions": {EXT: {}}}
 TOOL = {
     "name": "delegate",
@@ -52,6 +52,8 @@ class Adapter:
                 handle TEXT, question TEXT, PRIMARY KEY(handle, question));
             CREATE TABLE IF NOT EXISTS unconfirmed (
                 handle TEXT, question TEXT, PRIMARY KEY(handle, question));
+            CREATE TABLE IF NOT EXISTS reported (
+                handle TEXT PRIMARY KEY, updated TEXT NOT NULL);
         """)
 
         self.foreground = Foreground(self) if antigravity else None
@@ -86,7 +88,30 @@ class Adapter:
         }
         with self.db:
             self.db.execute("INSERT INTO tasks VALUES (:handle,:endpoint,:remote,:context,:created)", record)
-        return {**snapshot(task, record, self.agent.structured), "resultType": "task"}
+        return {**self.report(task, record), "resultType": "task"}
+
+    def report(self, task, record):
+        """The task for the Tasks client, which ignores an answer older than the last one it was given.
+
+        An agent's clock can be behind this computer's, and a status can leave its timestamp out, so
+        lastUpdatedAt never goes back for a handle, across restarts too.
+        """
+        view = snapshot(task, record, self.agent.structured)
+        # One fixed-width UTC form, so that the text sorts by time.
+        updated = max(
+            datetime.fromisoformat(at).astimezone(UTC).isoformat(timespec="microseconds")
+            for at in (record["created"], view["lastUpdatedAt"])
+        )
+        with self.db:
+            self.db.execute(
+                "INSERT INTO reported VALUES (?,?) ON CONFLICT(handle) DO UPDATE "
+                "SET updated=excluded.updated WHERE excluded.updated > reported.updated",
+                (record["handle"], updated),
+            )
+            (view["lastUpdatedAt"],) = self.db.execute(
+                "SELECT updated FROM reported WHERE handle=?", (record["handle"],)
+            ).fetchone()
+        return view
 
     async def update(self, record, responses, *, reject_replay=False):
         if not isinstance(responses, dict):
@@ -202,7 +227,7 @@ class Adapter:
         record = self.task_record(params.get("taskId"))
         if method == "tasks/get":
             task = await self.agent.get(record["remote"])
-            return snapshot(task, record, self.agent.structured)
+            return self.report(task, record)
         if method == "tasks/update":
             return await self.update(record, params.get("inputResponses"))
         await self.agent.cancel(record["remote"])

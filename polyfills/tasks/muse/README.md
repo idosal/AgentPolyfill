@@ -1,6 +1,6 @@
 # MCP Tasks for Muse Code
 
-Version 0.1.5 discovers user connections and servers shipped by enabled native plugins in Muse Code 1.4.25. A plugin publisher appears as `plugin:<plugin-id>:<server-id>`. Discovery grants no permission to run a job. To enable specific tools, use their exact names in `sources.json` in the Tasks plugin data directory.
+Version 0.1.6 discovers user connections and servers shipped by enabled native plugins in Muse Code 1.4.25. A plugin publisher appears as `plugin:<plugin-id>:<server-id>`. Discovery grants no permission to run a job. To enable specific tools, use their exact names in `sources.json` in the Tasks plugin data directory.
 
 ```json
 {
@@ -46,7 +46,9 @@ The copy starts automatically and serves the publisher tools listed by its owner
 The copy needs no entries in `sources.json`. Muse applies its usual tool approval to
 `run_task`. Call it once for a job, then use the session handle to check or cancel it.
 
-For a text question, type the displayed reply prefix and your answer.
+For a text question, type the displayed reply prefix and your answer. If the
+field asks for an email address, a URI, a date or a date and time, the question
+says so.
 When a job asks you to choose from a list, Muse can show the publisher’s question
 and options in chat. Choose an option to send its original value to that job.
 The copy checks the question again before sending your answer. If delivery is

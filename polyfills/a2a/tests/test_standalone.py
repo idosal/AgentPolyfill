@@ -73,6 +73,23 @@ class ForegroundTest(unittest.IsolatedAsyncioTestCase):
             "tools/call", {"_meta": meta, "name": "delegate", "arguments": {"message": message}, **params}
         )
 
+    async def test_the_start_question_writes_out_what_cannot_be_seen(self):
+        async def asked(message):
+            view = await self.call(message=message)
+            return view["requestState"], view["inputRequests"]["start"]["params"]["message"]
+
+        plain = "Zo\u00eb, \u65e5\u672c \U0001fab4\nsecond line"
+        self.assertEqual((await asked(plain))[1], f"Send the following message to {URL}?\n\n{plain}")
+        points = [0x9, 0x7F, 0xA0, 0x34F, 0x200B, 0x2028, 0x2800, 0x3000, 0x3164, 0xE000, 0xFE0F, 0xFFF9, 0x1D173, 0xE0041, 0xE0100]
+        message = "".join(f"x{chr(p)}" for p in points)
+        token, question = await asked(message)
+        self.assertTrue(question.endswith("\n\n" + "".join(f"x\\u{{{p:x}}}" for p in points)), ascii(question))
+        self.assertIn("could not see are written as", question)
+        # What is sent is the message itself.
+        await self.call(message=message, requestState=token,
+                        inputResponses={"start": {"action": "accept", "content": {"send": True}}})
+        self.assertEqual(self.remote.messages[-1]["parts"][0]["text"], message)
+
     async def test_decline_replay_owner_and_artifact(self):
         token = (await self.call())["requestState"]
 
@@ -223,6 +240,9 @@ class ApprovalHookTest(unittest.TestCase):
                     "name": f"mcp_swatch_{name}", "args": {"delegation": "opaque", "destination": URL, **more}}})
                 self.assertTrue(card["reason"].replace("\n", "").isprintable(), ascii(card["reason"]))
                 self.assertIn("Pay 10\\u202e00\\u200b \\udb40\\udc41", card["reason"])
+            spaces = run("check", {"conversationId": "owner", "toolCall": {"name": f"mcp_swatch_{tool}", "args": {
+                **args, "message": "a\u00a0b\u3000c\ue000d\u2800e f"}}})
+            self.assertIn("a\\u00a0b\\u3000c\\ue000d\\u2800e f", spaces["reason"])
 
             self.assertFalse(redeem(args).get("ok"))
             self.assertFalse(redeem({**approved(), "message": "different"}).get("ok"))

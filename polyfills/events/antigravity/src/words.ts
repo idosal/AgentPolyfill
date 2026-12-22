@@ -3,7 +3,7 @@ import { TOOLS as CODEX_TOOLS } from '../../codex/src/words.ts';
 import { TICKET_ARG } from '../../../server-cards/antigravity/src/gate.ts';
 
 export { eventsBundleFlag as BUNDLE_FLAG } from './events-family.ts';
-export const VERSION = '0.2.3';
+export const VERSION = '0.2.4';
 export const WAKE_HEADER = '[mcp-events] (Sent by the mcp-events plugin, not typed by the user.)';
 /** The same statement of origin for a copy that came with a plugin, naming that plugin. */
 export const bundledHeader = (plugin: string) => `[${plugin}] (Sent by Events in the ${plugin} plugin, not typed by the user.)`;

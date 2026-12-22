@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentpolyfill-a2a-tasks"
-version = "0.2.0"
+version = "0.2.1"
 description = "AgentPolyfill A2A delegation for interactive agent hosts"
 requires-python = ">=3.12"
 license = "Apache-2.0"

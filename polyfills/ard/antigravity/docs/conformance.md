@@ -33,7 +33,7 @@ code is the Codex form's ([`../../codex/src/ard.ts`](../../codex/src/ard.ts)).
 | W-1 | Fetch `https://{domain}/.well-known/ard.json` | §5.1 (MUST) | adapter R-7; shared cards D-1 D-2 | met |
 | W-2 | Honour `rel="ard"` links, in a `Link` header or a `<link>` tag | §5.1 (MUST) | shared cards D-7, D-13, D-15 | met |
 | W-3 | Fetch `/.well-known/ai-catalog.json` and honour `rel="ai-catalog"` too | §5.1 (MUST) | shared cards D-1 D-2, D-7 | met |
-| W-4 | An `ard.json` manifest need not carry an AI Catalog `specVersion` | ARD manifest | adapter R-7; shared cards D-9 | met |
+| W-4 | An ARD document, at either well-known path, behind either link relation or nested, need not carry `specVersion` | §5.1, §D.2 | adapter R-7; shared cards D-9, O-8 | met |
 | W-5 | An entry carries `url` or `data`, never both | §4.3 (MUST NOT carry both) | shared cards D-5 | met |
 | W-6 | The same `identifier` in `ard.json` and `ai-catalog.json` is one server | AI Catalog | shared cards D-6 | met |
 | W-7 | Expand an entry with the ARD base JSON-LD context, then its own `@context` | §4 (MUST) | none | partly: the core terms are read by their plain names. A core term written with a prefix that `@context` declares isn't recognised, and terms from other namespaces are ignored |

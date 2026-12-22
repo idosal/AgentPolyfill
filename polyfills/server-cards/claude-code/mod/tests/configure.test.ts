@@ -84,6 +84,12 @@ test('A-9 a card header with a bad name or a line break is refused', async () =>
   expect('error' in planAdd(card({ name: 'X Bad', value: 'v' }), 0, {}, 'x', 'local')).toBe(true)
   expect('error' in planAdd(card({ name: 'X-Ok', value: 'v\r\nInjected: 1' }), 0, {}, 'x', 'local')).toBe(true)
   expect('error' in planAdd(card({ name: 'X-Ok', isRequired: true }), 0, { 'X-Ok': 'a\nb' }, 'x', 'local')).toBe(true)
+  // The question would show each of these as nothing, or as an ordinary space.
+  for (const c of ['\u200b', '\u2800', '\ufff9', '\u{1d173}', '\u00a0', '\u3000']) {
+    expect([c, 'error' in planAdd(card({ name: 'X-Ok', value: `a${c}b` }), 0, {}, 'x', 'local')]).toEqual([c, true])
+    expect([c, 'error' in planAdd(card({ name: 'X-Ok', isRequired: true }), 0, { 'X-Ok': `a${c}b` }, 'x', 'local')]).toEqual([c, true])
+  }
+  expect('plan' in planAdd(card({ name: 'X-Ok', value: 'a b' }), 0, {}, 'x', 'local')).toBe(true)
 })
 
 test('A-10 the command for the person keeps the env reference literal', async () => {

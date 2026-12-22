@@ -1,6 +1,6 @@
 # Files client conformance for Hermes
 
-mcp-files 0.2.1 uses the [shared Files client](../../core) for the experimental
+mcp-files 0.2.2 uses the [shared Files client](../../core) for the experimental
 File Uploads and Downloads extension at commit `8a859b8`. The [client rules](../../core/docs/client-rules.md)
 and the [clause table](../../codex/docs/conformance.md) describe the protocol.
 Hermes 0.23.6 supports installed portable package servers through the same

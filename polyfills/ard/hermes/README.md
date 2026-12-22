@@ -64,7 +64,7 @@ validation, input and presentation modules as the Codex forms, plus ARD's
 existing `registry.ts` and `urls.ts`. It has no model-provider secrets in its
 environment and reads no Hermes credential files.
 
-Domain discovery honors ARD manifests that omit `specVersion`. A registry
+Domain discovery honors ARD manifests and AI Catalogs that omit `specVersion`. A registry
 domain may publish registry entries in its catalogs; those public GETs send
 no query, so the approval can name the final search endpoint. Base URLs get
 `/search` appended. Referral URLs are complete endpoints and never get

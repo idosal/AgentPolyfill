@@ -166,6 +166,9 @@ class ProfileQuestionsAndHelper(unittest.TestCase):
 
     def test_question_text_is_whole_and_shows_no_hidden_characters(self):
         self.assertNotIn("\u202e", _servers.shown("a\u202eb\u200bc\x1b[2J"))
+        for hidden in "\u034f\u115f\u180b\u2800\u3164\ufe0f\ufff9\ue000\U000e0041\U000e0100":
+            self.assertEqual(_servers.shown(f"pay{hidden}10"), "pay\ufffd10", hex(ord(hidden)))
+        self.assertEqual(_servers.shown("na\u00efve \u65e5\u672c\n\t\U0001f600"), "na\u00efve \u65e5\u672c\n\t\U0001f600")
         with self.assertRaises(ValueError):
             _servers.shown("x" * 5000)
 

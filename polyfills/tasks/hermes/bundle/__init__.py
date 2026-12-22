@@ -92,7 +92,8 @@ def task_decision(question, args, typed, command, slash_choice, form):
     if kind == "input":
         field = question.get("textField")
         if form is not None:
-            hint = ("Enter your answer to send it." if field else
+            takes = question.get("textFormat")
+            hint = ("Enter your answer to send it." + (f" It has to be {takes}." if takes else "") if field else
                     "Enter a JSON object matching these fields to send your answer.\n" + json.dumps(question["schema"]))
             value = form_answer(form, message + "\n\n" + hint, None)
             if not value:  # Hermes also submits an empty string when a field is skipped.

@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
-import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -82,7 +82,8 @@ function plugin(files = { [claude]: manifest }, marketplace) {
     stampSources()
     return spawnSync(process.execPath, [SCRIPT, '--from', offerSource, ...args], { cwd: dir, encoding: 'utf8' })
   }
-  return { root, dir, run, json: file => json(join(dir, file)), read: file => read(join(dir, file)) }
+  return { root, dir, run, json: file => json(join(dir, file)), read: file => read(join(dir, file)),
+    existing: file => existsSync(join(dir, file)) ? json(join(dir, file)) : undefined }
 }
 function ok(ran) {
   assert.equal(ran.status, 0, ran.stderr + ran.stdout)
@@ -98,6 +99,17 @@ function fails(p, args, message) {
   const ran = p.run(...args)
   assert.equal(ran.status, 1, ran.stdout)
   assert.match(ran.stderr + ran.stdout, message)
+  assert.deepEqual(snapshot(p.root), before)
+}
+/** Old hints are the author's to renew. A check and an update say so, and pass. */
+function hintsOutOfDate(p, why = /your MCP servers changed since --auto looked at them/) {
+  const before = snapshot(p.root)
+  for (const args of [['--check'], []]) {
+    const output = ok(p.run('--from', REPO, ...args))
+    assert.match(output, why)
+    assert.match(output, /To look at the servers again, run:\n\n    node add-polyfill\.cjs --auto /)
+    assert.match(output, args.length ? /Everything matches/ : /Nothing changed/)
+  }
   assert.deepEqual(snapshot(p.root), before)
 }
 function onPath(command) {
@@ -235,10 +247,37 @@ test('Claude Code moves inline hooks into a hooks file with its module, and remo
   ok(p.run(...from, '--remove', 'all'))
   assert.deepEqual(p.json(claude).hooks, { ...events, Stop: events.SessionStart })
   assert.equal(existsSync(join(p.dir, 'hooks')), false)
-  // A list of hook files is the author's arrangement.
-  const listed = plugin({ [claude]: { ...manifest, hooks: ['./a.json'] }, 'a.json': { hooks: events } })
-  assert.match(ok(listed.run('events')), /"modules": \["\.\/offer-polyfill\.ts"\]/)
-  assert.deepEqual(listed.json(claude).hooks, ['./a.json'])
+})
+
+test('Claude Code gets its module through a hook file of its own beside the files plugin.json lists', () => {
+  const events = { SessionStart: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }
+  const from = ['--from', bundleSource().source]
+  const module = ['../vendor/events/hooks/bundled.ts']
+  for (const other of [{}, { [codex]: manifest }]) {
+    const p = plugin({ [claude]: { ...manifest, hooks: ['./a.json'] }, 'a.json': { hooks: events }, ...other })
+    const before = contents(p.dir)
+    const output = ok(p.run(...from, 'events@claude-code'))
+    assert.doesNotMatch(output, /inline|Move them/)
+    assert.deepEqual(p.json(claude).hooks, ['./a.json', './hooks/claude-polyfills.json'])
+    assert.deepEqual(p.json('hooks/claude-polyfills.json'), { modules: module })
+    checkedAgain(p, from)
+    if (onPath('claude')) {
+      const checked = hostRun('claude', ['plugin', 'validate', '.'], p.dir)
+      assert.match(checked.stdout, /modules: vendor\/events\/hooks\/bundled\.ts/)
+    }
+    ok(p.run(...from, '--remove', 'all'))
+    assert.deepEqual(contents(p.dir), before)
+  }
+  // Claude Code allows modules in one file, so a module the plugin already names is the one to extend.
+  for (const hooks of [['./a.json'], './a.json']) {
+    const own = plugin({ [claude]: { ...manifest, hooks }, 'a.json': { hooks: events }, 'hooks/hooks.json': { modules: ['./mine.ts'] }, 'hooks/mine.ts': '' })
+    const ran = ok(own.run(...from, 'events'))
+    assert.match(ran, /Your plugin already has a hooks module \(hooks\/mine\.ts\)/)
+    assert.match(ran, /events bundled.*It starts working once the step below is done\./)
+    assert.deepEqual(own.json(claude).hooks, hooks)
+  }
+  const taken = plugin({ [claude]: { ...manifest, hooks: ['./a.json'] }, 'a.json': { hooks: events }, 'hooks/claude-polyfills.json': { hooks: events } })
+  fails(taken, [...from, 'events'], /hooks\/claude-polyfills\.json is in use, and plugin\.json does not name it/)
 })
 
 test('the marketplace that lists the plugin gets the allowlist entry', () => {
@@ -396,6 +435,7 @@ test('Codex accepts an inline MCP server map', () => {
 
 test('Codex keeps the servers of a list with no mcpServers object', () => {
   const p = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
+  const start = contents(p.dir)
   const from = ['--from', bundleSource().source]
   ok(p.run(...from, 'events'))
   // Codex ignores the servers beside an mcpServers object, so the author's go inside it.
@@ -405,10 +445,12 @@ test('Codex keeps the servers of a list with no mcpServers object', () => {
   assert.equal(Object.keys(mcpServers).length, 2)
   again(p, ...from)
   ok(p.run(...from, '--remove', 'all'))
-  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  assert.deepEqual(contents(p.dir), start)
   const offer = plugin({ [codex]: manifest, '.mcp.json': { clock: stdio } })
   ok(offer.run('--offer', 'events'))
   assert.deepEqual(offer.json('.mcp.json').mcpServers.clock.args, ['./offer-polyfill.mjs', '--', stdio.command, ...stdio.args])
+  ok(offer.run('--remove', 'all'))
+  assert.deepEqual(contents(offer.dir), start)
   // The list Claude Code reads stays as the author wrote it.
   const dual = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': { clock: stdio } })
   const before = contents(dual.dir)
@@ -512,7 +554,18 @@ test('a refresh repairs a Codex list whose servers an earlier version left besid
   assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers), ['clock', 'acme-deploys-skills'])
   checkedAgain(p, from)
   ok(p.run(...from, '--remove', 'all'))
-  assert.deepEqual(p.json('.mcp.json'), mcp({ clock: stdio }))
+  assert.deepEqual(p.json('.mcp.json'), { clock: stdio })
+  // Codex's own copy of a list Claude Code reads too gets its paths in the same run.
+  const rooted = { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/server.mjs'] }
+  const dual = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': { clock: rooted } })
+  ok(dual.run(...from, 'skills@codex'))
+  const list = '.codex-plugin/mcp-servers.json'
+  const { clock, ...added } = dual.json(list).mcpServers
+  write(join(dual.dir, list), { clock: rooted, mcpServers: added })
+  ok(dual.run(...from))
+  assert.deepEqual(dual.json(list).mcpServers, { clock, ...added })
+  assert.deepEqual(clock, { command: 'node', args: ['./server.mjs'], cwd: '.' })
+  checkedAgain(dual, from)
   // Servers the author put inside the object make the arrangement theirs.
   const mixed = legacy({ other: stdio })
   const before = read(join(mixed.dir, '.mcp.json'))
@@ -4514,7 +4567,7 @@ test('--source-only follows local TS constants, root variables and SDK aliases a
   again(p, ...args)
   ok(p.run('--from', REPO, '--check'))
   write(join(p.dir, 'src/info.ts'), 'export const features = {}')
-  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  hintsOutOfDate(p)
   const update = p.run(...args)
   assert.match(ok(update), /demo: apps \(source\)/)
   assert.match(update.stderr, /kept events/)
@@ -4532,7 +4585,7 @@ test('--source-only notices an import that appears after the first scan and reje
   assert.doesNotMatch(first.stdout, /files bundled/)
   ok(p.run('--from', REPO, '--check'))
   write(join(p.dir, 'extra.mjs'), "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })")
-  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  hintsOutOfDate(p)
   assert.match(ok(p.run(...sourceArgs)), /server: events, tasks \(source\)/)
 })
 
@@ -4658,7 +4711,7 @@ test('refreshing capability evidence unwraps an upgraded publisher and respects 
   assert.equal(hint[3], sha256(JSON.stringify(['docs', entry])))
   entry.args[3] = 'skills-tools'
   write(join(p.dir, '.mcp.json'), config)
-  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  hintsOutOfDate(p)
   ok(p.run(...autoArgs))
   assert.deepEqual(p.json('.mcp.json').mcpServers.docs, { ...docs, args: ['./feed.mjs', 'skills-tools'] })
   again(p, ...autoArgs)
@@ -4901,7 +4954,7 @@ test('--auto check notices local code and configuration drift without executing 
   ok(p.run(...autoArgs))
   assert.doesNotMatch(p.read('.codex-plugin/.add-polyfill.json'), /private-literal/)
   write(join(p.dir, 'feed.mjs'), source + '\n// new server version\n')
-  fails(p, ['--from', REPO, '--check'], /entry scripts changed/)
+  hintsOutOfDate(p)
   assert.equal(read(log), 'server/discover\n')
   const refresh = spawnSync(process.execPath, [SCRIPT, 'update', ...autoArgs], { cwd: p.dir, encoding: 'utf8' })
   ok(refresh)
@@ -4909,7 +4962,7 @@ test('--auto check notices local code and configuration drift without executing 
   const declared = p.json('.mcp.json')
   declared.mcpServers.feed.args[1] = 'empty'
   write(join(p.dir, '.mcp.json'), declared)
-  fails(p, ['--from', REPO, '--check'], /declarations or entry scripts changed/)
+  hintsOutOfDate(p)
   assert.equal(read(log), 'server/discover\n'.repeat(2))
   fails(p, [...autoArgs, '--prune', '--check'], /events removed/)
   ok(p.run(...autoArgs, '--prune'))
@@ -5249,4 +5302,277 @@ test('HTTP probes reject unsafe and unresolved targets before network access', a
     'https://example.org/$TOKEN', 'https://example.org/mcp#fragment', 'file:///mcp']) {
     await assert.rejects(probeServer({ url }), /Unsupported HTTP probe address/)
   }
+})
+
+/** Run the command with a file loaded first, which can stand in for a clock or stop the process. */
+function preloaded(p, code, args) {
+  const file = join(scratch, 'preload.cjs')
+  write(file, code)
+  return spawnSync(process.execPath, ['--require', file, SCRIPT, ...args], { cwd: p.dir, encoding: 'utf8' })
+}
+
+test('hints older than a week leave check and update passing, and naming a family ends the record of them', () => {
+  const clock = { command: 'node', args: ['./clock.mjs', 'empty'], cwd: '.' }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events'), clock }), 'clock.mjs': read(join(HERE, 'auto-server.mjs')) })
+  ok(p.run(...autoArgs))
+  assert.deepEqual(p.json('lib/events/bundle.json').skipServers, ['clock'])
+  assert.doesNotMatch(ok(p.run('--from', REPO, '--check')), /hints/)
+  const later = 'const now = Date.now; Date.now = () => now() + 8 * 86400000'
+  const before = snapshot(p.root)
+  for (const args of [['--check'], []]) {
+    const output = ok(preloaded(p, later, ['--from', REPO, ...args]))
+    assert.match(output, /the hints --auto left about your MCP servers are more than 7 days old/)
+  }
+  assert.deepEqual(snapshot(p.root), before)
+  // Asked to look at the servers, a check still fails until they are looked at again.
+  assert.equal(preloaded(p, later, [...autoArgs, '--check']).status, 1)
+  // An update still brings back what the copy lost.
+  write(join(p.dir, 'clock.mjs'), '// changed')
+  rmSync(join(p.dir, 'lib/events/README.md'))
+  assert.match(ok(p.run('--from', REPO)), /lib\/events\/README\.md: copied/)
+  assert.ok(existsSync(join(p.dir, 'lib/events/README.md')))
+  hintsOutOfDate(p)
+  ok(p.run('--from', REPO, 'events'))
+  assert.equal(p.json('.codex-plugin/.add-polyfill.json').bundles.events.probe, undefined)
+  assert.doesNotMatch(ok(p.run('--from', REPO, '--check')), /hints/)
+})
+
+test('an OpenCode copy stays while a module of the author\'s imports it', () => {
+  const own = `export default { id: '${manifest.name}', server: async () => ({}) }\n`
+  const wrapped = `const original = { id: '${manifest.name}', server: async () => ({}) }\nimport { withEvents as wrap } from "../vendor/events/bundled.mjs"\nexport default wrap(original, "${manifest.name}")\n`
+  const files = { 'package.json': { ...manifest, type: 'module', exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } } },
+    'dist/index.d.ts': 'export default {}\n', 'dist/index.js': own }
+  const from = ['--from', REPO, '--host', 'opencode']
+  const load = p => spawnSync(process.execPath, ['--input-type=module', '-e', 'await import("./dist/index.js")'], { cwd: p.dir, encoding: 'utf8' })
+  const p = plugin(files)
+  const before = contents(p.dir)
+  const added = ok(p.run(...from, 'events'))
+  assert.match(added, /events bundled.*It starts working once the step below is done\./)
+  assert.match(added, /If OpenCode loads \.\/dist\/index\.js for export \./)
+  assert.doesNotMatch(added, /index\.d\.ts|could not read one id/)
+  write(join(p.dir, 'dist/index.js'), wrapped)
+  assert.doesNotMatch(ok(p.run(...from)), /Left for you|step below/)
+  checkedAgain(p, from)
+  const during = snapshot(p.root)
+  const waiting = ok(p.run(...from, '--remove', 'events'))
+  assert.match(waiting, /events is still loaded from vendor\/events, so the copy stays until the step below is done\.\nNothing changed\./)
+  assert.match(waiting, /In dist\/index\.js, remove these lines:\n\n    import \{ withEvents as wrap \} from "\.\.\/vendor\/events\/bundled\.mjs"\n    export default wrap\(original, "acme-deploys"\)\n/)
+  assert.deepEqual(snapshot(p.root), during)
+  assert.equal(load(p).status, 0, load(p).stderr)
+  write(join(p.dir, 'dist/index.js'), own)
+  assert.match(ok(p.run(...from, '--remove', 'events')), /events removed\./)
+  assert.deepEqual(contents(p.dir), before)
+  // The same holds when an offer takes the copy's place, and a copy deleted by hand is named.
+  const swapped = plugin({ ...files, 'dist/index.js': wrapped })
+  ok(swapped.run(...from, 'events'))
+  assert.match(ok(swapped.run(...from, '--offer', 'events')), /Your plugin still loads the events copy\. In dist\/index\.js, remove these lines/)
+  assert.equal(load(swapped).status, 0)
+  const gone = plugin({ ...files, 'dist/index.js': wrapped })
+  ok(gone.run(...from, 'events'))
+  rmSync(join(gone.dir, 'vendor/events'), { recursive: true })
+  assert.match(ok(gone.run(...from, '--remove', 'events')), /Your plugin still imports the deleted copy\.\nIn dist\/index\.js, remove these lines/)
+})
+
+test('two OpenCode copies are wrapped by one set of lines, and leave one at a time', () => {
+  const own = `export default { id: '${manifest.name}', server: async () => ({}) }\n`
+  const p = plugin({ 'package.json': { ...manifest, type: 'module', exports: { '.': { import: './dist/index.js' } } }, 'dist/index.js': own })
+  const from = ['--from', REPO, '--host', 'opencode']
+  const load = () => spawnSync(process.execPath, ['--input-type=module', '-e',
+    'const { default: plugin } = await import("./dist/index.js"); console.log(plugin.id, typeof plugin.server)'], { cwd: p.dir, encoding: 'utf8' })
+  const follow = lines => write(join(p.dir, 'dist/index.js'), own.replace('export default', 'const original =') + lines)
+  const added = ok(p.run(...from, 'events', 'skills'))
+  const steps = [...added.matchAll(/use these lines:\n\n((?: {4}.*\n)+)/g)].map(match => match[1].replaceAll('    ', ''))
+  assert.equal(steps.length, 1, added)
+  assert.equal(steps[0].match(/^export default /gm).length, 1)
+  assert.equal(added.match(/It starts working once the step below is done\./g).length, 2, added)
+  follow(steps[0])
+  assert.equal(load().stdout, `${manifest.name} function\n`, load().stderr)
+  assert.doesNotMatch(ok(p.run(...from)), /Left for you|step below/)
+  // Taking one out keeps the other's call.
+  for (const name of ['events', 'skills']) {
+    const waiting = ok(p.run(...from, '--remove', name))
+    const gone = waiting.match(/remove (?:this line|these lines):\n\n((?: {4}.*\n)+)/)[1].split('\n').map(line => line.trim()).filter(Boolean)
+    let text = readFileSync(join(p.dir, 'dist/index.js'), 'utf8')
+    for (const line of gone) text = text.replace(line + '\n', line.startsWith('export default') ? 'export default original\n' : '')
+    const change = waiting.match(/Change this line:\n\n {4}(.*)\n\nto:\n\n {4}(.*)\n/)
+    assert.equal(Boolean(change), name === 'events', waiting)
+    if (change) text = text.replace(change[1], change[2])
+    write(join(p.dir, 'dist/index.js'), text)
+    assert.match(ok(p.run(...from, '--remove', name)), new RegExp(name + ' removed\\.'))
+    assert.equal(load().stdout, `${manifest.name} function\n`, load().stderr)
+  }
+})
+
+test('an OpenCode offer names the lines that still load it, and its module goes once they are out', () => {
+  const tui = 'export default { id: "acme", setup(context) {\n} }\n'
+  const loads = "import { offerPolyfills } from '../offer-polyfill.mjs'\nexport default { id: 'acme', setup(context) {\n  void offerPolyfills(context)\n} }\n"
+  const files = { 'package.json': { ...manifest, exports: { '.': './server.js', './tui': './src/tui.js' }, files: ['src', 'server.js'] },
+    'server.js': `export default { id: '${manifest.name}' }\n`, 'src/tui.js': tui }
+  const step = /Your plugin still loads offer-polyfill\.mjs, which offers nothing now\. In src\/tui\.js, remove these lines:\n\n    import \{ offerPolyfills \} from '\.\.\/offer-polyfill\.mjs'\n    void offerPolyfills\(context\)\n/
+  for (const swap of [false, true]) {
+    const p = plugin(files)
+    const before = contents(p.dir)
+    ok(p.run('events@opencode', '--offer'))
+    write(join(p.dir, 'src/tui.js'), loads)
+    if (swap) assert.match(ok(p.run('--from', REPO, 'events@opencode')), step)
+    const output = ok(p.run('--remove', 'all', '--host', 'opencode'))
+    assert.match(output, step)
+    assert.ok(existsSync(join(p.dir, 'offer-polyfill.mjs')))
+    write(join(p.dir, 'src/tui.js'), tui)
+    assert.match(ok(p.run('--remove', 'all', '--host', 'opencode')), /offer-polyfill\.mjs: removed the unused offer module/)
+    assert.deepEqual(contents(p.dir), before)
+  }
+})
+
+const lockOf = p => join(realpathSync(tmpdir()), `agentpolyfill-${process.getuid?.() ?? ''}-${sha256(realpathSync(p.dir)).slice(0, 32)}.lock`)
+
+test('two runs in one plugin follow each other, and both are kept', async () => {
+  for (let i = 0; i < 3; i++) {
+    const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+    const codes = await Promise.all(['events', 'tasks'].map(async form => {
+      const child = spawn(process.execPath, [SCRIPT, form, '--from', REPO], { cwd: p.dir, stdio: 'ignore' })
+      return (await once(child, 'close'))[0]
+    }))
+    assert.deepEqual(codes, [0, 0])
+    assert.deepEqual(Object.keys(p.json('.mcp.json').mcpServers).sort(), ['acme-deploys-events', 'acme-deploys-tasks', 'clock'])
+    assert.deepEqual(Object.keys(p.json('.codex-plugin/.add-polyfill.json').bundles).sort(), ['events', 'tasks'])
+    assert.equal(existsSync(lockOf(p)), false)
+  }
+})
+
+test('a run waits for the one before it, says so when that takes long, and takes over from one that is gone', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const lock = lockOf(p)
+  // Each look at the clock is a second later, so the wait is over at once.
+  const fast = 'const now = Date.now; let n = 0; Date.now = () => now() + 1000 * n++'
+  const before = snapshot(p.root)
+  try {
+    write(lock, process.pid + ' other')
+    const busy = preloaded(p, fast, ['events', '--from', REPO])
+    assert.equal(busy.status, 1)
+    assert.match(busy.stderr, new RegExp(`Waiting for another run in this plugin to finish\\.\\n.*Another run of this command is still working on this plugin \\(process ${process.pid}\\)\\. Wait for it to finish`))
+    assert.equal(read(lock), process.pid + ' other')
+    assert.deepEqual(snapshot(p.root), before)
+    // Reading needs no lock.
+    ok(p.run('--list'))
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    write(lock, gone + ' other')
+    ok(p.run('events', '--from', REPO))
+    assert.equal(existsSync(lock), false)
+    // A process number that now belongs to another program holds nothing.
+    write(lock, process.pid + ' other')
+    const old = new Date(Date.now() - 120000)
+    utimesSync(lock, old, old)
+    ok(p.run('tasks', '--from', REPO))
+    assert.equal(existsSync(lock), false)
+    fails(p, ['nope', '--from', REPO], /Unknown polyfill/)
+    assert.equal(existsSync(lock), false)
+  } finally { rmSync(lock, { force: true }) }
+})
+
+test('a run killed at any file change is undone by the next, which then finishes', { skip: process.platform === 'win32' }, () => {
+  const files = { [claude]: manifest, [codex]: { ...manifest, mcpServers: './.mcp.json' }, '.mcp.json': mcp({ clock: stdio }), 'hooks/hooks.json': { hooks: {} } }
+  const stop = at => `const fs = require('node:fs'); let n = 0
+    for (const name of ['renameSync', 'unlinkSync', 'writeFileSync']) { const real = fs[name]
+      fs[name] = (file, ...rest) => { if (!String(file).endsWith('.lock') && ++n === ${at}) process.kill(process.pid, 'SIGKILL'); return real(file, ...rest) } }
+    process.on('exit', () => fs.writeSync(2, 'changes ' + n))`
+  const add = ['server-cards', '--from', REPO]
+  const remove = ['--remove', 'all', '--from', REPO]
+  const whole = plugin(files)
+  const start = contents(whole.dir)
+  const count = args => Number(/changes (\d+)/.exec(preloaded(whole, stop(0), args).stderr)[1])
+  const steps = count(add)
+  const finished = contents(whole.dir)
+  const removal = count(remove)
+  assert.deepEqual(contents(whole.dir), start)
+  let undone = 0
+  function interrupted(args, at, from, to) {
+    const p = plugin(files)
+    if (from !== start) ok(p.run(...add))
+    assert.equal(preloaded(p, stop(at), args).signal, 'SIGKILL')
+    // Whatever a manifest names is there.
+    for (const file of [p.existing(codex)?.mcpServers, p.existing(claude)?.hooks]) assert.ok(!file || existsSync(join(p.dir, file)), file)
+    const state = existsSync(join(p.dir, '.add-polyfill-run.json')) || existsSync(join(p.dir, '.add-polyfill-run-done.json'))
+    if (state) fails(p, ['--check', '--from', REPO], /An earlier run was stopped while it changed files here/)
+    const next = p.run(...args)
+    ok(next)
+    if (/An earlier run was stopped while it changed files\..* back as/.test(next.stderr)) undone++
+    assert.deepEqual(contents(p.dir), to)
+  }
+  for (let at = 1; at <= steps; at += 3) interrupted(add, at, start, finished)
+  for (let at = 2; at <= removal; at += 3) interrupted(remove, at, finished, start)
+  assert.ok(undone > 5, String(undone))
+})
+
+test('a file edited after a killed run is kept, with the earlier version named', { skip: process.platform === 'win32' }, () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const kill = "const fs = require('node:fs'); const real = fs.renameSync; fs.renameSync = (from, to) => { if (to.endsWith('done.json')) process.kill(process.pid, 'SIGKILL'); return real(from, to) }"
+  assert.equal(preloaded(p, kill, ['server-cards', '--from', REPO]).signal, 'SIGKILL')
+  const edited = { ...p.json('.mcp.json'), note: 'mine' }
+  write(join(p.dir, '.mcp.json'), edited)
+  const next = p.run('--from', REPO, 'server-cards')
+  const saved = /\.mcp\.json was edited after an earlier run was stopped, so it was left as it is\. (\S+\.original) holds the version from before that run/.exec(next.stderr)?.[1]
+  assert.ok(saved, next.stderr)
+  assert.deepEqual(p.json(saved), mcp({ clock: stdio }))
+  assert.equal(p.json('.mcp.json').note, 'mine')
+  // A journal names only files of this plugin.
+  const outside = join(scratch, 'outside.txt')
+  write(outside, 'theirs')
+  write(join(p.dir, '.add-polyfill-run.json'), { files: [{ file: relative(p.dir, outside), original: relative(p.dir, outside), temp: relative(p.dir, join(scratch, '.add-polyfill-' + '0'.repeat(36))), before: false, next: sha256('theirs') }] })
+  p.run('--from', REPO)
+  assert.equal(read(outside), 'theirs')
+  assert.equal(existsSync(join(p.dir, '.add-polyfill-run.json')), false)
+})
+
+test('files the command cannot read or change are named in plain words', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  const locked = (name, mode, message) => {
+    const file = join(p.dir, name)
+    const { mode: was } = statSync(file)
+    chmodSync(file, mode)
+    try {
+      const ran = p.run('server-cards', '--from', REPO)
+      assert.equal(ran.status, 1)
+      assert.match(ran.stderr, message)
+      assert.doesNotMatch(ran.stderr, /EACCES|ENOENT/)
+    } finally { chmodSync(file, was) }
+  }
+  const before = contents(p.dir)
+  locked(codex, 0o000, /No permission to read \.codex-plugin\/plugin\.json\./)
+  locked('.mcp.json', 0o444, /No permission to change \.mcp\.json\./)
+  locked('.codex-plugin', 0o555, /No permission to change \.codex-plugin\./)
+  locked('.', 0o555, /No permission to change this folder\./)
+  assert.deepEqual(contents(p.dir), before)
+  fails(p, ['--capabilities', 'missing.json'], /: There is no missing\.json\. Nothing was changed\.\n$/)
+  write(join(p.dir, 'bad.json'), '{')
+  fails(p, ['--capabilities', 'bad.json'], /bad\.json is not valid JSON/)
+})
+
+test('the size of a large copy is printed before it is written, and the guide gives the sizes of the others', () => {
+  const p = plugin(ownerFiles.pi)
+  const size = /^Pi: the apps copy in vendor\/apps takes about (\d+) MiB/m
+  const first = ok(p.run('--from', REPO, 'apps'))
+  assert.match(first, size)
+  assert.ok(first.search(size) < first.indexOf('apps bundled'))
+  assert.doesNotMatch(ok(p.run('--from', REPO)), size)
+  assert.doesNotMatch(ok(plugin(ownerFiles.pi).run('--from', REPO, 'events')), /takes about/)
+  const sizes = new Map()
+  for (const family of readdirSync(join(REPO, 'polyfills'))) {
+    for (const host of readdirSync(join(REPO, 'polyfills', family), { withFileTypes: true })) {
+      const file = join(REPO, 'polyfills', family, host.name, 'bundle-manifest.json')
+      if (!host.isDirectory() || !existsSync(file)) continue
+      // Between a version change and its release, the sizes of the downloads are not known.
+      if (json(file).files.some(item => item.url && item.sha256 === null)) continue
+      const total = json(file).files.reduce((sum, item) => sum + (item.size ?? statSync(join(dirname(file), item.from)).size), 0)
+      sizes.set(family + '@' + host.name, total / 1024)
+    }
+  }
+  const guide = read(join(REPO, 'site/guide/plugin-authors.md')).replace(/\s+/g, ' ')
+  const [, low, high, pi, claudeCode] = /take about (\d+) KiB to ([\d.]+) MiB each, except for Apps: about (\d+) MiB on Pi and about (\d+) MiB on Claude Code/.exec(guide)
+  const near = (value, said) => assert.ok(Math.abs(value - said) <= said * 0.1, `${value} is not about ${said}`)
+  near(sizes.get('apps@pi') / 1024, Number(pi))
+  if (sizes.has('apps@claude-code')) near(sizes.get('apps@claude-code') / 1024, Number(claudeCode))
+  const others = [...sizes].filter(([name]) => !name.startsWith('apps@')).map(([, size]) => size)
+  near(Math.min(...others), Number(low))
+  near(Math.max(...others) / 1024, Number(high))
 })

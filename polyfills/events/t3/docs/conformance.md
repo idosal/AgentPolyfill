@@ -1,6 +1,6 @@
 # SEP-3415 client conformance, in T3 Code
 
-How this client (mcp-events for T3 Code, 0.1.2; 0.1.0 was checked in T3 Code 0.1.11
+How this client (mcp-events for T3 Code, 0.1.3; 0.1.0 was checked in T3 Code 0.1.11
 with Codex 0.172.0) stands against the **Final** text of SEP-3415
 (`seps/3415-events-extension.md` in `modelcontextprotocol/modelcontextprotocol`,
 as fetched on 24 November 2026), the same revision as the other forms.
@@ -64,7 +64,7 @@ the shared client in-process, named to the server as this form names it;
 the watcher it starts and a stand-in `t3`. Running the suite means running a
 checkout of code this repository doesn't hold; neither has been run. The
 shared client this form bundles passes the four scenarios in the Codex and Pi
-forms ([Pi's results](../../pi/docs/conformance.md#the-upstream-conformance-suite)).
+forms ([Pi's results](../../pi/docs/conformance.md#protocol-limits)).
 
 To run them, from a checkout of the suite at that commit with its
 dependencies installed (`npm ci`), and this folder ready (`npm ci` here, in

@@ -132,7 +132,7 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
                 if (!release) return asPiResult({ text: 'Another window is handling tasks for this session.', isError: true });
                 const lifetime = signal ? AbortSignal.any([signal, stopped.signal]) : stopped.signal;
                 const targets = new Redactor();
-                return asPiResult(await app.call(spec.name, (args ?? {}) as Record<string, unknown>, {
+                const answer = await app.call(spec.name, (args ?? {}) as Record<string, unknown>, {
                     onResult: present(pi, context, lifetime, route, targets),
                     ask: askPi(context, lifetime), signal: lifetime, meta: {}, revision: '2026-07-28',
                     toolAllowed(label, tool) {
@@ -142,7 +142,9 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
                         return pi.getAllTools().some(t => t.name === name && t.sourceInfo.path === 'builtin:mcp' &&
                             t.namespace?.aliases?.includes(server) && t.exposure !== 'hidden') && context.tools.some(t => t.name === name);
                     },
-                }, session), targets);
+                }, session);
+                if (!lifetime.aborted) answer.delivered?.();
+                return asPiResult(answer, targets);
             },
         };
     });

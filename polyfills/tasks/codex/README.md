@@ -104,7 +104,10 @@ the stream ends, normal polling resumes. One process follows each session's
 tasks, including tasks started in another window, and another window takes over
 when that process exits. When a task finishes or needs input, any window of the
 session that you have used can wake it, and each notice is told once. A notice
-that no window could tell stays saved for the next window you use.
+that no window could tell stays saved for the next window you use. A result
+Codex has already read with `get_task_result`, and a question you have
+answered, need no wake. A window doesn't announce a question while it has that
+question's form open.
 
 Close older plugin windows before upgrading. If an older helper crashed and
 left an empty `owner.pid` or an empty `owner.pid.reclaim/` in that session's
@@ -272,6 +275,10 @@ restart. What doesn't, and what in Codex would close each:
   session, as for Events. An answer to a task's question clears that task's
   minute, so a task that finishes once it has its answer wakes the session at
   once.
+- **A text field can ask for a format:** `email`, `uri`, `date` or
+  `date-time`. An answer that isn't one isn't sent, and Codex is told what the
+  field takes. The check refuses only what plainly isn't one, so an address or
+  a URI may hold non-ASCII characters. A form with any other format is refused.
 - **A task id must be visible ASCII, up to 512 characters,** because it goes
   in an `Mcp-Name` header. The spec sets no limit; such a task is refused.
 - **The earlier form isn't accepted.** Servers that speak only the

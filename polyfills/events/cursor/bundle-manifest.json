@@ -1,13 +1,13 @@
 {
   "extension": "events",
   "host": "cursor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "lib/agentpolyfill/events",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "e01d90ea60f8bbc0ce571f7ed46d8a9efe770f3c933752ce607d0f86967977e1"
+      "sha256": "aebe34b6928c38a1df8c27eb0ba7053b35f65fc50b2455b97f58d12e7fe42b1e"
     },
     {
       "from": "LICENSE",

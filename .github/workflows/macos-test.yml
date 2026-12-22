@@ -1,0 +1,61 @@
+# The adapters' tests on macOS, several suites to a machine. Each suite's own
+# workflow runs it on Linux, with its type checks and the checks of committed
+# files; tools/macos/suites.mjs lists the suites and uses those workflows' path
+# filters to pick the ones a change needs.
+
+name: "macOS: tests"
+
+on:
+  push:
+    branches: ["**"]
+  # Pull requests from forks; a branch of this repository is checked by its
+  # pushes (see the job's `if`), so each change runs once.
+  pull_request:
+
+permissions:
+  contents: read
+
+# A new push to a branch replaces its unfinished run and covers the whole branch
+# again. Each push to main keeps its own run.
+concurrency:
+  group: macos-test-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DISABLE_TELEMETRY: "1"
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: node tools/macos/suites.mjs plan
+
+  test:
+    name: ${{ matrix.group }}
+    needs: plan
+    if: needs.plan.outputs.groups != '[]'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.groups) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+      - name: Install and test each suite
+        env:
+          SUITES: ${{ matrix.suites }}
+        run: node tools/macos/suites.mjs run $SUITES

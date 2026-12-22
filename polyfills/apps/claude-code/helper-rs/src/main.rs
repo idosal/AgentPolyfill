@@ -15,6 +15,7 @@ mod terminal;
 mod tmp;
 mod alt;
 mod input;
+mod json;
 mod page;
 mod policy;
 mod seams;

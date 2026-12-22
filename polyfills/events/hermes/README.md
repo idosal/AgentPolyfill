@@ -363,8 +363,10 @@ Hermes’s own `subscribe_event` tool.
   (`watches.json`), and `session.json`, which holds the session key itself
   (the helper needs it to wake that session after a restart);
 - `sessions/<digest>/`: the session's events, payloads included, how far
-  they were handed over, and the wake count. A session's folder is removed
-  14 days after it last stored anything, and its events are capped at 64 MB;
+  they were handed over, and the wake count. The folder is removed 14 days
+  after it last stored anything, if all its events were announced and no
+  running helper has it open. Events never announced are kept for a year. A
+  session's events are capped at 64 MB;
 - `mcp-events.log`, with known secrets taken out, and `helper-stderr.log`,
   what Node itself printed, which isn't scrubbed. Watches outlive the
 gateway: when Hermes starts again, they resume from their cursors when the
@@ -441,6 +443,9 @@ The changes for all hosts are in
   `register()`, whether it's loading in the gateway or in a short CLI command,
   so the helper starts with the first session or turn, not with the gateway.
   The change: a gateway-started hook.
+- **If the helper ends by itself** while watches are saved, it starts again
+  after a second, or at the next message or session. One that keeps ending is
+  started less and less often, every five minutes at the longest.
 - **Tool Search.** By default Hermes lists plugin tools by name only and the
   model loads them with `tool_search` / `tool_call`. This works, but
   a model may not find them there. `tools.tool_search.enabled: off` lists them

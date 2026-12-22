@@ -173,6 +173,21 @@ write. That happens when a file of the setup was edited by hand, and also when
 the run reads a newer copy than the one in your plugin. `update` and a commit
 clear both.
 
+After `add --auto`, the copies also hold hints about which of your servers
+lack a protocol. The hints stop counting after seven days, or once your
+servers change, and the copies then ask each server at startup. `check` and
+`update` print a note when that has happened, and neither fails because of
+it. `npx agentpolyfill update --auto` looks at the servers again and renews
+the hints. `check --auto` does the same look without writing, and exits 1 if
+the hints would change. Adding a polyfill by name, without `--auto`, makes it
+your own choice, and the note no longer covers it.
+
+One run at a time works on a plugin. A second one waits up to 15 seconds for
+the first and then stops without changing anything. If a run is stopped
+halfway, run the same command again: it puts the files back as they were and
+starts over. A file you edited in between is left as it is, and the command
+names the file that holds the earlier version.
+
 Each published version of the command reads the files of its own release. To
 keep the check quiet between your own updates, name a version in CI, as in
 `npx --yes agentpolyfill@<version> check`, and run `update` with the same one.
@@ -221,9 +236,11 @@ nothing and the command prints the flag to add one.
 
 A bundled copy is a folder of built files, with its licence, the notices of
 the code it includes, and a `README.md` for the person who finds it in a plugin
-they installed. The copies available now take about 84 KiB to 1.4 MiB each, except for
-Apps on Pi, which takes about 8.2 MiB including its renderer. Each file is
-checked against its published hash before anything is written.
+they installed. The copies available now take about 48 KiB to 1.4 MiB each, except for
+Apps: about 6 MiB on Pi and about 45 MiB on Claude Code, where it carries a
+helper program for each platform. The command prints the size of a copy over
+5 MiB before it writes it. Each file is checked against its published hash
+before anything is written.
 
 The tables below give the folders inside your plugin. After a change the
 command prints the host's own validator for Claude Code, Antigravity, Muse
@@ -254,7 +271,8 @@ used:
 - A second copy gets a folder such as `vendor/events-pi/`.
 - With a Codex manifest in the folder, Claude Code's modules are named in
   `hooks/claude-polyfills.json`, and `"hooks"` in the Claude Code manifest
-  points to it, because Codex reads `hooks/hooks.json` as well.
+  points to it, because Codex reads `hooks/hooks.json` as well. If `"hooks"`
+  is a list of files, the command adds that file to the list.
 - With a Claude Code or Copilot manifest beside it, Codex gets a server list
   of its own, `.codex-plugin/mcp-servers.json`, and beside Copilot its session
   hooks go in `.codex-plugin/hooks.json`.
@@ -955,8 +973,9 @@ npx agentpolyfill remove events
   record of the run. `remove all` takes out everything, and a plugin that
   had nothing but the command's changes is left as it was before.
 - A file of yours that loads the copy is not edited. The command names the
-  lines to take out of it, such as the two in your own hooks module, and
-  removes the copy on the next run.
+  lines to take out of it, such as the two in your own hooks module or the
+  import in an OpenCode plugin, and removes the copy on the next run. The
+  module of an offer is handled the same way.
 - A file in the copy that you changed is left in place, and the command says
   which.
 - The person can turn off a bundled copy, or uninstall a full polyfill.

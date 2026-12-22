@@ -132,7 +132,7 @@ where
         Ok(Err(error)) if error.to_string().contains("head took too long") => return,
         Ok(Ok(None)) => (403, json!({ "ok": false, "error": "not authorized" })),
         Ok(Ok(Some((path, body)))) => {
-            let input: Value = if body.is_empty() { json!({}) } else { serde_json::from_slice(&body).unwrap_or(json!({})) };
+            let input: Value = if body.is_empty() { json!({}) } else { crate::json::parse(&body).unwrap_or(json!({})) };
             match route(path, input).await {
                 Some(Ok(answer)) => (200, answer),
                 Some(Err(error)) => (500, json!({ "ok": false, "error": format!("{error:#}") })),

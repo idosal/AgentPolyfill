@@ -429,3 +429,98 @@ test('where one window starts all tasks of a session, a notice it cannot tell is
     assert.deepEqual(wakes, ['second']);
     assert.equal(new TaskStore(o.base, session).get('t-aaaaaa')?.announced, 'finished');
 });
+
+const asking = (id: string, keys: string[]): TaskRecord => {
+    const now = new Date().toISOString();
+    const question = { method: 'elicitation/create', params: { message: 'Name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } };
+    return { id, server: 'jobs', tool: 'ask', args: {}, taskId: 'upstream', status: 'input_required', outcome: 'open', createdAt: now, lastUpdatedAt: now,
+        startedAt: now, ttlMs: null, fingerprint: 'f', seenKeys: [...keys], answeredKeys: [], inputRequests: Object.fromEntries(keys.map(k => [k, question])), announce: 'input' };
+};
+const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
+
+test('the session is not woken for a result it has read, and is for one that never reached it', async t => {
+    const session = newThread(), wakes: string[] = [];
+    const { app, o } = connected(t, {}, { batchMs: 40, wakeGapMs: 0, wake: async (_thread, text) => { wakes.push(text); return { ok: true }; } });
+    const { store } = app.session(session);
+    store.add(finished('t-aaaaaa'));
+    store.add({ ...finished('t-bbbbbb'), outcome: 'failed', status: 'failed', result: undefined, error: { code: 1, message: 'no' } });
+    store.add(finished('t-cccccc'));
+    app.noteTurn(session, { visible: true, userStarted: true });
+    for (const task of ['t-aaaaaa', 't-bbbbbb']) (await app.call('get_task_result', { task }, ctx, session)).delivered!();
+    // Answered, but the host never handed the answer to the session.
+    assert.match((await app.call('get_task_result', { task: 't-cccccc' }, ctx, session)).text, /t-cccccc/);
+    await pause(200);
+    assert.equal(wakes.length, 1);
+    assert.match(wakes[0]!, /t-cccccc/);
+    assert.doesNotMatch(wakes[0]!, /t-aaaaaa|t-bbbbbb/);
+    const saved = new TaskStore(o.base, session);
+    assert.deepEqual(saved.all().map(x => [x.id, x.announce, x.announced]).sort(), [['t-aaaaaa', undefined, 'finished'], ['t-bbbbbb', undefined, 'finished'], ['t-cccccc', undefined, 'finished']]);
+    // Nothing is left to be told, so there is nothing to confirm.
+    assert.equal((await app.call('get_task_result', { task: 't-cccccc' }, ctx, session)).delivered, undefined);
+});
+
+for (const [name, keys, answers, told] of [
+    ['answered', ['k1'], 1, 0], ['left unanswered', ['k1'], 0, 1], ['answered in part', ['k1', 'k2'], 1, 1]
+] as const) test(`a question is not announced while its form is open, and ${name} it wakes the session ${told ? 'once afterwards' : 'no more'}`, async t => {
+    const session = newThread(), wakes: string[] = [], waiting = asking('t-aaaaaa', [...keys]);
+    const { app } = connected(t, { getTask: async () => ({ ...waiting }) as never, updateTask: async () => {} },
+        { batchMs: 20, wakeGapMs: 0, minPollMs: 60000, wake: async (_thread, text) => { wakes.push(text); return { ok: true }; } });
+    app.session(session).store.add(waiting);
+    app.noteTurn(session, { visible: true, userStarted: true });
+    let asked = 0;
+    await app.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => {
+        await pause(100);
+        assert.deepEqual(wakes, []);
+        return asked++ < answers ? { action: 'accept', content: { name: 'Ada' } } : { unavailable: 'no answer came in time' };
+    } }, session);
+    await pause(150);
+    assert.equal(wakes.length, told);
+    if (told) assert.match(wakes[0]!, /Task t-aaaaaa on jobs needs input/);
+});
+
+test('an answer retires a question whose wake was held for the next turn', async t => {
+    const session = newThread(), wakes: string[] = [], waiting = asking('t-aaaaaa', ['k1']);
+    const { app } = connected(t, { getTask: async () => ({ ...waiting }) as never, updateTask: async () => {} },
+        { batchMs: 10, wakeGapMs: 0, minPollMs: 60000, wake: async (_thread, text) => { wakes.push(text); return { ok: true }; } });
+    app.session(session).store.add(waiting);
+    app.noteTurn(session, { visible: false, userStarted: true });
+    assert.match((await app.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => ({ action: 'accept', content: { name: 'Ada' } }) }, session)).text, /Sent 1 answer/);
+    app.noteTurn(session, { visible: true, userStarted: true });
+    await pause(100);
+    assert.deepEqual(wakes, []);
+});
+
+test('a question that arrives while an answer is on its way is still announced', async t => {
+    const session = newThread(), wakes: string[] = [], waiting = asking('t-aaaaaa', ['k1']);
+    let store: TaskStore | undefined;
+    const { app } = connected(t, { getTask: async () => ({ ...waiting }) as never, updateTask: async () => {
+        store!.update('t-aaaaaa', x => { x.inputRequests = asking('t-aaaaaa', ['k2']).inputRequests; x.seenKeys.push('k2'); x.announce = 'input'; });
+    } }, { batchMs: 10, wakeGapMs: 0, minPollMs: 60000, wake: async (_thread, text) => { wakes.push(text); return { ok: true }; } });
+    ({ store } = app.session(session));
+    store.add(waiting);
+    app.noteTurn(session, { visible: true, userStarted: true });
+    await app.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => ({ action: 'accept', content: { name: 'Ada' } }) }, session);
+    await pause(100);
+    assert.equal(wakes.length, 1);
+});
+
+test('another window of the session is told of a question while one window has its form open', async t => {
+    const session = newThread(), wakes: string[] = [], waiting = asking('t-aaaaaa', ['k1']);
+    const wakeBy = (name: string): Partial<AppOptions> => ({ batchMs: 0, wakeGapMs: 0, minPollMs: 60000, wake: async () => { wakes.push(name); return { ok: true }; } });
+    const { app: first, o } = connected(t, { getTask: async () => ({ ...waiting }) as never, updateTask: async () => {} }, wakeBy('first'));
+    const second = new TaskApp({ ...o, ...wakeBy('second') });
+    t.after(() => second.stop());
+    first.session(session).store.add(waiting);
+    first.noteTurn(session, { visible: true, userStarted: true });
+    second.noteTurn(session, { visible: true });
+    await first.call('provide_task_input', { task: 't-aaaaaa' }, { ...ctx, ask: async () => {
+        for (let i = 0; i < 4; i++) {
+            first.recheck();
+            second.recheck();
+            await pause(30);
+        }
+        return { action: 'accept', content: { name: 'Ada' } };
+    } }, session);
+    await pause(50);
+    assert.deepEqual(wakes, ['second']);
+});

@@ -119,6 +119,25 @@ test('input_required: the session is woken, the person answers in Codex\'s form,
     assert.doesNotMatch(again.text, /Sent/);
 });
 
+test('an answer that misses the format a field asks for is not sent, and the note says what the field takes', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_FORMAT: 'date' } });
+    const c = await started(w);
+    const thread = newThread();
+    c.respond = choose('start');
+    const id = idOf((await c.call('start_task', { server: 'jobs', tool: 'ask' }, thread)).text)!;
+    await waitFor(() => w.wakes()[0], 10000, 'a wake');
+    const answer = (name: string) => {
+        c.respond = (p) => {
+            assert.equal((p.requestedSchema as { properties: { name: { format?: string } } }).properties.name.format, 'date');
+            return { action: 'accept', content: { name } };
+        };
+        return c.call('provide_task_input', { task: id }, thread, { trigger: 'queue' });
+    };
+    assert.match((await answer('31 March')).text, /didn't fit jobs's form, so it wasn't sent: "name" has to be a date, as 2026-03-31\./);
+    assert.equal(calls(w, 'tasks/update').length, 0);
+    assert.match((await answer('2026-03-31')).text, /Sent 1 answer/);
+});
+
 test('an empty form from the server becomes a choice the person makes', async () => {
     const w = await world();
     const c = await started(w);

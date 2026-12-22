@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openRenderer } from '../../pi/renderer.mjs';
-import { reviewMessage, viewConnection } from '../views.mjs';
+import { keyInput, reviewMessage, viewConnection } from '../views.mjs';
 import { boardWorld } from './world.ts';
 
 type Run = [string, string, string, number?];
@@ -41,7 +41,7 @@ test('the view shows the original result and updates after a reviewed call throu
     await view.input({kind: 'key', key: 'return'});
     await seen(/COUNT 1/);
     await view.focus(button('Reset'));
-    await view.input({kind: 'key', key: 'return'});
+    await view.input(keyInput({name: 'space', sequence: ' ', shift: false, ctrl: false, meta: false, option: false}));
     await seen(/DECLINED/);
     assert.deepEqual(asked, ['bump', 'reset']);
     // OpenCode refused the model-only tool: the server saw only the opening call and the bump.

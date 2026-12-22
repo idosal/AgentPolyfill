@@ -173,6 +173,21 @@ class BundledTasks(unittest.TestCase):
         self.assertEqual([r["inputResponses"] for r in calls("tasks/update")],
                          [{"k1": {"action": "accept", "content": {"name": "Rowan"}}}])
 
+    def test_a_text_question_says_which_format_it_takes(self):
+        module = self.owner("alpha").module
+        asked = []
+
+        def form(questions):
+            asked.append(questions[0]["question"])
+            return {"outcome": "submitted", "answers": {"task": "2026-03-31"}}
+
+        question = {"kind": "input", "message": "When?", "schema": {}, "textField": "when"}
+        for more in ({}, {"textFormat": "a date, as 2026-03-31"}):
+            reply = module.task_decision({**question, **more}, {"task": "t-000000"}, None, "tk", None, form)
+            self.assertEqual(reply, {"action": "accept", "content": {"when": "2026-03-31"}})
+        self.assertNotIn("has to be", asked[0])
+        self.assertIn("It has to be a date, as 2026-03-31.", asked[1].replace("\n", ""))
+
     @unittest.skipUnless(HERMES_FORMS, "requires Hermes")
     def test_bundled_model_calls_and_consent(self):
         ctx = self.owner("alpha")
@@ -320,6 +335,22 @@ class BundledTasks(unittest.TestCase):
         self.assertIn("[alpha-tasks]", text)
         self.assertIn("/alpha-tasks input", text)
         self.assertEqual(alpha.inject_message.call_args.kwargs, {"role": "user", "session_key": "session-A"})
+
+    def test_a_result_the_chat_has_read_needs_no_wake(self):
+        alpha = self.owner("alpha")
+        self.jobs(alpha)
+        self.profile["plugins"]["entries"] = {"alpha/runtime": {"allow_gateway_injection": True}}
+        alpha.ask_choice.return_value = "Approve"
+        started = self.command(alpha, 'start jobs slow {"text":"saved"}')
+        task = re.search(r"t-[0-9a-f]{6}", started)[0]
+        for _ in range(100):
+            if "done: saved" in self.command(alpha, "result " + task):
+                break
+            time.sleep(.05)
+        else:
+            self.fail("The task did not finish through polling.")
+        time.sleep(1.5)
+        alpha.inject_message.assert_not_called()
 
     def test_a_command_names_the_chat_when_a_server_asks_before_creating_the_task(self):
         alpha = self.owner("alpha")

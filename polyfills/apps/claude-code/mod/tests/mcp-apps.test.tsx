@@ -1753,6 +1753,33 @@ for (const [setting, appOnly, expected, asks] of [
   })
 }
 
+// Newer versions of Claude Code (2.1.354) know the tool and call it denied, as it is for the app and not for the model.
+// That says nothing about the person's rules, so they are asked. A denial of any other kind stands.
+const forTheApp = "mcp__vanilla__poll-stats is for its server's app, not for the model."
+for (const [what, setting, appOnly, verdict, asks] of [
+  ['only for the app', 'rules', true, { decision: 'deny', reason: forTheApp }, 1],
+  ['only for the app', 'allow', true, { decision: 'deny', reason: forTheApp }, 1],
+  ['only for the app, asked for one of Claude\'s', 'rules', false, { decision: 'deny', reason: forTheApp }, 0],
+  ['denied by a rule', 'rules', true, { decision: 'deny', reason: forTheApp, rule: 'mcp__vanilla__poll-stats' }, 0],
+  ['denied for another reason', 'allow', true, { decision: 'deny', reason: 'permission rule' }, 0],
+] as const) {
+  test(`a tool ${what}, setting ${setting}: ${asks ? 'asked, and runs on a yes' : 'refused unasked'}`, { options: { appToolCalls: setting } }, async ($, on) => {
+    on('tool.check', { tool: 'mcp__vanilla__poll-stats' }, () => verdict as never)
+    const { sent, asked, finish } = standIns(on, {
+      answer: 'Allow',
+      script: async function* () {
+        yield { type: 'request', id: 72, viewId: TOOL_USE_ID, method: 'ui/allow-tool', params: { name: 'poll-stats', arguments: {}, appOnly } }
+      },
+    })
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+    await $.tool.call({ tool: TOOL, tool_use_id: TOOL_USE_ID })
+    await settle(() => sent.some((s) => s.route === '/reply' && s.body.id === 72))
+    expect((sent.find((s) => s.route === '/reply' && s.body.id === 72)!.body.result as { allow: boolean }).allow).toBe(asks === 1)
+    expect(asked.length).toBe(asks)
+    finish()
+  })
+}
+
 // The helper the plugin carries for this machine (helper/bin/<os>-<arch>/):
 // Windows by its environment even where a Unix uname answers (Git for
 // Windows'), the rest by uname. A machine it carries none for: no helper

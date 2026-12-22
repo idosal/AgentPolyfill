@@ -13,6 +13,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 # Never the user's own Hermes: if Hermes is importable here, it reads this empty home.
 os.environ["HERMES_HOME"] = tempfile.mkdtemp(prefix="mcp-events-unit-")
@@ -237,6 +239,73 @@ class Plugin(unittest.TestCase):
         finally:
             self.mod._helper.find_node = orig
         self.assertIn("Node 20", out["error"])
+
+    def test_a_helper_that_ended_starts_again_at_the_next_message_or_session(self):
+        started = []
+        self.rt.ensure = lambda: started.append(1)
+        self.rt.has_saved_watches = lambda: True
+        self.rt.helper = SimpleNamespace(closed=True)
+        self.ctx.hooks["pre_llm_call"](user_message="hello", session_id="s1")
+        self.ctx.hooks["on_session_open"](session_id="s1")
+        time.sleep(0.2)
+        self.assertEqual(len(started), 2)
+
+    def helpers(self, stay=False):
+        """Stand-in helpers for the runtime: each ends by itself at once, but the second stays if asked to.
+        Returns those started, and the waits."""
+        started, waits, mod, rt = [], [], self.mod, self.rt
+
+        class Helper:
+            def __init__(self, *args, **kwargs):
+                self.closed = not (stay and started)
+                started.append(self)
+
+            def request(self, method, params, timeout):
+                return {}
+
+            def close(self):
+                self.closed = True
+
+        servers = {"t": {"command": "x", "args": []}}
+        rt.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        rt.wanted = lambda config=None: (servers, {})
+        rt.has_saved_watches = lambda: True
+        self.enterContext(patch.object(mod._helper, "Helper", Helper))
+        self.enterContext(patch.object(mod._helper, "find_node", lambda env=None: ("node", "")))
+        self.enterContext(patch.object(mod._servers, "check_profile", lambda home: None))
+        self.enterContext(patch.object(mod._portable, "profile_config", lambda: {"mcp_servers": servers}))
+        self.enterContext(patch.object(mod, "_launch_config", lambda server: server))
+        self.enterContext(patch.object(mod, "time", SimpleNamespace(
+            monotonic=time.monotonic, sleep=lambda s: (waits.append(s), time.sleep(0.001)))))
+        return started, waits
+
+    def test_a_helper_that_ends_by_itself_starts_again_without_a_message(self):
+        started, _ = self.helpers(stay=True)
+        self.rt.ensure()
+        for _ in range(100):
+            if len(started) == 2:
+                break
+            time.sleep(0.02)
+        time.sleep(0.1)
+        self.assertEqual(len(started), 2, "once, as the second one stays")
+        self.assertIs(self.rt.helper, started[1])
+        self.rt.close()
+        time.sleep(0.1)
+        self.assertEqual(len(started), 2, "one that the plugin ended stays ended")
+
+    def test_a_helper_that_keeps_ending_is_started_less_and_less_often(self):
+        started, waits = self.helpers()
+        self.rt.ensure()
+        for _ in range(200):
+            if len(waits) >= 12:
+                break
+            time.sleep(0.02)
+        self.rt.close()
+        self.assertEqual(waits[:11], [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300])
+        time.sleep(0.1)
+        n = len(started)
+        time.sleep(0.1)
+        self.assertEqual(len(started), n)
 
     def test_its_own_wakes_are_not_the_person_writing(self):
         rt_calls = []

@@ -234,7 +234,7 @@ pub fn structured_from_text(call: &mut Value, schema: &Value) {
     if !schema.is_object() || !call["structuredContent"].is_null() || call["isError"] == json!(true) { return; }
     let Some([block]) = call["content"].as_array().map(Vec::as_slice) else { return };
     if block["type"] != "text" { return; }
-    let Ok(parsed) = serde_json::from_str::<Value>(block["text"].as_str().unwrap_or("")) else { return };
+    let Ok(parsed) = crate::json::parse(block["text"].as_str().unwrap_or("").as_bytes()) else { return };
     if parsed.is_object() && fits(&parsed, schema) { call["structuredContent"] = parsed; }
 }
 

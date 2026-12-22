@@ -65,11 +65,11 @@ export const NOT_URI_TEXT = /[^\x21-\x7e]/;
  * Default_Ignorable_Code_Point. That is the zero-width and format marks, the direction marks
  * (U+061C among them), the soft hyphen, the combining grapheme joiner, the Hangul fillers, the
  * variation selectors (each can hide a byte) and the tag characters (which can spell hidden ASCII
- * to a model). Taken out of a server's text before it is shown in a listing; controls are
+ * to a model), with the interlinear annotation marks and the blank Braille cell. Taken out of a server's text before it is shown in a listing; controls are
  * oneLine's to remove.
  */
-export const INVISIBLE_TEXT = /\p{Default_Ignorable_Code_Point}/u;
-const HIDDEN_RUN = /\p{Default_Ignorable_Code_Point}+/gu;
+export const INVISIBLE_TEXT = /[\ufff9-\ufffb\u2800\p{Default_Ignorable_Code_Point}]/u;
+const HIDDEN_RUN = new RegExp(`${INVISIBLE_TEXT.source}+`, 'gu');
 
 /** How many INVISIBLE_TEXT characters a server's text holds. */
 export function countHidden(text: string): number {

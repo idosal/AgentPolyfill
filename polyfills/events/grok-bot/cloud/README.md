@@ -28,7 +28,7 @@ The SEP-3415 client and the JSON-RPC server are the self-hosted Worker's ([`../w
 | `unwatch_event` | Stop a watch and drop its events. |
 | `delete_my_data` | Delete everything the key holds. The key stops working. |
 
-Each event's `eventId` is unique across the key's watches (`<watch>:<publisher event id>`). Publisher data is returned as `untrustedData`, capped at 2 KB per event; a key keeps at most 100 events.
+Each event's `eventId` is unique across the key's watches (`<watch>:<publisher event id>`). Publisher data is returned as `untrustedData`, capped at 2 KB per event. A key keeps the last day's events, at most 100; a check asks servers for no more than that, and the rest of a backlog comes with later checks. If events are dropped before a check has returned them, as when the Mac hands back more than 100 between two checks, the next check includes an `agentpolyfill.events_skipped` event that says so.
 
 ## Limits
 
@@ -88,7 +88,7 @@ HUB_URL=http://127.0.0.1:8799 npm run e2e     # presses real buttons on the publ
 npm run check
 ```
 
-`test/resilience.mjs` checks that a slow publisher can't fail a check and that a routine that stopped checking is reported. It needs a hub started for it:
+`test/resilience.mjs` checks that a slow publisher can't fail a check, that a routine that stopped checking is reported, and that no event is dropped without a word. It needs a hub started for it:
 
 ```sh
 npx wrangler dev --local --port 8797 --var DEV_ALLOW_HTTP:1 --var ROUTINE_STALL_MS:12000 --var ROUTINE_NOTIFY_MS:20000

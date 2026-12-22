@@ -156,6 +156,8 @@ Tell the author:
   run would change a file. A version reads the files of its own release, so
   the check fails when a set-up file was edited, and not because a newer copy
   came out. After an `update` with a newer version, CI names that version.
+  After `--auto`, the check may print a note that its hints are out of date.
+  The note is no failure, and `update --auto` clears it.
 
 ## Later: update, check, remove
 
@@ -170,7 +172,9 @@ newest copies. Without it npm can reuse a version it fetched before. A plugin
 that was set up with `--ref` keeps reading that ref until `--no-ref` clears
 it.
 
-Removal leaves a file the author changed since in place and names it.
+Removal leaves a file the author changed since in place and names it. When the
+author's own file still loads the copy, it prints the lines to take out. Take
+them out and run it again.
 
 ## Without npm
 

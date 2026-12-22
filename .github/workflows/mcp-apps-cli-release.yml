@@ -247,7 +247,7 @@ jobs:
           DISABLE_AUTOUPDATER: '1'
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
         run: |
-          for version in 2.1.332 2.1.347; do
+          for version in 2.1.332 2.1.355; do
             npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$version"
             claude --version
             python3 -B test/bundled-host.py --helper package/dist/mcp-apps-cli-helper-linux-x64

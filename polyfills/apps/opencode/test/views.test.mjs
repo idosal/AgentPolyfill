@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ToolSchema } from '../../claude-code/mod/helper/node_modules/@modelcontextprotocol/sdk/dist/esm/types.js';
-import { appResults, appRequests, appsEnabled, hasApp, pointerInput, reviewMessage, statusText, terminalTraits, toolName, viewConnection } from '../views.mjs';
+import { appResults, appRequests, appsEnabled, hasApp, keyInput, pointerInput, reviewMessage, statusText, terminalTraits, toolName, viewConnection } from '../views.mjs';
 
 const app = (extra = {}) => ({mcpApp:{server:'board', resourceUri:'ui://board/main', content:[{type:'text', text:'Board at 0'}],
     structuredContent:{count:0}, ...extra}});
@@ -54,6 +54,26 @@ test('recovers the server’s tool name from OpenCode’s names', () => {
     assert.equal(toolName('board', 'board["show-board"]'), 'show-board');
     assert.equal(toolName('board', 'elsewhere'), 'elsewhere');
     assert.equal(toolName('board', undefined), '');
+});
+
+// Keys as OpenTUI parses them, from a plain terminal and from the kitty keyboard protocol.
+const press = (name, sequence, more = {}) => ({name, sequence, shift:false, ctrl:false, meta:false, option:false, ...more});
+
+test('gives the app every key as a key, printable ones as the character typed', () => {
+    const plain = key => ({kind:'key', key, shift:false, ctrl:false, meta:false});
+    for (const [key, typed] of [
+        [press('space', ' '), ' '], [press('w', 'w'), 'w'], [press('a', 'A', {shift:true}), 'A'], [press('1', '!', {shift:true}), '!'],
+        [press('?', '?'), '?'], [press('é', 'é'), 'é'], [press('日', '日'), '日'], [press('😀', '😀'), '😀']
+    ]) assert.deepEqual(keyInput(key), plain(typed));
+    assert.deepEqual(keyInput(press('return', '\r')), plain('return'));
+    assert.deepEqual(keyInput(press('enter', '\n')), plain('return'));
+    assert.deepEqual(keyInput(press('return', '\x1b[13u')), plain('return'));
+    assert.deepEqual(keyInput(press('backspace', '\x7f')), plain('backspace'));
+    assert.deepEqual(keyInput(press('pageup', '\x1b[5~')), plain('pageup'));
+    assert.deepEqual(keyInput(press('tab', '\x1b[Z', {shift:true})), {...plain('tab'), shift:true});
+    assert.deepEqual(keyInput(press('a', '\x01', {ctrl:true})), {...plain('a'), ctrl:true});
+    assert.deepEqual(keyInput(press('b', '\x1bb', {meta:true})), {...plain('b'), meta:true});
+    assert.deepEqual(keyInput(press('space', ' ', {ctrl:true})), {...plain(' '), ctrl:true});
 });
 
 function fakeClient(log, replies = {}) {

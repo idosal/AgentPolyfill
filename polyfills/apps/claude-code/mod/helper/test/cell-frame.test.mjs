@@ -108,6 +108,26 @@ test('closing a stalled worker immediately settles all frames without starting a
   assert.deepEqual(failures, []);
 });
 
+test('text cut through an emoji reaches the native worker as JSON it can read',
+  {skip:process.platform === 'win32'}, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'cell-worker-half-'));
+    t.after(() => rmSync(dir, {recursive:true, force:true}));
+    const binary = join(dir, 'worker.cjs');
+    // Draws, in each row, the frame's text as it stood in the JSON.
+    writeFileSync(binary, `#!${process.execPath}
+      let got = Buffer.alloc(0);
+      process.stdin.on('data', chunk => {
+        got = Buffer.concat([got, chunk]);
+        if (got.length < 8 || got.length < 8 + got.readUInt32BE(0) + got.readUInt32BE(4)) return;
+        const text = /"t":("[^"]*")/.exec(got.subarray(8, 8 + got.readUInt32BE(0)))[1];
+        console.log(JSON.stringify({cols:8, rows:8, lines:Array(8).fill([[text, '', '', 0]])}));
+      });`, {mode:0o755});
+    const worker = createNativeCellWorker(binary);
+    t.after(() => worker.close());
+    const frame = await worker.paint({...sample, texts:[{...sample.texts[0], t:'\ud83c party 🎉 \udf89'}], rowPatch:{base:null, version:1}});
+    assert.equal(frame.lines[0][0][0], '"\ufffd party 🎉 \ufffd"');
+  });
+
 test('malformed and out-of-base replies repaint from JS before reaching the host',
   {skip:!selectNative || process.platform === 'win32'}, async t => {
     const dir = mkdtempSync(join(tmpdir(), 'cell-worker-replies-'));

@@ -128,7 +128,8 @@ you:
 - each session's watches, with their cursors, webhook secrets and the project
   folder they belong to (`threads/<session id>/`);
 - each session's events (`sessions/<session id>/`), removed two weeks after
-  the last one;
+  the last one, once the session has shown them all and is closed. Events it
+  never showed are kept for a year;
 - a log, with secrets taken out.
 
 The patterns you chose "Allow always" for are in OpenCode's plugin storage

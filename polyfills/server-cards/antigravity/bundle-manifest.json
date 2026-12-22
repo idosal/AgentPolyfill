@@ -1,11 +1,11 @@
 {
   "extension": "server-cards",
   "host": "antigravity",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "lib/server-cards",
   "files": [
-    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "bfc0f02429a4c57469047437020d17f2fd1884adb03e8dba664b8299f919e558" },
-    { "from": "version.json", "to": "version.json", "sha256": "3ad95ba452deacbd71678a2173bd9ff86d6f71651f4e2fe761058fe9cd818df6" },
+    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "b905189916955fc1da060c9d722174cd74aabe4a953a407d6b7584df978a5fc4" },
+    { "from": "version.json", "to": "version.json", "sha256": "22fe26e642eafb988817ed766df8caf42bd5a9ee099768a5a73f9d5d6ede7a2e" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "d07040f11f7578c7ec5aa418e1abbf874296510b09195033dbd54325ac9299ea" }

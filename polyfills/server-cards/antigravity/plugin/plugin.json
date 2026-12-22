@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "mcp-server-cards",
   "displayName": "MCP Server Cards",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Find the MCP servers a domain publishes (SEP-2127), check their Server Cards, and add one to Antigravity after you approve it.",
   "suggestedPrompts": [
     "What MCP servers does neon.com publish?",

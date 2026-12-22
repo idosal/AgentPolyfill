@@ -2,11 +2,11 @@
   "extension": "events",
   "host": "codex",
   "sessionStart": true,
-  "version": "0.4.5",
+  "version": "0.4.6",
   "folder": "lib/events",
   "files": [
-    { "from": "plugin/dist/helper.js", "to": "helper.js", "sha256": "8f5db892cd7b7c0a8ea9fb7ee3aaccfb2f85dc7d93cd30fc39be288d84202b2d" },
-    { "from": "plugin/dist/package.json", "to": "package.json", "sha256": "a0fc5ef4980508e26f66f43d2f9a4a721540728f258ad143ad421fec2c0ba009" },
+    { "from": "plugin/dist/helper.js", "to": "helper.js", "sha256": "d56f381254fe65cbd1f0abb2faa499b546439ec53337d26db7d1b7cc63d9912f" },
+    { "from": "plugin/dist/package.json", "to": "package.json", "sha256": "3eec1ffc4915c8ce06c88c2296c7fd335752a1f63f86ece34609c9f710552808" },
     { "from": "plugin/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "5d0a0c489df6c05482acb22df6d6a34c9b5faf96edbabf34bb043af9b1447253" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "e1e0f6bdc036d9e2bae5c81bda7992fbb91bc22d195612fbe6debb1a00b3c0ca" }

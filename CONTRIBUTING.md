@@ -322,6 +322,11 @@ the paths, the working directory and the commands. Keep it cheap: it runs on
 every change in the folder. For a Claude Code mod that is usually
 `claude plugin test <plugin subfolder>` and the tests of any helper.
 
+Run them on Linux there. For macOS, add one line to
+[`tools/macos/suites.mjs`](tools/macos/suites.mjs) instead of a macOS job:
+[`macos-test.yml`](.github/workflows/macos-test.yml) runs several suites on
+each machine, and picks them by the path filters of their own workflows.
+
 A polyfill that ships built files from a marketplace also gets
 `.github/workflows/<plugin>-release.yml`. It runs only when what goes into
 those files changes, and on its own tags, `<plugin>-v<version>`. Tags carry
@@ -476,8 +481,9 @@ The settings, election and claim store the kits share are in
    file, and the entry the setup command writes into the plugin's manifest.
    Start from another polyfill's manifest for the same host.
    `node tools/bundle-manifest.mjs` writes each file's SHA-256, and `--check`
-   fails on a stale one. The setup command refuses a file whose bytes do not
-   match.
+   fails on a stale one, and on a version that differs between the manifest,
+   its launch arguments and a copied `version.json` or `release.json`. The
+   setup command refuses a file whose bytes do not match.
 3. **Test it** beside the adapter's other tests: its own plugin's servers
    only, a second plugin's copy, `"combine": false`, both off switches, the
    question, and the full polyfill taking over. Add `test/real-bundles.*`,

@@ -2,7 +2,9 @@
 
 import asyncio
 import hashlib
+import re
 import time
+import unicodedata
 from uuid import uuid4
 
 from .agent import AdapterError
@@ -23,6 +25,20 @@ CONFIRM = {
     "properties": {"send": {"type": "boolean", "title": "Send this message"}},
     "required": ["send"],
 }
+
+
+# What shows as nothing outside the control, format, private-use and unassigned categories: the rest of
+# Unicode's Default_Ignorable_Code_Point, and the blank Braille cell.
+UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+
+
+def exact(text):
+    """Text that will be sent, with each character that shows as nothing, and each space but the ordinary one,
+    written as \\u{...}: the same rule as the Tasks client's start question. Line breaks stay."""
+    return "".join(
+        f"\\u{{{ord(c):x}}}" if c not in "\n " and (unicodedata.category(c)[0] in "CZ" or UNSEEN.match(c)) else c
+        for c in text
+    )
 
 
 def complete(text):
@@ -67,7 +83,7 @@ class Foreground:
                 set(args) != {"message"}
                 or not isinstance(message, str)
                 or not message.strip()
-                or len(message) > 8000
+                or len(exact(message)) > 8000
             ):
                 raise AdapterError("Supply a message of 1 to 8000 characters for review.")
             digest = hashlib.sha256(message.encode()).hexdigest()
@@ -81,6 +97,8 @@ class Foreground:
                         "INSERT INTO foreground VALUES (?,?,?,?,unixepoch(),'new',NULL)",
                         (token, owner, endpoint, digest),
                     )
+                shown = exact(message)
+                note = "" if shown == message else "\n(Characters you could not see are written as \\u{…}.)"
                 return {
                     "resultType": "input_required",
                     "requestState": token,
@@ -90,7 +108,7 @@ class Foreground:
                             "params": {
                                 "mode": "form",
                                 "requestedSchema": CONFIRM,
-                                "message": f"Send the following message to {endpoint}?\n\n{message}",
+                                "message": f"Send the following message to {endpoint}?{note}\n\n{shown}",
                             },
                         }
                     },

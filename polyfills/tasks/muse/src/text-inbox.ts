@@ -27,6 +27,12 @@ export class TextInbox {
         } finally { db.close(); }
     }
 
+    keep(id: string, expires: number) {
+        const db = this.open();
+        try { db.prepare('UPDATE questions SET expires=? WHERE session=? AND id=?').run(expires, this.session, id); }
+        finally { db.close(); }
+    }
+
     // Only the host's UserPromptSubmit hook calls this method.
     record(prompt: string) {
         const match = /^answer ([a-f0-9]{12}) ([\s\S]*)$/u.exec(prompt);

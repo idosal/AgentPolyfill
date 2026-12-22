@@ -254,7 +254,7 @@ try:
     mouse(65, col + 1, row, 1)
     see("WHEEL DOWN")
     key(b"\t")
-    key(b"\r", 1)
+    key(b" ", 1)
     see("Call this MCP tool?", '"tool": "reset"')
     key(b"\r")
     see("DECLINED")

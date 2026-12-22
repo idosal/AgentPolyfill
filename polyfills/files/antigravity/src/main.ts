@@ -16,7 +16,7 @@ import { serve } from '../../codex/src/mcp-server.ts';
 import { FILE_BINDING, CALL, filesHook, handlers, redeem, SERVER, settingsKey } from './approval.ts';
 import { readServers } from './config.ts';
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 const KEYS = new Set(['OFF', 'DIR', 'MAX_MB', 'ORIGINS', 'SERVERS', 'SKIP', 'PLUGINS', 'CONFIG', 'CONNECT_TIMEOUT_MS'].map((k) => `MCP_FILES_${k}`));
 
 /**

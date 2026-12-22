@@ -21,7 +21,7 @@ import { Questions } from './ask.ts';
 import { Dialog } from './rpc.ts';
 
 type Json = Record<string, unknown>;
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 export const NAMESPACE = 'mcp_files';
 const SESSION_ID = /^ses_[A-Za-z0-9_-]{1,120}$/;
 const CLIENT_IDLE_MS = 5 * 60_000;

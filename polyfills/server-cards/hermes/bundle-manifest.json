@@ -1,7 +1,7 @@
 {
   "extension": "server-cards",
   "host": "hermes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "mcp/lib/server-cards",
   "files": [
     {
@@ -27,7 +27,7 @@
     {
       "to": "_servers.py",
       "from": "bundle/_servers.py",
-      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+      "sha256": "a2fae6f01a8ba7bc029f420d62e829978dca5d6b3e0eb94c048c0648ee1caaec"
     },
     {
       "to": "_portable.py",
@@ -37,12 +37,12 @@
     {
       "to": "describe.mjs",
       "from": "bundle/describe.mjs",
-      "sha256": "00ee14a3c9caaedf40283dade803f42803239d47b072af88e51f84aff999213c"
+      "sha256": "038559a3c33bab0bd2e724274a306e3b2b66f7d4faabe02ffd9a796956af2192"
     },
     {
       "to": "version.json",
       "from": "bundle/version.json",
-      "sha256": "df6e15aa21855b32b9bc4729a57aea367e1c188df9b9b7e1b5b93ed551cf27f8"
+      "sha256": "8545c0293f8032b48c69a2c0b0e9727a6d384c9a7f96beb1ad936838623147cd"
     },
     {
       "to": "THIRD_PARTY_LICENSES.txt",

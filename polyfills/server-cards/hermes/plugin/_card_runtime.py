@@ -22,7 +22,7 @@ def session_key(kwargs):
 
 def display(value):
     # Paths and identifiers may come from the host too. Never render invisible controls.
-    return "".join(c for c in str(value) if c >= " " and not ("\x7f" <= c <= "\x9f") and c not in "\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff")
+    return "".join(c for c in str(value) if not _servers.unseen(c))
 
 
 def entry_lines(entry: dict) -> str:

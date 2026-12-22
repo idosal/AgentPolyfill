@@ -6,10 +6,11 @@
 // tools, the approval, inject_message, events: true) is tested in a real Hermes by e2e_test.py.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { plainWake, sessionId } from '../src/session.ts';
+import { ProjectState } from '../../core/src/store.ts';
+import { plainWake, sessionId, watchesDir } from '../src/session.ts';
 import { eventIdsIn, LATER, localWebhookEnv, newSession, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
 
 const watchIdOf = (text: string) => /as (w-[0-9a-f]{6})/.exec(text)?.[1];
@@ -111,6 +112,29 @@ describe('push and poll', () => {
             assert.equal(polls[0], null, 'the first poll is from now on');
             assert.ok(polls.slice(1).every((c) => typeof c === 'string'), JSON.stringify(polls));
         } finally {
+            await h.stop();
+        }
+    });
+
+    test('a helper that starts removes the old folders of ended sessions, and not one a running process holds', async () => {
+        const w = world();
+        const [held, ended] = [newSession(), newSession()].map((key) => {
+            const dir = watchesDir(w.state, sessionId(key));
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, 'session.json'), JSON.stringify({ key }));
+            return dir;
+        }) as [string, string];
+        const holder = new ProjectState(w.state, 'held', { dir: held });
+        assert.equal(holder.claim('another gateway').owner, true);
+        const old = new Date(Date.now() - 20 * 24 * 3600_000);
+        for (const dir of [held, ended]) utimesSync(dir, old, old);
+        const h = await startHelper(w);
+        try {
+            await waitFor(() => !existsSync(ended), 10000, "the ended session's folder to go");
+            await sleep(200);
+            assert.ok(existsSync(join(held, 'owner.json')));
+        } finally {
+            holder.release();
             await h.stop();
         }
     });

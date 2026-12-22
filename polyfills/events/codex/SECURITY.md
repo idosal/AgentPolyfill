@@ -240,7 +240,8 @@ Each owner has its own private files:
 - each session's watches, with their cursors and webhook secrets, and
   whether its latest call came from Codex's own app (`threads/<session id>/`);
 - each session's events (`sessions/<session id>/`), removed two weeks after
-  the last one;
+  the last one, once the session has shown them all and is closed. Events it
+  never showed are kept for a year;
 - hashed server configurations with a recent negative Events check, reused for one minute;
 - a log, with secrets taken out.
 

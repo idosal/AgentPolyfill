@@ -50,7 +50,9 @@ pub async fn connect(url: &str, headers: HeaderMap) -> Result<DuplexStream> {
         loop {
             match events.next().await {
                 Ok(Some((name, data))) if name.is_empty() || name == "message" => {
-                    if write.write_all(data.as_bytes()).await.is_err() || write.write_all(b"\n").await.is_err() {
+                    // rmcp drops a message it can't read, and its request waits on.
+                    let data = crate::json::whole(data.as_bytes()).unwrap_or(data.into_bytes());
+                    if write.write_all(&data).await.is_err() || write.write_all(b"\n").await.is_err() {
                         break;
                     }
                 }
@@ -240,6 +242,22 @@ mod tests {
         assert_eq!(events.next().await.unwrap(), Some(("".into(), "second".into())));
         assert_eq!(events.next().await.unwrap(), None);
         assert_eq!(events.next().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_message_with_half_an_emoji_reaches_rmcp_readable() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut socket = BufReader::new(listener.accept().await.unwrap().0);
+            let mut line = String::new();
+            while line != "\r\n" { line.clear(); socket.read_line(&mut line).await.unwrap(); }
+            let events = "event: endpoint\ndata: /messages\n\ndata: {\"text\":\"cut \\ud83c\"}\n\n";
+            socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{events}", events.len()).as_bytes()).await.unwrap();
+        });
+        let stream = connect(&format!("http://{address}/sse"), HeaderMap::new()).await.unwrap();
+        let line = BufReader::new(stream).lines().next_line().await.unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["text"], "cut \u{fffd}");
     }
 
     #[test]

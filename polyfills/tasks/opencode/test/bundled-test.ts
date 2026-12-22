@@ -10,6 +10,7 @@ import { host } from '../../../events/opencode/test/bundle-host.ts';
 import type { Plugin, Terminal } from '../../../events/opencode/src/bundle-kit/index.ts';
 import type { McpServerConfig } from '../../../events/opencode/src/opencode.ts';
 import { catalog, type Member } from '../src/bundle-catalog.ts';
+import full from '../src/server.ts';
 import { dialogId, hash, install, jobs, namespace, repo, toolNames } from './copy-fixture.ts';
 
 const sessionID = 'ses_fixture00001';
@@ -77,10 +78,10 @@ function fixture(t: TestContext) {
         if (end) w.stop.push(async () => { await end(); });
         return terminal;
     }
-    async function run(owner: string, name = 'list_task_servers', args = {}, session = sessionID) {
+    async function run(owner: string, name = 'list_task_servers', args = {}, session = sessionID, signal = AbortSignal.timeout(10_000)) {
         const tool = w.added().get(namespace(owner) + '_' + name);
         assert.ok(tool);
-        return (await tool.execute(args, { sessionID: session, agent: 'build', messageID: 'msg', id: 'call', signal: AbortSignal.timeout(10_000) })).content;
+        return (await tool.execute(args, { sessionID: session, agent: 'build', messageID: 'msg', id: 'call', signal })).content;
     }
     return { w, log, data, load, run, dialogs, events, choice, save,
         tools: () => [...w.added().keys()].filter(k => k.startsWith('tasks_')).sort() };
@@ -318,4 +319,37 @@ test('the server list explains a name already defined in the project', async t =
     await f.load('publisher', { servers: { personal: f.w.cfg('publisher') } });
     const answer = await f.run('publisher');
     assert.match(answer, /already defines "personal".*opencode mcp list/);
+});
+
+for (const form of ['full', 'bundled']) test('a result OpenCode has shown needs no wake, and one whose call was stopped does, with the ' + form + ' polyfill', async t => {
+    const f = fixture(t), channel = form === 'full' ? 'mcp-tasks-dialog' : dialogId('jobs-owner');
+    let run = (name: string, args: object, signal?: AbortSignal) => f.run('jobs-owner', name, args, sessionID, signal);
+    if (form === 'bundled') await f.load('jobs-owner', { servers: { jobs: jobs(f.log) } });
+    else {
+        process.env.MCP_TASKS_STATE = join(f.w.dir, 'mcp-tasks');
+        t.after(() => { delete process.env.MCP_TASKS_STATE; });
+        const ctx = f.w.context('mcp-tasks-opencode');
+        await ctx.mcp.transform(e => e.set('jobs', jobs(f.log)));
+        const end = await full.setup({ ...ctx, mcp: { ...ctx.mcp, list: async () => ({ data: (await ctx.mcp.list()).data.map(({ name }) => ({ name, status: { status: 'connected' } })) }) },
+            rpc: { register: async (_: unknown, methods: Dialog) => {
+                f.dialogs.set(channel, methods);
+                return { events: { emit: async (name: string, q: Ticket) => { if (name === 'question') await f.events.get(channel)!(q); } }, dispose: async () => {} };
+            } } } as never);
+        f.w.stop.push(async () => { await end!(); });
+        run = async (name, args, signal = AbortSignal.timeout(10_000)) => String((await f.w.added().get('mcp_tasks_' + name)!
+            .execute(args, { sessionID, agent: 'build', messageID: 'msg', id: 'call', signal })).content);
+    }
+    f.events.set(channel, async ticket => {
+        const { proof } = await f.dialogs.get(channel)!.question(ticket);
+        await f.dialogs.get(channel)!.reply({ ...ticket, proof: proof!, action: 'accept' });
+    });
+    const finish = async (signal?: AbortSignal) => {
+        const task = /t-[0-9a-f]{6}/.exec(await run('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'invoice' } }))![0];
+        await waitFor(async () => (await run('get_task', { task })).includes('completed'), 5_000);
+        await run('get_task_result', { task }, signal);
+        return task;
+    };
+    const read = await finish(), stopped = await finish(AbortSignal.abort());
+    await waitFor(() => f.w.wakes.some(w => w.text.includes(stopped)), 5_000);
+    assert.ok(!f.w.wakes.some(w => w.text.includes(read)));
 });

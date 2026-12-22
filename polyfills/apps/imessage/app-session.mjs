@@ -1,15 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import { ToolListChangedNotificationSchema, ResourceListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { modelVisible, resourceUri } from '../pi/native.mjs';
 import { piDomainSources } from '../pi/policy.mjs';
 
 const mime = 'text/html;profile=mcp-app';
 const catalogTimeoutMs = 10_000;
 const maxPages = 100, maxEntries = 2000;
+// The revisions the phone's direct reader speaks (ios/DirectHost.swift).
+const phoneRevisions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const appVisible = tool => tool._meta?.ui?.visibility === undefined ||
     (Array.isArray(tool._meta.ui.visibility) && tool._meta.ui.visibility.includes('app'));
 
@@ -31,9 +31,16 @@ async function pages(list, field) {
     throw Error('Catalog page limit exceeded.');
 }
 
-async function connect(config) {
+// One page as the server sent it. The client's own list methods gather every
+// page and may answer from a cache, past this file's limits and checks.
+const page = (client, method) => (params, options) => client.request({method, params}, options);
+
+async function connect(config, listChanged) {
+    // 2026-07-28 opens with server/discover and has no initialize. A server
+    // that doesn't answer it gets the 2025 handshake.
     const client = new Client({ name: 'agentpolyfill-imessage', version: '0.1.0' }, {
         capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [mime] } } },
+        versionNegotiation: {mode:'auto'}, ...(listChanged && {listChanged}),
     });
     let httpSession;
     async function fetchSession(input, init) {
@@ -44,7 +51,8 @@ async function connect(config) {
             await client.close();
             throw Error('The original HTTP session ended.');
         }
-        if (next) httpSession = next;
+        // A 2025 server may name a session as it refuses the first question. The handshake opens the real one.
+        if (next && !(typeof init?.body === 'string' && JSON.parse(init.body).method === 'server/discover')) httpSession = next;
         return response;
     }
     const transport = config.url
@@ -54,8 +62,10 @@ async function connect(config) {
         : new StdioClientTransport({command: config.command, args: config.args ?? [], cwd: config.cwd,
             env: config.env, stderr: 'ignore'});
     // Initialization also sends a notification. Close the transport if either
-    // part of the handshake stalls before discovery can start.
-    const handshake = setTimeout(() => { void client.close(); }, catalogTimeoutMs);
+    // part of the handshake stalls before discovery can start. The client holds
+    // the transport only once the revision is known.
+    const stop = async () => { await client.close(); await transport.close(); };
+    const handshake = setTimeout(() => { void stop(); }, 2 * catalogTimeoutMs);
     try {
         await client.connect(transport, {timeout:catalogTimeoutMs});
         const close = async () => {
@@ -67,7 +77,7 @@ async function connect(config) {
         };
         return {client, close, sessionBound: () => Boolean(httpSession)};
     } catch (error) {
-        await client.close();
+        await stop();
         throw error;
     } finally { clearTimeout(handshake); }
 }
@@ -77,7 +87,7 @@ function permitted(config, tools) {
 }
 
 async function catalog(client, config) {
-    return permitted(config, await pages((params, options) => client.listTools(params, options), 'tools'));
+    return permitted(config, await pages(page(client, 'tools/list'), 'tools'));
 }
 
 export async function discoverApps(config) {
@@ -90,33 +100,34 @@ export async function discoverApps(config) {
 }
 
 export async function connectServer(config) {
-    const {client, close, sessionBound} = await connect(config);
+    const revisions = {tools:0, resources:0};
+    const watch = kind => ({autoRefresh:false, debounceMs:0, onChanged: () => { revisions[kind]++; }});
+    const {client, close, sessionBound} = await connect(config, {tools:watch('tools'), resources:watch('resources')});
     try {
         const caps = client.getServerCapabilities() ?? {};
         const tools = () => catalog(client, config);
-        const revisions = {tools:0, resources:0};
-        const watch = (kind, schema) => {
-            if (!caps[kind]?.listChanged) return {};
-            client.setNotificationHandler(schema, () => { revisions[kind]++; });
-            return {listChanged:true};
-        };
-        const capabilities = {...(caps.tools && {serverTools:watch('tools', ToolListChangedNotificationSchema)}),
-            ...(caps.resources && {serverResources:watch('resources', ResourceListChangedNotificationSchema)})};
+        const read = params => client.request({method:'resources/read', params});
+        // A 2025 server sends its list changes unasked, a 2026-07-28 one only to a subscription.
+        const modern = client.getProtocolEra() === 'modern';
+        const watched = kind => caps[kind]?.listChanged && (!modern || client.autoOpenedSubscription) ? {listChanged:true} : {};
+        const capabilities = {...(caps.tools && {serverTools:watched('tools')}),
+            ...(caps.resources && {serverResources:watched('resources')})};
+        const phoneReads = !modern || client.getDiscoverResult().supportedVersions.some(version => phoneRevisions.includes(version));
         return {close, onClose(fn) {client.onclose=fn;}, async modelTools() {return (await tools()).filter(modelVisible);},
             async invoke(name, args, {expectedTool, requireView=false, directEligible=config.directEligible, dispatchTool = send => send()}={}) {
                 if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('Expected tool arguments.');
-                const callTool = (name, args) => dispatchTool(() => client.callTool({name,arguments:args}));
+                const callTool = (tool, args) => dispatchTool(() => client.callTool({name:tool.name,arguments:args}, {toolDefinition:tool}));
                 const tool = (await tools()).find(t => t.name === name && modelVisible(t));
                 if (!tool) throw Error('Tool unavailable.');
                 const uri = resourceUri(tool);
                 if (expectedTool && !isDeepStrictEqual(expectedTool, tool)) throw Error('Tool definition changed before execution.');
-                if ((config.directCapture && (!directEligible || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
+                if ((config.directCapture && (!directEligible || !phoneReads || sessionBound())) || typeof uri !== 'string' || !uri.startsWith('ui://') || !caps.resources) {
                     if (requireView) throw Error('Tool has no app resource.');
-                    return {result:await callTool(name,args)};
+                    return {result:await callTool(tool,args)};
                 }
                 // UI-only resources may be absent from resources/list. Read the linked URI directly.
                 const readView = async () => {
-                    const contents = (await client.readResource({uri})).contents;
+                    const contents = (await read({uri})).contents;
                     const resource = contents.find(r => r.uri === uri && r.mimeType === mime);
                     if (!resource) throw Error('Missing MCP Apps HTML.');
                     const html = resource.text ?? Buffer.from(resource.blob, 'base64').toString('utf8');
@@ -130,7 +141,7 @@ export async function connectServer(config) {
                     let meta = resource._meta?.ui;
                     if (!meta) {
                         try {
-                            const listed = await pages((params, options) => client.listResources(params, options), 'resources');
+                            const listed = await pages(page(client, 'resources/list'), 'resources');
                             meta = listed.find(r => r.uri === uri)?._meta?.ui ?? {};
                         } catch (error) {
                             if (error.code !== -32601) throw error;
@@ -149,11 +160,11 @@ export async function connectServer(config) {
                 try { view = await readView(); }
                 catch (error) {
                     if (!config.directCapture) throw error;
-                    return {result:await callTool(name,args)};
+                    return {result:await callTool(tool,args)};
                 }
                 const {html,csp,warnings,meta,directUnsupported}=view;
                 const target = async name => (await tools()).find(t => t.name === name && appVisible(t));
-                const result = await callTool(name,args);
+                const result = await callTool(tool,args);
                 return {
                     tool, args, result, html, csp, warnings, directUnsupported, viewOrigin: config.view_origin, domain: meta.domain, prefersBorder: meta.prefersBorder,
                     revisions,
@@ -164,20 +175,16 @@ export async function connectServer(config) {
                             if (!record) throw Error('Unavailable app tool.');
                             return async () => {
                                 if (!isDeepStrictEqual(record, await target(params.name))) throw Error('Tool definition changed.');
-                                return callTool(params.name, params.arguments ?? {});
+                                return callTool(record, params.arguments ?? {});
                             };
                         }
-                        if (method === 'resources/read') return () => client.readResource({uri: params.uri});
+                        if (method === 'resources/read') return () => read({uri: params.uri});
                         throw Error('Unsupported app request.');
                     },
                     async list(method, params) {
-                        if (method === 'tools/list') {
-                            const page = await client.listTools(params);
-                            return {...page, tools:permitted(config, page.tools.filter(appVisible))};
-                        }
-                        if (method === 'resources/list') return client.listResources(params);
-                        if (method === 'resources/templates/list') return client.listResourceTemplates(params);
-                        throw Error('Unsupported catalog.');
+                        if (!['tools/list', 'resources/list', 'resources/templates/list'].includes(method)) throw Error('Unsupported catalog.');
+                        const listed = await page(client, method)(params);
+                        return method === 'tools/list' ? {...listed, tools:permitted(config, listed.tools.filter(appVisible))} : listed;
                     },
                 };
             }

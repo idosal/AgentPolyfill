@@ -118,7 +118,7 @@ function canonical(uri: string): string {
 /**
  * "Relative References": a reference resolves against the skill's root, as a filesystem path
  * would. `ref` is a path relative to the root (`references/GUIDE.md`, `./a/../b.md`), or a full URI
- * inside the skill. Nothing resolves to outside the skill's directory.
+ * inside the skill. Nothing resolves to outside the skill's directory, percent-encoded or not.
  */
 export function resolveRef(skillUri: string, ref: string): string {
     const root = rootOf(skillUri);
@@ -135,8 +135,11 @@ export function resolveRef(skillUri: string, ref: string): string {
     if (path.startsWith('/')) throw new LocalError('a file reference is relative to the skill, and cannot start with "/"');
     const out: string[] = [];
     for (const segment of path.split('/')) {
-        if (segment === '' || segment === '.') continue;
-        if (segment === '..') {
+        // A server that decodes the path reads "%2e%2e" as "..", and "%2f" or "%5c" as a separator.
+        if (/\\|%2f|%5c/i.test(segment)) throw new LocalError('a file reference cannot hold an encoded slash or a backslash');
+        const name = segment.replace(/%2e/gi, '.');
+        if (name === '' || name === '.') continue;
+        if (name === '..') {
             if (!out.length) throw new LocalError('that reference leads outside the skill; a skill reads only its own files');
             out.pop();
         } else out.push(segment);

@@ -17,8 +17,18 @@ function cloud(server) {
     const c = {
         codes: new Map([[CODE, { key: KEY, server, event: 'job.status_changed', note: 'Tell me when it ends', operator: 'Someone' }]]),
         watches: [], results: [], servers: [], signedOut: [], deleted: false, stalled: undefined,
+        // It keeps the latest 100 events, and counts those it dropped before a check returned them.
+        kept: [], missed: 0,
+        /** The status it answers a sync with instead of taking it, if any. */
+        refuse: () => undefined,
+        check() {
+            for (const e of c.kept) e.given = true;
+            return c.kept.map((e) => e.eventId);
+        },
         async handle(req) {
-            const body = await req.json();
+            const raw = await req.text();
+            if (raw.length > 512 * 1024) return new Response('Too large', { status: 413 });
+            const body = JSON.parse(raw);
             if (new URL(req.url).pathname === '/helper/link') {
                 const link = c.codes.get(body.code);
                 c.codes.delete(body.code);
@@ -26,12 +36,17 @@ function cloud(server) {
             }
             assert.equal(req.headers.get('authorization'), 'Bearer ' + KEY);
             if (c.deleted) return new Response('gone', { status: 410 });
+            const status = c.refuse(body);
+            if (status) return new Response('refused', { status });
             c.servers.push(...(body.servers ?? []));
             c.signedOut.push(...(body.signedOut ?? []));
             for (const r of body.results ?? []) {
                 c.results.push(r);
                 const w = c.watches.find((x) => x.id === r.watch);
-                if (w && !r.problem) Object.assign(w, { cursor: r.cursor, fresh: false });
+                if (w && !r.problem) Object.assign(w, { ...(r.cursor === undefined ? {} : { cursor: r.cursor }), fresh: false });
+                c.missed += Math.max(0, (r.events?.length ?? 0) - 100);
+                c.kept.push(...(r.events ?? []).slice(0, 100).map((e) => ({ eventId: e.eventId })));
+                c.missed += c.kept.splice(0, Math.max(0, c.kept.length - 100)).filter((e) => !e.given).length;
             }
             return Response.json({ watches: c.watches, ...(c.stalled ? { routineStalled: c.stalled } : {}) });
         },
@@ -267,12 +282,70 @@ test('a backlog comes a page at a time, none dropped', async (t) => {
     await connect(x.d, HUB, CODE);
     x.hub.watches.push(watch(x.pub.resource, 'burst'));
     const w = new Watcher(x.d);
+    const given = new Set();
+    for (let i = 0; i < 3; i++) {
+        await w.round();
+        for (const id of x.hub.check()) given.add(id);
+    }
+    assert.equal(given.size, 180);
+    assert.equal(x.hub.missed, 0, 'no more than the cloud keeps in one round');
+    assert.deepEqual(x.pub.asked.slice(0, 2), [100, 40], 'and no more is asked for');
+});
+
+test('a backlog of any size is taken, in as many requests as it needs', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(...['big-1', 'big-2', 'big-3'].map((job) => watch(x.pub.resource, job)));
+    await new Watcher(x.d).round();
+    const events = x.hub.results.flatMap((r) => r.events);
+    assert.equal(new Set(events.map((e) => e.eventId)).size, 300);
+    assert.deepEqual(x.hub.watches.map((w) => w.cursor), ['done', 'done', 'done']);
+    for (const e of events) assert.equal(e.data.truncated.length, 2048, 'what the cloud keeps of an event');
+    assert.deepEqual(x.notified, []);
+});
+
+test('what the cloud refuses holds up no other watch, and the user is told on their Mac', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource, 'big-1'), watch(x.pub.resource));
+    x.hub.refuse = (body) => body.results?.some((r) => r.watch === 'w-big-1') && 413;
+    const w = new Watcher(x.d);
     await w.round();
-    assert.equal(x.hub.results.at(-1).events.length, 120);
-    assert.equal(x.hub.results.at(-1).cursor, 'page-2');
+    x.pub.jobs['job-1'] = 'COMPLETED';
     await w.round();
-    const ids = new Set(x.hub.results.flatMap((r) => r.events ?? []).map((e) => e.eventId));
-    assert.equal(ids.size, 180);
+    assert.deepEqual(x.hub.results.flatMap((r) => (r.events ?? []).map((e) => e.eventId)), ['job-1:COMPLETED']);
+    assert.deepEqual(x.notified, ['The Events Cloud refused what pub.test sent for job.status_changed (HTTP 413), so Grok can\'t tell you. Trying again every minute.'], 'told once');
+    x.hub.refuse = () => undefined;
+    await w.round();
+    assert.ok(x.hub.results.some((r) => r.watch === 'w-big-1' && r.events.length === 100), 'and sent again until it is taken');
+});
+
+test('what only the user can fix is said again until the cloud has it', async (t) => {
+    const x = setup(t);
+    await connect(x.d, HUB, CODE);
+    x.hub.watches.push(watch(x.pub.resource, 'nope'), watch(x.pub.resource));
+    const w = new Watcher(x.d);
+    // The first call of a round asks what to watch; the cloud fails the one that hands something back.
+    const once = (status) => { x.hub.refuse = (body) => { if (body.results) { x.hub.refuse = () => undefined; return status; } }; };
+    const problems = () => x.hub.results.filter((r) => r.problem);
+    once(429);
+    await w.round();
+    assert.deepEqual(problems(), []);
+    await w.round();
+    assert.match(problems()[0].problem, /rejected the arguments/);
+    x.pub.access.clear();
+    x.pub.refresh.clear();
+    once(429);
+    await w.round();
+    assert.deepEqual(x.hub.signedOut, []);
+    x.said.length = 0;
+    status(x.d);
+    assert.doesNotMatch(x.said[0], /has ended/, 'Grok was not told yet');
+    await w.round();
+    assert.deepEqual(problems().slice(1).map((r) => /login to pub\.test has ended/.test(r.problem)), [true, true]);
+    assert.deepEqual(x.hub.signedOut, [x.pub.resource]);
+    status(x.d);
+    assert.match(x.said.at(-1), /has ended/);
 });
 
 test('events the server no longer had are said to be missing, and an answer without a cursor leaves no position', async (t) => {

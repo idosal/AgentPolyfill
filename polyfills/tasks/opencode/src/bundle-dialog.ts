@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Plugin } from '@opencode/plugin';
 import type { AskForm } from '../../core/src/host.ts';
 import { supportsForm } from '../../core/src/forms.ts';
-import { formPrompt, formAnswer } from './form-input.ts';
+import { formPrompt, formReply } from './form-input.ts';
 import { secrets } from '../../core/src/untrusted.ts';
 import { Dialog } from './rpc.ts';
 import { ownerDialog } from './tasks-family.ts';
@@ -61,8 +61,7 @@ export async function dialogs(ctx: Plugin.Context, owner: string) {
         });
         if (reply.action !== 'accept') return { action: reply.action };
         if (!input) return { action: 'accept', content: { decision: kind === 'start' ? 'start' : 'accept' } };
-        const content = formAnswer(reply.value, requested);
-        return content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
+        return formReply(reply.value, requested);
     };
     return { ask, async stop() {
         for (const q of pending.values()) q.finish({ action: 'cancel' });

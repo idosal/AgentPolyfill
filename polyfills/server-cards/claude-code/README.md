@@ -187,7 +187,8 @@ a call the model makes is refused. It takes:
 - With either, optionally `catalogs` and `rels`, at most three of each.
   `catalogs` are further catalog URLs, which may be relative to the domain;
   each can carry `requireVersion: false` for a manifest that needs no
-  `specVersion`. `rels` are further link relations to follow. Both are read
+  `specVersion`, and the AI Catalogs read beside such a manifest then need
+  none either. `rels` are further link relations to follow. Both are read
   on `domain`, and on each entry's publisher domain when that is checked.
 
 It answers with JSON text, `{ text, servers, registries }`: the text Claude
@@ -401,7 +402,9 @@ in this session. A URL is never taken from the conversation.
 - **specVersion.** AI Catalog v0.9 says implementations of the release
   candidate use `"0.9"`, and that consumers "should not assume compatibility"
   with `"1.0"`. Yet the Server Cards discovery doc's examples, and every live
-  catalog found, use `"1.0"`. This client accepts majors 0 and 1.
+  catalog found, use `"1.0"`. This client accepts majors 0 and 1. A catalog
+  with no `specVersion` is refused here and read by `ard-discovery`, since
+  ARD v1.0 makes the member optional.
 - **The well-known path.** ARD v1.0 has a client fetch both
   `/.well-known/ai-catalog.json` and `/.well-known/ard.json`. The Server
   Cards discovery doc names only `ai-catalog.json`. This plugin reads `ai-catalog.json`, and

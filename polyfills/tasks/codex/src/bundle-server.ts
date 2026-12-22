@@ -53,7 +53,7 @@ export async function serveBundle(install: (client: unknown) => Service, declare
     let canAsk = false;
     let closed = false;
     let native = false;
-    const send = (m: Json) => { if (!closed) output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n'); };
+    const send = (m: Json, written?: () => void) => { if (!closed) output.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n', e => { if (!e) written?.(); }); };
 
     function form(params: Json, signal: AbortSignal, timeout: number): Promise<Json | undefined> {
         if (closed || native || signal.aborted || !canAsk) return Promise.resolve(undefined);
@@ -95,7 +95,7 @@ export async function serveBundle(install: (client: unknown) => Service, declare
                 if (!service.tools.some(tool => tool.name === name)) controller.abort();
             }
         }
-        const reply = (result: Json) => send({ id, result: scrub(result, clean) });
+        const reply = (result: Json, written?: () => void) => send({ id, result: scrub(result, clean) }, written);
         if (method === 'ping') return reply({});
         if (method === 'initialize' && !service) {
             const elicitation = object(params.capabilities).elicitation;
@@ -125,7 +125,8 @@ export async function serveBundle(install: (client: unknown) => Service, declare
         try {
             const result = await service.call(String(params.name), object(params.arguments), ctx,
                 canAsk ? message => form(choiceForm(message, modern), signal, 30_000) : undefined);
-            return reply({ content: [{ type: 'text', text: result.text }, ...(result.content ?? [])], isError: !!result.isError });
+            return reply({ content: [{ type: 'text', text: result.text }, ...(result.content ?? [])], isError: !!result.isError },
+                signal.aborted ? undefined : result.delivered);
         } finally { calls.delete(id); }
     }
 

@@ -164,6 +164,7 @@ export async function serveTasks({ home, session, leader, owners, onStop }: Cont
         }, id);
         await refresh();
         if (!current.active) return result({ text: 'Tasks access changed during the call.', isError: true });
+        if (!signal.aborted) answer.delivered?.();
         return result(answer);
     };
 }

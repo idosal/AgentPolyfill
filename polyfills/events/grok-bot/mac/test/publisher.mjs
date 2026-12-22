@@ -12,7 +12,7 @@ export function publisher(origin, { scopes = ['read-mcp', 'write-repos', 'jobs']
     const resource = origin + '/mcp?login';
     const clients = new Map(), codes = new Map(), access = new Map(), refresh = new Map();
     const p = {
-        resource, jobs: { 'job-1': 'RUNNING' }, calls: [], revoked: [], access, refresh, consented: [], expiresIn: 3600,
+        resource, jobs: { 'job-1': 'RUNNING' }, calls: [], asked: [], revoked: [], access, refresh, consented: [], expiresIn: 3600,
         // While down, every request is refused as unauthorized, as a proxy in front of the server might.
         down: false, pages: false,
         issue(client, scope) {
@@ -72,8 +72,14 @@ export function publisher(origin, { scopes = ['read-mcp', 'write-repos', 'jobs']
             if (q.method === 'events/list' && p.pages && q.params?.cursor !== 'page-2') return ok({ events: Array.from({ length: 200 }, (_, i) => ({ name: `filler.${i}`, delivery: ['poll'], inputSchema: { type: 'object' } })), nextCursor: 'page-2' });
             if (q.method === 'events/list') return ok({ events: [{ name: 'job.status_changed', description: 'A job changed stage.', delivery: ['poll'], inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'] } }] });
             if (q.method === 'events/poll') {
-                const { name, arguments: a, cursor } = q.params;
-                // Job "burst": three pages of 60 events, a page per poll.
+                const { name, arguments: a, cursor, maxEvents } = q.params;
+                p.asked.push(maxEvents);
+                // Jobs "big…": 100 events at once, each larger than is handed back, then nothing.
+                if (a?.job_id?.startsWith('big')) {
+                    const events = cursor === 'done' ? [] : Array.from({ length: 100 }, (_, i) => ({ eventId: `${a.job_id}:${i}`, name, timestamp: new Date().toISOString(), data: { log: '"line"\n'.repeat(1000) } }));
+                    return ok({ events, cursor: 'done' });
+                }
+                // Job "burst": three pages of 60 events, a page per poll, whatever number is asked for.
                 if (a?.job_id === 'burst') {
                     const page = Number(String(cursor ?? 'page-0').slice(5)) + 1;
                     const events = page > 3 ? [] : Array.from({ length: 60 }, (_, i) => ({ eventId: `burst:${page}:${i}`, name, timestamp: new Date().toISOString(), data: { i } }));

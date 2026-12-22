@@ -33,7 +33,10 @@ for await (const line of createInterface({ input:process.stdin })) {
             result = {...base, ...task, status:'completed', result:{content:[{type:'text', text:'report'}],
                 _meta:{'io.modelcontextprotocol/files':{downloads}}}};
             break;
-        default: throw Error(method);
+        default:
+            // What a server without this method answers. Tasks asks for subscriptions/listen, which is optional.
+            console.log(JSON.stringify({jsonrpc:'2.0', id, error:{code:-32601, message:'Method not found'}}));
+            continue;
     }
     console.log(JSON.stringify({jsonrpc:'2.0', id, result}));
 }

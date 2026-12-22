@@ -58,7 +58,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS: .github/workflows/macos-test.yml, several suites to a machine.
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -127,8 +128,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The oldest release these tests are known to pass with, and the one bundled mode was checked in.
-        claude: ["2.1.329", "2.1.332"]
+        # The oldest release these tests are known to pass with, the one bundled mode was checked in, and a recent one.
+        claude: ["2.1.329", "2.1.332", "2.1.355"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

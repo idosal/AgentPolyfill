@@ -1,6 +1,6 @@
 # Files client conformance in Antigravity
 
-Version 0.1.2 implements uploads and downloads on the experimental File Uploads and Downloads extension at revision `8a859b8`. The [shared client rules](../../core/docs/client-rules.md) cover file integrity, size, origins and credential handling.
+Version 0.1.3 implements uploads and downloads on the experimental File Uploads and Downloads extension at revision `8a859b8`. The [shared client rules](../../core/docs/client-rules.md) cover file integrity, size, origins and credential handling.
 
 On Antigravity CLI 1.5.25, personal and plugin servers use the same download and tool permissions. The server name in the approval card is the host’s qualified name for the plugin server. Its `enabledTools` and `disabledTools` apply to both listing and execution.
 

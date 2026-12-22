@@ -56,6 +56,46 @@ fn definition(name: &str) -> (String,u32) {
 }
 
 fn modifier(name: &str) -> u32 { match name { "Alt"=>1,"Control"=>2,"Meta"=>4,"Shift"=>8,_=>0 } }
+
+/// What a key does in a text field on a Mac. There the system turns the key
+/// into an editing command before the browser sees it, so Chrome takes the
+/// command along with the key, as Playwright sends it to the Node helper's.
+/// Not copy, cut and paste: Chrome's clipboard here isn't the person's.
+/// A letter comes without its Shift (`key_input`).
+fn mac_command(code: &str, modifiers: u32) -> Option<&'static str> {
+    const CONTROL: u32 = 2;
+    const META: u32 = 4;
+    const SHIFT: u32 = 8;
+    let extend = modifiers & SHIFT != 0;
+    let pick = |plain, extending| Some(if extend { extending } else { plain });
+    match (modifiers & !SHIFT, code) {
+        (0, "Home") if extend => Some("moveToBeginningOfDocumentAndModifySelection"),
+        (0, "End") if extend => Some("moveToEndOfDocumentAndModifySelection"),
+        (0, "Delete") if extend => Some("deleteForward"),
+        (CONTROL, "KeyA") => Some("moveToBeginningOfParagraph"),
+        (CONTROL, "KeyE") => Some("moveToEndOfParagraph"),
+        (CONTROL, "KeyB") => Some("moveBackward"),
+        (CONTROL, "KeyF") => Some("moveForward"),
+        (CONTROL, "KeyP") => Some("moveUp"),
+        (CONTROL, "KeyN") => Some("moveDown"),
+        (CONTROL, "KeyV") => Some("pageDown"),
+        (CONTROL, "KeyD") => Some("deleteForward"),
+        (CONTROL, "KeyH") => Some("deleteBackward"),
+        (CONTROL, "KeyK") => Some("deleteToEndOfParagraph"),
+        (CONTROL, "KeyY") => Some("yank"),
+        (CONTROL, "KeyT") => Some("transpose"),
+        (CONTROL, "Backspace") => Some("deleteBackwardByDecomposingPreviousCharacter"),
+        (CONTROL | META, "ArrowLeft") => pick("moveToLeftEndOfLine", "moveToLeftEndOfLineAndModifySelection"),
+        (CONTROL | META, "ArrowRight") => pick("moveToRightEndOfLine", "moveToRightEndOfLineAndModifySelection"),
+        (META, "ArrowUp") => pick("moveToBeginningOfDocument", "moveToBeginningOfDocumentAndModifySelection"),
+        (META, "ArrowDown") => pick("moveToEndOfDocument", "moveToEndOfDocumentAndModifySelection"),
+        (META, "Backspace") => Some("deleteToBeginningOfLine"),
+        (META, "KeyA") => Some("selectAll"),
+        (META, "KeyZ") => Some("undo"),
+        _ => None,
+    }
+}
+
 fn buttons(button: &str) -> u32 { match button { "left"=>1,"right"=>2,"middle"=>4,"back"=>8,"forward"=>16,_=>0 } }
 
 fn key_input(event: &Value) -> (&str, String, Vec<String>) {
@@ -98,9 +138,10 @@ impl View {
         let text = if down && modifiers & !8 == 0 {
             if name == "Enter" { "\r" } else if name.chars().count() == 1 { name } else { "" }
         } else { "" };
+        let commands: Vec<_> = if down && cfg!(target_os = "macos") { mac_command(&code,modifiers).into_iter().collect() } else { Vec::new() };
         self.page.send("Input.dispatchKeyEvent",json!({
             "type":if down {if text.is_empty() {"rawKeyDown"} else {"keyDown"}} else {"keyUp"},
-            "key":name,"code":code,"windowsVirtualKeyCode":vk,"text":text,"unmodifiedText":text,
+            "key":name,"code":code,"windowsVirtualKeyCode":vk,"text":text,"unmodifiedText":text,"commands":commands,
             "modifiers":modifiers,"location":if matches!(name,"Control"|"Shift"|"Alt"|"Meta") {1} else {0},
         })).await?;
         Ok(())
@@ -318,6 +359,32 @@ mod tests {
                 "meta": rng.below(2) == 0, "shift": rng.below(2) == 0});
             check_event(&event);
         });
+    }
+
+    #[test]
+    fn mac_editing_keys_carry_their_command() {
+        let command = |event: Value| {
+            let (_, name, mods) = key_input(&event);
+            mac_command(&definition(&name).0, mods.iter().fold(0, |mask, m| mask | modifier(m)))
+        };
+        for (event, expected) in [
+            (json!({"key": "a", "ctrl": true}), "moveToBeginningOfParagraph"),
+            (json!({"key": "k", "ctrl": true}), "deleteToEndOfParagraph"),
+            (json!({"key": "left", "ctrl": true}), "moveToLeftEndOfLine"),
+            (json!({"key": "left", "meta": true}), "moveToLeftEndOfLine"),
+            (json!({"key": "right", "meta": true, "shift": true}), "moveToRightEndOfLineAndModifySelection"),
+            (json!({"key": "a", "meta": true}), "selectAll"),
+            (json!({"key": "z", "meta": true}), "undo"),
+            (json!({"key": "backspace", "meta": true}), "deleteToBeginningOfLine"),
+            (json!({"key": "end", "shift": true}), "moveToEndOfDocumentAndModifySelection"),
+        ] {
+            assert_eq!(command(event.clone()), Some(expected), "{event}");
+        }
+        // Keys Chrome handles itself, text, and the clipboard's keys.
+        for event in [json!({"key": "a"}), json!({"key": "left"}), json!({"key": "left", "shift": true}), json!({"key": "return"}),
+            json!({"key": "c", "meta": true}), json!({"key": "v", "meta": true}), json!({"key": "a", "ctrl": true, "meta": true})] {
+            assert_eq!(command(event.clone()), None, "{event}");
+        }
     }
 
     #[test]

@@ -6,14 +6,16 @@
 //   <state>/projects/<hash>/owner.json                       which session runs the watches
 //   <state>/sessions/<session id>/events.jsonl               events for this session, which
 //       the plugin's monitor prints to Claude
+//   <state>/sessions/<session id>/open.<process id>          a process that has the session open
 //
 // <state> is each host's: in Claude Code MCP_EVENTS_STATE, else CLAUDE_PLUGIN_DATA, else
 // ~/.mcp-events-plugin. In Codex a thread owns its watches, so the "project" folder is the
 // thread's (threads/<thread id>) and its session is the thread.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, truncateSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { processBegan } from './bundle/process.ts';
 import type { DeliveryMode } from './events-client.ts';
 import type { HeaderDeclaration } from './routing-headers.ts';
 import { LocalError } from './untrusted.ts';
@@ -147,8 +149,9 @@ export class ProjectState {
             } catch (e) {
                 if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
                 try {
+                    const at = statSync(lock).mtimeMs;
                     const locker = Number(readFileSync(lock, 'utf8'));
-                    if (!Number.isInteger(locker) || locker <= 0 || !alive(locker)) {
+                    if (!Number.isInteger(locker) || locker <= 0 || !runs({ pid: locker }, at)) {
                         // Abandoned. Moved aside under a name of our own first, so that of several
                         // processes noticing at once, each removes only what it itself moved.
                         const aside = `${lock}.${pid}.${attempt}`;
@@ -165,14 +168,9 @@ export class ProjectState {
         }
         if (!held) return { owner: false, holder: { session: 'unknown', pid: 0 } };
         try {
-            let cur: { session?: unknown; pid?: unknown } | undefined;
-            try {
-                cur = JSON.parse(readFileSync(file, 'utf8')) as typeof cur;
-            } catch {
-                // no holder
-            }
-            if (cur && typeof cur.pid === 'number' && cur.pid !== pid && alive(cur.pid)) return { owner: false, holder: { session: String(cur.session ?? 'unknown'), pid: cur.pid } };
-            writeAtomic(file, JSON.stringify({ session, pid }) + '\n');
+            const cur = claimant(this.dir);
+            if (cur && cur.pid !== pid && cur.runs) return { owner: false, holder: { session: cur.session, pid: cur.pid } };
+            writeAtomic(file, JSON.stringify({ session, pid, ...startOf(pid) }) + '\n');
             // Looked at again: if this process was held up long enough for its lock to be taken as
             // abandoned, someone else may have claimed meanwhile, and theirs stands.
             return this.owns(session, pid) ? { owner: true } : { owner: false, holder: { session: 'unknown', pid: 0 } };
@@ -200,10 +198,14 @@ export class ProjectState {
      * that ran the watches lists itself, and the next one that runs them takes what is waiting there
      * and takes it off the list (WatchManager). At most the latest LISTED_MAX are kept.
      */
-    listed(): { session: string; pid: number }[] {
+    listed(): Listed[] {
         try {
-            const j = JSON.parse(readFileSync(join(this.dir, 'sessions.json'), 'utf8')) as { sessions?: unknown };
-            return Array.isArray(j.sessions) ? j.sessions.filter((x): x is { session: string; pid: number } => typeof x?.session === 'string' && typeof x?.pid === 'number') : [];
+            const file = join(this.dir, 'sessions.json');
+            const saved = statSync(file).mtimeMs;
+            const j = JSON.parse(readFileSync(file, 'utf8')) as { sessions?: unknown };
+            if (!Array.isArray(j.sessions)) return [];
+            // Without a time of its own (an earlier version wrote it), it was listed when the file was saved, or before.
+            return j.sessions.filter((x): x is Listed => typeof x?.session === 'string' && typeof x?.pid === 'number').map((x) => ({ ...x, at: typeof x.at === 'number' ? x.at : saved }));
         } catch {
             return [];
         }
@@ -211,7 +213,7 @@ export class ProjectState {
 
     list(session: string, pid = process.pid): void {
         const rest = this.listed().filter((x) => x.session !== session);
-        writeAtomic(join(this.dir, 'sessions.json'), JSON.stringify({ sessions: [...rest, { session, pid }].slice(-LISTED_MAX) }) + '\n');
+        writeAtomic(join(this.dir, 'sessions.json'), JSON.stringify({ sessions: [...rest, { session, pid, ...startOf(pid), at: Date.now() }].slice(-LISTED_MAX) }) + '\n');
     }
 
     unlist(sessions: string[]): void {
@@ -239,15 +241,65 @@ export function alive(pid: number): boolean {
     }
 }
 
+type Listed = { session: string; pid: number; start?: string; at: number };
+
+/**
+ * What is written beside a process id, to tell its process from a later one given the same number.
+ * Not on Windows, where asking takes half a second: there the time of writing is what tells them apart.
+ */
+function startOf(pid: number): { start?: string } {
+    if (process.platform === 'win32') return {};
+    const start = pid === process.pid ? (ownStart ??= processBegan(pid)?.start ?? '') : processBegan(pid)?.start;
+    return start ? { start } : {};
+}
+let ownStart: string | undefined;
+
+/** How far two readings of the clock may be apart and still count as the same moment. */
+const CLOCK_SLACK_MS = 10_000;
+/** What was found of processes asked about, for a minute: a helper standing by asks every few seconds. */
+const known = new Map<string, { same: boolean; until: number }>();
+
+/**
+ * Whether the process that wrote its number down at `at` still runs. The system gives the number of
+ * a process that ended to another one, after a restart above all, and that one is not it: it has
+ * another start time, or, where none was written down, it began after `at`. Where the system does
+ * not say when a process began, a running one counts as the writer.
+ */
+export function runs(who: { pid: number; start?: unknown }, at: number): boolean {
+    if (!alive(who.pid)) return false;
+    const key = `${who.pid} ${String(who.start ?? '')} ${at}`;
+    const before = known.get(key);
+    if (before && Date.now() < before.until) return before.same;
+    const began = processBegan(who.pid);
+    const same = !began || (typeof who.start === 'string' && began.start ? began.start === who.start : began.at <= at + CLOCK_SLACK_MS);
+    if (known.size >= 100) known.clear();
+    known.set(key, { same, until: Date.now() + 60_000 });
+    return same;
+}
+
+/** The process named in `dir`'s owner.json, and whether it still runs. */
+export function claimant(dir: string): { session: string; pid: number; runs: boolean } | undefined {
+    try {
+        const file = join(dir, 'owner.json');
+        const at = statSync(file).mtimeMs;
+        const cur = JSON.parse(readFileSync(file, 'utf8')) as { session?: unknown; pid?: unknown; start?: unknown } | null;
+        if (typeof cur?.pid !== 'number') return undefined;
+        return { session: String(cur.session ?? 'unknown'), pid: cur.pid, runs: runs({ pid: cur.pid, start: cur.start }, at) };
+    } catch {
+        return undefined; // no holder
+    }
+}
+
 const SESSION_FILES = ['events.jsonl', 'delivered.pos', 'monitor.pos', 'wakes.json'];
+/** A process that has the session open says so in a file of this name (Spool.hold). */
+const OPEN_FILE = /^open\.\d+$/;
 
 /** Where a session's spool and its hand-over position are kept. */
 export function sessionDir(base: string, session: string): string {
     return join(base, 'sessions', session.replace(/[^A-Za-z0-9_-]/g, '_'));
 }
 
-/** How much of the end of another session's spool is read when a helper starts: what was not handed over, and the latest events. */
-export const PEEK_BYTES = 16 * 1024 * 1024;
+/** How much of the end of another session's spool is read when a helper starts, besides everything not handed over. */
 const RECENT_BYTES = 4 * 1024 * 1024;
 
 /** A session's hand-over position: bytes of its spool handed to Claude Code and acknowledged. */
@@ -281,19 +333,17 @@ export function peekSpool(base: string, session: string): { dir: string; size: n
         fd = openSync(join(dir, 'events.jsonl'), 'r');
         const size = fstatSync(fd).size;
         out.size = size;
-        const from = Math.max(0, size - PEEK_BYTES, Math.min(delivered, size - RECENT_BYTES));
+        const from = Math.max(0, Math.min(delivered, size - RECENT_BYTES));
         const buf = Buffer.alloc(size - from);
         const got = readSync(fd, buf, 0, buf.length, from);
-        let at = from;
-        let first = true;
-        for (const line of buf.subarray(0, got).toString('utf8').split('\n')) {
-            const end = at + Buffer.byteLength(line) + 1;
-            const whole = !(first && from > 0 && from !== delivered);
-            first = false;
-            at = end;
-            if (!whole || !line.trim() || end > size) continue;
+        // Cut into lines as bytes: where the reading starts may be inside a character, and the ends are counted in bytes.
+        let at = 0;
+        for (let next = buf.indexOf(10); next !== -1 && next < got; next = buf.indexOf(10, at)) {
+            const line = at > 0 || from === 0 || from === delivered ? buf.toString('utf8', at, next) : '';
+            at = next + 1;
+            if (!line.trim()) continue;
             try {
-                out.records.push({ rec: JSON.parse(line) as SpoolRecord, end });
+                out.records.push({ rec: JSON.parse(line) as SpoolRecord, end: from + at });
             } catch {
                 // not a record
             }
@@ -306,9 +356,30 @@ export function peekSpool(base: string, session: string): { dir: string; size: n
     return out;
 }
 
+/** How long events that were never shown are kept for a session that does not come back. */
+const UNSHOWN_MAX_MS = 365 * 24 * 60 * 60 * 1000;
+
+/** Whether a running process has the session in `dir` open. */
+function isOpen(dir: string, files: string[]): boolean {
+    return files.some((f) => {
+        if (!OPEN_FILE.test(f)) return false;
+        const file = join(dir, f);
+        const at = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+        if (at === undefined) return false; // closed just now
+        let start: unknown;
+        try {
+            start = (JSON.parse(readFileSync(file, 'utf8')) as { start?: unknown }).start;
+        } catch {
+            // cut short: its name and age still say whose it is
+        }
+        return runs({ pid: Number(f.slice(5)), start }, at);
+    });
+}
+
 /**
- * Removes the stored events of sessions that last wrote long ago. A session's events are read only
- * by that session, and every session leaves a folder behind, so without this they pile up.
+ * Removes the stored events of sessions that last wrote long ago and showed all of them. Every
+ * session leaves a folder behind, so without this they pile up. A session a running process has
+ * open is left alone, and so is one with events not yet shown, for up to a year.
  * It removes only the files this mod writes there, and then the folder if that left it empty.
  */
 export function pruneSessions(base: string, keep: string, maxAgeMs = 14 * 24 * 60 * 60 * 1000, now = Date.now()): number {
@@ -326,8 +397,11 @@ export function pruneSessions(base: string, keep: string, maxAgeMs = 14 * 24 * 6
         try {
             const newest = Math.max(...SESSION_FILES.map((f) => statSync(join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0), statSync(dir).mtimeMs);
             if (now - newest < maxAgeMs) continue;
+            const files = readdirSync(dir);
+            const stored = statSync(join(dir, 'events.jsonl'), { throwIfNoEntry: false })?.size ?? 0;
+            if ((stored > deliveredPosition(dir) && now - newest < UNSHOWN_MAX_MS) || isOpen(dir, files)) continue;
             // A wakes.json save cut short (writeAtomic's <file>.<pid>.tmp) goes too: left, it would keep the folder.
-            for (const f of [...SESSION_FILES, ...readdirSync(dir).filter((n) => /^wakes\.json\.\d+\.tmp$/.test(n))]) {
+            for (const f of [...SESSION_FILES, ...files.filter((n) => /^wakes\.json\.\d+\.tmp$/.test(n) || OPEN_FILE.test(n))]) {
                 try {
                     unlinkSync(join(dir, f));
                 } catch {
@@ -368,11 +442,14 @@ export class Spool {
     readonly file: string;
     /** Called after each record is on disk (the helper uses it to tell Claude Code that events wait). */
     onAppend?: (rec: SpoolRecord) => void;
+    /** Called when the file was gone and has been started again: nothing in it has been handed over. */
+    onRestart?: () => void;
     visible?: (row: SpoolRecord) => boolean;
     #seq = 0;
     #bytes = 0;
     /** The last line has no end: a process stopped while it wrote it. */
     #cut = false;
+    #held = false;
 
     constructor(base: string, session: string) {
         this.dir = sessionDir(base, session);
@@ -384,10 +461,28 @@ export class Spool {
         this.#count();
     }
 
+    /** Says that this process has the session open, so that no other one removes its folder (pruneSessions). */
+    hold(): void {
+        for (const f of readdirSync(this.dir)) if (OPEN_FILE.test(f) && !isOpen(this.dir, [f])) unlinkSync(join(this.dir, f));
+        writeFileSync(join(this.dir, `open.${process.pid}`), JSON.stringify(startOf(process.pid)), { mode: 0o600 });
+        this.#held = true;
+    }
+
+    /** This process no longer has the session open. */
+    release(): void {
+        this.#held = false;
+        try {
+            unlinkSync(join(this.dir, `open.${process.pid}`));
+        } catch {
+            // not there
+        }
+    }
+
     /** How many records the file holds, and how many bytes: what the next id and the size cap go by. */
     #count(): void {
         const raw = readFileSync(this.file);
-        this.#seq = raw.toString('utf8').split('\n').filter(Boolean).length;
+        // Never back: an id given before the file was started again still names one event only.
+        this.#seq = Math.max(this.#seq, raw.toString('utf8').split('\n').filter(Boolean).length);
         this.#bytes = raw.length;
         this.#cut = raw.length > 0 && raw.at(-1) !== 10;
     }
@@ -399,7 +494,14 @@ export class Spool {
 
     /** Appends several records in one write and one flush: all of them are on disk, or none was taken. */
     appendMany(recs: (Omit<SpoolRecord, 'id' | 'receivedAt'> & { receivedAt?: string })[]): SpoolRecord[] {
+        const gone = !existsSync(this.file);
+        if (gone) mkdirSync(this.dir, { recursive: true, mode: 0o700 });
         const fd = openSync(this.file, 'a', 0o600);
+        if (gone) {
+            for (const f of ['delivered.pos', 'monitor.pos']) rmSync(join(this.dir, f), { force: true });
+            this.onRestart?.();
+            if (this.#held) this.hold();
+        }
         let full: SpoolRecord[];
         let bytes: number;
         try {
@@ -439,6 +541,7 @@ export class Spool {
     }
 
     all(): SpoolRecord[] {
+        if (!existsSync(this.file)) return [];
         return readFileSync(this.file, 'utf8')
             .split('\n')
             .filter(Boolean)

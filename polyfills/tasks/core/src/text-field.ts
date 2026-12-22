@@ -7,6 +7,6 @@ export function singleTextField(schema: Record<string, unknown>) {
     if (fields.length !== 1) return;
     const [name, rule] = fields[0];
     if (schema.required[0] === name && rule?.type === 'string' &&
-        Object.keys(rule).every(k => ['type', 'description', 'title', 'minLength', 'maxLength', 'default'].includes(k)))
+        Object.keys(rule).every(k => ['type', 'description', 'title', 'minLength', 'maxLength', 'default', 'format'].includes(k)))
         return name;
 }

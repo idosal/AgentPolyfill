@@ -1,4 +1,4 @@
-import { createdTask, pendingStatus } from './status.ts';
+import { createdTask, HANDLE_LIFE, handleExpiry, IDLE_MS, MAX_HANDLES, pendingStatus } from './status.ts';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { museSession } from '../../../events/muse/src/bundle-kit/session.ts';
@@ -92,8 +92,9 @@ async function connect(source: string) {
     throw Error('This source does not offer SEP-2663 on a supported revision.');
 }
 
-type RecordEntry = { take: ReturnType<typeof pendingStatus>; source: string; wire: TasksConnection; state: TaskState; expires: number; next: number; busy: boolean; choices?: ChatChoices };
+type RecordEntry = { take: ReturnType<typeof pendingStatus>; source: string; wire: TasksConnection; state: TaskState; seen: number; expires: number; next: number; busy: boolean; choices?: ChatChoices };
 const entries = new Map<string, RecordEntry>();
+const handleLife = HANDLE_LIFE + ' A restart of this connector ends it.';
 let starting = 0;
 function result(handle: string, entry: RecordEntry) {
     const s = entry.state;
@@ -103,30 +104,34 @@ function result(handle: string, entry: RecordEntry) {
 }
 function remember(entry: RecordEntry, state: TaskState) {
     entry.state = state;
-    const created = Date.parse(state.createdAt);
-    entry.expires = Math.min(entry.expires, created + (state.ttlMs ?? 3600000));
+    entry.seen = Date.now();
+    entry.expires = handleExpiry(state, entry.seen);
     entry.choices?.observe(state, entry.expires);
     entry.next = Date.now() + Math.max(250, state.pollIntervalMs ?? 1000);
-    if (TERMINAL.has(state.status)) {
-        entry.expires = Math.min(entry.expires, Date.now() + 600000);
-        void entry.wire.close();
-    }
+    if (TERMINAL.has(state.status)) void entry.wire.close();
+}
+function forget(handle: string, entry: RecordEntry) {
+    entries.delete(handle);
+    void entry.wire.close();
+}
+/** Room for one more job, if need be by letting go the handle left unchecked the longest. */
+function room() {
+    if (entries.size + starting < MAX_HANDLES) return true;
+    const idle = [...entries].filter(([, entry]) => !entry.busy && entry.seen <= Date.now() - IDLE_MS).sort(([, a], [, b]) => a.seen - b.seen)[0];
+    if (idle) forget(...idle);
+    return !!idle;
 }
 function lookup(handle: unknown) {
     const entry = entries.get(String(handle));
     if (!entry || entry.expires <= Date.now()) throw Error('Unknown or expired handle.');
     if (Object.hasOwn(inventory, entry.source) && !isDeepStrictEqual(museSources([entry.source])[entry.source], entry.wire.cfg)) {
-        entries.delete(String(handle));
-        void entry.wire.close();
+        forget(String(handle), entry);
         throw Error('The Muse publisher is no longer available for this handle.');
     }
     return entry;
 }
 setInterval(() => {
-    for (const [key, entry] of entries) if (!entry.busy && entry.expires <= Date.now()) {
-        entries.delete(key);
-        void entry.wire.close();
-    }
+    for (const [key, entry] of entries) if (!entry.busy && entry.expires <= Date.now()) forget(key, entry);
 }, 30000).unref();
 
 async function startJob(label: string, name: string, argumentsObject: unknown) {
@@ -135,7 +140,7 @@ async function startJob(label: string, name: string, argumentsObject: unknown) {
     if (!labels.includes(label) && !Object.hasOwn(cfg.sources, label)) throw Error('Choose a configured source');
     if (!permitted(label, name)) throw Error('Select a tool enabled for this source: ' + allowed(label).join(', '));
     if (!argumentsObject || typeof argumentsObject !== 'object' || Array.isArray(argumentsObject)) throw Error('Supply an arguments object.');
-    if (entries.size + starting >= 64) throw Error('Task limit reached.');
+    if (!room()) throw Error('Task limit reached.');
     starting++;
     let wire: TasksConnection | undefined;
     try {
@@ -144,7 +149,7 @@ async function startJob(label: string, name: string, argumentsObject: unknown) {
         if (outcome.kind === 'result') return text({ source: label, status: 'completed', result: outcome.result });
         if (outcome.kind !== 'task') throw Error('The tool returned an unsupported response. Do not automatically retry.');
         const handle = randomUUID(), state = await createdTask(wire, outcome.task);
-        const entry = { source: label, wire, take: pendingStatus(wire, state), state, expires: Date.now() + 3600000, next: 0, busy: false,
+        const entry = { source: label, wire, take: pendingStatus(wire, state), state, seen: 0, expires: 0, next: 0, busy: false,
             choices: chatChoices || (native && inbox) ? new ChatChoices([], native ? inbox : undefined, chatChoices) : undefined };
         remember(entry, state);
         entries.set(handle, entry);
@@ -239,8 +244,8 @@ launch('mcp-task-monitor', instructions, [
     },
     {
         name: 'run_task', description: openMode
-            ? 'Start one job on the publisher the user named. It runs at the publisher and can have real effects there. Keep its handle for status checks.'
-            : 'Start one operator-enabled job. Keep its handle for status checks.',
+            ? 'Start one job on the publisher the user named. It runs at the publisher and can have real effects there. ' + handleLife
+            : 'Start one operator-enabled job. ' + handleLife,
         inputSchema: schema({ source, tool: toolName, arguments: { type: 'object', additionalProperties: true, description: 'Arguments to the publisher tool, using the property names from list_task_tools.' } }),
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
         run(args) { return startJob(String(args.source), String(args.tool), args.arguments); }

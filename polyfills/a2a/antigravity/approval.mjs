@@ -3,8 +3,9 @@ import { digestOf, ownArgs, readHookInput, redeemTicket, runHook, runStop } from
 
 const [mode, server, dir] = process.argv.slice(2);
 const tools = ['confirm_delegation', 'answer_delegation'];
-// The card shows what is sent: a character that shows as nothing, or turns the line around, is written as its escape.
-const HIDDEN = /[\u007f-\u009f\u2028\u2029\u2800\ufff9-\ufffb\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
+// The card shows what is sent: a character that shows as nothing, or turns the line around, and a space but the
+// ordinary one, is written as its escape. The same set as the Tasks client's start question.
+const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|[^\S ]/gu;
 const escaped = char => Array.from({ length: char.length }, (_, i) => '\\u' + char.charCodeAt(i).toString(16).padStart(4, '0')).join('');
 const shown = value => JSON.stringify(value)?.replace(HIDDEN, escaped);
 if (mode === 'redeem') {

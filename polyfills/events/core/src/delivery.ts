@@ -48,6 +48,9 @@ export class Delivery {
                 // nothing handed over yet
             }
         }
+        spool.onRestart = () => {
+            this.#delivered = 0;
+        };
     }
 
     #size(): number {

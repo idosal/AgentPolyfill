@@ -118,7 +118,9 @@ Every check here runs the Node helper by default, and the binary
   frames an app makes get no WebRTC, and that a hung app is closed.
 - `node smoke-check.mjs`: a helper's essentials with nothing but Node and
   Chrome (no `ps` or `pgrep`), so CI runs it on Windows too: ready line and
-  token, `/discover`, Chrome, a view's first frame, and no Chrome left once
+  token, `/discover`, Chrome, a view's first frame, a view's calls of a tool
+  Claude Code runs and of an app-only one, text cut through an emoji, a UI
+  resource with no content, an editing key on macOS, and no Chrome left once
   the helper is ended outright.
 - `node change-check.mjs`: an app redrawing a canvas from a timer once a
   second (no DOM change, no animation frame), each time in a colour of its

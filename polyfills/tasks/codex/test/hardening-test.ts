@@ -43,6 +43,18 @@ test('the question shows every argument exactly as sent, hidden characters writt
     assert.match(q, /could not see are written as/);
 });
 
+test('every character that shows as nothing, and every space but the ordinary one, is written out in the question', async () => {
+    const w = await world();
+    const c = await started(w);
+    c.respond = choose('no');
+    const unseen = [0x7f, 0xa0, 0x34f, 0x2003, 0x2028, 0x2800, 0x3000, 0xe000, 0xfff9, 0x1bca0, 0x1d173, 0xe0041];
+    await c.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: unseen.map((p) => `x${String.fromCodePoint(p)}`).join('') } }, newThread());
+    const q = String((c.asked[0] as { message: string }).message);
+    assert.ok(q.includes(`"text": "${unseen.map((p) => `x\\u{${p.toString(16)}}`).join('')}"`), q);
+    assert.match(q, /could not see are written as/);
+    assert.equal(exact('Zo\u00eb \u65e5\u672c \ud83e\udeb4').escaped, false);
+});
+
 test('an ordinary call shows its arguments on lines, with no note about hidden characters', async () => {
     const w = await world();
     const c = await started(w);

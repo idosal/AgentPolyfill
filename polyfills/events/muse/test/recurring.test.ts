@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test, type TestContext } from 'node:test';
 import { EventsConnection, type Occurrence } from '../../core/src/events-client.ts';
-import { sessionDir } from '../../core/src/store.ts';
+import { ProjectState, sessionDir } from '../../core/src/store.ts';
 import { askTyped, confirmationKey, confirmFromPrompt, monitorDecision, monitorStarted } from '../src/muse-confirm.ts';
 
 import { WAKE_HEADER as CODEX_WAKE_HEADER } from '../../codex/src/threads.ts';
@@ -47,13 +47,14 @@ function museWorld(settings: Record<string, string> = {}, selected: string[] | n
     mkdirSync(data);
     if (selected) writeFileSync(join(data, 'muse-servers.json'), JSON.stringify(selected));
     writeFileSync(join(data, 'settings.json'), JSON.stringify({ MCP_EVENTS_BATCH_MS: '200', ...settings }));
-    museSettings(dir, { tickets: { type: 'stdio', command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_UPSTREAM: upstream, FIXTURE_HEARTBEAT_MS: '1000', FIXTURE_POLL_MS: '300' } } });
+    museSettings(dir, { tickets: { type: 'stdio', command: process.execPath, args: ['--no-warnings', FIXTURE], env: { FIXTURE_UPSTREAM: upstream, FIXTURE_LOG: `${upstream}.log`, FIXTURE_HEARTBEAT_MS: '1000', FIXTURE_POLL_MS: '300' } } });
     const session = randomUUID();
     let n = 0;
     const w = {
         dir,
         data,
         session,
+        serverLog: `${upstream}.log`,
         fakeMuseLog: join(dir, 'fake-muse.jsonl'),
         emit(name: string, payload: Record<string, unknown>) {
             writeFileSync(upstream, JSON.stringify({ eventId: `evt_${++n}_${Date.now()}`, name, timestamp: new Date().toISOString(), data: payload }) + '\n', { flag: 'a' });
@@ -221,12 +222,34 @@ describe('a publisher the wait must not give up on', () => {
 });
 
 describe('the helper in Muse', () => {
+    test('it removes the old folders of ended sessions, and not one a running process holds', async () => {
+        const w = museWorld();
+        const [held, ended] = [randomUUID(), randomUUID()].map((id) => join(w.data, 'threads', id)) as [string, string];
+        const holder = new ProjectState(w.data, 'held', { dir: held });
+        assert.equal(holder.claim('another window').owner, true);
+        mkdirSync(ended);
+        const old = new Date(Date.now() - 20 * 24 * 3600_000);
+        for (const dir of [held, ended]) utimesSync(dir, old, old);
+        const h = await startMuse(w.env());
+        try {
+            await waitFor(() => !existsSync(ended), 10000, "the ended session's folder to go");
+            await sleep(200);
+            assert.ok(existsSync(join(held, 'owner.json')));
+        } finally {
+            holder.release();
+            await h.stop();
+            rmSync(w.dir, { recursive: true, force: true });
+        }
+    });
+
     test('a watch asked for right after its server went away is looked up on a new connection', async () => {
         const w = museWorld();
         const h = await startMuse(w.env());
         try {
             assert.match((await call(h, 'list_event_types')).text, /ticket\.created/);
-            for (const pid of spawnSync('pgrep', ['-P', String(h.child.pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean)) process.kill(Number(pid));
+            const pids = new Set(readFileSync(w.serverLog, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { pid: number }).pid));
+            assert.ok(pids.size, 'the server started');
+            for (const pid of pids) try { process.kill(pid); } catch { /* already gone */ }
             await sleep(500);
             await watchActive(h, w);
         } finally {

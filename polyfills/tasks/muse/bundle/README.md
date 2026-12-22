@@ -27,8 +27,12 @@ check the same handle. The copy records each attempt before sending the answer.
 Approved copies can share one set of tools. A shared copy keeps handles, publisher
 identities, task status and results in `~/.local/share/muse/bundled-tasks/tasks.sqlite`,
 keyed by session. A separate copy uses `plugins/data/<plugin>/mcp-task-monitor/handles/`
-under the same Muse data folder. Handles expire within an hour, sooner if the publisher
-sets a shorter lifetime. Finished results are available for up to ten minutes.
+under the same Muse data folder. While a job runs, its handle lasts as long as the
+publisher keeps the job. If the publisher sets no limit, the handle lasts until 7 days
+after the last check that reached the publisher. Finished results are available for up
+to ten minutes. A session keeps up to 64 handles. When all are taken, a new job replaces
+the one left unchecked the longest, if that is over an hour. The replaced job continues
+at its publisher.
 A successor can use a handle while its original publisher still knows the task.
 
 Copies coordinate under `~/.local/share/muse/tasks-claims/` and keep session locks

@@ -265,7 +265,7 @@ export const findCatalogLinks = (
 
 type Parsed = { entries: Record<string, unknown>[] } | { invalid: string }
 
-/** Top-level checks. ARD manifests need only `entries`; AI Catalogs also need specVersion. */
+/** Top-level checks. A document needs only `entries` where ARD reads it; an AI Catalog also needs specVersion. */
 export const parseCatalog = (text: string, needsVersion: boolean): Parsed => {
   let doc: unknown
   try {
@@ -326,7 +326,10 @@ const supersededCards = (entries: readonly Record<string, unknown>[]) => {
 export type DiscoverOptions = {
   /**
    * Further catalogs to read for the domain, beside /.well-known/ai-catalog.json.
-   * `requireVersion: false` for a manifest that need not carry specVersion.
+   * `requireVersion: false` for a manifest that need not carry specVersion. The
+   * AI Catalogs read beside such a manifest need not carry it either: ARD v1.0
+   * resolves /.well-known/ai-catalog.json and ard.json alike (§5.1), and a
+   * document without the member conforms to it (§D.2).
    */
   catalogs?: readonly { url: string; requireVersion?: boolean }[]
   /** Further link relations to follow on the page, beside "ai-catalog". */
@@ -358,6 +361,7 @@ export const discover = async (
   const byId = new Map<string, FoundServer>()
   const seenCatalogs = new Set<string>()
   let entryCount = 0
+  const needsVersion = !options.catalogs?.some(c => c.requireVersion === false)
 
   const get = (url: string, accept: string, transform?: (t: string, h: Record<string, string>) => string, variant?: string) =>
     cachedGet(deps.fetch, deps.store, url, accept, deps.now(), transform, variant)
@@ -425,7 +429,7 @@ export const discover = async (
           continue
         }
         if (hasData) {
-          const p = isObject(entry.data) ? parseCatalog(JSON.stringify(entry.data), true) : { invalid: 'not an object' }
+          const p = isObject(entry.data) ? parseCatalog(JSON.stringify(entry.data), needsVersion) : { invalid: 'not an object' }
           if ('invalid' in p) result.problems.push(`${catalogUrl}: inline catalog ${id} ${p.invalid}`)
           else await readEntries(p.entries, `${catalogUrl}#${id}`, depth + 1)
         } else if (typeof entry.url === 'string') {
@@ -452,7 +456,7 @@ export const discover = async (
   }
 
   // `after`: the catalog whose entries come first, whichever answers first.
-  const readCatalog = async (url: string, kind: SourceKind, depth: number, needsVersion = true, after?: Promise<void>) => {
+  const readCatalog = async (url: string, kind: SourceKind, depth: number, versioned = needsVersion, after?: Promise<void>) => {
     if (seenCatalogs.has(url)) return
     seenCatalogs.add(url)
     const source: Source = { url, kind, state: 'absent' }
@@ -464,7 +468,7 @@ export const discover = async (
         source.note = `HTTP ${res.status}`
         return
       }
-      const parsed = parseCatalog(res.text, needsVersion)
+      const parsed = parseCatalog(res.text, versioned)
       if ('invalid' in parsed) {
         // A host that answers every path with an HTML page is not publishing a catalog.
         const looksHtml = /^\s*</.test(res.text)
@@ -536,7 +540,7 @@ export const discover = async (
     const u = new URL(link.url)
     // A link of a relation another plugin named reads like its catalogs: a
     // manifest that need not carry specVersion.
-    if (mayFollow(u, isLocal)) await readCatalog(u.href, link.rel === 'ai-catalog' ? 'link' : 'extra', 1, link.rel === 'ai-catalog')
+    if (mayFollow(u, isLocal)) await readCatalog(u.href, link.rel === 'ai-catalog' ? 'link' : 'extra', 1, link.rel === 'ai-catalog' && needsVersion)
     else result.problems.push(`rel="${link.rel}" points at ${u.href}, which is not HTTPS on a public host; not read`)
   }
 

@@ -13,7 +13,7 @@ import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 // The full build omits the bundled command's names and owner inventory.
 declare const BUNDLED_FILES: boolean;
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 /**
  * How long a call may take in all: nine minutes for the question, then five for each of the server's answers and ten
  * for a transfer, which the client limits itself. The plugin (CALL_WAIT) waits a minute longer.

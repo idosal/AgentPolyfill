@@ -33,7 +33,7 @@ For native cell rendering, also run `node polyfills/apps/pi/build-cell-worker.mj
 2. Run `/mcp-app`. If the session has several apps, choose one. The latest is first.
 3. A dialog shows what the app gets and every external address it may reach. Confirm to open the app in the side panel.
 
-Click, drag and scroll the wheel over the app as in a browser. A click also gives the panel the focus, and keys then go to the app: Tab moves between controls, Enter presses, and text is typed into the focused field. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode. With OpenCode's `mouse` setting off, or mouse reporting off in your terminal, use the keyboard.
+Click, drag and scroll the wheel over the app as in a browser. A click also gives the panel the focus, and keys then go to the app: Tab moves between controls, Enter or Space presses, text is typed into the focused field, and the app gets its own keyboard shortcuts. Ctrl+O lists the app's controls so you can focus one, and Ctrl+W closes the app. Esc and Ctrl+C stay with OpenCode. With OpenCode's `mouse` setting off, or mouse reporting off in your terminal, use the keyboard.
 
 The app is drawn in full color when OpenCode draws in full color, including in a terminal that doesn't set `COLORTERM`, and in 2×3 blocks in Ghostty, WezTerm and kitty. While OpenCode reports the mouse, the app is told the pointer can hover.
 

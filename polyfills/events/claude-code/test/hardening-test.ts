@@ -2,12 +2,16 @@
 // otherwise do: put words in front of the model, crash the plugin, or share a claim.
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { processBegan } from '../../core/src/bundle/process.ts';
+import { Delivery } from '../../core/src/delivery.ts';
 import { formatRecord } from '../src/format.ts';
 import { boundedFetch, EVENTS_EXTENSION, EventsConnection } from '../src/events-client.ts';
 import { RelayClient } from '../src/relay.ts';
@@ -232,11 +236,11 @@ describe('what is left on disk', () => {
         const base = temp();
         const day = 24 * 60 * 60 * 1000;
         const now = Date.now();
-        const make = (name: string, ageDays: number, extra?: string) => {
+        const make = (name: string, ageDays: number, extra?: string, shown = 1) => {
             const dir = join(base, 'sessions', name);
             mkdirSync(dir, { recursive: true });
             for (const f of ['events.jsonl', 'delivered.pos', ...(extra ? [extra] : [])]) {
-                writeFileSync(join(dir, f), 'x');
+                writeFileSync(join(dir, f), f === 'delivered.pos' ? JSON.stringify({ bytes: shown }) : 'x');
                 utimesSync(join(dir, f), new Date(now - ageDays * day), new Date(now - ageDays * day));
             }
             utimesSync(dir, new Date(now - ageDays * day), new Date(now - ageDays * day));
@@ -250,14 +254,53 @@ describe('what is left on disk', () => {
         const woken = make('woken-session', 30, 'wakes.json');
         // A save of the wake count cut short leaves wakes.json.<pid>.tmp beside it.
         const cut = make('cut-short-session', 30, 'wakes.json.12345.tmp');
-        assert.equal(pruneSessions(base, 'this-session', 14 * day, now), 3);
+        // Its events were never shown: they wait for it, for up to a year.
+        const unshown = make('unshown-session', 300, undefined, 0);
+        const abandoned = make('abandoned-session', 400, undefined, 0);
+        // Another running process has this one open; the process that had the last one open is gone.
+        const open = make('open-session', 30, `open.${process.ppid}`);
+        const closed = make('closed-session', 30, `open.${2 ** 22 + 12345}`);
+        const began = new Date(processBegan(process.ppid)?.at ?? now);
+        utimesSync(join(open, `open.${process.ppid}`), began, began);
+        assert.equal(pruneSessions(base, 'this-session', 14 * day, now), 5);
         assert.equal(existsSync(old), false, 'gone');
         assert.equal(existsSync(woken), false, 'gone too, wake count and all');
         assert.equal(existsSync(cut), false, 'and one with a save cut short');
+        assert.ok(existsSync(join(unshown, 'events.jsonl')), 'one with events not shown yet stays');
+        assert.equal(existsSync(abandoned), false, 'until nobody has come back for them in a year');
+        assert.ok(existsSync(join(open, 'events.jsonl')), 'one that a running process has open stays');
+        assert.equal(existsSync(closed), false, 'one whose process has gone does not');
         assert.ok(existsSync(join(recent, 'events.jsonl')), 'a recent one stays');
         assert.ok(existsSync(join(mine, 'events.jsonl')), "this session's own stays, however old");
         assert.ok(existsSync(join(foreign, 'notes.txt')), 'a folder holding anything else is not removed');
         assert.equal(pruneSessions(join(base, 'nowhere'), 'x'), 0);
+    });
+
+    test("a session's watches keep its folder for as long as they run, and an event that finds the folder gone is stored and shown", async () => {
+        const base = temp();
+        const spool = new Spool(base, 'sess-a');
+        const delivery = new Delivery(spool);
+        const m = new WatchManager({ connections: new Map(), project: new ProjectState(base, '/project/idle'), spool, session: 'sess-a', env: {} });
+        m.start();
+        try {
+            const old = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+            utimesSync(spool.file, old, old);
+            utimesSync(spool.dir, old, old);
+            assert.equal(pruneSessions(base, 'sess-b'), 0, 'its helper runs, however long ago it stored anything');
+            const first = spool.append({ kind: 'notice', text: 'first', watch: 'w-1' });
+            delivery.ack(delivery.take()!.upto);
+            // Removed by something else (an earlier version, or by hand).
+            rmSync(spool.dir, { recursive: true });
+            assert.deepEqual(spool.all(), []);
+            const second = spool.append({ kind: 'event', watch: 'w-1', server: 's', event: 'x', eventId: 'b', data: { text: 'longer than the first record was, so that its end lies past the old position' } });
+            assert.notEqual(second.id, first.id);
+            assert.match(delivery.take()!.lines.join('\n'), /1 new event/);
+            assert.equal(pruneSessions(base, 'sess-b', 0), 0, 'and the folder is kept again');
+        } finally {
+            await m.stop();
+        }
+        delivery.ack(delivery.take()!.upto);
+        assert.equal(pruneSessions(base, 'sess-b', 0, Date.now() + 1000), 1, 'once it has stopped and all was shown, it goes');
     });
 });
 
@@ -338,9 +381,10 @@ describe("who runs a project's watches", () => {
         assert.deepEqual(b.claim('sess-b'), { owner: true }, 'given up, so the next to ask gets it');
         // The lock that guards the claim is abandoned only when the process that took it is gone, never just because time passed.
         const d = new ProjectState(base, '/locked/project');
+        const began = new Date(processBegan(other)?.at ?? Date.now());
         writeFileSync(join(d.dir, 'owner.lock'), String(other));
-        utimesSync(join(d.dir, 'owner.lock'), new Date(Date.now() - 3600_000), new Date(Date.now() - 3600_000));
-        assert.equal(d.claim('sess-d').owner, false, 'a live process holds the lock, however old it looks');
+        utimesSync(join(d.dir, 'owner.lock'), began, began);
+        assert.equal(d.claim('sess-d').owner, false, 'a live process holds the lock, though it took it when it began');
         writeFileSync(join(d.dir, 'owner.lock'), String(2 ** 22 + 54321));
         assert.deepEqual(d.claim('sess-d'), { owner: true }, 'a lock left by a process that is gone is cleared');
         assert.equal(existsSync(join(d.dir, 'owner.lock')), false, 'and its own lock is released');
@@ -348,6 +392,48 @@ describe("who runs a project's watches", () => {
         const c = new ProjectState(base, '/another/project');
         assert.deepEqual(c.claim('gone', 2 ** 22 + 12345), { owner: true });
         assert.deepEqual(new ProjectState(base, '/another/project').claim('next'), { owner: true });
+    });
+
+    test('a process that was given the number of the one that claimed is not taken for it', async () => {
+        const base = temp();
+        const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+        await once(other, 'spawn');
+        const pid = other.pid!;
+        const hour = new Date(Date.now() - 3600_000);
+        const project = (name: string) => new ProjectState(base, `/project/${name}`);
+        const claimed = (p: ProjectState, by: object, at?: Date) => {
+            writeFileSync(join(p.dir, 'owner.json'), JSON.stringify(by));
+            if (at) utimesSync(join(p.dir, 'owner.json'), at, at);
+        };
+        try {
+            // As earlier versions wrote it: a process id and nothing else.
+            const before = project('before');
+            claimed(before, { session: 'sess-a', pid });
+            assert.equal(before.claim('sess-b').owner, false, 'written while this process ran, so it is its own');
+            const restarted = project('restarted');
+            claimed(restarted, { session: 'sess-a', pid }, hour);
+            assert.deepEqual(restarted.claim('sess-b'), { owner: true }, 'written before this process began, so by another one');
+            // Since then the claim says when its process began, where that can be read at once.
+            const own = project('own');
+            assert.deepEqual(own.claim('sess-a', pid), { owner: true });
+            const written = JSON.parse(readFileSync(join(own.dir, 'owner.json'), 'utf8')) as { start?: string };
+            assert.equal(written.start, processBegan(pid)?.start ?? undefined);
+            assert.equal(own.claim('sess-b').owner, false);
+            if (written.start) {
+                claimed(own, written, hour);
+                assert.equal(project('own').claim('sess-b').owner, false, 'the same process, whatever the clock said');
+                claimed(own, { ...written, start: 'f'.repeat(64) });
+                assert.deepEqual(own.claim('sess-b'), { owner: true }, 'another start: another process');
+            }
+            // The lock that guards the claim says only a number.
+            const locked = project('locked');
+            writeFileSync(join(locked.dir, 'owner.lock'), String(pid));
+            utimesSync(join(locked.dir, 'owner.lock'), hour, hour);
+            assert.deepEqual(locked.claim('sess-b'), { owner: true }, 'its lock is cleared');
+            assert.equal(existsSync(join(locked.dir, 'owner.lock')), false);
+        } finally {
+            other.kill();
+        }
     });
 });
 

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {Client} from '@modelcontextprotocol/client';
 import {connectServer} from '../app-session.mjs';
 
 async function catalogFixture(t, list) {
     t.mock.method(Client.prototype, 'connect', async () => {});
-    t.mock.method(Client.prototype, 'listTools', list);
+    t.mock.method(Client.prototype, 'request', ({params}, options) => list(params, options));
     return connectServer({command:'fixture'});
 }
 

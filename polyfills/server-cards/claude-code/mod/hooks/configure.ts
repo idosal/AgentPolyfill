@@ -81,10 +81,10 @@ export const isCompatible = (remote: Remote) =>
 
 // RFC 9110 field-name (token); a value that is written may hold no control
 // character or invisible formatting mark (card.ts UNSAFE_TEXT), CR and LF among
-// them, nor a character that shows as nothing (INVISIBLE_TEXT): the question
-// shows values without those, so the value written would not be the one asked about.
+// them, nor a character that shows as nothing (INVISIBLE_TEXT) or as an ordinary
+// space: the question would not show the value that is written.
 const HEADER_NAME = /^[!#%&'*+.^_`|~0-9A-Za-z-]+$/
-const BAD_VALUE = { test: (v: string) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) }
+const BAD_VALUE = { test: (v: string) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) || /[^\S ]/.test(v) }
 // Headers that would send the request somewhere other than the URL shown.
 const ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i
 // A value put into the URL after its start may hold only unreserved
@@ -114,7 +114,7 @@ const checkValue = (label: string, input: Input, value: string): string | undefi
   if (input.format === 'number' && !/^-?\d+(\.\d+)?$/.test(value)) return `${label} must be a number`
   if (input.format === 'boolean' && value !== 'true' && value !== 'false')
     return `${label} must be "true" or "false"`
-  if (BAD_VALUE.test(value)) return `${label} may not hold a control character or an invisible formatting mark`
+  if (BAD_VALUE.test(value)) return `${label} may not hold a control character, an invisible formatting mark or a space other than the ordinary one`
   return undefined
 }
 
@@ -251,7 +251,7 @@ export const planAdd = (
     seen.add(h.name.toLowerCase())
     if (ROUTING_HEADER.test(h.name)) problems.push(`the card sets the header ${h.name}, which would route the connection somewhere other than the URL shown`)
     if (!HEADER_NAME.test(h.name)) problems.push(`the card's header name "${h.name}" is not a valid HTTP field name`)
-    if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character or an invisible formatting mark`)
+    if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character, an invisible formatting mark or a space other than the ordinary one`)
   }
   if (problems.length) return { error: problems.join('; ') }
   if (missing.length) return { missing }

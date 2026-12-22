@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -719,6 +720,17 @@ class Bundles(unittest.TestCase):
         self.assertIn("ev_alpha_list_watches", alpha.tools)
         self.assertEqual(set(beta.tools), {"ev_beta_choose"})
         self.assertEqual(set(beta.commands), {"beta-events"})
+
+    def test_a_helper_that_ended_starts_again_at_the_next_session(self):
+        a = self.owner("alpha")
+        service = a.member.group.services["alpha"]
+        service.helper = SimpleNamespace(closed=True)
+        started = Event()
+        with patch.object(service, "has_saved_watches", return_value=True), patch.object(service, "ensure", started.set):
+            for hook in a.hooks["on_session_open"]:
+                hook(session_id="one")
+            self.assertTrue(started.wait(2))
+        service.helper = None
 
     def test_declaring_context_and_wake_grant(self):
         b = self.owner("beta")

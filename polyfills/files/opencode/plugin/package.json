@@ -1,7 +1,7 @@
 {
   "name": "mcp-files-opencode",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Experimental. Saves the files your MCP servers' tools return, outside the conversation.",
   "main": "./server.js",

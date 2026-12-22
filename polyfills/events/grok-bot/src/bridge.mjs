@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { EventsConnection, fingerprintOf } from '../../core/src/events-client.ts';
-import { alive, projectKey, ProjectState } from '../../core/src/store.ts';
+import { projectKey, ProjectState, runs } from '../../core/src/store.ts';
 import { WatchManager } from '../../core/src/watcher.ts';
 import { configureHost } from '../../core/src/host.ts';
 import { describeError, secrets } from '../../core/src/untrusted.ts';
@@ -349,10 +349,11 @@ export async function startBridge({
 }
 
 function recordedOwner(dir) {
+    const file = join(dir, 'projects', projectKey(dir), 'owner.json');
     try {
-        const { pid } = json(join(dir, 'projects', projectKey(dir), 'owner.json'));
+        const { pid, start } = json(file);
         if (!Number.isSafeInteger(pid) || pid <= 0) throw Error('Invalid recorded owner.');
-        return { pid, processAlive: alive(pid) };
+        return { pid, processAlive: runs({ pid, start }, lstatSync(file).mtimeMs) };
     } catch (error) {
         if (error.code === 'ENOENT') return null;
         throw error;

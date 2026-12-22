@@ -1,18 +1,18 @@
 {
   "extension": "tasks",
   "host": "muse",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "folder": "lib/tasks",
   "files": [
     {
       "from": "bundle/README.md",
       "to": "README.md",
-      "sha256": "730461e4ae21695d249cec05e97aecd64dfad29c69c765a89e9a08282d24bf88"
+      "sha256": "be57439c6a626ea9b0f2ccf10a558f0ea746d82fb1d7abf6cc6e30829a0755e4"
     },
     {
       "from": "bundle/tasks-bundle.mjs",
       "to": "tasks-bundle.mjs",
-      "sha256": "5485d23765e3d078eed8b67e059daee7da1fde63f8d72a88ab87d16a7b6eab4b"
+      "sha256": "6b420f26af1e4131bc8ebaf41ba9a109ac691d23a21401a8d252a116096778c4"
     },
     {
       "from": "bundle/tasks-prompt.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "d9413d517a8471c774c9955ae9c21e480a87aec1f58cce6c2ebd502ab4744b85"
+      "sha256": "a4a6cc1974fd89d64bf4ec4607d00106fb923fe28bc839a1750037ffa2491c04"
     },
     {
       "from": "LICENSE",
@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/tasks-bundle.mjs",
-              "--tasks=0.1.5"
+              "--tasks=0.1.6"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/tasks-prompt.mjs",
-              "--tasks=0.1.5",
+              "--tasks=0.1.6",
               "--prompt"
             ],
             "timeoutMs": 10000

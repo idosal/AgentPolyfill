@@ -167,6 +167,21 @@ export function reviewMessage(server, tool, csp, review = {}) {
     return message;
 }
 
+/**
+ * Turns a key of OpenCode's terminal into the renderer's key input. A
+ * character is sent as a key too: a page needs the press for Space on a
+ * control and for its own shortcuts, and a text field types it all the same.
+ */
+export function keyInput(key) {
+    const meta = key.meta || key.option;
+    // The character typed already has its Shift: the key's name doesn't (`a` for A, `1` for !).
+    if (!key.ctrl && !meta && /^\P{Cc}$/u.test(key.sequence)) {
+        return {kind: 'key', key: key.sequence, shift: false, ctrl: false, meta: false};
+    }
+    const name = key.name === 'enter' ? 'return' : key.name === 'space' ? ' ' : key.name;
+    return {kind: 'key', key: name, shift: key.shift, ctrl: key.ctrl, meta};
+}
+
 const buttons = ['left', 'middle', 'right'];
 
 /**

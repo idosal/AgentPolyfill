@@ -22,7 +22,7 @@ from [`server-cards/claude-code/mod/hooks`](../../../server-cards/claude-code/mo
 It reuses the [Server Cards Pi host and add flow](../../../server-cards/pi/src).
 
 For domain discovery, the shared code covers W-1 to W-6 and W-8 to W-11:
-both well-known catalogs and link relations, manifests without `specVersion`,
+both well-known catalogs and link relations, both kinds of document without `specVersion`,
 any media type, exactly one of `url` and `data`, deduplication by identifier,
 the latest version, and a catalog's own names. The shared discovery tests are
 D-1 D-2, D-5, D-6, D-7, D-9, D-16, D-18 and F-3. Registry tests R-1 to R-7 cover

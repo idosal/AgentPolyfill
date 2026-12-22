@@ -74,7 +74,9 @@ Ask Hermes, for example, “Start the ask job on the jobs server, ask me for my
 name, and return the result.” Hermes shows the server, tool, and complete
 arguments before starting. When the server asks a question, enter your answer
 in the Hermes form and submit it to send it. For a question with several
-fields, enter a JSON object. Closing the form leaves the question pending.
+fields, enter a JSON object. A text field that asks for an email address, a
+URI, a date or a date and time says so, and an answer that isn't one isn't
+sent. Closing the form leaves the question pending.
 Starts, answers, and cancellation requests from chat require a viewer that
 can put a question to you. You can check progress and read results directly.
 
