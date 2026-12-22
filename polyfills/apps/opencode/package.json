@@ -1,7 +1,7 @@
 {
   "name": "agentpolyfill-opencode-apps",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "MCP Apps in the OpenCode terminal: draws the app a tool returned in the session's side panel, through OpenCode's own MCP connection.",
   "exports": {

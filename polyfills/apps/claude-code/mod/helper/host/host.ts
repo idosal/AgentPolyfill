@@ -38,6 +38,8 @@ type OpenOptions = {
   pi: boolean;
   proxy?: { url: string; html: string };
   actions?: boolean;
+  /** False where the host has nowhere to keep an app's context for the model. */
+  modelContext?: boolean;
   fullscreen?: boolean;
   pip?: boolean;
   hover?: boolean;
@@ -144,6 +146,12 @@ function place(): number {
   return fixedHeight || Math.ceil(contentHeight * scale);
 }
 
+/** The mode the view is put in for `mode`: an app that says which modes it handles is put in no other. */
+function handled(mode: DisplayMode): DisplayMode {
+  const declared = bridge?.getAppCapabilities()?.availableDisplayModes;
+  return declared && !declared.includes(mode) ? "inline" : mode;
+}
+
 /** containerDimensions as the app measures them: in its own, scaled, CSS pixels. */
 function dimensions() {
   return fixedHeight
@@ -170,7 +178,8 @@ window.__openView = async (options) => {
     null,
     { name: "mcp-apps-cli", version: "0.1.0" },
     {
-      ...((options.pi && !options.actions) ? {} : { openLinks: {}, downloadFile: {}, updateModelContext: { ...modalities, ...(options.pi ? {structuredContent:{}} : {}) }, message: modalities }),
+      ...((options.pi && !options.actions) ? {} : { openLinks: {}, downloadFile: {}, message: modalities,
+        ...(options.modelContext === false ? {} : { updateModelContext: { ...modalities, ...(options.pi ? {structuredContent:{}} : {}) } }) }),
       ...(options.serverTools ? { serverTools: options.changes?.tools ? {listChanged:true} : {} } : {}),
       ...(options.resources === false ? {} : { serverResources: options.changes?.resources ? {listChanged:true} : {} }),
       ...(options.prompts ? {serverPrompts:options.changes?.prompts ? {listChanged:true} : {}} : {}),
@@ -257,7 +266,9 @@ window.__openView = async (options) => {
   bridge.oninitialized = () => {
     ready = true;
     // Changes kept back until now (nothing goes to the app before this).
-    updateContext();
+    const mode = context.displayMode as DisplayMode;
+    if (handled(mode) !== mode) window.__setContainer(mode, width, fixedHeight, fit);
+    else updateContext();
     if (args.whole) bridge!.sendToolInput({ arguments: args.whole });
     else if (args.partial) bridge!.sendToolInputPartial({ arguments: args.partial });
     const result = options.toolResult ?? later.result;
@@ -284,6 +295,12 @@ window.__openView = async (options) => {
 
   // Connect before the view loads so its ui/initialize is not missed.
   const target = iframe.contentWindow!;
+  // The stable revision writes a message's content as one block, the SDK as a list.
+  window.addEventListener("message", ({ source, data }) => {
+    if (source === target && data?.method === "ui/message" && data.params?.content?.type === "text") {
+      data.params.content = [data.params.content];
+    }
+  });
   await bridge.connect(new PostMessageTransport(target, target));
   if (options.proxy) {
     const origin = new URL(options.proxy.url).origin;
@@ -322,7 +339,8 @@ window.__toolCancelled = (reason) => {
   else later = { cancelled: reason };
 };
 
-window.__setContainer = (mode, newWidth, height, newFit) => {
+window.__setContainer = (wanted, newWidth, height, newFit) => {
+  const mode = handled(wanted);
   fixedHeight = mode === "inline" ? 0 : height;
   width = newWidth;
   if (!fixedHeight) room = height;

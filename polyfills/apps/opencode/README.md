@@ -44,6 +44,7 @@ A message from the app goes to the session as your prompt, a link opens in your 
 ## Limits
 
 - The app opens in the side panel, not under the call. When a dialog is open, keys stay with the dialog.
+- An app can fill the screen but can't float over the terminal. An app that handles only the inline mode stays in it when you make the panel fill the screen.
 - OpenCode has no place for context an app gives the model, so those requests are refused.
 - An app sees its tool's name but not its input schema, because OpenCode doesn't give plugins the server's tool list.
 - Every app is treated as remote, even one from a local server, so it can't reach your local network.

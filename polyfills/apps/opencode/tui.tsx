@@ -9,7 +9,7 @@ import type { PanelInput } from '@opencode/plugin/tui/context';
 import { TextAttributes, type BoxRenderable, type KeyEvent, type MouseEvent, type Renderable } from '@opentui/core';
 import { createEffect, createSignal, For, on, onCleanup } from 'solid-js';
 import { openRenderer, rendererSetupMessage } from '../pi/renderer.mjs';
-import { appRequests, appResults, appsEnabled, hasApp, pointerInput, terminalTraits, reviewMessage, statusText, viewConnection } from './views.mjs';
+import { appRequests, appResults, appsEnabled, hasApp, panelOffers, pointerInput, terminalTraits, reviewMessage, statusText, viewConnection } from './views.mjs';
 
 type Run = [string, string, string, number?];
 type Item = ReturnType<typeof appResults>[number];
@@ -71,7 +71,7 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
                 // as remote here, so none can.
                 config: {url: 'https://opencode.invalid'},
                 tool: item.tool, input: item.input, result: item.result, cwd: process.cwd(),
-                cols: cols(), rows: rows(), theme: ctx.themeMode, modes: true, signal: abort.signal, isCurrent: valid,
+                cols: cols(), rows: rows(), theme: ctx.themeMode, ...panelOffers, signal: abort.signal, isCurrent: valid,
                 ...terminalTraits(ctx.renderer),
                 confirmOpen: (csp: Record<string, string[]>, review: {warnings?: string[]}) =>
                     confirm('Open MCP App?', reviewMessage(item.server, item.tool, csp, review)),
@@ -89,8 +89,9 @@ function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
         })().catch(error => { if (!abort.signal.aborted) setStatus(statusText(error)); });
     }));
 
-    createEffect(on([cols, rows, mode], ([width, height, display]) => {
-        void viewer()?.resize(width, height, display).catch(() => {});
+    // Once more when the app opens: the panel can change size while the person reviews it.
+    createEffect(on([viewer, cols, rows, mode], ([view, width, height, display]) => {
+        void view?.resize(width, height, display).catch(() => {});
     }, {defer: true}));
     createEffect(on(() => ctx.themeMode, theme => { void viewer()?.theme(theme).catch(() => {}); }, {defer: true}));
 

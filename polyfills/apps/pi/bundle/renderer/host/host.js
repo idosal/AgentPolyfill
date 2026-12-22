@@ -22737,6 +22737,10 @@ container holding the app. Specify either width or maxWidth, and either height o
     }
     return fixedHeight || Math.ceil(contentHeight * scale);
   }
+  function handled(mode) {
+    const declared = bridge?.getAppCapabilities()?.availableDisplayModes;
+    return declared && !declared.includes(mode) ? "inline" : mode;
+  }
   function dimensions() {
     return fixedHeight ? { width: width / scale, height: fixedHeight / scale } : { width: width / scale, maxHeight: room / scale };
   }
@@ -22755,7 +22759,12 @@ container holding the app. Specify either width or maxWidth, and either height o
     document.body.appendChild(iframe);
     const modalities = { text: {}, ...options.pi && options.images ? { image: {} } : {} };
     bridge = new DX(null, { name: "mcp-apps-cli", version: "0.1.0" }, {
-      ...options.pi && !options.actions ? {} : { openLinks: {}, downloadFile: {}, updateModelContext: { ...modalities, ...options.pi ? { structuredContent: {} } : {} }, message: modalities },
+      ...options.pi && !options.actions ? {} : {
+        openLinks: {},
+        downloadFile: {},
+        message: modalities,
+        ...options.modelContext === false ? {} : { updateModelContext: { ...modalities, ...options.pi ? { structuredContent: {} } : {} } }
+      },
       ...options.serverTools ? { serverTools: options.changes?.tools ? { listChanged: true } : {} } : {},
       ...options.resources === false ? {} : { serverResources: options.changes?.resources ? { listChanged: true } : {} },
       ...options.prompts ? { serverPrompts: options.changes?.prompts ? { listChanged: true } : {} } : {},
@@ -22831,7 +22840,11 @@ container holding the app. Specify either width or maxWidth, and either height o
     };
     bridge.oninitialized = () => {
       ready = true;
-      updateContext();
+      const mode = context.displayMode;
+      if (handled(mode) !== mode)
+        window.__setContainer(mode, width, fixedHeight, fit);
+      else
+        updateContext();
       if (args.whole)
         bridge.sendToolInput({ arguments: args.whole });
       else if (args.partial)
@@ -22858,6 +22871,11 @@ container holding the app. Specify either width or maxWidth, and either height o
       });
     }
     const target = iframe.contentWindow;
+    window.addEventListener("message", ({ source, data }) => {
+      if (source === target && data?.method === "ui/message" && data.params?.content?.type === "text") {
+        data.params.content = [data.params.content];
+      }
+    });
     await bridge.connect(new E(target, target));
     if (options.proxy) {
       let onProxy = function(event) {
@@ -22903,7 +22921,8 @@ container holding the app. Specify either width or maxWidth, and either height o
     else
       later = { cancelled: reason };
   };
-  window.__setContainer = (mode, newWidth, height, newFit) => {
+  window.__setContainer = (wanted, newWidth, height, newFit) => {
+    const mode = handled(wanted);
     fixedHeight = mode === "inline" ? 0 : height;
     width = newWidth;
     if (!fixedHeight)

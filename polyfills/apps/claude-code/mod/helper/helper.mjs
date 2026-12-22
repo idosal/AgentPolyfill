@@ -765,15 +765,17 @@ function sourceHost(source) {
  */
 function privateHost(host) {
   if (host === "localhost" || host.endsWith(".localhost") || host === "local" || host.endsWith(".local")) return true;
-  const bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  let bare = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
   if (net.isIPv4(bare)) {
     const [a, b] = bare.split(".").map(Number);
     return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || bare === "0.0.0.0";
   }
   if (net.isIPv6(bare)) {
+    // One way of writing each address: `0:0:0:0:0:0:0:1` is `::1`.
+    bare = new URL(`http://[${bare}]`).hostname.slice(1, -1);
     if (bare === "::1" || bare === "::" || /^f[cd]/.test(bare) || /^fe[89ab]/.test(bare)) return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(bare);
-    return Boolean(mapped && privateHost(mapped[1]));
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(bare)?.slice(1).map((part) => parseInt(part, 16));
+    return Boolean(mapped && privateHost(mapped.flatMap((part) => [part >> 8, part & 255]).join(".")));
   }
   return false;
 }
@@ -1333,6 +1335,7 @@ async function openViewNow(options) {
     src: viewUrl,
     proxy: args.pi ? { url: proxyUrl, html } : undefined,
     actions: args.pi && options.actions === true,
+    modelContext: options.modelContext !== false,
     images:options.images === true,
     fullscreen: args.pi && options.fullscreen === true,
     pip: args.pi && options.pip === true,
