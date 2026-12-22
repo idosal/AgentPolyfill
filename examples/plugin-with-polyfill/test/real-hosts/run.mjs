@@ -1,7 +1,8 @@
 // One local plugin carries every available family. Each real host lists its copies
 // before installation, during full-plugin takeover and after uninstalling it.
 // Removing the publisher bundles must also restore the original source tree.
-// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [--auto | --clock] [host ...].
+// Run node examples/plugin-with-polyfill/test/real-hosts/run.mjs [--auto | --clock | --shared] [host ...].
+// --shared gives Claude Code, Codex and Copilot CLI one plugin with one server list, and sets up all three.
 // --clock exercises the shipped minute clock across the next UTC minute in Claude Code and OpenCode.
 // A host is found on PATH or through its variable: CLAUDE_BIN, CODEX_BIN, COPILOT_BIN, HERMES_BIN, AGY_BIN,
 // MUSE_BIN, OPENCODE_BIN, and PI_TEST_CLI for Pi's cli.js. A host that isn't installed is skipped.
@@ -11,12 +12,18 @@ import { once } from 'node:events';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { here, repo, hash, json } from './common.mjs';
+import { here, repo, hash, json, sharing } from './common.mjs';
 
 const hosts = { 'claude-code': 'claude', codex: 'codex', copilot: 'copilot', pi: 'pi', hermes: 'hermes', antigravity: 'agy', muse: 'muse', opencode: 'opencode' };
 const clock = process.argv.includes('--clock');
+const shared = process.argv.includes('--shared');
 const auto = clock || process.argv.includes('--auto');
-const args = process.argv.slice(2).filter(arg => !['--auto', '--clock'].includes(arg));
+const args = process.argv.slice(2).filter(arg => !['--auto', '--clock', '--shared'].includes(arg));
+if (shared) {
+    if (auto) throw Error('Use --shared alone');
+    if (!args.length) args.push(...sharing);
+    if (args.some(h => !sharing.includes(h))) throw Error('Expected host names from ' + sharing.join(', '));
+}
 if (clock) {
     if (!args.length) args.push('claude-code', 'opencode');
     if (args.some(h => !['claude-code', 'opencode'].includes(h))) throw Error('The clock runs in Claude Code and OpenCode');
@@ -78,7 +85,7 @@ function prepareApps(root) {
 async function check(host, bin) {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'bundles-' + host + '-')));
     try {
-        if (host === 'claude-code' && !clock) prepareApps(root);
+        if ((host === 'claude-code' || shared) && !clock) prepareApps(root);
         const scratchHome = join(root, 'home'), temp = join(root, 'tmp');
         for (const dir of [scratchHome, temp]) mkdirSync(dir);
         const proxy = 'http://127.0.0.1:1';
@@ -94,7 +101,7 @@ async function check(host, bin) {
         // The host, its plugin helpers and their children inherit the same network fence.
         const policy = ['(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))',
             ...[...protectedDirs, repo].map(p => '(deny file-write* (subpath ' + JSON.stringify(p) + '))')].join('\n');
-        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin, ...(clock ? ['--clock'] : auto ? ['--auto'] : [])];
+        const argv = [process.execPath, join(here, 'worker.mjs'), host, root, bin, ...(clock ? ['--clock'] : auto ? ['--auto'] : shared ? ['--shared'] : [])];
         const linux = ['--user', '--map-root-user', '--net', 'sh', '-ec', 'ip link set lo up; exec "$@"', 'worker'];
         const [exe, params] = process.platform === 'darwin' ? ['/usr/bin/sandbox-exec', ['-p', policy, ...argv]] : ['unshare', [...linux, ...argv]];
         const worker = spawn(exe, params, { cwd: root, env, detached: true, stdio: 'inherit' });

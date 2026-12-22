@@ -239,6 +239,17 @@ function hostIds(value) {
   return ids
 }
 
+/** Options can come before the command, as in --from <folder> doctor. */
+function commandFirst(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (VALUES.includes(args[i])) i++
+    else if (!args[i].startsWith('-')) {
+      return i && VERBS.includes(args[i]) ? [args[i], ...args.slice(0, i), ...args.slice(i + 1)] : args
+    }
+  }
+  return args
+}
+
 function options(args, verb) {
   const opts = { hosts: [], picks: [], scoped: new Map(), lists: [] }
   for (let i = 0; i < args.length; i++) {
@@ -333,17 +344,44 @@ function choice(opts, form, key) {
   return yes ? true : no ? false : undefined
 }
 
+/** Where setup records what it did for one host. */
+function statePath(id, dir) {
+  return withoutLinks(dir, ['claude-code', 'codex'].includes(id)
+    ? path.dirname(HOSTS[id].manifest) + '/.add-polyfill.json' : '.add-polyfill-' + id + '.json')
+}
+
 /** What changed in each file. A second change to a file adds to its line. */
 class Notes extends Map {
+  /** The folders of bundled copies, whose files share one line. */
+  copies = new Set()
+
   set(file, detail) {
     const parts = this.has(file) ? this.get(file).split('; ') : []
     if (!parts.includes(detail)) parts.push(detail)
     return super.set(file, parts.join('; '))
   }
 
-  /** One line per file. Many registered values count as one change. */
-  lines() {
-    return [...this].map(([file, detail]) => {
+  /** One line per file. Many registered values count as one change. Unless every file is asked for, a copy's files do too. */
+  lines(every) {
+    const grouped = new Map()
+    if (!every) {
+      for (const [file, detail] of this) {
+        const what = { copied: 'copied', 'removed obsolete bundle file': 'removed' }[detail]
+        const folder = what && [...this.copies].find(root => file.startsWith(root + path.sep))
+        if (!folder) continue
+        const key = folder + '\0' + what
+        if (!grouped.has(key)) grouped.set(key, [])
+        grouped.get(key).push(file)
+      }
+    }
+    const single = new Map()
+    for (const [key, list] of grouped) {
+      if (list.length < 4) continue
+      const [folder, what] = key.split('\0')
+      list.forEach((file, i) => single.set(file, i ? undefined : `  ${shown(folder)}: ${list.length} files ${what}`))
+    }
+    return [...this].filter(([file]) => !single.has(file) || single.get(file)).map(([file, detail]) => {
+      if (single.has(file)) return single.get(file)
       // An entry taken out and written again in one run is one change, named by what was written.
       const parts = detail.split('; ').filter((part, _, all) => part !== 'removed previous bundle entry' || all.length === 1)
       const values = parts.filter(part => part.startsWith('registered '))
@@ -1463,6 +1501,7 @@ function serverCapabilities(file) {
 }
 
 async function main(input = process.argv.slice(2)) {
+  input = commandFirst(input)
   const verb = VERBS.includes(input[0]) ? input[0] : undefined
   const args = verb ? input.slice(1) : input
   if (verb) {
@@ -1538,8 +1577,6 @@ async function main(input = process.argv.slice(2)) {
   // Polyfills named without @ go to the hosts given with --host, or to the
   // plugin manifests found here. A polyfill named with @ goes to its hosts.
   const named = new Set([...opts.hosts, ...opts.picks.flatMap(pick => pick.hosts || [])])
-  const statePath = id => withoutLinks(dir, ['claude-code', 'codex'].includes(id)
-    ? path.dirname(HOSTS[id].manifest) + '/.add-polyfill.json' : '.add-polyfill-' + id + '.json')
   const base = []
   const maybe = []
   // The guide asks about a host whose file is here and does not say which host it is for.
@@ -1548,7 +1585,7 @@ async function main(input = process.argv.slice(2)) {
     const file = path.join(dir, host.manifest)
     const found = (id === 'hermes' && collection) || fs.existsSync(file) && (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
     // A host an earlier run set up is known from its record, with no need to name it again.
-    const known = found && fs.existsSync(statePath(id))
+    const known = found && fs.existsSync(statePath(id, dir))
     // A host named anywhere needs its manifest, found or not.
     const manifest = (named.has(id) || (found && !opts.hosts.length)) && readManifest(host)
     if (opts.hosts.length) {
@@ -1581,7 +1618,7 @@ async function main(input = process.argv.slice(2)) {
 
   /** What an earlier run set up for one host: bundled copies and install offers. */
   function recorded(id) {
-    const state = object(files.json(statePath(id), {}).value, statePath(id))
+    const state = object(files.json(statePath(id, dir), {}).value, statePath(id, dir))
     let bundles = Object.keys(object(state.bundles ?? {}, 'bundles'))
     if (state.folder) {
       const extension = files.json(withoutLinks(dir, bundlePath(state.folder, 'installed folder') + '/' + RECEIPT), {}).value.extension
@@ -1593,7 +1630,7 @@ async function main(input = process.argv.slice(2)) {
   }
   const before = new Map(selected.map(id => [id, recorded(id)]))
   if (verb === 'doctor') {
-    const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id), {}), ...before.get(id) }))
+    const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id, dir), {}), ...before.get(id) }))
     return doctor(contexts, opts)
   }
   const hostSource = id => sourceFor(opts, id, before.get(id).state.ref)
@@ -1766,7 +1803,7 @@ async function main(input = process.argv.slice(2)) {
     const names = []
     const manifest = readManifest(host)
     const ctx = {
-      dir, files, manifest, names, todo, done, id, collection, notes: [], explicitInventory: !!opts.capabilities,
+      dir, files, manifest, names, todo, done, id, collection, hosts: selected, notes: [], explicitInventory: !!opts.capabilities,
       async offerBytes() {
         try { return await source.read(id + '/' + host.source, false, true) } catch (error) {
           if (opts.remove) return
@@ -1794,9 +1831,10 @@ async function main(input = process.argv.slice(2)) {
         return file
       },
     }
-    const state = files.json(statePath(id), {})
+    const state = files.json(statePath(id, dir), {})
     ctx.state = object(state.value, state.file)
     migrateBundle(ctx)
+    if (id === 'codex') repairCodexServers(ctx)
     const wasUnified = id === 'codex' && !!ctx.state.unified
     if (wasUnified) splitCodexPair(ctx)
     const skillServers = id === 'codex' && planSkillsStdio(ctx, opts.profiles?.get(id), manifests.get('codex/skills'))
@@ -1943,6 +1981,7 @@ async function main(input = process.argv.slice(2)) {
       ctx.save(manifest, 'removed the extensions folder')
     }
     sweepContainers(ctx)
+    dropEmptyHooks(ctx)
     if (!Object.keys(bundles()).length) {
       delete ctx.state.bundles
       // With nothing left, the record of earlier runs has no use.
@@ -1976,7 +2015,7 @@ async function main(input = process.argv.slice(2)) {
       lines.push('  Start Copilot CLI with --experimental to load plugin extensions.')
       if (bundles().tasks) lines.push('  Copilot handles Tasks natively in this mode. Set MCP_TASKS_FALLBACK=1 only if native Tasks is unavailable.')
     }
-    lines.push(...done.lines())
+    lines.push(...done.lines(opts.check))
     if (done.size) changed = true
     else lines.push('Nothing changed.')
     for (const step of new Set(todo)) lines.push(`\nLeft for you: ${step}`)
@@ -2002,6 +2041,8 @@ async function main(input = process.argv.slice(2)) {
       process.exitCode = 1
     } else reports.unshift([opts.lists.length ? 'Everything matches. This check leaves your lists as they are.' : 'Everything matches. A run would change no file.'])
   } else files.commit()
+  const ignored = opts.remove ? undefined : ignoredFiles(dir, files, selected)
+  if (ignored) reports.push([ignored])
   console.log(reports.map(lines => lines.join('\n')).concat(opts.remove ? [] : hints).join('\n\n'))
 }
 
@@ -2492,12 +2533,25 @@ function readReceipt(ctx, folder, host, extension) {
 }
 
 function removeObsolete(ctx, receipt, keep) {
+  ctx.done.copies.add(receipt.root)
   for (const [name, hash] of Object.entries(receipt.owned)) {
     if (keep.has(name)) continue
     const file = withoutLinks(receipt.root, name)
     const bytes = ctx.files.entry(file).next
     if (matchesHash(bytes, hash, !receipt.releaseFiles.has(name))) removeFile(ctx, file, 'removed obsolete bundle file')
   }
+}
+
+/** Claude Code refuses a hooks file with nothing in it, so one that this run emptied goes. */
+function dropEmptyHooks(ctx) {
+  const file = pluginPath(ctx.dir, 'hooks/hooks.json')
+  const entry = ctx.files.entry(file)
+  if (!entry.next || !ctx.files.changed(entry) || Object.keys(object(ctx.files.json(file).value, file)).length) return
+  if (['claude-code', 'codex', 'copilot'].some(id => {
+    const manifest = pluginPath(ctx.dir, HOSTS[id].manifest)
+    return ctx.files.entry(manifest).next && ctx.files.json(manifest).value.hooks === './hooks/hooks.json'
+  })) return
+  removeFile(ctx, file, 'removed the empty hooks file')
 }
 
 function removeFile(ctx, file, detail) {
@@ -3229,8 +3283,14 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
     shape(entry, ['copilotServers'], ['copilotHooks'])
     if (ctx.id !== 'copilot') throw Error('copilotServers requires Copilot CLI.')
     const { file, prefix } = copilotServerLocation(ctx, edits)
-    for (const [key, server] of Object.entries(object(render(entry.copilotServers), 'copilotServers'))) {
-      jsonEdit(ctx, edits, file, [...prefix, key], server, 'add')
+    const target = pluginPath(ctx.dir, file)
+    const claude = claudeReads(ctx, target)
+    for (const [key, value] of Object.entries(object(render(entry.copilotServers), 'copilotServers'))) {
+      const { servers } = ctx.files.json(statePath('codex', ctx.dir), {}).value.bundles ? codexEntries(ctx, target) : {}
+      if (servers?.includes(key)) {
+        throw Error(`Codex and Copilot both read ${file}, and Codex's copy already uses the name ${key} there. Run ${command('update', [], { fragment: true })} first, which gives Codex a list of its own, then run this command again. Nothing was changed.`)
+      }
+      jsonEdit(ctx, edits, file, [...prefix, key], claude ? portableServer(value) : value, 'add')
     }
     if (Object.hasOwn(entry, 'copilotHooks')) {
       const hooks = object(render(entry.copilotHooks), 'copilotHooks')
@@ -3264,12 +3324,20 @@ function applyBundleEntry(ctx, entry, record, previousLists, form, tools = [], s
     const name = path.relative(ctx.dir, doc.file).split(path.sep).join('/')
     // Publish the inline map before editing the selected file.
     ctx.save(doc, 'names the owner servers')
-    // Never put Codex-only hooks in a Claude Code plugin's shared hook file.
+    // Never put Codex-only hooks in a hook file Claude Code or Copilot reads too.
     if (sessionStart && (form === 'events' || form === 'tasks') &&
-        !ctx.files.entry(pluginPath(ctx.dir, HOSTS['claude-code'].manifest)).next &&
-        (!ctx.manifest.value.hooks || ctx.manifest.value.hooks === './hooks/hooks.json')) {
+        !ctx.files.entry(pluginPath(ctx.dir, HOSTS['claude-code'].manifest)).next) {
+      const own = './.codex-plugin/hooks.json'
+      const declared = ctx.manifest.value.hooks
+      const shared = ctx.files.entry(pluginPath(ctx.dir, 'hooks/hooks.json')).next && !setupHooksOnly(ctx)
       const hook = { hooks: [{ type: 'mcp_tool', server: owner + '-' + form, tool: form + '_session_start', input: {} }] }
-      jsonEdit(ctx, edits, 'hooks/hooks.json', ['hooks', 'SessionStart'], hook, 'append', previousLists)
+      if (declared === own || (copilotPlugin(ctx) && !declared && !shared)) {
+        // Codex reads the file its manifest names in place of hooks/hooks.json.
+        jsonEdit(ctx, edits, HOSTS.codex.manifest, ['hooks'], own)
+        jsonEdit(ctx, edits, own.slice(2), ['hooks', 'SessionStart'], hook, 'append', previousLists)
+      } else if (!copilotPlugin(ctx) && (!declared || declared === './hooks/hooks.json')) {
+        jsonEdit(ctx, edits, 'hooks/hooks.json', ['hooks', 'SessionStart'], hook, 'append', previousLists)
+      }
     }
     const previous = record.previousServers || {}
     delete record.previousServers
@@ -3320,10 +3388,20 @@ function preservePiResources(ctx, edits, previousLists) {
     const previous = previousLists.get(JSON.stringify(['package.json', 'pi', key]))
     const shared = heldElsewhere(ctx, edits, { file: 'package.json', path: ['pi', key], append: './' + key })
     if (!implicit && !shared && !previous?.includes('./' + key)) continue
-    if (fs.statSync(path.join(ctx.dir, key), { throwIfNoEntry: false })?.isDirectory()) {
+    if (fs.statSync(path.join(ctx.dir, key), { throwIfNoEntry: false })?.isDirectory() && !(key === 'extensions' && copilotExtensionsOnly(ctx))) {
       jsonEdit(ctx, edits, 'package.json', ['pi', key], './' + key, 'append', previousLists)
     }
   }
+}
+
+/** Whether extensions/ holds nothing but what this command wrote for Copilot. */
+function copilotExtensionsOnly(ctx) {
+  const { bundles, offerHash } = ctx.files.json(statePath('copilot', ctx.dir), {}).value
+  const ours = Object.values(bundles || {}).flatMap(record => record.edits || [])
+    .filter(edit => edit.file.startsWith('extensions/')).map(edit => edit.file.split('/')[1])
+  if (offerHash) ours.push(path.dirname(HOSTS.copilot.source).split('/')[1])
+  const found = fs.readdirSync(path.join(ctx.dir, 'extensions'), { withFileTypes: true }).map(entry => entry.name)
+  return found.length > 0 && found.every(name => ours.includes(name))
 }
 
 function identifier(value) {
@@ -4273,6 +4351,31 @@ ${calls.join('\n')}
   }).catch((_, e, next) => next(e))`
 }
 
+/** Claude Code takes modules from a hooks file only, so hooks written in plugin.json move into one. */
+function moveInlineHooks(ctx) {
+  const inline = ctx.manifest.value.hooks
+  const name = './hooks/claude-polyfills.json'
+  const target = ctx.files.json(pluginPath(ctx.dir, name), {})
+  if (!inline || Array.isArray(inline) || inline.modules || target.text !== undefined) return false
+  const wrapped = Boolean(inline.hooks) && !Array.isArray(inline.hooks)
+  target.value = wrapped ? inline : { hooks: inline }
+  ctx.state.inlineHooks = wrapped ? 'wrapped' : 'plain'
+  ctx.manifest.value.hooks = name
+  ctx.save(target, 'holds your hooks, moved from plugin.json')
+  ctx.save(ctx.manifest, 'names the Claude Code hook file')
+  return true
+}
+
+function restoreInlineHooks(ctx, doc) {
+  const plain = ctx.state.inlineHooks === 'plain'
+  delete ctx.state.inlineHooks
+  // A file with more than the moved hooks is the author's to keep.
+  if (plain && Object.keys(doc.value).some(key => key !== 'hooks')) return
+  ctx.manifest.value.hooks = plain ? doc.value.hooks ?? {} : doc.value
+  ctx.save(ctx.manifest, 'holds its hooks again')
+  removeFile(ctx, doc.file, 'moved its hooks back to plugin.json')
+}
+
 async function configureClaudeHooks(ctx) {
   const { files, state, todo } = ctx
   if (files.entry(pluginPath(ctx.dir, HOSTS.codex.manifest)).next) {
@@ -4294,7 +4397,7 @@ async function configureClaudeHooks(ctx) {
       ctx.save(ctx.manifest, 'names the Claude Code hook file')
     }
   }
-  const { offer, combined, bundled, file, inline, doc, modules, own } = claudeHookFiles(ctx)
+  let { offer, combined, bundled, file, inline, doc, modules, own } = claudeHookFiles(ctx)
   const hooks = []
   if (array(ctx.manifest.value.optionalDependencies, 'optionalDependencies').some(claudeDependency) &&
       (ctx.names.length || state.offerHash || files.entry(offer).next?.toString('utf8').startsWith('// offer-polyfill.ts:'))) {
@@ -4314,6 +4417,7 @@ async function configureClaudeHooks(ctx) {
       hooks.push({ entry, imported: hook.export + ' as ' + hook.as, call: hook.as, options: !hook.hooks })
     }
   }
+  if (inline && hooks.length && moveInlineHooks(ctx)) ({ file, inline, doc, modules } = claudeHookFiles(ctx))
   const call = hook => `${hook.call}(on${hook.options ? ', options' : ''})`
   const importLine = (from, hook) => {
     const spec = relative(path.dirname(from), hook.entry).replace(/\.ts$/, '')
@@ -4374,13 +4478,14 @@ async function configureClaudeHooks(ctx) {
       } else ctx.save(doc, 'names the module', line)
     }
   }
-  if (!own && !inline) {
-    if (!hooks.length && modules.length) {
+  if (!own) {
+    if (!inline && !hooks.length && modules.length) {
       delete doc.value.modules
       ctx.save(doc, 'removed the previous hooks module')
       // A hooks file that held only the module has no further use.
       const declared = ctx.manifest.value.hooks
-      if (!Object.keys(doc.value).length && (declared === undefined || declared === './hooks/claude-polyfills.json')) {
+      if (state.inlineHooks && declared === './hooks/claude-polyfills.json') restoreInlineHooks(ctx, doc)
+      else if (!Object.keys(doc.value).length && (declared === undefined || declared === './hooks/claude-polyfills.json')) {
         removeFile(ctx, file, 'removed the empty hooks file')
         if (declared !== undefined) {
           delete ctx.manifest.value.hooks
@@ -4531,32 +4636,106 @@ function applySkillsStdio(ctx, selected, lines) {
   ctx.save(doc, 'enabled Skills startup compatibility')
 }
 
-function codexConfig({ dir, files, manifest }) {
+function codexConfig({ dir, files, manifest, state }) {
   const declaration = manifest.value.mcpServers
   if (declaration !== undefined && typeof declaration !== 'string') {
     const inline = object(declaration, 'mcpServers')
     return { doc: manifest, servers: object(inline.mcpServers ?? inline, 'mcpServers') }
   }
   const doc = files.json(pluginPath(dir, declaration ?? '.mcp.json'), declaration === undefined ? {} : undefined)
-  doc.value = wrappedServers(object(doc.value, doc.file))
+  doc.value = wrappedServers(object(doc.value, doc.file), setupServers({ dir, files, state }))
   return { doc, servers: object(doc.value.mcpServers, 'mcpServers') }
 }
 
 /** Codex also reads a file that lists its servers at the top, but ignores those beside an mcpServers object. */
-function wrappedServers(config) {
-  if (config.mcpServers !== undefined) return config
+function wrappedServers(config, added = []) {
   const isServer = ([, value]) => value !== null && typeof value === 'object' && !Array.isArray(value)
   const entries = Object.entries(config)
+  if (config.mcpServers !== undefined) {
+    // Setup up to 0.2.4 put its own servers in a new mcpServers object and left the author's beside it.
+    const beside = strayServers(config)
+    if (!beside.length || beside.some(([key]) => Object.hasOwn(config.mcpServers, key)) ||
+        !Object.keys(config.mcpServers).every(key => added.includes(key))) return config
+    const names = beside.map(([key]) => key)
+    return { ...Object.fromEntries(entries.filter(([key]) => !names.includes(key))),
+      mcpServers: { ...Object.fromEntries(beside), ...config.mcpServers } }
+  }
   return { ...Object.fromEntries(entries.filter(entry => !isServer(entry))), mcpServers: Object.fromEntries(entries.filter(isServer)) }
+}
+
+/** The servers listed beside an mcpServers object, where Codex does not look. */
+function strayServers(config) {
+  const inside = config?.mcpServers
+  if (!inside || typeof inside !== 'object' || Array.isArray(inside)) return []
+  return Object.entries(config).filter(([key, value]) => key !== 'mcpServers' && value && typeof value === 'object' &&
+    (typeof value.command === 'string' || typeof value.url === 'string'))
+}
+
+/** The server names this command wrote for Codex and for Copilot, which can read the same list. */
+function setupServers({ dir, files, state }) {
+  return [...Object.values(state?.bundles || {}).flatMap(record => record.serverKeys || []), ...copilotServerKeys({ dir, files })]
+}
+
+function copilotServerKeys({ dir, files }) {
+  const { bundles } = files.json(withoutLinks(dir, '.add-polyfill-copilot.json'), {}).value
+  return Object.values(bundles || {}).flatMap(record => record.edits || [])
+    .filter(edit => edit.value?.command && Array.isArray(edit.path)).map(edit => edit.path.at(-1))
+}
+
+/** Put back in one run what older versions of this command split. */
+function repairCodexServers(ctx) {
+  const declared = ctx.manifest.value.mcpServers
+  if (declared !== undefined && typeof declared !== 'string') return
+  const file = pluginPath(ctx.dir, declared ?? '.mcp.json')
+  if (!ctx.files.entry(file).next || claudeReads(ctx, file)) return
+  if (ctx.state.forkedFrom && declared === './.codex-plugin/mcp-servers.json') {
+    const own = ctx.files.json(file)
+    const recorded = Object.values(ctx.state.bundles || {}).flatMap(record => record.serverKeys || [])
+    const fixed = ownServers(ctx, own.value, recorded)
+    if (fixed !== own.value) {
+      own.value = fixed
+      ctx.save(own, 'starts your servers from the plugin folder, because Codex fills in no path variables')
+    }
+  }
+  if (!strayServers(ctx.files.json(file).value).length) return
+  const { doc } = codexConfig(ctx)
+  if (strayServers(doc.value).length) return
+  // The object holds the author's servers now, so it stays when setup's leave.
+  const name = path.relative(ctx.dir, file).split(path.sep).join('/')
+  const left = (ctx.state.containers || []).filter(item => item.file !== name || !isDeepStrictEqual(item.path, ['mcpServers']))
+  if (left.length) ctx.state.containers = left
+  else delete ctx.state.containers
+  ctx.save(doc, 'moved your servers into mcpServers, where Codex reads them')
+}
+
+/** Antigravity names its plugin.json the same way and lists its servers in mcp_config.json. */
+function copilotPlugin(ctx) {
+  const has = name => Boolean(ctx.files.entry(pluginPath(ctx.dir, name)).next)
+  if (!has(HOSTS.copilot.manifest)) return false
+  if (has('.add-polyfill-copilot.json') || ctx.hosts?.includes('copilot')) return true
+  return !has('mcp_config.json') && !has('.add-polyfill-antigravity.json') && !ctx.hosts?.includes('antigravity')
+}
+
+/** Whether Claude Code or Copilot also starts the servers in a file Codex reads. */
+function sharedCodexFile(ctx, file) {
+  const at = name => pluginPath(ctx.dir, name)
+  const claudeFile = at(HOSTS['claude-code'].manifest)
+  if (ctx.files.entry(claudeFile).next && (file === at('.mcp.json') ||
+      [ctx.files.json(claudeFile).value.mcpServers].flat().some(name => typeof name === 'string' && at(name) === file))) return true
+  if (!copilotPlugin(ctx)) return false
+  const conventional = ['.mcp.json', '.github/mcp.json'].find(name => ctx.files.entry(at(name)).next)
+  const declared = ctx.files.json(at(HOSTS.copilot.manifest)).value.mcpServers
+  return file === at(conventional ?? (typeof declared === 'string' ? declared : '.mcp.json'))
 }
 
 function codexServerFile(ctx, { doc, servers } = codexConfig(ctx)) {
   const claudeFile = pluginPath(ctx.dir, HOSTS['claude-code'].manifest)
-  const dual = Boolean(ctx.files.entry(claudeFile).next)
+  const claude = Boolean(ctx.files.entry(claudeFile).next)
+  const dual = claude || copilotPlugin(ctx)
   const shared = pluginPath(ctx.dir, '.mcp.json')
-  const claudeSources = dual ? [ctx.files.json(claudeFile).value.mcpServers].flat() : []
-  const usedByClaude = dual && (doc.file === shared || claudeSources.some(s => typeof s === 'string' && pluginPath(ctx.dir, s) === doc.file))
-  if (doc === ctx.manifest || usedByClaude) {
+  const claudeSources = claude ? [ctx.files.json(claudeFile).value.mcpServers].flat() : []
+  const usedElsewhere = doc !== ctx.manifest && sharedCodexFile(ctx, doc.file)
+  if (doc === ctx.manifest || usedElsewhere) {
     const inline = doc === ctx.manifest && doc.value.mcpServers
     const destination = dual || ctx.files.entry(shared).next ? './.codex-plugin/mcp-servers.json' : './.mcp.json'
     if (claudeSources.some(s => typeof s === 'string' && pluginPath(ctx.dir, s) === pluginPath(ctx.dir, destination))) {
@@ -4564,9 +4743,10 @@ function codexServerFile(ctx, { doc, servers } = codexConfig(ctx)) {
     }
     const external = ctx.files.json(pluginPath(ctx.dir, destination), {})
     if (external.text !== undefined) throw Error(`${destination} is in use. Set mcpServers to a separate file before bundling.`)
-    external.value = inline ? (inline.mcpServers ? inline : { mcpServers: servers }) : doc.value
-    if (!inline) external.text = doc.text
-    if (usedByClaude && ctx.state.wrapper) {
+    external.value = inline ? (inline.mcpServers ? inline : { mcpServers: servers }) : ownServers(ctx, doc.value)
+    if (inline) ctx.state.inline = inline.mcpServers ? 'wrapped' : 'plain'
+    else external.text = doc.text
+    if (usedElsewhere && ctx.state.wrapper) {
       doc.value = structuredClone(doc.value)
       for (const server of Object.values(doc.value.mcpServers)) {
         if (path.basename(codexWrapper(ctx.dir, server) || '') === ctx.state.module) unwrapCodexServer(server, ctx.state)
@@ -4576,13 +4756,44 @@ function codexServerFile(ctx, { doc, servers } = codexConfig(ctx)) {
     const declared = ctx.manifest.value.mcpServers
     ctx.manifest.value.mcpServers = destination
     ctx.save(ctx.manifest, 'reads Codex servers from ' + destination)
-    if (usedByClaude) {
+    if (usedElsewhere) {
+      moveCodexEntries(ctx, doc.file, external.file)
       ctx.state.forkedFrom = path.relative(ctx.dir, doc.file).split(path.sep).join('/')
       ctx.state.forkedDeclared = typeof declared === 'string' ? declared : null
     }
     doc = external
   }
-  return { doc, servers }
+  return { doc, servers: doc === ctx.manifest ? servers : object(doc.value.mcpServers, 'mcpServers') }
+}
+
+/** Entries of copies that are already set up move to Codex's own list, and their records follow. */
+function moveCodexEntries(ctx, from, to) {
+  const name = file => path.relative(ctx.dir, file).split(path.sep).join('/')
+  const shared = ctx.files.json(from)
+  for (const edit of Object.values(ctx.state.bundles || {}).flatMap(record => record.edits || [])) {
+    if (edit.file !== name(from) || edit.path?.[0] !== 'mcpServers' || edit.path.length !== 2) continue
+    edit.file = name(to)
+    if (shared.value.mcpServers) delete shared.value.mcpServers[edit.path[1]]
+  }
+  ctx.save(shared, 'moved the Codex entries to ' + name(to))
+}
+
+/** A server list without the servers setup wrote for Copilot. Codex has copies of its own, `kept`, which can have the same names. */
+function ownServers(ctx, config, kept = []) {
+  const theirs = copilotServerKeys(ctx).filter(key => !kept.includes(key))
+  const entries = Object.entries(config.mcpServers || {})
+  const own = entries.filter(([key]) => !theirs.includes(key)).map(([key, server]) => [key, codexPaths(server)])
+  if (own.length === entries.length && own.every(([, server], i) => server === entries[i][1])) return config
+  return { ...config, mcpServers: Object.fromEntries(own) }
+}
+
+/** Codex fills in no path variables. It finds a server's files from the plugin's folder when cwd names it. */
+function codexPaths(server) {
+  const root = /\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}/g
+  if (typeof server?.command !== 'string' || !root.test(JSON.stringify(server))) return server
+  const { cwd = '.', ...rest } = server
+  if (typeof cwd !== 'string' || !['.', './'].includes(cwd.replace(root, '.'))) return server
+  return { ...JSON.parse(JSON.stringify(rest).replace(root, '.')), cwd: '.' }
 }
 
 function codexWrapper(dir, server) {
@@ -4677,7 +4888,7 @@ async function codex(ctx) {
   let { doc, servers } = codexConfig(ctx)
   const local = codexOfferServers(state, servers)
   if (!local.length) return 'This Codex plugin needs a local stdio server to offer a polyfill. Nothing changed for Codex.'
-  if (doc !== manifest && files.entry(pluginPath(dir, HOSTS['claude-code'].manifest)).next) {
+  if (doc !== manifest && sharedCodexFile(ctx, doc.file)) {
     doc = codexServerFile(ctx, { doc, servers }).doc
     save(doc, 'names the owner servers')
   }
@@ -4726,7 +4937,7 @@ function codexDrift(ctx, lines) {
   if (ctx.manifest.value.mcpServers !== fork || !from) return
   const servers = name => {
     const value = ctx.files.json(pluginPath(ctx.dir, name), null).value
-    return value && wrappedServers(value).mcpServers
+    return value && ownServers(ctx, wrappedServers(value, setupServers(ctx))).mcpServers
   }
   const shared = servers(from)
   const own = servers(fork)
@@ -4756,6 +4967,8 @@ function codexDrift(ctx, lines) {
 function codexUnserved(ctx, lines) {
   if (!Object.values(ctx.state.bundles || {}).some(record => record.serverKeys?.length)) return
   const { doc, servers } = codexConfig(ctx)
+  const beside = strayServers(doc.value).map(([key]) => key)
+  if (beside.length) lines.push(`  ${beside.join(', ')}: listed beside the mcpServers object in ${shown(doc.file)}, where Codex does not look. Move ${beside.length === 1 ? 'it' : 'them'} inside that object.`)
   const bare = codexOfferServers(ctx.state, servers).filter(([, server]) => typeof server.cwd !== 'string').map(([key]) => key)
   if (!bare.length) return
   const one = bare.length === 1
@@ -4766,12 +4979,13 @@ function codexUnserved(ctx, lines) {
 /** With nothing of setup's left in it, Codex's own server file gives way to the shared one again. */
 function codexUnfork(ctx, lines) {
   const fork = './.codex-plugin/mcp-servers.json'
+  if (ctx.state.inline) return codexInline(ctx, lines)
   const { forkedFrom: from, forkedDeclared: declared } = ctx.state
   if (!from || declared === undefined || ctx.manifest.value.mcpServers !== fork) return
   const own = ctx.files.json(pluginPath(ctx.dir, fork), {})
   const shared = ctx.files.json(pluginPath(ctx.dir, from), {})
   if (own.text === undefined || shared.text === undefined) return
-  if (!isDeepStrictEqual(own.value, wrappedServers(shared.value))) {
+  if (!isDeepStrictEqual(own.value, ownServers(ctx, wrappedServers(shared.value, setupServers(ctx))))) {
     const back = declared === null ? `remove "mcpServers" from ${HOSTS.codex.manifest}` : `set "mcpServers" in ${HOSTS.codex.manifest} to ${JSON.stringify(declared)}`
     lines.push(`  ${fork.slice(2)} stays, because you changed it since setup made it from ${from}, and Codex still reads its servers from it. To go back to one list, copy what you want to keep into ${from}, ${back}, and delete the file.`)
     return
@@ -4782,6 +4996,61 @@ function codexUnfork(ctx, lines) {
   removeFile(ctx, own.file, 'removed the Codex copy of the server list')
 }
 
+/** Servers that setup moved out of the Codex manifest go back into it. */
+function codexInline(ctx, lines) {
+  const name = ctx.manifest.value.mcpServers
+  if (name !== './.codex-plugin/mcp-servers.json' && name !== './.mcp.json') return
+  const file = pluginPath(ctx.dir, name)
+  const own = ctx.files.json(file, {})
+  if (own.text === undefined) return
+  const { mcpServers, ...rest } = own.value
+  if (sharedCodexFile(ctx, file) || !mcpServers || (ctx.state.inline === 'plain' && Object.keys(rest).length)) {
+    lines.push(`  ${name.slice(2)} stays, because ${sharedCodexFile(ctx, file) ? 'another host in this plugin reads it too' : 'you changed it since setup made it'}, and Codex still reads its servers from it.`)
+    return
+  }
+  ctx.manifest.value.mcpServers = ctx.state.inline === 'plain' ? mcpServers : own.value
+  ctx.save(ctx.manifest, 'holds its servers again')
+  removeFile(ctx, file, 'moved its servers back to ' + HOSTS.codex.manifest)
+}
+
+/** What to add to .gitignore when a rule there keeps files of this setup out of the author's commits. */
+function ignoredFiles(dir, files, hosts) {
+  const git = names => {
+    const ran = require('node:child_process').spawnSync('git', ['-C', dir, 'check-ignore', '--stdin', '-z'],
+      { input: names.join('\0') + '\0', encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 1 << 26 })
+    return ran.status === 0 ? new Set(ran.stdout.split('\0').filter(Boolean)) : new Set()
+  }
+  const inside = file => path.relative(dir, file).split(path.sep).join('/')
+  const names = [...files.entries.values()].filter(entry => entry.next && (entry.owner || files.changed(entry))).map(entry => inside(entry.file))
+  if (!names.length) return
+  const manifests = hosts.map(id => HOSTS[id].manifest)
+  const hidden = git([...names, ...manifests])
+  // A folder that Git ignores as a whole is not where the author commits the plugin.
+  if (!hidden.size || manifests.some(name => hidden.has(name))) return
+  const missed = names.filter(name => hidden.has(name))
+  if (!missed.length) return
+  const copies = hosts.flatMap(id => Object.values(files.json(statePath(id, dir), {}).value.bundles || {})).map(record => record.folder)
+  const parents = name => name.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))
+  const closed = git([...new Set(missed.flatMap(parents))].map(name => name + '/'))
+  const lines = new Set()
+  for (const name of missed) {
+    const target = copies.filter(folder => name.startsWith(folder + '/')).sort((a, b) => b.length - a.length)[0]
+    const top = parents(name).find(folder => closed.has(folder + '/'))
+    const open = target ?? name
+    if (top && open.startsWith(top + '/')) {
+      // Git does not look inside an ignored folder, so each one on the way opens and hides its other files again.
+      for (const folder of parents(open).filter(folder => folder === top || folder.startsWith(top + '/'))) {
+        lines.add(`!/${folder}/`)
+        lines.add(`/${folder}/*`)
+      }
+    }
+    if (target) lines.add(`!/${target}/`).add(`!/${target}/**`)
+    else lines.add('!/' + name)
+  }
+  return `Left for you: Git ignores ${missed.length === 1 ? '1 file' : missed.length + ' files'} that your plugin needs, such as ${missed[0]}, so a commit would leave ${missed.length === 1 ? 'it' : 'them'} out. ` +
+    'Add these lines at the end of the .gitignore in your plugin\'s folder:\n\n' + [...lines].map(line => '    ' + line).join('\n')
+}
+
 /** True when no file under a folder is left once this run is written. */
 function emptyAfter(files, folder) {
   if (!fs.existsSync(folder)) return true
@@ -4789,6 +5058,29 @@ function emptyAfter(files, folder) {
     const file = path.join(folder, entry.name)
     return entry.isDirectory() ? emptyAfter(files, file) : files.entries.has(file) && !files.entries.get(file).next
   })
+}
+
+/** Claude Code reads .mcp.json at the plugin's root beside any file its manifest names. */
+function claudeReads(ctx, file) {
+  const manifest = pluginPath(ctx.dir, HOSTS['claude-code'].manifest)
+  if (!ctx.files.entry(manifest).next) return false
+  const names = ['.mcp.json', ctx.files.json(manifest).value.mcpServers].flat()
+  return names.some(name => typeof name === 'string' && pluginPath(ctx.dir, name) === file)
+}
+
+/** Claude Code drops a server whose type is "local" and does not know PLUGIN_ROOT. Copilot takes this form too. */
+function portableServer({ type: _, ...server }) {
+  return JSON.parse(JSON.stringify(server).replaceAll('${PLUGIN_ROOT}', '${CLAUDE_PLUGIN_ROOT}'))
+}
+
+/** The names Codex's copies hold in a list, when Codex still reads that list. */
+function codexEntries(ctx, file) {
+  const manifest = pluginPath(ctx.dir, HOSTS.codex.manifest)
+  const declared = ctx.files.entry(manifest).next && ctx.files.json(manifest).value.mcpServers
+  if (declared !== undefined && (typeof declared !== 'string' || pluginPath(ctx.dir, declared) !== file)) return {}
+  if (declared === undefined && file !== pluginPath(ctx.dir, '.mcp.json')) return {}
+  const { bundles } = ctx.files.json(statePath('codex', ctx.dir), {}).value
+  return { servers: Object.values(bundles || {}).flatMap(record => record.serverKeys || []) }
 }
 
 /** Copilot checks conventional files first. A server file can hold a bare map or a mcpServers object. */
@@ -4819,7 +5111,8 @@ function copilotHookLocation(ctx, edits) {
     object(declared, 'hooks')
     return { file: 'plugin.json', prefix: ['hooks'] }
   }
-  const conventional = declared === undefined ? ['hooks.json', 'hooks/hooks.json'].find(name => ctx.files.entry(destination(ctx, name)).next) : undefined
+  const conventional = declared === undefined ? ['hooks.json', 'hooks/hooks.json'].find(name => ctx.files.entry(destination(ctx, name)).next &&
+    (name === 'hooks.json' || !setupHooksOnly(ctx))) : undefined
   const file = bundlePath(declared ?? conventional ?? 'hooks.json', 'Copilot hooks file')
   // Claude Code skips a Copilot event in a shared file. Codex is not known to.
   if (file === 'hooks/hooks.json' && ctx.files.entry(pluginPath(ctx.dir, HOSTS.codex.manifest)).next) {
@@ -4832,6 +5125,16 @@ function copilotHookLocation(ctx, edits) {
     if (doc.text === undefined || doc.value.version === 1) jsonEdit(ctx, edits, file, ['version'], 1)
   }
   return { file, prefix: ['hooks'] }
+}
+
+/** Whether hooks/hooks.json holds nothing but what this command wrote for Claude Code and Codex. Copilot has no use for either. */
+function setupHooksOnly(ctx) {
+  const name = 'hooks/hooks.json'
+  const { modules: _, hooks, ...rest } = object(ctx.files.json(destination(ctx, name)).value, name)
+  if (Object.keys(rest).length) return false
+  const { bundles } = ctx.files.json(statePath('codex', ctx.dir), {}).value
+  const ours = Object.values(bundles || {}).flatMap(record => record.edits || []).filter(edit => edit.file === name).map(edit => edit.append)
+  return Object.values(hooks || {}).flat().every(hook => ours.some(own => isDeepStrictEqual(own, hook)))
 }
 
 async function copilot(ctx) {
