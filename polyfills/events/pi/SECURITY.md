@@ -115,7 +115,10 @@ receive no Events requests. Pi separately controls its own MCP connections.
 A change in Pi's registration list withdraws the old Events service.
 When full Events takes over, bundled tools become unreachable and an
 unanswered setup question grants no permission. Bundled watches stop before
-full Events connects. Their stored state stays with the declaring package.
+full Events connects. Full Events then moves a watch, its cursor and its unread
+events into its own state if the package still declares that server unchanged and
+is not turned off. A webhook watch, and events already shown, stay in the
+package's state.
 
 Combining allows the elected publisher's code to handle other consenting
 members' server configurations, watch parameters, events and private watch

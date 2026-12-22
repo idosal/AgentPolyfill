@@ -6,6 +6,11 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { takeOverWatches } from '../../core/src/bundle/watch-takeover.ts';
+import { Delivery } from '../../core/src/delivery.ts';
+import { fingerprintOf } from '../../core/src/events-client.ts';
+import { ProjectState, Spool, type Watch } from '../../core/src/store.ts';
+import { WakeBudget } from '../../core/src/wake.ts';
 import { bundleSettings, choice, choiceFile, requestChoice, resetChoice, setChoice } from '../src/bundle-choice.ts';
 import { bundlePlan, requiresBundle } from '../src/plugin-inventory.ts';
 import { readCodexServers } from '../src/codex-config.ts';
@@ -894,6 +899,24 @@ test('combined owners keep watches, cursors and colliding event IDs when the ser
     const remaining = x.start(0);
     try { assert.match((await remaining.call('get_event', { id: 'e1' }, thread)).text, /"ticket": "first"/); }
     finally { await remaining.stop(); }
+});
+
+test('a batch handed to codex queue by a helper that ended is not shown again by the full plugin; what came after it is', () => {
+    const base = join(realpathSync(world({}, {}).dir), 'handed'), bundled = join(base, 'bundled-events'), thread = newThread();
+    const from = join(bundled, 'alpha-kit@local');
+    const servers = { tickets: { command: 'fixture' } };
+    const watch: Watch = { id: 'w-1', server: 'tickets', fingerprint: fingerprintOf(servers.tickets), event: 'ticket.created', arguments: {}, mode: 'push', cursor: '3', createdAt: '2026-01-01T00:00:00Z', events: 2, status: 'active', seen: [] };
+    const event = (eventId: string) => ({ kind: 'event' as const, watch: 'w-1', server: 'tickets', event: 'ticket.created', eventId, data: {} });
+    const source = new ProjectState(from, 'codex thread', { dir: join(from, 'threads', thread) });
+    source.watches = [watch];
+    source.save();
+    const old = new Spool(from, thread);
+    old.append(event('handed'));
+    new WakeBudget({ gapMs: 0, perHour: 5 }, join(old.dir, 'wakes.json')).handBatch(['w-1'], new Delivery(old).take()!.upto);
+    old.append(event('waiting'));
+    takeOverWatches(thread, { host: 'codex', base, bundled, servers, origins: new Map([['tickets', 'alpha-kit@local']]), allowed: () => true });
+    assert.deepEqual(new Spool(base, thread).all().map(r => r.eventId), ['waiting']);
+    assert.equal(new Delivery(old).pending, false);
 });
 
 test('combined owners retain their state directory and cannot inherit a value pinned by the serving launcher', async () => {

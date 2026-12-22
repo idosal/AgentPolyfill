@@ -15,6 +15,8 @@ export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const SERVER = join(ROOT, 'src', 'server.ts');
 export const BUNDLE = join(ROOT, 'plugin', 'dist', 'server.js');
 export const FIXTURE = join(ROOT, '..', 'claude-code', 'test', 'fixture-events-server.ts');
+/** A clock a minute ahead while TEST_LATER is there (../claude-code/test/later.cjs). */
+export const LATER = `--require=${JSON.stringify(join(ROOT, '..', 'claude-code', 'test', 'later.cjs'))}`;
 export const FAKE_T3 = join(ROOT, 'test', 'fake-t3.mjs');
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

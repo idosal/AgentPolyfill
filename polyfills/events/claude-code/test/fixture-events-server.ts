@@ -15,6 +15,7 @@
 //   FIXTURE_LOG          append one line per message received/sent (optional)
 //   FIXTURE_CAPS         "extensions" (default, the SEP's form), "toplevel"
 //                        (pre-SEP `capabilities.events`, which ChatGPT reads), or "both"
+//   FIXTURE_LATE         "1": offers events only while the file <FIXTURE_UPSTREAM>.on is there
 //   FIXTURE_REVISION     "new" (default: answers server/discover with 2026-07-28)
 //                        or "legacy" (refuses server/discover; initialize only)
 //   FIXTURE_ALLOW_HTTP   "1" lets webhook callbacks use http:// (tests only)
@@ -30,7 +31,7 @@ const UPSTREAM = process.env.FIXTURE_UPSTREAM;
 if (!UPSTREAM) throw new Error('FIXTURE_UPSTREAM is required');
 if (!existsSync(UPSTREAM)) writeFileSync(UPSTREAM, '');
 const LOG = process.env.FIXTURE_LOG;
-const CAPS = process.env.FIXTURE_CAPS ?? 'extensions';
+const CAPS = process.env.FIXTURE_LATE === '1' && !existsSync(`${UPSTREAM}.on`) ? 'none' : (process.env.FIXTURE_CAPS ?? 'extensions');
 const REVISION = process.env.FIXTURE_REVISION === 'legacy' ? 'legacy' : 'new';
 const ALLOW_HTTP = process.env.FIXTURE_ALLOW_HTTP === '1';
 // "1": says it sends notifications/events/list_changed, and, a moment after a client opts in on

@@ -12,9 +12,10 @@
 // thread's (threads/<thread id>) and its session is the thread.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { DeliveryMode } from './events-client.ts';
+import type { HeaderDeclaration } from './routing-headers.ts';
 import { LocalError } from './untrusted.ts';
 import type { ReplayState } from './webhooks.ts';
 
@@ -78,6 +79,8 @@ export type Watch = {
     arguments: Json;
     /** What Claude was asked to do when it fires, in the words of whoever set it up. */
     note?: string;
+    /** The arguments its event type repeats as headers, for when the type is not in the first page of a server's list. */
+    headers?: HeaderDeclaration[];
     /** When resuming from a saved cursor, replay at most this far back (the extension's `maxAgeMs`). */
     maxAgeMs?: number;
     mode: DeliveryMode;
@@ -244,7 +247,7 @@ export function sessionDir(base: string, session: string): string {
 }
 
 /** How much of the end of another session's spool is read when a helper starts: what was not handed over, and the latest events. */
-const PEEK_BYTES = 16 * 1024 * 1024;
+export const PEEK_BYTES = 16 * 1024 * 1024;
 const RECENT_BYTES = 4 * 1024 * 1024;
 
 /** A session's hand-over position: bytes of its spool handed to Claude Code and acknowledged. */
@@ -368,6 +371,8 @@ export class Spool {
     visible?: (row: SpoolRecord) => boolean;
     #seq = 0;
     #bytes = 0;
+    /** The last line has no end: a process stopped while it wrote it. */
+    #cut = false;
 
     constructor(base: string, session: string) {
         this.dir = sessionDir(base, session);
@@ -384,6 +389,7 @@ export class Spool {
         const raw = readFileSync(this.file);
         this.#seq = raw.toString('utf8').split('\n').filter(Boolean).length;
         this.#bytes = raw.length;
+        this.#cut = raw.length > 0 && raw.at(-1) !== 10;
     }
 
     /** Appends synchronously, so a webhook is acknowledged only once its event is on disk. */
@@ -401,20 +407,32 @@ export class Spool {
             // one taking over the watches from the other): counted again, so that no id is given twice.
             if (fstatSync(fd).size !== this.#bytes) this.#count();
             full = recs.map((rec, i) => ({ id: `e${this.#seq + 1 + i}`, receivedAt: new Date().toISOString(), ...rec }));
-            const text = full.map((r) => JSON.stringify(r) + '\n').join('');
+            // After a line that was cut short, the records start on a line of their own.
+            const text = (this.#cut ? '\n' : '') + full.map((r) => JSON.stringify(r) + '\n').join('');
             bytes = Buffer.byteLength(text);
             // One session's events take at most this much disk. Past it nothing more is taken (so nothing
             // more is acknowledged), until a new session starts.
             // A notice (a watch stopping, say) still fits in a small reserve, so the reason can be told.
             if (this.#bytes + bytes > MAX_SPOOL_BYTES + (full.every((r) => r.kind === 'notice') ? NOTICE_RESERVE_BYTES : 0)) throw new LocalError('this session\'s event store is full; events wait at their source until a new session starts');
             // Written and flushed: an event is acknowledged to its sender only after this.
-            writeAll(fd, text);
-            fsyncSync(fd);
+            try {
+                writeAll(fd, text);
+                fsyncSync(fd);
+            } catch (e) {
+                // Its sender sends it again, so what was written of it is taken back.
+                try {
+                    ftruncateSync(fd, this.#bytes);
+                } catch {
+                    // counted again by the next append, which starts a new line
+                }
+                throw e;
+            }
         } finally {
             closeSync(fd);
         }
         this.#seq += full.length;
         this.#bytes += bytes;
+        this.#cut = false;
         for (const r of full) this.onAppend?.(r);
         return full;
     }
@@ -423,7 +441,14 @@ export class Spool {
         return readFileSync(this.file, 'utf8')
             .split('\n')
             .filter(Boolean)
-            .map((l) => JSON.parse(l) as SpoolRecord).filter(r => !this.visible || this.visible(r));
+            .flatMap((l) => {
+                try {
+                    return [JSON.parse(l) as SpoolRecord];
+                } catch {
+                    return []; // cut short while it was written
+                }
+            })
+            .filter(r => !this.visible || this.visible(r));
     }
 
     get(id: string): SpoolRecord | undefined {

@@ -146,8 +146,10 @@ With Events 0.2.1 or later in the full extension and the coordinating bundle, th
 full extension can also take over during a session. Registration cancels
 the bundled setup question and hides the bundled tools. The full extension
 opens its connections after bundled watches stop and their connections close.
-Each package keeps its saved watches, cursors and events for the next time
-it serves that session. Full Events uses its own watch state.
+Full Events then takes the package's saved watches for that session, with their
+cursors and any events not yet shown, and keeps them. A webhook watch stays with
+the package for the next time it serves the session. If that watch has events
+waiting too, the package's other watches with events waiting stay with it.
 
 Copies exchange their registrations on Pi's runtime event bus. The highest
 Events version serves the combined group through one set of six tools.

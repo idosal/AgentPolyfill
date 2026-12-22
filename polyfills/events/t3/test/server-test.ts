@@ -3,11 +3,11 @@
 
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { socketPath } from '../src/ipc.ts';
-import { teardown, BUNDLE, SERVER, newThread, ROOT, sleep, startServer, stopWatcher, untilActive, waitFor, watcherLog, world, type World } from './harness.ts';
+import { teardown, BUNDLE, LATER, SERVER, newThread, ROOT, sleep, startServer, stopWatcher, untilActive, waitFor, watcherLog, world, type World } from './harness.ts';
 
 const worlds: World[] = [];
 const make = (env: Record<string, string> = {}, extraToml = '') => {
@@ -120,6 +120,25 @@ test('a watcher that was stopped resumes every saved watch when it starts again,
     assert.match(sent.message, /1 new event/);
     assert.match(watcherLog(w), /resumed the watches of 1 thread\(s\)/);
     await other.stop();
+});
+
+test('a saved watch whose server offers events only later runs again once it does', async () => {
+    const w = make({ FIXTURE_LATE: '1' });
+    const on = join(w.dir, 'upstream.jsonl.on');
+    writeFileSync(on, '');
+    const thread = newThread();
+    const { s } = await watchTickets(w, thread);
+    await s.stop();
+    await stopWatcher(w);
+    rmSync(on);
+    const again = await startServer(w, thread, { NODE_OPTIONS: LATER, TEST_LATER: on });
+    assert.match((await again.call('list_watches')).text, /not available in this session/);
+    writeFileSync(on, '');
+    await again.call('list_event_types');
+    await untilActive(again);
+    w.emit('ticket.created', { id: 'T-5', priority: 'high', title: 'later' });
+    await waitFor(() => w.sent().some((x) => x.thread === thread), 15000, 'the wake');
+    await again.stop();
 });
 
 test('with nothing watched the watcher ends by itself; it starts again with the next call', async () => {

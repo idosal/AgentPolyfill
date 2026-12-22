@@ -228,7 +228,7 @@ export class EventsConnection {
     #watchHeaders = new Map<string, HeaderDeclaration[]>();
     get nextCursor() { return this.#next?.token; }
     listWarning?: string;
-    rememberHeaders(type: EventType) {
+    rememberHeaders(type: Pick<EventType, 'name' | 'headers'>) {
         if (type.headers.length) this.#watchHeaders.set(type.name, type.headers);
     }
     forgetHeaders(event: string) { this.#watchHeaders.delete(event); }
@@ -240,7 +240,6 @@ export class EventsConnection {
         this.#next = undefined;
         this.#page = undefined;
         this.listWarning = undefined;
-        this.#watchHeaders.clear();
     }
     log: (s: string) => void = () => {};
     /** Called after the list of event types was read again because the server said it changed. */

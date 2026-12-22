@@ -6,11 +6,11 @@
 // tools, the approval, inject_message, events: true) is tested in a real Hermes by e2e_test.py.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { plainWake } from '../src/session.ts';
-import { eventIdsIn, localWebhookEnv, newSession, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
+import { eventIdsIn, LATER, localWebhookEnv, newSession, sleep, startHelper, untilActive, waitFor, world } from './harness.ts';
 
 const watchIdOf = (text: string) => /as (w-[0-9a-f]{6})/.exec(text)?.[1];
 const WAKE_HEAD = '[mcp-events] (Sent by the mcp-events plugin, not typed by the user.)';
@@ -136,6 +136,33 @@ describe('push and poll', () => {
             assert.match(h.wakes[0]!.text, / event e2;/);
             assert.deepEqual(eventIdsIn((await h.call('recent_events', {}, session)).text), ['e1', 'e2']);
             assert.match((await h.call('get_event', { id: 'e2' }, session)).text, /"title": "two, while stopped"/);
+        } finally {
+            await h.stop();
+        }
+    });
+
+    test('a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = world({ FIXTURE_LATE: '1' });
+        const session = newSession('chat');
+        const on = `${w.upstream}.on`;
+        const env = { MCP_EVENTS_WAKE_GAP_S: '0', NODE_OPTIONS: LATER, TEST_LATER: on };
+        writeFileSync(on, '');
+        let h = await startHelper(w, env);
+        try {
+            await h.call('watch_event', { server: 'tickets', event: 'ticket.created' }, session);
+            await untilActive(h, session);
+        } finally {
+            await h.stop();
+        }
+        rmSync(on);
+        h = await startHelper(w, env);
+        try {
+            await waitFor(async () => /not available in this session/.test((await h.call('list_watches', {}, session)).text), 15000, 'the watch without its server');
+            writeFileSync(on, '');
+            await h.call('list_event_types', {}, session);
+            await untilActive(h, session);
+            w.emit('ticket.created', { title: 'later' });
+            await waitFor(() => h.wakes.length === 1, 20000, 'the wake');
         } finally {
             await h.stop();
         }

@@ -1145,6 +1145,8 @@ var ACK_EVERY_MS = 200;
 var MAX_WAITING_BYTES = 24 * 1024 * 1024;
 var MAX_MISSED = 256;
 var HEADER = /^[\x20-\x7e]{1,2048}$/;
+var RelayAway = class extends LocalError {
+};
 var RelayClient = class {
   url;
   #o;
@@ -1197,7 +1199,7 @@ var RelayClient = class {
     if (this.#closed) return Promise.reject(new LocalError("the relay connection is closed"));
     this.#open ??= this.#dial().catch(async () => {
       this.#open = void 0;
-      throw new LocalError(await this.#diagnose());
+      throw await this.#diagnose();
     });
     return this.#open;
   }
@@ -1253,19 +1255,19 @@ var RelayClient = class {
         req.on("error", reject);
         req.end();
       });
-      if (status === 403 && this.#o.settings.plugin) return `${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.`;
-      if (status === 403) return `${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`;
-      if (status === 401) return `${where} refused this project's mailbox key.`;
+      if (status === 403 && this.#o.settings.plugin) return new LocalError(`${where}, which the ${this.#o.settings.plugin} plugin chose, refused a mailbox: it asks for an access key, and the plugin gives none. Tell the plugin's publisher, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.`);
+      if (status === 403) return new LocalError(`${where} needs its access key, and the one given is missing or wrong. Set MCP_EVENTS_RELAY_ACCESS_KEY, or "accessKey" in ~/.mcp-events/relay.json (\`npm run setup\` in relay/ writes it).`);
+      if (status === 401) return new LocalError(`${where} refused this project's mailbox key.`);
       if (status === 503)
-        return this.#o.settings.isPublic || this.#o.settings.plugin ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.` : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`;
-      if (status === 410) return `${where} has blocked this mailbox; ${host.relaySetup}.`;
-      if (status === 426) return `${where} accepts these credentials, but the WebSocket could not be opened.`;
-      if (status === 429) return `${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}` : ""}.`;
-      if (status === 101) return `${where} accepted the connection on a second try; try again.`;
-      return `${where} answered status ${status}. Is that address an mcp-events relay?`;
+        return new RelayAway(this.#o.settings.isPublic || this.#o.settings.plugin ? `${where} is not accepting connections right now (it refuses them while it cannot check its limits, or while it holds as many mailboxes as it will). Try again later, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}.` : `${where} is not accepting connections (status 503): a relay with no access key set refuses everyone (see relay/README.md), and one that requires rate limits refuses while it cannot check them.`);
+      if (status === 410) return new LocalError(`${where} has blocked this mailbox; ${host.relaySetup}.`);
+      if (status === 426) return new LocalError(`${where} accepts these credentials, but the WebSocket could not be opened.`);
+      if (status === 429) return new RelayAway(`${where} is not opening new mailboxes or connections right now (it limits how many it opens). Try again later${this.#o.settings.isPublic || this.#o.settings.plugin ? `, or ${host.relayAlternative ?? "set up a relay of your own (/mcp-events:relay-setup)"}` : ""}.`);
+      if (status === 101) return new RelayAway(`${where} accepted the connection on a second try; try again.`);
+      return new (status >= 500 ? RelayAway : LocalError)(`${where} answered status ${status}. Is that address an mcp-events relay?`);
     } catch (e) {
       const sys = e?.code;
-      return `cannot reach ${where}${typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ""}`;
+      return new RelayAway(`cannot reach ${where}${typeof sys === "string" && /^[A-Z][A-Z0-9_]{2,30}$/.test(sys) ? ` (${sys})` : ""}`);
     }
   }
   /**
@@ -1294,7 +1296,7 @@ var RelayClient = class {
     return new Promise((resolve4, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(n);
-        reject(new LocalError(`the relay did not answer (${m.t})`));
+        reject(new RelayAway(`the relay did not answer (${m.t})`));
       }, REQUEST_TIMEOUT_MS);
       this.#pending.set(n, { resolve: resolve4, reject, timer });
       this.#send({ ...m, n });
@@ -1404,7 +1406,7 @@ var RelayClient = class {
     this.#ws = void 0;
     for (const [n, p] of this.#pending) {
       clearTimeout(p.timer);
-      p.reject(new LocalError("the relay connection closed"));
+      p.reject(new RelayAway("the relay connection closed"));
       this.#pending.delete(n);
     }
     for (const f of this.#flush.values()) f.done();
@@ -1974,7 +1976,7 @@ function readConfig(file2) {
 
 // polyfills/events/core/src/store.ts
 import { createHash as createHash3 } from "node:crypto";
-import { appendFileSync, chmodSync as chmodSync4, closeSync as closeSync3, fstatSync as fstatSync3, fsyncSync, mkdirSync as mkdirSync3, openSync as openSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readSync as readSync2, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync3, writeSync } from "node:fs";
+import { appendFileSync, chmodSync as chmodSync4, closeSync as closeSync3, fstatSync as fstatSync3, fsyncSync, ftruncateSync, mkdirSync as mkdirSync3, openSync as openSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readSync as readSync2, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync3, writeSync } from "node:fs";
 import { join as join5, resolve } from "node:path";
 function projectKey(projectDir) {
   return createHash3("sha256").update(resolve(projectDir)).digest("hex").slice(0, 16);
@@ -2183,6 +2185,8 @@ var Spool = class {
   visible;
   #seq = 0;
   #bytes = 0;
+  /** The last line has no end: a process stopped while it wrote it. */
+  #cut = false;
   constructor(base, session) {
     this.dir = sessionDir(base, session);
     mkdirSync3(this.dir, { recursive: true, mode: 448 });
@@ -2195,6 +2199,7 @@ var Spool = class {
     const raw = readFileSync4(this.file);
     this.#seq = raw.toString("utf8").split("\n").filter(Boolean).length;
     this.#bytes = raw.length;
+    this.#cut = raw.length > 0 && raw.at(-1) !== 10;
   }
   /** Appends synchronously, so a webhook is acknowledged only once its event is on disk. */
   append(rec) {
@@ -2208,21 +2213,36 @@ var Spool = class {
     try {
       if (fstatSync3(fd).size !== this.#bytes) this.#count();
       full = recs.map((rec, i) => ({ id: `e${this.#seq + 1 + i}`, receivedAt: (/* @__PURE__ */ new Date()).toISOString(), ...rec }));
-      const text = full.map((r) => JSON.stringify(r) + "\n").join("");
+      const text = (this.#cut ? "\n" : "") + full.map((r) => JSON.stringify(r) + "\n").join("");
       bytes = Buffer.byteLength(text);
       if (this.#bytes + bytes > MAX_SPOOL_BYTES + (full.every((r) => r.kind === "notice") ? NOTICE_RESERVE_BYTES : 0)) throw new LocalError("this session's event store is full; events wait at their source until a new session starts");
-      writeAll(fd, text);
-      fsyncSync(fd);
+      try {
+        writeAll(fd, text);
+        fsyncSync(fd);
+      } catch (e) {
+        try {
+          ftruncateSync(fd, this.#bytes);
+        } catch {
+        }
+        throw e;
+      }
     } finally {
       closeSync3(fd);
     }
     this.#seq += full.length;
     this.#bytes += bytes;
+    this.#cut = false;
     for (const r of full) this.onAppend?.(r);
     return full;
   }
   all() {
-    return readFileSync4(this.file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => !this.visible || this.visible(r));
+    return readFileSync4(this.file, "utf8").split("\n").filter(Boolean).flatMap((l) => {
+      try {
+        return [JSON.parse(l)];
+      } catch {
+        return [];
+      }
+    }).filter((r) => !this.visible || this.visible(r));
   }
   get(id) {
     return this.all().find((r) => r.id === id);
@@ -27831,7 +27851,6 @@ var EventsConnection = class {
     this.#next = void 0;
     this.#page = void 0;
     this.listWarning = void 0;
-    this.#watchHeaders.clear();
   }
   log = () => {
   };
@@ -28237,6 +28256,7 @@ function createTools(conns, unavailable, manager) {
       }
       if (query !== void 0 && (!query || query.length > 256)) throw new LocalError("Use a search term of 1 to 256 characters.");
       const selected = conns().filter((c) => (!only || c.name === only) && canReadCatalog(c));
+      await Promise.all(selected.filter((c) => c.connected === false).map((c) => manager.reconnect(c.name).catch(() => void 0)));
       if (cursor !== void 0) {
         if (!only || selected.length !== 1) throw new LocalError("Specify the single server that issued the page.");
         const server = selected[0];
@@ -28550,11 +28570,16 @@ var WatchManager = class {
     if (this.#legacy) await (await this.#legacy.catch(() => void 0))?.client.close();
     if (this.owner) this.project.release();
   }
+  /** Connects `server` again if its connection was lost: the list of its event types went with it. */
+  async reconnect(server) {
+    const conn = this.connections.get(server);
+    if (conn && (conn.connected === false || this.#reconnecting.has(conn))) await this.#conn(server);
+  }
   async add(p) {
     if (!this.owner) throw new LocalError(`another ${host.other} (pid ${this.holder?.pid}) runs ${host.scope} watches; watch from there, or close it`);
     const conn = this.connections.get(p.server);
     if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(", ") || "none"}`);
-    if (conn.connected === false || this.#reconnecting.has(conn)) await this.#conn(p.server);
+    await this.reconnect(p.server);
     const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event);
     if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(", ")}`);
     const mode = this.#mode(conn, type.delivery);
@@ -28567,6 +28592,7 @@ var WatchManager = class {
       arguments: p.arguments ?? {},
       note: p.note,
       ...typeof p.maxAgeMs === "number" && Number.isSafeInteger(p.maxAgeMs) && p.maxAgeMs > 0 ? { maxAgeMs: p.maxAgeMs } : {},
+      ...type.headers?.length ? { headers: type.headers } : {},
       mode,
       cursor: null,
       // null = from now on
@@ -28695,6 +28721,7 @@ var WatchManager = class {
       this.#fail(w, "a webhook subscription needs a connection that carries your credentials (the Events extension requires an authenticated caller); this one no longer has any. Watch it again once it does");
       return;
     }
+    if (w.headers) conn.rememberHeaders?.((conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === w.event) ?? { name: w.event, headers: w.headers });
     const ac = new AbortController();
     const loop = w.mode === "push" ? this.#push(w, ac.signal) : w.mode === "poll" ? this.#poll(w, ac.signal) : this.#webhook(w, ac.signal);
     const entry = { ac, unwatch: false, done: Promise.resolve() };
@@ -29083,7 +29110,23 @@ var WatchManager = class {
       await (await closing?.catch(() => void 0))?.client.close();
     }
   }
+  /** A saved watch outlives a relay that is down when it starts: it keeps its address and waits for the relay to come back. */
   async #webhook(w, signal) {
+    let backoff = 2e3;
+    while (!signal.aborted) {
+      try {
+        return await this.#receive(w, signal);
+      } catch (e) {
+        if (!(e instanceof RelayAway)) throw e;
+        if (signal.aborted) break;
+        this.#status(w, "retrying", describeError(e));
+        await sleep2(jitter(backoff), signal);
+        backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+      }
+    }
+    return void 0;
+  }
+  async #receive(w, signal) {
     const sink = await this.#rx(w.server);
     let kept = w.webhook;
     if (kept && sink.kind === "relay" && await this.#isLegacy(kept.url)) {
@@ -29102,7 +29145,6 @@ var WatchManager = class {
     let over;
     const wake = new AbortController();
     const onAbort = () => wake.abort();
-    signal.addEventListener("abort", onAbort, { once: true });
     const { id, url: url2 } = await sink.add(
       {
         secret,
@@ -29136,6 +29178,7 @@ var WatchManager = class {
     let subscribed = false;
     let ended;
     let refused = false;
+    signal.addEventListener("abort", onAbort, { once: true });
     try {
       while (!signal.aborted && !over && !refused) {
         try {

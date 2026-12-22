@@ -5,8 +5,11 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import full from '../src/index.ts';
+import { runtime, setEnv } from './bundle-fixture.ts';
 import { BRAIN, Pi, PI_BIN, sleep, temp, waitFor } from './pi-rpc.ts';
 import { EXTENSION, RULES, world } from './world.ts';
 
@@ -42,6 +45,53 @@ test('a resumed session resumes its watch, and what arrived while Pi was closed 
     await waitFor(() => second.toolResults('get_event').length > 0, 30000, 'get_event');
     assert.match(second.toolResults('get_event')[0]!.text, /Arrived while away/);
     assert.equal(second.ui.length, 0, 'nothing is asked again: the watch was confirmed in this session before');
+});
+
+test('a saved watch whose server offers events only later runs again once it does', async t => {
+    const w = world({ FIXTURE_LATE: '1' });
+    const on = `${w.upstream}.on`;
+    setEnv(t, 'PI_CODING_AGENT_DIR', w.agentDir);
+    setEnv(t, 'MCP_EVENTS_STATE', join(w.dir, 'state'));
+    const r = runtime(w.dir);
+    Object.assign(r.ctx.ui, { confirm: async () => true });
+    const open = async (label: string) => {
+        const api = r.api(label);
+        const sent: string[] = [];
+        api.sendMessage = ((m: { content: string }) => void sent.push(m.content)) as typeof api.sendMessage;
+        await full(api);
+        await r.start();
+        const call = async (name: string, args: object = {}) => {
+            const result = await r.registrations.get(label)!.find(x => x.name === name)!.execute('id', args, undefined, undefined, r.ctx);
+            return String(result.content[0].text);
+        };
+        return { call, sent };
+    };
+    const active = (s: { call: (name: string) => Promise<string> }) => waitFor(async () => /"status": "active"/.test(await s.call('list_watches')), 15000, 'the watch to run');
+    writeFileSync(on, '');
+    try {
+        const first = await open('first');
+        assert.match(await first.call('watch_event', { server: 'tickets', event: 'ticket.created' }), /Watching/);
+        await active(first);
+        await r.stop();
+        rmSync(on);
+        const second = await open('second');
+        await waitFor(async () => /not available in this session/.test(await second.call('list_watches')), 15000, 'the watch without its server');
+        writeFileSync(on, '');
+        const now = Date.now;
+        t.mock.method(Date, 'now', () => now() + 61000);
+        await second.call('list_event_types');
+        await active(second);
+        w.emit('ticket.created', { id: 'T-5' });
+        await waitFor(() => second.sent.length === 1, 20000, 'the wake');
+        // A session that starts while the server was lately found without events asks it again: it has a watch there.
+        await r.stop();
+        rmSync(on);
+        const third = await open('third');
+        await waitFor(async () => /not available in this session/.test(await third.call('list_watches')), 15000, 'the watch without its server');
+        await r.stop();
+        writeFileSync(on, '');
+        await active(await open('fourth'));
+    } finally { await r.stop(); }
 });
 
 test('the hourly cap: past it the session is told once, without a turn, and waking starts again when the user writes', { timeout: 120_000 }, async () => {

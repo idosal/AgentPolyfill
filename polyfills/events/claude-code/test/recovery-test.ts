@@ -4,9 +4,11 @@
 // that session is taken off the list. (model/delivery.qnt: storedTwice, stranded, seenForgotten.)
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { Delivery } from '../../core/src/delivery.ts';
 import { ProjectState, Spool, type Watch } from '../src/store.ts';
 import { WatchManager } from '../src/watcher.ts';
 import { sleep, temp } from './harness.ts';
@@ -162,5 +164,60 @@ describe('what an earlier helper left behind', () => {
         } finally {
             await b2.m.stop();
         }
+    });
+});
+
+describe('a spool the disk failed under', () => {
+    const record = (eventId: string) => ({ kind: 'event' as const, watch: 'w-rec', server: 's', event: 'x', eventId, data: { text: 'some words' } });
+    const ids = (spool: Spool) => spool.all().map((r) => [r.id, r.eventId]);
+    /** Runs `body` with functions of node:fs replaced, and puts them back. */
+    const withFs = (stubs: Record<string, unknown>, body: () => void) => {
+        const real = Object.fromEntries(Object.keys(stubs).map((k) => [k, (fs as never as Record<string, unknown>)[k]]));
+        Object.assign(fs, stubs);
+        syncBuiltinESMExports();
+        try {
+            body();
+        } finally {
+            Object.assign(fs, real);
+            syncBuiltinESMExports();
+        }
+    };
+    const fails = (code: string) => () => {
+        throw Object.assign(new Error(code), { code });
+    };
+
+    test('a write the disk cut short takes nothing: the events sent again are stored once and can be read', () => {
+        const spool = new Spool(temp(), 'sess-a');
+        spool.append(record('a'));
+        const write = fs.writeSync as (fd: number, b: Buffer, at: number, n: number) => number;
+        let calls = 0;
+        withFs({ writeSync: (fd: number, b: Buffer, at: number) => (calls++ ? fails('ENOSPC')() : write(fd, b, at, 20)) }, () => assert.throws(() => spool.append(record('b')), /ENOSPC/));
+        assert.deepEqual(ids(spool), [['e1', 'a']]);
+        spool.append(record('b'));
+        assert.deepEqual(ids(spool), [['e1', 'a'], ['e2', 'b']]);
+        assert.equal(spool.get('e2')?.eventId, 'b');
+    });
+
+    test('events that could not be flushed were not taken: sent again, they are stored once', () => {
+        const spool = new Spool(temp(), 'sess-a');
+        withFs({ fsyncSync: fails('EIO') }, () => assert.throws(() => spool.appendMany([record('a'), record('b')]), /EIO/));
+        assert.deepEqual(ids(spool), []);
+        spool.appendMany([record('a'), record('b')]);
+        assert.deepEqual(ids(spool), [['e1', 'a'], ['e2', 'b']]);
+    });
+
+    test('a line cut short by a crash is passed over, and the events after it can be read', () => {
+        const dir = temp();
+        const before = new Spool(dir, 'sess-a');
+        before.append(record('a'));
+        appendFileSync(before.file, '{"id":"e2","kind":"ev');
+        const spool = new Spool(dir, 'sess-a');
+        assert.deepEqual(ids(spool), [['e1', 'a']]);
+        const [b] = spool.appendMany([record('b')]);
+        spool.append(record('c'));
+        assert.deepEqual(spool.all().map((r) => r.eventId), ['a', 'b', 'c']);
+        assert.equal(spool.get(b!.id)?.eventId, 'b');
+        assert.equal(new Set(spool.all().map((r) => r.id)).size, 3);
+        assert.match(new Delivery(spool).take()!.lines[0]!, /3 new events/);
     });
 });

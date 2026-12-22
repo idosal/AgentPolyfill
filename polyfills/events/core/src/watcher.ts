@@ -20,7 +20,7 @@ import { dirname } from 'node:path';
 import { errorCode, EventsConnection, EventsError, type DeliveryMode, type Occurrence } from './events-client.ts';
 import { shownEvent } from './format.ts';
 import { mailboxIdOf } from './relay-protocol.ts';
-import { dropLegacyMailboxKey, legacyMailboxKey, readRelaySettings, RelayClient, serverMailboxKey } from './relay.ts';
+import { dropLegacyMailboxKey, legacyMailboxKey, readRelaySettings, RelayAway, RelayClient, serverMailboxKey } from './relay.ts';
 import { host } from './host.ts';
 import { publicAddress } from './tunnel.ts';
 import { describeError, isoDate, LocalError, secrets } from './untrusted.ts';
@@ -255,12 +255,18 @@ export class WatchManager {
         if (this.owner) this.project.release();
     }
 
+    /** Connects `server` again if its connection was lost: the list of its event types went with it. */
+    async reconnect(server: string): Promise<void> {
+        const conn = this.connections.get(server);
+        if (conn && (conn.connected === false || this.#reconnecting.has(conn))) await this.#conn(server);
+    }
+
     async add(p: { server: string; event: string; arguments?: Json; note?: string; maxAgeMs?: number }): Promise<Watch> {
         if (!this.owner) throw new LocalError(`another ${host.other} (pid ${this.holder?.pid}) runs ${host.scope} watches; watch from there, or close it`);
         const conn = this.connections.get(p.server);
         if (!conn) throw new LocalError(`no MCP server by that name offers events. Known: ${[...this.connections.keys()].join(', ') || 'none'}`);
         // A closed session loses its catalog. Re-list before validating a new watch.
-        if (conn.connected === false || this.#reconnecting.has(conn)) await this.#conn(p.server);
+        await this.reconnect(p.server);
         const type = (conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === p.event);
         if (!type) throw new LocalError(`server "${conn.name}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ')}`);
         const mode = this.#mode(conn, type.delivery);
@@ -273,6 +279,7 @@ export class WatchManager {
             arguments: p.arguments ?? {},
             note: p.note,
             ...(typeof p.maxAgeMs === 'number' && Number.isSafeInteger(p.maxAgeMs) && p.maxAgeMs > 0 ? { maxAgeMs: p.maxAgeMs } : {}),
+            ...(type.headers?.length ? { headers: type.headers } : {}),
             mode,
             cursor: null, // null = from now on
             createdAt: new Date().toISOString(),
@@ -423,6 +430,7 @@ export class WatchManager {
             this.#fail(w, 'a webhook subscription needs a connection that carries your credentials (the Events extension requires an authenticated caller); this one no longer has any. Watch it again once it does');
             return;
         }
+        if (w.headers) conn.rememberHeaders?.((conn.knownEventTypes ?? conn.eventTypes).find((t) => t.name === w.event) ?? { name: w.event, headers: w.headers });
         const ac = new AbortController();
         const loop = w.mode === 'push' ? this.#push(w, ac.signal) : w.mode === 'poll' ? this.#poll(w, ac.signal) : this.#webhook(w, ac.signal);
         const entry = { ac, unwatch: false, done: Promise.resolve() };
@@ -868,7 +876,24 @@ export class WatchManager {
         }
     }
 
+    /** A saved watch outlives a relay that is down when it starts: it keeps its address and waits for the relay to come back. */
     async #webhook(w: Watch, signal: AbortSignal): Promise<'restart' | undefined> {
+        let backoff = 2000;
+        while (!signal.aborted) {
+            try {
+                return await this.#receive(w, signal);
+            } catch (e) {
+                if (!(e instanceof RelayAway)) throw e;
+                if (signal.aborted) break;
+                this.#status(w, 'retrying', describeError(e));
+                await sleep(jitter(backoff), signal);
+                backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
+            }
+        }
+        return undefined;
+    }
+
+    async #receive(w: Watch, signal: AbortSignal): Promise<'restart' | undefined> {
         const sink = await this.#rx(w.server);
         let kept = w.webhook;
         // A watch at the project's one mailbox of before 0.7.0 moves to its server's own.
@@ -893,7 +918,6 @@ export class WatchManager {
         let over: { code?: number } | undefined;
         const wake = new AbortController();
         const onAbort = () => wake.abort();
-        signal.addEventListener('abort', onAbort, { once: true });
         const { id, url } = await sink.add(
             {
                 secret,
@@ -930,6 +954,7 @@ export class WatchManager {
         let subscribed = false;
         let ended: number | undefined;
         let refused = false;
+        signal.addEventListener('abort', onAbort, { once: true });
         try {
             while (!signal.aborted && !over && !refused) {
                 try {

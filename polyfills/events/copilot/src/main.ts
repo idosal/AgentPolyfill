@@ -207,6 +207,7 @@ export async function start(joinSession: JoinSession, env: NodeJS.ProcessEnv = p
                         remember(key, true);
                         if (stopping) return c.close();
                         connections.set(name, c);
+                        if (retry) s?.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
                         if (retry) defer();

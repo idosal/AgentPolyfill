@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { boundedFetch, EventsConnection, EVENTS_EXTENSION, preStandardPolicy, webhookOnly } from '../src/events-client.ts';
@@ -182,6 +183,12 @@ describe('capability negotiation', () => {
             for (const end = Date.now() + 10000; Date.now() < end && r.isError; await sleep(300)) r = await plugin.call('watch_event', { server: 'tickets', event: 'ticket.created' });
             assert.equal(r.isError, false, r.text);
             await waitFor(() => listens() === 2, 8000, 'the opt-in, again, on the new connection');
+            // Nothing is asked of the server between its next loss and the listing.
+            const again = readFileSync(w.fixtureLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { pid: number }).at(-1)!.pid;
+            await plugin.call('unwatch_event', { watch: /as (w-[0-9a-f]+)/.exec(r.text)![1]! });
+            process.kill(again, 'SIGKILL');
+            await sleep(500);
+            assert.match((await plugin.call('list_event_types')).text, /ticket\.created/);
         } finally {
             await plugin.stop();
         }
@@ -255,6 +262,49 @@ test('new watches share a reconnect and use only its refreshed event catalog', a
     } finally {
         release();
         await r.m.stop();
+    }
+});
+
+test('a watch on an event type past the first page keeps sending the headers its type declared, after a reconnect and in a new session', async () => {
+    const types = [...Array.from({ length: 200 }, (_, i) => ({ name: `type.${i}`, delivery: ['poll'] })), { name: 'late', delivery: ['poll'], inputSchema: { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': 'Region' } } } }];
+    const regions: unknown[] = [];
+    const http = createServer(async (req: IncomingMessage, res) => {
+        let raw = '';
+        for await (const c of req) raw += c;
+        const { id, method } = JSON.parse(raw || '{}') as { id?: number; method?: string };
+        if (id === undefined) return void res.writeHead(req.method === 'POST' ? 202 : 405).end();
+        if (method === 'events/poll') regions.push(req.headers['mcp-param-region']);
+        const result = method === 'events/list' ? { events: types } : method === 'events/poll' ? { events: [], cursor: 'c1', nextPollMs: 60000 } : { supportedVersions: ['2026-07-28'], capabilities: { extensions: { [EVENTS_EXTENSION]: {} } }, _meta: { 'io.modelcontextprotocol/serverInfo': { name: 's', version: '1' } }, ttlMs: 0, cacheScope: 'private' };
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result: { resultType: 'complete', ...result } }));
+    });
+    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+    const dir = temp();
+    const open = async (session: string) => {
+        const conn = new EventsConnection('s', { url: `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp` });
+        await conn.connect(5000);
+        await conn.list();
+        return { conn, m: new WatchManager({ connections: new Map([['s', conn]]), project: new ProjectState(dir, '/project/headers'), spool: new Spool(dir, session), session, env: {} }) };
+    };
+    try {
+        const first = await open('one');
+        await first.conn.continueList(first.conn.nextCursor!);
+        first.m.start();
+        await first.m.add({ server: 's', event: 'late', arguments: { region: 'eu' } });
+        assert.deepEqual(regions, ['eu']);
+        await first.conn.close();
+        await first.m.suspend('s');
+        first.m.resume('s');
+        await until(() => regions.length === 2);
+        await first.m.stop();
+        const second = await open('two');
+        second.m.start();
+        await until(() => regions.length === 3);
+        await second.m.stop();
+        assert.deepEqual(regions, ['eu', 'eu', 'eu']);
+        await Promise.all([first.conn.close(), second.conn.close()]);
+    } finally {
+        http.closeAllConnections();
+        http.close();
     }
 });
 

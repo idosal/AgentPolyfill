@@ -232,6 +232,7 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                         await c.list();
                         if (!active()) return c.close();
                         connections.set(name, c);
+                        for (const s of sessions.values()) s.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);
                     } catch (e) {
                         if (retry) defer();
@@ -251,9 +252,9 @@ export async function createRuntime(ctx: Context, hostEnv: NodeJS.ProcessEnv, sc
                 delivery: 'queue', resume: true });
             return { ok: true };
         } catch (e) {
-            const why = describeError(e);
-            if (/not ?found/i.test(why)) return { ok: false, why: 'OpenCode no longer has this session', unreachable: true };
-            return { ok: false, why: `OpenCode did not take the message (${why})` };
+            // OpenCode names this error (Session.NotFoundError) and gives it no message.
+            if (/not ?found/i.test(String((e as { name?: unknown })?.name))) return { ok: false, why: 'OpenCode no longer has this session', unreachable: true };
+            return { ok: false, why: `OpenCode did not take the message (${describeError(e)})` };
         }
     };
 

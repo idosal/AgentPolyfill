@@ -261,7 +261,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
             send: (text, o) => pi.sendMessage({ customType: owner ? prefix + CUSTOM_TYPE : CUSTOM_TYPE, content: owner ? text.replace(WAKE_HEADER, () => WAKE_HEADER + ' ' + label.trim()) + '\nRead these events with ' + prefix + 'get_event and plugin ' + JSON.stringify(owner.name) + '.' : text, display: true }, o.wake ? { triggerTurn: true, deliverAs: 'followUp' } : {})
         });
         const rechecks = new EventRechecks(unavailable);
-        const discovery = discover({ rechecks, table, connections, unavailable, signal: abort.signal, log }).then(() => {
+        const discovery = discover({ rechecks, table, connections, unavailable, manager: session.manager, signal: abort.signal, log }).then(() => {
             if (!abort.signal.aborted) session.start();
         });
         try {
@@ -278,7 +278,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         return { session, connections, unavailable, discovery, abort, tick, rechecks };
     }
 
-    async function discover(o: { rechecks: EventRechecks; table: ServerTable; connections: Map<string, EventsConnection>; unavailable: Unavailable[]; signal: AbortSignal; log: (s: string) => void }): Promise<void> {
+    async function discover(o: { rechecks: EventRechecks; table: ServerTable; connections: Map<string, EventsConnection>; unavailable: Unavailable[]; manager: PiSession['manager']; signal: AbortSignal; log: (s: string) => void }): Promise<void> {
         const timeout = Number(env.MCP_EVENTS_CONNECT_TIMEOUT_MS ?? 10000);
         const preStandard = preStandardPolicy(env.MCP_EVENTS_PRE_STANDARD);
         const probeFile = join(base, 'servers-without-events.json');
@@ -298,12 +298,13 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
             }
         };
         for (const [name, why] of Object.entries(o.table.skipped)) o.unavailable.push({ name, why });
+        const watched = new Set(o.manager.watches.map((w) => w.server));
         await Promise.all(
             Object.entries(o.table.servers).map(([name, cfg]) => o.rechecks.start(name, cfg, async (key, defer, retry) => {
                 if (o.signal.aborted) return;
                 const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
                 c.log = o.log;
-                if (!retry && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
+                if (!retry && !watched.has(name) && typeof without[key] === 'number' && Date.now() >= without[key]! && Date.now() - without[key]! < PROBE_TTL_MS) return defer(without[key]);
                 try {
                     await c.connect(timeout);
                 } catch {
@@ -325,6 +326,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
                     }
                     if (o.signal.aborted) return void (await c.close());
                     o.connections.set(name, c);
+                    o.manager.resume(name);
                     remember(key, true);
                     return o.log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision})`);
                 }

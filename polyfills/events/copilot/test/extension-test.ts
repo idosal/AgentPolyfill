@@ -2,11 +2,11 @@
 // session.send, which messages count as the person's, and which servers it may reach.
 
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { Extension, FIXTURE, newSession, sleep, startExtension, untilActive, waitFor, world } from './harness.ts';
+import { Extension, FIXTURE, LATER, newSession, sleep, startExtension, untilActive, waitFor, world } from './harness.ts';
 import { INSTRUCTIONS } from '../src/words.ts';
 
 describe('joining the session', () => {
@@ -207,6 +207,30 @@ describe('waking', () => {
             const delivered = e.sent.filter((s) => /\[event e1;/.test(s.options.prompt));
             assert.equal(delivered.length, 2, 'tried twice: refused, then taken');
             assert.equal(e.sent.length, 2, 'and not again after it was taken');
+        } finally {
+            await e.stop();
+        }
+    });
+
+    test('a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = world({ FIXTURE_LATE: '1' });
+        const session = newSession();
+        const on = `${w.upstream}.on`;
+        const env = { MCP_EVENTS_WAKE_GAP_S: '0', NODE_OPTIONS: LATER, TEST_LATER: on };
+        writeFileSync(on, '');
+        let e = await startExtension(w, session, env);
+        try {
+            await e.call('watch_event', { server: 'tickets', event: 'ticket.created' });
+            await untilActive(e);
+            await e.stop();
+            rmSync(on);
+            e = await startExtension(w, session, env);
+            assert.match((await e.call('list_watches')).text, /not available in this session/);
+            writeFileSync(on, '');
+            await e.call('list_event_types');
+            await untilActive(e);
+            w.emit('ticket.created', { title: 'later' });
+            await waitFor(() => e.sent.length === 1, 20000, 'the wake');
         } finally {
             await e.stop();
         }

@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { EventsConnection } from '../../core/src/events-client.ts';
+import { takeOverWatches } from '../../core/src/bundle/watch-takeover.ts';
+import { Delivery } from '../../core/src/delivery.ts';
+import { EventsConnection, fingerprintOf } from '../../core/src/events-client.ts';
+import { ProjectState, Spool, type Watch } from '../../core/src/store.ts';
 import full from '../src/index.ts';
 import { bundleSettings, joinBundle } from '../src/bundled.ts';
 import { deferred, directory, owner, runtime, setEnv, setup } from './bundle-fixture.ts';
@@ -429,4 +432,46 @@ test('a server withdrawn or reassigned by Pi disappears from the owner catalog',
         await r.fire('mcp_servers_change', { servers: [{ ...row, name: 'restored' }] });
         assert.match(await list(), /restored/);
     } finally { await r.stop(); }
+});
+
+test('events a package stored and never showed move with their watches, once; those of a watch that stays keep theirs back', t => {
+    const root = realpathSync(directory(t)), base = join(root, 'mcp-events'), bundled = join(base, 'bundled'), session = 'moving';
+    const servers = { tickets: { command: 'fixture' } };
+    const watch = (id: string, mode: Watch['mode'] = 'push'): Watch => ({ id, server: 'tickets', fingerprint: fingerprintOf(servers.tickets), event: 'ticket.created', arguments: {}, mode, cursor: id, createdAt: '2026-01-01T00:00:00Z', events: 0, status: 'active', seen: [] });
+    const store = (at: string) => new ProjectState(at, 'pi session', { dir: join(at, 'watches', session) });
+    const event = (id: string, eventId: string) => ({ kind: 'event' as const, watch: id, server: 'tickets', event: 'ticket.created', eventId, data: {} });
+    const from = join(bundled, 'alpha');
+    const source = store(from);
+    source.watches = [watch('w-1'), watch('w-2')];
+    source.save();
+    const old = new Spool(from, session);
+    old.append(event('w-1', 'shown'));
+    const showing = new Delivery(old);
+    showing.ack(showing.take()!.upto);
+    old.appendMany([event('w-1', 'waiting'), { kind: 'notice', watch: 'w-gone', text: 'Watch w-gone stopped' }]);
+    const run = () => takeOverWatches(session, { host: 'pi', base, bundled, servers, origins: new Map([['tickets', 'alpha']]), allowed: () => true });
+    const ids = () => new Spool(base, session).all().map(r => r.eventId ?? r.text);
+    run();
+    assert.deepEqual(ids(), ['waiting', 'Watch w-gone stopped']);
+    assert.equal(new Delivery(new Spool(base, session)).pending, true);
+    assert.equal(new Delivery(old).pending, false);
+    assert.deepEqual([store(from).watches.length, store(base).watches.length], [0, 2]);
+
+    // Stopped after the events were copied and before they were marked: they are not copied again.
+    source.watches = [watch('w-3')];
+    source.save();
+    old.append(event('w-3', 'copied'));
+    new Spool(base, session).append(event('w-3', 'copied'));
+    run();
+    assert.equal(ids().filter(id => id === 'copied').length, 1);
+    assert.equal(new Delivery(old).pending, false);
+
+    source.watches = [watch('w-4'), watch('w-5'), watch('w-hook', 'webhook')];
+    source.save();
+    old.appendMany([event('w-4', 'kept back'), event('w-hook', 'relayed')]);
+    run();
+    assert.ok(!ids().includes('kept back'));
+    assert.deepEqual(store(from).watches.map(w => w.id), ['w-4', 'w-hook']);
+    assert.ok(store(base).watches.some(w => w.id === 'w-5'));
+    assert.equal(new Delivery(old).pending, true);
 });

@@ -163,6 +163,7 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
                         remember(key, true);
                         if (stopping) return c.close();
                         connections.set(name, c);
+                        for (const s of sessions.values()) s.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
                         if (retry) defer();

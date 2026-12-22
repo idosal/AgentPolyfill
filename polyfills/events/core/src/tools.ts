@@ -79,6 +79,7 @@ export function createTools(conns: () => EventsConnection[], unavailable: () => 
             }
             if (query !== undefined && (!query || query.length > 256)) throw new LocalError('Use a search term of 1 to 256 characters.');
             const selected = conns().filter(c => (!only || c.name === only) && canReadCatalog(c));
+            await Promise.all(selected.filter(c => c.connected === false).map(c => manager.reconnect(c.name).catch(() => undefined)));
             if (cursor !== undefined) {
                 if (!only || selected.length !== 1) throw new LocalError('Specify the single server that issued the page.');
                 const server = selected[0]!;

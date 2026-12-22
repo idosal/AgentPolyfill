@@ -246,7 +246,9 @@ plugin and thread. They live under
 `$CODEX_HOME/bundled-events/<owner>@<marketplace>/`, or the same subdirectory
 of `MCP_EVENTS_STATE`. A change of serving copy reuses that state. On resuming
 a thread without a trusted hook, call `list_watches` to restart its watches. The full plugin has its
-own state.
+own state. When it first serves a thread, it takes the bundle's saved watches for its servers, with their
+cursors and any events not yet shown. A webhook watch stays with its bundle. If that watch has events waiting
+too, the bundle's other watches with events waiting stay with it.
 
 Copies can see different inventories. A missing version marker, incompatible
 launcher configuration or unverifiable peer limits that copy to claiming

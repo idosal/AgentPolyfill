@@ -12,7 +12,7 @@
     {
       "from": "plugin/__init__.py",
       "to": "__init__.py",
-      "sha256": "d33c50bc9c0e808fdd1964c606e551959adda6a02496f6180c63f3e38cddd2ab"
+      "sha256": "12ab033eee06493ccd87b4fa6e133099c9e319f99489fbbaf03b7620200c48a8"
     },
     {
       "from": "plugin/_helper.py",
@@ -52,7 +52,7 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "04c6d3b61d230490a08b02adb60b5a516d187c782062bd6ed8c1684f152bddcc"
+      "sha256": "44cf0c4ca8697404171d561dfed5c7ad7b8a147632df0012124168d78ec32973"
     },
     {
       "from": "plugin/dist/words.json",
