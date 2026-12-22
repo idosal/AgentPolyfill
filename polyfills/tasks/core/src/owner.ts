@@ -82,6 +82,15 @@ export function claimSessionOwner(session: string, identity?: Identity): Release
 /** Claim the telling of a session: of the windows that could wake it, one does at a time. */
 export const claimTelling = (session: string): ReleaseOwner | undefined => claim(session, 'telling.v1');
 
+function writable(session: string): boolean {
+    try {
+        rmdirSync(mkdtempSync(join(session, '.owner-')));
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 const pause = new Int32Array(new SharedArrayBuffer(4));
 /**
  * Runs a short synchronous change to a session's file with every other process kept out of it. After two
@@ -90,8 +99,9 @@ const pause = new Int32Array(new SharedArrayBuffer(4));
 export function withStoreLock<T>(session: string, change: () => T): T {
     const end = Date.now() + 2000;
     let release = claim(session, 'store.v1');
-    // With nobody holding it, the folder itself can't be written: the change reports that.
-    for (let failures = 0; !release && Date.now() < end && (existsSync(join(session, 'store.v1')) || ++failures < 5);) {
+    // Another process can let go right after it won, so a missing lock alone doesn't end the wait. A folder that
+    // can't be written does: the change reports that.
+    while (!release && Date.now() < end && (existsSync(join(session, 'store.v1')) || writable(session))) {
         Atomics.wait(pause, 0, 0, 5);
         release = claim(session, 'store.v1');
     }
