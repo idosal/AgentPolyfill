@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "hermes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "mcp/lib/skills",
   "files": [
     {
@@ -47,7 +47,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "92de1f6a1c2b13b68c48e4258fccaae825cc3310170aa2dc8bebf51f06dd1d1e"
+      "sha256": "07436e0aa835beb137df2627ac83b03236514aff170d643a4e3f65253e24aff7"
     },
     {
       "from": "plugin/dist/words.json",
@@ -57,7 +57,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "e69c968ec3bde4675b5cae4614284c3937924af7c1e149cc84324eca09adce3f"
+      "sha256": "08e1344bdd0b11aa4f191c9adc2c9ba02b67415acf87dc4159e24b746e0a6ddc"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

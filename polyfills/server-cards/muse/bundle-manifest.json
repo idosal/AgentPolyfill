@@ -1,7 +1,7 @@
 {
   "extension": "server-cards",
   "host": "muse",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "folder": "lib/server-cards",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/cards-bundle.mjs",
       "to": "cards-bundle.mjs",
-      "sha256": "0b421da6212fabd21b191f4e825bd9977cc65e537dcdc55f790120e94794550f"
+      "sha256": "8a72613f1838bec921f36db17e65e6788edf549daba2c8fb48c1e3d0dac03b0c"
     },
     {
       "from": "bundle/cards-prompt.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "361915c7beab6ce6926aa333394829275fcbcd78b38fd29885f44e70f86bcd08"
+      "sha256": "b60c759f62a05f83e0664dedd4347ec7e22c7fe1a52831150df68b47a923d3aa"
     },
     {
       "from": "LICENSE",
@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/cards-bundle.mjs",
-              "--cards=0.1.3"
+              "--cards=0.1.4"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/cards-prompt.mjs",
-              "--cards=0.1.3",
+              "--cards=0.1.4",
               "--prompt"
             ],
             "timeoutMs": 10000

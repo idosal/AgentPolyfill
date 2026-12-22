@@ -8,7 +8,7 @@ import { pluginServers } from '../../../events/antigravity/src/plugin-servers.ts
 
 export const NAME = 'mcp-skills';
 export const SERVER = 'mcp-skills_skills';
-export const VERSION = '0.1.4';
+export const VERSION = '0.1.5';
 export const homeOf = (env: NodeJS.ProcessEnv) => env.HOME || homedir();
 export const configPath = (env: NodeJS.ProcessEnv) => join(homeOf(env), '.gemini', 'config', 'mcp_config.json');
 export const isOff = (env: NodeJS.ProcessEnv, store: Store) => /^(1|true|yes|on)$/i.test(env.MCP_SKILLS_DISABLED ?? '') || store.settings().off === true;

@@ -22,7 +22,7 @@ import { originOf } from '../../claude-code/mod/hooks/urls'
 export { nothingFound, search, searchEndpoint, originOf, UNSEEN }
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.3'
+export const VERSION = '0.1.4'
 export const NAMESPACE = 'ard'
 export const BY = 'ard-discovery (ARD v1.0)'
 /** The permission action a search is put to OpenCode's rules as. Resource: the registry hosts it goes to. */

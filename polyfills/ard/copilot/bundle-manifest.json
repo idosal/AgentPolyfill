@@ -1,23 +1,23 @@
 {
   "extension": "ard",
   "host": "copilot",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "folder": "lib/ard",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "278d17a0bbece97589e61cb58f09a04e846efd29654cc68a7c0b6ecb2165002f"
+      "sha256": "18ce53750675da7e369e804ddaed86154ae83d7b20948b9d50e6071a9b1327ec"
     },
     {
       "from": "bundle/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "715f0e819e1b1bf984f70019de58ae8c8861ade2bfea317580901fd8a1732c29"
+      "sha256": "75f0dc1424323d7030ac6435a7fff483353a8f71ff1a5db6fe716a29061f6b89"
     },
     {
       "from": "bundle/release.json",
       "to": "release.json",
-      "sha256": "a86ce296a2369739a36fcfb715e207db62dd67b6769fb0edbdac28e33a0a1f15"
+      "sha256": "166bc72006d5ffcaa10e0494f23ccec63583f29f3adee982fdd4a6b7e78fcb70"
     },
     {
       "from": "LICENSE",

@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "hermes",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "folder": "mcp/lib/events",
   "files": [
     {
@@ -52,12 +52,12 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "0e566a9b1b8ed3aa9f6498d5b0b419d0ad3a188fb87cc26d106ce81743710b8c"
+      "sha256": "95200b7f06e6ac736df747d501023b706a0d51a0a10f4bfe03c28a5163a0d13c"
     },
     {
       "from": "plugin/dist/words.json",
       "to": "dist/words.json",
-      "sha256": "7f5300f840ec0c5fcb6a990561810d6813106107bab0181a61b329cf84527c48"
+      "sha256": "d84641b2e3324551f8f23830cfed982a32669586da4e8e62112a4b30e49cfea0"
     },
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",

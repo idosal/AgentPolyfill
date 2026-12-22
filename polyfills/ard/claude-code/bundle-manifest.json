@@ -1,7 +1,7 @@
 {
   "extension": "ard",
   "host": "claude-code",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "folder": "vendor/ard",
   "files": [
     {
@@ -62,7 +62,7 @@
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "29d73c39dbe4c5e4b4c01966bc7e58d874577e2f3cd31585438b47e70cde7504"
+      "sha256": "3ede2a5e8542e79bce14bea899474bb61ce559a9d62f1dfb2895363d5d0b1818"
     },
     {
       "from": "bundle/README.md",

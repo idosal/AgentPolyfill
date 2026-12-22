@@ -1,7 +1,7 @@
 {
   "extension": "files",
   "host": "opencode",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "vendor/files",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/bundled.mjs",
       "to": "bundled.mjs",
-      "sha256": "ffb5d6e08444fe3e9645ba6bed944d04c609aa8295020caac19e71a6404feae7"
+      "sha256": "c84995f072f66b5d58d26598817ba9baab613faba25cab33fdd28e205c93e3f1"
     },
     {
       "from": "bundle/terminal.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "4778b38814df3ac5aadc61be0cb4e7abdf7ccc0f308fb5c5a82a49ea8e81806e"
+      "sha256": "1b950540b22f6efb5480f83d01563c9a8cb50fbe6f88e8e31ee1a4f2caaa53d1"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

@@ -1,7 +1,7 @@
 {
   "extension": "server-cards",
   "host": "claude-code",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "folder": "vendor/server-cards",
   "files": [
     {
@@ -62,7 +62,7 @@
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "542b2e56537f22e6e04e9644d7f57ee4fa9f2bb482a68b96cd2308148bb0ec53"
+      "sha256": "820400716d4bf947d1fbb4c8b3353f5e0a5835b10f9b411ea7afc0a69d5da008"
     },
     {
       "from": "bundle/README.md",

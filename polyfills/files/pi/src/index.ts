@@ -15,7 +15,7 @@ import { askPi } from './ask.ts';
 import { isUsable } from './tools.ts';
 
 type Json = Record<string, unknown>;
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 /** Pi's rules for a tool of this extension, which keep the model from calling the server's own tool as well. */
 const GUIDELINE =
     'To get the user a file from an MCP server (an export, a download, a report or document to keep), use list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server\'s own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server\'s data.';

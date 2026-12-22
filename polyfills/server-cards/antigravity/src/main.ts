@@ -22,7 +22,7 @@ export * from './host'
 export * from './tools'
 
 export const NAME = 'mcp-server-cards'
-export const VERSION = '0.1.2'
+export const VERSION = '0.1.3'
 export const DISCOVER = 'discover_mcp_servers'
 /** The plugin's MCP server as Antigravity names it: `<plugin>_<key in mcp_config.json>`. */
 export const SERVER = 'mcp-server-cards_cards'

@@ -1,11 +1,11 @@
 {
   "extension": "server-cards",
   "host": "codex",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "folder": "lib/server-cards",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "bf20df9a2babba1e9a8ef1a9c3c374724b42922025410c2a06027a8f0c3748c2" },
-    { "from": "bundle/package.json", "to": "package.json", "sha256": "1dc56160a43ffe1feebe3849c57c3155dd194b8bdd6f018ce8a3260fc8cb3e6c" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "3347e75ae047c1ce552d3abfd3aa0006d4972f8c7e8531cb9663b1b1d40f305e" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "ba7a91e9d1b7fc90791f6ed661a864ade5b893153573243c2992b1b951eaf7f1" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "bc97a0775d78ae74476aee878b7ea6471a74c1b5975656c731428ef0115ca85a" }

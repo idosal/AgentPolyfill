@@ -1,11 +1,11 @@
 {
   "extension": "ard",
   "host": "codex",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "folder": "lib/ard",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "3bfb185fa4a68cee7eb9d9645eda77bc549254987c20f54510f95eb9aa887963" },
-    { "from": "bundle/package.json", "to": "package.json", "sha256": "4bda3b4b7991adab41c983d92c6ed11f0830e5b71c90639944f2c1883e1302b4" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "451ffb3e80043693bf93d672066e6dc3db627d71a6f7bb59ebe63532c710b7c6" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "26727f93b7707bc3ab96af851b5cc61206c3fedf1eef2a28f69fd8c9710d3cce" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "cfb52368ed8be7f58281d6bc8c3597519151b2942407f9f76b79827de695f26b" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "7fb54c06056c957b28cac8b7a3c84ab86836d8836f4efb7728bc254aa12f607b" }

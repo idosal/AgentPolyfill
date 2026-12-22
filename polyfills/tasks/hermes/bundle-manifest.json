@@ -1,7 +1,7 @@
 {
   "extension": "tasks",
   "host": "hermes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "mcp/lib/tasks",
   "files": [
     {
@@ -42,12 +42,12 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "8cb61859d1d630ff71b44a991c42c0d8b31599dcf106c1d7921264f768667307"
+      "sha256": "02a7110d11c0ef0c22d46568e31563027d7f37c0ea3411aabdf2b5f1b847bf64"
     },
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "2e988d3defce8adb461581617bd4d02e7cf29734e86df9124756e534a39f1e17"
+      "sha256": "84a2b3421f08c41c591a10397501252ae8f902649358c1071a98a7637c63a375"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

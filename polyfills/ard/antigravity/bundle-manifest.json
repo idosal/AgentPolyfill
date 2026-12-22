@@ -1,18 +1,18 @@
 {
   "extension": "ard",
   "host": "antigravity",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "lib/ard",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "0985dc3675a51397e5b85386e6ffeb6c44078551af3fbf90841e3c3aab45eeb7"
+      "sha256": "36501355eb2eb86f14879cb1e088693fb91845ffb908934c6e3298b20d833932"
     },
     {
       "from": "version.json",
       "to": "version.json",
-      "sha256": "d0982e5396c484f9c93e51bcfd1d7ff873349811f13a38fed2dfc9caf7330692"
+      "sha256": "2406f106b8992e3d86b1c1099932f6e9ac8d062e0945950589567b5da7066230"
     },
     {
       "from": "LICENSE",
