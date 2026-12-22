@@ -1915,11 +1915,13 @@ async function main(input = process.argv.slice(2)) {
       if (removing(form)) {
         if (Object.hasOwn(bundles(), form)) {
           const { folder } = bundles()[form]
-          if (removeBundle(ctx, form)) {
+          const outcome = removeBundle(ctx, form)
+          if (outcome === 'loaded') {
             lines.push(`${host.title}: ${form} is still loaded from ${folder}, so the copy stays until the step below is done.`)
           } else {
             wrappers.delete(form)
-            lines.push(`${host.title}: ${form} removed. The copy in ${folder} and its registration are gone.`, ...ctx.notes.splice(0))
+            lines.push(`${host.title}: ${form} removed. ` + (outcome === 'edited' ? `Its registration is gone. The files you changed are still in ${folder}.` :
+              `The copy in ${folder} and its registration are gone.`), ...ctx.notes.splice(0))
           }
         } else if (name && offered.has(form)) {
           await removeOffer(ctx, name, true)
@@ -2478,6 +2480,13 @@ function sourceFor(opts, id, pinned) {
 }
 
 const RECEIPT = '.add-polyfill-files.json'
+// GitHub collapses these files in diffs and leaves them out of language counts.
+// The settings in bundle.json are the author's to edit, so they stay visible.
+const ATTRIBUTES = '.gitattributes'
+const GENERATED = `# Files copied by agentpolyfill. An update replaces them. Your settings go in bundle.json.
+* linguist-generated
+bundle.json -linguist-generated
+`
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function lfBytes(bytes) {
@@ -2590,6 +2599,20 @@ function readReceipt(ctx, folder, host, extension) {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw Error(`Invalid file hash in ${doc.file}`)
   }
   return { root, doc, owned: old.files || {}, releaseFiles: new Set(strings(old.releaseFiles, 'releaseFiles')) }
+}
+
+function markGenerated(ctx, receipt, owned, keep, owner) {
+  const file = withoutLinks(receipt.root, ATTRIBUTES)
+  const current = ctx.files.entry(file).next
+  const previous = Object.hasOwn(receipt.owned, ATTRIBUTES) && receipt.owned[ATTRIBUTES]
+  const bytes = Buffer.from(GENERATED)
+  // A file the author put here stays as it is.
+  if (keep.has(ATTRIBUTES) || (current && !previous && !sameText(current, bytes))) return
+  if (ctx.files.copy(file, bytes, owner)) {
+    ctx.done.set(file, current && !matchesHash(current, previous) ? 'replaced locally changed file' : 'marks the copy as generated')
+  }
+  owned[ATTRIBUTES] = digest(bytes)
+  keep.add(ATTRIBUTES)
 }
 
 function removeObsolete(ctx, receipt, keep) {
@@ -2786,6 +2809,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
   if (size > LARGE_COPY && bundle.files.some(item => ctx.files.changed(ctx.files.entry(withoutLinks(receipt.root, item.to))))) {
     console.log(`${HOSTS[host].title}: the ${extension} copy in ${folder} takes about ${Math.round(size / 1024 / 1024)} MiB of your repository, and of what people install.`)
   }
+  markGenerated(ctx, receipt, owned, keep, host + ' ' + extension)
   removeObsolete(ctx, receipt, keep)
   receipt.doc.value = { extension, host, version, files: owned }
   if (releaseFiles.length) receipt.doc.value.releaseFiles = releaseFiles
@@ -3719,7 +3743,7 @@ function removeBundle(ctx, extension) {
   }
   if (steps.length) {
     ctx.todo.push(`${steps.join('\n')}\nThen run the same command again to remove the copy.`)
-    return true
+    return 'loaded'
   }
   if (record.hook) ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
   // Hermes reads the author's server list through the manifest beside it. One that setup
@@ -3757,7 +3781,7 @@ function removeBundle(ctx, extension) {
   }
   delete ctx.state.bundles[extension]
   ctx.bundleChanged = true
-  return false
+  return kept.length ? 'edited' : 'removed'
 }
 
 /** OpenCode gives the copy to the server plugin whose id it is told. */

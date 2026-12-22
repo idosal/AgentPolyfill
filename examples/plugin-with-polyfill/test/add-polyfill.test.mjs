@@ -2408,6 +2408,55 @@ test('a refresh reports the locally changed payload it replaces', () => {
   assert.equal(p.read('lib/events/helper.js'), 'process.exitCode = 0\n')
 })
 
+test('a copy is marked as generated, and the mark leaves with it', () => {
+  const p = plugin(ownerFiles.codex)
+  const start = p.read('.mcp.json')
+  const args = ['--from', bundleSource().source, 'events']
+  const mark = join(p.dir, 'lib/events/.gitattributes')
+  assert.match(ok(p.run(...args)), /\.gitattributes: marks the copy as generated/)
+  assert.ok(!existsSync(join(p.dir, '.gitattributes')))
+  spawnSync('git', ['init', '-q'], { cwd: p.dir })
+  const attribute = file => spawnSync('git', ['check-attr', 'linguist-generated', file], { cwd: p.dir, encoding: 'utf8' }).stdout.trim().split(': ').at(-1)
+  assert.equal(attribute('lib/events/helper.js'), 'set')
+  assert.equal(attribute('lib/events/bundle.json'), 'unset')
+  assert.equal(attribute('.mcp.json'), 'unspecified')
+  again(p, ...args)
+  // A copy from before the mark gets one on its next update.
+  const receipt = p.json('lib/events/.add-polyfill-files.json')
+  delete receipt.files['.gitattributes']
+  write(join(p.dir, 'lib/events/.add-polyfill-files.json'), receipt)
+  rmSync(mark)
+  assert.match(ok(p.run(...args)), /marks the copy as generated/)
+  rmSync(join(p.dir, '.git'), { recursive: true })
+  mkdirSync(join(p.root, '.git'))
+  ok(p.run('--from', REPO, '--remove', 'events'))
+  assert.deepEqual(JSON.parse(p.read('.mcp.json')), JSON.parse(start))
+  assert.ok(!existsSync(join(p.dir, 'lib')))
+  assert.ok(!existsSync(join(p.dir, '.codex-plugin/.add-polyfill.json')))
+})
+
+test("an author's own .gitattributes in the copy's folder is kept", () => {
+  const p = plugin({ ...ownerFiles.codex, 'lib/events/.gitattributes': '* text=auto\n' })
+  const args = ['--from', bundleSource().source, 'events']
+  ok(p.run(...args))
+  assert.equal(p.read('lib/events/.gitattributes'), '* text=auto\n')
+  ok(p.run('--from', REPO, '--remove', 'events'))
+  assert.equal(p.read('lib/events/.gitattributes'), '* text=auto\n')
+})
+
+test('removing an edited copy says which files stay', () => {
+  const p = plugin(ownerFiles.codex)
+  ok(p.run('--from', bundleSource().source, 'events'))
+  write(join(p.dir, 'lib/events/helper.js'), 'local change\n')
+  const ran = p.run('--from', REPO, '--remove', 'events')
+  const output = ok(ran) + ran.stderr
+  assert.match(output, /Its registration is gone\. The files you changed are still in lib\/events/)
+  assert.match(output, /left in place: helper\.js/)
+  assert.doesNotMatch(output, /The copy in lib\/events and its registration are gone/)
+  assert.equal(p.read('lib/events/helper.js'), 'local change\n')
+  assert.deepEqual(readdirSync(join(p.dir, 'lib/events')), ['helper.js'])
+})
+
 test('a bundle keeps its list position when an author appends an item', () => {
   const p = plugin(ownerFiles.pi)
   const args = ['--from', smallBundle('pi').source, 'events']

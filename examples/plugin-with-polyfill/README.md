@@ -331,6 +331,13 @@ Review the output and combine server entries before using it. Omit a server
 if discovery times out or the development setup lacks features enabled in
 production. Credentials and account settings can change what a server reports.
 
+### Copied files in your repository
+
+Each copy has its own `.gitattributes`, which marks the copied files as
+generated so GitHub collapses them in diffs. Your settings in `bundle.json`
+stay visible. An update replaces edits to copied files and names each one. A
+removal keeps edited files and lists them.
+
 ### Preferences and resume
 
 A publisher can require separate permission with `--ask`. To review a choice,
