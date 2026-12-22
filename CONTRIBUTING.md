@@ -322,6 +322,11 @@ the paths, the working directory and the commands. Keep it cheap: it runs on
 every change in the folder. For a Claude Code mod that is usually
 `claude plugin test <plugin subfolder>` and the tests of any helper.
 
+Run them on Linux there. For macOS, add one line to
+[`tools/macos/suites.mjs`](tools/macos/suites.mjs) instead of a macOS job:
+[`macos-test.yml`](.github/workflows/macos-test.yml) runs several suites on
+each machine, and picks them by the path filters of their own workflows.
+
 A polyfill that ships built files from a marketplace also gets
 `.github/workflows/<plugin>-release.yml`. It runs only when what goes into
 those files changes, and on its own tags, `<plugin>-v<version>`. Tags carry

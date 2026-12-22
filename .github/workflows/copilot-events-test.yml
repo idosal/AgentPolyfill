@@ -44,10 +44,6 @@ concurrency:
   group: copilot-events-test-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  # The Copilot CLI release CI installs.
-  COPILOT_VERSION: 1.0.115
-
 defaults:
   run:
     working-directory: polyfills/events/copilot
@@ -60,7 +56,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS: .github/workflows/macos-test.yml, several suites to a machine.
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -75,9 +72,16 @@ jobs:
       - run: npm test
 
   copilot:
-    name: copilot plugin install, and the extension in copilot -p
+    name: copilot plugin install, and the extension in copilot -p (Copilot ${{ matrix.copilot }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release this is known to work with, and a recent one.
+        copilot: ["1.0.115", "1.0.129"]
     runs-on: ubuntu-latest
+    env:
+      COPILOT_VERSION: ${{ matrix.copilot }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

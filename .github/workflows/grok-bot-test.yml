@@ -28,12 +28,15 @@ on:
       - 'tools/muse-grok/package.py'
       - 'LICENSE'
       - '.github/workflows/grok-bot-test.yml'
+  # Pull requests from forks; a branch of this repository is checked by its
+  # pushes (see each job's `if`), so each change runs once.
   pull_request:
     paths: *paths
 permissions:
   contents: read
 jobs:
   grok-plugin:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -48,6 +51,7 @@ jobs:
           npm ci --prefix polyfills/skills/grok-bot/owner-login --ignore-scripts
           node plugins/grok-bot/build.mjs --check
   connectors:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -70,6 +74,7 @@ jobs:
           python3 tools/muse-grok/package.py "$RUNNER_TEMP/team.zip"
           unzip -t "$RUNNER_TEMP/team.zip"
   mac-observer:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

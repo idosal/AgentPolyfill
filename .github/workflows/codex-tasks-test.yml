@@ -42,7 +42,6 @@ concurrency:
 
 env:
   # The Codex release the plugin was tested live with.
-  CODEX_VERSION: 0.172.0
   # Node 20's tarball, checked against the hash nodejs.org publishes for it (SHASUMS256.txt).
   NODE20_SHA256: 4543670b589593f8fa5f106111fd5139081da42bb165a9239f05195e405f240a
 
@@ -58,7 +57,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS: .github/workflows/macos-test.yml, several suites to a machine.
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -120,9 +120,16 @@ jobs:
           grep -q 'None of your MCP servers offers the Tasks extension' "$RUNNER_TEMP/out.jsonl"
 
   codex:
-    name: codex plugin add, from the AgentPolyfill marketplace
+    name: codex plugin add, from the AgentPolyfill marketplace (Codex ${{ matrix.codex }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release this is known to work with, and a recent one.
+        codex: ["0.172.0", "0.179.0"]
     runs-on: ubuntu-latest
+    env:
+      CODEX_VERSION: ${{ matrix.codex }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6

@@ -55,13 +55,18 @@ concurrency:
   group: copilot-ard-test-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  COPILOT_VERSION: 1.0.115
 
 jobs:
   test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest release this is known to work with, and a recent one.
+        copilot: ["1.0.115", "1.0.129"]
     runs-on: ubuntu-latest
+    env:
+      COPILOT_VERSION: ${{ matrix.copilot }}
     defaults:
       run:
         working-directory: polyfills/ard/copilot
