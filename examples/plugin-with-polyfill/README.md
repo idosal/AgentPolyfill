@@ -109,8 +109,8 @@ the extension explicitly or supply a capability manifest.
 
 For example, for a Codex plugin with this `.mcp.json`, run the commands
 above to detect Skills from Hugging Face. The original server continues to
-provide its own tools. A Pi extension that registers the same URL in code
-can pass this JSON as `--probe-config dev.json` during development.
+provide its own tools. If the same plugin is also a Pi extension that
+registers this URL in code, the run bundles Skills for Pi as well.
 
 ```json
 { "mcpServers": { "huggingface": { "url": "https://huggingface.co/mcp" } } }
@@ -170,16 +170,21 @@ place. Review the preview before pruning. An incomplete probe can still
 confirm a family, but cannot rule out any families for that server.
 
 The installer can read local declarations for Claude Code, Codex, Copilot CLI,
-Antigravity, Hermes, Cursor / Grok Bot and Muse Code. For Pi, OpenCode or servers registered in
-code, give it a development file inside the plugin. This replaces the set of
-servers to inspect. Keep the same server names you register at runtime.
+Antigravity, Hermes, Cursor / Grok Bot and Muse Code. Pi and OpenCode plugins
+register their servers in code, so there it uses the servers the same plugin
+declares for another host. Such a list can add a family. It never excludes a
+server or removes a copy, because the servers in your code can differ from it.
+
+If your servers appear only in code, give the installer a development file
+inside the plugin. This replaces the set of servers to inspect. Keep the same
+server names you register at runtime.
 
 ```json
 { "mcpServers": { "jobs": { "command": "node", "args": ["jobs.mjs"] } } }
 ```
 
 ```sh
-npx agentpolyfill add --auto --host pi --probe-config dev.json
+npx agentpolyfill add --auto --probe-config dev.json
 ```
 
 The installer recognizes Tasks, Events, Skills, Files and Apps. It skips

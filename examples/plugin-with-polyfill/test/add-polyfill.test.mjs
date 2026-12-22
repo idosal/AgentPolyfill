@@ -4879,6 +4879,52 @@ for (const [host, files] of Object.entries(ownerFiles)) {
   })
 }
 
+for (const host of ['pi', 'opencode']) {
+  test(host + ' --auto reads the servers the plugin declares for another host, once for both', () => {
+    const log = join(scratch, 'shared-' + host)
+    const p = plugin({ ...ownerFiles[host], [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events', log), clock: autoServer('empty') }) })
+    const args = [...autoArgs, '--host', host + ',codex']
+    const ran = p.run(...args)
+    assert.match(ok(ran), new RegExp({ pi: 'Pi', opencode: 'OpenCode' }[host] + ' / feed: events'))
+    assert.match(ran.stderr, /registered in code here, so --auto read the ones declared for Codex/)
+    assert.doesNotMatch(ran.stderr, /no publisher servers/)
+    assert.equal(read(log).match(/^server\/discover$/gm).length, 1)
+    // Servers registered in code can differ from the borrowed list, so it rules none out.
+    const { folder } = json(join(REPO, 'polyfills/events', host, 'bundle-manifest.json'))
+    assert.equal(p.existing(join(folder, 'bundle.json'))?.skipServers, undefined)
+    // The helper that setup registered for Codex is not one of the author's servers.
+    assert.ok(Object.keys(p.json('.mcp.json').mcpServers).length > 2)
+    const refresh = p.run(...args, '--check')
+    assert.match(ok(refresh), /Everything matches/)
+    const plain = p.run('--from', REPO, '--check')
+    assert.match(ok(plain), /Everything matches/)
+    assert.doesNotMatch(plain.stdout + plain.stderr, /changed since --auto/)
+    write(join(p.dir, '.mcp.json'), { mcpServers: { ...p.json('.mcp.json').mcpServers, later: autoServer('empty') } })
+    const stale = ok(p.run('--from', REPO, '--host', host, '--check'))
+    assert.match(stale, /MCP servers changed since --auto/)
+    assert.doesNotMatch(stale, /--probe-config/)
+  })
+}
+
+test('a borrowed server list never removes a copy, and a development file replaces it', () => {
+  const files = { ...ownerFiles.pi, [claude]: manifest, '.mcp.json': mcp({ feed: autoServer('events') }), 'dev.json': mcp({ clock: autoServer('empty') }) }
+  const { folder } = json(join(REPO, 'polyfills/events/pi/bundle-manifest.json'))
+  const args = [...autoArgs, '--host', 'pi']
+  const p = plugin(files)
+  const ran = p.run(...args)
+  assert.match(ok(ran), /events bundled/)
+  assert.match(ran.stderr, /declared for Claude Code/)
+  write(join(p.dir, '.mcp.json'), mcp({ feed: autoServer('empty') }))
+  const pruned = p.run(...args, '--prune')
+  ok(pruned)
+  assert.match(pruned.stderr, /Pi: kept events/)
+  assert.ok(existsSync(join(p.dir, folder)))
+  const other = plugin(files)
+  const dev = other.run(...args, '--probe-config', 'dev.json')
+  assert.match(ok(dev), /No matching extensions to add/)
+  assert.doesNotMatch(dev.stdout + dev.stderr, /feed|declared for/)
+})
+
 test('a capability inventory chooses the smallest bundle, restricts probes and restores owner hooks', () => {
   const hook = { hooks: [{ type: 'command', command: 'echo original' }] }
   const p = plugin({ [codex]: { ...manifest, mcpServers: './.mcp.json' }, '.mcp.json': mcp({ clock: stdio, weather: stdio }),
