@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { EventRechecks } from '../../core/src/bundle/event-rechecks.ts';
 import { EventsConnection, preStandardPolicy } from '../../core/src/events-client.ts';
 import { oneLine } from '../../core/src/format.ts';
 import { ProjectState, Spool } from '../../core/src/store.ts';
@@ -45,25 +46,31 @@ export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: str
             try { const u = new URL(cfg.url); secrets.add(u.username, u.password, ...u.searchParams.values()); } catch {}
         } else secrets.add(...Object.values(cfg.env ?? {}));
     }
+    const rechecks = new EventRechecks(unavailable);
     let discovering: Promise<void> | undefined;
     let stopping = false;
-    const discover = () => discovering ??= Promise.all(Object.entries(table.servers).map(async ([name, cfg]) => {
+    const discover = () => discovering ??= Promise.all(Object.entries(table.servers).map(([name, cfg]) => rechecks.start(name, cfg, async (_key, defer) => {
+        const eligible = () => !stopping && !off() && table.servers[name] === cfg;
+        if (!eligible()) return;
         const c = new EventsConnection(name, cfg, { preStandard: preStandard(name) });
         c.log = log;
         try {
             await c.connect(timeout);
             if (!c.declaration) {
                 if (c.outsideTheSpec) unavailable.push({ name, why: c.outsideTheSpec });
+                else defer();
                 await c.close(); return;
             }
             await c.list();
-            if (stopping || off() || !table.servers[name]) { await c.close(); return; }
+            if (!eligible()) { await c.close(); return; }
             connections.set(name, c);
+            for (const s of sessions.values()) s.manager.resume(name);
         } catch (e) {
+            defer(undefined, true);
             unavailable.push({ name, why: c.error ?? describeError(e) });
             await c.close();
         }
-    })).then(() => {});
+    }))).then(() => {});
 
     const sessions = new Map<string, { manager: WatchManager; tools: ReturnType<typeof createTools> }>();
     let refreshing: Promise<void> | undefined;
@@ -102,6 +109,7 @@ export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: str
             if (!sessionEnabled(id)) return {text:'Events is unavailable in this conversation.',isError:true};
             if (!discovering) await checkPlugins();
             await discover();
+            await rechecks.refresh(name, args);
             await checkPlugins();
             if (stopping || off() || !sessionEnabled(id)) return { text: 'mcp-events is turned off.', isError: true };
             try { recordSurface(base, id, surface); } catch { log('could not record where the conversation lives'); }
@@ -113,6 +121,7 @@ export function eventsRuntime(base: string, env: NodeJS.ProcessEnv, log: (s: str
         },
         tick() {
             if ([...sessions.values()].some(s => s.manager.watches.length)) void checkPlugins();
+            rechecks.revisit(new Set([...sessions.values()].flatMap(s => s.manager.waitingFor)));
             for (const [id, s] of sessions) {
                 if (!sessionEnabled(id)) {
                     sessions.delete(id);

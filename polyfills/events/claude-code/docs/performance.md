@@ -69,7 +69,8 @@ the hooks module:
 - **With nothing to watch** (no configured server offers events, no saved
   watch): it exits after 20 seconds and is started again when a tool is
   called. A negative probe is reused for one minute across sessions. Within
-  a session, retries happen on demand and back off to five minutes.
+  a session, retries happen on demand, or by themselves while a saved watch
+  waits for the server, and back off to five minutes.
 
 An earlier version of this project was a plugin of the older kind: two
 processes for the whole of every session (a stdio MCP server, and a monitor

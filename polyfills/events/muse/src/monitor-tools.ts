@@ -45,9 +45,11 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
     type MonitorArgs = { ws: string; timeout_ms: number; wake_delay_ms: number; description: string };
     type Watch = { source: string; event: string; stop: () => void; status: () => ReturnType<typeof text> };
     let watch: Watch | undefined;
-    async function pollableNames(label: string) {
+    /** The events a publisher can be polled for: those of its first pages, and `wanted` wherever it is listed. */
+    async function pollableNames(label: string, wanted?: unknown) {
         const wire = new EventsConnection(label, address(label), {publisherAccess:grants.get(label)});
         try { await wire.connect(10000); const names = (await wire.list()).filter(e => e.delivery.includes('poll')).map(e => e.name);
+            if (typeof wanted === 'string' && !names.includes(wanted) && (await wire.find(wanted))?.delivery.includes('poll')) names.push(wanted);
             grants.get(label)?.check(); return secrets.scrubDeep(names); }
         finally { await wire.close(); }
     }
@@ -211,7 +213,7 @@ export function monitorTools(env: NodeJS.ProcessEnv, base: string, scoped?: Serv
                 const label = String(args.source);
                 if (watch?.source === label && (args.event === undefined || args.event === watch.event)) return watch.status();
                 if (watch || foreground || inbox || (scoped && session && bundledNotice(base, session))) throw Error('Stop the current watch or read its notice first.');
-                const names = await pollableNames(label);
+                const names = await pollableNames(label, args.event);
                 const event = args.event ?? (names.length === 1 ? names[0] : undefined);
                 if (event === undefined) return text(names.length
                     ? { status: 'choose_event', source: label, events: names }

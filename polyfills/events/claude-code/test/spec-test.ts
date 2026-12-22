@@ -69,7 +69,7 @@ describe('Streamable HTTP routing headers', () => {
         c.rawCaps = { extensions: { [EVENTS_EXTENSION]: {} } };
         c.client = { getNegotiatedProtocolVersion: () => '2026-07-28', request: async () => ({ events: [{ name: 'bad.type', delivery: ['poll'], inputSchema: { type: 'object', properties: { a: { type: 'number', 'x-mcp-header': 'A' } } } }, { name: 'good.type', delivery: ['poll'], inputSchema: { type: 'object', properties: { a: { type: 'string', 'x-mcp-header': 'A' } } } }] }) } as never;
         assert.deepEqual((await c.list()).map((t) => t.name), ['good.type']);
-        assert.match(said.join('\n'), /left out because an x-mcp-header annotation/, 'and a warning is logged');
+        assert.match(said.join('\n'), /bad\.type is left out because an x-mcp-header annotation/, 'and a warning names it');
     });
 
     test('the headers go out with the request: an events/poll carries them, an events/list does not', async () => {
@@ -308,6 +308,238 @@ test('a watch on an event type past the first page keeps sending the headers its
     }
 });
 
+/** A Streamable HTTP server that lists `types` a page at a time and answers as `answer` says. Each request it gets is recorded. */
+async function publisher(o: { types: () => { name: string; delivery: string[]; inputSchema?: unknown }[]; page?: number; listChanged?: boolean; answer?: (method: string, params: Record<string, unknown>, region: unknown) => { result?: unknown; error?: { code: number; message: string } } | undefined; cursorOf?: (index: number) => string; listen?: (res: import('node:http').ServerResponse, id: unknown) => void }) {
+    const calls: { method: string; params: Record<string, unknown>; region?: unknown }[] = [];
+    const size = o.page ?? 1000;
+    const cursorOf = o.cursorOf ?? ((i: number) => `p${i}`);
+    const http = createServer(async (req: IncomingMessage, res) => {
+        let raw = '';
+        for await (const c of req) raw += c;
+        const { id, method, params = {} } = JSON.parse(raw || '{}') as { id?: number; method?: string; params?: Record<string, unknown> };
+        if (id === undefined || !method) return void res.writeHead(req.method === 'POST' ? 202 : 405).end();
+        const region = req.headers['mcp-param-region'];
+        calls.push({ method, params, region });
+        if (method === 'subscriptions/listen' && o.listen) return o.listen(res, id);
+        const said = o.answer?.(method, params, region);
+        let result = said?.result as Record<string, unknown> | undefined;
+        if (!said && method === 'events/list') {
+            const all = o.types();
+            const pages = Math.max(1, Math.ceil(all.length / size));
+            const at = params.cursor === undefined ? 0 : Array.from({ length: pages }, (_, i) => i).findIndex((i) => i > 0 && cursorOf(i) === params.cursor);
+            result = { events: all.slice(at * size, (at + 1) * size), ...(at + 1 < pages ? { nextCursor: cursorOf(at + 1) } : {}) };
+        } else if (!said) result = method === 'events/poll' ? { events: [], cursor: 'c1', nextPollMs: 60000 } : { supportedVersions: ['2026-07-28'], capabilities: { extensions: { [EVENTS_EXTENSION]: o.listChanged ? { listChanged: true } : {} } }, _meta: { 'io.modelcontextprotocol/serverInfo': { name: 's', version: '1' } }, ttlMs: 0, cacheScope: 'private' };
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, ...(said?.error ? { error: said.error } : { result: { resultType: 'complete', ...result } }) }));
+    });
+    await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+    const url = `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp`;
+    const dir = temp();
+    const conns: EventsConnection[] = [];
+    return {
+        calls, url, dir,
+        count: (method: string) => calls.filter((c) => c.method === method).length,
+        async open(session: string, env: NodeJS.ProcessEnv = {}) {
+            const conn = new EventsConnection('s', { url });
+            conns.push(conn);
+            await conn.connect(5000);
+            await conn.list();
+            const project = new ProjectState(dir, '/project/pages');
+            return { conn, project, m: new WatchManager({ connections: new Map([['s', conn]]), project, spool: new Spool(dir, session), session, env }) };
+        },
+        /** A watch as a version that did not keep its header declarations saved it. */
+        save(...watches: Partial<Watch>[]) {
+            const project = new ProjectState(dir, '/project/pages');
+            project.watches = watches.map((w, i) => ({ id: `w-old${i}`, server: 's', fingerprint: new EventsConnection('s', { url }).fingerprint, event: 'late', arguments: { region: 'eu' }, mode: 'poll', cursor: 'c0', createdAt: '', events: 0, status: 'active', seen: [], ...w }) as Watch);
+            project.save();
+        },
+        async close() {
+            await Promise.all(conns.map((c) => c.close()));
+            http.closeAllConnections();
+            http.close();
+        }
+    };
+}
+const plain = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `type.${i}`, delivery: ['poll'] }));
+const late = (header = 'Region') => ({ name: 'late', delivery: ['poll'], inputSchema: { type: 'object', properties: { region: { type: 'string', 'x-mcp-header': header } } } });
+
+describe('a saved watch whose event type is past the first page of events/list', () => {
+    test('one saved without its header declarations finds them by itself, keeps them, and does not look again', async () => {
+        const p = await publisher({ types: () => [...plain(450), late()], page: 100 });
+        try {
+            p.save({}, { id: 'w-old-too' });
+            const one = await p.open('one');
+            const token = one.conn.nextCursor;
+            assert.ok(token);
+            one.m.start();
+            await until(() => p.count('events/poll') === 2);
+            assert.deepEqual(p.calls.filter((c) => c.method === 'events/poll').map((c) => c.region), ['eu', 'eu'], 'the first request already carries the header');
+            assert.equal(p.count('events/list'), 5, 'the later pages are read once, for both watches');
+            assert.equal(one.conn.nextCursor, token, 'the page the agent is shown stays as it was');
+            assert.equal(one.conn.eventTypes.length, 200);
+            await one.m.stop();
+            const lists = p.count('events/list');
+            const two = await p.open('two');
+            two.m.start();
+            await until(() => p.count('events/poll') === 4);
+            assert.deepEqual(p.calls.filter((c) => c.method === 'events/poll').map((c) => c.region), ['eu', 'eu', 'eu', 'eu']);
+            assert.equal(p.count('events/list'), lists + 2, 'the next session reads the first page only');
+            await two.m.stop();
+        } finally {
+            await p.close();
+        }
+    });
+
+    test('a type that declares no headers is looked for once, not at every start', async () => {
+        const p = await publisher({ types: () => [...plain(200), { name: 'late', delivery: ['poll'] }] , page: 200 });
+        try {
+            p.save({});
+            for (const session of ['one', 'two']) {
+                const s = await p.open(session);
+                s.m.start();
+                await until(() => s.m.watches[0]?.status === 'active' && s.m.watches[0].cursor === 'c1');
+                await s.m.stop();
+            }
+            assert.equal(p.count('events/list'), 3);
+        } finally {
+            await p.close();
+        }
+    });
+
+    test('a type that is gone ends its watch as before, after one look through the later pages', async () => {
+        const p = await publisher({ types: () => plain(450), page: 100, answer: (m) => (m === 'events/poll' ? { error: { code: -32023, message: 'gone' } } : undefined) });
+        try {
+            p.save({});
+            const s = await p.open('one');
+            s.m.start();
+            await until(() => s.m.watches.length === 0);
+            assert.equal(p.count('events/poll'), 1);
+            await s.m.stop();
+        } finally {
+            await p.close();
+        }
+    });
+
+    test('a server whose later pages fail, or never end, is still asked for events', async () => {
+        let pages = 0;
+        for (const broken of [
+            (m: string, params: Record<string, unknown>) => (m === 'events/list' && params.cursor ? { error: { code: -32603, message: 'no' } } : undefined),
+            (m: string, params: Record<string, unknown>) => (m === 'events/list' && params.cursor ? { result: { events: [], nextCursor: `more-${pages++}` } } : undefined)
+        ]) {
+            const p = await publisher({ types: () => plain(400), page: 200, answer: broken });
+            try {
+                p.save({});
+                const s = await p.open('one');
+                s.m.start();
+                await until(() => p.count('events/poll') === 1);
+                await s.m.stop();
+            } finally {
+                await p.close();
+            }
+        }
+        assert.ok(pages <= 200, `${pages} pages were read`);
+    });
+
+    test('a changed declaration is read again when the server says the headers do not match (HeaderMismatch)', async () => {
+        let header = 'Area';
+        const p = await publisher({
+            types: () => [...plain(200), late(header)], page: 200,
+            answer: (m, _params, region) => (m === 'events/poll' && header === 'Region' && region !== 'eu' ? { error: { code: -32020, message: 'HeaderMismatch' } } : undefined)
+        });
+        try {
+            p.save({ headers: [{ header: 'Area', path: ['region'], type: 'string' }] as never });
+            header = 'Region';
+            const s = await p.open('one');
+            s.m.start();
+            await until(() => s.m.watches[0]?.cursor === 'c1');
+            assert.deepEqual(p.calls.filter((c) => c.method === 'events/poll').map((c) => c.region), [undefined, 'eu']);
+            await s.m.stop();
+            assert.deepEqual(new ProjectState(p.dir, '/project/pages').watches[0]!.headers?.map((h) => h.header), ['Region'], 'and kept');
+        } finally {
+            await p.close();
+        }
+    });
+
+    test('it can be watched by its name, whether or not that page was listed before', async () => {
+        const p = await publisher({ types: () => [...plain(200), late()], page: 200 });
+        try {
+            const s = await p.open('one');
+            s.m.start();
+            const w = await s.m.add({ server: 's', event: 'late', arguments: { region: 'eu' } });
+            await until(() => p.count('events/poll') > 0);
+            assert.equal(p.calls.find((c) => c.method === 'events/poll')?.region, 'eu');
+            assert.equal(w.headers?.length, 1);
+            await assert.rejects(s.m.add({ server: 's', event: 'nowhere' }), /has no event type by that name/);
+            await s.m.stop();
+        } finally {
+            await p.close();
+        }
+    });
+
+    test('a type the server still offers there is not taken as gone when the subscription is refused (TERM-1)', async () => {
+        let polls = 0;
+        const p = await publisher({ types: () => [...plain(200), late()], page: 200, answer: (m) => (m === 'events/poll' && ++polls === 1 ? { error: { code: -32026, message: 'changed' } } : undefined) });
+        try {
+            p.save({ headers: [] });
+            const s = await p.open('one');
+            s.m.start();
+            await until(() => polls >= 2 || s.m.watches.length === 0);
+            assert.equal(s.m.watches.length, 1, 'the watch starts again against the type as it is now');
+            await until(() => s.m.watches[0]?.cursor === 'c1');
+            await s.m.stop();
+        } finally {
+            await p.close();
+        }
+    });
+});
+
+test('an empty string is a cursor like any other: the list goes on after it, and a server that means the end by it still lists', async () => {
+    const p = await publisher({ types: () => plain(4), page: 2, cursorOf: () => '' });
+    const sloppy = await publisher({ types: () => [], answer: (m, params) => (m === 'events/list' ? (params.cursor === undefined ? { result: { events: plain(2), nextCursor: '' } } : { error: { code: -32602, message: 'Invalid cursor' } }) : undefined) });
+    const looping = await publisher({ types: () => [], answer: (m) => (m === 'events/list' ? { result: { events: plain(2), nextCursor: '' } } : undefined) });
+    try {
+        assert.deepEqual((await p.open('a')).conn.eventTypes.map((t) => t.name), ['type.0', 'type.1', 'type.2', 'type.3']);
+        assert.deepEqual((await sloppy.open('a')).conn.eventTypes.map((t) => t.name), ['type.0', 'type.1']);
+        assert.deepEqual((await looping.open('a')).conn.eventTypes.map((t) => t.name), ['type.0', 'type.1'], 'a page given twice is shown once');
+    } finally {
+        await Promise.all([p.close(), sloppy.close(), looping.close()]);
+    }
+});
+
+test('the opt-in to change notices is made again when its stream ends while the connection stays, and what changed meanwhile is read', async () => {
+    const types = plain(2);
+    const listens: import('node:http').ServerResponse[] = [];
+    const p = await publisher({
+        types: () => types, listChanged: true,
+        listen: (res, id) => {
+            listens.push(res);
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/subscriptions/acknowledged', params: { notifications: { eventsListChanged: true }, _meta: { 'io.modelcontextprotocol/subscriptionId': id } } })}\n\n`);
+        }
+    });
+    try {
+        const { conn } = await p.open('a');
+        let changed = 0;
+        conn.onListChanged = () => void changed++;
+        await until(() => listens.length === 1);
+        await sleep(100);
+        listens[0]!.destroy();
+        await until(() => listens.length === 2, 10000);
+        await sleep(300);
+        assert.equal(changed, 0, 'nothing changed, so nothing is said');
+        types.push({ name: 'new', delivery: ['poll'] });
+        listens[1]!.destroy();
+        await until(() => conn.eventTypes.some((t) => t.name === 'new'), 10000);
+        assert.equal(changed, 1);
+        await conn.close();
+        const after = listens.length;
+        listens.at(-1)!.destroy();
+        await sleep(2500);
+        assert.equal(listens.length, after, 'a closed connection listens no more');
+    } finally {
+        await p.close();
+    }
+});
+
 describe('cursors', () => {
     test('an absent cursor is a null cursor: there is nothing to resume from, and the next request says so', async () => {
         const r = rig({ mode: 'push', cursor: 'c0' });
@@ -523,6 +755,26 @@ describe('termination', () => {
         }
     });
 
+    test('for poll, a position from before the change that is refused too is given up once, for one from now, and said', async () => {
+        const r = rig({ mode: 'poll', cursor: 'epoch-1', delivery: ['poll'] });
+        const changed = () => {
+            throw Object.assign(new Error('changed'), { code: -32026 });
+        };
+        try {
+            r.answer(changed, changed, () => ({ events: [], cursor: 'epoch-2', nextPollMs: 100 }), changed);
+            r.m.start();
+            await until(() => r.m.watches.length === 0 || r.watch()?.cursor === 'epoch-2');
+            assert.deepEqual(r.polls, ['epoch-1', 'epoch-1', null]);
+            assert.equal(r.lists(), 2);
+            assert.match(r.spool.all().map((x) => x.text).join('\n'), /may have been missed/);
+            // Refused again straight away: that is the end.
+            await until(() => r.m.watches.length === 0);
+            assert.equal(r.polls.length, 4);
+        } finally {
+            await r.m.stop();
+        }
+    });
+
     test('for poll, an error answer is the signal', async () => {
         const r = rig({ mode: 'poll' });
         try {
@@ -608,5 +860,17 @@ test('webhook fallback preserves saved cursors without reviving native or mixed-
         assert.equal(r.watch()?.cursor, 'c0');
         assert.deepEqual(r.polls, []);
         assert.deepEqual(r.streams, []);
+    }
+});
+
+test('where the host takes some event types itself, a saved watch on a later page runs only if its type is found and left to the plugin', async t => {
+    for (const found of [{ name: 'x', delivery: ['poll'], headers: [] }, undefined]) {
+        const r = rig({ mode: 'poll', cursor: 'c0' });
+        t.after(() => r.m.stop());
+        Object.assign(r.conn, { acceptDelivery: () => true, knownEventTypes: [], nextCursor: 'more', find: async () => found });
+        r.m.start();
+        await until(() => (found ? r.polls.length === 1 : r.watch()?.status === 'elsewhere'));
+        assert.deepEqual(r.polls, found ? ['c0'] : []);
+        assert.equal(r.watch()?.cursor, 'c0');
     }
 });

@@ -38,7 +38,7 @@ function serverFolder(family: Family, p: InstalledPlugin, root: string) {
     if (!entry || entry.command !== 'node' || (entry.type !== undefined && entry.type !== 'local' && entry.type !== 'stdio')) return;
     const args = entry.args;
     if (!Array.isArray(args) || args.length !== 2 || args[1] !== '--bundled' || typeof args[0] !== 'string') return;
-    const match = /^\$\{PLUGIN_ROOT\}\/(.+)\/server\.mjs$/.exec(args[0]);
+    const match = /^\$\{(?:CLAUDE_|COPILOT_)?PLUGIN_ROOT\}\/(.+)\/server\.mjs$/.exec(args[0]);
     if (!match || isAbsolute(match[1]) || match[1].split(/[/\\]/).includes('..')) return;
     const folder = inside(root, resolve(root, match[1]));
     for (const name of ['server.mjs', 'choice.mjs']) {

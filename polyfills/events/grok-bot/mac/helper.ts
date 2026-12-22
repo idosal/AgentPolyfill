@@ -37,7 +37,8 @@ const CODE_RE = /^apl_[A-Za-z0-9_-]{43}$/;
 type Login = { id: string; link: string; url: string; issuer: string; scope: string; ended?: boolean };
 type State = { version: 1; links: Record<string, { hub: string; operator: string | null }>; logins: Login[] };
 type Watch = { id: string; server: string; event: string; arguments: Record<string, unknown>; cursor: string | null; created: string; fresh: boolean };
-type Result = { watch: string; events?: Occurrence[]; cursor?: string | null; problem?: string };
+/** `skipped`: the server said some events since the last check are gone. */
+type Result = { watch: string; events?: Occurrence[]; cursor?: string | null; skipped?: true; problem?: string };
 /** From the cloud: Grok's routine has not checked since then, or never has. */
 type Stalled = { since?: unknown; never?: unknown };
 type Store = { read(): Promise<any>; write(value: unknown): Promise<void>; forget(): Promise<void>; serializeRefresh?<T>(fn: () => Promise<T>): Promise<T> };
@@ -124,7 +125,7 @@ async function connection(d: Deps, l: Login): Promise<EventsConnection> {
     return conn;
 }
 
-const typesOf = (l: Login, conn: EventsConnection) => ({ url: l.url, types: conn.eventTypes.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema })) });
+const typesOf = (l: Login, conn: EventsConnection) => ({ url: l.url, types: conn.eventTypes.map((t) => ({ name: t.name, description: t.description, delivery: t.delivery, inputSchema: t.inputSchema })), more: conn.nextCursor !== undefined });
 
 const said = (e: unknown) => String((e as Error)?.message) + ' ' + String(((e as Error)?.cause as Error)?.message ?? '');
 /** Only the user can fix it: the login was ended, or can't be renewed. */
@@ -150,10 +151,11 @@ function slim(e: Occurrence): Occurrence {
 
 async function check(conn: EventsConnection, w: Watch): Promise<Result> {
     const host = new URL(w.server).host;
-    const type = conn.knownEventTypes.find((t) => t.name === w.event);
+    const type = await conn.find(w.event);
     if (!type) return { watch: w.id, problem: `${host} has no event "${w.event}". It offers: ${conn.eventTypes.map((t) => t.name).slice(0, 20).join(', ') || 'none'}.` };
     if (!type.delivery.includes('poll')) return { watch: w.id, problem: `${host} doesn't deliver "${w.event}" when asked, so it can't be watched here.` };
     const events: Occurrence[] = [];
+    let skipped = false;
     let cursor = w.cursor;
     // The first time, ask for what happened since the user asked Grok: they may have signed in minutes later.
     let since = w.fresh && cursor === null ? { maxAgeMs: Math.max(0, Date.now() - Date.parse(w.created)) } : {};
@@ -161,11 +163,13 @@ async function check(conn: EventsConnection, w: Watch): Promise<Result> {
     for (let pages = 0; pages < 10 && events.length < ROUND_EVENTS; pages++) {
         const r = await conn.poll({ name: w.event, arguments: w.arguments, cursor, ...since });
         events.push(...r.events.map(slim));
-        if (r.cursor !== undefined) cursor = r.cursor;
+        // Without a position to go on from, nothing was skipped.
+        skipped ||= r.truncated === true && cursor !== null;
+        cursor = r.cursor ?? null;
         since = {};
         if (!r.hasMore || cursor === null) break;
     }
-    return { watch: w.id, events, cursor };
+    return { watch: w.id, events, cursor, ...(skipped ? { skipped } : {}) };
 }
 
 // ---- The loop ------------------------------------------------------------------------------------
@@ -213,7 +217,7 @@ export class Watcher {
                 for (const w of mine) {
                     try {
                         const r = await check(conn, w);
-                        if (r.problem ? this.#once(w.id + r.problem) : r.events!.length || r.cursor !== w.cursor || w.fresh) results.push(r);
+                        if (r.problem ? this.#once(w.id + r.problem) : r.events!.length || r.skipped || r.cursor !== w.cursor || w.fresh) results.push(r);
                     } catch (e) {
                         if (ended(e) || refused(e)) throw e;
                         const problem = refusal(e, w, host);

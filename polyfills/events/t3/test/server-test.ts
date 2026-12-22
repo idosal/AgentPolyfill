@@ -6,7 +6,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { ProjectState } from '../../core/src/store.ts';
 import { socketPath } from '../src/ipc.ts';
+import { folderOf } from '../src/threads.ts';
 import { teardown, BUNDLE, LATER, SERVER, newThread, ROOT, sleep, startServer, stopWatcher, untilActive, waitFor, watcherLog, world, type World } from './harness.ts';
 
 const worlds: World[] = [];
@@ -122,8 +124,26 @@ test('a watcher that was stopped resumes every saved watch when it starts again,
     await other.stop();
 });
 
-test('a saved watch whose server offers events only later runs again once it does', async () => {
-    const w = make({ FIXTURE_LATE: '1' });
+test('a watch still held by a watcher that is ending runs by itself once that one has gone', async () => {
+    const w = make();
+    const thread = newThread();
+    const { s } = await watchTickets(w, thread);
+    await s.stop();
+    await stopWatcher(w);
+    await waitFor(() => /stopped \(asked to stop\)/.test(watcherLog(w)), 10000, 'the watcher to stop');
+    const ending = new ProjectState(w.state, `t3 thread ${thread}`, { dir: join(w.state, 'threads', folderOf(thread)) });
+    assert.equal(ending.claim('the watcher that is ending').owner, true);
+    const other = await startServer(w, newThread());
+    await other.call('list_event_types');
+    await waitFor(() => /resumed the watches of 1 thread/.test(watcherLog(w)), 10000, 'the new watcher');
+    ending.release();
+    w.emit('ticket.created', { id: 'T-6', priority: 'high', title: 'after the takeover' });
+    await waitFor(() => w.sent().some((x) => x.thread === thread), 15000, 'the wake');
+    await other.stop();
+});
+
+for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async () => {
+    const w = make({ FIXTURE_LATE: down ? 'down' : '1' });
     const on = join(w.dir, 'upstream.jsonl.on');
     writeFileSync(on, '');
     const thread = newThread();
@@ -133,8 +153,9 @@ test('a saved watch whose server offers events only later runs again once it doe
     rmSync(on);
     const again = await startServer(w, thread, { NODE_OPTIONS: LATER, TEST_LATER: on });
     assert.match((await again.call('list_watches')).text, /not available in this session/);
+    if (down) assert.match((await again.call('list_event_types')).text, /"unavailable": \[\s*\{\s*"name": "tickets"/);
     writeFileSync(on, '');
-    await again.call('list_event_types');
+    if (!down) await again.call('list_event_types');
     await untilActive(again);
     w.emit('ticket.created', { id: 'T-5', priority: 'high', title: 'later' });
     await waitFor(() => w.sent().some((x) => x.thread === thread), 15000, 'the wake');

@@ -390,7 +390,9 @@ Codex  ── tools/call (_meta.threadId = this session) ───────�
 - **Finding servers.** The first time a tool is called, the helper reads the
   MCP servers in Codex's configuration, connects to each once, and keeps the
   ones that offer events. A server without Events can be checked on demand after
-  one minute. Repeated misses increase the wait to at most five minutes.
+  one minute. Repeated misses increase the wait to at most five minutes. While a
+  saved watch waits for a server, it is checked by itself at growing intervals
+  up to five minutes.
 - **Watching.** A watch is one subscription. The delivery mode follows the
   SEP's guidance: webhook where a relay is set up, then push
   (`events/stream`), then poll (`events/poll`).

@@ -340,7 +340,8 @@ The changes hosts would need are in
 - **A second connection.** The extension opens its own connection to each
   server that offers events, so a local (stdio) server runs twice, once for
   Pi and once for the extension. A negative check is reused for one minute.
-  Further checks run on demand, with up to five minutes between retries.
+  Further checks run on demand, with up to five minutes between retries. While
+  a saved watch waits for a server, they run by themselves at those intervals.
 - **It needs an open session.** Nothing starts Pi when an event arrives and
   no session is open. Events that arrive while it's closed are collected when
   it's resumed, for poll and relay watches, from where they stopped.

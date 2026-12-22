@@ -1,23 +1,23 @@
 {
   "extension": "events",
   "host": "copilot",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "lib/events",
   "files": [
     {
       "from": "dist/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "6ccbcd5756a2a96c54b15463877edca721618da9f8d3a7accf92160bfed6943c"
+      "sha256": "9b8135980507882b238c5032b3eef2cf206bf5c6f1abc9d63f5f1bd7ef50c205"
     },
     {
       "from": "dist/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "fb548e925eb86838e67a5821e31b68dde7abf7e3ebe3e7640e4ef573216138b9"
+      "sha256": "5fba748acad1035361713c25ad337bb1a860c25b3a4918f45564265bac3a115b"
     },
     {
       "from": "dist/release.json",
       "to": "release.json",
-      "sha256": "2e5379c13799a4ace2b86f348f498726a9d0b0586838a835bb7211931c8afb68"
+      "sha256": "3f8c05238cae3264e636b95ed9a46d218630110c5b28cfdc5d5236e340d7225f"
     },
     {
       "from": "LICENSE",

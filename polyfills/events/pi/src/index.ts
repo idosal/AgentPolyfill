@@ -273,6 +273,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
         // A second Pi process with this session open leaves the watches to the first; if the first goes, this one takes them.
         const tick = setInterval(() => {
             if (!session.manager.owner && session.start()) log('the process that ran this session\'s watches has gone; this one runs them now');
+            rechecks.revisit(session.manager.waitingFor);
         }, 5000);
         tick.unref();
         return { session, connections, unavailable, discovery, abort, tick, rechecks };
@@ -308,7 +309,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
                 try {
                     await c.connect(timeout);
                 } catch {
-                    if (retry) defer();
+                    defer(undefined, true);
                     // A server Pi signs in to with OAuth (no Authorization header) is out of reach of a connection of this extension's own.
                     const why = c.needsSignIn && mayUseOAuth(cfg) ? PI.signIn! : (c.error ?? 'it could not be connected to');
                     o.unavailable.push({ name, why });
@@ -320,7 +321,7 @@ export function serveEvents(pi: ExtensionAPI, owner?: OwnerService, context = ow
                     try {
                         await c.list();
                     } catch (e) {
-                        if (retry) defer();
+                        defer(undefined, true);
                         o.unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         return void (await c.close());
                     }

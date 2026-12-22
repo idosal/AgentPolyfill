@@ -144,8 +144,8 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
                     try {
                         await c.connect(timeout);
                     } catch {
-                        if (retry) defer();
-                        if (c.needsSignIn) unavailable.push({ name, why: c.error ?? 'needs sign-in' });
+                        defer(undefined, true);
+                        unavailable.push({ name, why: c.error ?? (c.needsSignIn ? 'needs sign-in' : 'could not connect') });
                         log(`${name}: not connected: ${c.error}`);
                         return;
                     }
@@ -166,7 +166,7 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
                         for (const s of sessions.values()) s.manager.resume(name);
                         log(`${name}: ${c.eventTypes.length} event type(s) (protocol revision ${c.revision}${c.declaration === 'pre-standard' ? '; it advertises events in the form from before the standard' : ''})`);
                     } catch (e) {
-                        if (retry) defer();
+                        defer(undefined, true);
                         unavailable.push({ name, why: `events/list failed: ${describeError(e)}` });
                         await c.close();
                     }
@@ -255,8 +255,11 @@ export async function runWatcher(env: NodeJS.ProcessEnv = process.env): Promise<
     }
 
     tick = setInterval(() => {
+        // A watcher that was ending may still have held a thread's watches when this one first looked.
+        for (const s of sessions.values()) if (!s.manager.owner && s.start()) log(`[${s.id.slice(-8)}] the watcher that ran this thread's watches has gone; this one runs them now`);
         const watching = [...sessions.values()].reduce((n, s) => n + s.watching, 0);
-        if (!watching && Date.now() - lastAsked > idleExitMs(env)) void stop('no thread has a watch');
+        if (!watching && Date.now() - lastAsked > idleExitMs(env)) return void stop('no thread has a watch');
+        rechecks.revisit(new Set([...sessions.values()].flatMap((s) => s.manager.waitingFor)));
     }, Math.min(5000, idleExitMs(env)));
 
     async function stop(why: string): Promise<void> {

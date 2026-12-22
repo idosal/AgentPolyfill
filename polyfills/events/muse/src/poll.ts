@@ -18,11 +18,13 @@ export async function nextOccurrence(url: string | UpstreamConfig, source: strin
         await wire.connect(10000);
         signal.throwIfAborted();
         const names = (await wire.list()).filter(e => e.delivery.includes('poll')).map(e => e.name);
-        if (!names.includes(name)) throw Error('Choose an advertised event from this source: ' + JSON.stringify(names));
+        if (!names.includes(name) && !(await wire.find(name))?.delivery.includes('poll')) throw Error('Choose an advertised event from this source: ' + JSON.stringify(names));
         let cursor: string | null = null;
         // What the publisher replays first counts only if it is as new as this watch. After that its cursor
         // says what is new: its clock may be behind this one.
         let replaying = true;
+        // A publisher without replay gives no cursor: it is asked from now on each time, and may give an event again.
+        const old = new Set<string>();
         let backoff = 1000;
         while (!signal.aborted) {
             let page: Awaited<ReturnType<typeof wire.poll>>;
@@ -39,14 +41,17 @@ export async function nextOccurrence(url: string | UpstreamConfig, source: strin
             }
             backoff = 1000;
             signal.throwIfAborted();
-            const match = page.events.find(e => e.name === name && e.eventId && (!replaying || Date.parse(e.timestamp) >= started));
+            const match = page.events.find(e => e.name === name && e.eventId && !old.has(e.eventId) && (!replaying || Date.parse(e.timestamp) >= started));
             if (match) {
                 publisherAccess?.check();
                 return publisherAccess ? secrets.scrubDeep(match) : match;
             }
-            if (typeof page.cursor !== 'string' || !page.cursor) throw Error('No usable cursor from publisher.');
-            cursor = page.cursor;
+            const before = old.size;
+            for (const e of page.events) if (old.size < 10000) old.add(e.eventId);
+            cursor = page.cursor ?? null;
             if (!page.hasMore) replaying = false;
+            // More is waiting: at once, unless this page brought nothing new.
+            else if (old.size > before) continue;
             await delay(Math.min(2147483647, Math.max(1000, page.nextPollMs ?? 5000)), undefined, { signal });
         }
     } finally {

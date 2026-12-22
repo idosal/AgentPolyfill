@@ -344,7 +344,7 @@ your configured MCP servers -- push / poll / webhook --> store
   `call_mcp_tool` instead doesn't reach the hook, carries no ticket, and is
   refused, saying how to call the tool. `_meta`, tool arguments, workspace
   paths and transcript filenames are never used to guess identity.
-- **Server discovery.** The first ticketed call opens a separate connection to each eligible server. This can start a second copy of a local server. The same watch approval applies to personal and plugin servers.
+- **Server discovery.** The first ticketed call opens a separate connection to each eligible server. This can start a second copy of a local server. The same watch approval applies to personal and plugin servers. A server that offers no events, or can't be reached, is looked at again when a tool asks about it, and by itself while a saved watch waits for it, after one minute at first and at most five minutes apart.
 - **Plugin changes.** A tool call checks for removed, disabled or changed plugin servers. Active watches also check every five seconds. A withdrawn connection closes and its watches stop listening. Restart the adapter to discover new or re-enabled servers.
 - **Watches.** Each conversation owns its watches, cursors and events.
   Core's process claim allows only one server process to run its watches.
@@ -487,7 +487,7 @@ The adapter sets
 | Idle wake | `codex queue --resume` | App sidecar's `agentapi send-message` |
 | Wake budget reset | Person's turn metadata or an hour | An hour; no guessed turn origin |
 | State | `$CODEX_HOME/mcp-events` | `stateDir('mcp-events')` |
-| No-Events discovery cache | One minute, then adaptive retries | Once per server process; no persistent negative cache |
+| No-Events discovery cache | One minute, then adaptive retries | One minute, then adaptive retries; no persistent negative cache |
 | Checked in | Codex TUI | App 2.35.1 and CLI 1.5.17 |
 
 ## Spec and conformance

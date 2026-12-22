@@ -28,7 +28,7 @@ export function bundleHost($: EngineInterface) {
     session: { id: () => $.session.id() },
     store: {
       get: (key: string) => $.store.get(key),
-      set: (...args: Parameters<typeof $.store.set>) => $.store.set(...args),
+      set: (key: string, value: Parameters<typeof $.store.set>[1]) => $.store.set(key, value),
       delete: (key: string) => $.store.delete(key),
     },
     tool: { register: (...args: Parameters<typeof $.tool.register>) => $.tool.register(...args) },

@@ -47,8 +47,8 @@ test('a resumed session resumes its watch, and what arrived while Pi was closed 
     assert.equal(second.ui.length, 0, 'nothing is asked again: the watch was confirmed in this session before');
 });
 
-test('a saved watch whose server offers events only later runs again once it does', async t => {
-    const w = world({ FIXTURE_LATE: '1' });
+for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async t => {
+    const w = world({ FIXTURE_LATE: down ? 'down' : '1' });
     const on = `${w.upstream}.on`;
     setEnv(t, 'PI_CODING_AGENT_DIR', w.agentDir);
     setEnv(t, 'MCP_EVENTS_STATE', join(w.dir, 'state'));
@@ -79,7 +79,7 @@ test('a saved watch whose server offers events only later runs again once it doe
         writeFileSync(on, '');
         const now = Date.now;
         t.mock.method(Date, 'now', () => now() + 61000);
-        await second.call('list_event_types');
+        if (!down) await second.call('list_event_types');
         await active(second);
         w.emit('ticket.created', { id: 'T-5' });
         await waitFor(() => second.sent.length === 1, 20000, 'the wake');

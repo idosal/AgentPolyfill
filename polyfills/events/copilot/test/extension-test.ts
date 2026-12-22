@@ -212,8 +212,8 @@ describe('waking', () => {
         }
     });
 
-    test('a saved watch whose server offers events only later runs again once it does', async () => {
-        const w = world({ FIXTURE_LATE: '1' });
+    for (const down of [false, true]) test(down ? 'a saved watch whose server could not be reached at first runs by itself once it can' : 'a saved watch whose server offers events only later runs again once it does', async () => {
+        const w = world({ FIXTURE_LATE: down ? 'down' : '1' });
         const session = newSession();
         const on = `${w.upstream}.on`;
         const env = { MCP_EVENTS_WAKE_GAP_S: '0', NODE_OPTIONS: LATER, TEST_LATER: on };
@@ -226,8 +226,9 @@ describe('waking', () => {
             rmSync(on);
             e = await startExtension(w, session, env);
             assert.match((await e.call('list_watches')).text, /not available in this session/);
+            if (down) assert.match((await e.call('list_event_types')).text, /"unavailable": \[\s*\{\s*"name": "tickets"/);
             writeFileSync(on, '');
-            await e.call('list_event_types');
+            if (!down) await e.call('list_event_types');
             await untilActive(e);
             w.emit('ticket.created', { title: 'later' });
             await waitFor(() => e.sent.length === 1, 20000, 'the wake');

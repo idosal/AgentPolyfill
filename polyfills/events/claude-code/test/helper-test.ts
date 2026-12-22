@@ -3,7 +3,7 @@
 // do, and the tools as the hooks module registers them.
 
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { PLUGIN, TOOLS } from '../mod/hooks/tools.ts';
@@ -138,6 +138,27 @@ describe('nothing to do', () => {
         plugin = await startPlugin(w, 'sess-c', { MCP_EVENTS_PROBE: 'fresh' });
         assert.ok(starts() > first, 'looked at again when asked');
         await plugin.stop();
+    });
+
+    test('a saved watch whose server could not be reached at first runs by itself once it can', async () => {
+        const w = world({ FIXTURE_LATE: 'down' });
+        const on = `${w.upstream}.on`;
+        const env = { NODE_OPTIONS: `--require=${JSON.stringify(join(ROOT, 'test', 'later.cjs'))}`, TEST_LATER: on };
+        writeFileSync(on, '');
+        let plugin = await startPlugin(w, 'sess-a', env);
+        try {
+            assert.match((await plugin.call('watch_event', { server: 'tickets', event: 'ticket.created' })).text, /Watching/);
+            await plugin.stop();
+            rmSync(on);
+            plugin = await startPlugin(w, 'sess-b', env);
+            assert.match((await plugin.call('list_watches')).text, /not available in this session/);
+            assert.match((await plugin.call('list_event_types')).text, /"unavailable": \[\s*\{\s*"name": "tickets"/);
+            writeFileSync(on, '');
+            await waitFor(async () => /"status": "active"/.test((await plugin.call('list_watches')).text), 15000, 'the watch to run');
+            assert.match(plugin.instructions(), /ticket\.created/, 'the catalog lists its event types too');
+        } finally {
+            await plugin.stop();
+        }
     });
 
     test('a helper whose Claude Code has gone stops by itself', async () => {

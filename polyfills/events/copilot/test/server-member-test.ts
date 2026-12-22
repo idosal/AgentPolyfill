@@ -53,6 +53,14 @@ for (const shape of ['default', 'github', 'inline', 'reference', 'portable']) {
     });
 }
 
+test('server membership reads the entry a plugin shares with Claude Code', () => {
+    const { folder, key, config, listing } = rig();
+    for (const variable of ['CLAUDE_PLUGIN_ROOT', 'COPILOT_PLUGIN_ROOT']) {
+        write(config, { mcpServers: { [key]: { command: 'node', args: ['${' + variable + '}/custom copy/server.mjs', '--bundled'], tools: ['*'] } } });
+        assert.deepEqual(listing().map(m => m.folder), [folder]);
+    }
+});
+
 for (const scenario of ['no declaration', 'two declarations', 'duplicate JSON key', 'shadowed server', 'outside path',
     'escaping symlink', 'missing --bundled', 'wrong command', 'wrong marker', 'wrong host', 'missing choice', 'wrong plugin version']) {
     test('server membership rejects ' + scenario, () => {

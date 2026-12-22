@@ -1,8 +1,8 @@
 {
   "script": "agentpolyfill-events-cloud",
   "module": "worker.js",
-  "bytes": 40713,
-  "sha256": "3d54a4fd35f67ab494b1fc8581124f51dc7a2dada766aa5b32afce3a4ba9775c",
+  "bytes": 42183,
+  "sha256": "436dcaae5dd17ce1a4b3fda53e6bed5c18f73d7b938b115f04032951c851f9ab",
   "metadata": {
     "main_module": "worker.js",
     "compatibility_date": "2026-10-30",
