@@ -257,6 +257,28 @@ test('task approval, wake and saved result survive election and follow the decla
     } finally { if (typeof end === 'function') await end(); }
 });
 
+test('questions a server asks before creating the task reach the declaring plugin’s dialog', async t => {
+    const f = fixture(t);
+    const local = jobs(f.log);
+    await f.load('asker', { servers: { jobs: { ...local, environment: { ...local.environment, FIXTURE_PREFLIGHT: 'two' } } } });
+    const channel = dialogId('asker');
+    const shown: string[] = [];
+    f.events.set(channel, async ticket => {
+        const dialog = f.dialogs.get(channel)!;
+        const q = await dialog.question(ticket);
+        shown.push(q.message!);
+        const value = q.input ? JSON.stringify({ value: q.message!.includes('city?') ? 'city-answer' : 'date-answer' }) : undefined;
+        await dialog.reply({ ...ticket, proof: q.proof!, action: 'accept', value });
+    });
+    const text = await f.run('asker', 'start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'trip' } });
+    assert.match(text, /Started task t-[0-9a-f]{6}/);
+    assert.equal(shown.length, 3);
+    for (const [i, question] of ['Tool: slow', 'city?', 'date?'].entries()) {
+        assert.ok(shown[i]!.startsWith('Declaring plugin: asker'), shown[i]);
+        assert.ok(shown[i]!.includes(question), shown[i]);
+    }
+});
+
 test('a successor follows a running upstream handle and wakes the session under its own tool namespace', async t => {
     const f = fixture(t);
     const port = join(f.w.dir, 'port');

@@ -106,6 +106,9 @@ no shell environment):
 { "MCP_FILES_SERVERS": "shop" }
 ```
 
+Before the question about a call that sends a file, the server is given at most 20
+seconds to connect, also when `MCP_FILES_CONNECT_TIMEOUT_MS` is higher.
+
 A settings file that can't be read turns the plugin off. `MCP_FILES_OFF=1` is also how
 to turn it off once Antigravity takes files itself: Antigravity doesn't tell a plugin what
 it declares to a server.

@@ -8,6 +8,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { owner, runtime, setEnv, setup } from '../../../events/pi/test/bundle-fixture.ts';
 import { waitFor } from '../../../events/pi/test/pi-rpc.ts';
 import { registerTasks } from '../src/bundled.ts';
+import mcpTasks from '../src/index.ts';
 
 const { joinBundle } = await import(new URL('../../../events/pi/extension/dist/bundled.js', import.meta.url).href) as {
     joinBundle(pi: ExtensionAPI, entry: string, version: string): void;
@@ -148,6 +149,42 @@ test('the Tasks global off switch suppresses only Tasks', async t => {
         assert.deepEqual(visible(r, 'tasks'), []);
         assert.equal(visible(r, 'events').length, 6);
         assert.equal(existsSync(join(root, 'mcp-tasks-pi')), false);
+    } finally { await r.stop(); }
+});
+
+for (const [form, delivered] of [['full', true], ['full', false], ['bundled', true], ['bundled', false]] as const) test('a wake queued behind a long Pi turn, which Pi ' +
+    (delivered ? 'delivers, is not repeated' : 'drops, is sent again on the next turn') + ' by the ' + form + ' polyfill', async t => {
+    // Pi queues the wake until its run ends. The acknowledgement wait is shortened so the run outlasts it.
+    const timeout = globalThis.setTimeout, interval = globalThis.setInterval;
+    const shorter = (ms?: number) => ms === 30_000 ? 50 : ms;
+    t.mock.method(globalThis, 'setTimeout', ((fn: () => void, ms?: number) => timeout(fn, shorter(ms))) as typeof setTimeout);
+    t.mock.method(globalThis, 'setInterval', ((fn: () => void, ms?: number) => interval(fn, shorter(ms))) as typeof setInterval);
+    const root = setup(t), r = runtime(root), acme = plugin(root, 'acme'), api = r.api('acme');
+    setEnv(t, 'MCP_TASKS_STATE', join(root, 'mcp-tasks'));
+    const cfg = { command: process.execPath, args: [fixture], env: { FIXTURE_LOG: join(root, 'requests.jsonl'), FIXTURE_TASK_MS: '100' } };
+    r.seen.set('acme', [row('jobs', acme.server, cfg)]);
+    const builtin = { name: 'mcp__jobs__slow', description: 'Run a job', parameters: { type: 'object' }, sourceInfo: { path: 'builtin:mcp' }, namespace: { aliases: ['jobs'] } };
+    t.mock.method(api, 'getAllTools', () => [builtin] as unknown as ReturnType<ExtensionAPI['getAllTools']>);
+    let idle = false;
+    const ctx = Object.assign(r.ctx, { tools: [builtin], isIdle: () => idle });
+    const queued: Parameters<ExtensionAPI['sendMessage']>[0][] = [];
+    t.mock.method(api, 'sendMessage', (msg: Parameters<ExtensionAPI['sendMessage']>[0]) => { queued.push(msg); });
+    if (form === 'full') mcpTasks(api); else registerTasks(api, acme.tasks);
+    await r.start();
+    try {
+        r.ctx.ui.select = async () => 'Start it';
+        await r.fire('input', { source: 'rpc', text: 'start the invoice' });
+        const start = r.registrations.get('acme')!.find(tool => tool.name.endsWith('start_task'))!;
+        const started = await start.execute('test', { server: 'jobs', tool: 'slow', arguments: { text: 'invoice' } }, undefined, undefined, ctx);
+        assert.match(started.content[0].text, /Started task/);
+        await waitFor(() => queued.length === 1, 10000, 'the queued wake');
+        await new Promise(resolve => timeout(resolve, 300));
+        if (delivered) await r.fire('message_end', { message: { ...queued[0], role: 'custom' } });
+        idle = true;
+        await new Promise(resolve => timeout(resolve, 300));
+        await r.fire('input', { source: 'rpc', text: 'next' });
+        await new Promise(resolve => timeout(resolve, 1500));
+        assert.equal(queued.length, delivered ? 1 : 2);
     } finally { await r.stop(); }
 });
 

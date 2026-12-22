@@ -53,7 +53,9 @@ function read() {
     const given = settings(env, base, log);
     const table: ServerTable = off ? { servers: {}, skipped: {} } : readServers(env);
     keepSecret(table, given.downloads);
-    return { env, off, given, table, settings: { downloads: given.downloads, allowed: given.allowed, limits: given.limits } };
+    // As Antigravity starts a local server: with its environment and the server's own.
+    const childEnv = Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined));
+    return { env, off, given, table, settings: { downloads: given.downloads, allowed: given.allowed, limits: given.limits, connectTimeoutMs: given.connectTimeoutMs, childEnv } };
 }
 
 if (hook) {
@@ -93,8 +95,7 @@ if (hook) {
             ...now.given,
             table: now.table,
             host: 'Antigravity',
-            // As Antigravity starts a local server: with its environment and the server's own.
-            childEnv: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+            childEnv: now.settings.childEnv,
             clientInfo: { name: `${PLUGIN}-antigravity`, version: VERSION },
             ownCheck: (server) => `Antigravity's own approval of ${server}'s tools doesn't apply to it: this question takes its place.`,
             off: now.off,

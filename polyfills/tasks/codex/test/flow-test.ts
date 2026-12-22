@@ -258,6 +258,29 @@ test('a second window leaves the polling to the first, and takes it over when th
     assert.equal((await b.call('get_task_result', { task: id }, thread)).content[0]?.text, 'done: two');
 });
 
+test('a task started in a second window is followed by the first, whose saved results stay', async () => {
+    const w = await world({ http: true });
+    const thread = newThread();
+    const a = await started(w);
+    a.respond = choose('start');
+    const first = idOf((await a.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'one' } }, thread)).text)!;
+    const b = await started(w);
+    // The first task finishes, and is saved, while the second window's form is open.
+    b.respond = async () => {
+        await waitFor(() => w.wakes().length === 1, 10000, 'the first wake');
+        await waitFor(() => /woke the session about/.test(w.helperLog()), 5000, 'the saved wake');
+        return choose('start')();
+    };
+    const answer = (await b.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'two' } }, thread)).text;
+    const second = idOf(answer)!;
+    assert.match(answer, /Another window follows this session's tasks, so it may not be told until that window closes/);
+    assert.equal((await b.call('get_task_result', { task: first }, thread)).content[0]?.text, 'done: one');
+    await waitFor(async () => / completed\./.test((await b.call('get_task', { task: second }, thread)).text), 15000, 'the second task to finish');
+    await waitFor(() => w.wakes().length === 2, 10000, 'the second wake');
+    assert.equal((await b.call('get_task_result', { task: second }, thread)).content[0]?.text, 'done: two');
+    assert.equal(w.wakes().filter(wake => JSON.stringify(wake).includes(first)).length, 1);
+});
+
 test('creation answers two input rounds on the same connection and keeps continuation state out of tool results', async () => {
     const w = await world({ fixtureEnv: { FIXTURE_PREFLIGHT: 'two' } });
     const h = await started(w);

@@ -78,8 +78,11 @@ function serve(pi: ExtensionAPI, owners: readonly OwnerScope[], ctx: ExtensionCo
         async wake(thread, content) {
             if (thread !== session || stopped.signal.aborted) return { ok: false, why: 'this Pi session is closed' };
             return new Promise(resolve => {
-                const finish = (result: WakeResult) => { clearTimeout(timer); pending.delete(content); resolve(result); };
-                const timer = setTimeout(() => finish({ ok: false, why: 'Pi did not acknowledge the wake' }), 30_000).unref();
+                const finish = (result: WakeResult) => { clearInterval(timer); pending.delete(content); resolve(result); };
+                // Pi holds the message until its current run ends, however long that takes.
+                const timer = setInterval(() => {
+                    if (ctx.isIdle()) finish({ ok: false, why: 'Pi did not acknowledge the wake' });
+                }, 30_000).unref();
                 pending.set(content, finish);
                 try { pi.sendMessage({ customType: channel, content, display: true }, { triggerTurn: true, deliverAs: 'followUp' }); }
                 catch { finish({ ok: false, why: 'Pi refused the wake' }); }

@@ -321,6 +321,17 @@ class BundledTasks(unittest.TestCase):
         self.assertIn("/alpha-tasks input", text)
         self.assertEqual(alpha.inject_message.call_args.kwargs, {"role": "user", "session_key": "session-A"})
 
+    def test_a_command_names_the_chat_when_a_server_asks_before_creating_the_task(self):
+        alpha = self.owner("alpha")
+        self.jobs(alpha)
+        alpha.member.servers()[0]["jobs"]["env"]["FIXTURE_PREFLIGHT"] = "two"
+        alpha.ask_choice.return_value = "Approve"
+        answer = self.command(alpha, "start jobs slow {}")
+        self.assertIn("/alpha-tasks start can't show this question; ask for the task in the chat instead", answer)
+        self.assertEqual(alpha.ask_choice.call_count, 1)
+        requests = (alpha.member.root / "mcp/requests").read_text()
+        self.assertEqual(requests.count('"tools/call"'), 1)
+
     def test_revocation_while_approval_is_open_prevents_the_start(self):
         alpha = self.owner("alpha")
         self.jobs(alpha)

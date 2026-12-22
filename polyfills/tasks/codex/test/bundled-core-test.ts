@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { INSTRUCTIONS, LINE_PREFIX, PLUGIN, TOOLS, TaskApp, wakeText, type AppOptions, type Identity } from '../../core/src/app.ts';
 import { TasksConnection } from '../../core/src/connection.ts';
+import { readTask } from '../../core/src/protocol.ts';
 import type { CallContext } from '../../core/src/host.ts';
 import { TaskStore, type TaskRecord } from '../../core/src/store.ts';
 import { mergeServerTables } from '../../core/src/upstream.ts';
@@ -220,6 +221,35 @@ test('C17: completion while a form is open retires the question before tasks/upd
     assert.match(reply.text, /No answers were sent/);
     assert.equal(updates, 0);
     assert.equal(store.get(task.id)?.outcome, 'completed');
+});
+
+for (const changed of [false, true]) test('a poll that lands while a form is open ' + (changed ? 'with another question discards the answer' : 'with the same question keeps the answer'), async t => {
+    const app = new TaskApp(options()), session = newThread();
+    t.after(() => app.stop());
+    const task = finished('t-abcdef');
+    const store = app.session(session).store;
+    const asking = (message: string, lastUpdatedAt: string) => {
+        const read = readTask({ taskId: task.taskId, status: 'input_required', createdAt: task.createdAt, lastUpdatedAt, ttlMs: null, inputRequests: { k1: {
+            method: 'elicitation/create', params: { mode: 'form', message, requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } }
+        } } });
+        assert.ok(!('invalid' in read));
+        return read;
+    };
+    // The task was created waiting for input, so the store holds its status and not yet the question.
+    store.add({ ...task, status: 'input_required', outcome: 'open', result: undefined, announce: undefined });
+    const later = new Date(Date.parse(task.lastUpdatedAt) + 1000).toISOString();
+    const sent: unknown[] = [];
+    app.conns.set(task.server, {
+        name: task.server, connected: true, async close() {},
+        async getTask() { return asking('Name?', later); },
+        async updateTask(_id: string, responses: unknown) { sent.push(responses); }
+    } as unknown as TasksConnection);
+    const reply = await app.call('provide_task_input', { task: task.id }, { ...ctx, ask: async () => {
+        store.update(task.id, r => Object.assign(r, asking(changed ? 'Address?' : 'Name?', later)));
+        return { action: 'accept', content: { name: 'Ada' } };
+    } }, session);
+    assert.match(reply.text, changed ? /No answers were sent/ : /Sent 1 answer/);
+    assert.deepEqual(sent, changed ? [] : [{ k1: { action: 'accept', content: { name: 'Ada' } } }]);
 });
 
 for (const legacy of ['0', '1', 'strict']) test('stdio negotiates on one pipe unless discovery closes it, legacy=' + legacy, async t => {

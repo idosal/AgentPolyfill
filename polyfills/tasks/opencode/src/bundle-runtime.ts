@@ -116,7 +116,8 @@ export async function startTasks(ctx: Context, leader: RuntimeScope, combine: bo
             const answer = await runtime.call(toolNames[name]!, args, {
                 signal, meta: {}, revision: '2026-07-28',
                 async ask(message, schema, kind, original) {
-                    const server = kind === 'start' ? args.server : runtime.session(sessionID).store.get(String(args.task))?.server;
+                    // A server can also ask for input before start_task has a task to look up.
+                    const server = name === 'start_task' ? args.server : runtime.session(sessionID).store.get(String(args.task))?.server;
                     const source = current?.sourceOf(String(server));
                     const member = source && members.get(source.owner);
                     if (!member?.scope.active() || signal.aborted) return { action: 'cancel' };

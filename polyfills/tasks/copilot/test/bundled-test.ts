@@ -304,6 +304,20 @@ test('a handle and wake from an approved start survive leadership changes, and a
     assert.match((await otherSession.service.call('beta_tasks_get_task_result', { task: handle })).text, /no task by that id/);
 });
 
+test('a tool the server redefines after it was listed is read again and can start', async t => {
+    const { alpha, launch, listing } = setup(t);
+    write(listing, [alpha]);
+    const file = join(alpha.rootPath, '.mcp.json'), config = read(file);
+    // The fixture gives every tool another description from its second listing on.
+    config.mcpServers['alpha-queue'].env.FIXTURE_CATALOG = 'replace';
+    write(file, config);
+    const { service } = launch(alpha, newSession(), tasks, { NODE_OPTIONS: '--import=' + new URL('./approval-sdk.mjs', import.meta.url).href });
+    await waitFor(() => service.published.length);
+    assert.match((await service.call('alpha_tasks_list_task_servers')).text, /alpha-queue: offers Tasks/);
+    const started = await service.call('alpha_tasks_start_task', { server: 'alpha-queue', tool: 'slow', arguments: { text: 'new definition' } });
+    assert.match(started.text, /Started task t-[a-f0-9]{6}/);
+});
+
 test('owner and family tool namespaces are distinct and bounded', () => {
     const owners = ['mcp', 'weather.maps', 'weather-maps', 'weather_maps', 'x'.repeat(40), 'x'.repeat(90)];
     const names = owners.flatMap(owner => bundledTools(owner, [owner], async () => '').map(t => t.name));

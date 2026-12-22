@@ -90,6 +90,9 @@ The slash command uses the same tasks and session IDs.
    Running `/mcp-tasks list` also reattaches the session. Recovery also
    requires the upstream server to retain the task across connections.
 
+A server can ask for input before it creates a task. Ask for such a task in the chat,
+because `/mcp-tasks start` can't show that question.
+
 ## Compatibility
 
 The session helper uses MCP revision 2026-07-28 and the shared

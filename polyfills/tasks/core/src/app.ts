@@ -334,9 +334,15 @@ export class TaskApp {
         }
     }
 
-    /** Every few seconds: take over a session whose polling process has gone. */
+    /** Every few seconds: take over a session whose polling process has gone, and follow what another window started. */
     recheck(): void {
-        for (const s of this.#sessions.values()) if (!s.owner) this.#claim(s);
+        for (const s of this.#sessions.values()) {
+            if (!s.owner) this.#claim(s);
+            else if (!this.#o.requireOwner) {
+                s.store.reload();
+                s.runner?.start();
+            }
+        }
     }
 
     #announceSoon(s: Session, delayMs = this.#o.batchMs ?? 1000): void {
@@ -590,6 +596,8 @@ export class TaskApp {
             return resultScope ? this.#present(answer, {claimFiles, server, tool, args:toolArgs, appUri, result:outcome.result}, resultScope, ctx) : answer;
         }
         const task = outcome.task;
+        // Another window may have saved a result while the form was open.
+        s.store.reload();
         const id = s.store.newId();
         const now = new Date().toISOString();
         s.store.add({ id, server, tool, appUri, resultScope, args: toolArgs, fingerprint: conn.fingerprint, taskId: task.taskId, status: task.status, outcome: 'open', createdAt: task.createdAt, lastUpdatedAt: task.lastUpdatedAt, ttlMs: task.ttlMs, pollIntervalMs: task.pollIntervalMs, statusMessage: task.statusMessage, startedAt: now, checkedAt: now, seenKeys: [], answeredKeys: [] });
@@ -597,7 +605,9 @@ export class TaskApp {
         this.#progress(s.id, s.store.get(id)!);
         s.runner?.follow(id, conn);
         this.#log(`[${s.id.slice(0, 8)}] started ${id} on ${server}`);
-        return { text: `Started task ${id} on ${server} (tool ${tool}); the server says it is ${task.status}. The session will be told when it finishes or needs input. ${this.#identity.toolNames.get_task} ${id} reads its status.` };
+        const told = s.owner ? 'The session will be told when it finishes or needs input.' :
+            "Another window follows this session's tasks, so it may not be told until that window closes.";
+        return { text: `Started task ${id} on ${server} (tool ${tool}); the server says it is ${task.status}. ${told} ${this.#identity.toolNames.get_task} ${id} reads its status.` };
     }
 
     #listTasks(s: Session): ToolAnswer {
@@ -683,7 +693,8 @@ export class TaskApp {
                 current.taskId !== t.taskId || current.startedAt !== t.startedAt || current.fingerprint !== t.fingerprint ||
                 current.server !== t.server || keys.some(k => current.answeredKeys.includes(k)) ||
                 (changed && Date.parse(current.lastUpdatedAt) >= Date.parse(latest.lastUpdatedAt) &&
-                    !isDeepStrictEqual(current.inputRequests, latest.inputRequests))) {
+                    // The server's answer keeps its questions on an object with no prototype. The store's copy has one.
+                    !isDeepStrictEqual({ ...current.inputRequests }, { ...latest.inputRequests }))) {
                 return { text: 'The task or its questions changed. No answers were sent. Check the task again.' };
             }
             try {

@@ -46,9 +46,10 @@ export class TaskRunner {
         return (this.#o.now ?? Date.now)();
     }
 
-    /** Polls every open task of the store (after a restart, from where each left off: C7). */
+    /** Polls every open task of the store that isn't followed yet (after a restart, from where each left off: C7). */
     start(): void {
-        for (const t of this.#o.store.all()) if (t.outcome === 'open') this.schedule(t.id, 0);
+        for (const t of this.#o.store.all())
+            if (t.outcome === 'open' && !this.#timers.has(t.id) && !this.#polls.has(t.id)) this.schedule(t.id, 0);
     }
 
     /** Attach before waiting for the first poll. Keep that poll to cover the gap

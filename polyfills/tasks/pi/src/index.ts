@@ -95,11 +95,14 @@ export default function mcpTasks(pi: ExtensionAPI) {
                 if (current?.id !== thread || current.app !== app) return { ok: false, why: 'this Pi session is closed' };
                 return new Promise((resolve) => {
                     const done = (result: WakeResult) => {
-                        clearTimeout(timeout);
+                        clearInterval(timeout);
                         pendingWakes.delete(content);
                         resolve(result);
                     };
-                    const timeout = setTimeout(() => done({ ok: false, why: 'Pi did not acknowledge the wake' }), 30_000);
+                    // Pi holds the message until its current run ends, however long that takes.
+                    const timeout = setInterval(() => {
+                        if (ctx.isIdle()) done({ ok: false, why: 'Pi did not acknowledge the wake' });
+                    }, 30_000);
                     timeout.unref();
                     pendingWakes.set(content, done);
                     try {

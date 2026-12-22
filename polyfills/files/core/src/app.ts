@@ -337,7 +337,7 @@ export class FilesApp {
         // waits for just that server's normal timeout, even on those hosts.
         if (only) await checks;
         else await waitForDiscovery(checks);
-        const progress = pending.size ? ['Still checking ' + [...pending].sort().join(', ') + '. Call ' + this.#names.list + ' again for updates.'] : [];
+        const progress = pending.size ? ['Still checking ' + [...pending].sort().join(', ') + '. Call ' + this.#names.list + ' with one of these names as server for its result.'] : [];
         lines.sort();
         left.sort();
         return { text: [lines.length ? 'MCP servers that offer the Files extension (tool names are as each server gives them; not every tool returns a file):' : pending.size ? 'Checking MCP servers for Files support.' : only ? 'No matching server offers the Files extension.' : 'None of your MCP servers offers the Files extension.', ...lines, ...progress, ...(left.length ? ['', 'Other servers:', ...left] : [])].join('\n') };

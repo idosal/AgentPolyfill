@@ -243,3 +243,12 @@ test('the server list explains a name already defined in the project', async t =
     const answer = await f.run('publisher');
     assert.match(answer, /already defines "personal".*opencode mcp list/);
 });
+
+test('a server slower than the listing is found by the call its answer asks for', async t => {
+    const f = fixture(t);
+    const slow = ['--import', 'data:text/javascript,await(new(Promise)(r=>setTimeout(r,2500)))', join(repo, 'polyfills/files/codex/test/fixture-files-server.mjs')];
+    await f.load('acme', { servers: { shop: { type: 'local', command: [process.execPath, ...slow] } } });
+    const first = await f.run('acme');
+    assert.match(first, /Still checking shop\. Call list_servers with one of these names as server for its result\./);
+    assert.match(await f.run('acme', names[0]!, { server: 'shop' }), /^- shop: tools: .*export_orders/m);
+});

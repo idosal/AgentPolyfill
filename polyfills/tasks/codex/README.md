@@ -101,7 +101,9 @@ acknowledged stream, the plugin keeps a first poll to cover startup and then
 checks about every 30 seconds, sooner near expiry. Polling respects the
 server's minimum interval and a one-second floor. If the server declines or
 the stream ends, normal polling resumes. One process follows each session's
-tasks. Another window can take over when that process exits.
+tasks, including tasks started in another window. Another window can take over
+when that process exits. Until then, a session resumed in the other window may
+not be told when a task finishes. `get_task` reads its status there.
 
 Close older plugin windows before upgrading. If an older helper crashed and
 left an empty `owner.pid` or an empty `owner.pid.reclaim/` in that session's
