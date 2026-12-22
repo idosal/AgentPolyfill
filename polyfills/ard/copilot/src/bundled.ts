@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { allocate, askServerOwner, copilotHome, installedPlugins, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
+import { allocate, askServerOwner, copilotHome, installedPlugins, inventory, localLock, sharedClaims, startedByClaudeCode, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
 import { choice } from '../../../events/copilot/src/bundle-kit/choice.ts'
 import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { guidesSession, printSessionContext } from '../../../events/copilot/src/bundle-kit/session-context.ts'
@@ -137,6 +137,8 @@ async function openCopy(self: Member, available: Member[], home: string, listing
 }
 
 async function start() {
+  // In a plugin for both hosts, Claude Code has a copy of its own.
+  if (startedByClaudeCode()) return serve({ name: ard.marker, version, tools: [] })
   useCopilotHost()
   const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
   const home = copilotHome()

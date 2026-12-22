@@ -60,6 +60,9 @@ export type PlanResult =
 
 const MAX_URL = 2048
 
+/** The object's own value under `key`: a name a card or the model chose may be one every object inherits ("constructor"). */
+const own = <T>(o: Record<string, T> | undefined, key: string): T | undefined => (o && Object.hasOwn(o, key) ? o[key] : undefined)
+
 const slug = (s: string) =>
   s
     .toLowerCase()
@@ -82,6 +85,8 @@ export const isCompatible = (remote: Remote) =>
 // shows values without those, so the value written would not be the one asked about.
 const HEADER_NAME = /^[!#%&'*+.^_`|~0-9A-Za-z-]+$/
 const BAD_VALUE = { test: (v: string) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) }
+// Headers that would send the request somewhere other than the URL shown.
+const ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i
 // A value put into the URL after its start may hold only unreserved
 // characters (RFC 3986), so it cannot change the host, path, query or fragment.
 const URL_VALUE = /^[A-Za-z0-9._~-]+$/
@@ -129,12 +134,14 @@ export const planAdd = (
   scope: Scope,
   /** the card came from this machine or its network (local development) */
   fromLocal = false,
+  /** what the host is called where a remote is refused for it */
+  hostName = host.name,
 ): PlanResult => {
   const remote = card.remotes?.[remoteIndex]
   if (!remote) return { error: `The card has no remote #${remoteIndex}.` }
   if (!isCompatible(remote))
     return {
-      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions!.join(', ')}, none of which ${host.name} speaks.`,
+      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions!.join(', ')}, none of which ${hostName} speaks.`,
     }
   const server = name ? slug(name) : defaultName(card)
   if (!server) return { error: 'The server name has no letters or digits.' }
@@ -166,7 +173,7 @@ export const planAdd = (
     }
     if (input.value !== undefined) return noDollar(label, input.value)
     if (input.isSecret) return secretRef(key, label, input)
-    const given = values[key] ?? input.default
+    const given = own(values, key) ?? input.default
     if (given === undefined) {
       if (input.isRequired) ask(key, input)
       return undefined
@@ -180,7 +187,7 @@ export const planAdd = (
   // characters only; a secret may not stand in the host part.
   const hostEnd = authorityEnd(remote.url)
   const url = noDollar('the URL', remote.url).replace(VAR, (whole, key: string, at: number) => {
-    const input = remote.variables?.[key]
+    const input = own(remote.variables, key)
     if (!input) {
       problems.push(`the URL uses {${key}}, which the card does not define`)
       return whole
@@ -211,13 +218,13 @@ export const planAdd = (
       // A pre-set header value is a template over the header's variables. For a
       // secret header, the secret has to come from a secret variable.
       const vars = [...h.value.matchAll(VAR)].map(m => m[1]!)
-      if (h.isSecret && !vars.some(k => (h.variables?.[k] ?? remote.variables?.[k])?.isSecret)) {
+      if (h.isSecret && !vars.some(k => (own(h.variables, k) ?? own(remote.variables, k))?.isSecret)) {
         problems.push(`the card sets a value for the secret header ${h.name}; cards may not carry credentials`)
         continue
       }
       const unset: [string, Input][] = []
       const v = noDollar(`header ${h.name}`, h.value).replace(VAR, (whole, key: string) => {
-        const input = h.variables?.[key] ?? remote.variables?.[key]
+        const input = own(h.variables, key) ?? own(remote.variables, key)
         if (!input) {
           problems.push(`header ${h.name} uses {${key}}, which the card does not define`)
           return whole
@@ -237,7 +244,12 @@ export const planAdd = (
     if (v !== undefined) headers.push({ name: h.name, value: v })
   }
 
+  const seen = new Set<string>()
   for (const h of headers) {
+    // One value per header, in any letter case: a client keeps or joins what is set twice.
+    if (seen.has(h.name.toLowerCase())) problems.push(`the card sets the header ${h.name} twice`)
+    seen.add(h.name.toLowerCase())
+    if (ROUTING_HEADER.test(h.name)) problems.push(`the card sets the header ${h.name}, which would route the connection somewhere other than the URL shown`)
     if (!HEADER_NAME.test(h.name)) problems.push(`the card's header name "${h.name}" is not a valid HTTP field name`)
     if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character or an invisible formatting mark`)
   }

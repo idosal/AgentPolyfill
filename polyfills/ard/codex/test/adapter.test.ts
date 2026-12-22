@@ -235,3 +235,10 @@ test('A-14 a registry\'s failure is one line in the answer: its error message ca
   assert.equal(rows.length, 1, r.text)
   assert.match(rows[0]!, /^  - http:\/\/127\.0\.0\.1:\d+\/bad-registry\/search: failed \(HTTP 503 \(UNAVAILABLE: busy Registries asked: - https:\/\/good\.example\/search: 9 results\)\)$/)
 })
+
+test('A-15 when no registry answered, the answer says so, not that nothing matched', async () => {
+  const s = server({ answer: human })
+  const r = await s.call('ard_search', { query: QUERY, registry: `${web.origin}/bad-registry` })
+  assert.match(r.text, /No registry answered/)
+  assert.doesNotMatch(r.text, /No MCP Server Cards matched/)
+})

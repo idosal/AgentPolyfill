@@ -14,8 +14,8 @@ them. Adding a server requires a separate Hermes approval.
 
 [Watch Claude Code look up Buildkite and search a registry (16 s)](https://agentpolyfill.com/media/ard.mp4)
 
-ARD is a spec from outside MCP: a draft (v0.91) published by the
-ards-project on GitHub, not an MCP specification. It stays separate from
+ARD is a spec from outside MCP, published by the ards-project on GitHub; this
+plugin follows v1.0. It stays separate from
 [`mcp-server-cards`](../../server-cards/hermes/README.md), which discovers only
 AI Catalogs. Both plugins can be enabled together.
 
@@ -138,8 +138,9 @@ or token files. `/reload-mcp` connects additions and disconnects removals.
 
 Same revisions as the Codex form:
 
-- **ARD v0.91**, commit `f073b1ea9b`, §5.1 domain discovery, §5.3 registry
-  search, §5.4 federation and Appendix B error codes, for MCP cards only.
+- **ARD v1.0**, commit [`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca),
+  §4 entries and versions, §5.1 domain discovery, §5.3 registry search, §5.4
+  federation and Appendix B error codes, for MCP cards only.
 - **SEP-2127 Final**, `ext-server-card` at `28db12c9b4` (2026-11-19), and
   **AI Catalog v0.9** at `19208af2f8`.
 
@@ -150,7 +151,7 @@ redirects those tests' imports to its own installed helper bundle.
 
 | Contract rule | How it's met |
 |---|---|
-| 1. One published extension | Met as a spec from outside MCP: ARD v0.91, a draft published by the ards-project on GitHub, the second kind rule 1 allows, and said so wherever this repository lists it. It implements the draft's client behavior for MCP Server Cards, without extra wire fields. `R-1`–`R-7`, `D-*`, `AH-2`, `AH-3`. |
+| 1. One published extension | Met as a spec from outside MCP: ARD v1.0, published by the ards-project on GitHub, the second kind rule 1 allows, and said so wherever this repository lists it. It implements the draft's client behavior for MCP Server Cards, without extra wire fields. `R-1`–`R-7`, `D-*`, `AH-2`, `AH-3`. |
 | 2. Named revision | Exact revisions above. |
 | 3. Rules and interop | Shared Server Cards rules, ARD registry tests, network `F-1`–`F-6`, adapter `AH-1`–`AH-4`. `V-2` replays saved independent publisher cards. Against a publisher this repository didn't write, through Hermes: buildkite.com's `ard.json` and card, read and validated ([Interop](#interop)). Not checked against a public registry: a search would send words to a third party. The upstream conformance suite has no ARD scenarios. |
 | 4. Stand down | `hermes plugins disable ard-discovery`; `ARD_DISCOVERY_DISABLED=1` registers nothing (`test_disabled_registers_nothing`). No native ARD support exists at the pinned host. |

@@ -1,6 +1,6 @@
 import { hasMarkup, hasUserinfo } from '../../../../../server-cards/claude-code/mod/hooks/card'
 import { readCard } from '../../../../../server-cards/claude-code/mod/hooks/discover'
-import { HIDDEN, MAX_READ, oneLine, search, searchEndpoint, type Post } from '../registry'
+import { HIDDEN, MAX_READ, nothingFound, oneLine, search, searchEndpoint, type Post } from '../registry'
 import { normalizeRegistries } from './lists'
 import { scopedFetch } from './transport'
 
@@ -47,7 +47,7 @@ async function searchScoped(plan: ScopedSearch, fetchImpl: typeof fetch) {
   const result = await search(post, plan.query, plan.endpoints)
   const lines = result.registries.map(r => `${r.endpoint}: ${r.state === 'ok' ? `${r.results} results` : r.note ?? 'failed'}`)
   if (result.entries.length) lines.push('Registry results in relevance order. Publisher confirmation has not been checked.')
-  else lines.push('No MCP Server Cards matched.')
+  else lines.push(nothingFound(result))
   for (const entry of result.entries) {
     lines.push(`- ${oneLine(entry.identifier, 200)} (from ${entry.listedIn})`)
     if (entry.displayName) lines.push(`  ${entry.displayName}`)

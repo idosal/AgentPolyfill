@@ -1,7 +1,7 @@
 {
   "extension": "server-cards",
   "host": "claude-code",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "folder": "vendor/server-cards",
   "files": [
     {
@@ -27,7 +27,7 @@
     {
       "from": "src/hooks/kit/host.ts",
       "to": "hooks/kit/host.ts",
-      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+      "sha256": "d0b5cd1ba24dc65f6f88a43262d7f0a1fff024bd3c862bbf524b013d8ef4d7ab"
     },
     {
       "from": "src/hooks/kit/discovery.ts",
@@ -57,12 +57,12 @@
     {
       "from": "bundle/dist/describe.js",
       "to": "dist/describe.js",
-      "sha256": "c651881be0523e21493867edbe14a94b92307c21b601f02743234485331c090f"
+      "sha256": "9f7bcf5614cada3b3c78dc4cf32cb80431540a80999276341216a042ea631342"
     },
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "27c5f90433e23b91c6bf3de9a8c374d984a7f671ed067f6ca7c1de29d24f22e9"
+      "sha256": "4917babd718eda3c3578f860f58766af0d124ad9101d7023b0a4dabd58f991f6"
     },
     {
       "from": "bundle/README.md",

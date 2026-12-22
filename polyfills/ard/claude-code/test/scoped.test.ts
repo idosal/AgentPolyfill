@@ -162,3 +162,19 @@ test('a redirect to another path on the approved registry never receives the que
   assert.match(result.text, /does not follow redirects/)
   assert.deepEqual(calls, [registry + '/search'])
 })
+
+test('a remote the host cannot use is refused by the name of the host the copy runs in', async () => {
+  const card = { $schema: 'https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json', name: 'example/docs', version: '1.0',
+    description: 'Docs.', remotes: [{ type: 'streamable-http', url: publisher + '/mcp', supportedProtocolVersions: ['2099-01-01'] }] }
+  const [tool] = scopedTools({ hostName: 'Another host', origins }, async input => String(input).endsWith('/ard.json')
+    ? Response.json({ entries: [{ identifier: 'docs', type: 'application/mcp-server-card+json', data: card }] }) : new Response(null, { status: 404 }))
+  const { text } = await tool.run({ domain: publisher })
+  assert.match(text, /NOT usable: Another host speaks none of these versions/)
+})
+
+test('a search no registry answered does not say that nothing matched', async () => {
+  const [tool] = scopedTools({ hostName, registries: [registry] }, async () => new Response(null, { status: 503 }))
+  const { text } = await tool.run({ query: 'docs' }, approve)
+  assert.match(text, /No registry answered/)
+  assert.doesNotMatch(text, /No MCP Server Cards matched/)
+})

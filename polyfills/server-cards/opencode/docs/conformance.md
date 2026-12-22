@@ -15,7 +15,7 @@ The rule ids are the Claude Code form's. The reading, checks and wording are
 the shared modules in [`../claude-code/mod/hooks`](../../claude-code/mod/hooks),
 bundled unchanged, and fetching is the Codex form's
 [`fetch.ts`](../../codex/src/fetch.ts), also bundled; their rules are tested,
-rule by rule, by the Claude Code form's 110 tests (`claude plugin test mod`)
+rule by rule, by the Claude Code form's 119 tests (`claude plugin test mod`)
 against that same code.
 
 **Where a rule is checked:** `shared` (the Claude Code form's `mod/tests`, and

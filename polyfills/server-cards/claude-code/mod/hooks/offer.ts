@@ -13,7 +13,7 @@
 //   added. A finder's ranking or description is shown as the finder's.
 
 import { CARD_TYPE, hasMarkup, hasUserinfo, type Remote, type ServerCard } from './card'
-import { discover, isAllowedUrl, isPrivateHost, mayFollow, readCard, type Deps, type DiscoverOptions } from './discover'
+import { discover, isAllowedUrl, isPrivateHost, mayFollow, readCard, unreadSources, type Deps, type DiscoverOptions } from './discover'
 import { cachedGet } from './http'
 
 /** Entries read from one hand-over. */
@@ -39,6 +39,7 @@ export type Publisher =
   | { state: 'card-refused'; catalog: string; errors: string[] }
   | { state: 'not-listed'; catalogs: number }
   | { state: 'no-catalog' }
+  | { state: 'unread' }
   | { state: 'no-publisher' }
   | { state: 'not-checked' }
 
@@ -217,7 +218,7 @@ export const readOffered = async (
       o.installCard = listed.card
       o.isLocal = false
     } else if (listed) o.publisher = { state: 'card-refused', catalog: listed.listedIn[0]!, errors: listed.errors }
-    else o.publisher = catalogs ? { state: 'not-listed', catalogs } : { state: 'no-catalog' }
+    else o.publisher = catalogs ? { state: 'not-listed', catalogs } : { state: unreadSources(d).length ? 'unread' : 'no-catalog' }
   }
   if (checks > MAX_PUBLISHER_CHECKS) problems.push(`only the first ${MAX_PUBLISHER_CHECKS} valid servers were checked against their publisher`)
   return { offered: shown, skipped, problems }

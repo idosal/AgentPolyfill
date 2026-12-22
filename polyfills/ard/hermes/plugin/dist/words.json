@@ -93,5 +93,5 @@
       }
     }
   ],
-  "instructions": "ARD v0.91 is a draft. Show discovery/search results and publisher confirmation. Registry relevance is not trust. Each ard_search goes through Hermes approval, including referrals. Add with ard_add_mcp_server, remove with ard_remove_mcp_server; these are separate from Server Cards tools. Never pass secret values."
+  "instructions": "Show discovery/search results and publisher confirmation. Registry relevance is not trust. Each ard_search goes through Hermes approval, including referrals. Add with ard_add_mcp_server, remove with ard_remove_mcp_server; these are separate from Server Cards tools. Never pass secret values."
 }

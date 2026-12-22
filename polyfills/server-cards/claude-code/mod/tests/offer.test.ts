@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { Deps } from '../hooks/discover'
 import type { Fetch } from '../hooks/http'
+import { describePublisher } from '../hooks/format'
 import { publisherOf, readOffered } from '../hooks/offer'
 import { fixtures } from './fixtures'
 
@@ -159,4 +160,22 @@ test('O-10 a finder\'s card URL or "listedIn" that names a user before its host 
   expect(r.offered[0]!.errors[0]!.includes('names a user before its host')).toBe(true)
   expect(r.problems.some(p => p.includes('"listedIn" names a user'))).toBe(true)
   expect(calls.length).toBe(0)
+})
+
+test('O-11 a publisher whose catalog could not be read is not reported as publishing none', async () => {
+  const card = { body: fixtures.official.valid.minimal }
+  const { deps } = web({
+    'https://down.example/.well-known/ai-catalog.json': { status: 500, body: '' },
+    'https://broken.example/.well-known/ai-catalog.json': { body: '{"entries":' },
+    'https://cards.r.example/a': card,
+    'https://cards.r.example/b': card,
+    'https://cards.r.example/c': card,
+  })
+  const r = await readOffered(deps, [
+    entry('urn:air:down.example:mcp:x', 'https://cards.r.example/a'),
+    entry('urn:air:broken.example:mcp:x', 'https://cards.r.example/b'),
+    entry('urn:air:none.example:mcp:x', 'https://cards.r.example/c'),
+  ])
+  expect(r.offered.map(o => o.publisher?.state)).toEqual(['unread', 'unread', 'no-catalog'])
+  expect(describePublisher(r.offered[0]!)).toBe("NOT CONFIRMED: down.example's catalog could not be read, so it is not known whether it lists this server")
 })

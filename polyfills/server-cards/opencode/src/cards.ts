@@ -149,6 +149,9 @@ export function addMetadata(plan: OpenCodePlan, card: ServerCard, provenance: st
   }
 }
 
+/** A map of servers by name that holds no inherited name, so `constructor` is a name like any other. */
+const noServers = (): Record<string, RemoteConfig> => Object.create(null)
+
 /**
  * The servers this plugin added, kept in its OpenCode storage and added to OpenCode's MCP
  * configuration by one transform, whenever OpenCode builds it. Never over a server of that name
@@ -156,7 +159,7 @@ export function addMetadata(plan: OpenCodePlan, card: ServerCard, provenance: st
  */
 export class AddedServers {
   readonly #ctx: Context
-  #added: Record<string, RemoteConfig> = {}
+  #added = noServers()
   /** Every server name OpenCode's configuration has, from any source, as last built. */
   names = new Set<string>()
   #registered?: Promise<unknown>
@@ -176,7 +179,7 @@ export class AddedServers {
   /** What is kept for this project now, as another OpenCode server or window may have changed it. */
   async #read(): Promise<Record<string, RemoteConfig>> {
     const kept = await this.#ctx.storage.get(this.#key)
-    const out: Record<string, RemoteConfig> = {}
+    const out = noServers()
     if (kept && typeof kept === 'object' && !Array.isArray(kept))
       for (const [name, cfg] of Object.entries(kept as Record<string, unknown>)) {
         const c = cfg as RemoteConfig
@@ -186,7 +189,7 @@ export class AddedServers {
   }
 
   async start(): Promise<void> {
-    this.#added = await this.#read().catch(() => ({}))
+    this.#added = await this.#read().catch(noServers)
     this.#registered ??= this.#ctx.mcp.transform(editor => {
       // What OpenCode has before this transform: its files, and other plugins' transforms.
       this.names = new Set(editor.list().map(([n]) => n))
@@ -198,7 +201,7 @@ export class AddedServers {
   /** Whether OpenCode has a server of that name that this plugin did not add. */
   async taken(name: string): Promise<boolean> {
     await this.#ctx.mcp.list().catch(() => undefined) // rebuilds the configuration, so `names` is current
-    return this.names.has(name) || name in this.#added || name in (await this.#read().catch(() => ({})))
+    return this.names.has(name) || name in this.#added || name in (await this.#read().catch(noServers))
   }
 
   /**
@@ -210,7 +213,7 @@ export class AddedServers {
       throw new Error(`This plugin could not read the servers it keeps in OpenCode's storage (${error instanceof Error ? error.message : String(error)}). Nothing was changed. Try again.`)
     })
     update(kept)
-    await this.#ctx.storage.set(this.#key, kept as unknown as Record<string, unknown>)
+    await this.#ctx.storage.set(this.#key, { ...kept })
     this.#added = kept
     await this.#ctx.mcp.reload()
   }

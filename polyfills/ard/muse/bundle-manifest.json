@@ -1,7 +1,7 @@
 {
   "extension": "ard",
   "host": "muse",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "lib/ard",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/ard-bundle.mjs",
       "to": "ard-bundle.mjs",
-      "sha256": "d748d36d8b2823ff3844f7c7d045889fe2a59e9ee559bcf5b5414d1da10c5bcf"
+      "sha256": "5d199d0d0ba69ba9775609a2bf8c64eacbd8ffe5ba91c8e3f2bd7d0b843925e8"
     },
     {
       "from": "bundle/ard-prompt.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "27b39a5e59290f1230bedc9f5146361d0e9b529dfeaca8053250feabd5a17dad"
+      "sha256": "018933c1cdefcee7f82dee068e98917c5f6e487a3205e38d60df0afc89033d46"
     },
     {
       "from": "LICENSE",
@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/ard-bundle.mjs",
-              "--ard=0.1.1"
+              "--ard=0.1.2"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/ard-prompt.mjs",
-              "--ard=0.1.1",
+              "--ard=0.1.2",
               "--prompt"
             ],
             "timeoutMs": 10000

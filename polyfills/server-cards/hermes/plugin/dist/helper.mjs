@@ -355,6 +355,34 @@ var cachedGet = async (fetch, store, url, accept, now, transform, variant = "") 
   return { status: res.status, ok: true, headers: res.headers, text, from: "network" };
 };
 
+// polyfills/server-cards/claude-code/mod/hooks/versions.ts
+var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+var byNumber = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+var bySemver = (a, b) => {
+  for (const i of [1, 2, 3]) {
+    const d = byNumber(a[i], b[i]);
+    if (d) return d;
+  }
+  if (!a[4] || !b[4]) return Number(!a[4]) - Number(!b[4]);
+  const [p, q] = [a[4].split("."), b[4].split(".")];
+  for (let i = 0; i < Math.min(p.length, q.length); i++) {
+    const [x, y] = [p[i], q[i]];
+    const [n, m] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+    const d = n && m ? byNumber(x, y) : n !== m ? n ? -1 : 1 : x < y ? -1 : x > y ? 1 : 0;
+    if (d) return d;
+  }
+  return p.length - q.length;
+};
+var instant = (v) => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/i.test(v) ? Date.parse(v) : NaN;
+var latestVersion = (list) => {
+  const semver = list.map((e) => typeof e.version === "string" ? SEMVER.exec(e.version) : null);
+  const dates = list.map((e) => instant(e.updatedAt));
+  const later = semver.every((v) => v !== null) ? (i, j) => bySemver(semver[i], semver[j]) > 0 : dates.every((d) => !Number.isNaN(d)) ? (i, j) => dates[i] > dates[j] : () => false;
+  let latest = 0;
+  for (let i = 1; i < list.length; i++) if (later(i, latest)) latest = i;
+  return list[latest];
+};
+
 // polyfills/server-cards/claude-code/mod/hooks/discover.ts
 var CATALOG_TYPE = "application/ai-catalog+json";
 var REGISTRY_TYPES = ["application/ai-registry+json", "application/ai-registry"];
@@ -363,6 +391,7 @@ var MAX_ENTRIES2 = 200;
 var MAX_CARDS = 20;
 var MAX_LINKS = 3;
 var MAX_INLINE_CARD = 64 * 1024;
+var unreadSources = (d) => d.sources.filter((s) => s.state === "error" || s.state === "invalid");
 var isObject3 = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var bare = (host2) => host2.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
 var isLoopback = (host2) => {
@@ -528,6 +557,19 @@ var readCard = (card) => {
   const errors = validateCard(card);
   return errors.length ? { errors } : { card };
 };
+var supersededCards = (entries) => {
+  const versions = /* @__PURE__ */ new Map();
+  for (const e of entries)
+    if (e.type === CARD_TYPE && typeof e.identifier === "string" && e.url !== void 0 !== (e.data !== void 0))
+      versions.set(e.identifier, [...versions.get(e.identifier) ?? [], e]);
+  const out = /* @__PURE__ */ new Set();
+  for (const list of versions.values()) {
+    if (list.length < 2) continue;
+    const latest = latestVersion(list);
+    for (const e of list) if (e !== latest) out.add(e);
+  }
+  return out;
+};
 var discover = async (deps, input, options = {}) => {
   const rels = ["ai-catalog", ...(options.rels ?? []).map((r) => r.toLowerCase()).filter((r) => /^[a-z][a-z0-9.-]*$/.test(r) && r !== "ai-catalog")];
   const target = parseTarget(input);
@@ -540,7 +582,8 @@ var discover = async (deps, input, options = {}) => {
     sources: [],
     servers: [],
     registries: [],
-    otherEntries: {},
+    // No prototype: an entry's type is the publisher's text ("constructor", say).
+    otherEntries: /* @__PURE__ */ Object.create(null),
     problems: []
   };
   const byId = /* @__PURE__ */ new Map();
@@ -549,6 +592,7 @@ var discover = async (deps, input, options = {}) => {
   const get = (url, accept, transform, variant) => cachedGet(deps.fetch, deps.store, url, accept, deps.now(), transform, variant);
   const readEntries = async (entries, catalogUrl, depth) => {
     const catalogIsLocal = isPrivateHost(new URL(catalogUrl.split("#")[0]).hostname);
+    const superseded = supersededCards(entries);
     for (const entry of entries) {
       if (++entryCount > MAX_ENTRIES2) {
         result.problems.push(`stopped after ${MAX_ENTRIES2} catalog entries`);
@@ -567,6 +611,7 @@ var discover = async (deps, input, options = {}) => {
         continue;
       }
       if (type === CARD_TYPE) {
+        if (superseded.has(entry)) continue;
         const known = byId.get(id);
         if (known) {
           if (!known.listedIn.includes(catalogUrl)) known.listedIn.push(catalogUrl);
@@ -574,6 +619,7 @@ var discover = async (deps, input, options = {}) => {
         }
         const found = {
           identifier: id,
+          ...typeof entry.displayName === "string" ? { displayName: entry.displayName } : {},
           listedIn: [catalogUrl],
           cardFrom: hasData ? `inline in ${catalogUrl}` : String(entry.url),
           isLocal: catalogIsLocal,
@@ -628,7 +674,7 @@ var discover = async (deps, input, options = {}) => {
       }
     }
   };
-  const readCatalog = async (url, kind, depth, needsVersion = true) => {
+  const readCatalog = async (url, kind, depth, needsVersion = true, after) => {
     if (seenCatalogs.has(url)) return;
     seenCatalogs.add(url);
     const source = { url, kind, state: "absent" };
@@ -649,6 +695,7 @@ var discover = async (deps, input, options = {}) => {
       }
       source.state = "found";
       source.note = `${parsed.entries.length} entries`;
+      await after;
       await readEntries(parsed.entries, url, depth);
     } catch (err) {
       source.state = "error";
@@ -691,13 +738,13 @@ var discover = async (deps, input, options = {}) => {
     if (u && mayFollow(u, isLocal)) extras.push({ url: u.href, requireVersion: c.requireVersion !== false });
     else result.problems.push(`${c.url}: not an HTTPS URL on a public host; not read`);
   }
-  const [, links] = await Promise.all([
-    Promise.all([
-      readCatalog(`${origin}/.well-known/ai-catalog.json`, "ai-catalog", 1),
-      ...extras.slice(0, MAX_LINKS).map((c) => readCatalog(c.url, "extra", 1, c.requireVersion))
-    ]),
-    readLinks()
-  ]);
+  let catalogs = readCatalog(`${origin}/.well-known/ai-catalog.json`, "ai-catalog", 1);
+  for (const c of extras.slice(0, MAX_LINKS)) {
+    const after = catalogs;
+    catalogs = Promise.all([after, readCatalog(c.url, "extra", 1, c.requireVersion, after)]).then(() => {
+    });
+  }
+  const [, links] = await Promise.all([catalogs, readLinks()]);
   const follow = links.filter((l) => !seenCatalogs.has(l.url));
   if (follow.length > MAX_LINKS)
     result.problems.push(`the page has ${follow.length} catalog links; only the first ${MAX_LINKS} were read`);
@@ -877,12 +924,14 @@ var host = {
   protocolVersions: HOST_PROTOCOL_VERSIONS
 };
 var MAX_URL = 2048;
+var own = (o, key) => o && Object.hasOwn(o, key) ? o[key] : void 0;
 var slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 var defaultName = (card) => slug(card.title ?? "") || slug(card.name.split("/")[1] ?? card.name) || "mcp-server";
 var shellQuote = (a) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
 var isCompatible = (remote) => !remote.supportedProtocolVersions?.length || remote.supportedProtocolVersions.some((v) => host.protocolVersions.includes(v));
 var HEADER_NAME = /^[!#%&'*+.^_`|~0-9A-Za-z-]+$/;
 var BAD_VALUE = { test: (v) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) };
+var ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i;
 var URL_VALUE = /^[A-Za-z0-9._~-]+$/;
 var VAR = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
 var tag = (s) => base32(sha256(s), 80);
@@ -903,12 +952,12 @@ var authorityEnd = (template) => {
   const rest = template.slice(scheme + 3).search(/[/?#]/);
   return rest < 0 ? template.length : scheme + 3 + rest;
 };
-var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
+var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false, hostName = host.name) => {
   const remote = card.remotes?.[remoteIndex];
   if (!remote) return { error: `The card has no remote #${remoteIndex}.` };
   if (!isCompatible(remote))
     return {
-      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions.join(", ")}, none of which ${host.name} speaks.`
+      error: `Remote #${remoteIndex} supports only protocol ${remote.supportedProtocolVersions.join(", ")}, none of which ${hostName} speaks.`
     };
   const server = name ? slug(name) : defaultName(card);
   if (!server) return { error: "The server name has no letters or digits." };
@@ -934,7 +983,7 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     }
     if (input.value !== void 0) return noDollar(label, input.value);
     if (input.isSecret) return secretRef(key, label, input);
-    const given = values[key] ?? input.default;
+    const given = own(values, key) ?? input.default;
     if (given === void 0) {
       if (input.isRequired) ask(key, input);
       return void 0;
@@ -945,7 +994,7 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
   };
   const hostEnd = authorityEnd(remote.url);
   const url = noDollar("the URL", remote.url).replace(VAR, (whole, key, at) => {
-    const input = remote.variables?.[key];
+    const input = own(remote.variables, key);
     if (!input) {
       problems.push(`the URL uses {${key}}, which the card does not define`);
       return whole;
@@ -972,13 +1021,13 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     noDollar(`the header name ${h.name}`, h.name);
     if (h.value !== void 0) {
       const vars = [...h.value.matchAll(VAR)].map((m) => m[1]);
-      if (h.isSecret && !vars.some((k) => (h.variables?.[k] ?? remote.variables?.[k])?.isSecret)) {
+      if (h.isSecret && !vars.some((k) => (own(h.variables, k) ?? own(remote.variables, k))?.isSecret)) {
         problems.push(`the card sets a value for the secret header ${h.name}; cards may not carry credentials`);
         continue;
       }
       const unset = [];
       const v2 = noDollar(`header ${h.name}`, h.value).replace(VAR, (whole, key) => {
-        const input = h.variables?.[key] ?? remote.variables?.[key];
+        const input = own(h.variables, key) ?? own(remote.variables, key);
         if (!input) {
           problems.push(`header ${h.name} uses {${key}}, which the card does not define`);
           return whole;
@@ -995,7 +1044,11 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     const v = valueOf(h.name, `header ${h.name}`, h);
     if (v !== void 0) headers.push({ name: h.name, value: v });
   }
+  const seen = /* @__PURE__ */ new Set();
   for (const h of headers) {
+    if (seen.has(h.name.toLowerCase())) problems.push(`the card sets the header ${h.name} twice`);
+    seen.add(h.name.toLowerCase());
+    if (ROUTING_HEADER.test(h.name)) problems.push(`the card sets the header ${h.name}, which would route the connection somewhere other than the URL shown`);
     if (!HEADER_NAME.test(h.name)) problems.push(`the card's header name "${h.name}" is not a valid HTTP field name`);
     if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character or an invisible formatting mark`);
   }
@@ -1059,8 +1112,9 @@ var describeInputs = (card, i) => {
   }
   return lines;
 };
-var formatServer = (s, n) => {
+var formatServer = (s, n, hostName = host.name) => {
   const out = [`${n}. ${clean(s.identifier, 200)}`];
+  if (s.displayName) out.push(`   display name: ${clean(s.displayName, 120)}`);
   out.push(`   card: ${clean(s.cardFrom, 300)}`);
   out.push(`   listed in: ${s.listedIn.map((u) => clean(u, 300)).join(", ")}`);
   if (!s.card) {
@@ -1078,7 +1132,7 @@ var formatServer = (s, n) => {
   c.remotes?.forEach((r, i) => {
     const versions = r.supportedProtocolVersions?.length ? ` protocol ${r.supportedProtocolVersions.map((v) => clean(v, 20)).join(", ")}` : "";
     out.push(
-      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${host.name} speaks none of these versions)`}`
+      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? "" : ` (NOT usable: ${hostName} speaks none of these versions)`}`
     );
     const connects = previewUrl(c, i, s.isLocal);
     if (connects !== r.url) out.push(`      connects to: ${clean(connects, 2048)} (with its defaults)`);
@@ -1087,14 +1141,17 @@ var formatServer = (s, n) => {
   return out.join("\n");
 };
 var formatDiscovery = (d) => {
-  const found = d.sources.filter((s) => s.state === "found");
+  const found = d.sources.filter((s) => s.state === "found" && s.kind !== "page");
   const lines = [];
   lines.push(`Discovery for ${d.origin} (MCP Server Cards, SEP-2127; AI Catalog v0.9${d.extra ? `; further sources from ${clean(d.extra, 100)}` : ""})`);
   lines.push("Sources read:");
   for (const s of d.sources)
     lines.push(`  - ${s.url} [${s.kind}]: ${s.state}${s.note ? ` (${clean(s.note, 200)})` : ""}`);
   if (!found.length) {
-    lines.push(`${d.origin} publishes no catalog, so there are no Server Cards to discover there.`);
+    const unread = unreadSources(d);
+    lines.push(
+      unread.length ? `${unread.map((s) => s.url).join(" and ")} could not be read, so it is not known whether ${d.origin} publishes Server Cards. Tell the person that, not that it publishes none.` : `${d.origin} has no catalog at the addresses above, so no Server Cards were found there. It can still offer servers it doesn't list this way.`
+    );
     return lines.join("\n");
   }
   const valid = d.servers.filter((s) => s.card);
@@ -1131,6 +1188,7 @@ var describePublisher = (o) => {
     return `NOT CONFIRMED: ${who}'s catalog lists this identifier, but its card is refused (${p.errors.map((e) => clean(e, 200)).join("; ")}); the card below is the finder's, unconfirmed`;
   if (p.state === "not-listed") return `NOT CONFIRMED: ${who} publishes a catalog, and it does not list this server`;
   if (p.state === "no-catalog") return `NOT CONFIRMED: ${who} publishes no catalog to check against`;
+  if (p.state === "unread") return `NOT CONFIRMED: ${who}'s catalog could not be read, so it is not known whether it lists this server`;
   if (p.state === "not-checked") return "NOT CHECKED: too many servers to check against their publishers";
   return "NOT CONFIRMED: the identifier names no publisher domain";
 };
@@ -1322,7 +1380,7 @@ function pinnedFetch(resolve2 = systemResolve) {
   }));
 }
 var hermesDeps = () => ({ fetch: nodeFetch({ userAgent: "AgentPolyfill/Hermes", timeoutMs: 8e3, fetchImpl: pinnedFetch() }), store: memoryStore(), now: Date.now });
-var ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i;
+var ROUTING_HEADER2 = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i;
 function planForHermes(card, remote, values, name, local) {
   const p = planAdd(card, remote, values, name, "local", local);
   if (!("plan" in p)) return p;
@@ -1333,7 +1391,7 @@ function planForHermes(card, remote, values, name, local) {
     if (seen.has(lower)) return { error: `The card sets header ${h.name} twice.` };
     seen.add(lower);
     if (hasMarkup(h.name)) return { error: "A header name contains markup that cannot be shown literally in the approval." };
-    if (ROUTING_HEADER.test(h.name)) return { error: `The card sets the header ${h.name}, which would route the connection somewhere other than the URL shown; it is not added.` };
+    if (ROUTING_HEADER2.test(h.name)) return { error: `The card sets the header ${h.name}, which would route the connection somewhere other than the URL shown; it is not added.` };
     if (/^(authorization|proxy-authorization|cookie|.*api[-_]?key.*|.*token.*|.*secret.*)$/i.test(h.name) && !h.value.includes("${"))
       return { error: `Header ${h.name} appears to contain a credential. It must be a secret input, written as an environment reference.` };
     headers[h.name] = h.value;
@@ -1553,7 +1611,7 @@ var readOffered = async (deps, entries, sources = {}) => {
       o.installCard = listed.card;
       o.isLocal = false;
     } else if (listed) o.publisher = { state: "card-refused", catalog: listed.listedIn[0], errors: listed.errors };
-    else o.publisher = catalogs ? { state: "not-listed", catalogs } : { state: "no-catalog" };
+    else o.publisher = catalogs ? { state: "not-listed", catalogs } : { state: unreadSources(d).length ? "unread" : "no-catalog" };
   }
   if (checks > MAX_PUBLISHER_CHECKS) problems.push(`only the first ${MAX_PUBLISHER_CHECKS} valid servers were checked against their publisher`);
   return { offered: shown, skipped, problems };
@@ -1593,7 +1651,7 @@ export {
   MAX_OFFERED,
   PLAIN_URL,
   PREFIX,
-  ROUTING_HEADER,
+  ROUTING_HEADER2 as ROUTING_HEADER,
   TOOLS,
   UNSAFE_TEXT,
   base32,
@@ -1638,6 +1696,7 @@ export {
   shownText,
   start,
   tag,
+  unreadSources,
   useHermesHost,
   validateCard
 };

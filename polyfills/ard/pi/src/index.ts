@@ -7,7 +7,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { install } from '../../../server-cards/pi/src/host'
 import type { Tool } from '../../../server-cards/pi/src/tools'
 import { addTool, askPerson, Session, shownText } from '../../../server-cards/pi/src/tools'
-import { HIDDEN, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
+import { HIDDEN, nothingFound, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
 import { originOf } from '../../claude-code/mod/hooks/urls'
 
 // What the tests run against.
@@ -18,20 +18,20 @@ export * from '../../../server-cards/claude-code/mod/hooks/discover'
 export * from '../../../server-cards/claude-code/mod/hooks/configure'
 export * from '../../../server-cards/claude-code/mod/hooks/format'
 export * from '../../../server-cards/claude-code/mod/hooks/offer'
-export { search, searchEndpoint, originOf }
+export { nothingFound, search, searchEndpoint, originOf }
 export * from '../../../server-cards/pi/src/pi'
 export * from '../../../server-cards/codex/src/fetch'
 export * from '../../../server-cards/pi/src/host'
 export * from '../../../server-cards/pi/src/tools'
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.0'
+export const VERSION = '0.1.1'
 export const DISCOVER = 'ard_discover'
 export const SEARCH = 'ard_search'
 /** Its own name: Pi keeps the first tool registered under a name, and the Server Cards form registers add_mcp_server. */
 export const ADD = 'ard_add_mcp_server'
-export const BY = 'ard-discovery (ARD v0.91 draft)'
-// ARD v0.91 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
+export const BY = 'ard-discovery (ARD v1.0)'
+// ARD v1.0 §5.1: a consumer resolving a domain MUST fetch /.well-known/ard.json
 // (a manifest, which need not carry specVersion) and MUST honour rel="ard".
 export const ARD_SOURCES: DiscoverOptions = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: BY }
 /** The longest query the question shows, and so the longest that is sent (as in the Claude Code form). */
@@ -69,7 +69,7 @@ export function tools(session: Session, defaultRegistry: string): Tool[] {
   const discoverTool: Tool = {
     name: DISCOVER,
     description:
-      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
+      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
       'Use when the person wants to connect Pi to a service by its domain and asks for ARD, or the AI Catalog lists nothing. Read-only: public documents from that domain and the card URLs its catalogs name.',
     inputSchema: {
       type: 'object',
@@ -177,14 +177,14 @@ export function tools(session: Session, defaultRegistry: string): Tool[] {
       if (signal?.aborted) return refuse('Nothing was sent: the tool call was cancelled.')
       const s = await search(session.deps.fetch, query, endpoints)
       const lines = [
-        `Registry search for "${query.slice(0, 200)}" (ARD v0.91 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
+        `Registry search for "${query.slice(0, 200)}" (ARD v1.0 §5.3). The query text was sent to: ${[...new Set(s.registries.map(r => new URL(r.endpoint).host))].join(', ')}.`,
         'Registries asked:',
         ...s.registries.map(r => `  - ${r.endpoint}: ${r.state === 'ok' ? `${r.results} results` : `failed (${(r.note ?? '').slice(0, 200)})`}`),
       ]
       if (s.skipped) lines.push(`(${s.skipped} results of other types were ignored.)`)
       if (s.problems.length) lines.push('Problems:', ...s.problems.map(p => `  - ${p.slice(0, 300)}`))
       if (!s.entries.length) {
-        lines.push('No MCP Server Cards matched.')
+        lines.push(nothingFound(s))
         return { text: shownText(lines.join('\n')) }
       }
       // ARD's sources go with the entries, so a publisher that lists its

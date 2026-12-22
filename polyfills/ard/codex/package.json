@@ -1,9 +1,9 @@
 {
   "name": "ard-discovery-codex",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
-  "description": "Agentic Resource Discovery (ARD v0.91 draft) for Codex: the build and tests of the plugin in plugin/.",
+  "description": "Agentic Resource Discovery (ARD v1.0) for Codex: the build and tests of the plugin in plugin/.",
   "engines": {
     "node": ">=20"
   },

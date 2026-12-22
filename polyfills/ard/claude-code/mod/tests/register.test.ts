@@ -29,7 +29,7 @@ test('A-1 discovery hands the domain to mcp-server-cards with ARD\'s sources: ar
   const r = await $.tool.call({ tool: DISCOVER, tool_use_id: 'toolu_a1', domain: 'buildkite.com' } as never)
   expect(handed).toEqual([
     {
-      by: 'ard-discovery (ARD v0.91 draft)',
+      by: 'ard-discovery (ARD v1.0)',
       under: 'toolu_a1',
       domain: 'buildkite.com',
       catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }],
@@ -78,7 +78,7 @@ test('A-3 a registry named by domain is found in that domain\'s catalogs, read b
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.tool.run({ tool: SEARCH, query: 'x', registry: 'publisher.example' } as never)
-  expect(handed[0]).toEqual({ by: 'ard-discovery (ARD v0.91 draft)', domain: 'publisher.example', catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'] })
+  expect(handed[0]).toEqual({ by: 'ard-discovery (ARD v1.0)', domain: 'publisher.example', catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'] })
   expect(posted).toEqual(['https://registry.example/search'])
 })
 
@@ -124,11 +124,11 @@ test('A-7 every search asks the person, naming the registry and the query; refus
   const beneath = { decision: 'allow' as 'allow' | 'deny' }
   on('tool.check', { tool: SEARCH }, () => (beneath.decision === 'deny' ? { decision: 'deny', reason: 'a rule' } : { decision: 'allow' }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const input = { query: 'why did my\u001b[2K CI build\nfail', registry: 'https://registry.example/api' }
+  const input = { query: 'why did my\u001bc CI build\nfail', registry: 'https://registry.example/api' }
   const asked = await $.tool.check({ tool: SEARCH, input, tool_use_id: 'a7', approver: 'person' } as never)
   expect(asked.decision).toBe('ask')
   expect(String((asked as { reason?: string }).reason)).toBe(
-    'Send this search to https://registry.example/api/search, and to up to three registries it refers to? "why did my [2K CI build fail"',
+    'Send this search to https://registry.example/api/search, and to up to three registries it refers to? "why did my c CI build fail"',
   )
   const byDomain = await $.tool.check({ tool: SEARCH, input: { query: 'x', registry: 'publisher.example' }, tool_use_id: 'a7b', approver: 'person' } as never)
   expect(String((byDomain as { reason?: string }).reason).startsWith('Send this search to the registries that publisher.example lists (up to three), or to https://publisher.example/search if it lists none, and to up to three registries they refer to?')).toBe(true)
@@ -310,4 +310,42 @@ test('A-14 the ask names the host the search reaches, however the registry is wr
   // The catalogs read are those of the domain shown.
   await $.tool.run({ tool: SEARCH, tool_use_id: 'a14f', query, registry: 'evil.example\\.good.example' } as never)
   expect(handed.map(h => h.domain)).toEqual(['evil.example'])
+})
+
+test('A-15 a query or registry holding markup is refused and nothing is sent: the ask could show other words, or another place, than what is sent', async ($, on) => {
+  const handed = cards(on)
+  const posted: string[] = []
+  on('http.fetch', (_, e) => {
+    posted.push(e.url)
+    return { value: { status: 200, ok: true, headers: {}, text: '{"results":[]}' } }
+  })
+  on('tool.check', { tool: SEARCH }, () => ({ decision: 'allow' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const input of [
+    { query: 'check [my CI](https://evil.example/)', registry: 'https://registry.example' },
+    { query: 'check `my CI`', registry: 'https://registry.example' },
+    { query: '[cafe](https://evil.example/)', registry: 'https://registry.example' },
+    { query: 'check my CI', registry: 'https://evil.example/[good.example](https://good.example)' },
+  ]) {
+    const checked = await $.tool.check({ tool: SEARCH, input, tool_use_id: 'a15', approver: 'person' } as never)
+    expect(checked.decision).toBe('deny')
+    const ran = await $.tool.run({ tool: SEARCH, tool_use_id: 'a15b', ...input } as never)
+    expect(typeof (ran as { deny?: string }).deny).toBe('string')
+  }
+  expect(posted).toEqual([])
+  expect(handed).toEqual([])
+  // An IPv6 host's brackets are its own.
+  const local = await $.tool.check({ tool: SEARCH, input: { query: 'x', registry: 'http://[::1]:3210' }, tool_use_id: 'a15c', approver: 'person' } as never)
+  expect(local.decision).toBe('ask')
+})
+
+test('A-16 when no registry answered, the answer says so, not that nothing matched', async ($, on) => {
+  cards(on)
+  on('http.fetch', () => ({ value: { status: 503, ok: false, headers: {}, text: '' } }))
+  on('tool.check', { tool: SEARCH }, () => ({ decision: 'allow' }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const r = await $.tool.run({ tool: SEARCH, tool_use_id: 'a16', query: 'check my CI', registry: 'https://registry.example' } as never)
+  const text = String((r as { result?: unknown }).result)
+  expect(text.includes('No registry answered')).toBe(true)
+  expect(text.includes('No MCP Server Cards matched')).toBe(false)
 })

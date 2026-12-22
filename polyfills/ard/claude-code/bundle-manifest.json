@@ -1,7 +1,7 @@
 {
   "extension": "ard",
   "host": "claude-code",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "folder": "vendor/ard",
   "files": [
     {
@@ -27,7 +27,7 @@
     {
       "from": "src/hooks/kit/host.ts",
       "to": "hooks/kit/host.ts",
-      "sha256": "030a898f1cd466ef3a35fca40f8f6702c9ea60a97159229eabbad3bab5bb4ac2"
+      "sha256": "d0b5cd1ba24dc65f6f88a43262d7f0a1fff024bd3c862bbf524b013d8ef4d7ab"
     },
     {
       "from": "src/hooks/kit/discovery.ts",
@@ -57,12 +57,12 @@
     {
       "from": "bundle/dist/scoped.js",
       "to": "dist/scoped.js",
-      "sha256": "c34e773f454cd3e4d0c616e862eb5a8bc08d117c8f9709363e791669c1080010"
+      "sha256": "4751e10e5073752c931528e8801ea0119a9cfddafed8dcf859fa1097c09feb1e"
     },
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "bf1fc64e12728b4abe6fc1d77d6cb8625ad78ec3ce5a46687e9b5863a5ccb435"
+      "sha256": "e78d2726d006073d79c42492daaad14b3104ae57a7f3f9f6169dd5ebfb9c981f"
     },
     {
       "from": "bundle/README.md",

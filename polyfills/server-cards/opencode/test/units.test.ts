@@ -79,3 +79,21 @@ test('a change is refused while what the plugin added before cannot be read: the
   await added.add('tickets', config)
   assert.deepEqual(stored, [{ ...kept, tickets: config }])
 })
+
+test('a server name that JavaScript objects inherit is free until a server has it', async () => {
+  let kept: unknown
+  const ctx = {
+    location: { directory: '/p', project: { id: 'p2' } },
+    storage: { get: async () => kept, set: async (_: string, value: unknown) => void (kept = structuredClone(value)) },
+    mcp: { list: async () => ({ data: [] }), reload: async () => {}, transform: async () => {} },
+  }
+  const added = new B.AddedServers(ctx)
+  await added.start()
+  for (const name of ['constructor', '__proto__']) {
+    assert.equal(await added.taken(name), false, name)
+    assert.equal(name in added.added, false, name)
+    await added.add(name, { type: 'remote', url: `https://${name.replaceAll('_', '')}.example/mcp` })
+    assert.equal(await added.taken(name), true, name)
+  }
+  assert.deepEqual(Object.keys(added.added), ['constructor', '__proto__'])
+})

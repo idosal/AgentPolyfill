@@ -36,8 +36,8 @@ registry: name one in the request, or set `ARD_DISCOVERY_REGISTRY`. With
 neither, a search is refused and nothing is sent. Discovery by domain sends
 nothing but plain `GET`s to that domain.
 
-ARD is a draft (v0.91) published by the ards-project on GitHub, not an MCP
-specification.
+ARD is published by the ards-project on GitHub and isn't an MCP
+specification. This plugin follows v1.0.
 
 ## Install
 
@@ -166,7 +166,8 @@ your copy to serve its own lists separately. See the [bundled copy README](bundl
 
 ## Spec and conformance
 
-ARD v0.91 (draft), as the Claude Code form follows it: the rules are in its
+ARD v1.0 at [`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca),
+as the Claude Code form follows it. The rules are in that form's
 [README](../claude-code/README.md) and tested there against the same modules;
 this form's [`docs/conformance.md`](docs/conformance.md) has each rule's
 state in OpenCode and where it is tested.

@@ -184,8 +184,8 @@ support detector. Remove this form or disable it when Pi supports ARD itself.
 
 ## Limits
 
-- ARD v0.91 is a draft outside MCP. Only MCP Server Cards are supported;
-  other resource types are ignored. Spec and schema changes require an update.
+- ARD comes from outside MCP. Only MCP Server Cards are supported; other
+  resource types are ignored. Spec and schema changes require an update.
 - Search is neither private from the chosen registry nor an endorsement of
   its results. Referrals also see the query, as the consent question says.
 - A query cannot be recalled once sent. Cancellation after sending cannot
@@ -207,8 +207,8 @@ is read, no registry is preselected, and cards never authorize anything.
 
 This form follows the same pinned revisions as the other ARD forms:
 
-- [ARD v0.91](https://github.com/ards-project/ard-spec/tree/f073b1ea9b),
-  commit `f073b1ea9b`: §5.1 domain discovery, §5.3 registry search and
+- [ARD v1.0](https://github.com/ards-project/ard-spec/tree/26273d71ca),
+  commit `26273d71ca`: §4 entries and versions, §5.1 domain discovery, §5.3 registry search and
   Appendix B error codes, for MCP Server Cards.
 - [SEP-2127](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2127-mcp-server-cards.md),
   Final; ext-server-card commit `28db12c9b4`; AI Catalog v0.9 release
@@ -218,7 +218,7 @@ This form follows the same pinned revisions as the other ARD forms:
 Each rule, how it is met on Pi and where it is tested, is in
 [`docs/conformance.md`](docs/conformance.md). The shared rules are the same
 code and tests as in the other forms, run here against the committed Pi
-bundle: ARD's 12 registry tests and the Server Cards core's 90. The Pi
+bundle: ARD's registry tests and the Server Cards core's. The Pi
 form's own tests cover the search question (the exact query and registry,
 no default registry, no UI), hidden characters, a registry's text, the
 separate add question and the Server Cards Pi adapter's checks. Tests in a

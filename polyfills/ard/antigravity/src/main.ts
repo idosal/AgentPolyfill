@@ -23,7 +23,7 @@ export * from '../../../server-cards/antigravity/src/gate'
 export { ARD_SOURCES, prepareSearch }
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.0'
+export const VERSION = '0.1.1'
 export const DISCOVER = 'ard_discover'
 export const SEARCH = 'ard_search'
 /** The plugin's MCP server as Antigravity names it: `<plugin>_<key in mcp_config.json>`. */
@@ -39,7 +39,7 @@ export function tools(session: SharedSession, defaultRegistry: string): Tool[] {
   const discoverTool: Tool = {
     name: DISCOVER,
     description:
-      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
+      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
       'Use when the person wants to connect Antigravity to a service by its domain and asks for ARD, or the AI Catalog lists nothing. Read-only: public documents from that domain and the card URLs its catalogs name.',
     inputSchema: {
       type: 'object',
@@ -114,7 +114,7 @@ export function handlers(session: SharedSession, defaultRegistry: string): Recor
 export const GATED = [SEARCH, ADD] as const
 
 export const INSTRUCTIONS =
-  "Agentic Resource Discovery (ARD v0.91 draft) for MCP servers: ard_discover reads a domain's ard.json and AI Catalog; ard_search sends a query to an ARD registry, a third party, after the person approves it in Antigravity's approval card; add_mcp_server adds a server either one showed, after the person approves that too. " +
+  "Agentic Resource Discovery (ARD v1.0) for MCP servers: ard_discover reads a domain's ard.json and AI Catalog; ard_search sends a query to an ARD registry, a third party, after the person approves it in Antigravity's approval card; add_mcp_server adds a server either one showed, after the person approves that too. " +
   "A registry's order is relevance, not trust; a result is confirmed only when its publisher's own catalog lists it."
 
 /** Stand-down (contract rule 4): nothing to detect in Antigravity yet; this setting, or disabling the plugin, turns it off. */

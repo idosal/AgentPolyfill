@@ -3,7 +3,7 @@
 This covers `ard-discovery` for Claude Code. The other forms have their own:
 [Codex](../codex/SECURITY.md), [Pi](../pi/SECURITY.md), [OpenCode](../opencode/SECURITY.md).
 
-This mod finds MCP servers through Agentic Resource Discovery (ARD v0.91): in
+This mod finds MCP servers through Agentic Resource Discovery (ARD v1.0): in
 a domain's `ard.json`, and by asking an ARD registry. A registry is a service
 someone else runs. Everything this mod finds is someone else's claim, and it
 is handed to `mcp-server-cards`, which checks it before you see it. Claude
@@ -51,18 +51,19 @@ endpoint, with a filter for Server Cards and `federation: "referrals"`.
   mode answers it. If you say no, nothing is sent.
 - **What is sent is what you were shown.** A query is refused if it is longer
   than the 300 characters the question shows, or holds control characters,
-  invisible characters (tag characters and variation selectors among them) or
-  direction marks, which could make the question read differently from what
-  is sent. A registry, named or set, is refused if it is over 200 characters
+  invisible characters (tag characters and variation selectors among them),
+  direction marks, backticks, angle brackets or square brackets, which could
+  make the question read differently from what is sent. A registry, named or set, is refused if it is over 200 characters
   or holds spaces, control characters, invisible characters, direction marks,
-  or a user name or password before its host. The address in the question is
+  the same markup, or a user name or password before its host. The address in the question is
   the one the search is sent to, with a look-alike name shown in its ASCII
   form. So the question names exactly where the search goes.
 - **A registry's own words are one line.** Its error messages, the referrals
   it names, and each result's name and description are shown on one line,
   capped, with control and invisible characters taken out. So a registry can't
   add lines of its own to the answer, or carry text you don't see. A result
-  whose identifier holds such a character is skipped.
+  whose identifier holds such a character is skipped. A referral whose address
+  holds markup or names a user before its host isn't followed.
 - **A session with nobody to ask can't search.** In `claude -p`, or a
   background loop, every search is refused and nothing is sent.
 - Only the words Claude puts in `query` are sent, with `Content-Type` and

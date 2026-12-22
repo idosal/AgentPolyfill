@@ -261,6 +261,16 @@ test('Events skips the ARD launcher, and ARD ignores Events declarations and per
   assert.deepEqual(before, readFileSync(join(f.home, 'mcp-config.json')))
 })
 
+test('a copy that Claude Code starts lists no tools and does not look for Copilot', async t => {
+  const f = fixture(t), owner = f.owner('alpha', { origins: [origin], registries: [registry] })
+  owner.choose('on')
+  assert.ok((await listed(owner.launch())).length)
+  write(f.listing, { unexpected: true })
+  const client = owner.launch(undefined, true, { CLAUDE_PLUGIN_DATA: f.home })
+  assert.deepEqual(await listed(client), [])
+  assert.equal(client.stderr(), '')
+})
+
 test('a failed installed plugin lookup explains why the tool list is empty', async t => {
   const f = fixture(t), owner = f.owner('alpha', { origins: [origin] })
   write(f.listing, { unexpected: true })

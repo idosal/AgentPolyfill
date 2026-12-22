@@ -1,11 +1,11 @@
 # Conformance: the ARD client rules, for Pi
 
 This Pi extension implements the MCP Server Card consumer side of **ARD
-v0.91**, a draft, pinned to commit `f073b1ea9b`: §5.1 (domain discovery),
-§5.3 (registry search) and Appendix B (error codes). ARD is not an MCP
+v1.0**, pinned to commit `26273d71ca`: §4 (entries and versions), §5.1 (domain
+discovery), §5.3 (registry search) and Appendix B (error codes). ARD is not an MCP
 specification. The pin is recorded in the [README](../README.md#spec-and-conformance);
-[`src/index.ts`](../src/index.ts) identifies the implementation as the v0.91
-draft and supplies its `ard.json` and `rel="ard"` discovery sources.
+[`src/index.ts`](../src/index.ts) identifies the implementation as v1.0
+and supplies its `ard.json` and `rel="ard"` discovery sources.
 
 Card checking follows SEP-2127, ext-server-card at `28db12c9b4`, and AI
 Catalog v0.9 at `19208af2f8`, as described in the
@@ -21,12 +21,13 @@ the card, catalog, cache, configuration, formatting and publisher checks
 from [`server-cards/claude-code/mod/hooks`](../../../server-cards/claude-code/mod/hooks).
 It reuses the [Server Cards Pi host and add flow](../../../server-cards/pi/src).
 
-For domain discovery, the shared code covers W-1 to W-6: both well-known
-catalogs, `rel="ard"` links, manifests without `specVersion`, exactly one
-of `url` and `data`, and deduplication by identifier. The shared discovery
-tests are D-1 D-2, D-5, D-6, D-7 and D-9. Registry tests R-1 to R-7 cover
+For domain discovery, the shared code covers W-1 to W-6 and W-8 to W-11:
+both well-known catalogs and link relations, manifests without `specVersion`,
+any media type, exactly one of `url` and `data`, deduplication by identifier,
+the latest version, and a catalog's own names. The shared discovery tests are
+D-1 D-2, D-5, D-6, D-7, D-9, D-16, D-18 and F-3. Registry tests R-1 to R-7 cover
 endpoint construction, the POST body, referrals, result selection, relevance
-ordering, errors and bounds; P-1 covers private referral addresses. Publisher
+ordering, errors and bounds; R-9 covers versions; P-1 covers private referral addresses. Publisher
 tests O-2 to O-5 and O-8 cover the catalog confirmation used for R-7 and R-8
 of the ARD rule table. Test IDs and rule IDs are separate: registry test R-7,
 for example, tests bounds, not the publisher identifier rule.
@@ -84,20 +85,21 @@ behavior. The suite does not load both forms together to test coexistence.
 
 ## Proof
 
-`npm test` in `polyfills/ard/pi` runs **140 tests**. Checked with Node.js
+`npm test` in `polyfills/ard/pi` runs **165 tests**. Checked with Node.js
 22.22.1 and Pi 1.6.0. The suite needs permission to listen on loopback. The
 count is:
 
 | Tests | Count |
 |---|---:|
-| Shared ARD registry: R-1 to R-7, P-1, L-1 to L-4 | 12 |
-| Shared Server Cards core: `card.test.ts` (14), `configure.test.ts` (26), `discover.test.ts` (35), `format.test.ts` (5), `offer.test.ts` (10) | 90 |
+| Shared ARD registry: R-1 to R-9, P-1, P-2, L-1 to L-4 | 15 |
+| Shared Server Cards core: `card.test.ts` (14), `configure.test.ts` (29), `discover.test.ts` (39), `format.test.ts` (6), `offer.test.ts` (11) | 99 |
 | Server Cards Pi adapter P-1 to P-13 and network F-1 to F-6 | 19 |
-| Pi `ard.test.ts`: A-1 to A-4, A-9 to A-12, and three registry RPC cases | 11 |
+| Pi `ard.test.ts`: A-1 to A-4, A-9 to A-13, and three registry RPC cases | 12 |
 | Pi `rpc.test.ts`: three discovery/add cases, one print/JSON case and one secret-header case | 5 |
 | Pi `lifecycle.test.ts` | 2 |
 | Pi `bundle.test.ts` | 1 |
-| Total | 140 |
+| Copies bundled in another package: `bundled.test.ts` (11) and `real-bundles.test.ts` (1) | 12 |
+| Total | 165 |
 
 There are no A-5 to A-8 tests in Pi's `ard.test.ts`. The shared tests keep
 their original IDs and names; they are not the Claude Code registration or

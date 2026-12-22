@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A demo ARD registry (Agentic Resource Discovery v0.91 §5.2, §5.3.2), for
+// A demo ARD registry (Agentic Resource Discovery v1.0 §5.2, §5.3.2), for
 // showing ard_search before a public registry serves valid Server Cards.
 //
 // It is not a real registry. At start it reads (web ingestion, §5.2) the live

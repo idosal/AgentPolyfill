@@ -226,8 +226,7 @@ The same revisions as the other forms:
 - The [AI Catalog](https://github.com/Agent-Card/ai-catalog) v0.9 at
   `19208af2f8`.
 
-The client rules table, with this form's tests, and the proof (124 tests: 90
-shared rule tests and 34 of this form's own) are in
+The client rules table, with this form's tests, and the proof are in
 [docs/conformance.md](docs/conformance.md). The MCP conformance suite has no
 Server Card scenarios.
 

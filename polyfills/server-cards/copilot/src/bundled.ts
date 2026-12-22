@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { allocate, askServerOwner, copilotHome, inventory, localLock, sharedClaims, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
+import { allocate, askServerOwner, copilotHome, inventory, localLock, sharedClaims, startedByClaudeCode, type Member } from '../../../events/copilot/src/bundle-kit/index.ts'
 import { LookupFailure, pluginListFailure, warn } from '../../../events/copilot/src/bundle-kit/diagnostics.ts'
 import { guidesSession, printSessionContext } from '../../../events/copilot/src/bundle-kit/session-context.ts'
 import { readList } from '../../../events/core/src/bundle/settings.ts'
@@ -105,6 +105,8 @@ function sessionContext() {
 }
 
 async function start() {
+  // In a plugin for both hosts, Claude Code has a copy of its own.
+  if (startedByClaudeCode()) return serve({ name: cards.marker, version, tools: [] })
   const folder = realpathSync(dirname(fileURLToPath(import.meta.url)))
   const home = copilotHome()
   const listing = () => members(home, folder)

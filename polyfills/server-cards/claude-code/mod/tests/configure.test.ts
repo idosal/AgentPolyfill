@@ -274,3 +274,22 @@ test('A-27 a variable with no value is asked for, required or not, where its {na
     expect(optional.plan.headers).toEqual([])
   }
 })
+
+test('A-28 an input named like a property every object has is an ordinary input: undefined, asked for, or given', async () => {
+  const at = (variables: Record<string, unknown>) => ({ ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/{constructor}', variables }] }) as unknown as ServerCard
+  expect(planAdd(at({}), 0, {}, undefined, 'local')).toEqual({ error: 'the URL uses {constructor}, which the card does not define' })
+  expect('missing' in planAdd(at({ constructor: {} }), 0, {}, undefined, 'local')).toBe(true)
+  const given = planAdd(at({ constructor: {} }), 0, { constructor: 'docs' }, undefined, 'local')
+  expect('plan' in given && given.plan.url).toBe('https://x.example/docs')
+  const header = { ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/', headers: [{ name: 'valueOf', isRequired: true }] }] } as unknown as ServerCard
+  expect(planAdd(header, 0, {}, undefined, 'local')).toEqual({ missing: [{ input: 'valueOf', description: undefined, choices: undefined }] })
+})
+
+test('A-29 a header that routes the connection elsewhere, or that the card sets twice, is refused: what is shown is where it connects and what is sent', async () => {
+  const withHeaders = (...names: string[]) =>
+    planAdd({ ...buildkite, remotes: [{ type: 'streamable-http', url: 'https://x.example/mcp', headers: names.map((name, i) => ({ name, value: `v${i}` })) }] } as unknown as ServerCard, 0, {}, undefined, 'local')
+  for (const name of ['Host', 'forwarded', 'X-Forwarded-Host', 'X-Original-URL', 'x-rewrite-url'])
+    expect(/would route the connection somewhere other than the URL shown/.test((withHeaders(name) as { error: string }).error)).toBe(true)
+  for (const names of [['X-A', 'X-A'], ['X-A', 'x-a']]) expect(/twice/.test((withHeaders(...names) as { error: string }).error)).toBe(true)
+  expect('plan' in withHeaders('X-A', 'X-B', 'X-Host-Region')).toBe(true)
+})

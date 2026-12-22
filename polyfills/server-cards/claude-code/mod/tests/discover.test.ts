@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { formatDiscovery } from '../hooks/format'
 import { discover as discoverWith, findCatalogLinks, isPrivateHost, parseTarget, type Deps } from '../hooks/discover'
 
 // Most tests here also read the further sources another plugin can name, as the
@@ -503,4 +504,67 @@ test('P-7 a catalog\'s card or registry URL that names a user before its host is
   expect(d.servers[0]!.errors[0]!.includes('names a user before its host')).toBe(true)
   expect(d.registries[0]!.url).toBe(undefined)
   expect(calls.some(c => c.url.includes('cards.example'))).toBe(false)
+})
+
+const CARD_TYPE = 'application/mcp-server-card+json'
+const versions = (list: { version?: string; updatedAt?: string }[]) =>
+  catalog(list.map((v, i) => ({ identifier: 'urn:air:example.com:mcp:docs', type: CARD_TYPE, url: `https://example.com/card${i}`, ...v })))
+const cardChosen = async (list: { version?: string; updatedAt?: string }[]) => {
+  const routes: Record<string, Route> = { 'https://example.com/.well-known/ai-catalog.json': { body: versions(list) } }
+  list.forEach((_, i) => (routes[`https://example.com/card${i}`] = { body: CARD }))
+  const { deps } = web(routes)
+  const d = await discover(deps, 'example.com')
+  if ('error' in d) throw new Error(d.error)
+  expect(d.servers.length).toBe(1)
+  return d.servers[0]!.cardUrl
+}
+
+test('D-16 of several versions of one entry in a catalog, the latest is used: by semantic version, else by updatedAt, else the first listed', async () => {
+  const url = (i: number) => `https://example.com/card${i}`
+  expect(await cardChosen([{ version: '2.0.0' }, { version: '2.1.0' }, { version: '1.9.9' }])).toBe(url(1))
+  expect(await cardChosen([{ version: '1.9.0' }, { version: '1.10.0' }])).toBe(url(1))
+  expect(await cardChosen([{ version: '2.0.0-rc.2' }, { version: '2.0.0-rc.10' }, { version: '2.0.0' }, { version: '2.0.0-beta' }])).toBe(url(2))
+  expect(await cardChosen([{ version: '2.0.0-rc.2' }, { version: '2.0.0-rc.10' }, { version: '2.0.0-rc' }])).toBe(url(1))
+  // One version is not a semantic version, so the dates decide, as instants.
+  expect(await cardChosen([{ version: '3.0.0', updatedAt: '2026-01-20T08:00:00Z' }, { version: 'spring', updatedAt: '2026-03-15T10:00:00+02:00' }])).toBe(url(1))
+  expect(await cardChosen([{ version: 'a', updatedAt: '2026-03-15T10:00:00+02:00' }, { version: 'b', updatedAt: '2026-03-15T09:00:00Z' }])).toBe(url(1))
+  // Nothing orders these.
+  expect(await cardChosen([{ version: 'a' }, { version: 'b', updatedAt: '2026-03-15T09:00:00Z' }])).toBe(url(0))
+  expect(await cardChosen([{ version: '1.0.0+a' }, { version: '1.0.0+b' }])).toBe(url(0))
+})
+
+test('D-17 the well-known catalog is read before a further one, whichever answers first', async () => {
+  const { deps } = web({
+    'https://example.com/.well-known/ai-catalog.json': { body: catalog([entry('urn:x', 'https://example.com/first')]) },
+    'https://example.com/.well-known/ard.json': { body: catalog([entry('urn:x', 'https://example.com/second')], null) },
+    'https://example.com/first': { body: CARD },
+    'https://example.com/second': { body: CARD },
+  })
+  const { fetch } = deps
+  deps.fetch = async (url, init) => {
+    if (url.endsWith('/ai-catalog.json')) for (let i = 0; i < 50; i++) await Promise.resolve()
+    return fetch(url, init)
+  }
+  const d = await discover(deps, 'example.com')
+  if ('error' in d) throw new Error(d.error)
+  expect(d.servers[0]!.cardUrl).toBe('https://example.com/first')
+  expect(d.servers[0]!.listedIn).toEqual(['https://example.com/.well-known/ai-catalog.json', 'https://example.com/.well-known/ard.json'])
+})
+
+test('E-2 an entry type named like a property every object has is counted', async () => {
+  const { deps } = web({ 'https://example.com/.well-known/ai-catalog.json': { body: '{"specVersion":"1.0","entries":[{"identifier":"a","type":"constructor","data":{}},{"identifier":"b","type":"__proto__","data":{}}]}' } })
+  const d = await discover(deps, 'example.com')
+  if ('error' in d) throw new Error(d.error)
+  expect(Object.entries(d.otherEntries)).toEqual([['constructor', 1], ['__proto__', 1]])
+})
+
+test('D-18 a catalog is read whatever media type it is served as, and an entry keeps the name its catalog gives it', async () => {
+  const { deps } = web({
+    'https://example.com/.well-known/ai-catalog.json': { headers: { 'content-type': 'text/plain' }, body: catalog([{ ...entry('urn:x', 'https://example.com/card'), displayName: 'The weather' }]) },
+    'https://example.com/card': { headers: { 'content-type': 'application/octet-stream' }, body: CARD },
+  })
+  const d = await discover(deps, 'example.com')
+  if ('error' in d) throw new Error(d.error)
+  expect(d.servers.map(s => [s.displayName, s.errors])).toEqual([['The weather', []]])
+  expect(formatDiscovery(d).includes('display name: The weather')).toBe(true)
 })

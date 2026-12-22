@@ -1,8 +1,8 @@
 # Conformance: the ARD client rules, for Copilot
 
 This Copilot plugin implements the MCP Server Card consumer side of **ARD
-v0.91**, a draft, pinned to commit `f073b1ea9b`: §5.1 (domain discovery),
-§5.3 (registry search) and Appendix B (error codes). ARD isn't an MCP
+v1.0**, pinned to commit `26273d71ca`: §4 (entries and versions), §5.1 (domain
+discovery), §5.3 (registry search) and Appendix B (error codes). ARD isn't an MCP
 specification. The pin is recorded in the [README](../README.md#spec-and-conformance).
 
 Card checking follows SEP-2127, ext-server-card at `28db12c9b4`, and AI
@@ -23,8 +23,8 @@ catalog, cache, configuration, formatting and publisher checks from
 
 The shared tests run against this plugin's committed
 [`plugin/dist/server.mjs`](../plugin/dist/server.mjs) ([`build.mjs`](../build.mjs)
-selects them): ARD's registry tests (R-1 to R-7, P-1, L-1 to L-4) and the
-Server Cards core's 90.
+selects them): ARD's registry tests (R-1 to R-9, P-1, P-2, L-1 to L-4) and the
+Server Cards core's.
 
 The rows below are Copilot's consent and host behaviour, and the limits that
 qualify the shared rules. Q-1 to Q-6 follow the
@@ -80,15 +80,16 @@ npm ci
 npm test
 ```
 
-`npm test` runs **124 tests**. They need loopback access.
+`npm test` runs **154 tests**. They need loopback access.
 
 | Tests | Count |
 |---|---:|
-| Shared ARD registry: R-1 to R-7, P-1, L-1 to L-4 | 12 |
-| Shared Server Cards core: `card`, `configure`, `discover`, `format`, `offer` | 90 |
+| Shared ARD registry: R-1 to R-9, P-1, P-2, L-1 to L-4 | 15 |
+| Shared Server Cards core: `card`, `configure`, `discover`, `format`, `offer` | 99 |
 | This form: A-1 to A-20 | 20 |
 | Bundle: the committed bundle is what the sources build; the installed folder | 2 |
-| Total | 124 |
+| Copies bundled in another plugin: `bundled.test.ts` | 18 |
+| Total | 154 |
 
 Checked in Copilot CLI 1.0.115, on macOS, installed from a clone of this
 repository as a marketplace: domain discovery, and search against the
@@ -104,8 +105,8 @@ Not checked:
   Server Cards form, which VS Code shows
   (the [Server Cards Copilot proof](../../../server-cards/copilot/docs/conformance.md#proof));
   the search form is the same kind of request (an MCP elicitation form).
-- An install from GitHub in 1.0.115, in the interactive TUI, or in VS Code.
-  Checked in Copilot CLI 1.0.105.
+- An install from GitHub in VS Code. In Copilot CLI 1.0.124 its server connects
+  and lists its tools.
 - A DNS check, trust manifests or signatures (ARD P-1 and R-8 above).
 - An upstream conformance pass: the MCP conformance suite has no Server Card
   or ARD scenarios.

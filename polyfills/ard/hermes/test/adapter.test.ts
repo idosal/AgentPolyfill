@@ -41,3 +41,10 @@ test('AH-4 installed bundle and shared Python modules match source', () => {
   const r = spawnSync(process.execPath, ['build.mjs', '--check'], { cwd: fileURLToPath(new URL('../..', import.meta.url)), encoding: 'utf8' })
   assert.equal(r.status, 0, r.stdout + r.stderr)
 })
+
+test('AH-5 when the registry did not answer, the answer says so, not that it found none', async () => {
+  const s = new ArdSession({ fetch: async () => ({ ok: false, status: 503, headers: {}, text: '' }), store: memoryStore(), now: Date.now })
+  const { text } = await s.runSearch(await s.prepareSearch({ query: 'find tools', registry: 'https://registry.example' }))
+  assert.match(text, /No registry answered/)
+  assert.doesNotMatch(text, /MCP servers found by/)
+})

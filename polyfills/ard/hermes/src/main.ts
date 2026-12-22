@@ -4,7 +4,7 @@ import { hasMarkup, hasUserinfo } from '../../../server-cards/claude-code/mod/ho
 import { discover } from '../../../server-cards/claude-code/mod/hooks/discover'
 import { formatOffered } from '../../../server-cards/claude-code/mod/hooks/format'
 import { readOffered } from '../../../server-cards/claude-code/mod/hooks/offer'
-import { HIDDEN, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
+import { HIDDEN, nothingFound, search, searchEndpoint } from '../../claude-code/mod/hooks/registry'
 import { originOf } from '../../claude-code/mod/hooks/urls'
 export * from '../../../server-cards/claude-code/mod/hooks/card'
 export * from '../../../server-cards/claude-code/mod/hooks/http'
@@ -14,13 +14,13 @@ export * from '../../../server-cards/claude-code/mod/hooks/configure'
 export * from '../../../server-cards/claude-code/mod/hooks/format'
 export * from '../../../server-cards/claude-code/mod/hooks/offer'
 export * from '../../../../tools/hermes/card_client'
-export { search, searchEndpoint, originOf }
-export const ARD_SOURCES = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: 'ard-discovery (ARD v0.91 draft)' }
+export { nothingFound, search, searchEndpoint, originOf }
+export const ARD_SOURCES = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: 'ard-discovery (ARD v1.0)' }
 export const TOOLS = [...cardTools('ard_discover', 'ard_add_mcp_server', 'ard_remove_mcp_server', 'Also reads /.well-known/ard.json and rel="ard". '),
   { name: 'ard_search', description: 'Search a registry the person names. Sends the exact query to that third party only after Hermes approval. No default registry is shipped. Referrals and further registries are returned as next calls requiring their own approval; order is relevance, never trust.', parameters: { type: 'object', properties: {
     query: { type: 'string', maxLength: 300 }, registry: { type: 'string', description: 'Registry base URL or domain publishing registries. Defaults to ARD_DISCOVERY_REGISTRY when set.' }, referral: { type: 'boolean', description: 'Only for a complete referral endpoint returned by this session for this query; do not append /search.' }
   }, required: ['query'] } }]
-export const INSTRUCTIONS = 'ARD v0.91 is a draft. Show discovery/search results and publisher confirmation. Registry relevance is not trust. Each ard_search goes through Hermes approval, including referrals. Add with ard_add_mcp_server, remove with ard_remove_mcp_server; these are separate from Server Cards tools. Never pass secret values.'
+export const INSTRUCTIONS = 'Show discovery/search results and publisher confirmation. Registry relevance is not trust. Each ard_search goes through Hermes approval, including referrals. Add with ard_add_mcp_server, remove with ard_remove_mcp_server; these are separate from Server Cards tools. Never pass secret values.'
 type SearchPlan = { query: string; endpoint: string; referral: boolean; additional: string[] }
 const UNSEEN = HIDDEN
 export class ArdSession extends CardSession {
@@ -70,7 +70,7 @@ export class ArdSession extends CardSession {
     for (const o of r.offered) { this.offered.delete(o.identifier); if (o.installCard) this.offered.set(o.identifier, o) }
     const lines = [`Registry search for "${p.query}". Query sent only to ${p.endpoint}. Ranking is relevance, not trust.`,
       ...s.registries.map(r => `${r.endpoint}: ${r.state}${r.note ? ` (${r.note})` : ''}`), ...s.problems,
-      formatOffered(r, `the ARD registry at ${new URL(p.endpoint).host}`).replaceAll('call add_mcp_server with', 'call ard_add_mcp_server with')]
+      s.entries.length ? formatOffered(r, `the ARD registry at ${new URL(p.endpoint).host}`).replaceAll('call add_mcp_server with', 'call ard_add_mcp_server with') : nothingFound(s)]
     if (permitted.length) lines.push('Referrals (not searched; each needs separate approval):', ...permitted.map(registry => JSON.stringify({ query: p.query, registry, referral: true })))
     if (p.additional.length) lines.push('Further catalog registries (not searched; each needs separate approval):', ...p.additional.map(ep => JSON.stringify({ query: p.query, registry: ep.replace(/\/search(?=\?|$)/, '') })))
     return { text: shownText(lines.join('\n')) }

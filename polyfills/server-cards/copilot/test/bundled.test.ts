@@ -231,6 +231,20 @@ process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\
   })
 }
 
+test('a copy that Claude Code starts lists no tools and does not look for Copilot', t => {
+  const { home } = world(t)
+  const fake = join(home, 'copilot'), called = join(home, 'called')
+  writeFileSync(fake, '#!' + process.execPath + '\nrequire("node:fs").writeFileSync(' + JSON.stringify(called) + ', "")\n', { mode: 0o700 })
+  const { COPILOT_PLUGIN_ROOT: _, ...env } = process.env
+  const result = spawnSync(process.execPath, [join(adapter, 'bundle/server.mjs'), '--bundled'], {
+    env: { ...env, HOME: home, COPILOT_HOME: home, COPILOT_CLI_PATH: fake, CLAUDE_PLUGIN_DATA: home },
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n', encoding: 'utf8', timeout: 5000,
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout).result.tools, [])
+  assert.equal(existsSync(called), false)
+})
+
 test('the MCP server sends the installed plugin lookup failure with an empty tool list', t => {
   const { home } = world(t)
   const fake = join(home, 'copilot')

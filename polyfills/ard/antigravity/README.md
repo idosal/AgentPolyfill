@@ -14,9 +14,9 @@ first in Antigravity's own approval card.
 
 [Watch Claude Code look up Buildkite and search a registry (16 s)](https://agentpolyfill.com/media/ard.mp4)
 
-ARD is a draft from outside MCP, published by the
+ARD is a spec from outside MCP, published by the
 [ards-project](https://github.com/ards-project/ard-spec) on GitHub; this
-plugin follows v0.91 (see [Spec and conformance](#spec-and-conformance)).
+plugin follows v1.0 (see [Spec and conformance](#spec-and-conformance)).
 
 Also available for [Claude Code](../claude-code/README.md) and
 [Codex](../codex/README.md). Server Cards by domain alone are in
@@ -143,15 +143,14 @@ never opens `mcp_oauth_tokens.json` or any sign-in store.
 
 ## Spec and conformance
 
-The same as the other forms: **ARD v0.91**, a draft from outside MCP
-published by the ards-project on GitHub, at
-[`f073b1ea9b`](https://github.com/ards-project/ard-spec/tree/f073b1ea9b)
-(§5.1, §5.3, Appendix B, for MCP Server Cards only), and MCP Server Cards
+The same as the other forms: **ARD v1.0**, from outside MCP, published by the
+ards-project on GitHub, at
+[`26273d71ca`](https://github.com/ards-project/ard-spec/tree/26273d71ca)
+(§4, §5.1, §5.3, Appendix B, for MCP Server Cards only), and MCP Server Cards
 (SEP-2127, Final) with the AI Catalog v0.9 for the cards it finds.
 
 [docs/conformance.md](docs/conformance.md) has this form's own client rules
-table (every ARD rule, with the test in this form's suite) and the proof (115
-tests: 102 shared rule tests and 13 of this form's own).
+table (every ARD rule, with the test in this form's suite) and the proof.
 The MCP conformance suite has no ARD scenarios.
 
 ## Development

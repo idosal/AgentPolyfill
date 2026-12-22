@@ -34,9 +34,9 @@ export { originOf }
 
 export const NAME = 'ard-discovery'
 /** The Muse Code form's own version. Kept equal to package.json and the plugin's .muse-plugin/plugin.json (test/bundle.test.ts checks). */
-export const VERSION = '0.1.1'
+export const VERSION = '0.1.2'
 export const DISCOVER = 'ard_discover'
-export const BY = 'ard-discovery (ARD v0.91 draft)'
+export const BY = 'ard-discovery (ARD v1.0)'
 /** Where ARD discovery looks, as in the Codex form: ard.json (no specVersion needed) and rel="ard" links, beside the AI Catalog. */
 export const ARD_SOURCES: DiscoverOptions = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: BY }
 
@@ -47,7 +47,7 @@ export function tools(session: Session): Tool[] {
   const discoverTool: Tool = {
     name: DISCOVER,
     description:
-      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD, a v0.91 draft): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
+      'Find the MCP servers a domain publishes through Agentic Resource Discovery (ARD v1.0): reads https://<domain>/.well-known/ard.json and rel="ard" links on the page, beside the AI Catalog (/.well-known/ai-catalog.json), fetches each MCP Server Card they list and checks it against the schema. ' +
       'Use when the person wants to connect Muse to a service by its domain and asks for ARD, or the AI Catalog lists nothing. Read-only: public documents from that domain and the card URLs its catalogs name.',
     inputSchema: {
       type: 'object',
@@ -71,7 +71,7 @@ export function tools(session: Session): Tool[] {
 }
 
 export const INSTRUCTIONS =
-  "Agentic Resource Discovery (ARD v0.91 draft) for MCP servers: ard_discover reads a domain's ard.json and AI Catalog; add_mcp_server checks a server it showed and gives the `muse mcp add` command that adds it, which the person runs themselves. " +
+  "Agentic Resource Discovery (ARD v1.0) for MCP servers: ard_discover reads a domain's ard.json and AI Catalog; add_mcp_server checks a server it showed and gives the `muse mcp add` command that adds it, which the person runs themselves. " +
   "Registry search (ard_search) is not offered in Muse: it sends the words of a request to a third party. This adapter only looks up domains the person names. " +
   "A result is the publisher's claim, not a check of the server."
 

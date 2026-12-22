@@ -310,7 +310,9 @@ rows where Codex differs.
 | D-6 | Exactly one of `url` and `data` per entry | AI Catalog (MUST) | D-5, O-1 | met |
 | D-7 | Limit nested catalogs; depth 4 is recommended | AI Catalog (SHOULD) | D-8 | met: limit 4 |
 | D-8 | Read `specVersion` first, and reject an unsupported major version with an informative error | AI Catalog, Consumer Behavior (SHOULD) | D-9 | met (see [Findings](#interoperability-notes)) |
-| D-9 | The same `identifier` names the same artifact | AI Catalog | D-6 | met |
+| D-9 | The same `identifier` names the same artifact | AI Catalog | D-6, D-17 | met: the well-known catalog's entry comes first |
+| D-10 | Several entries with one `identifier` and different `version`s are versions of one artifact | AI Catalog, Multi-Version Entries | D-16 | met: the latest is used, by semantic version, else by `updatedAt`, else the first listed |
+| D-11 | A catalog that couldn't be read isn't reported as a domain that has none | the polyfill's own | F-3, O-11 | met: the answer names what couldn't be read. A publisher whose catalog couldn't be read is reported the same way |
 | V-1 | A card conforms to the schema: the v1 `$schema` URL, a reverse-DNS `name`, `version`, a `description` of 100 characters or fewer, remotes, inputs | schema.ts and schema.json | V-1 to V-5 | met: an invalid card is refused, never repaired |
 | V-2 | `version` is one version, not a range | schema.ts, `ServerCard.version` | V-3 | met (see Findings) |
 | P-1 | Never replace a server the person has | the polyfill's own | B-8, U-4 | met. For Claude's add, a name taken in any scope is refused. The picker uses the next free name and says so |
@@ -325,10 +327,11 @@ rows where Codex differs.
 | S-4 | "Extension information that a client relies on for a security decision … MUST only be used when the Server Card was retrieved over HTTPS from the same origin as that remote's `url` …, without following a redirect to another origin" | discovery.md, Consistency with Runtime Behavior (MUST) | S-4 | met by never using it: `extensionsInfo` isn't read, shown or acted on. This is the only same-origin or redirect rule in SEP-2127 and its discovery doc; see [A domain that redirects](#a-domain-that-redirects) |
 | S-5 | Don't infer extension support from `extensionsInfo` | discovery.md (MUST NOT) | S-4 | met: never read |
 | S-6 | Cards and catalogs MUST NOT carry credentials or private endpoints | discovery.md, Information Disclosure (a MUST on publishers) | A-12, A-13, P-1, P-4 | met on the client side: a card that pre-sets a secret is refused, and so is a public card or catalog that names a local or private address |
-| I-1 | Inputs: a pre-set `value` can't be changed, `choices` limit the value, `default` fills an unset one, and required inputs are asked for, as is any other variable the URL or a sent header would be left with | schema.ts, `Input` | A-2, A-4, A-6, A-27 | met |
+| I-1 | Inputs: a pre-set `value` can't be changed, `choices` limit the value, `default` fills an unset one, and required inputs are asked for, as is any other variable the URL or a sent header would be left with | schema.ts, `Input` | A-2, A-4, A-6, A-27, A-28 | met |
 | I-2 | Handle `isSecret` values securely | schema.ts, `Input` | A-3, A-10, A-15, A-17, A-18, F-2 | met. A secret is never taken from Claude or printed. The configuration holds a `${ENV_VAR}` reference named for this card alone. A secret may not stand in the URL's host |
 | I-3 | Choose a remote by its `supportedProtocolVersions` | schema.ts, `Remote` | A-5 | met: a remote with no revision Claude Code speaks isn't added |
 | I-4 | Transport `streamable-http` or `sse` | schema.ts, `Remote.type` | A-1, A-6 | met |
+| I-5 | A header can't change where a request goes, and is sent once | the polyfill's own | A-29 | met: a remote that sets `Host`, `Forwarded`, an `X-Forwarded-*` or a like header, or the same header twice, is refused |
 
 #### Cards another plugin found
 
@@ -366,7 +369,7 @@ in this session. A URL is never taken from the conversation.
 
 ### Proof
 
-- **Per rule:** 110 tests, run with `claude plugin test mod`.
+- **Per rule:** 119 tests, run with `claude plugin test mod`.
   - They cover the official example cards (`examples/ServerCard`, valid and
     invalid) and this form's own fixtures for edge cases.
   - Nineteen of them (B-1 to B-15, U-1 to U-4) run through the plugin as
@@ -399,9 +402,9 @@ in this session. A URL is never taken from the conversation.
   candidate use `"0.9"`, and that consumers "should not assume compatibility"
   with `"1.0"`. Yet the Server Cards discovery doc's examples, and every live
   catalog found, use `"1.0"`. This client accepts majors 0 and 1.
-- **The well-known path.** ARD v0.91 makes `/.well-known/ard.json` a MUST and
-  treats `ai-catalog.json` as optional. The Server Cards discovery doc names
-  only `ai-catalog.json`. This plugin reads `ai-catalog.json`, and
+- **The well-known path.** ARD v1.0 has a client fetch both
+  `/.well-known/ai-catalog.json` and `/.well-known/ard.json`. The Server
+  Cards discovery doc names only `ai-catalog.json`. This plugin reads `ai-catalog.json`, and
   `ard-discovery` adds `ard.json`.
 - **Version ranges.** schema.ts says version ranges are rejected, but the
   generated schema.json doesn't encode that rule.

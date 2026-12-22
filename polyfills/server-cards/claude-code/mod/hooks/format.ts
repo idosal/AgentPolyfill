@@ -4,7 +4,7 @@
 
 import { plainText, type ServerCard } from './card'
 import { defaultName, host, isCompatible, previewUrl } from './configure'
-import type { Discovery, FoundServer } from './discover'
+import { unreadSources, type Discovery, type FoundServer } from './discover'
 import type { Offered } from './offer'
 
 const clean = (s: unknown, max = 300) => plainText(String(s ?? '').replace(/[\r\n\t\u2028\u2029]+/g, ' ')).slice(0, max)
@@ -32,8 +32,10 @@ const describeInputs = (card: ServerCard, i: number) => {
   return lines
 }
 
-export const formatServer = (s: FoundServer, n: number) => {
+/** `hostName`: what the host is called where a remote is not usable in it. */
+export const formatServer = (s: FoundServer, n: number, hostName = host.name) => {
   const out = [`${n}. ${clean(s.identifier, 200)}`]
+  if (s.displayName) out.push(`   display name: ${clean(s.displayName, 120)}`)
   out.push(`   card: ${clean(s.cardFrom, 300)}`)
   out.push(`   listed in: ${s.listedIn.map(u => clean(u, 300)).join(', ')}`)
   if (!s.card) {
@@ -53,7 +55,7 @@ export const formatServer = (s: FoundServer, n: number) => {
       ? ` protocol ${r.supportedProtocolVersions.map(v => clean(v, 20)).join(', ')}`
       : ''
     out.push(
-      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? '' : ` (NOT usable: ${host.name} speaks none of these versions)`}`,
+      `   remote #${i}: ${r.type} ${clean(r.url, 2048)}${versions}${isCompatible(r) ? '' : ` (NOT usable: ${hostName} speaks none of these versions)`}`,
     )
     const connects = previewUrl(c, i, s.isLocal)
     if (connects !== r.url) out.push(`      connects to: ${clean(connects, 2048)} (with its defaults)`)
@@ -63,14 +65,19 @@ export const formatServer = (s: FoundServer, n: number) => {
 }
 
 export const formatDiscovery = (d: Discovery) => {
-  const found = d.sources.filter(s => s.state === 'found')
+  const found = d.sources.filter(s => s.state === 'found' && s.kind !== 'page')
   const lines: string[] = []
   lines.push(`Discovery for ${d.origin} (MCP Server Cards, SEP-2127; AI Catalog v0.9${d.extra ? `; further sources from ${clean(d.extra, 100)}` : ''})`)
   lines.push('Sources read:')
   for (const s of d.sources)
     lines.push(`  - ${s.url} [${s.kind}]: ${s.state}${s.note ? ` (${clean(s.note, 200)})` : ''}`)
   if (!found.length) {
-    lines.push(`${d.origin} publishes no catalog, so there are no Server Cards to discover there.`)
+    const unread = unreadSources(d)
+    lines.push(
+      unread.length
+        ? `${unread.map(s => s.url).join(' and ')} could not be read, so it is not known whether ${d.origin} publishes Server Cards. Tell the person that, not that it publishes none.`
+        : `${d.origin} has no catalog at the addresses above, so no Server Cards were found there. It can still offer servers it doesn't list this way.`,
+    )
     return lines.join('\n')
   }
   const valid = d.servers.filter(s => s.card)
@@ -108,6 +115,7 @@ export const describePublisher = (o: Offered): string => {
     return `NOT CONFIRMED: ${who}'s catalog lists this identifier, but its card is refused (${p.errors.map(e => clean(e, 200)).join('; ')}); the card below is the finder's, unconfirmed`
   if (p.state === 'not-listed') return `NOT CONFIRMED: ${who} publishes a catalog, and it does not list this server`
   if (p.state === 'no-catalog') return `NOT CONFIRMED: ${who} publishes no catalog to check against`
+  if (p.state === 'unread') return `NOT CONFIRMED: ${who}'s catalog could not be read, so it is not known whether it lists this server`
   if (p.state === 'not-checked') return 'NOT CHECKED: too many servers to check against their publishers'
   return 'NOT CONFIRMED: the identifier names no publisher domain'
 }
