@@ -55,7 +55,7 @@
             "command": [
               "node",
               "{folder}/skills-bundle.mjs",
-              "--skills=0.4.2"
+              "--skills=0.4.3"
             ]
           }
         ]
@@ -74,7 +74,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/skills-prompt.mjs",
-              "--skills=0.4.2",
+              "--skills=0.4.3",
               "--prompt"
             ],
             "timeoutMs": 10000
@@ -86,7 +86,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/skills-open.mjs",
-              "--skills=0.4.2",
+              "--skills=0.4.3",
               "--open"
             ],
             "timeoutMs": 10000

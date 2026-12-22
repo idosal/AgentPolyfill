@@ -481,8 +481,9 @@ The settings, election and claim store the kits share are in
    file, and the entry the setup command writes into the plugin's manifest.
    Start from another polyfill's manifest for the same host.
    `node tools/bundle-manifest.mjs` writes each file's SHA-256, and `--check`
-   fails on a stale one. The setup command refuses a file whose bytes do not
-   match.
+   fails on a stale one, and on a version that differs between the manifest,
+   its launch arguments and a copied `version.json` or `release.json`. The
+   setup command refuses a file whose bytes do not match.
 3. **Test it** beside the adapter's other tests: its own plugin's servers
    only, a second plugin's copy, `"combine": false`, both off switches, the
    question, and the full polyfill taking over. Add `test/real-bundles.*`,

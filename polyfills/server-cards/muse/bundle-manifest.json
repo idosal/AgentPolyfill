@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/cards-bundle.mjs",
-              "--cards=0.1.2"
+              "--cards=0.1.3"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/cards-prompt.mjs",
-              "--cards=0.1.2",
+              "--cards=0.1.3",
               "--prompt"
             ],
             "timeoutMs": 10000

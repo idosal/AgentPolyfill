@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/ard-bundle.mjs",
-              "--ard=0.1.2"
+              "--ard=0.1.3"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/ard-prompt.mjs",
-              "--ard=0.1.2",
+              "--ard=0.1.3",
               "--prompt"
             ],
             "timeoutMs": 10000

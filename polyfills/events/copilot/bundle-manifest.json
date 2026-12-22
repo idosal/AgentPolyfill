@@ -17,7 +17,7 @@
     {
       "from": "dist/release.json",
       "to": "release.json",
-      "sha256": "3f8c05238cae3264e636b95ed9a46d218630110c5b28cfdc5d5236e340d7225f"
+      "sha256": "bfa8d31f2f541b9404f5164203cf93a78120ecd1dd7823e40c414e6b03908d89"
     },
     {
       "from": "LICENSE",

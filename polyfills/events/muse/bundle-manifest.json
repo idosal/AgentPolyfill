@@ -28,7 +28,7 @@
             "command": [
               "node",
               "{folder}/events-bundle.mjs",
-              "--events=0.3.3"
+              "--events=0.3.4"
             ]
           }
         ]
@@ -47,7 +47,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-prompt.mjs",
-              "--events=0.3.3",
+              "--events=0.3.4",
               "--prompt"
             ],
             "timeoutMs": 10000
@@ -59,7 +59,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-question.mjs",
-              "--events=0.3.3",
+              "--events=0.3.4",
               "--question"
             ],
             "timeoutMs": 10000
@@ -71,7 +71,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-stop.mjs",
-              "--events=0.3.3",
+              "--events=0.3.4",
               "--stop"
             ],
             "timeoutMs": 10000
@@ -83,7 +83,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/events-failure.mjs",
-              "--events=0.3.3",
+              "--events=0.3.4",
               "--failure"
             ],
             "timeoutMs": 10000
