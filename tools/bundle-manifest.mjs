@@ -4,7 +4,8 @@
 //   node tools/bundle-manifest.mjs           writes the hashes
 //   node tools/bundle-manifest.mjs --check   fails if a hash is missing or stale
 //
-// Either way it stops on a manifest whose `settings` block is not in the shape the setup command reads.
+// Either way it stops on a manifest whose `settings` block is not in the shape the setup command reads,
+// and on a Copilot marketplace that lists another version than the plugin's own.
 //
 // A plugin author's setup command (examples/plugin-with-polyfill/add-polyfill.cjs)
 // refuses a copied file whose bytes do not match its manifest entry. Run this
@@ -100,6 +101,17 @@ function checkVersion({ version, entry, files }, adapter, where) {
     if (other !== undefined && other !== version) fail(from, other)
   }
 }
+
+/** Copilot updates an installed plugin by the version its marketplace lists, so that version must be the plugin's own. */
+function checkListing(listing) {
+  if (!statSync(join(root, listing), { throwIfNoEntry: false })) return
+  for (const { name, version, source } of JSON.parse(readFileSync(join(root, listing), 'utf8')).plugins) {
+    const own = JSON.parse(readFileSync(join(root, source, 'plugin.json'), 'utf8')).version
+    if (own !== version) throw Error(`${listing}: ${name} is listed as ${version}, but its plugin.json says ${own}`)
+  }
+}
+
+checkListing('.github/plugin/marketplace.json')
 
 const stale = []
 const unpublished = new Set()

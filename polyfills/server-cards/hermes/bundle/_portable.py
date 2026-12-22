@@ -12,6 +12,7 @@ GRANTS = "Hermes could not read the package server grants in the profile config.
 REGISTRY = "Hermes could not read its portable MCP server registry, so run hermes plugins list."
 OWNERS = "Hermes could not read its portable MCP server owner registry, so run hermes plugins list."
 PACKAGES = "Hermes could not read its installed plugin inventory, so run hermes plugins list."
+TOO_OLD = "The MCP servers of installed Hermes packages are left out, because reading them needs Hermes 0.23.6 or newer."
 MANAGED = ("Hermes could not read managed config.yaml to check package server policy, "
            "so open that file and check its encoding and YAML.")
 # Independent plugin packages in the same Hermes process share stderr.
@@ -257,6 +258,7 @@ def entries(plugin_id, config, *, owner=None):
         result.update(candidates)
     except ConfigError:
         raise
-    except READ_ERRORS:
-        result.omit(reason)
+    except READ_ERRORS as error:
+        old = isinstance(error, ModuleNotFoundError) and error.name == "hermes_cli.plugin_identity"
+        result.omit(TOO_OLD if old else reason)
     return result

@@ -74,20 +74,23 @@ Other agents that read `SKILL.md` files can use the
 
 ### Server configuration
 
-For Pi, OpenCode or servers registered in code, list the development servers
-in a file inside your plugin, such as `dev.json`. Use their runtime names.
-Replace the example command with your own server command.
+Pi and OpenCode plugins register their servers in code. If your plugin also
+declares its servers for another agent, for example in the `.mcp.json` that
+Codex reads, `npx agentpolyfill add --auto` uses that list for them too, from
+version 0.2.5.
+
+If the servers appear only in code, list them in a file inside your plugin,
+such as `dev.json`, under the names you register. Replace the example command
+with your own server command.
 
 ```json
 { "mcpServers": { "jobs": { "command": "node", "args": ["jobs.mjs"] } } }
 ```
 
-Run the command for your agent. The file replaces the set of servers the CLI
-would otherwise inspect.
+Then pass the file. It replaces the servers the CLI would otherwise inspect.
 
 ```sh
-npx agentpolyfill add --auto --host pi --probe-config dev.json
-npx agentpolyfill add --auto --host opencode --probe-config dev.json
+npx agentpolyfill add --auto --probe-config dev.json
 ```
 
 For Copilot CLI or Antigravity, choose the host with `--host copilot` or

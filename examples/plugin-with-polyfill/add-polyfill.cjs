@@ -683,6 +683,13 @@ async function probePipe({ command, args, cwd, env = probeEnvironment() }, inspe
 
 // Read only this publisher's declarations. Never import an extension module
 // or follow the host's personal or project-wide configuration.
+// Plugins for these hosts register their servers in code. The same servers are
+// often declared for another host in the same folder. --auto reads them there
+// to choose families. The two lists can differ, so a borrowed one never
+// excludes a server or removes a copy.
+const IN_CODE = ['pi', 'opencode']
+const borrowed = (ctx, override) => !override && IN_CODE.includes(ctx.id) ? ctx.lender : undefined
+
 function probeEntries(ctx, override, origins) {
   const { dir, id, files, manifest, state } = ctx
   const read = file => files.json(pluginPath(dir, file)).value
@@ -712,7 +719,7 @@ function probeEntries(ctx, override, origins) {
       edit.file === file && isDeepStrictEqual(edit.path, ['mcpServers', name]) && isDeepStrictEqual(edit.value, server)))
     return bind(rows, file)
   }
-  if (id === 'pi' || id === 'opencode') return []
+  if (IN_CODE.includes(id)) return ctx.lender ? probeEntries(ctx.lender, undefined, origins) : []
   const declared = manifest.value.mcpServers
   let sources
   if (id === 'claude-code') {
@@ -751,7 +758,8 @@ function probeEntries(ctx, override, origins) {
   return entries
 }
 
-function probeLaunch({ id, dir, state }, name, server, override, sourceOnly = false) {
+function probeLaunch(ctx, name, server, override, sourceOnly = false) {
+  const { id, dir, state } = borrowed(ctx, override) ?? ctx
   if (id === 'codex' && !override) server = skillsPublisher({ dir, state }, name, server)
   if (!server || server.enabled === false || server.disabled || server.url !== undefined || server.serverUrl !== undefined ||
       server.headers || server.oauth || server.auth || server.inputs) return
@@ -1185,7 +1193,8 @@ function probeFingerprint(ctx, config, entries = probeEntries(ctx, config), inpu
   }
   // The compatibility launcher is installed after the probe. Check the original
   // publisher on refresh, but bind each runtime exclusion to the installed argv.
-  const publishers = ctx.id === 'codex' && !config ? entries.map(([name, server]) => [name, skillsPublisher(ctx, name, server)]) : entries
+  const reader = borrowed(ctx, config) ?? ctx
+  const publishers = reader.id === 'codex' && !config ? entries.map(([name, server]) => [name, skillsPublisher(reader, name, server)]) : entries
   return { sourceHash, hash: digest(JSON.stringify([ctx.id, publishers, relative])), declarations: digest(JSON.stringify(publishers)) }
 }
 
@@ -1376,7 +1385,8 @@ function canPrune(ctx, form, record, profile) {
       record.probe.config !== profile.config || !DETECTABLE.includes(form)) return false
   // A development config can stand in for a dynamically registered server.
   // Never let a partial override remove support for another declared server.
-  if (profile.config && probeEntries(ctx).some(([name]) => !profile.inventory.has(name))) return false
+  if (borrowed(ctx, profile.config)) return false
+  if (profile.config && !IN_CODE.includes(ctx.id) && probeEntries(ctx).some(([name]) => !profile.inventory.has(name))) return false
   const receipt = readReceipt(ctx, record.folder, ctx.id, form)
   if (!receipt.doc.text || !Object.keys(receipt.owned).length) return false
   if (Object.entries(receipt.owned).some(([name, hash]) =>
@@ -1413,10 +1423,12 @@ async function autoCapabilities(contexts, opts) {
       console.error(HOSTS[ctx.id].title + ': no publisher servers found. Use --auto --probe-config <file> for servers registered in code.')
       continue
     }
+    const lender = borrowed(ctx, override)
+    if (lender) console.error(`${HOSTS[ctx.id].title}: servers are registered in code here, so --auto read the ones declared for ${HOSTS[lender.id].title}.`)
     const inputs = new Map(), sources = new Map()
     profiles.set(ctx.id, {
       config: override, inputs, ...probeFingerprint(ctx, override, entries, inputs, origins, sources),
-      inventory: new Map(), recommended: new Set(), noTools: new Set(), incomplete: false
+      inventory: new Map(), recommended: new Set(), noTools: new Set(), incomplete: false, lent: !!lender
     })
     for (const [name, server] of servers) {
       const source = server && sources.get(name)
@@ -1427,7 +1439,7 @@ async function autoCapabilities(contexts, opts) {
       if (!sourceOnly && (forceProbe || !resolved)) {
         try {
           const url = httpTarget(server)
-          launch = url ? { url, owner: ctx.id, name } : probeLaunch(ctx, name, server, override)
+          launch = url ? { url, owner: (lender ?? ctx).id, name } : probeLaunch(ctx, name, server, override)
         } catch { /* Needs host configuration. */ }
       }
       // A shared manifest or several aliases can name the same process.
@@ -1463,7 +1475,7 @@ async function autoCapabilities(contexts, opts) {
         (!result ? ' (source)' : found.size > result.found.size ? ' (source and probe)' : ''))
     }
     if (result && !result.dynamic && !result.incomplete) {
-      profile.inventory.set(name, result.found)
+      if (!profile.lent) profile.inventory.set(name, result.found)
       if (id === 'codex' && !override && result.noTools && result.found.has('skills')) profile.noTools.add(name)
     } else {
       profile.incomplete = true
@@ -1600,9 +1612,10 @@ async function main(input = process.argv.slice(2)) {
   const maybe = []
   // The guide asks about a host whose file is here and does not say which host it is for.
   const unsure = []
+  const present = (id, host) => (id === 'hermes' && collection) || fs.existsSync(path.join(dir, host.manifest)) &&
+    (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
   for (const [id, host] of Object.entries(HOSTS)) {
-    const file = path.join(dir, host.manifest)
-    const found = (id === 'hermes' && collection) || fs.existsSync(file) && (!host.beside || host.beside.some(entry => fs.existsSync(path.join(dir, entry))))
+    const found = present(id, host)
     // A host an earlier run set up is known from its record, with no need to name it again.
     const known = found && fs.existsSync(statePath(id, dir))
     // A host named anywhere needs its manifest, found or not.
@@ -1648,8 +1661,19 @@ async function main(input = process.argv.slice(2)) {
     return { state, bundles, offers }
   }
   const before = new Map(selected.map(id => [id, recorded(id)]))
+  /** The host whose declared servers --auto reads for one that registers them in code. */
+  function lender(id) {
+    if (!IN_CODE.includes(id)) return
+    for (const [other, host] of Object.entries(HOSTS)) {
+      if (IN_CODE.includes(other) || !present(other, host) || (host.explicit && !named.has(other) && !fs.existsSync(statePath(other, dir)))) continue
+      try {
+        const ctx = { id: other, dir, files, manifest: readManifest(host), state: recorded(other).state }
+        if (probeEntries(ctx).length) return ctx
+      } catch { /* A run for that host reports what is wrong with its files. */ }
+    }
+  }
   if (verb === 'doctor') {
-    const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id, dir), {}), ...before.get(id) }))
+    const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id, dir), {}), ...before.get(id), lender: lender(id) }))
     return doctor(contexts, opts)
   }
   const hostSource = id => sourceFor(opts, id, before.get(id).state.ref)
@@ -1667,7 +1691,7 @@ async function main(input = process.argv.slice(2)) {
   if (mayGuide) return main([...input, '--no-input'])
 
   const sources = new Map(selected.map(id => [id, hostSource(id)]))
-  const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state }))
+  const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state, lender: lender(id) }))
   const prune = new Set()
   if (opts.auto) {
     opts.profiles = await autoCapabilities(contexts, opts)
@@ -1679,7 +1703,8 @@ async function main(input = process.argv.slice(2)) {
       for (const [form, record] of Object.entries(ctx.state.bundles ?? {})) {
         if (!record.probe?.managed || profile.recommended.has(form) || opts.picks.length) continue
         if (!canPrune(ctx, form, record, profile)) {
-          console.error(HOSTS[ctx.id].title + ': kept ' + form + ' because discovery was incomplete or the copy changed.')
+          console.error(HOSTS[ctx.id].title + ': kept ' + form + (profile.lent ? '. Its servers are registered in code, and the list --auto read can differ from them.' :
+            ' because discovery was incomplete or the copy changed.'))
         } else if (opts.prune) prune.add(ctx.id + '/' + form)
         else console.log(HOSTS[ctx.id].title + ': ' + form + ' is no longer detected. Use --auto --prune to remove it.')
       }
@@ -1890,11 +1915,13 @@ async function main(input = process.argv.slice(2)) {
       if (removing(form)) {
         if (Object.hasOwn(bundles(), form)) {
           const { folder } = bundles()[form]
-          if (removeBundle(ctx, form)) {
+          const outcome = removeBundle(ctx, form)
+          if (outcome === 'loaded') {
             lines.push(`${host.title}: ${form} is still loaded from ${folder}, so the copy stays until the step below is done.`)
           } else {
             wrappers.delete(form)
-            lines.push(`${host.title}: ${form} removed. The copy in ${folder} and its registration are gone.`, ...ctx.notes.splice(0))
+            lines.push(`${host.title}: ${form} removed. ` + (outcome === 'edited' ? `Its registration is gone. The files you changed are still in ${folder}.` :
+              `The copy in ${folder} and its registration are gone.`), ...ctx.notes.splice(0))
           }
         } else if (name && offered.has(form)) {
           await removeOffer(ctx, name, true)
@@ -2453,6 +2480,13 @@ function sourceFor(opts, id, pinned) {
 }
 
 const RECEIPT = '.add-polyfill-files.json'
+// GitHub collapses these files in diffs and leaves them out of language counts.
+// The settings in bundle.json are the author's to edit, so they stay visible.
+const ATTRIBUTES = '.gitattributes'
+const GENERATED = `# Files copied by agentpolyfill. An update replaces them. Your settings go in bundle.json.
+* linguist-generated
+bundle.json -linguist-generated
+`
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 function lfBytes(bytes) {
@@ -2565,6 +2599,20 @@ function readReceipt(ctx, folder, host, extension) {
     if (!/^[a-f0-9]{64}$/.test(hash)) throw Error(`Invalid file hash in ${doc.file}`)
   }
   return { root, doc, owned: old.files || {}, releaseFiles: new Set(strings(old.releaseFiles, 'releaseFiles')) }
+}
+
+function markGenerated(ctx, receipt, owned, keep, owner) {
+  const file = withoutLinks(receipt.root, ATTRIBUTES)
+  const current = ctx.files.entry(file).next
+  const previous = Object.hasOwn(receipt.owned, ATTRIBUTES) && receipt.owned[ATTRIBUTES]
+  const bytes = Buffer.from(GENERATED)
+  // A file the author put here stays as it is.
+  if (keep.has(ATTRIBUTES) || (current && !previous && !sameText(current, bytes))) return
+  if (ctx.files.copy(file, bytes, owner)) {
+    ctx.done.set(file, current && !matchesHash(current, previous) ? 'replaced locally changed file' : 'marks the copy as generated')
+  }
+  owned[ATTRIBUTES] = digest(bytes)
+  keep.add(ATTRIBUTES)
 }
 
 function removeObsolete(ctx, receipt, keep) {
@@ -2761,6 +2809,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
   if (size > LARGE_COPY && bundle.files.some(item => ctx.files.changed(ctx.files.entry(withoutLinks(receipt.root, item.to))))) {
     console.log(`${HOSTS[host].title}: the ${extension} copy in ${folder} takes about ${Math.round(size / 1024 / 1024)} MiB of your repository, and of what people install.`)
   }
+  markGenerated(ctx, receipt, owned, keep, host + ' ' + extension)
   removeObsolete(ctx, receipt, keep)
   receipt.doc.value = { extension, host, version, files: owned }
   if (releaseFiles.length) receipt.doc.value.releaseFiles = releaseFiles
@@ -3694,7 +3743,7 @@ function removeBundle(ctx, extension) {
   }
   if (steps.length) {
     ctx.todo.push(`${steps.join('\n')}\nThen run the same command again to remove the copy.`)
-    return true
+    return 'loaded'
   }
   if (record.hook) ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
   // Hermes reads the author's server list through the manifest beside it. One that setup
@@ -3732,7 +3781,7 @@ function removeBundle(ctx, extension) {
   }
   delete ctx.state.bundles[extension]
   ctx.bundleChanged = true
-  return false
+  return kept.length ? 'edited' : 'removed'
 }
 
 /** OpenCode gives the copy to the server plugin whose id it is told. */

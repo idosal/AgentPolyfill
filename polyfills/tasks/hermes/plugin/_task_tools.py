@@ -1,6 +1,8 @@
 """Tool schemas and consent shared by the full and bundled Hermes Tasks plugins."""
 import json
 import string
+from threading import Lock
+import time
 
 from . import _servers
 
@@ -23,6 +25,48 @@ TASK_TOOLS = (
     ("get_task_result", "Read a finished task's result as returned by the server.", _TASK),
     ("cancel_task", "Ask the user before requesting cancellation of a task started in this session.", _TASK),
 )
+
+
+class Turns:
+    """Which sessions have a turn running. Hermes queues a message sent during one, so a task notice
+    waits for its end; by then the turn may have read the result itself."""
+    LONGEST = 600  # Hermes reports no end for a turn that failed outright.
+
+    def __init__(self, running=None):
+        self._running = dict(running or {})
+        self._lock = Lock()
+
+    def began(self, key, turn_id):
+        """A session runs one turn at a time, so the newest replaces any other."""
+        if key and turn_id:
+            with self._lock:
+                self._running[key] = turn_id, time.monotonic()
+
+    def ended(self, turn_id):
+        """The session whose turn this was. A subagent's turn is none."""
+        with self._lock:
+            for key, (running, _) in self._running.items():
+                if turn_id and running == turn_id:
+                    del self._running[key]
+                    return key
+        return None
+
+    def busy(self, key):
+        with self._lock:
+            running = self._running.get(key)
+        return running is not None and time.monotonic() - running[1] < self.LONGEST
+
+    def snapshot(self):
+        with self._lock:
+            return dict(self._running)
+
+
+def tell_turn(child, busy):
+    """Lets a session's helper know that a turn began or ended. A helper that is gone needs no word."""
+    try:
+        child.request("turn", {"busy": busy}, timeout=5)
+    except Exception:  # noqa: BLE001 - the notice is only held or sent at another time
+        pass
 
 
 def task_model_handler(name, dispatch):

@@ -128,6 +128,14 @@ class Portable(unittest.TestCase):
                 self.assertEqual(stream.getvalue().splitlines(), [reason])
                 self.assertNotIn(secret, str(skipped))
 
+    def test_a_hermes_without_package_identities_is_named_as_too_old(self):
+        self.enterContext(patch.object(plugin._portable, "_reported", set()))
+        self.enterContext(patch.dict(sys.modules, {"hermes_cli.plugin_identity": None}))
+        native = {"mine": {"url": "https://example.org"}}
+        found = plugin._portable.entries("mcp-events", {"plugins": {"enabled": ["ticket-kit"]}, "mcp_servers": native})
+        self.assertEqual(found, native)
+        self.assertEqual(list(found.unavailable.values()), [plugin._portable.TOO_OLD])
+
     def test_managed_policy_and_package_diagnostics_preserve_their_scope(self):
         from hermes_cli.plugins import get_plugin_manager
         from hermes_constants import reset_hermes_home_override, set_hermes_home_override

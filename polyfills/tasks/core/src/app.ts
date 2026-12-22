@@ -24,7 +24,11 @@ const MAX_SHOWN_ARGS = 6000;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type WakeResult = { ok: true; resumed?: boolean } | { ok: false; why: string; maybe?: true; permanent?: true; unreachable?: true };
-export type WakeState = { visible?: boolean; userStarted?: boolean };
+export type WakeState = {
+    visible?: boolean; userStarted?: boolean;
+    /** For a host that queues a message sent during a turn: whether one is running. Notices wait for its end, and what it read itself is not told. */
+    busy?: boolean;
+};
 
 const toolSpecs = (names: ToolNames): readonly ToolSpec[] => [
     {
@@ -125,6 +129,8 @@ export type AppOptions = {
     /** The least time between two wakes about the same task (60 s), and the most wakes of one session in an hour (30). */
     wakeGapMs?: number;
     wakesPerHour?: number;
+    /** The longest a running turn holds notices back (10 min), for a host that says when turns run. */
+    turnMs?: number;
     /** Whether a value holds one of the secrets this process knows. */
     holdsSecret?: (v: unknown) => boolean;
 };
@@ -133,8 +139,12 @@ type Session = {
     id: string; store: TaskStore; runner?: TaskRunner; wakeVisible?: boolean; timer?: NodeJS.Timeout; announcing?: boolean; announceAgain?: boolean; owner?: ReleaseOwner;
     /** What a window that doesn't poll saw waiting to be told at its last look, and what it could not tell. */
     untold?: Set<string>; failed?: Set<string>;
+    /** Until when a turn that is running holds notices back. */
+    busyUntil?: number;
 };
 const noticeOf = (t: TaskRecord) => `${t.id}/${t.announce}`;
+/** How long a turn holds notices back when the host never says it ended. */
+const TURN_MS = 10 * 60000;
 /** How long a window that closes waits for a wake it has handed to the host. */
 const LAST_WAKE_MS = 3000;
 type ServerNote = { name: string; why: string };
@@ -404,6 +414,8 @@ export class TaskApp {
             this.#log(`[${s.id.slice(0, 8)}] ${waiting} task(s) to announce; held until the person's next turn in ${this.host}'s own app`);
             return;
         }
+        const turnLeft = (s.busyUntil ?? 0) - Date.now();
+        if (turnLeft > 0) return this.#announceSoon(s, turnLeft + 50);
         const release = claimTelling(s.store.dir);
         if (!release) return this.#announceSoon(s); // another window is waking it: what is left then is told next
         const telling = this.#tell(s).finally(release);
@@ -478,10 +490,15 @@ export class TaskApp {
         if (!(this.#o.sessionId ?? SESSION_ID).test(thread) || !this.active) return;
         const s = this.session(thread);
         if (state.visible !== undefined) s.wakeVisible = state.visible;
-        if (state.userStarted) {
-            s.failed = undefined;
-            this.#announceSoon(s);
+        if (state.userStarted) s.failed = undefined;
+        const ended = state.busy === false && s.busyUntil !== undefined;
+        if (state.busy !== undefined) s.busyUntil = state.busy ? Date.now() + (this.#o.turnMs ?? TURN_MS) : undefined;
+        if (ended) {
+            // The look that was set for the turn's latest end comes now.
+            clearTimeout(s.timer);
+            s.timer = undefined;
         }
+        if (state.userStarted || ended) this.#announceSoon(s);
     }
 
     async call(name: string, args: Json, ctx: CallContext, thread: string | undefined): Promise<ToolAnswer> {
@@ -608,7 +625,7 @@ export class TaskApp {
         const answer = await ctx.ask(message, choiceSchema(ctx.revision, [['start', 'Start it'], ['no', 'Do not start it']]), 'start');
         if (!this.active || ctx.signal?.aborted) return { text: 'The task was not started because the call was cancelled.' };
         if ('unavailable' in answer) return { text: `The task was not started: the user could not be asked (${answer.unavailable}).`, isError: true };
-        if (answer.action !== 'accept' || answer.content?.decision !== 'start') return { text: 'The user chose not to start the task. Nothing was sent to the server.' };
+        if (answer.action !== 'accept' || answer.content?.decision !== 'start') return { text: 'The user chose not to start the task. Nothing was sent to the server. Go on without it, and do not ask again unless the user brings it up.' };
 
         const permitted = () => this.active && !ctx.signal?.aborted && conn.connected && this.conns.get(server) === conn &&
             this.#o.serverAllowed?.(server, conn.cfg) !== false && this.#toolAllowed(server, conn.cfg, tool, ctx);

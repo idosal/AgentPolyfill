@@ -336,6 +336,44 @@ class BundledTasks(unittest.TestCase):
         self.assertIn("/alpha-tasks input", text)
         self.assertEqual(alpha.inject_message.call_args.kwargs, {"role": "user", "session_key": "session-A"})
 
+    def test_a_notice_waits_for_the_turn_to_end(self):
+        alpha = self.owner("alpha")
+        self.jobs(alpha)
+        self.profile["plugins"]["entries"] = {"alpha/runtime": {"allow_gateway_injection": True}}
+        alpha.ask_choice.return_value = "Approve"
+
+        def hook(name, **turn):
+            for handler in list(alpha.hooks[name]):
+                handler(**turn)
+
+        def settled(task):
+            for _ in range(200):
+                if "waiting for input" in self.command(alpha, "get " + task):
+                    return
+                time.sleep(.05)
+            self.fail("The task did not ask its question: " + self.command(alpha, "get " + task))
+
+        # The helper starts during this turn and is told of it.
+        hook("pre_llm_call", session_id="chat", turn_id="turn-1")
+        task = re.search(r"t-[0-9a-f]{6}", self.command(alpha, "start jobs ask {}"))[0]
+        settled(task)
+        hook("on_session_end", session_id="chat", turn_id="subagent-turn")
+        time.sleep(1.5)
+        alpha.inject_message.assert_not_called()
+        hook("on_session_end", session_id="chat", turn_id="turn-1")
+        for _ in range(60):
+            if alpha.inject_message.called:
+                break
+            time.sleep(.05)
+        self.assertIn(task, alpha.inject_message.call_args.args[0])
+        # A running helper is told of the next one, and a subagent's turn is not the session's.
+        alpha.inject_message.reset_mock()
+        hook("pre_llm_call", session_id="chat", turn_id="turn-2")
+        hook("pre_llm_call", session_id="chat", turn_id="subagent-turn", parent_session_id="chat")
+        self.assertTrue(self.service(alpha).turns.busy("chat"))
+        hook("on_session_end", session_id="chat", turn_id="turn-2")
+        self.assertFalse(self.service(alpha).turns.busy("chat"))
+
     def test_a_result_the_chat_has_read_needs_no_wake(self):
         alpha = self.owner("alpha")
         self.jobs(alpha)

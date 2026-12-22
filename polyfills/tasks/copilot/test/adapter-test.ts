@@ -53,6 +53,9 @@ test('Copilot declines without a call and routes an accepted task and its answer
         const call = requests().find((request) => request.method === 'tools/call');
         assert.deepEqual(call?.params.arguments, task.arguments);
         assert.match(questions.join('\n'), /exact payload/);
+        // The review breaks its lines between words.
+        const read = questions.map((question) => question.split('\n').slice(1).join(' ')).join(' ').split(/\s+/).join(' ');
+        assert.match(read, /calls this tool itself, on a connection of its own, so GitHub Copilot's own approval for jobs's tools doesn't apply to it: this question takes its place\./);
         const until = Date.now() + 8000;
         while (!wakes.length && Date.now() < until) await delay(100);
         assert.equal(wakes[0]?.source, 'automation-mcp-tasks');

@@ -1,7 +1,7 @@
 {
   "extension": "tasks",
   "host": "hermes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "mcp/lib/tasks",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/__init__.py",
       "to": "__init__.py",
-      "sha256": "f10b3c5985ea1bb35d315be8a470017f75b48b57b4b40047d24de4accaeae2ba"
+      "sha256": "d01cf23b994903bece4330cfd69d83235fca3257a472caf980993c3c38e2a658"
     },
     {
       "from": "bundle/_bundle_kit.py",
@@ -32,7 +32,7 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "plugin/_servers.py",
@@ -42,12 +42,12 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "02ff394840ad1f75f8e0ff498f81dd4acfbaced6a3b2d112481234d5f84afb84"
+      "sha256": "02a7110d11c0ef0c22d46568e31563027d7f37c0ea3411aabdf2b5f1b847bf64"
     },
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "2e988d3defce8adb461581617bd4d02e7cf29734e86df9124756e534a39f1e17"
+      "sha256": "84a2b3421f08c41c591a10397501252ae8f902649358c1071a98a7637c63a375"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

@@ -1,12 +1,12 @@
 {
   "extension": "server-cards",
   "host": "copilot",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "folder": "lib/server-cards",
   "files": [
-    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "f64f1129f55871f7fbaf3b3b56c790d39154390759bef7d86b4df7101b380572" },
-    { "from": "bundle/choice.mjs", "to": "choice.mjs", "sha256": "2ebb0301597bd203bb18e86b91702317739bccc3354d0d710c41aac446cfdd7a" },
-    { "from": "bundle/release.json", "to": "release.json", "sha256": "38a6ed357907d2acd7423ef7ca65f171c673f24b41d459c35e8dab59f94c0828" },
+    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "47a5b13968e5212351a8748b235480867baa6ef1fe3f8ad7dd6661e504f82fa3" },
+    { "from": "bundle/choice.mjs", "to": "choice.mjs", "sha256": "f15a1a7fb38b2b0d4acb75d4ab361c6d2931f17569141ccb22593535c3d0544f" },
+    { "from": "bundle/release.json", "to": "release.json", "sha256": "3dd89ff9a9960388314545af2ab21b108d0dcb2bef8b57118e4a8f1face29713" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "b3a05ca5ed0dcf0b5d1bfc36e55f29557a5e11e7a15faea5335f96b9940d9eec" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "473b745e858d6c4196ad764a4591759b6972b163b150e9883e8349f9e8a586b2" }

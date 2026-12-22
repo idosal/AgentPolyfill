@@ -1,4 +1,10 @@
 name: mcp-files
-version: "0.2.2"
+version: "0.2.3"
 description: Experimental. Send local files to MCP tools and save their downloads with your approval in Hermes.
 author: AgentPolyfill
+provides_tools:
+  - list_file_servers
+  - describe_file_tool
+  - call_file_tool
+provides_hooks:
+  - pre_llm_call

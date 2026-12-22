@@ -34,7 +34,7 @@ export { originOf }
 
 export const NAME = 'ard-discovery'
 /** The Muse Code form's own version. Kept equal to package.json and the plugin's .muse-plugin/plugin.json (test/bundle.test.ts checks). */
-export const VERSION = '0.1.3'
+export const VERSION = '0.1.4'
 export const DISCOVER = 'ard_discover'
 export const BY = 'ard-discovery (ARD v1.0)'
 /** Where ARD discovery looks, as in the Codex form: ard.json (no specVersion needed) and rel="ard" links, beside the AI Catalog. */

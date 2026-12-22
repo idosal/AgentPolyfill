@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { pages } from '../../core/src/pages.ts';
 import { copilotHome, sessionServers, type DiscoveryRpc } from '../../../events/copilot/src/copilot-config.ts';
 import { isThePersons, sendWake, type Sender } from '../../../events/copilot/src/waker.ts';
 import { TaskApp, TOOLS } from '../../core/src/app.ts';
@@ -21,7 +22,7 @@ export type Join = (options: {
     hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> };
     tools?: { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> }[];
 }) => Promise<Session>;
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export function result(answer: ToolAnswer) {
@@ -59,13 +60,12 @@ export function ask(session: Session, signal: AbortSignal): AskForm {
             }
             // Copilot's terminal can clip long prompts. Review the complete question in pages
             // before the Start or Accept choice appears.
-            const lines = message.split('\n').flatMap((line) => line.match(/.{1,52}/gu) ?? ['']);
-            const pages = Math.ceil(lines.length / 5);
-            for (let page = 0; page < pages; page++) {
-                const last = page === pages - 1;
+            const review = pages(message, 52, 5);
+            for (const [page, text] of review.entries()) {
+                const last = page === review.length - 1;
                 const positive = last ? (kind === 'start' ? 'Start it' : 'Accept') : 'Continue review';
                 const answer = await elicit({
-                    message: `MCP Tasks (${page + 1}/${pages})\n${lines.slice(page * 5, page * 5 + 5).join('\n')}`,
+                    message: `MCP Tasks (${page + 1}/${review.length})\n${text}`,
                     requestedSchema: { type: 'object', properties: { decision: { type: 'string', enum: ['Decline', positive] } }, required: ['decision'] }
                 });
                 if (answer.action !== 'accept') return answer;

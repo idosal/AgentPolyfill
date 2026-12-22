@@ -430,6 +430,32 @@ test('where one window starts all tasks of a session, a notice it cannot tell is
     assert.equal(new TaskStore(o.base, session).get('t-aaaaaa')?.announced, 'finished');
 });
 
+test('a notice waits for the running turn to end, and what the turn read itself is not told', async t => {
+    const session = newThread(), wakes: string[] = [];
+    const { app } = connected(t, {}, { batchMs: 10, wakeGapMs: 0, turnMs: 400, wake: async (_thread, text) => { wakes.push(text); return { ok: true }; } });
+    const { store } = app.session(session);
+    app.noteTurn(session, { visible: true, userStarted: true, busy: true });
+    store.add(finished('t-aaaaaa'));
+    store.add(finished('t-bbbbbb'));
+    app.noteTurn(session, { userStarted: true });
+    await pause(80);
+    assert.deepEqual(wakes, [], 'the turn is running');
+    (await app.call('get_task_result', { task: 't-aaaaaa' }, ctx, session)).delivered!();
+    app.noteTurn(session, { busy: false });
+    await pause(80);
+    assert.equal(wakes.length, 1);
+    assert.match(wakes[0]!, /t-bbbbbb/);
+    assert.doesNotMatch(wakes[0]!, /t-aaaaaa/);
+    // A host that never says the turn ended holds nothing back for good.
+    app.noteTurn(session, { busy: true });
+    store.add(finished('t-cccccc'));
+    app.noteTurn(session, { userStarted: true });
+    await pause(150);
+    assert.equal(wakes.length, 1);
+    await pause(500);
+    assert.equal(wakes.length, 2);
+});
+
 const asking = (id: string, keys: string[]): TaskRecord => {
     const now = new Date().toISOString();
     const question = { method: 'elicitation/create', params: { message: 'Name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } };

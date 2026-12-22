@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "hermes",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "folder": "mcp/lib/skills",
   "files": [
     {
@@ -42,12 +42,12 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "1cfd8ea3457a15528883808a219f87b61e8f25d840a1cb1e9715e34231ebd161"
+      "sha256": "07436e0aa835beb137df2627ac83b03236514aff170d643a4e3f65253e24aff7"
     },
     {
       "from": "plugin/dist/words.json",
@@ -57,7 +57,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "e69c968ec3bde4675b5cae4614284c3937924af7c1e149cc84324eca09adce3f"
+      "sha256": "08e1344bdd0b11aa4f191c9adc2c9ba02b67415acf87dc4159e24b746e0a6ddc"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

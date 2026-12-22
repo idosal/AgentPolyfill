@@ -1,7 +1,7 @@
 {
   "extension": "events",
   "host": "hermes",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "folder": "mcp/lib/events",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "plugin/__init__.py",
       "to": "__init__.py",
-      "sha256": "d9a0e8f38d2335af4b51ffee6db9a856d880b7c9e3cd64c8f6d6d25727a5ae07"
+      "sha256": "78800effa159e49050748448efe0916d34bf0c76dd9ec995d13683590d917792"
     },
     {
       "from": "plugin/_helper.py",
@@ -22,7 +22,7 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "plugin/_servers.py",
@@ -52,12 +52,12 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "a14662baa4343b6c05baad532bb825b7b6773fff5dbd92acf3fc7b5a36469532"
+      "sha256": "95200b7f06e6ac736df747d501023b706a0d51a0a10f4bfe03c28a5163a0d13c"
     },
     {
       "from": "plugin/dist/words.json",
       "to": "dist/words.json",
-      "sha256": "7f5300f840ec0c5fcb6a990561810d6813106107bab0181a61b329cf84527c48"
+      "sha256": "d84641b2e3324551f8f23830cfed982a32669586da4e8e62112a4b30e49cfea0"
     },
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",

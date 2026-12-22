@@ -27,7 +27,7 @@ const bridge = new Bridge(async (method, params) => {
             ...(BUNDLED_TASKS ? { identity: {
                 displayName: String(params.command), toolNames: params.toolNames as Identity['toolNames'], storeBase: String(params.base)
             } } : {}),
-            clientInfo: { name: BUNDLED_TASKS ? String(params.command) : 'mcp-tasks-hermes', version: '0.2.2' },
+            clientInfo: { name: BUNDLED_TASKS ? String(params.command) : 'mcp-tasks-hermes', version: '0.2.3' },
             holdsSecret: value => secrets.holds(value),
             serverAllowed: (name, cfg) => table.servers[name] === cfg,
             wake: async (target, text) => target === thread && await bridge.request('wake', { text }) === true
@@ -35,7 +35,11 @@ const bridge = new Bridge(async (method, params) => {
         });
         // A bundled session helper claims only its own thread in the group's shared store.
         if (!BUNDLED_TASKS) app.resumeAll();
-        app.noteTurn(thread, { visible: true, userStarted: true });
+        app.noteTurn(thread, { visible: true, userStarted: true, busy: params.busy === true });
+        return {};
+    }
+    if (method === 'turn' && app) {
+        app.noteTurn(thread, { busy: params.busy === true });
         return {};
     }
     if (method !== 'call' || !app) throw Error('Unexpected Hermes Tasks request');

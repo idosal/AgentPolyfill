@@ -3,7 +3,7 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AskForm } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
-import { pages } from '../../core/src/pages.ts';
+import { pages } from '../../../tasks/core/src/pages.ts';
 
 export { pages };
 

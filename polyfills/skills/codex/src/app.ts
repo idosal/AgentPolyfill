@@ -488,7 +488,7 @@ export class App {
             if ('unavailable' in answer) throw new LocalError(`the skill is not loaded: the user could not be asked (${answer.unavailable}). A skill the user approves once in an interactive Codex session loads without the question afterwards, while it is unchanged`);
             if (answer.decision !== 'load') {
                 this.#log(`${server}: ${uri} not approved`);
-                throw new LocalError(`the user did not approve loading the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}, so it is not loaded and nothing of it is used (in codex exec, and with the approval policy "never", Codex declines every such question: a skill approved once in an interactive session loads without asking afterwards)`);
+                throw new LocalError(`the user did not approve loading the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}, so it is not loaded and nothing of it is used. Go on without it, and do not ask again unless the user brings it up (in codex exec, and with the approval policy "never", Codex declines every such question: a skill approved once in an interactive session loads without asking afterwards)`);
             }
         }
         this.#refuseDisabled(server, entry.uri);
@@ -496,8 +496,8 @@ export class App {
         // where they were shown the text first, that text.
         const loaded = await host.load(server, uri, { expect: hash, shown });
         if (approval && asked && !store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
-        this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked ? '' : ' (approved earlier)'}`);
-        return { text: loadedText(loaded, { asked }, this.identity) };
+        this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked || ctx.expect ? '' : ' (approved earlier)'}`);
+        return { text: loadedText(loaded, { asked: ctx.expect ? undefined : asked }, this.identity) };
     }
 
     #nameOf(host: SkillsHost, server: string, skillUri: string): string {

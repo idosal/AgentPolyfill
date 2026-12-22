@@ -114,7 +114,7 @@ async function handle(method: string, p: Json) {
         const files = entry.resources === 'dynamic' ? [] : entry.resources;
         const outer = app.catalog.listed(server).find(l => rootOf(entry.uri)?.startsWith(rootOf(l.entry.uri) + '/'));
         const message = questionText({server, entry, files: files.length, bytes: files.reduce((sum, f) => sum + f.size, 0),
-            nestedIn: outer?.entry.frontmatter.name, changed: store.wasApproved(server, entry.uri)})
+            nestedIn: outer?.entry.frontmatter.name, changed: store.changedSince({server, fingerprint: fingerprintOf(conn.cfg), uri: entry.uri, hash})})
             .replace('your usual Codex approvals', 'your usual Hermes approvals');
         const digest = createHash('sha256').update(JSON.stringify([source, fingerprintOf(conn.cfg), entry.uri,
             hash ?? randomBytes(16).toString('hex')])).digest('hex');

@@ -2408,6 +2408,55 @@ test('a refresh reports the locally changed payload it replaces', () => {
   assert.equal(p.read('lib/events/helper.js'), 'process.exitCode = 0\n')
 })
 
+test('a copy is marked as generated, and the mark leaves with it', () => {
+  const p = plugin(ownerFiles.codex)
+  const start = p.read('.mcp.json')
+  const args = ['--from', bundleSource().source, 'events']
+  const mark = join(p.dir, 'lib/events/.gitattributes')
+  assert.match(ok(p.run(...args)), /\.gitattributes: marks the copy as generated/)
+  assert.ok(!existsSync(join(p.dir, '.gitattributes')))
+  spawnSync('git', ['init', '-q'], { cwd: p.dir })
+  const attribute = file => spawnSync('git', ['check-attr', 'linguist-generated', file], { cwd: p.dir, encoding: 'utf8' }).stdout.trim().split(': ').at(-1)
+  assert.equal(attribute('lib/events/helper.js'), 'set')
+  assert.equal(attribute('lib/events/bundle.json'), 'unset')
+  assert.equal(attribute('.mcp.json'), 'unspecified')
+  again(p, ...args)
+  // A copy from before the mark gets one on its next update.
+  const receipt = p.json('lib/events/.add-polyfill-files.json')
+  delete receipt.files['.gitattributes']
+  write(join(p.dir, 'lib/events/.add-polyfill-files.json'), receipt)
+  rmSync(mark)
+  assert.match(ok(p.run(...args)), /marks the copy as generated/)
+  rmSync(join(p.dir, '.git'), { recursive: true })
+  mkdirSync(join(p.root, '.git'))
+  ok(p.run('--from', REPO, '--remove', 'events'))
+  assert.deepEqual(JSON.parse(p.read('.mcp.json')), JSON.parse(start))
+  assert.ok(!existsSync(join(p.dir, 'lib')))
+  assert.ok(!existsSync(join(p.dir, '.codex-plugin/.add-polyfill.json')))
+})
+
+test("an author's own .gitattributes in the copy's folder is kept", () => {
+  const p = plugin({ ...ownerFiles.codex, 'lib/events/.gitattributes': '* text=auto\n' })
+  const args = ['--from', bundleSource().source, 'events']
+  ok(p.run(...args))
+  assert.equal(p.read('lib/events/.gitattributes'), '* text=auto\n')
+  ok(p.run('--from', REPO, '--remove', 'events'))
+  assert.equal(p.read('lib/events/.gitattributes'), '* text=auto\n')
+})
+
+test('removing an edited copy says which files stay', () => {
+  const p = plugin(ownerFiles.codex)
+  ok(p.run('--from', bundleSource().source, 'events'))
+  write(join(p.dir, 'lib/events/helper.js'), 'local change\n')
+  const ran = p.run('--from', REPO, '--remove', 'events')
+  const output = ok(ran) + ran.stderr
+  assert.match(output, /Its registration is gone\. The files you changed are still in lib\/events/)
+  assert.match(output, /left in place: helper\.js/)
+  assert.doesNotMatch(output, /The copy in lib\/events and its registration are gone/)
+  assert.equal(p.read('lib/events/helper.js'), 'local change\n')
+  assert.deepEqual(readdirSync(join(p.dir, 'lib/events')), ['helper.js'])
+})
+
 test('a bundle keeps its list position when an author appends an item', () => {
   const p = plugin(ownerFiles.pi)
   const args = ['--from', smallBundle('pi').source, 'events']
@@ -4879,6 +4928,52 @@ for (const [host, files] of Object.entries(ownerFiles)) {
   })
 }
 
+for (const host of ['pi', 'opencode']) {
+  test(host + ' --auto reads the servers the plugin declares for another host, once for both', () => {
+    const log = join(scratch, 'shared-' + host)
+    const p = plugin({ ...ownerFiles[host], [codex]: manifest, '.mcp.json': mcp({ feed: autoServer('events', log), clock: autoServer('empty') }) })
+    const args = [...autoArgs, '--host', host + ',codex']
+    const ran = p.run(...args)
+    assert.match(ok(ran), new RegExp({ pi: 'Pi', opencode: 'OpenCode' }[host] + ' / feed: events'))
+    assert.match(ran.stderr, /registered in code here, so --auto read the ones declared for Codex/)
+    assert.doesNotMatch(ran.stderr, /no publisher servers/)
+    assert.equal(read(log).match(/^server\/discover$/gm).length, 1)
+    // Servers registered in code can differ from the borrowed list, so it rules none out.
+    const { folder } = json(join(REPO, 'polyfills/events', host, 'bundle-manifest.json'))
+    assert.equal(p.existing(join(folder, 'bundle.json'))?.skipServers, undefined)
+    // The helper that setup registered for Codex is not one of the author's servers.
+    assert.ok(Object.keys(p.json('.mcp.json').mcpServers).length > 2)
+    const refresh = p.run(...args, '--check')
+    assert.match(ok(refresh), /Everything matches/)
+    const plain = p.run('--from', REPO, '--check')
+    assert.match(ok(plain), /Everything matches/)
+    assert.doesNotMatch(plain.stdout + plain.stderr, /changed since --auto/)
+    write(join(p.dir, '.mcp.json'), { mcpServers: { ...p.json('.mcp.json').mcpServers, later: autoServer('empty') } })
+    const stale = ok(p.run('--from', REPO, '--host', host, '--check'))
+    assert.match(stale, /MCP servers changed since --auto/)
+    assert.doesNotMatch(stale, /--probe-config/)
+  })
+}
+
+test('a borrowed server list never removes a copy, and a development file replaces it', () => {
+  const files = { ...ownerFiles.pi, [claude]: manifest, '.mcp.json': mcp({ feed: autoServer('events') }), 'dev.json': mcp({ clock: autoServer('empty') }) }
+  const { folder } = json(join(REPO, 'polyfills/events/pi/bundle-manifest.json'))
+  const args = [...autoArgs, '--host', 'pi']
+  const p = plugin(files)
+  const ran = p.run(...args)
+  assert.match(ok(ran), /events bundled/)
+  assert.match(ran.stderr, /declared for Claude Code/)
+  write(join(p.dir, '.mcp.json'), mcp({ feed: autoServer('empty') }))
+  const pruned = p.run(...args, '--prune')
+  ok(pruned)
+  assert.match(pruned.stderr, /Pi: kept events/)
+  assert.ok(existsSync(join(p.dir, folder)))
+  const other = plugin(files)
+  const dev = other.run(...args, '--probe-config', 'dev.json')
+  assert.match(ok(dev), /No matching extensions to add/)
+  assert.doesNotMatch(dev.stdout + dev.stderr, /feed|declared for/)
+})
+
 test('a capability inventory chooses the smallest bundle, restricts probes and restores owner hooks', () => {
   const hook = { hooks: [{ type: 'command', command: 'echo original' }] }
   const p = plugin({ [codex]: { ...manifest, mcpServers: './.mcp.json' }, '.mcp.json': mcp({ clock: stdio, weather: stdio }),
@@ -5575,4 +5670,14 @@ test('the size of a large copy is printed before it is written, and the guide gi
   const others = [...sizes].filter(([name]) => !name.startsWith('apps@')).map(([, size]) => size)
   near(Math.min(...others), Number(low))
   near(Math.max(...others) / 1024, Number(high))
+})
+
+test("the Cursor sample's server speaks the revision it is asked for", () => {
+  // Cursor's command line refuses a server that answers with a revision it does not know.
+  const ask = protocolVersion => JSON.parse(spawnSync(process.execPath, [join(EXAMPLES, 'cursor/publisher.mjs')], {
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } }) + '\n', encoding: 'utf8',
+  }).stdout).result.protocolVersion
+  assert.equal(ask('2025-06-18'), '2025-06-18')
+  assert.equal(ask('2025-11-25'), '2025-11-25')
+  assert.equal(ask('2099-01-01'), '2025-11-25')
 })

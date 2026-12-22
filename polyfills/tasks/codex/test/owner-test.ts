@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { claimSessionOwner } from '../../core/src/owner.ts';
+import { claimSessionOwner, withStoreLock } from '../../core/src/owner.ts';
 import { TaskStore } from '../../core/src/store.ts';
 
 const ownerModule = new URL('../../core/src/owner.ts', import.meta.url).href;
@@ -99,6 +100,34 @@ test('migration observes a live legacy PID and leaves an unidentified legacy rec
         assert.throws(() => writeFileSync(owner, String(process.pid), { flag: 'wx' }), { code: 'EEXIST' });
         release();
     } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('a window that keeps missing the lock waits for it, and a missing folder does not hold it up', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tasks-store-'));
+    const lock = join(dir, 'store.v1');
+    const rename = fs.renameSync;
+    let misses = 0;
+    // Another window wins the lock and lets go of it before this one looks, twenty times.
+    fs.renameSync = (from, to) => {
+        if (to === lock && misses < 20) {
+            misses++;
+            throw Object.assign(new Error('taken'), { code: 'ENOTEMPTY' });
+        }
+        rename(from, to);
+    };
+    syncBuiltinESMExports();
+    try {
+        assert.equal(withStoreLock(dir, () => readdirSync(lock).length), 1);
+        assert.equal(misses, 20);
+        const began = Date.now();
+        assert.equal(withStoreLock(join(dir, 'missing'), () => 'ran'), 'ran');
+        assert.ok(Date.now() - began < 1000);
+        assert.deepEqual(readdirSync(dir), []);
+    } finally {
+        fs.renameSync = rename;
+        syncBuiltinESMExports();
         rmSync(dir, { recursive: true, force: true });
     }
 });

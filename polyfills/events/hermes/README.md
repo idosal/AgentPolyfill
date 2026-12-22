@@ -251,7 +251,9 @@ To stop: "Stop watching the demo button."
    (once, for this session, always, or deny) wherever the session is, the
    terminal, Desktop or a chat app, and fails closed where nobody can answer.
    The question shows the whole watch (server, event type, every filter, the
-   note), and "always" covers that exact watch only. Where Hermes approves
+   note), and "always" covers that exact watch only. A watch that can't be made
+   (an unknown server or event type, or a bad `maxAgeMs`) is refused with the
+   reason, and you aren't asked. Where Hermes approves
    without asking (`--yolo`, a session's `/yolo`, `hermes -z`, `approvals.mode: off`), no
    watch starts: Hermes would answer the question itself, and a watch starts
    turns later by itself, so it needs your own yes. Stopping one still goes

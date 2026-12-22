@@ -57,6 +57,24 @@ describe('capability and discovery', () => {
     });
 });
 
+describe('before the person is asked', () => {
+    test('a watch that cannot be made is known by its server and event type, and one that can is not held up', async () => {
+        const w = world();
+        const h = await startHelper(w, {}, { servers: { ...w.servers, gone: { command: 'false', args: [] } } });
+        try {
+            const check = async (args: Record<string, unknown>) => (await h.request('check', { arguments: args })).refused;
+            assert.equal(await check({ server: 'tickets', event: 'ticket.created' }), null);
+            assert.match(String(await check({ server: 'tickets', event: 'ticket.lost' })), /no event type by that name\. It has: .*ticket\.created/);
+            assert.match(String(await check({ server: 'nope', event: 'ticket.created' })), /No MCP server by that name offers events\. Known: tickets$/);
+            assert.match(String(await check({ server: 'gone', event: 'ticket.created' })), /"gone" is unavailable \(/);
+            assert.match(String(await check({ server: 'tickets' })), /"event" must be text/);
+            assert.ok(!w.fixtureMethods().some((m) => /^events\/(poll|stream|subscribe)$/.test(m)), 'looking starts nothing');
+        } finally {
+            await h.stop();
+        }
+    });
+});
+
 describe('push and poll', () => {
     test('PUSH-1, STATE-1, DEDUP-1: a watch opens one events/stream; each new event is stored once and its session is woken once', async () => {
         const w = world();

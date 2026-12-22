@@ -7,7 +7,7 @@
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "edc2e554251704ab048b44fb3b02e46682ce5a2a2cc3f265bb6c8da829309ed8"
+      "sha256": "0a1c78072ef2ee1eb2d22a9bd934af278f1f19fd7ec66b1bc2f25b585de8a790"
     },
     {
       "from": "LICENSE",

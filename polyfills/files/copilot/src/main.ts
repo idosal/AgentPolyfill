@@ -8,7 +8,7 @@ import type { AskForm, ToolAnswer } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, instructionsFor, PLUGIN, TOOLS, type TargetMemory } from '../../core/src/app.ts';
-import { pages } from '../../core/src/pages.ts';
+import { pages } from '../../../tasks/core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
 // The portable build supplies the name in Copilot's form and fallback text.
@@ -32,7 +32,7 @@ export async function sessionCwd(session: Session) {
 export type Tool = { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> };
 export type Join = (options: { hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> }; tools?: Tool[] }) => Promise<Session>;
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 /** What keeps the model from calling the server's own tool as well. */
 export const GUIDELINE =
     "To get the user a file from an MCP server (an export, a download, a report or document to keep), call list_file_servers before any tool of that server. If it names the server, use call_file_tool and not the server's own tool: each call runs the tool, so calling both runs it twice. Do not use call_file_tool to answer a question from a server's data.";

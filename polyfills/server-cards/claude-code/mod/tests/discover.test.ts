@@ -60,6 +60,8 @@ test('T-1 target: a domain, a page URL, HTTPS only except localhost', async () =
   expect('error' in parseTarget('http://example.com')).toBe(true)
   expect(parseTarget('http://localhost:8787')).toEqual({ origin: 'http://localhost:8787', page: 'http://localhost:8787/', isLocal: true })
   expect('error' in parseTarget('intranet')).toBe(true)
+  expect(parseTarget('http://example.com/mcp')).toEqual({ error: 'http://example.com: discovery uses HTTPS (plain HTTP only for localhost).' })
+  expect(parseTarget('mcp://example.com/mcp')).toEqual({ error: 'mcp://: discovery uses HTTPS (plain HTTP only for localhost).' })
 })
 
 test('D-1 D-2 reads ai-catalog.json (MCP discovery SHOULD) and a further catalog a caller names (ard.json, as ard-discovery does)', async () => {

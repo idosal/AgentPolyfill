@@ -36,7 +36,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         case 'resources/list': reply.result = catalog({ resources: [] }); break;
         case 'resources/templates/list': reply.result = catalog({ resourceTemplates: [] }); break;
         case 'resources/read':
-            if (params.uri === uri || params.uri === app.uri) reply.result = complete({ contents: [params.uri === uri ? { uri, text } : app] });
+            if (params.uri === uri || params.uri === app.uri) reply.result = catalog({ contents: [params.uri === uri ? { uri, text } : app] });
             else reply.error = { code: -32002, message: 'Unknown resource' };
             break;
         case 'skills/list': reply.result = catalog({ skills: [skill] }); break;

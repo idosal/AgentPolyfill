@@ -92,6 +92,9 @@ The slash command uses the same tasks and session IDs.
    Running `/mcp-tasks list` also reattaches the session. Recovery also
    requires the upstream server to retain the task across connections.
 
+While a turn is running, a notice waits for it to end, for ten minutes at most.
+Results the agent read during the turn are not announced.
+
 A server can ask for input before it creates a task. Ask for such a task in the chat,
 because `/mcp-tasks start` can't show that question.
 

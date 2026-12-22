@@ -415,7 +415,7 @@ export class FilesApp {
         const answer = await ctx.ask(message, choiceSchema(ctx.revision, [['call', 'Approve this file call'], ['no', 'Do not call it']]), 'start');
         if ('unavailable' in answer) return no(`The user could not be asked (${answer.unavailable}).`);
         if ('waiting' in answer) return { text: `${answer.waiting}\n\nThe tool was not called yet.` };
-        if (answer.action !== 'accept' || answer.content?.decision !== 'call') return { text: 'The user chose not to call the tool. The tool was not called.' };
+        if (answer.action !== 'accept' || answer.content?.decision !== 'call') return { text: 'The user chose not to call the tool. The tool was not called. Go on without it, and do not ask again unless the user brings it up.' };
         const signal = ctx.signal ? AbortSignal.any([ctx.signal, this.#stop.signal]) : this.#stop.signal;
         if (!this.active || signal.aborted) return cancelled;
         // The person may have taken their time: what was true before the question has to be true now.

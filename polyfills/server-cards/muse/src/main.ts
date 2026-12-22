@@ -28,7 +28,7 @@ export * from './muse'
 
 export const NAME = 'mcp-server-cards'
 /** The Muse Code form's own version. Kept equal to package.json and the plugin's .muse-plugin/plugin.json (test/bundle.test.ts checks). */
-export const VERSION = '0.1.3'
+export const VERSION = '0.1.4'
 export const DISCOVER = 'discover_mcp_servers'
 
 export const DISCOVER_DESCRIPTION =

@@ -263,6 +263,30 @@ class Runtime:
         except Exception:  # noqa: BLE001
             return None
 
+    def refused(self, args: dict) -> Optional[str]:
+        """Why this watch can't be made whatever the user answers, or None. Looked at before the
+        question. What isn't known in time doesn't hold up the question: the call itself reports it."""
+        age = args.get("maxAgeMs", 1)
+        whole = isinstance(age, int) and not isinstance(age, bool) or isinstance(age, float) and age.is_integer()
+        if not whole or age <= 0:
+            return '"maxAgeMs" must be a positive whole number'
+        try:
+            servers, skipped = self.wanted()
+        except Exception:  # noqa: BLE001
+            return None
+        server = args.get("server")
+        if not isinstance(server, str) or server not in servers:
+            why = skipped.get(server) if isinstance(server, str) else None
+            return (f"This plugin can't use that server ({why})" if why else
+                    f"This plugin has no MCP server by that name. It can use: {', '.join(servers) or 'none'}")
+        helper = self.helper
+        if helper is None or helper.closed:
+            return None
+        try:
+            return (helper.request("check", {"arguments": args}, timeout=8) or {}).get("refused")
+        except Exception:  # noqa: BLE001
+            return None
+
     def asked(self, key: str, rule: str) -> None:
         with self._lock:
             now = time.monotonic()
@@ -356,6 +380,9 @@ def approval(rt, tool_name=None, args=None, **kwargs):
             return {"action": "block", "message": (f"The subscription isn't started because {bypass}. "
                                                    "Use an interactive session with approvals on and without "
                                                    "--yolo, /yolo or hermes -z.")}
+        refused = rt.refused(a)
+        if refused:
+            return {"action": "block", "message": f"{refused}. The user wasn't asked, and nothing was started."}
     try:
         message = _describe(tool_name, a)
     except ValueError as exc:

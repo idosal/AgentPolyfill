@@ -340,7 +340,7 @@ var parseTarget = (input) => {
     return { error: `"${raw}" is not a domain or URL.` };
   }
   if (!isAllowedUrl(u))
-    return { error: `${u.origin}: discovery uses HTTPS (plain HTTP only for localhost).` };
+    return { error: `${u.origin === "null" ? u.protocol + "//" : u.origin}: discovery uses HTTPS (plain HTTP only for localhost).` };
   const h = bare(u.hostname);
   if (!h.includes(".") && !h.includes(":") && !isLoopback(h))
     return { error: `"${u.hostname}" is not a full domain name.` };

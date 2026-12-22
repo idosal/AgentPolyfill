@@ -1,13 +1,13 @@
 {
   "extension": "ard",
   "host": "opencode",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "folder": "vendor/ard",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "7bda9abdd89f7d9db7b6d68308f4cb3bc293b4a57d03024bd86b560d8cd26273" },
-    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "0a1dbb2723df9fba252f9908ae2d0e9be33d0a2478f36367f47c1a6c0e36a5d0" },
+    { "from": "bundle/bundled.mjs", "to": "bundled.mjs", "sha256": "0ff3202b56d66ae5e38bc412e508f397297d0063c8a48e72c8b7d8a70cb75e9e" },
     { "from": "bundle/terminal.mjs", "to": "terminal.mjs", "sha256": "b7500c204d45fa7c521a89194fbbdeab475ec28be84c5c1572b8f77aa2333f42" },
-    { "from": "bundle/version.json", "to": "version.json", "sha256": "5c65d4dcac1ef0334eeda38e05a0327e7e81ba4ab4a853273cc1d4f396635ace" },
+    { "from": "bundle/version.json", "to": "version.json", "sha256": "b7f7d78fad05d1276ba5816224a4dc72c9191d1cdc3f54042469c1d1655147cf" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "ea814ab31fb5bff4adab43ea32a0e33d3f2b5d0e0b534c78538f39233cb5287f" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" }
   ],
