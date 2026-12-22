@@ -5576,3 +5576,13 @@ test('the size of a large copy is printed before it is written, and the guide gi
   near(Math.min(...others), Number(low))
   near(Math.max(...others) / 1024, Number(high))
 })
+
+test("the Cursor sample's server speaks the revision it is asked for", () => {
+  // Cursor's command line refuses a server that answers with a revision it does not know.
+  const ask = protocolVersion => JSON.parse(spawnSync(process.execPath, [join(EXAMPLES, 'cursor/publisher.mjs')], {
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion } }) + '\n', encoding: 'utf8',
+  }).stdout).result.protocolVersion
+  assert.equal(ask('2025-06-18'), '2025-06-18')
+  assert.equal(ask('2025-11-25'), '2025-11-25')
+  assert.equal(ask('2099-01-01'), '2025-11-25')
+})

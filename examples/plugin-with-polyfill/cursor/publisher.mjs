@@ -22,7 +22,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (id === undefined) continue
     let result
     switch (method) {
-        case 'initialize': result = { protocolVersion: '2025-11-25', serverInfo, capabilities }; break
+        case 'initialize': result = { protocolVersion: params?.protocolVersion === '2025-06-18' ? '2025-06-18' : '2025-11-25', serverInfo, capabilities }; break
         case 'ping': result = {}; break
         case 'server/discover': result = catalog({ supportedVersions: ['2026-07-28'], capabilities }); break
         case 'tools/list': result = catalog({ tools }); break
