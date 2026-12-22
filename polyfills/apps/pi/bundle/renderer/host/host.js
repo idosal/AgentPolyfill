@@ -22972,7 +22972,7 @@ container holding the app. Specify either width or maxWidth, and either height o
   window.__callViewTool = async (name, args2) => {
     if (!ready || !bridge?.getAppCapabilities()?.tools)
       throw Error("The view has no tools.");
-    return bridge.callTool({ name, arguments: args2 }, { timeout: 15000 });
+    return bridge.callTool({ name, arguments: args2 }, { timeout: 240000 });
   };
   window.__teardown = async () => {
     if (!ready)

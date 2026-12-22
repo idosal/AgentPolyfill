@@ -73,12 +73,12 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
     const viewId = randomUUID();
     // Each request has 20 seconds, except opening the view: it starts Chrome,
     // which can take longer on a cold machine, and the startup timer bounds it.
-    async function post(route, body, { startup = false } = {}) {
+    async function post(route, body, { startup = false, limit = 20000 } = {}) {
         signal.throwIfAborted();
         const { url, token } = await ready.promise;
         const response = await fetch(url + route, {
             method: 'POST', headers: { 'content-type': 'application/json', 'x-mcp-apps-cli-token': token },
-            body: JSON.stringify({ viewId, ...body }), signal: startup ? signal : AbortSignal.any([signal, AbortSignal.timeout(20000)])
+            body: JSON.stringify({ viewId, ...body }), signal: startup ? signal : AbortSignal.any([signal, AbortSignal.timeout(limit)])
         });
         const answer = await response.json();
         if (!response.ok || !answer.ok) throw new Error(answer.error ?? 'Renderer request failed');
@@ -151,6 +151,8 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
             queued = next.catch(() => {});
             return next;
         }
+        // The tool can wait for the user to approve a request it makes. Input and resizing continue meanwhile.
+        const callViewTool = (name, args) => queued.then(() => post('/pi/view-tool', {name, args}, {limit:250000}));
         if (!openingResult && native.outcome) {
             void native.outcome.then(outcome => {
                 if (signal?.aborted || !native.current()) return;
@@ -161,7 +163,7 @@ export async function openRenderer({ helper = defaultHelper(), nodeExecutable = 
         const unsubscribe = native.subscribe?.(kind => { void enqueue('/pi/change', {kind}).catch(() => {}); }, close);
         if (unsubscribe) void closed.promise.then(unsubscribe);
         return { close, controls: () => enqueue('/controls', {}), focus: control => enqueue('/focus-control', {control}), viewTools: () => enqueue('/pi/view-tools', {}),
-            callViewTool: (name, args) => enqueue('/pi/view-tool', {name, args}), closed: closed.promise, input: event => enqueue('/input', { event }),
+            callViewTool, closed: closed.promise, input: event => enqueue('/input', { event }),
             theme: theme => enqueue('/theme', {theme}),
             resize: (cols, maxRows, display) => enqueue('/resize', { cols, maxRows, display }) };
     }

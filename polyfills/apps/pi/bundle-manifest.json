@@ -12,12 +12,12 @@
     {
       "from": "bundle/bundled.js",
       "to": "bundled.js",
-      "sha256": "6da4537651392dbc5670295ebeb3ad0b2973e1c91a90167b630aff1bb1ca614d"
+      "sha256": "9f33db8e040b6086c5c00b81ada82dfb582239d20fda8fc0145a7b0fa3f4fd68"
     },
     {
       "from": "bundle/renderer/helper.mjs",
       "to": "renderer/helper.mjs",
-      "sha256": "d4a9041a5f71c8ef37a067c32a670a8614ae71d45b6c1f54639edf37b8ad5008"
+      "sha256": "1268d09b47898dd0fdaaa3896ab05d17b3974179180f7206feb42700d85fede3"
     },
     {
       "from": "bundle/renderer/cell-frame.mjs",
@@ -77,7 +77,7 @@
     {
       "from": "bundle/renderer/host/host.js",
       "to": "renderer/host/host.js",
-      "sha256": "770df8c958128a7332afc957cf56a88b48a1172f46a1434c21ea23e6bff82c0f"
+      "sha256": "590d0ab53dc2304ca929194414a0d487601e6791902121f9a95f452eec4e6f0b"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

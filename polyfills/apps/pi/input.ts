@@ -13,3 +13,14 @@ export function terminalInput(data: string): {text:string} | {key:string} | unde
     const text = decoded ?? data;
     if (text && !/[\x00-\x1f\x7f-\x9f]/.test(text)) return {text};
 }
+
+/** Name a key from Pi's parser as the renderer expects it. */
+export function rendererKey(name: string) {
+    const parts = name.split('+');
+    const base = parts.pop() || '+';
+    if (base === 'clear') return; // The keypad's 5 with Num Lock off. The renderer would type the word.
+    const shift = parts.includes('shift');
+    const key = base === 'enter' ? 'return' : base === 'space' ? ' ' : base === 'pageUp' || base === 'pageDown' ? base.toLowerCase()
+        : shift && /^[a-z]$/.test(base) ? base.toUpperCase() : base;
+    return {kind:'key', key, shift, ctrl:parts.includes('ctrl'), meta:parts.includes('alt')};
+}

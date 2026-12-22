@@ -3253,6 +3253,8 @@ const server = http.createServer((req, res) => {
     return;
   }
   let body = "";
+  // A character can be split between two chunks.
+  req.setEncoding("utf8");
   req.on("data", (chunk) => (body += chunk));
   req.on("end", async () => {
     const route = routes[req.url ?? ""];

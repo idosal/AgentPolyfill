@@ -399,7 +399,8 @@ window.__viewTools = async () => {
 };
 window.__callViewTool = async (name, args) => {
   if (!ready || !bridge?.getAppCapabilities()?.tools) throw Error("The view has no tools.");
-  return bridge.callTool({name, arguments:args}, {timeout:15000});
+  // The tool can ask for approval, so this includes the time the person takes to answer.
+  return bridge.callTool({name, arguments:args}, {timeout:240000});
 };
 
 window.__teardown = async () => {
