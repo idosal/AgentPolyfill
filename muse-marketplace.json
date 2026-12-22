@@ -4,13 +4,13 @@
   "plugins": [
     {
       "name": "ard-discovery",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "install": {
         "transport": "local-path",
         "source": "polyfills/ard/codex/plugin"
       },
       "integrity": {
-        "digest": "sha256:9f983ec8dec1b6fdd68cc8e49534d35e850cebd956be95f3cbcbbe67e3529310"
+        "digest": "sha256:cf79905e5991e57af6205ddb4fa902dac360f53ccd8084560d147937abafbac0"
       },
       "availability": {
         "status": "available"
@@ -18,13 +18,13 @@
     },
     {
       "name": "mcp-server-cards",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "install": {
         "transport": "local-path",
         "source": "polyfills/server-cards/codex/plugin"
       },
       "integrity": {
-        "digest": "sha256:732371ca2442f4f5bf97efcc679ce94e0da27e3de1350ba69ab75ca8340cfd6c"
+        "digest": "sha256:00ecf7949fc8c78622444490f99be31484e60e0e34295726eda0614523192981"
       },
       "availability": {
         "status": "available"
@@ -74,13 +74,13 @@
     },
     {
       "name": "mcp-files",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "install": {
         "transport": "local-path",
         "source": "polyfills/files/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:09415ac18b8fb6648dbc562c83b07359ffb44ae3cf382627d17bd116f50bb95f"
+        "digest": "sha256:ffce00f812aebc1bf97cfc6f2ac10795a28cd24d58bf66ebd3d4ce4882078c14"
       },
       "availability": {
         "status": "available"
