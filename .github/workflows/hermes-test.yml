@@ -168,6 +168,13 @@ jobs:
         run: pipx install uv==0.11.16
       - name: Hermes, from its release tag
         run: tools/hermes/setup.sh
+      - name: Hermes's own check of each plugin
+        env:
+          HERMES_HOME: ${{ runner.temp }}/hermes-validate
+        run: |
+          for plugin in polyfills/*/hermes/plugin; do
+            tools/hermes/.hermes-test/venv/bin/hermes plugins validate "$plugin"
+          done
       - name: The forms, in Hermes
         env:
           HERMES_PYTHON: ${{ github.workspace }}/tools/hermes/.hermes-test/venv/bin/python

@@ -2,6 +2,14 @@ name: mcp-tasks
 version: "0.2.2"
 description: Run MCP tasks from chat or /mcp-tasks in the originating Hermes session.
 author: AgentPolyfill
+provides_tools:
+  - list_task_servers
+  - start_task
+  - get_task
+  - get_task_result
+  - list_tasks
+  - cancel_task
+  - provide_task_input
 provides_hooks:
   - pre_llm_call
   - on_session_open
