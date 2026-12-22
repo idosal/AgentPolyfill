@@ -45,13 +45,20 @@ export async function allowTool(
   // The rules first, every time: a deny rule is the person's own decision,
   // whatever the setting, and outranks a grant made earlier this session.
   let checked = true
-  const verdict = await $.tool
+  let verdict: { decision: string; reason?: string; rule?: string } = await $.tool
     .check({ tool: permissionTool(view.server, name), input: args })
     .catch((error: unknown) => {
       checked = false
       $.ui.log(`mcp-apps-cli: no permission check for ${plainText(key)}${appOnly ? ' (app-only)' : ''}: ${String(error)}`, { to: 'debug' })
       return { decision: 'ask' as const, reason: undefined }
     })
+  // Claude Code calls an app-only tool denied because it isn't for the model,
+  // whatever the person's rules say (2.1.341 and before know no such tool).
+  // An app's call is no call of the model's, so this is no verdict either.
+  if (appOnly && notForModel(verdict)) {
+    checked = false
+    verdict = { decision: 'ask', reason: undefined }
+  }
   if (verdict.decision === 'deny') {
     return { allow: false, reason: verdict.reason ?? `${name} is denied by your permission rules` }
   }
@@ -62,6 +69,11 @@ export async function allowTool(
   const turn = state.asking.then(() => askPerson($, view, name, args, key, epoch))
   state.asking = turn.catch(() => {})
   return turn
+}
+
+/** Claude Code's answer for any tool only apps may call. A rule of the person's names its `rule`. */
+function notForModel({ decision, reason, rule }: { decision: string; reason?: string; rule?: string }) {
+  return decision === 'deny' && rule === undefined && /\bis for its server's app, not for the model\b/.test(reason ?? '')
 }
 
 async function askPerson(

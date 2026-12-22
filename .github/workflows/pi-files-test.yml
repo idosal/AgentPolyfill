@@ -83,7 +83,7 @@ jobs:
       - name: Follow one task through Tasks, Files and Apps in Pi
         working-directory: .
         run: |
-          for d in tasks/pi apps/pi; do npm ci --prefix "polyfills/$d" --ignore-scripts --no-audit --no-fund; done
+          for d in events/core tasks/pi apps/pi; do npm ci --prefix "polyfills/$d" --ignore-scripts --no-audit --no-fund; done
           node --test --no-warnings examples/plugin-with-polyfill/test/pi-workflow.test.mjs
 
   interop:
