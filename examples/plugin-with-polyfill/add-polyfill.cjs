@@ -1976,10 +1976,12 @@ async function main(input = process.argv.slice(2)) {
     const waitingLines = []
     if (prepareWrappers) {
       for (const [form, record] of wrappers) {
-        const before = todo.length
+        const count = () => todo.length + [...(ctx.wraps?.values() ?? [])].flat().length
+        const before = count()
         applyBundleEntry(ctx, record.wrapperEntry, record, previousLists)
-        if (todo.length > before && formLines.has(form)) waitingLines.push(formLines.get(form))
+        if (count() > before && formLines.has(form)) waitingLines.push(formLines.get(form))
       }
+      wrapSteps(ctx)
     }
     for (const name of names) {
       lines.push(skipped ? `${host.title}: ${name} skipped. ${skipped}` :
@@ -3489,14 +3491,42 @@ function importsOf(ctx, target) {
   return found.sort((a, b) => (a.file > b.file) - (a.file < b.file))
 }
 
+/** A line with one call replaced by the call's first argument, when another call is left in it. */
+function withoutCall(line, name) {
+  const start = new RegExp('(?<![\\w$])' + escaped(name) + '\\s*\\(').exec(line)
+  if (!start) return
+  const open = start.index + start[0].length
+  let depth = 0, quote, comma
+  for (let at = open; at < line.length; at++) {
+    const char = line[at]
+    if (quote) {
+      if (char === '\\') at++
+      else if (char === quote) quote = undefined
+    } else if (/['"`]/.test(char)) quote = char
+    else if (/[([{]/.test(char)) depth++
+    else if (char === ',' && !depth) comma ??= at
+    else if (/[)\]}]/.test(char) && depth-- === 0) {
+      const rest = line.slice(0, start.index) + line.slice(open, comma ?? at).trim() + line.slice(at + 1)
+      return /[\w$]\s*\(/.test(rest) ? rest : undefined
+    }
+  }
+}
+
 /** The lines to take out of one of those files: the import, and the calls to what it imports. */
 function importLines({ file, text, spec }) {
   const imported = [...text.matchAll(new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*['"\`]${escaped(spec)}`, 'g'))]
   const names = imported.flatMap(match => match[1].split(',')).map(name => name.trim().split(/\s+as\s+/).at(-1)).filter(Boolean)
   const calls = names.map(name => new RegExp('(?<![\\w$])' + escaped(name) + '\\s*\\('))
-  const lines = text.split(/\r?\n/).filter(line => line.includes(spec) || calls.some(call => call.test(line)))
-  return `In ${shown(file)}, remove ${lines.length > 1 ? 'these lines' : 'this line'}:\n\n` +
-    lines.map(line => '    ' + (line.trim().length > 200 ? line.trim().slice(0, 200) + '…' : line.trim())).join('\n') + '\n'
+  const print = line => '    ' + (line.trim().length > 200 ? line.trim().slice(0, 200) + '…' : line.trim()) + '\n'
+  const lines = [], changed = []
+  for (const line of text.split(/\r?\n/)) {
+    const called = names.find((_, index) => calls[index].test(line))
+    // Another copy's call around the same export stays.
+    const rest = called && !line.includes(spec) ? withoutCall(line, called) : undefined
+    if (rest) changed.push(`Change this line:\n\n${print(line)}\nto:\n\n${print(rest)}`)
+    else if (called || line.includes(spec)) lines.push(line)
+  }
+  return `In ${shown(file)}, remove ${lines.length > 1 ? 'these lines' : 'this line'}:\n\n` + lines.map(print).join('') + changed.map(text => '\n' + text).join('')
 }
 
 function wrapModules(ctx, edits, entry) {
@@ -3526,7 +3556,9 @@ function wrapModules(ctx, edits, entry) {
       for (const candidate of paths) {
         const ownerFile = destination(ctx, candidate)
         const from = JSON.stringify(relative(path.dirname(ownerFile), module))
-        ctx.todo.push(`If OpenCode loads ${candidate} for export ${key}, name its previous default export original and use these lines:\n\n    import { ${factory} as wrap } from ${from}\n    export default wrap(original, ${JSON.stringify(entry.argument)})`)
+        const step = [candidate, key].join('\0')
+        ctx.wraps ??= new Map()
+        ctx.wraps.set(step, [...(ctx.wraps.get(step) ?? []), { candidate, key, factory, from, argument: JSON.stringify(entry.argument) }])
       }
       continue
     }
@@ -3541,6 +3573,19 @@ function wrapModules(ctx, edits, entry) {
     writeEntry(ctx, edits, item.file, body)
     declare(['exports', key], './' + item.file)
   }
+}
+
+/** One step for each module of the author's that has to wrap its own export, whatever the number of copies. */
+function wrapSteps(ctx) {
+  for (const calls of ctx.wraps?.values() ?? []) {
+    const { candidate, key } = calls[0]
+    const names = new Set(calls.map(call => call.factory))
+    const value = calls.reduce((inner, call) => `${call.factory}(${inner}, ${call.argument})`, 'original')
+    ctx.todo.push(`If OpenCode loads ${candidate} for export ${key}, give its present default export the name original, or another name that is free, and use these lines:\n\n` +
+      calls.map(call => `    import { ${call.factory} } from ${call.from}\n`).join('') + `    export default ${value}` +
+      (names.size === calls.length ? '' : '\n\nGive each import a name of its own.'))
+  }
+  delete ctx.wraps
 }
 
 function migrateBundle(ctx) {
@@ -3568,7 +3613,7 @@ function deactivateBundle(ctx, extension) {
   const used = ctx.id === 'opencode' ? importsOf(ctx, receipt.root) : []
   undoEntry(ctx, record)
   if (used.length) {
-    ctx.todo.push(`Your plugin still loads the ${extension} copy. ${used.map(importLines).join('\n')}\nExport your plugin as the default again. Then delete ${record.folder}.`)
+    ctx.todo.push(`Your plugin still loads the ${extension} copy. ${used.map(importLines).join('\n')}\nYour plugin stays the default export of its file. Then delete ${record.folder}.`)
   } else if (manualHook || record.manual) {
     ctx.todo.push(`Remove the manual registration for ${extension} from your module. Its copy remains at ${record.folder}.`)
   } else {
@@ -3602,7 +3647,7 @@ function forgetBundle(ctx, extension, record) {
     ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
   }
   const used = ctx.id === 'opencode' ? importsOf(ctx, withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder'))) : []
-  if (used.length) ctx.todo.push(`Your plugin still imports the deleted copy.\n${used.map(importLines).join('\n')}\nThen export your plugin as the default again.`)
+  if (used.length) ctx.todo.push(`Your plugin still imports the deleted copy.\n${used.map(importLines).join('\n')}\nYour plugin stays the default export of its file.`)
   undoEntry(ctx, record)
   delete ctx.state.bundles[extension]
   ctx.bundleChanged = true
@@ -3645,7 +3690,7 @@ function removeBundle(ctx, extension) {
   if (ctx.id === 'opencode') {
     const used = importsOf(ctx, receipt.root)
     steps.push(...used.map(importLines))
-    if (used.length) steps.push('Export your plugin as the default again, and build again if one of these files is built from another.')
+    if (used.length) steps.push('Your plugin stays the default export of its file. Build again if one of these files is built from another.')
   }
   if (steps.length) {
     ctx.todo.push(`${steps.join('\n')}\nThen run the same command again to remove the copy.`)

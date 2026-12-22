@@ -5373,6 +5373,36 @@ test('an OpenCode copy stays while a module of the author\'s imports it', () => 
   assert.match(ok(gone.run(...from, '--remove', 'events')), /Your plugin still imports the deleted copy\.\nIn dist\/index\.js, remove these lines/)
 })
 
+test('two OpenCode copies are wrapped by one set of lines, and leave one at a time', () => {
+  const own = `export default { id: '${manifest.name}', server: async () => ({}) }\n`
+  const p = plugin({ 'package.json': { ...manifest, type: 'module', exports: { '.': { import: './dist/index.js' } } }, 'dist/index.js': own })
+  const from = ['--from', REPO, '--host', 'opencode']
+  const load = () => spawnSync(process.execPath, ['--input-type=module', '-e',
+    'const { default: plugin } = await import("./dist/index.js"); console.log(plugin.id, typeof plugin.server)'], { cwd: p.dir, encoding: 'utf8' })
+  const follow = lines => write(join(p.dir, 'dist/index.js'), own.replace('export default', 'const original =') + lines)
+  const added = ok(p.run(...from, 'events', 'skills'))
+  const steps = [...added.matchAll(/use these lines:\n\n((?: {4}.*\n)+)/g)].map(match => match[1].replaceAll('    ', ''))
+  assert.equal(steps.length, 1, added)
+  assert.equal(steps[0].match(/^export default /gm).length, 1)
+  assert.equal(added.match(/It starts working once the step below is done\./g).length, 2, added)
+  follow(steps[0])
+  assert.equal(load().stdout, `${manifest.name} function\n`, load().stderr)
+  assert.doesNotMatch(ok(p.run(...from)), /Left for you|step below/)
+  // Taking one out keeps the other's call.
+  for (const name of ['events', 'skills']) {
+    const waiting = ok(p.run(...from, '--remove', name))
+    const gone = waiting.match(/remove (?:this line|these lines):\n\n((?: {4}.*\n)+)/)[1].split('\n').map(line => line.trim()).filter(Boolean)
+    let text = readFileSync(join(p.dir, 'dist/index.js'), 'utf8')
+    for (const line of gone) text = text.replace(line + '\n', line.startsWith('export default') ? 'export default original\n' : '')
+    const change = waiting.match(/Change this line:\n\n {4}(.*)\n\nto:\n\n {4}(.*)\n/)
+    assert.equal(Boolean(change), name === 'events', waiting)
+    if (change) text = text.replace(change[1], change[2])
+    write(join(p.dir, 'dist/index.js'), text)
+    assert.match(ok(p.run(...from, '--remove', name)), new RegExp(name + ' removed\\.'))
+    assert.equal(load().stdout, `${manifest.name} function\n`, load().stderr)
+  }
+})
+
 test('an OpenCode offer names the lines that still load it, and its module goes once they are out', () => {
   const tui = 'export default { id: "acme", setup(context) {\n} }\n'
   const loads = "import { offerPolyfills } from '../offer-polyfill.mjs'\nexport default { id: 'acme', setup(context) {\n  void offerPolyfills(context)\n} }\n"
