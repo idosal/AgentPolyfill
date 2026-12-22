@@ -1,11 +1,6 @@
 import { Plugin } from '@opencode/plugin/tui';
+import { pages } from '../../core/src/pages.ts';
 import { Dialog } from './rpc.ts';
-
-function pages(text: string): string[] {
-    const lines = text.split('\n').flatMap((line) => line.match(/.{1,52}/gu) ?? ['']);
-    return Array.from({ length: Math.ceil(lines.length / 4) }, (_, page) =>
-        lines.slice(page * 4, page * 4 + 4).join('\n'));
-}
 
 export default Plugin.define({
     id: 'mcp-tasks-opencode',
@@ -24,7 +19,7 @@ export default Plugin.define({
                 if (!question.proof || !question.title || !question.message || !isCurrent(sessionID)) return;
                 let action: 'accept' | 'decline' | 'cancel' = 'cancel';
                 let value: string | undefined;
-                const review = pages(question.message);
+                const review = pages(question.message, 52, 4);
                 for (const [index, text] of review.entries()) {
                     const last = index === review.length - 1;
                     const option = last ? (question.input ? 'Enter answer' : 'Approve') : 'Continue review';

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { pages } from "../../core/src/pages.ts";
+import { pages } from "../../../tasks/core/src/pages.ts";
 
 import probe from "./observe.py" with { type: "text" };
 import plugin from "../plugin/__init__.py" with { type: "text" };

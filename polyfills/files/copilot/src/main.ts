@@ -8,7 +8,7 @@ import type { AskForm, ToolAnswer } from '../../../tasks/core/src/host.ts';
 import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, instructionsFor, PLUGIN, TOOLS, type TargetMemory } from '../../core/src/app.ts';
-import { pages } from '../../core/src/pages.ts';
+import { pages } from '../../../tasks/core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
 // The portable build supplies the name in Copilot's form and fallback text.

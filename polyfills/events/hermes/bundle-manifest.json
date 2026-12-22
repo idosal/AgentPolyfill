@@ -22,7 +22,7 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "plugin/_servers.py",

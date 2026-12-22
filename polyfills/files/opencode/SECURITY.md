@@ -18,6 +18,10 @@ credential and the arguments of a call is described in
   is selected first. Closing it, switching session, or leaving it unanswered is a no. Like
   OpenCode's own prompts, it can be answered by whatever can answer those: OpenCode's frontends,
   and a program that holds the password of OpenCode's server.
+- **A no covers the plugin's call only.** OpenCode keeps its own connection to the server.
+  The model can call the same tool there, also with the contents of a file it has read, under
+  OpenCode's rules for that tool. OpenCode's default lets it run without a question. Set `ask`
+  or `deny` for the server's tool in OpenCode's permission rules to change that.
 - **It reaches the servers OpenCode reaches in the project:** those in OpenCode's merged
   configuration that OpenCode reports as connected. The configuration and the list of
   OpenCode's tools are read again before and after the question, so a server you turn off

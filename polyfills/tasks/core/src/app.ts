@@ -608,7 +608,7 @@ export class TaskApp {
         const answer = await ctx.ask(message, choiceSchema(ctx.revision, [['start', 'Start it'], ['no', 'Do not start it']]), 'start');
         if (!this.active || ctx.signal?.aborted) return { text: 'The task was not started because the call was cancelled.' };
         if ('unavailable' in answer) return { text: `The task was not started: the user could not be asked (${answer.unavailable}).`, isError: true };
-        if (answer.action !== 'accept' || answer.content?.decision !== 'start') return { text: 'The user chose not to start the task. Nothing was sent to the server.' };
+        if (answer.action !== 'accept' || answer.content?.decision !== 'start') return { text: 'The user chose not to start the task. Nothing was sent to the server. Go on without it, and do not ask again unless the user brings it up.' };
 
         const permitted = () => this.active && !ctx.signal?.aborted && conn.connected && this.conns.get(server) === conn &&
             this.#o.serverAllowed?.(server, conn.cfg) !== false && this.#toolAllowed(server, conn.cfg, tool, ctx);

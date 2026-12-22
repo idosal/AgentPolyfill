@@ -7,7 +7,7 @@
     {
       "from": "bundle/helper.js",
       "to": "helper.js",
-      "sha256": "370950bab6745273bae34f56a954b6ea4a1752b7fe43b1f2f53dfce1632506b8"
+      "sha256": "3b93dafd7ceb4dbb12bd420631f914e00f977ba60cafbfe76fda85685fb34d33"
     },
     {
       "from": "bundle/package.json",

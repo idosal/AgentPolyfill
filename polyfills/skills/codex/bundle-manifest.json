@@ -5,7 +5,7 @@
   "folder": "lib/skills",
   "files": [
     { "from": "src/stdio.mjs", "to": "stdio.mjs", "sha256": "5c0d8edfe94c7974c0037fdbf09cddfac116661016429e36e8d53b06d850887a" },
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "c476682ce6140c23150fd353ea501828c029894769bfbf49febe73c93f86becb" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "d9f0db6265693c3387716fe10f432a26e8e99d2966b80246a0f7f7609810bd2f" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "57442d70d6290eb7fac0a63f0238db3397308379ca67e1a40faa0dffd9cd0de3" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "aa5143dc86c32c39ea447ee4b33622740bbf570637a7156e047925f413b46180" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

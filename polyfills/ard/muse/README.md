@@ -7,6 +7,8 @@ muse plugins install "$PWD/polyfills/ard/codex/plugin"
 muse plugins approve ard-discovery
 ```
 
+Muse may warn that the folder has more than one manifest and name the one it selected. That is expected, because the folder also serves Codex, and `.muse-plugin/plugin.json` is the right one.
+
 Start a fresh Muse session in a trusted workspace. Ask which MCP server a known domain publishes and select a remote. Muse shows the endpoint, headers and a quoted `muse mcp add` command. Review and run that command yourself. Supply credentials through Muse. Remove a connection with `muse mcp remove <name>` and remove the plugin with `muse plugins remove ard-discovery`.
 
 This plugin reads a known domain’s ARD v1.0 directory and ARD page links alongside the AI Catalog. Registry search is outside this adapter’s scope.

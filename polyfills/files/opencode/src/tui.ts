@@ -2,7 +2,7 @@
 // a page at a time, every page before the choice to call: nothing of what is sent is out of sight.
 
 import { Plugin } from '@opencode/plugin/tui';
-import { pages } from '../../core/src/pages.ts';
+import { pages } from '../../../tasks/core/src/pages.ts';
 import { Dialog } from './rpc.ts';
 
 /**

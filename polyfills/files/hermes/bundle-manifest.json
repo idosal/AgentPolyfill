@@ -32,7 +32,7 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "plugin/_servers.py",
@@ -52,7 +52,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "b5a11ccffc1126aad46875a86027e4cfadc3cfd67971e47783032edf0ce585de"
+      "sha256": "a517fde69a3bb02a750f3c13c0847e68a1f35aab82daddb6a9a89b75b220fef6"
     },
     {
       "from": "bundle/version.json",

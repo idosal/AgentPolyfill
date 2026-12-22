@@ -488,7 +488,7 @@ export class App {
             if ('unavailable' in answer) throw new LocalError(`the skill is not loaded: the user could not be asked (${answer.unavailable}). A skill the user approves once in an interactive Codex session loads without the question afterwards, while it is unchanged`);
             if (answer.decision !== 'load') {
                 this.#log(`${server}: ${uri} not approved`);
-                throw new LocalError(`the user did not approve loading the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}, so it is not loaded and nothing of it is used (in codex exec, and with the approval policy "never", Codex declines every such question: a skill approved once in an interactive session loads without asking afterwards)`);
+                throw new LocalError(`the user did not approve loading the skill ${JSON.stringify(entry.frontmatter.name)} from the MCP server ${JSON.stringify(server)}, so it is not loaded and nothing of it is used. Go on without it, and do not ask again unless the user brings it up (in codex exec, and with the approval policy "never", Codex declines every such question: a skill approved once in an interactive session loads without asking afterwards)`);
             }
         }
         this.#refuseDisabled(server, entry.uri);

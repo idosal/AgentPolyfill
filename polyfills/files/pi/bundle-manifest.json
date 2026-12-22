@@ -5,7 +5,7 @@
   "folder": "vendor/files",
   "files": [
     { "from": "bundle/README.md", "to": "README.md", "sha256": "21c5807a7fde3b70827540152ffd8230e6e6448641bfc8b61991507866b800cb" },
-    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "7ae5221a4504310767ec393e3b39ff0f231ab6c874dbcd771b0e672eee6a7e4c" },
+    { "from": "bundle/bundled.js", "to": "bundled.js", "sha256": "ebe449969e2acceaf91c5ae4c140ca08e50afaef4a1ce65ec3048b8bcf53f4d7" },
     { "from": "bundle/version.json", "to": "version.json", "sha256": "7ad219825fbb4825f47ede0bdf5174e64eb2d315fca29734fdb19aec3511e2ec" },
     { "from": "bundle/LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "843b54b09164d0d1abbc8799a1989f0cff179ecb5e0ce05a6037877ee4805b3c" }

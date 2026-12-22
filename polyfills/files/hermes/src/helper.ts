@@ -7,7 +7,7 @@ import { secrets } from '../../../tasks/core/src/untrusted.ts';
 import type { ServerTable } from '../../../tasks/core/src/upstream.ts';
 import { FilesApp, PLUGIN, type Answer, type TargetMemory } from '../../core/src/app.ts';
 import type { Identity } from '../../core/src/identity.ts';
-import { pages } from '../../core/src/pages.ts';
+import { pages } from '../../../tasks/core/src/pages.ts';
 import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 
 // The full build omits the bundled command's names and owner inventory.

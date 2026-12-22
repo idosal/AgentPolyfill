@@ -1,5 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AskForm } from '../../core/src/host.ts';
+import { pages } from '../../core/src/pages.ts';
 import { misfit, supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import { exact, secrets } from '../../core/src/untrusted.ts';
 import { askCompact, questionText } from './compact-form.ts';
@@ -13,12 +14,10 @@ async function choose(ctx: ExtensionContext, title: string, text: string, accept
         return answer === cancel ? 'decline' : 'cancel';
     };
     if (ctx.mode !== 'tui') return ask(title, text, accept);
-    const lines = text.split('\n').flatMap((line) => line.match(/.{1,34}/gu) ?? ['']);
-    const pages = Math.ceil(lines.length / 4);
-    for (let page = 0; page < pages; page++) {
-        const decision = page === pages - 1 ? accept : 'Continue review';
-        const heading = `${title} (${page + 1}/${pages})`;
-        const answer = await ask(heading, lines.slice(page * 4, page * 4 + 4).join('\n'), decision);
+    const review = pages(text, 34, 4);
+    for (const [page, part] of review.entries()) {
+        const decision = page === review.length - 1 ? accept : 'Continue review';
+        const answer = await ask(`${title} (${page + 1}/${review.length})`, part, decision);
         if (answer !== 'accept') return answer;
     }
     return 'accept';

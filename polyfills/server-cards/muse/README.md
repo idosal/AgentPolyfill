@@ -7,6 +7,8 @@ muse plugins install "$PWD/polyfills/server-cards/codex/plugin"
 muse plugins approve mcp-server-cards
 ```
 
+Muse may warn that the folder has more than one manifest and name the one it selected. That is expected, because the folder also serves Codex, and `.muse-plugin/plugin.json` is the right one.
+
 Start a fresh Muse session in a trusted workspace. Ask which MCP server a known domain publishes and select a remote. Muse shows the endpoint, headers and a quoted `muse mcp add` command. Review and run that command yourself. Supply credentials through Muse. Remove a connection with `muse mcp remove <name>` and remove the plugin with `muse plugins remove mcp-server-cards`.
 
 This plugin reads published Server Cards via a domain’s AI Catalog.

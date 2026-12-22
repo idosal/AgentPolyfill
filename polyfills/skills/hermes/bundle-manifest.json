@@ -42,12 +42,12 @@
     {
       "from": "plugin/_portable.py",
       "to": "_portable.py",
-      "sha256": "b639d3767d0296c731b25017a8138c161f0a13afae2950bb996d0f10b58eece9"
+      "sha256": "ed968a46a9ed1e7f4cc42f3f55d3e0be68adafcef4f9f5984952f73b0cfca0aa"
     },
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "1cfd8ea3457a15528883808a219f87b61e8f25d840a1cb1e9715e34231ebd161"
+      "sha256": "e3a2799013cc206eb56647573ec923c9385d0d49d4a9d5d3d8c5282dfc47958a"
     },
     {
       "from": "plugin/dist/words.json",
