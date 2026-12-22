@@ -181,7 +181,11 @@ try {
         if (lists.some(l => l.registries)) flags.push('--registry', 'http://127.0.0.1:9/registry');
         if (auto) automatic();
         else {
-            if (shared) setupAll('events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files', '--origin', 'http://127.0.0.1:9', '--registry', 'http://127.0.0.1:9/registry');
+            if (shared) {
+                // Between a new Apps version and its release, Claude Code has no Apps copy to carry.
+                const released = json(join(repo, 'polyfills/apps/claude-code/bundle-manifest.json')).files.every(f => !f.url || f.sha256);
+                setupAll('events', ...(released ? ['apps'] : []), 'skills', 'tasks', 'server-cards', 'ard', 'files', '--origin', 'http://127.0.0.1:9', '--registry', 'http://127.0.0.1:9/registry');
+            }
             else setup(...c.families, ...flags);
             cpSync(plugin, installed, { recursive: true });
         }
