@@ -8139,7 +8139,7 @@ function readConfig(file2) {
 
 // polyfills/events/core/src/store.ts
 import { createHash as createHash2 } from "node:crypto";
-import { appendFileSync, chmodSync as chmodSync3, closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync as mkdirSync3, openSync, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync2, writeSync } from "node:fs";
+import { appendFileSync, chmodSync as chmodSync3, closeSync, fstatSync, fsyncSync, mkdirSync as mkdirSync3, openSync, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync as renameSync2, rmdirSync, statSync as statSync3, truncateSync, unlinkSync, writeFileSync as writeFileSync2, writeSync } from "node:fs";
 import { join as join3, resolve } from "node:path";
 
 // polyfills/events/core/src/untrusted.ts

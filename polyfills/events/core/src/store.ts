@@ -12,7 +12,7 @@
 // thread's (threads/<thread id>) and its session is the thread.
 
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, statSync, truncateSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import type { DeliveryMode } from './events-client.ts';
 import type { HeaderDeclaration } from './routing-headers.ts';
@@ -421,7 +421,8 @@ export class Spool {
             } catch (e) {
                 // Its sender sends it again, so what was written of it is taken back.
                 try {
-                    ftruncateSync(fd, this.#bytes);
+                    // By its name: Windows does not shorten a file through a handle opened for appending.
+                    truncateSync(this.file, this.#bytes);
                 } catch {
                     // counted again by the next append, which starts a new line
                 }

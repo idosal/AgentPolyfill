@@ -1976,7 +1976,7 @@ function readConfig(file2) {
 
 // polyfills/events/core/src/store.ts
 import { createHash as createHash3 } from "node:crypto";
-import { appendFileSync, chmodSync as chmodSync4, closeSync as closeSync3, fstatSync as fstatSync3, fsyncSync, ftruncateSync, mkdirSync as mkdirSync3, openSync as openSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readSync as readSync2, renameSync as renameSync2, rmdirSync, statSync as statSync3, unlinkSync, writeFileSync as writeFileSync3, writeSync } from "node:fs";
+import { appendFileSync, chmodSync as chmodSync4, closeSync as closeSync3, fstatSync as fstatSync3, fsyncSync, mkdirSync as mkdirSync3, openSync as openSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, readSync as readSync2, renameSync as renameSync2, rmdirSync, statSync as statSync3, truncateSync, unlinkSync, writeFileSync as writeFileSync3, writeSync } from "node:fs";
 import { join as join5, resolve } from "node:path";
 function projectKey(projectDir) {
   return createHash3("sha256").update(resolve(projectDir)).digest("hex").slice(0, 16);
@@ -2221,7 +2221,7 @@ var Spool = class {
         fsyncSync(fd);
       } catch (e) {
         try {
-          ftruncateSync(fd, this.#bytes);
+          truncateSync(this.file, this.#bytes);
         } catch {
         }
         throw e;

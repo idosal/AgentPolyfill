@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { createRuntime } from '../src/runtime.ts';
 import { NATIVE_EVENTS_TOOL } from '../src/native.ts';
@@ -114,12 +113,15 @@ test('a rejected catalog lookup or an uncertain creation cannot trigger a fallba
 });
 
 test('a watch asked for right after its server went away is looked up on a new connection', async t => {
-    const w = host(t), ctx = w.context('test');
+    const w = host(t), ctx = w.context('test'), log = `${w.upstream}.log`;
+    await ctx.mcp.transform(e => e.update('personal', c => { Object.assign((c as { environment: Json }).environment, { FIXTURE_LOG: log }); }));
     const call = { sessionID: 'ses_test', messageID: 'msg_test', id: 'call', agent: 'build', signal: new AbortController().signal };
     const runtime = await createRuntime(ctx, { ...process.env, MCP_EVENTS_ASK_BY_DEFAULT: '0' });
     w.stop.push(runtime.stop);
     assert.match(await runtime.execute('list_event_types', { server: 'personal' }, call), /ticket\.created/);
-    for (const pid of execFileSync('pgrep', ['-P', String(process.pid)], { encoding: 'utf8' }).split('\n').filter(Boolean)) try { process.kill(Number(pid)); } catch { /* pgrep itself */ }
+    const pids = new Set(readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => (JSON.parse(l) as { pid: number }).pid));
+    assert.ok(pids.size, 'the server started');
+    for (const pid of pids) try { process.kill(pid); } catch { /* already gone */ }
     await new Promise(r => setTimeout(r, 500));
     assert.match(await runtime.execute('watch_event', { ...request, arguments: {} }, call), /Watching/);
 });

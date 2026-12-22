@@ -22,7 +22,7 @@
     {
       "from": "mod/dist/helper.js",
       "to": "dist/helper.js",
-      "sha256": "dde8aa437fdb3d1bb45e490240a8b34c08394baa29550ecb973b0ae18df5e9dc"
+      "sha256": "82e8edce850a414017ff8e7f1f5f90357b2c27c213984a1ed9219a65f75ca9b3"
     },
     {
       "from": "mod/dist/package.json",

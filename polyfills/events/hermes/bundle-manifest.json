@@ -52,7 +52,7 @@
     {
       "from": "plugin/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "8b07feeb17ea30b021527515bf6c05239ec18278e23a5aa7f0cec735b94b3ac2"
+      "sha256": "4e608ce41053ce9905d6a7b1cac252631b2e0ff2959256609d069f85bfbd757c"
     },
     {
       "from": "plugin/dist/words.json",
