@@ -16,6 +16,7 @@
 'use strict'
 
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { isDeepStrictEqual } = require('node:util')
@@ -176,8 +177,8 @@ ${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map
   --list              show what this plugin has on each host. Changes nothing
   --remove            take the named polyfills out again, or "all" of them
   --explain           include offline discovery decisions for each server in doctor
-  --check             preview changes and detect stale --auto inputs without probing
-                      unless you also pass --auto
+  --check             preview changes, and note stale --auto hints. With --auto, probe
+                      again and exit 1 if the hints would change
   --ask               ask the person once before a bundled copy starts
   --no-ask            start without asking, unless the copy always asks
   --no-combine        keep this plugin's servers with its own bundled copy
@@ -1349,19 +1350,24 @@ function doctor(contexts, opts) {
   }
 }
 
-function checkProbeInputs(ctx) {
+/** What to tell the author when the hints --auto left are out of date. Copies ignore such hints and ask every server themselves. */
+function staleHints(ctx, opts) {
   const checked = new Map()
-  for (const record of Object.values(ctx.state.bundles ?? {})) {
-    if (!record.probe) continue
-    const { config, hash } = record.probe
-    if (!checked.has(config)) checked.set(config, probeFingerprint(ctx, config))
-    const hint = ctx.files.json(withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder') + '/bundle.json'), {}).value.autoDiscovery
-    if (hint && !freshHint(hint)) throw Error('Automatic capability hints expired. Run add --auto to refresh. No servers were started.')
-    const current = checked.get(config)
-    if (current.hash !== hash || (record.probe.sourceHash !== undefined && current.sourceHash !== record.probe.sourceHash)) {
-      throw Error(HOSTS[ctx.id].title + ': MCP declarations or entry scripts changed. Run add --auto' +
-        (config ? ' --probe-config ' + quoted(config) : '') + ' to refresh capability hints. No servers were started.')
+  for (const { probe, folder } of Object.values(ctx.state.bundles ?? {})) {
+    if (!probe) continue
+    const { config, hash, sourceHash } = probe
+    if (!checked.has(config)) {
+      let current
+      try { current = probeFingerprint(ctx, config) } catch { /* Declarations that cannot be read are not the ones it checked. */ }
+      checked.set(config, current)
     }
+    const current = checked.get(config)
+    const hint = ctx.files.json(withoutLinks(ctx.dir, bundlePath(folder, 'installed folder') + '/bundle.json'), {}).value.autoDiscovery
+    const changed = !current || current.hash !== hash || (sourceHash !== undefined && current.sourceHash !== sourceHash)
+    if (!changed && (!hint || freshHint(hint))) continue
+    return `${HOSTS[ctx.id].title}: ${changed ? 'your MCP servers changed since --auto looked at them' : 'the hints --auto left about your MCP servers are more than 7 days old'}. ` +
+      'Until the hints are renewed, the copies here ask each server what it supports. To look at the servers again, run:\n\n    ' +
+      command('update', ['--auto', ...(config ? ['--probe-config', config] : []), ...located({ ...opts, hosts: [ctx.id] })])
   }
 }
 
@@ -1485,7 +1491,9 @@ function validServerName(name) {
 function serverCapabilities(file) {
   const data = fs.readFileSync(file, 'utf8')
   if (Buffer.byteLength(data) > 256 * 1024) throw Error('Capability manifest is too large.')
-  const root = object(JSON.parse(data), file)
+  let root
+  try { root = JSON.parse(data) } catch (error) { throw Error(`${file} is not valid JSON (${error.message}).`) }
+  object(root, file)
   const servers = Object.entries(object(root.servers, file + ' servers'))
   const result = new Map()
   const known = DETECTABLE
@@ -1555,6 +1563,17 @@ async function main(input = process.argv.slice(2)) {
     throw Error(`There is no folder ${opts.plugin}. Give --plugin your plugin's folder.`)
   }
   if (!fs.statSync(dir).isDirectory()) throw Error(`${opts.plugin} is a file. Give --plugin your plugin's folder.`)
+  const writes = verb === 'doctor' ? opts.fix && !opts.check : !opts.list && !opts.check
+  if (writes || interrupted(dir)) await lockPlugin(dir)
+  if (writes) recoverRun(dir)
+  else {
+    // A run that finished in the meantime left no journal.
+    const stopped = interrupted(dir)
+    lock?.release()
+    if (stopped) throw Error('An earlier run was stopped while it changed files here. Run the same add, update or remove command again. It puts the files back first.')
+  }
+  // A person at a prompt holds nobody up. The run that follows the answers takes the lock again.
+  if (mayGuide) lock?.release()
   const files = new Files(dir)
   const collection = !fs.existsSync(path.join(dir, 'plugin.yaml')) &&
     ['mcp/plugin.json', 'runtime/plugin.yaml'].some(file => fs.existsSync(path.join(dir, file)))
@@ -1645,6 +1664,7 @@ async function main(input = process.argv.slice(2)) {
     if (replay) return main(['add', ...replay])
     return
   }
+  if (mayGuide) return main([...input, '--no-input'])
 
   const sources = new Map(selected.map(id => [id, hostSource(id)]))
   const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state }))
@@ -1664,8 +1684,8 @@ async function main(input = process.argv.slice(2)) {
         else console.log(HOSTS[ctx.id].title + ': ' + form + ' is no longer detected. Use --auto --prune to remove it.')
       }
     }
-  } else if (!opts.remove && !opts.capabilities && (opts.check || !opts.picks.length)) {
-    for (const ctx of contexts) checkProbeInputs(ctx)
+  } else if (!opts.remove && !opts.capabilities && !opts.picks.length) {
+    hints.push(...contexts.map(ctx => staleHints(ctx, opts)).filter(Boolean))
   }
 
   // The pairs this run works on.
@@ -1794,7 +1814,7 @@ async function main(input = process.argv.slice(2)) {
     const host = HOSTS[id]
     const forms = wanted.get(id)
     // A removal waiting on a step of the author's finishes on the next run.
-    const waiting = opts.remove && id === 'claude-code' && before.get(id).state.offerHash && !before.get(id).offers.length
+    const waiting = opts.remove && ['claude-code', 'opencode'].includes(id) && before.get(id).state.offerHash && !before.get(id).offers.length
     if (!forms.size && !waiting) continue
     const source = sources.get(id)
     const done = new Notes()
@@ -1862,6 +1882,7 @@ async function main(input = process.argv.slice(2)) {
       lines.push(`${host.title}: the ${form} copy recorded in ${record.folder} is gone, so its registration was removed.`)
     }
     const bundledLines = []
+    const formLines = new Map()
     for (const form of forms) {
       const name = Object.hasOwn(host.names, form) && host.names[form]
       const steps = todo.length
@@ -1909,8 +1930,7 @@ async function main(input = process.argv.slice(2)) {
           const managed = !opts.picks.length && (!everything(id).includes(form) || record.probe?.managed === true)
           const settings = files.entry(withoutLinks(dir, record.folder + '/bundle.json')).next
           record.probe = { config: profile.config, hash: profile.hash, sourceHash: profile.sourceHash, declarations: profile.declarations, managed, settings: digest(settings ?? '') }
-        } else if (opts.capabilities) delete record.probe
-        else if (record.probe && opts.picks.length) record.probe.managed = false
+        } else if (opts.capabilities || opts.picks.length) delete record.probe
         if (!ctx.state.bundles) ctx.state.bundles = {}
         ctx.state.bundles[form] = record
         if (Object.hasOwn(bundle.entry, 'modules')) {
@@ -1926,6 +1946,7 @@ async function main(input = process.argv.slice(2)) {
           (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
         todo.push(...installed.listSteps)
         bundledLines.push(lines.length - 1)
+        formLines.set(form, lines.length - 1)
         if (installed.corrected) lines.push(`  The ${form} copy always asks, so ask in ${installed.folder}/bundle.json was changed to true.`)
         // Hermes gives a plugin the right to start a turn only when the person grants it.
         if (id === 'hermes' && form === 'events') lines.push('  Each person grants allow_gateway_injection to your plugin once, and the copy offers no Events tools before that. /<your-plugin>-events gives them the command.')
@@ -1951,8 +1972,14 @@ async function main(input = process.argv.slice(2)) {
     }
     const steps = todo.length
     const skipped = (names.length || ctx.refreshOffer) && await host.setup(ctx)
+    // The lines of copies that load only once the author has done a step.
+    const waitingLines = []
     if (prepareWrappers) {
-      for (const record of wrappers.values()) applyBundleEntry(ctx, record.wrapperEntry, record, previousLists)
+      for (const [form, record] of wrappers) {
+        const before = todo.length
+        applyBundleEntry(ctx, record.wrapperEntry, record, previousLists)
+        if (todo.length > before && formLines.has(form)) waitingLines.push(formLines.get(form))
+      }
     }
     for (const name of names) {
       lines.push(skipped ? `${host.title}: ${name} skipped. ${skipped}` :
@@ -1960,12 +1987,14 @@ async function main(input = process.argv.slice(2)) {
           `${host.title}: ${name} offered. ${id === 'muse' ? 'People see a notice once with the lines that install it.' : 'People are asked once whether to install it.'}` +
           (todo.length > steps ? ' It starts working once the step below is done.' : ''))
     }
+    if (id === 'opencode') dropOpenCodeOffer(ctx)
     if (id === 'claude-code' && (names.length || ctx.bundleChanged || ctx.offerRemoved || waiting)) {
       checkClaudeCopies(ctx)
       await configureClaudeHooks(ctx)
     }
     // A hooks module of the author's own loads the copy only once they add its lines.
-    for (const index of ctx.hookStep ? bundledLines : []) {
+    if (ctx.hookStep) waitingLines.push(...bundledLines)
+    for (const index of waitingLines) {
       if (!lines[index].endsWith('is done.')) lines[index] += ' It starts working once the step below is done.'
     }
     if (id === 'codex' && !opts.remove) {
@@ -1973,6 +2002,7 @@ async function main(input = process.argv.slice(2)) {
       codexUnserved(ctx, lines)
     }
     if (skillServers?.size && bundles().skills?.serverKeys?.length) applySkillsStdio(ctx, skillServers, lines)
+    if (id === 'codex' && !opts.remove) recordBareServers(ctx)
     for (const record of Object.values(bundles())) delete record.previousServers
     if (id === 'copilot' && (opts.remove || opts.prune) && (ctx.state.offerExtensions ?? before.get(id).offers.length > 0) &&
         manifest.value.extensions === 'extensions/' && emptyAfter(files, pluginPath(dir, 'extensions'))) {
@@ -1986,7 +2016,10 @@ async function main(input = process.argv.slice(2)) {
       delete ctx.state.bundles
       // With nothing left, the record of earlier runs has no use.
       if ((opts.remove || opts.prune) && !ctx.keepRecord && !offeredNames({ ...ctx, manifest: readManifest(host) }).length) {
-        if (id === 'codex') codexUnfork(ctx, lines)
+        if (id === 'codex') {
+          codexUnfork(ctx, lines)
+          restoreBareServers(ctx)
+        }
         for (const key of Object.keys(ctx.state)) delete ctx.state[key]
       }
     }
@@ -2549,7 +2582,7 @@ function dropEmptyHooks(ctx) {
   if (!entry.next || !ctx.files.changed(entry) || Object.keys(object(ctx.files.json(file).value, file)).length) return
   if (['claude-code', 'codex', 'copilot'].some(id => {
     const manifest = pluginPath(ctx.dir, HOSTS[id].manifest)
-    return ctx.files.entry(manifest).next && ctx.files.json(manifest).value.hooks === './hooks/hooks.json'
+    return ctx.files.entry(manifest).next && [ctx.files.json(manifest).value.hooks].flat().includes('./hooks/hooks.json')
   })) return
   removeFile(ctx, file, 'removed the empty hooks file')
 }
@@ -2656,6 +2689,9 @@ function bundleFolder(dir, files, bundle, knownFolder) {
   return other.host && (other.host !== host || other.extension !== extension) ? folder + '-' + host : folder
 }
 
+/** The author hears the size of a copy above this before it is written. */
+const LARGE_COPY = 5 * 1024 * 1024
+
 async function installBundle(ctx, bundle, source, opts, record) {
   const { host, extension, version } = bundle
   const folder = bundleFolder(ctx.dir, ctx.files, bundle, record.folder)
@@ -2679,6 +2715,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
   }
   const sameVersion = receipt.doc.value.version === version
   let moved = false
+  let size = 0
   for (const item of bundle.files) {
     const { url, to, sha256, mode } = item
     const file = withoutLinks(receipt.root, to)
@@ -2697,6 +2734,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
     if (!url) fill()
     const bytes = await (prefetch.get(item) ?? readBundleFile(source, item, current, previousHash, opts.assets))
     prefetch.delete(item)
+    size += bytes.length
     if (mode && process.platform !== 'win32') {
       if (planned.before) planned.beforeMode = fs.statSync(file).mode & 0o7777
       planned.nextMode = 0o755
@@ -2717,6 +2755,9 @@ async function installBundle(ctx, bundle, source, opts, record) {
       ctx.done.set(file, current && previousHash && !matchesHash(current, previousHash, allowPreviousEol) ? 'replaced locally changed file' : 'copied')
     } else if (modeChanged) ctx.done.set(file, 'restored executable permissions')
     keep.add(to)
+  }
+  if (size > LARGE_COPY && bundle.files.some(item => ctx.files.changed(ctx.files.entry(withoutLinks(receipt.root, item.to))))) {
+    console.log(`${HOSTS[host].title}: the ${extension} copy in ${folder} takes about ${Math.round(size / 1024 / 1024)} MiB of your repository, and of what people install.`)
   }
   removeObsolete(ctx, receipt, keep)
   receipt.doc.value = { extension, host, version, files: owned }
@@ -3409,6 +3450,55 @@ function identifier(value) {
   return value
 }
 
+/** The modules an export can load, whatever its conditions. Type declarations are not among them. */
+function exportedModules(branch) {
+  if (typeof branch === 'string') return /\.d\.[cm]?ts$/.test(branch) ? [] : [branch]
+  if (!branch || typeof branch !== 'object') return []
+  const loaded = Object.entries(branch).filter(([condition]) => !/^types(?:@|$)/.test(condition))
+  return [...new Set(loaded.flatMap(([, value]) => exportedModules(value)))]
+}
+
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * The author's own files that import a module setup wrote, or anything in a
+ * copy's folder. Files in the copies' folders are setup's.
+ */
+function importsOf(ctx, target) {
+  const found = []
+  const folders = [ctx.dir]
+  for (let budget = 5000; folders.length && budget > 0;) {
+    const dir = folders.pop()
+    let items
+    try { items = fs.readdirSync(dir, { withFileTypes: true }) } catch { continue }
+    const spec = escaped(relative(dir, target))
+    for (const item of items) {
+      budget--
+      const file = path.join(dir, item.name)
+      if (item.isDirectory()) {
+        if (item.name !== 'node_modules' && !item.name.startsWith('.') && file !== target && !fs.existsSync(path.join(file, RECEIPT))) folders.push(file)
+        continue
+      }
+      if (!item.isFile() || file === target || !/(?<!\.d)\.[cm]?[jt]sx?$/.test(item.name)) continue
+      let text
+      try { text = fs.statSync(file).size <= 2 * 1024 * 1024 ? fs.readFileSync(file, 'utf8') : '' } catch { continue }
+      const match = new RegExp(`(['"\`])(${spec}(?:/[^'"\`\\n]+)?)\\1`).exec(text)
+      if (match) found.push({ file, text, spec: match[2] })
+    }
+  }
+  return found.sort((a, b) => (a.file > b.file) - (a.file < b.file))
+}
+
+/** The lines to take out of one of those files: the import, and the calls to what it imports. */
+function importLines({ file, text, spec }) {
+  const imported = [...text.matchAll(new RegExp(`import\\s*\\{([^}]*)\\}\\s*from\\s*['"\`]${escaped(spec)}`, 'g'))]
+  const names = imported.flatMap(match => match[1].split(',')).map(name => name.trim().split(/\s+as\s+/).at(-1)).filter(Boolean)
+  const calls = names.map(name => new RegExp('(?<![\\w$])' + escaped(name) + '\\s*\\('))
+  const lines = text.split(/\r?\n/).filter(line => line.includes(spec) || calls.some(call => call.test(line)))
+  return `In ${shown(file)}, remove ${lines.length > 1 ? 'these lines' : 'this line'}:\n\n` +
+    lines.map(line => '    ' + (line.trim().length > 200 ? line.trim().slice(0, 200) + '…' : line.trim())).join('\n') + '\n'
+}
+
 function wrapModules(ctx, edits, entry) {
   const name = entry.package
   const file = destination(ctx, name)
@@ -3429,12 +3519,10 @@ function wrapModules(ctx, edits, entry) {
     const original = registrationDoc(ctx, file).value.exports?.[key] ?? (item.fallback && (pkg[safeKey(item.fallback)] ?? implicit))
     const spec = file => JSON.stringify(relative(path.dirname(target), file))
     if (original && typeof original !== 'string') {
-      function candidates(branch) {
-        if (typeof branch === 'string') return [branch]
-        return branch && typeof branch === 'object' ? Object.values(branch).flatMap(candidates) : []
-      }
-      const paths = [...new Set(candidates(original))]
+      const paths = exportedModules(original)
       if (!paths.length) throw Error(`No module path in ${name} export ${key}.`)
+      // The step is done once a file of the author's imports the copy.
+      if (importsOf(ctx, module).length) continue
       for (const candidate of paths) {
         const ownerFile = destination(ctx, candidate)
         const from = JSON.stringify(relative(path.dirname(ownerFile), module))
@@ -3477,8 +3565,11 @@ function deactivateBundle(ctx, extension) {
   const receipt = readReceipt(ctx, record.folder, ctx.id, extension)
   const manualHook = record.hook && claudeHookFiles(ctx).own
   if (record.hook) ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
+  const used = ctx.id === 'opencode' ? importsOf(ctx, receipt.root) : []
   undoEntry(ctx, record)
-  if (manualHook || record.manual) {
+  if (used.length) {
+    ctx.todo.push(`Your plugin still loads the ${extension} copy. ${used.map(importLines).join('\n')}\nExport your plugin as the default again. Then delete ${record.folder}.`)
+  } else if (manualHook || record.manual) {
     ctx.todo.push(`Remove the manual registration for ${extension} from your module. Its copy remains at ${record.folder}.`)
   } else {
     removeObsolete(ctx, receipt, new Set())
@@ -3510,6 +3601,8 @@ function forgetBundle(ctx, extension, record) {
     }
     ctx.oldHooks = [...(ctx.oldHooks || []), withoutLinks(ctx.dir, bundlePath(record.hook.file, 'hook'))]
   }
+  const used = ctx.id === 'opencode' ? importsOf(ctx, withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder'))) : []
+  if (used.length) ctx.todo.push(`Your plugin still imports the deleted copy.\n${used.map(importLines).join('\n')}\nThen export your plugin as the default again.`)
   undoEntry(ctx, record)
   delete ctx.state.bundles[extension]
   ctx.bundleChanged = true
@@ -3548,6 +3641,11 @@ function removeBundle(ctx, extension) {
     if (!text(file).includes(record.folder) || (edit && matchesHash(ctx.files.entry(file).next, edit.hash))) continue
     steps.push(name === manual && record.manual.body ? `In ${name}, remove these lines from register(ctx):\n\n${record.manual.body}\n` :
       `${name} was changed after setup and still loads ${record.folder}. Remove the lines that load it.`)
+  }
+  if (ctx.id === 'opencode') {
+    const used = importsOf(ctx, receipt.root)
+    steps.push(...used.map(importLines))
+    if (used.length) steps.push('Export your plugin as the default again, and build again if one of these files is built from another.')
   }
   if (steps.length) {
     ctx.todo.push(`${steps.join('\n')}\nThen run the same command again to remove the copy.`)
@@ -3600,12 +3698,14 @@ function openCodeOwner(ctx, opts, record) {
   }
   if (record.owner) return record.owner
   const pkg = ctx.manifest.value
-  const entry = typeof pkg.exports === 'string' ? pkg.exports : pkg.exports?.['.'] ?? pkg.main ??
+  const byPath = pkg.exports && typeof pkg.exports === 'object' && Object.keys(pkg.exports).some(key => key.startsWith('.'))
+  const entry = (byPath ? pkg.exports['.'] : pkg.exports) ?? pkg.main ??
     (ctx.files.entry(pluginPath(ctx.dir, 'index.js')).next ? './index.js' : undefined)
-  const text = typeof entry === 'string' ? ctx.files.entry(pluginPath(ctx.dir, entry)).next?.toString('utf8') : undefined
-  const ids = new Set([...(text || '').matchAll(/\bid\s*:\s*(['"`])([^'"`\n\\$]+)\1/g)].map(match => match[2]))
+  const modules = exportedModules(entry)
+  const ids = new Set(modules.flatMap(file => [...(ctx.files.entry(pluginPath(ctx.dir, file)).next?.toString('utf8') ?? '')
+    .matchAll(/\bid\s*:\s*(['"`])([^'"`\n\\$]+)\1/g)].map(match => match[2])))
   if (ids.size === 1) return [...ids][0]
-  ctx.todo.push(`OpenCode starts the copy only for the id your server plugin exports. The command could not read one id from ${typeof entry === 'string' ? entry : 'the server module'}, so it used the package name, ${JSON.stringify(pkg.name)}. If the id differs, run again with --owner <id>.`)
+  ctx.todo.push(`OpenCode starts the copy only for the id your server plugin exports. The command could not read one id from ${modules.length === 1 ? modules[0] : 'the server module'}, so it used the package name, ${JSON.stringify(pkg.name)}. If the id differs, run again with --owner <id>.`)
   return pkg.name
 }
 
@@ -3861,6 +3961,164 @@ function formatJson(value, text, indent, eol, keepMembers) {
   return keepMembers ? text.slice(0, root.start) + body + text.slice(root.end) : body
 }
 
+const LOCK_WAIT = 15000
+const LOCK_BEAT = 5000
+/** The lock this run holds. */
+let lock
+
+/**
+ * One run at a time changes a plugin. The lock lies in the system's temporary
+ * folder, so it is never committed or published with the plugin. A second run
+ * waits a little for the first. A lock whose run is gone is taken over.
+ */
+async function lockPlugin(dir) {
+  const file = path.join(os.tmpdir(), `agentpolyfill-${process.getuid?.() ?? ''}-${digest(dir).slice(0, 32)}.lock`)
+  const token = process.pid + ' ' + randomUUID()
+  const read = () => { try { return fs.readFileSync(file, 'utf8') } catch { return undefined } }
+  const deadline = Date.now() + LOCK_WAIT
+  let told = false
+  for (;;) {
+    try {
+      fs.writeFileSync(file, token, { flag: 'wx' })
+      break
+    } catch (error) {
+      // Without a place for a lock, commit() still notices files that another run changed.
+      if (error.code !== 'EEXIST') return
+    }
+    const other = read()
+    if (abandonedLock(file, other)) takeLock(file, other)
+    else if (Date.now() >= deadline) {
+      throw Error(`Another run of this command is still working on ${shown(dir) === '.' ? 'this plugin' : shown(dir)}${/^\d+ /.test(other ?? '') ? ` (process ${other.split(' ')[0]})` : ''}. Wait for it to finish, then run this command again. Nothing was changed.`)
+    } else {
+      if (!told && other !== undefined) {
+        console.error('Waiting for another run in this plugin to finish.')
+        told = true
+      }
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+  // A run that is alive keeps its lock fresh, so a reused process number does not hold one for ever.
+  const beat = setInterval(() => { try { const now = new Date(); fs.utimesSync(file, now, now) } catch { /* Taken over. */ } }, LOCK_BEAT)
+  beat.unref()
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  const held = () => read() === token
+  function release() {
+    clearInterval(beat)
+    process.off('exit', release)
+    for (const signal of signals) process.off(signal, stop)
+    if (held()) fs.rmSync(file, { force: true })
+    lock = undefined
+  }
+  function stop(signal) {
+    release()
+    process.kill(process.pid, signal)
+  }
+  process.on('exit', release)
+  for (const signal of signals) process.on(signal, stop)
+  lock = { held, release }
+}
+
+function abandonedLock(file, text) {
+  if (text === undefined) return false
+  let age
+  try { age = Date.now() - fs.statSync(file).mtimeMs } catch { return false }
+  const pid = Number(text.split(' ')[0])
+  if (age > 12 * LOCK_BEAT) return true
+  // A run writes its number right after it makes the file.
+  if (!pid) return age > LOCK_BEAT
+  try { process.kill(pid, 0) } catch (error) { return error.code === 'ESRCH' }
+  return false
+}
+
+function takeLock(file, seen) {
+  const aside = file + '.' + randomUUID()
+  // Only one of several waiting runs can move the file.
+  try { fs.renameSync(file, aside) } catch { return }
+  try {
+    // A run that took the lock since it was read gets it back.
+    if (fs.readFileSync(aside, 'utf8') !== seen) fs.linkSync(aside, file)
+  } catch { /* Its owner notices before it writes. */ }
+  fs.rmSync(aside, { force: true })
+}
+
+// While commit() replaces files, JOURNAL lists what it is doing. Once every
+// file is in place it becomes DONE, and only the saved originals are left to go.
+const JOURNAL = '.add-polyfill-run.json'
+const DONE = '.add-polyfill-run-done.json'
+const interrupted = dir => [JOURNAL, DONE].some(name => fs.lstatSync(path.join(dir, name), { throwIfNoEntry: false })?.isFile())
+
+/** The files a journal may name: the plugin's, and the marketplace of the repository it is in. */
+function journalPath(dir, entry) {
+  if (typeof entry !== 'string') throw Error('Invalid path')
+  const file = path.resolve(dir, entry)
+  const rel = path.relative(dir, file).split(path.sep).join('/')
+  if (!path.isAbsolute(rel) && !rel.startsWith('../')) return withoutLinks(dir, rel)
+  const [folder, parent, name] = [path.dirname(path.dirname(file)), path.basename(path.dirname(file)), path.basename(file)]
+  const above = dir.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)
+  if (!above || parent !== '.claude-plugin' || !(name === 'marketplace.json' || name.startsWith('.add-polyfill-'))) throw Error('Path outside the plugin')
+  return withoutLinks(folder, parent + '/' + name)
+}
+
+/** Undo a run that was stopped while it replaced files, or finish one that only had its originals left to delete. */
+function recoverRun(dir) {
+  if (!interrupted(dir)) return
+  const done = path.join(dir, DONE)
+  const finished = fs.existsSync(done)
+  const file = finished ? done : path.join(dir, JOURNAL)
+  let rows
+  // An unreadable journal was still being written, before the first change.
+  try { rows = JSON.parse(fs.readFileSync(file, 'utf8')).files } catch { rows = [] }
+  const kept = []
+  let restored = 0
+  for (const row of Array.isArray(rows) ? [...rows].reverse() : []) {
+    let item
+    try {
+      const temp = journalPath(dir, row.temp)
+      if (!/^\.add-polyfill-[0-9a-f-]{36}$/.test(path.basename(temp))) continue
+      item = { target: journalPath(dir, row.file), original: journalPath(dir, row.original), temp, backup: journalPath(dir, row.temp + '.original') }
+    } catch { continue }
+    const { target, original, temp, backup } = item
+    const exists = name => Boolean(fs.lstatSync(name, { throwIfNoEntry: false })?.isFile())
+    if (finished) fs.rmSync(backup, { force: true })
+    else {
+      const installed = !exists(temp) && exists(target)
+      const untouched = installed && row.next && digest(fs.readFileSync(target)) === row.next
+      if (exists(backup)) {
+        if (installed && !untouched) kept.push({ target, backup })
+        else {
+          if (installed && original !== target) fs.unlinkSync(target)
+          fs.renameSync(backup, original)
+          restored++
+        }
+      } else if (!row.before && untouched) {
+        fs.unlinkSync(target)
+        restored++
+      }
+    }
+    fs.rmSync(temp, { force: true })
+    dropFolders(dir, path.dirname(target))
+  }
+  fs.rmSync(file, { force: true })
+  if (restored) console.error(`An earlier run was stopped while it changed files. ${restored === 1 ? 'The file it had changed is' : `The ${restored} files it had changed are`} back as ${restored === 1 ? 'it was' : 'they were'}.`)
+  for (const { target, backup } of kept) {
+    console.error(`${shown(target)} was edited after an earlier run was stopped, so it was left as it is. ${shown(backup)} holds the version from before that run. Compare the two, then delete it.`)
+  }
+}
+
+/** Take out folders that hold nothing any more, up to the plugin's own. */
+function dropFolders(root, folder) {
+  for (; folder.startsWith(root + path.sep); folder = path.dirname(folder)) {
+    try { fs.rmdirSync(folder) } catch { return }
+  }
+}
+
+/** Copies and records first, then new files, then the manifests that name them. Files go once nothing names them. */
+function writeOrder({ file, owner, next, before }) {
+  if (!next) return 3
+  if (owner || /^(?:\.add-polyfill|bundle\.json$)/.test(path.basename(file))) return 0
+  return before ? 2 : 1
+}
+
 class Files {
   entries = new Map()
 
@@ -3950,7 +4208,11 @@ class Files {
   }
 
   commit() {
-    const changes = [...this.entries.values()].filter(entry => this.changed(entry))
+    if (lock && !lock.held()) throw Error('Another run took over this plugin while this one waited. Run the command again. Nothing was changed.')
+    const changes = [...this.entries.values()].filter(entry => this.changed(entry)).sort((a, b) => writeOrder(a) - writeOrder(b))
+    if (!changes.length) return
+    const journal = path.join(this.root, JOURNAL)
+    const done = path.join(this.root, DONE)
     const dirs = []
     const staged = []
     function makeDir(dir) {
@@ -3971,10 +4233,13 @@ class Files {
       if (stat) fs.accessSync(file, fs.constants.W_OK)
       change.mode = change.nextMode ?? stat?.mode
     }
+    const from = file => path.relative(this.root, file).split(path.sep).join('/')
     try {
-      for (const { file, before, next, mode, renameFrom } of changes) {
+      const plan = changes.map(change => ({ change, temp: path.join(path.dirname(change.file), '.add-polyfill-' + randomUUID()) }))
+      fs.writeFileSync(journal, JSON.stringify({ files: plan.map(({ change: { file, renameFrom, before, next }, temp }) =>
+        ({ file: from(file), original: from(renameFrom ?? file), temp: from(temp), before: Boolean(before), next: next && digest(next) })) }), { flag: 'wx' })
+      for (const { change: { file, before, next, mode, renameFrom }, temp } of plan) {
         makeDir(path.dirname(file))
-        const temp = path.join(path.dirname(file), '.add-polyfill-' + randomUUID())
         const item = { file, original: renameFrom ?? file, temp, backup: temp + '.original', before, next }
         staged.push(item)
         if (next) {
@@ -4001,16 +4266,15 @@ class Files {
         if (fs.existsSync(item.temp)) fs.unlinkSync(item.temp)
       }
       for (const dir of dirs.reverse()) fs.rmdirSync(dir)
+      if (error.path === journal && error.code === 'EEXIST') throw Error('Another run is changing this plugin. Run the command again once it is done. Nothing was changed.')
+      fs.rmSync(journal, { force: true })
       throw error
     }
+    fs.renameSync(journal, done)
     for (const item of staged) if (item.saved) fs.unlinkSync(item.backup)
+    fs.unlinkSync(done)
     // Leave no empty folder where this run removed the last file.
-    for (const item of staged) {
-      if (item.next) continue
-      for (let folder = path.dirname(item.file); folder.startsWith(this.root + path.sep); folder = path.dirname(folder)) {
-        try { fs.rmdirSync(folder) } catch { break }
-      }
-    }
+    for (const item of staged) if (!item.next) dropFolders(this.root, path.dirname(item.file))
   }
 }
 
@@ -4171,7 +4435,7 @@ async function removeOffer(ctx, name, force = false) {
         delete pkg.exports
         delete state.exportsAdded
       }
-      // A publisher's TUI can still import the offer helper.
+      // A publisher's TUI can still import the offer helper. dropOpenCodeOffer() looks.
       if (id === 'pi' || !pkg.exports?.['./tui']) {
         dropModule()
         if (Array.isArray(pkg.files)) pkg.files = pkg.files.filter(value => value !== path.basename(module) && value !== entry)
@@ -4222,6 +4486,29 @@ async function removeOffer(ctx, name, force = false) {
   if (!codexSharesList) removeFile(ctx, list.file, detail)
 }
 
+/** An offer that is gone leaves its module until the author's own terminal module no longer imports it. */
+function dropOpenCodeOffer(ctx) {
+  const { state, files, manifest, dir, todo } = ctx
+  if (!state.offerHash || strings(manifest.value.agentPolyfill, 'agentPolyfill').length) return
+  const modules = ['offer-polyfill.mjs', 'offer-polyfill.opencode.mjs'].map(name => pluginPath(dir, name))
+  const module = modules.find(file => matchesHash(files.entry(file).next, state.offerHash))
+  if (module) {
+    const used = importsOf(ctx, module)
+    if (used.length) {
+      todo.push(`Your plugin still loads ${shown(module)}, which offers nothing now. ${used.map(importLines).join('\n')}\nThen run the same command again, which removes ${shown(module)}.`)
+      ctx.keepRecord = true
+      return
+    }
+    removeFile(ctx, module, 'removed the unused offer module')
+    const pkg = manifest.value
+    if (Array.isArray(pkg.files)) {
+      pkg.files = pkg.files.filter(value => value.replace(/^\.\//, '') !== path.basename(module))
+      ctx.save(manifest, 'no longer publishes the offer module')
+    }
+  }
+  delete state.offerHash
+}
+
 async function removeClaudeOffer(ctx, name, force) {
   const { manifest, files, dir, state } = ctx
   const deps = array(manifest.value.optionalDependencies, 'optionalDependencies')
@@ -4258,8 +4545,12 @@ function claudeHookFiles(ctx) {
   const combined = pluginPath(dir, 'hooks/register-polyfills.ts')
   const bundled = activeHooks(state).map(hook => withoutLinks(dir, bundlePath(hook.file, 'hook')))
   const declaration = manifest.value.hooks
-  const inline = declaration !== undefined && typeof declaration !== 'string'
-  const file = pluginPath(dir, inline ? 'hooks/hooks.json' : declaration || 'hooks/hooks.json')
+  // Claude Code reads hooks/hooks.json and every file plugin.json names, and allows modules in one of them.
+  const listed = Array.isArray(declaration)
+  const named = [declaration, 'hooks/hooks.json'].flat().filter(item => typeof item === 'string')
+    .find(item => files.json(pluginPath(dir, item), {}).value?.modules)
+  const inline = declaration !== undefined && typeof declaration !== 'string' && !listed && !named
+  const file = pluginPath(dir, named ?? (listed ? CLAUDE_HOOKS : inline ? 'hooks/hooks.json' : declaration || 'hooks/hooks.json'))
   const doc = inline ? undefined : files.json(file, {})
   const modules = strings(doc ? object(doc.value, file).modules : undefined, 'modules')
   const entries = modules.map(entry => pluginPath(dir, path.resolve(path.dirname(file), entry)))
@@ -4267,7 +4558,24 @@ function claudeHookFiles(ctx) {
   const bytes = files.entry(offer).next
   if (files.entry(offer).owner || matchesHash(bytes, state.offerHash)) known.push(offer)
   if (state.combinedHash && matchesHash(files.entry(combined).next, state.combinedHash)) known.push(combined)
-  return { offer, combined, bundled, file, inline, doc, modules, own: entries.find(entry => !known.includes(entry)) }
+  return { offer, combined, bundled, file, inline, listed, doc, modules, own: entries.find(entry => !known.includes(entry)) }
+}
+
+/** The hook file setup gives Claude Code when the plugin's own cannot name the module. */
+const CLAUDE_HOOKS = './hooks/claude-polyfills.json'
+
+/** Name setup's hook file in plugin.json, beside the files a list already names. True if it was not named yet. */
+function nameClaudeHooks(ctx, gone) {
+  const { hooks } = ctx.manifest.value
+  if (!Array.isArray(hooks)) ctx.manifest.value.hooks = CLAUDE_HOOKS
+  else {
+    const same = (item, file) => typeof item === 'string' && pluginPath(ctx.dir, item) === file
+    const rest = hooks.filter(item => !gone || !same(item, gone))
+    if (rest.some(item => same(item, pluginPath(ctx.dir, CLAUDE_HOOKS)))) return false
+    ctx.manifest.value.hooks = [...rest, CLAUDE_HOOKS]
+  }
+  ctx.save(ctx.manifest, 'names the Claude Code hook file')
+  return true
 }
 
 function activeHooks(state) {
@@ -4354,9 +4662,9 @@ ${calls.join('\n')}
 /** Claude Code takes modules from a hooks file only, so hooks written in plugin.json move into one. */
 function moveInlineHooks(ctx) {
   const inline = ctx.manifest.value.hooks
-  const name = './hooks/claude-polyfills.json'
+  const name = CLAUDE_HOOKS
   const target = ctx.files.json(pluginPath(ctx.dir, name), {})
-  if (!inline || Array.isArray(inline) || inline.modules || target.text !== undefined) return false
+  if (!inline || inline.modules || target.text !== undefined) return false
   const wrapped = Boolean(inline.hooks) && !Array.isArray(inline.hooks)
   target.value = wrapped ? inline : { hooks: inline }
   ctx.state.inlineHooks = wrapped ? 'wrapped' : 'plain'
@@ -4381,9 +4689,13 @@ async function configureClaudeHooks(ctx) {
   if (files.entry(pluginPath(ctx.dir, HOSTS.codex.manifest)).next) {
     const current = claudeHookFiles(ctx)
     const shared = pluginPath(ctx.dir, 'hooks/hooks.json')
-    if (!current.inline && current.file === shared) {
-      const name = './hooks/claude-polyfills.json'
+    const { hooks: declared } = ctx.manifest.value
+    // Another file or hooks written in plugin.json stay as the author has them.
+    const ours = declared === undefined || Array.isArray(declared) || (typeof declared === 'string' && pluginPath(ctx.dir, declared) === shared)
+    if (ours && current.file === shared) {
+      const name = CLAUDE_HOOKS
       const privateDoc = files.json(pluginPath(ctx.dir, name), {})
+      let gone
       if (privateDoc.text !== undefined) throw Error(`${name} is in use. Set hooks in the Claude Code manifest to a separate hook file.`)
       if (current.modules.length) {
         privateDoc.value.modules = current.modules
@@ -4391,13 +4703,15 @@ async function configureClaudeHooks(ctx) {
         ctx.save(privateDoc, 'names the Claude Code modules', `{ "modules": ${JSON.stringify(current.modules)} }`)
         // Claude Code refuses a hooks file with neither hooks nor modules.
         if (Object.keys(current.doc.value).length) ctx.save(current.doc, 'moved the Claude Code modules')
-        else removeFile(ctx, shared, 'moved its modules to ' + name.slice(2))
+        else {
+          removeFile(ctx, shared, 'moved its modules to ' + name.slice(2))
+          gone = shared
+        }
       }
-      ctx.manifest.value.hooks = name
-      ctx.save(ctx.manifest, 'names the Claude Code hook file')
+      nameClaudeHooks(ctx, gone)
     }
   }
-  let { offer, combined, bundled, file, inline, doc, modules, own } = claudeHookFiles(ctx)
+  let { offer, combined, bundled, file, inline, listed, doc, modules, own } = claudeHookFiles(ctx)
   const hooks = []
   if (array(ctx.manifest.value.optionalDependencies, 'optionalDependencies').some(claudeDependency) &&
       (ctx.names.length || state.offerHash || files.entry(offer).next?.toString('utf8').startsWith('// offer-polyfill.ts:'))) {
@@ -4467,8 +4781,13 @@ async function configureClaudeHooks(ctx) {
       entry = combined
     }
     const list = [relative(path.dirname(file), entry)]
-    if (inline) todo.push(`Your plugin.json holds its hooks inline. Move them to hooks/hooks.json and add: "modules": ${JSON.stringify(list)}`)
-    else if (!isDeepStrictEqual(modules, list)) {
+    if (inline) {
+      ctx.hookStep = true
+      todo.push(`Your plugin.json holds its hooks inline. Move them to hooks/hooks.json and add: "modules": ${JSON.stringify(list)}`)
+    } else if (!isDeepStrictEqual(modules, list)) {
+      if (listed && file === pluginPath(ctx.dir, CLAUDE_HOOKS) && nameClaudeHooks(ctx) && doc.text !== undefined) {
+        throw Error(`${CLAUDE_HOOKS} is in use, and plugin.json does not name it. Rename that file. Nothing was changed.`)
+      }
       doc.value.modules = list
       // A hooks file that holds only the module keeps the one-line form it was created in.
       const line = `{ "modules": ${JSON.stringify(list)} }`
@@ -4484,10 +4803,14 @@ async function configureClaudeHooks(ctx) {
       ctx.save(doc, 'removed the previous hooks module')
       // A hooks file that held only the module has no further use.
       const declared = ctx.manifest.value.hooks
-      if (state.inlineHooks && declared === './hooks/claude-polyfills.json') restoreInlineHooks(ctx, doc)
-      else if (!Object.keys(doc.value).length && (declared === undefined || declared === './hooks/claude-polyfills.json')) {
+      const ours = file === pluginPath(ctx.dir, CLAUDE_HOOKS)
+      if (state.inlineHooks && declared === CLAUDE_HOOKS) restoreInlineHooks(ctx, doc)
+      else if (!Object.keys(doc.value).length && (declared === undefined || declared === CLAUDE_HOOKS || (listed && ours))) {
         removeFile(ctx, file, 'removed the empty hooks file')
-        if (declared !== undefined) {
+        if (listed) {
+          ctx.manifest.value.hooks = declared.filter(item => typeof item !== 'string' || pluginPath(ctx.dir, item) !== file)
+          ctx.save(ctx.manifest, 'no longer names the Claude Code hook file')
+        } else if (declared !== undefined) {
           delete ctx.manifest.value.hooks
           ctx.save(ctx.manifest, 'reads the shared hooks file again')
         }
@@ -4688,24 +5011,50 @@ function repairCodexServers(ctx) {
   if (declared !== undefined && typeof declared !== 'string') return
   const file = pluginPath(ctx.dir, declared ?? '.mcp.json')
   if (!ctx.files.entry(file).next || claudeReads(ctx, file)) return
-  if (ctx.state.forkedFrom && declared === './.codex-plugin/mcp-servers.json') {
-    const own = ctx.files.json(file)
-    const recorded = Object.values(ctx.state.bundles || {}).flatMap(record => record.serverKeys || [])
-    const fixed = ownServers(ctx, own.value, recorded)
-    if (fixed !== own.value) {
-      own.value = fixed
-      ctx.save(own, 'starts your servers from the plugin folder, because Codex fills in no path variables')
+  const forked = ctx.state.forkedFrom && declared === './.codex-plugin/mcp-servers.json'
+  if (strayServers(ctx.files.json(file).value).length) {
+    const { doc } = codexConfig(ctx)
+    if (!strayServers(doc.value).length) {
+      // The object holds the author's servers now, so it stays when setup's leave.
+      const name = path.relative(ctx.dir, file).split(path.sep).join('/')
+      const left = (ctx.state.containers || []).filter(item => item.file !== name || !isDeepStrictEqual(item.path, ['mcpServers']))
+      if (left.length) ctx.state.containers = left
+      else delete ctx.state.containers
+      if (!forked) ctx.state.bareServers = name
+      ctx.save(doc, 'moved your servers into mcpServers, where Codex reads them')
     }
   }
-  if (!strayServers(ctx.files.json(file).value).length) return
-  const { doc } = codexConfig(ctx)
-  if (strayServers(doc.value).length) return
-  // The object holds the author's servers now, so it stays when setup's leave.
-  const name = path.relative(ctx.dir, file).split(path.sep).join('/')
-  const left = (ctx.state.containers || []).filter(item => item.file !== name || !isDeepStrictEqual(item.path, ['mcpServers']))
-  if (left.length) ctx.state.containers = left
-  else delete ctx.state.containers
-  ctx.save(doc, 'moved your servers into mcpServers, where Codex reads them')
+  if (!forked) return
+  const own = ctx.files.json(file)
+  const recorded = Object.values(ctx.state.bundles || {}).flatMap(record => record.serverKeys || [])
+  const fixed = ownServers(ctx, own.value, recorded)
+  if (fixed === own.value) return
+  own.value = fixed
+  ctx.save(own, 'starts your servers from the plugin folder, because Codex fills in no path variables')
+}
+
+/** The file of Codex's own that this run or an earlier one gave an mcpServers object. Its servers were at the top before. */
+function recordBareServers(ctx) {
+  const declared = ctx.manifest.value.mcpServers
+  if (declared !== undefined && typeof declared !== 'string') return
+  const file = pluginPath(ctx.dir, declared ?? '.mcp.json')
+  const { before, next } = ctx.files.entry(file)
+  if (!before || !next || before === next || parseJson(before.toString('utf8')).mcpServers || !ctx.files.json(file).value.mcpServers) return
+  ctx.state.bareServers = path.relative(ctx.dir, file).split(path.sep).join('/')
+}
+
+/** With no copy or offer left, the servers go back to the top of the file. */
+function restoreBareServers(ctx) {
+  const name = ctx.state.bareServers
+  const declared = ctx.manifest.value.mcpServers ?? '.mcp.json'
+  if (!name || typeof declared !== 'string') return
+  const file = destination(ctx, name)
+  if (pluginPath(ctx.dir, declared) !== file || !ctx.files.entry(file).next) return
+  const doc = ctx.files.json(file)
+  const { mcpServers: servers, ...rest } = doc.value
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers) || Object.keys(servers).some(key => Object.hasOwn(rest, key))) return
+  doc.value = { ...rest, ...servers }
+  ctx.save(doc, 'lists your servers at the top again')
 }
 
 /** Antigravity names its plugin.json the same way and lists its servers in mcp_config.json. */
@@ -5509,6 +5858,21 @@ async function hermes({ dir, files, manifest, names, copy, save, todo, state }) 
   }
 }
 
+/** What a failed read or write of one of the author's files means, without the system call. */
+function fileProblem({ code, syscall, path: file }) {
+  if (syscall && code === 'ENOSPC') return 'The disk is full. Nothing was changed.'
+  if (!syscall || typeof file !== 'string') return
+  // Setup's own temporary files stand for the folder that would hold them.
+  const target = path.basename(file).startsWith('.add-polyfill-') ? path.dirname(file) : file
+  const name = shown(target) === '.' ? 'this folder' : shown(target)
+  if (code === 'ENOENT') return `There is no ${name}. Nothing was changed.`
+  if (code === 'EACCES' || code === 'EPERM') {
+    const reading = ['open', 'read', 'scandir', 'lstat', 'stat'].includes(syscall) && target === file
+    return `No permission to ${reading ? 'read' : 'change'} ${name}. Check the permissions of the file and its folder, then run the command again. Nothing was changed.`
+  }
+  if (code === 'EROFS') return `${name} is on a read-only disk. Nothing was changed.`
+}
+
 // The standalone author probe and the installer use the same negotiation.
 module.exports = { probeServer }
 if (fromStdin || require.main === module) main().catch(error => {
@@ -5517,6 +5881,6 @@ if (fromStdin || require.main === module) main().catch(error => {
     process.exitCode = 130
     return
   }
-  process.stderr.write(`${bin ? 'agentpolyfill' : 'add-polyfill'}: ${error.message}\n`)
+  process.stderr.write(`${bin ? 'agentpolyfill' : 'add-polyfill'}: ${fileProblem(error) ?? error.message}\n`)
   process.exitCode = 1
 })

@@ -125,9 +125,10 @@ gets one legacy handshake retry within the same ten-second deadline.
 For example, if a live probe finds Tasks on `jobs` and no extensions on `clock`, Codex
 gets one Tasks bundle that skips `clock`. Each host gets its own selection.
 The probe runs during development. Installing the resulting plugin adds no
-extra probe. A plain check fingerprints declarations, local entry scripts,
-the local modules read during detection and common package lockfiles. It cannot detect changes in
-accounts or remote services.
+extra probe. A plain `check` or `update` fingerprints declarations, local entry scripts,
+the local modules read during detection and common package lockfiles, and prints a note
+when they changed or the hints are more than seven days old. The note does not
+change the exit code. It cannot detect changes in accounts or remote services.
 
 Codex asks for a tool list during startup even when a publisher only serves
 skills. For a local publisher with a plugin-relative `cwd` and an argument
