@@ -107,7 +107,7 @@ async function prepareLoad(session: string, server: string, uri: string): Promis
     const root = rootOf(entry.uri);
     const outer = root ? app.catalog.listed(server).find((l) => l.entry.uri !== entry.uri && root.startsWith(`${rootOf(l.entry.uri)}/`)) : undefined;
     // The Codex form's question, in Hermes's words.
-    const message = questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: store.wasApproved(server, entry.uri), nestedIn: outer?.entry.frontmatter.name }).replace('your usual Codex approvals', 'your usual Hermes approvals');
+    const message = questionText({ server, entry, files: files.length, bytes: files.reduce((n, r) => n + r.size, 0), changed: store.changedSince({ server, fingerprint: fingerprintOf(conn.cfg), uri: entry.uri, hash }), nestedIn: outer?.entry.frontmatter.name }).replace('your usual Codex approvals', 'your usual Hermes approvals');
     // How to read the skill first (rule X13b): Hermes's approval has fixed answers, so the person denies
     // and asks for it with the plugin's command, whose answer goes to them and not to the model.
     const look = `To read its SKILL.md before deciding, deny this and type: /${PLUGIN} show ${server} ${entry.uri}`;

@@ -242,6 +242,22 @@ describe('loading through Hermes\'s approval', () => {
         assert.match((await h.call('load_skill', { server: 'docs', uri: REFUNDS })).text, /Changed\./);
     });
 
+    test('X14: the question says a skill changed only when it did, and the load does not say when it was approved', async () => {
+        const docs = new Fixture([skill('acme/refunds')]);
+        docs.set([skill('acme/refunds')], { ttlMs: 0 });
+        const h = await start({ docs });
+        const ask = async () => String((await h.request('prepare_load', { session: 's1', server: 'docs', uri: REFUNDS })).message);
+        assert.doesNotMatch(await ask(), /has changed/);
+        const loaded = (await h.call('load_skill', { server: 'docs', uri: REFUNDS })).text;
+        assert.match(loaded, /which the user approved[.,;:) ]/);
+        assert.doesNotMatch(loaded, /approved (earlier|just now)/);
+        assert.doesNotMatch(await ask(), /has changed/, 'the same version again');
+        docs.set([skill('acme/refunds', { body: 'Changed.' })], { ttlMs: 0 });
+        await new Promise((r) => setTimeout(r, 10_500)); // a listing is read again at most every ten seconds
+        await h.call('list_skills', {});
+        assert.match(await ask(), /has changed/);
+    });
+
     test('X14: a "dynamic" skill cannot be covered by a kept approval: its key is new every time', async () => {
         const h = await start({ docs: new Fixture([skill('acme/live', { dynamic: true })]) });
         const a = await h.request('prepare_load', { session: 's1', server: 'docs', uri: 'skill://acme/live/SKILL.md' });

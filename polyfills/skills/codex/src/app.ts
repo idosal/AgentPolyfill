@@ -496,8 +496,8 @@ export class App {
         // where they were shown the text first, that text.
         const loaded = await host.load(server, uri, { expect: hash, shown });
         if (approval && asked && !store.approve(approval)) this.#log(`${server}: the approval of ${uri} could not be kept`);
-        this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked ? '' : ' (approved earlier)'}`);
-        return { text: loadedText(loaded, { asked }, this.identity) };
+        this.#log(`${server}: loaded ${uri}${loaded.isVerified ? '' : ' (dynamic, unverified)'}${asked || ctx.expect ? '' : ' (approved earlier)'}`);
+        return { text: loadedText(loaded, { asked: ctx.expect ? undefined : asked }, this.identity) };
     }
 
     #nameOf(host: SkillsHost, server: string, skillUri: string): string {

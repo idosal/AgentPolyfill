@@ -88,6 +88,11 @@ export class Store {
         return this.#approvals().some((x) => x.server === server && x.uri === uri);
     }
 
+    /** For a host that asks each time: whether a yes was given for this skill, and not for it as it is now. */
+    changedSince(a: Omit<Approval, 'hash'> & { hash?: string }): boolean {
+        return this.wasApproved(a.server, a.uri) && !(a.hash !== undefined && this.isApproved({ ...a, hash: a.hash }));
+    }
+
     /** Keeps a yes. Says whether it could be kept; the load it was given for goes ahead either way. */
     approve(a: Approval): boolean {
         const rest = this.#approvals().filter((x) => !(x.server === a.server && x.uri === a.uri));

@@ -47,7 +47,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "e3a2799013cc206eb56647573ec923c9385d0d49d4a9d5d3d8c5282dfc47958a"
+      "sha256": "92de1f6a1c2b13b68c48e4258fccaae825cc3310170aa2dc8bebf51f06dd1d1e"
     },
     {
       "from": "plugin/dist/words.json",
