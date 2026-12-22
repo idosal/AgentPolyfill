@@ -73,8 +73,7 @@ agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/e
 ```
 
 ```bash [Copilot CLI]
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install mcp-events@agent-polyfill
 ```
 
@@ -444,6 +443,11 @@ plain words.
 Watches belong to the project folder and survive a restart: when you start
 Claude Code there again, a watch picks up where it stopped, and events from the
 meantime arrive if the server (or your relay) kept them.
+
+If a watch's server can't be reached when a session starts, the watch starts
+once the server answers. It is tried again at growing intervals, at most five
+minutes apart, in every host. Asking what you can watch also names the servers
+that could not be reached.
 
 ## How it works
 

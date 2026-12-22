@@ -239,6 +239,10 @@ The command also keeps two records, and both belong in your repository:
   their hashes. A file you changed yourself is left in place on removal, and
   the command says so.
 
+Commit the copies with your plugin. If a rule in `.gitignore`, such as `dist/`
+or `lib/`, would leave some of their files out, the command prints the lines
+that keep them.
+
 Your choices for a copy are in a `bundle.json` inside its folder, such as
 `{ "ask": true }` or `{ "combine": false }`. The same file holds any origins,
 registries and relay you name.
@@ -251,6 +255,12 @@ used:
 - With a Codex manifest in the folder, Claude Code's modules are named in
   `hooks/claude-polyfills.json`, and `"hooks"` in the Claude Code manifest
   points to it, because Codex reads `hooks/hooks.json` as well.
+- With a Claude Code or Copilot manifest beside it, Codex gets a server list
+  of its own, `.codex-plugin/mcp-servers.json`, and beside Copilot its session
+  hooks go in `.codex-plugin/hooks.json`.
+- Claude Code and Copilot read the same `.mcp.json`. The command writes
+  Copilot's entries there in a form both accept, and in Claude Code those
+  servers start and list no tools.
 - An offer's files can carry the host's name too, such as
   `offer-polyfill.codex.mjs` and `polyfills.codex.json`.
 
@@ -424,8 +434,10 @@ where a server is declared.
 Claude Code loads one hooks module. When you bundle several families or also
 set up an offer, the command writes `hooks/register-polyfills.ts` and names it
 in `hooks/hooks.json`. If you have your own module, it prints the imports and
-registration lines to add there. Run `claude plugin validate .` to check the
-manifest and hooks.
+registration lines to add there. Hooks written inside `plugin.json` cannot
+name a module, so the command moves them to `hooks/claude-polyfills.json`, and
+removal puts them back. Run `claude plugin validate .` to check the manifest
+and hooks.
 
 Run `npx agentpolyfill add apps@claude-code` to include the five platform
 helpers from the matching `mcp-apps-cli` release. The command verifies each
@@ -506,8 +518,8 @@ server's tool, shows any question the task asks and returns its result. The
 Tasks copy offers no tools unless the person starts Copilot with
 `MCP_TASKS_FALLBACK=1`.
 
-Server Cards and ARD each register an MCP server in `plugin.json` and add a
-`sessionStart` hook. Copilot shows the model a plugin's tool names without
+Server Cards and ARD each register an MCP server in the list Copilot reads and
+add a `sessionStart` hook. Copilot shows the model a plugin's tool names without
 their descriptions and leaves out a plugin server's instructions, so the hook
 tells the model which sites and registries the copy's tools cover. It adds
 nothing while the copy is off: turned off for this plugin or for every
@@ -515,11 +527,12 @@ plugin, or replaced by the enabled full plugin.
 
 Copilot reads hooks from one place: the file or map named by `hooks` in
 `plugin.json`, else `hooks.json`, else `hooks/hooks.json`. The command adds
-the hook there, after your own. A plugin with no hooks gets a `hooks.json`,
-named in `plugin.json`. Codex also reads `hooks/hooks.json`, so in a plugin
-with a Codex manifest the command stops without changes when Copilot would
-read that file. Name a separate hooks file for Copilot in `plugin.json`,
-move any hooks Copilot should keep into it, and run the command again.
+the hook there, after your own. A plugin with no hooks for Copilot gets a
+`hooks.json`, named in `plugin.json`. Codex also reads `hooks/hooks.json`, so
+in a plugin with a Codex manifest the command stops without changes when you
+have hooks of your own in that file and Copilot would read it. Name a separate
+hooks file for Copilot in `plugin.json`, move any hooks Copilot should keep
+into it, and run the command again.
 
 ### Publish it in a marketplace
 
@@ -668,14 +681,18 @@ The key starts with your plugin's name, as in `<your-plugin>-events` or
   held by Codex. The command names a local server that has no `cwd`.
 - If your `.mcp.json` lists servers without an `mcpServers` object, the command
   moves them into one. Codex ignores servers that sit beside that object.
+  `update` corrects a list that an earlier version of the command left that way.
+- Servers written inside the Codex manifest move to a file, and removal puts
+  them back.
 - A server whose header value comes from an environment variable needs that
   variable's name in `env_vars` of the copy's launcher too.
   Without it the server is not served, and the Events tools name the missing
   variable. Names you add there stay through later runs.
-- If the folder is also a Claude Code plugin and both hosts read the same
-  `.mcp.json`, the command gives Codex its own server list,
-  `.codex-plugin/mcp-servers.json`, so that Claude Code does not start the
-  Codex helper. A server you add later goes in both files, and a later run
+- If Claude Code or Copilot reads the same `.mcp.json`, the command gives Codex
+  its own server list, `.codex-plugin/mcp-servers.json`, so that the other host
+  does not start the Codex helper. Codex does not fill in
+  `${CLAUDE_PLUGIN_ROOT}`, so its list names those files from the plugin's
+  folder, as `./server.mjs` with `"cwd": "."`. A server you add later goes in both files, and a later run
   names the servers that differ. A `cwd` that only Codex's list carries is
   not counted as a difference. If you changed that list, removal leaves it in
   place and says how to go back to one file.

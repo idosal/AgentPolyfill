@@ -42,7 +42,7 @@ export const installers: Installer[] = [
   { id: 'grok-bot', name: 'Grok Bot', note: 'Add Skills or Tasks through Connect apps. For Events, connect a watcher to a Grok routine.' },
   { id: 'cursor-ide', name: 'Cursor IDE', note: 'Install Server Cards as a local editor plugin. Cursor also renders MCP Apps natively.' },
   { id: 'antigravity', name: 'Google Antigravity', note: 'Install plugins with the Antigravity CLI. The App and CLI share installed plugins.' },
-  { id: 'github-copilot-cli', name: 'Copilot CLI', note: 'Register a local marketplace and select your plugins. Events, Files and the Tasks fallback use experimental mode.' },
+  { id: 'github-copilot-cli', name: 'Copilot CLI', note: 'Add the marketplace and select your plugins. Events, Files and the Tasks fallback use experimental mode.' },
   { id: 'hermes-agent', name: 'Hermes Agent', note: 'Install the plugins on the Hermes gateway and choose the servers each one may use.' },
   { id: 't3-code', name: 'T3 Code', note: 'Choose your thread provider. Codex threads have an Events adapter, and Pi threads can use Tasks.' },
 ]

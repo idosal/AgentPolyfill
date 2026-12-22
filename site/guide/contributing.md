@@ -142,10 +142,9 @@ Install instructions depend on the host:
   run with. Nothing is published to Antigravity's Marketplace.
   [Getting started](./getting-started#antigravity) has the steps.
 - **Copilot CLI:** `copilot plugin marketplace add idosal/AgentPolyfill`,
-  then `copilot plugin install <plugin>@agent-polyfill`. From a clone,
-  `copilot plugin marketplace add ./AgentPolyfill` is the install tested with
-  1.0.115; the install from GitHub was checked in Copilot CLI 1.0.105, and
-  not in 1.0.115, in the interactive TUI, or in VS Code. Say if it needs
+  then `copilot plugin install <plugin>@agent-polyfill`. From a clone, use
+  `copilot plugin marketplace add ./AgentPolyfill`. Checked from a clone in
+  1.0.115 and from GitHub in 1.0.124, and not from GitHub in VS Code. Say if it needs
   experimental mode (every Copilot extension does).
   [Getting started](./getting-started#github-copilot-cli) has the tested
   steps.

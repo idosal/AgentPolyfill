@@ -66,8 +66,7 @@ agy plugin install https://github.com/idosal/AgentPolyfill/tree/main/polyfills/s
 ```
 
 ```bash [Copilot CLI]
-git clone https://github.com/idosal/AgentPolyfill.git
-copilot plugin marketplace add ./AgentPolyfill
+copilot plugin marketplace add idosal/AgentPolyfill
 copilot plugin install mcp-server-cards@agent-polyfill
 ```
 

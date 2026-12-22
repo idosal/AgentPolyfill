@@ -127,7 +127,7 @@
     {
       "name": "ARD",
       "plugin": "ard-discovery",
-      "spec": "Agentic Resource Discovery v0.91, draft",
+      "spec": "Agentic Resource Discovery v1.0",
       "hosts": [
         "Claude Code",
         "Codex",
