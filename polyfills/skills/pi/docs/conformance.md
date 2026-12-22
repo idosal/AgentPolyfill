@@ -10,7 +10,7 @@ at commit `2eb3a8e` (12 November 2026), the same revision the Codex and
 OpenCode forms implement ([Codex's table](../../codex/docs/conformance.md),
 [OpenCode's](../../opencode/docs/conformance.md)). The rule ids are the same
 in all three tables; the ids, and each rule's text in full, are in
-[the shared rule list](../../core/docs/sep-2640-client-rules.md). This page describes version 0.1.0 of the Pi extension, on Pi
+[the shared rule list](../../core/docs/sep-2640-client-rules.md). This page describes version 0.1.1 of the Pi extension, on Pi
 1.6.0.
 
 **Status** is one of: **met**; **exception** (met, with a limit stated in the
@@ -52,7 +52,7 @@ extension adds.
 | C2 | No `resources/directory/read` without `directoryRead: true`. | met | `rules` C2, C2/Y4 |
 | G1 | `skills/get` takes the URI of a skill's `SKILL.md`. | met | `rules` G1 |
 | S2 | Pagination with `nextCursor`. | met | `rules` S2. At most 64 pages or 2,000 entries per server |
-| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing is read again after `ttlMs`, at most every ten seconds. `rules` S4 |
+| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing is read again after `ttlMs`, at most every ten seconds. A server whose listing fails keeps the stubs it had. `rules` S4 |
 
 ## What a skill is
 

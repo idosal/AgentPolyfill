@@ -1,7 +1,7 @@
 {
   "name": "mcp-skills-pi",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "A Pi extension that adds MCP Skills (SEP-2640): Pi lists and loads the skills your MCP servers serve, after you approve each one.",
   "engines": {

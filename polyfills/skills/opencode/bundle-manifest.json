@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "opencode",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "vendor/skills",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/bundled.mjs",
       "to": "bundled.mjs",
-      "sha256": "1c69390e14350757e72b52d3d8a2501386a8a52ece29fa372879a076cf95362c"
+      "sha256": "8ae54654c2ede95b53a21a642192ca0365ae7f11fb9432aa585cd505cf7a59f6"
     },
     {
       "from": "bundle/terminal.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "7523c988e9b977da8f5575fc6c7749cdf1defda3510ec419e268fa15f812b9e8"
+      "sha256": "cb9fc78734ac4b3836f04cbbb84199d1ecefbd6e56b7b82723f6c30aa01570e5"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

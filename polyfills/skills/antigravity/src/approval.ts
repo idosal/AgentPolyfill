@@ -42,6 +42,12 @@ export async function versionOf(server: string, entry: SkillEntry, fingerprint: 
     return { approval, digest: entryDigest(server, entry, fingerprint), hash };
 }
 
+/** The server's current entry for a skill: its listing's, or skills/get when the listing has none or can't be read. */
+export async function listedEntry(host: SkillsHost, server: string, uri: string) {
+    const listed = await host.list(server).then(() => host.listed(server), () => []);
+    return listed.find(l => l.entry.uri === uri) ?? await host.get(server, uri);
+}
+
 /** Snapshot contains validated metadata, never file text or configured credentials. */
 export function shareEntry(dir: string, server: string, entry: SkillEntry, fingerprint: string) {
     writePrivate(join(dir, `entry-${digestOf({ server, uri: entry.uri })}.json`), JSON.stringify({ server, fingerprint, entry }));
@@ -133,8 +139,7 @@ export function handlers(env: NodeJS.ProcessEnv, store: Store, source: SkillSour
                 // The entry as the server lists it, as the core's load finds one; skills/get only for a
                 // skill the listing doesn't hold (a server need not answer skills/get for a listed one:
                 // the upstream suite's fixture doesn't). The server process re-checks at load.
-                await host.list(server);
-                const listed = host.listed(server).find(l => l.entry.uri === uri) ?? await host.get(server, uri);
+                const listed = await listedEntry(host, server, uri);
                 if (listed.declined) return { deny: `this skill is not loaded: ${listed.declined}` };
                 shareEntry(store.dir, server, listed.entry, fingerprint);
                 const v = await versionOf(server, listed.entry, fingerprint);

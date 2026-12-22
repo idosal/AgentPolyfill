@@ -60,6 +60,8 @@ export class App {
     readonly #now: () => number;
     readonly #known = new Map<Store, Record<string, Known>>();
     readonly #listedAt = new Map<string, { at: number; ttlMs: number }>();
+    /** Servers whose listing was read in this session. The stubs of any other are left as they were. */
+    readonly #read = new Set<string>();
     #omitted = 0;
     /** The load under way, which the next one waits for (see `#oneAtATime`). */
     #loads: Promise<unknown> = Promise.resolve();
@@ -167,6 +169,7 @@ export class App {
     async #list(name: string) {
         const result = await this.host.list(name);
         this.listFailed.delete(name);
+        this.#read.add(name);
         this.#listedAt.set(name, { at: this.#now(), ttlMs: result.skills[0]?.ttlMs ?? 0 });
         return result;
     }
@@ -182,6 +185,7 @@ export class App {
         if (!declarationOf(own).declared) {
             await own.close();
             this.conns.delete(label);
+            this.#read.delete(label);
             this.host.forget(label);
             throw new LocalError(`the MCP server ${JSON.stringify(label)} no longer declares the Skills extension`);
         }
@@ -216,18 +220,20 @@ export class App {
     }
 
     #signature(name: string): string {
-        return this.host
-            .listed(name)
-            .map((l) => `${l.entry.uri} ${JSON.stringify(l.entry.frontmatter)}`)
-            .join('\n');
+        const listed = this.host.listed(name).map((l) => `${l.entry.uri} ${JSON.stringify(l.entry.frontmatter)}`);
+        return [this.#read.has(name), ...listed].join('\n');
     }
 
-    /** Brings the stubs in line with the listings: those of servers not reachable now stay as they were. Says whether any changed. */
+    /**
+     * Brings the stubs in line with the listings that were read. A server not reachable now, still
+     * being looked at, or whose listing could not be read keeps the stubs it had. Says whether any changed.
+     */
     #writeStubs(): boolean {
         if (!this.#o.stubRoot || this.#o.lifetime?.aborted || this.#o.canWriteStubs?.() === false) return false;
         const offered = this.host.listed();
-        const listed = new Map<string, Listed[]>([...this.conns.keys()].map((name) => [name, offered.filter((l) => l.label === name)]));
-        const keep = new Set(this.unavailable.map((u) => u.name).concat(this.skipped));
+        const listed = new Map<string, Listed[]>([...this.conns.keys()].filter((name) => this.#read.has(name)).map((name) => [name, offered.filter((l) => l.label === name)]));
+        const unread = [...this.conns.keys(), ...this.#checks.pending.keys()].filter((name) => !this.#read.has(name));
+        const keep = new Set([...this.unavailable.map((u) => u.name), ...this.skipped, ...unread]);
         try {
             const r = syncStubs(this.#o.stubRoot, { listed, keep }, this.#o.prefix);
             this.#omitted = r.omitted;

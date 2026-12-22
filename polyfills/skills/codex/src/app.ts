@@ -79,6 +79,8 @@ export class App {
     readonly #log: (line: string) => void;
     readonly #now: () => number;
     readonly #listedAt = new Map<string, { at: number; ttlMs: number }>();
+    /** Servers whose listing was read in this session. The stubs of any other are left as they were. */
+    readonly #read = new Set<string>();
     readonly #known: Record<string, Known>;
     #omitted = 0;
     /** Servers whose first look is still under way. */
@@ -212,6 +214,7 @@ export class App {
     async #list(name: string) {
         const result = await this.catalog.list(name);
         this.listFailed.delete(name);
+        this.#read.add(name);
         this.#listedAt.set(name, { at: this.#now(), ttlMs: result.skills[0]?.ttlMs ?? 0 });
         return result;
     }
@@ -233,6 +236,7 @@ export class App {
         if (!declarationOf(again).declared) {
             await again.close();
             this.conns.delete(label);
+            this.#read.delete(label);
             this.catalog.forget(label);
             throw new LocalError(`the MCP server ${JSON.stringify(label)} no longer declares the Skills extension`);
         }
@@ -268,10 +272,8 @@ export class App {
     }
 
     #signature(name: string): string {
-        return this.catalog
-            .listed(name)
-            .map((l) => `${l.entry.uri} ${JSON.stringify(l.entry.frontmatter)}`)
-            .join('\n');
+        const listed = this.catalog.listed(name).map((l) => `${l.entry.uri} ${JSON.stringify(l.entry.frontmatter)}`);
+        return [this.#read.has(name), ...listed].join('\n');
     }
 
     /** The listed skills the user has not turned off in Codex. */
@@ -319,17 +321,21 @@ export class App {
         this.#stubTimer.unref?.();
     }
 
-    /** Brings the stubs in line with the listings: those of servers not reachable now stay as they were. */
+    /** The servers whose stubs stay as they were: not reachable now, still being looked at, or with a listing that could not be read. */
+    get keepStubs(): Set<string> {
+        const unread = [...this.conns.keys(), ...this.#checks.pending.keys()].filter((name) => !this.#read.has(name));
+        return new Set([...this.unavailable.filter((u) => this.#o.table.servers[u.name] !== undefined).map((u) => u.name), ...this.skipped, ...unread]);
+    }
+
+    /** Brings the stubs in line with the listings that were read. */
     #writeStubs(): void {
         if (!this.#stubRoot || this.#standingDown) return;
         clearTimeout(this.#stubTimer);
         this.#stubTimer = undefined;
         const offered = this.offered;
-        const listed = new Map<string, Listed[]>([...this.conns.keys()].map((name) => [name, offered.filter((l) => l.label === name)]));
-        // A server still being looked at keeps the stubs it had, as one not reachable now does.
-        const keep = new Set(this.unavailable.filter((u) => this.#o.table.servers[u.name] !== undefined).map((u) => u.name).concat(this.skipped, [...this.#checks.pending.keys()]));
+        const listed = new Map<string, Listed[]>([...this.conns.keys()].filter((name) => this.#read.has(name)).map((name) => [name, offered.filter((l) => l.label === name)]));
         try {
-            const r = syncStubs(this.#stubRoot, { listed, keep }, { identity: this.identity, canWrite: this.#o.canWriteStubs });
+            const r = syncStubs(this.#stubRoot, { listed, keep: this.keepStubs }, { identity: this.identity, canWrite: this.#o.canWriteStubs });
             this.#omitted = r.omitted;
             if (r.written || r.removed) this.#log(`stubs: ${r.written} written, ${r.removed} removed${r.omitted ? `, ${r.omitted} past the ${MAX_STUBS} written` : ''}`);
         } catch (e) {
@@ -394,6 +400,7 @@ export class App {
                 if (result.isError || result.unchanged) return result;
                 await this.conns.get(label)?.close();
                 this.conns.delete(label);
+                this.#read.delete(label);
                 this.catalog.forget(label);
                 for (const host of this.#threads.values()) host.forget(label);
                 for (let i = this.unavailable.length - 1; i >= 0; i--) if (this.unavailable[i]!.name === label) this.unavailable.splice(i, 1);

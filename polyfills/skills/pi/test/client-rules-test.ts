@@ -178,6 +178,39 @@ describe('Capability Negotiation', () => {
         assert.match(await ok(st, 'list_skills', {}), /"docs": 1 skill\. Its skills could not be listed/);
     });
 
+    test('S4: a server whose listing cannot be read at the start keeps the stubs it had, until a listing says otherwise', async () => {
+        let now = 1_000_000;
+        const f = new Fixture(scenarioOf([skill('notes')]));
+        const first = await startApp({ docs: f });
+        assert.equal(stubs(first.stubRoot).length, 1);
+        await first.app.stop();
+        f.change((sc) => { sc.listError = true; });
+        const again = await startApp({ docs: f }, { store: first.store, stubRoot: first.stubRoot, now: () => now });
+        assert.equal(stubs(again.stubRoot).length, 1);
+        f.change((sc) => { delete sc.listError; sc.listed = []; });
+        now += 11_000;
+        await ok(again, 'list_skills', {});
+        assert.equal(stubs(again.stubRoot).length, 0);
+    });
+
+    test('a server being looked at again keeps its stubs while another server\'s listing changes', async () => {
+        let now = 1_000_000;
+        const docs = new Fixture(scenarioOf([skill('notes')]));
+        const other = new Fixture(scenarioOf([skill('lint')]));
+        const first = await startApp({ docs, other });
+        assert.equal(stubs(first.stubRoot).length, 2);
+        await first.app.stop();
+        // Now docs never opens, and takes a moment to say so.
+        const down = { config: { command: process.execPath, args: ['-e', 'setTimeout(() => process.exit(1), 1000)'] } } as unknown as Fixture;
+        const again = await startApp({ docs: down, other }, { store: first.store, stubRoot: first.stubRoot, now: () => now });
+        assert.equal(stubs(again.stubRoot).length, 2);
+        other.change((sc) => sc.listed!.push(skill('format').entry));
+        now += 11_000;
+        await ok(again, 'list_skills', {});
+        await again.app.call('load_skill', { server: 'docs', uri: 'skill://notes/SKILL.md' }, { ask: async () => ({ decision: 'no' }) });
+        assert.equal(stubs(again.stubRoot).length, 3);
+    });
+
     test('S4: the listing is read again only after its ttlMs has run out', async () => {
         let now = 1_000_000;
         const s = skill('git-workflow');

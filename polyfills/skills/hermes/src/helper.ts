@@ -78,17 +78,13 @@ function startLog(dir: string): void {
 process.on('unhandledRejection', (e) => log(`unexpected failure (${describeError(e)})`));
 process.on('uncaughtException', (e) => log(`unexpected failure (${describeError(e)})`));
 
-/** The servers this plugin may use now (named in its settings, and readable as configured). */
-let granted = new Set<string>();
-
 function writeStubs(): Stub[] {
     if (!app) return stubs;
-    // A server that may be used but isn't reachable now keeps its stubs, as in the Codex form. One left
+    // A server that may be used but isn't reachable or listed now keeps its stubs, as in the Codex form. One left
     // out (switched off, not named, signing in through Hermes, taking ${VAR} from .env) loses them: its
     // descriptions are no longer in Hermes's skill list or the system prompt.
-    const keep = new Set(app.unavailable.filter((u) => granted.has(u.name)).map((u) => u.name).concat(app.skipped));
     try {
-        const r = syncStubs(stubRoot, app.offered, keep);
+        const r = syncStubs(stubRoot, app.offered, app.keepStubs);
         stubs = r.stubs;
         if (r.written || r.removed) log(`stubs: ${r.written} written, ${r.removed} removed${r.omitted ? `, ${r.omitted} past the limit` : ''}`);
     } catch (e) {
@@ -215,7 +211,6 @@ async function handle(method: string, params: Json): Promise<unknown> {
             const table: ServerTable = { servers: {}, skipped: {} };
             if (isObject(params.servers)) for (const [n, c] of Object.entries(params.servers)) if (isObject(c)) table.servers[n] = c as never;
             if (isObject(params.skipped)) for (const [n, why] of Object.entries(params.skipped)) if (typeof why === 'string') table.skipped[n] = why;
-            granted = new Set(Object.keys(table.servers));
             app = new App({ table, store, skillRules: () => [], log, client: CLIENT, signInNote: SIGN_IN, connectTimeoutMs: Number(env.MCP_SKILLS_CONNECT_TIMEOUT_MS ?? 10_000) });
             log(`mcp-skills ${VERSION} for Hermes: ${Object.keys(table.servers).length} server(s) to look at, ${Object.keys(table.skipped).length} left alone`);
             const started = app.start().then(() => writeStubs());

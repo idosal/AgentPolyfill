@@ -11,7 +11,7 @@ where that is tested.
 at commit `2eb3a8e` (12 November 2026), the same revision the Pi and OpenCode
 forms implement. The rule ids, and each rule's text in full, are in
 [the shared rule list](../../core/docs/sep-2640-client-rules.md); the rows
-here shorten the text. This page describes version 0.1.10 of the Codex plugin.
+here shorten the text. This page describes version 0.1.11 of the Codex plugin.
 
 **Status** is one of: **met**; **exception** (met, with a limit stated in the
 row); **not met**; **n/a** (the rule governs something this plugin does not do).
@@ -52,7 +52,7 @@ adapter adds.
 | C2 | No `resources/directory/read` without `directoryRead: true`. | met | `rules` C2 |
 | G1 | `skills/get` takes the URI of a skill's `SKILL.md`. | met | `rules` G1 |
 | S2 | Pagination with `nextCursor`. | met | `rules` S2. At most 64 pages or 2,000 entries per server |
-| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing (and the stubs) are read again after `ttlMs`, at most every ten seconds. `rules` S4 |
+| S4 | `ttlMs` and `cacheScope` are freshness hints. | met | The listing (and the stubs) are read again after `ttlMs`, at most every ten seconds. A server whose listing fails keeps the stubs it had. `rules` S4 |
 
 ## What a skill is
 

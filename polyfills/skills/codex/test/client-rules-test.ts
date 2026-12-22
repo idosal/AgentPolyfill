@@ -152,6 +152,21 @@ describe('Capability Negotiation', () => {
         assert.match(await ok(st, 'list_skills', {}), /"docs": 1 skill\. Its skills could not be listed/);
     });
 
+    test('S4: a server whose listing cannot be read at the start keeps the stubs it had, until a listing says otherwise', async () => {
+        let now = 1_000_000;
+        const f = new Fixture(scenarioOf([skill('notes')]));
+        const first = await startApp({ docs: f });
+        assert.equal(stubs(first.stubRoot).length, 1);
+        await first.app.stop();
+        f.change((sc) => { sc.listError = true; });
+        const again = await startApp({ docs: f }, { store: first.store, stubRoot: first.stubRoot, now: () => now });
+        assert.equal(stubs(again.stubRoot).length, 1);
+        f.change((sc) => { delete sc.listError; sc.listed = []; });
+        now += 11_000;
+        await ok(again, 'list_skills', {});
+        assert.equal(stubs(again.stubRoot).length, 0);
+    });
+
     test('S4: the listing is read again only after its ttlMs has run out', async () => {
         let now = 1_000_000;
         const s = skill('git-workflow');
