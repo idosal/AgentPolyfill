@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#ef5100">
-  <style>@media (prefers-color-scheme:dark){svg{fill:#ff783a}.edge{fill:#cf420b}}</style>
-  <path d="M12.5 43H23V58a5.25 5.25 0 0 1-10.5 0Zm22 0H45V58a5.25 5.25 0 0 1-10.5 0Z"/>
-  <path class="edge" fill="#b93200" d="M1.85 36 4.6 42.2Q6.1 46 10.3 46H47c3.7 0 6.3-2.2 7.5-5.9l7.4-26.4q1-3.3-.8-6.2L57.8 3 45 34H2Z"/>
-  <path fill-rule="evenodd" d="M19.4 1h34.4c3.85 0 5.7 2.72 4.36 6.3L48 34.1C46.85 37.2 44.35 39 40.9 39H6.25c-3.7 0-5.65-2.78-4.28-6.35L12.65 5.7C13.8 2.8 16.25 1 19.4 1ZM35 8h9L25.8 32h-9Z"/>
-</svg>

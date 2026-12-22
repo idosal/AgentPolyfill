@@ -1,3 +1,0 @@
-# One line ending everywhere: the committed bundle is compared byte for byte with a fresh build,
-# and the setup command checks each copied file against the hash in bundle-manifest.json.
-* text=auto eol=lf

@@ -1,6 +1,0 @@
-{
-  "name": "ap-orchard-demo",
-  "version": "0.1.0",
-  "description": "A local orchard publisher for checking bundled MCP extensions.",
-  "author": { "name": "AgentPolyfill" }
-}
