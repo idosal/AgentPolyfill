@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as tmp:
         task = match[0]
         assert task not in command('list', world.session())
         for _ in range(35):
-            if 'input_required' in command('get ' + task):
+            if 'waiting for input' in command('get ' + task):
                 break
             time.sleep(.4)
         world.wait_turn(session, wake_from, timeout=20)

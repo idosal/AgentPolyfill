@@ -58,6 +58,20 @@ class Member(kit.Member):
         # The kit can offer its native picker on the first local turn without a model tool.
         self.offer_tool = show and answer is None and not self.picker_marker.exists()
 
+    def turn(self, user_message=None, is_first_turn=False, **kwargs):
+        # Recorded before the session is resumed, so a helper that starts now knows of the turn.
+        self.group.refresh()
+        publication = self.group.services.get(self)
+        key = kit.session_key(kwargs)
+        if publication and key and not kwargs.get("parent_session_id"):
+            publication.tasks.turn_began(key, kwargs.get("turn_id"))
+        super().turn(user_message, is_first_turn, **kwargs)
+
+    def turn_ended(self, turn_id=None, **kwargs):
+        publication = self.group.services.get(self)
+        if publication:
+            publication.tasks.turn_ended(turn_id)
+
     def session(self, **turn):
         super().session(**turn)
         publication = self.group.services.get(self)
@@ -98,10 +112,12 @@ class Group(kit.Group):
         # Transfer live session routes only between publications using the same store.
         previous = {p.tasks.base: p.tasks for p in self.services.values()}
         routes = {base: runtime.session_keys() for base, runtime in previous.items()}
+        turns = {base: runtime.turns.snapshot() for base, runtime in previous.items()}
         super().reconcile(assigned)
         for publication in self.services.values():
             runtime = publication.tasks
             if previous.get(runtime.base) is not runtime:
+                runtime.turns = Turns(turns.get(runtime.base))
                 for key in routes.get(runtime.base, ()):
                     _helper.spawn(runtime.resume, key)
 
@@ -118,6 +134,21 @@ class Runtime:
         self.lock = RLock()
         self.stopped = Event()
         self.watching = False
+        self.turns = Turns()
+
+    def turn_began(self, key, turn_id):
+        self.turns.began(key, turn_id)
+        with self.lock:
+            current = self.sessions.get(key)
+        if current:
+            tell_turn(current[0], True)
+
+    def turn_ended(self, turn_id):
+        key = self.turns.ended(turn_id)
+        with self.lock:
+            current = self.sessions.get(key)
+        if current:
+            tell_turn(current[0], False)
 
     def inventory(self):
         if self.publication.closed or self.stopped.is_set():
@@ -193,7 +224,7 @@ class Runtime:
                                    env=_helper.helper_env(), on_request=host)
             try:
                 child.request("initialize", {"thread": thread_id(key), "base": str(self.base), "members": members,
-                                             "command": self.command, "toolNames": {
+                                             "busy": self.turns.busy(key), "command": self.command, "toolNames": {
                                                  tool: f"/{self.command} {action}" for action, tool in TASK_ACTIONS.items()}})
             except Exception:
                 child.close()
@@ -290,4 +321,7 @@ def serve(publication, members):
 
 
 def register_bundle(ctx):
-    return kit.join(ctx, TASKS, serve, member_type=Member, group_type=Group, standdown=leave_to_hermes)
+    member = kit.join(ctx, TASKS, serve, member_type=Member, group_type=Group, standdown=leave_to_hermes)
+    if member is not None:
+        ctx.register_hook("on_session_end", member.turn_ended)
+    return member

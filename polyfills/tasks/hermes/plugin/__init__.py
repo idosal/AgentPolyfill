@@ -7,7 +7,8 @@ from threading import Event, Lock
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from . import _helper, _portable, _servers
-from ._task_tools import TASK_ACTIONS, TASK_TOOLS, cancel_approved, task_decision, task_model_handler
+from ._task_tools import (TASK_ACTIONS, TASK_TOOLS, Turns, cancel_approved, task_decision, task_model_handler,
+                          tell_turn)
 
 USAGE = ('/mcp-tasks servers | list | start SERVER TOOL {"arg":"value"} | '
          'get ID | result ID | cancel ID | input ID [text or JSON object]')
@@ -42,6 +43,7 @@ def register(ctx):
     requests = {}
     lock = Lock()
     stopping = Event()
+    turns = Turns()
 
     def grants():
         _servers.check_profile(home)
@@ -101,7 +103,8 @@ def register(ctx):
                                    env=_helper.helper_env(), on_request=host)
             thread = str(uuid5(NAMESPACE_URL, "hermes-session:" + key))
             try:
-                child.request("initialize", {"base": str(home / "mcp-tasks" / thread), "thread": thread, "table": table})
+                child.request("initialize", {"base": str(home / "mcp-tasks" / thread), "thread": thread, "table": table,
+                                             "busy": turns.busy(key)})
             except Exception:
                 child.close()
                 raise
@@ -156,6 +159,23 @@ def register(ctx):
         if (home / "mcp-tasks" / thread / "threads" / thread).is_dir():
             helper(key)
 
+    def turn_began(**kwargs):
+        key = get_session_env("HERMES_SESSION_KEY", "") or kwargs.get("session_id")
+        if key and not kwargs.get("parent_session_id"):
+            turns.began(key, kwargs.get("turn_id"))
+            with lock:
+                current = sessions.get(key)
+            if current:
+                tell_turn(current[0], True)
+        resume(**kwargs)
+
+    def turn_ended(turn_id=None, **kwargs):
+        key = turns.ended(turn_id)
+        with lock:
+            current = sessions.get(key)
+        if current:
+            tell_turn(current[0], False)
+
     def watch_config():
         while not stopping.wait(1):
             with lock:
@@ -178,7 +198,8 @@ def register(ctx):
     for name, description, parameters in TASK_TOOLS:
         schema = {"name": name, "description": description, "parameters": parameters}
         ctx.register_tool(name=name, toolset="mcp-tasks", schema=schema, handler=task_model_handler(name, dispatch))
-    ctx.register_hook("pre_llm_call", resume)
+    ctx.register_hook("pre_llm_call", turn_began)
+    ctx.register_hook("on_session_end", turn_ended)
     ctx.register_hook("on_session_open", resume)
     _helper.spawn(watch_config, name="hermes-mcp-task-grants")
     ctx.on_unload(close)

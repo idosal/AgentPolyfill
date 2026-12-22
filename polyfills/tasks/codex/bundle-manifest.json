@@ -5,7 +5,7 @@
   "version": "0.1.6",
   "folder": "lib/tasks",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "78c094221878db8d176ba8ad1ba1013063a2f2d705a84204ee575ca4d6ec000d" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "581ddd8f2289cc08a5452007869410666bb15f55b5d0fe9a01f25ce1c5359180" },
     { "from": "bundle/package.json", "to": "package.json", "sha256": "cd434515c8c7e11ace566e431e9aa0a040d3b6494d640a71b0c7abc4690e8612" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "65af54daa26b4a8c57a1b01ca87e3b8f8911e6dd4a6724e3681829ca1e7ba383" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

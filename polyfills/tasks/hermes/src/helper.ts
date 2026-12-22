@@ -35,7 +35,11 @@ const bridge = new Bridge(async (method, params) => {
         });
         // A bundled session helper claims only its own thread in the group's shared store.
         if (!BUNDLED_TASKS) app.resumeAll();
-        app.noteTurn(thread, { visible: true, userStarted: true });
+        app.noteTurn(thread, { visible: true, userStarted: true, busy: params.busy === true });
+        return {};
+    }
+    if (method === 'turn' && app) {
+        app.noteTurn(thread, { busy: params.busy === true });
         return {};
     }
     if (method !== 'call' || !app) throw Error('Unexpected Hermes Tasks request');
