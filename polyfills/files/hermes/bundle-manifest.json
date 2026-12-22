@@ -1,7 +1,7 @@
 {
   "extension": "files",
   "host": "hermes",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "folder": "mcp/lib/files",
   "files": [
     {
@@ -37,7 +37,7 @@
     {
       "from": "plugin/_servers.py",
       "to": "_servers.py",
-      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+      "sha256": "a2fae6f01a8ba7bc029f420d62e829978dca5d6b3e0eb94c048c0648ee1caaec"
     },
     {
       "from": "plugin/_bundle_kit.py",
@@ -52,12 +52,12 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "094e407d621d243e9ac714a14bc4fa1cc88218f7e64995314b147729e040c115"
+      "sha256": "b5a11ccffc1126aad46875a86027e4cfadc3cfd67971e47783032edf0ce585de"
     },
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "5c5726680dc7f87c62914bdd4b8f76f368463b216f2165252435b3ad5032bcc3"
+      "sha256": "fb200f3bcfd42c284e80ce2bacb232bbbd88ee213d5f6eee4845e4bc77fcaf44"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

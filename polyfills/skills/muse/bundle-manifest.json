@@ -1,7 +1,7 @@
 {
   "extension": "skills",
   "host": "muse",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "folder": "lib/skills",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/skills-bundle.mjs",
       "to": "skills-bundle.mjs",
-      "sha256": "664a1ef72485078d11bfbc4398c9b0a28e8d289b78bbe0de6a667698f4e7e736"
+      "sha256": "6d3d0c07daa68956d8ec2ed28f4becb59c14e15c1c6829478bfe91593d720833"
     },
     {
       "from": "bundle/skills-prompt.mjs",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "03af40d8afaad8a5f1c10397ef5f4e8512a81e777b834415ec943d539d66284a"
+      "sha256": "9aacc98730fe808600ad8f4c8ef29e8fdb44ff8be6a620b6258030ceebe0396c"
     },
     {
       "from": "LICENSE",

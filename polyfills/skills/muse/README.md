@@ -1,6 +1,6 @@
 # MCP Skills for Muse Code
 
-Version 0.4.2 lists skills from user connections and enabled native plugins in Muse Code 1.4.25. Each plugin publisher uses Muse's server name, `plugin:<plugin-id>:<server-id>`. The catalog contains metadata. Opening a publisher guide or reference uses the existing approval and content verification rules.
+Version 0.4.3 lists skills from user connections and enabled native plugins in Muse Code 1.4.25. Each plugin publisher uses Muse's server name, `plugin:<plugin-id>:<server-id>`. The catalog contains metadata. Opening a publisher guide or reference uses the existing approval and content verification rules.
 
 With automatic selection, an approved plugin server appears on the next native catalog refresh. To restrict the list, put exact server names in the JSON array in `muse-servers.json` in the reader's plugin data directory. An empty array selects none. The reader checks availability again before connecting. A disabled or removed publisher's entries disappear at the next refresh.
 

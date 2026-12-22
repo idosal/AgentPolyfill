@@ -1,7 +1,7 @@
 {
   "name": "mcp-tasks-opencode",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "main": "./server.js",
   "license": "Apache-2.0",

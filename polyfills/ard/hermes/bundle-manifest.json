@@ -1,7 +1,7 @@
 {
   "extension": "ard",
   "host": "hermes",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "mcp/lib/ard",
   "files": [
     {
@@ -32,17 +32,17 @@
     {
       "from": "bundle/_servers.py",
       "to": "_servers.py",
-      "sha256": "573ca65aeed48a2ef915525e397b73e7083ac5e64274ab2cfa1fb7bab3a97e12"
+      "sha256": "a2fae6f01a8ba7bc029f420d62e829978dca5d6b3e0eb94c048c0648ee1caaec"
     },
     {
       "from": "bundle/ard.mjs",
       "to": "ard.mjs",
-      "sha256": "32dea38097bf1f0eb5a9b7f53a9e266432ffa1189a6b34e2f6e9c0707c0065fe"
+      "sha256": "c3fd35d12f261402c1fda1fed4b19e00f4e7fdef8eb4b7dea0b2dd9d75dc83d6"
     },
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "98e33f2cfda8eb8225368ab5a16d1548d40245ce655e49a9b0ad110e87f83ef2"
+      "sha256": "669a52a287db4f1d2918337aaa8eb6d8dbcd01e3bb731d1988542ae6cef8932c"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

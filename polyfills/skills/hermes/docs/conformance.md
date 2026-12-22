@@ -1,6 +1,6 @@
 # Skills client conformance for Hermes
 
-mcp-skills 0.2.1 implements the [Final text of SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/2eb3a8e345aaee53461a3c5c5f6900659d3ecb27/seps/2640-skills-extension.md).
+mcp-skills 0.2.2 implements the [Final text of SEP-2640](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/2eb3a8e345aaee53461a3c5c5f6900659d3ecb27/seps/2640-skills-extension.md).
 Of 60 client rules, 53 are met, six have a stated exception (D2, V8, W1, X5,
 X9 and X13b) and F1 is inapplicable. The [shared rule list](../../core/docs/sep-2640-client-rules.md)
 gives the full text. The [shared client](../../codex/docs/conformance.md)

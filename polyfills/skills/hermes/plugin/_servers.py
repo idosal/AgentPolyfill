@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from typing import Any, Callable, Optional
 
 _SERVER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,63}$")
@@ -56,14 +57,21 @@ def _strings(value: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in value.items() if isinstance(v, (str, int, float)) and not isinstance(v, bool)}
 
 
-_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f]")
+# What shows as nothing outside the control, format, private-use and unassigned categories: the rest of
+# Unicode's Default_Ignorable_Code_Point, and the blank Braille cell.
+_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+
+
+def unseen(c: str) -> bool:
+    """Whether a character shows as nothing, or turns the text around it: the same set as in the other hosts."""
+    return unicodedata.category(c) in ("Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp") or _BLANK.match(c) is not None
 
 
 def shown(value: Any, limit: int = 2000) -> str:
     """Text for an approval prompt: no control, direction or invisible characters (a terminal could
     act on one, or it could hide what is approved). Raises if it would have to be cut: a question
     must show the whole of what it asks about."""
-    text = _HIDDEN.sub("\ufffd", str(value))
+    text = "".join("\ufffd" if c not in "\n\t" and unseen(c) else c for c in str(value))
     if len(text) > limit:
         raise ValueError(f"it is too long to show in full for approval ({len(text)} characters, at most {limit})")
     return text

@@ -1,23 +1,23 @@
 {
   "extension": "files",
   "host": "copilot",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "lib/files",
   "files": [
     {
       "from": "bundle/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "b223f49867b47bff36716868f3209d64d390a4790cd8af118a1eb0c81f519c36"
+      "sha256": "3925e0b719b9c813544d7721111ff82e1c53959dc067ab28d4ebae65cb754c42"
     },
     {
       "from": "bundle/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "040b2c728e93e9877cdbd495500c0ee8548ee8435df9b7deb678e2d84fe7e352"
+      "sha256": "db5f0a45bd0ba12dafb1cb113975720ad8e29412989c0d70fc288c9c16a576bd"
     },
     {
       "from": "bundle/release.json",
       "to": "release.json",
-      "sha256": "26fd6b8c9509ce7b61c6c95677498a393f59691ed096362b8c32026d15887380"
+      "sha256": "cc25453d277058d5175cd3e5d4a4c5ea103e7b87ad861df20e0444d588ab75f6"
     },
     {
       "from": "LICENSE",

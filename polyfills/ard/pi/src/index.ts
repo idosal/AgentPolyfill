@@ -25,7 +25,7 @@ export * from '../../../server-cards/pi/src/host'
 export * from '../../../server-cards/pi/src/tools'
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.1'
+export const VERSION = '0.1.2'
 export const DISCOVER = 'ard_discover'
 export const SEARCH = 'ard_search'
 /** Its own name: Pi keeps the first tool registered under a name, and the Server Cards form registers add_mcp_server. */

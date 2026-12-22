@@ -1,23 +1,23 @@
 {
   "extension": "tasks",
   "host": "copilot",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "lib/tasks",
   "files": [
     {
       "from": "dist/bundle.mjs",
       "to": "bundle.mjs",
-      "sha256": "1bb3b84ee57a5853ad64ccecbb2bcd647e81611475dbe3bba46ea63a7755d271"
+      "sha256": "13c4e145774f64f30c16b71b7c19e4ca1ac56ed6ffc369cad65996bec7824ba6"
     },
     {
       "from": "dist/choice.mjs",
       "to": "choice.mjs",
-      "sha256": "eb4d32a83939e51b832cb44253d33cce4ed1691fdc6102b2d3024ef6a06ceae5"
+      "sha256": "2c727c3fe63bbe7791225fd2097c3c79be5b988ea1384180912031894ccb330f"
     },
     {
       "from": "dist/release.json",
       "to": "release.json",
-      "sha256": "d70601665492f3f21b6cbb01571b961a250456b720bb94776371c37c2caf1daf"
+      "sha256": "8ef91629573f5880feb4c23b1206df152ad3fa61a7e40b32e95d27f9bccdb3a6"
     },
     {
       "from": "LICENSE",

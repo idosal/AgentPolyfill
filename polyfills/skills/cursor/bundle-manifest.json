@@ -1,13 +1,13 @@
 {
   "extension": "skills",
   "host": "cursor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "lib/agentpolyfill/skills",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "5c6a283689daf65fbee7199469bf7bb92eec32a085831bce64f6b55e6cad1ab2"
+      "sha256": "78834135f30e0ff36482866babd4dcf128ad77c078d523ae49f58c2d0141f5ba"
     },
     {
       "from": "LICENSE",

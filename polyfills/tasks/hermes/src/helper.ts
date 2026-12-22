@@ -27,7 +27,7 @@ const bridge = new Bridge(async (method, params) => {
             ...(BUNDLED_TASKS ? { identity: {
                 displayName: String(params.command), toolNames: params.toolNames as Identity['toolNames'], storeBase: String(params.base)
             } } : {}),
-            clientInfo: { name: BUNDLED_TASKS ? String(params.command) : 'mcp-tasks-hermes', version: '0.2.1' },
+            clientInfo: { name: BUNDLED_TASKS ? String(params.command) : 'mcp-tasks-hermes', version: '0.2.2' },
             holdsSecret: value => secrets.holds(value),
             serverAllowed: (name, cfg) => table.servers[name] === cfg,
             wake: async (target, text) => target === thread && await bridge.request('wake', { text }) === true

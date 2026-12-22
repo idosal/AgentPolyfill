@@ -1,7 +1,7 @@
 {
   "extension": "ard",
   "host": "claude-code",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "folder": "vendor/ard",
   "files": [
     {
@@ -57,12 +57,12 @@
     {
       "from": "bundle/dist/scoped.js",
       "to": "dist/scoped.js",
-      "sha256": "4751e10e5073752c931528e8801ea0119a9cfddafed8dcf859fa1097c09feb1e"
+      "sha256": "e150f47a344dd1a24c34d52c6832486c84fc6eb036c3528003f8d211353127a5"
     },
     {
       "from": "bundle/dist/package.json",
       "to": "dist/package.json",
-      "sha256": "e78d2726d006073d79c42492daaad14b3104ae57a7f3f9f6169dd5ebfb9c981f"
+      "sha256": "29d73c39dbe4c5e4b4c01966bc7e58d874577e2f3cd31585438b47e70cde7504"
     },
     {
       "from": "bundle/README.md",

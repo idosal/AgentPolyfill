@@ -1,5 +1,5 @@
 name: ard-discovery
-version: "0.1.1"
+version: "0.1.2"
 description: ARD v1.0 (from outside MCP) discovery and approved registry search; add validated MCP Server Cards with Hermes approval.
 author: Ido Salomon
 provides_tools:

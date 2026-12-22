@@ -1,6 +1,6 @@
 # MCP Tasks for Muse Code
 
-Version 0.1.5 discovers user connections and servers shipped by enabled native plugins in Muse Code 1.4.25. A plugin publisher appears as `plugin:<plugin-id>:<server-id>`. Discovery grants no permission to run a job. To enable specific tools, use their exact names in `sources.json` in the Tasks plugin data directory.
+Version 0.1.6 discovers user connections and servers shipped by enabled native plugins in Muse Code 1.4.25. A plugin publisher appears as `plugin:<plugin-id>:<server-id>`. Discovery grants no permission to run a job. To enable specific tools, use their exact names in `sources.json` in the Tasks plugin data directory.
 
 ```json
 {

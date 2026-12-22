@@ -4,13 +4,13 @@
   "plugins": [
     {
       "name": "ard-discovery",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "install": {
         "transport": "local-path",
         "source": "polyfills/ard/codex/plugin"
       },
       "integrity": {
-        "digest": "sha256:17ab2c3eaef3f5a36f128185f8cdf3c8d4999e51ea940493286b48b2eeefb348"
+        "digest": "sha256:9f983ec8dec1b6fdd68cc8e49534d35e850cebd956be95f3cbcbbe67e3529310"
       },
       "availability": {
         "status": "available"
@@ -18,13 +18,13 @@
     },
     {
       "name": "mcp-server-cards",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "install": {
         "transport": "local-path",
         "source": "polyfills/server-cards/codex/plugin"
       },
       "integrity": {
-        "digest": "sha256:dad1664f09bbbe833c92a3d450561254e6b8e0af92c51169667ac3c1fac69932"
+        "digest": "sha256:732371ca2442f4f5bf97efcc679ce94e0da27e3de1350ba69ab75ca8340cfd6c"
       },
       "availability": {
         "status": "available"
@@ -32,13 +32,13 @@
     },
     {
       "name": "mcp-skill-reference",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "install": {
         "transport": "local-path",
         "source": "polyfills/skills/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:0ab11f8917e670e0ecb687877ebc86e79411717cc4b7150623b085f4cb5a6656"
+        "digest": "sha256:34b9ae0e44641373e534e62c51f12ec38b94c604396976dfc6d1b29a1fce81c4"
       },
       "availability": {
         "status": "available"
@@ -46,13 +46,13 @@
     },
     {
       "name": "mcp-event-monitor",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "install": {
         "transport": "local-path",
         "source": "polyfills/events/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:56db5c5fbfa3bcd1769d38f181ea187af3c851fd65bb5618bc7ba72caa700db7"
+        "digest": "sha256:2565b7c002e150544d10afa4e6e12baf5b148eec019c1ee44900923264d6e256"
       },
       "availability": {
         "status": "available"
@@ -60,13 +60,13 @@
     },
     {
       "name": "mcp-task-monitor",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "install": {
         "transport": "local-path",
         "source": "polyfills/tasks/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:c0ccf21c9d6f084edba2a8160ae2f957522b970ea4a6f2fb8c223377e9ca5d04"
+        "digest": "sha256:e1b047f73ef8be20b9289468ee9c15d7cc6153e20806761f2869088804ba946a"
       },
       "availability": {
         "status": "available"
@@ -74,13 +74,13 @@
     },
     {
       "name": "mcp-files",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "install": {
         "transport": "local-path",
         "source": "polyfills/files/muse/plugin"
       },
       "integrity": {
-        "digest": "sha256:bc38a8e372214596da8813f0bcf32daf96dae7e6d16cd3c54a0b4feb373285e2"
+        "digest": "sha256:09415ac18b8fb6648dbc562c83b07359ffb44ae3cf382627d17bd116f50bb95f"
       },
       "availability": {
         "status": "available"

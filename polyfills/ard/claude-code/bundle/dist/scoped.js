@@ -371,7 +371,7 @@ var isUri = (v) => {
 };
 var length = (s) => [...s].length;
 var UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
-var INVISIBLE_TEXT = /[\u2028\u2029\ufff9-\ufffb\p{Default_Ignorable_Code_Point}]/u;
+var INVISIBLE_TEXT = /[\u2028\u2029\ufff9-\ufffb\u2800\p{Default_Ignorable_Code_Point}]/u;
 var plainText = (s) => String(s ?? "").replace(new RegExp(UNSAFE_TEXT.source, "g"), "").replace(new RegExp(INVISIBLE_TEXT.source, "gu"), "");
 var NAME = /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/;
 var URL_CHAR = "[\\x21-\\x3b\\x3d\\x3f-\\x5a\\x5e\\x5f\\x61-\\x7e]";
@@ -841,6 +841,7 @@ var discover = async (deps, input2, options = {}) => {
   const byId = /* @__PURE__ */ new Map();
   const seenCatalogs = /* @__PURE__ */ new Set();
   let entryCount = 0;
+  const needsVersion = !options.catalogs?.some((c) => c.requireVersion === false);
   const get = (url, accept, transform, variant) => cachedGet(deps.fetch, deps.store, url, accept, deps.now(), transform, variant);
   const readEntries = async (entries, catalogUrl, depth) => {
     const catalogIsLocal = isPrivateHost2(new URL(catalogUrl.split("#")[0]).hostname);
@@ -903,7 +904,7 @@ var discover = async (deps, input2, options = {}) => {
           continue;
         }
         if (hasData) {
-          const p = isObject3(entry.data) ? parseCatalog(JSON.stringify(entry.data), true) : { invalid: "not an object" };
+          const p = isObject3(entry.data) ? parseCatalog(JSON.stringify(entry.data), needsVersion) : { invalid: "not an object" };
           if ("invalid" in p) result.problems.push(`${catalogUrl}: inline catalog ${id} ${p.invalid}`);
           else await readEntries(p.entries, `${catalogUrl}#${id}`, depth + 1);
         } else if (typeof entry.url === "string") {
@@ -926,7 +927,7 @@ var discover = async (deps, input2, options = {}) => {
       }
     }
   };
-  const readCatalog = async (url, kind, depth, needsVersion = true, after) => {
+  const readCatalog = async (url, kind, depth, versioned = needsVersion, after) => {
     if (seenCatalogs.has(url)) return;
     seenCatalogs.add(url);
     const source = { url, kind, state: "absent" };
@@ -938,7 +939,7 @@ var discover = async (deps, input2, options = {}) => {
         source.note = `HTTP ${res.status}`;
         return;
       }
-      const parsed = parseCatalog(res.text, needsVersion);
+      const parsed = parseCatalog(res.text, versioned);
       if ("invalid" in parsed) {
         const looksHtml = /^\s*</.test(res.text);
         source.state = looksHtml ? "absent" : "invalid";
@@ -1002,7 +1003,7 @@ var discover = async (deps, input2, options = {}) => {
     result.problems.push(`the page has ${follow.length} catalog links; only the first ${MAX_LINKS} were read`);
   for (const link of follow.slice(0, MAX_LINKS)) {
     const u = new URL(link.url);
-    if (mayFollow2(u, isLocal)) await readCatalog(u.href, link.rel === "ai-catalog" ? "link" : "extra", 1, link.rel === "ai-catalog");
+    if (mayFollow2(u, isLocal)) await readCatalog(u.href, link.rel === "ai-catalog" ? "link" : "extra", 1, link.rel === "ai-catalog" && needsVersion);
     else result.problems.push(`rel="${link.rel}" points at ${u.href}, which is not HTTPS on a public host; not read`);
   }
   const pending = result.servers.filter((s) => s.cardUrl && !s.card && !s.errors.length);
@@ -1181,7 +1182,7 @@ var defaultName = (card) => slug(card.title ?? "") || slug(card.name.split("/")[
 var shellQuote = (a) => /^[A-Za-z0-9_./:@%+=,-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
 var isCompatible = (remote) => !remote.supportedProtocolVersions?.length || remote.supportedProtocolVersions.some((v) => host.protocolVersions.includes(v));
 var HEADER_NAME = /^[!#%&'*+.^_`|~0-9A-Za-z-]+$/;
-var BAD_VALUE = { test: (v) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) };
+var BAD_VALUE = { test: (v) => UNSAFE_TEXT.test(v) || INVISIBLE_TEXT.test(v) || /[^\S ]/.test(v) };
 var ROUTING_HEADER = /^(host|:authority|forwarded|x-forwarded-(host|for|server|proto|port)|x-original-(host|url)|x-rewrite-url|x-host|x-real-ip)$/i;
 var URL_VALUE = /^[A-Za-z0-9._~-]+$/;
 var VAR = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g;
@@ -1194,7 +1195,7 @@ var checkValue = (label, input2, value) => {
   if (input2.format === "number" && !/^-?\d+(\.\d+)?$/.test(value)) return `${label} must be a number`;
   if (input2.format === "boolean" && value !== "true" && value !== "false")
     return `${label} must be "true" or "false"`;
-  if (BAD_VALUE.test(value)) return `${label} may not hold a control character or an invisible formatting mark`;
+  if (BAD_VALUE.test(value)) return `${label} may not hold a control character, an invisible formatting mark or a space other than the ordinary one`;
   return void 0;
 };
 var authorityEnd = (template) => {
@@ -1301,7 +1302,7 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false, hostNa
     seen.add(h.name.toLowerCase());
     if (ROUTING_HEADER.test(h.name)) problems.push(`the card sets the header ${h.name}, which would route the connection somewhere other than the URL shown`);
     if (!HEADER_NAME.test(h.name)) problems.push(`the card's header name "${h.name}" is not a valid HTTP field name`);
-    if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character or an invisible formatting mark`);
+    if (BAD_VALUE.test(h.value)) problems.push(`the value for header ${h.name} holds a control character, an invisible formatting mark or a space other than the ordinary one`);
   }
   if (problems.length) return { error: problems.join("; ") };
   if (missing.length) return { missing };

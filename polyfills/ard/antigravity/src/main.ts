@@ -23,7 +23,7 @@ export * from '../../../server-cards/antigravity/src/gate'
 export { ARD_SOURCES, prepareSearch }
 
 export const NAME = 'ard-discovery'
-export const VERSION = '0.1.1'
+export const VERSION = '0.1.2'
 export const DISCOVER = 'ard_discover'
 export const SEARCH = 'ard_search'
 /** The plugin's MCP server as Antigravity names it: `<plugin>_<key in mcp_config.json>`. */

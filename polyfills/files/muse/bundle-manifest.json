@@ -1,7 +1,7 @@
 {
   "extension": "files",
   "host": "muse",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "lib/files",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/files-bundle.mjs",
       "to": "files-bundle.mjs",
-      "sha256": "0ecf1c4fac3d71927f95dbc419b663bad41afce703927fc22e3087f9def2a9c3"
+      "sha256": "300554304554cb03b77bb64d4bac4c241e9bd14cc3776d7a1f664a070059cd5d"
     },
     {
       "from": "bundle/files-prompt.mjs",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "e67f8ba17cdbd31872823f230538502e6a448206c6562d2e9c17feb3092e5f0f"
+      "sha256": "823a93df38591ff06e293339d69fdd69844831628c3638e0eff7cef10c256467"
     },
     {
       "from": "LICENSE",

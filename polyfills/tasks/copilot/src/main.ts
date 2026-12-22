@@ -21,7 +21,7 @@ export type Join = (options: {
     hooks?: { onSessionStart: () => Promise<{ additionalContext: string }> };
     tools?: { name: string; description: string; parameters: Json; skipPermission?: boolean; handler: (args: Json, invocation: Invocation) => Promise<ReturnType<typeof result>> }[];
 }) => Promise<Session>;
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export function result(answer: ToolAnswer) {

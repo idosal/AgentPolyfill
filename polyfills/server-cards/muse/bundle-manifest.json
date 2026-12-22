@@ -1,7 +1,7 @@
 {
   "extension": "server-cards",
   "host": "muse",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "lib/server-cards",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/cards-bundle.mjs",
       "to": "cards-bundle.mjs",
-      "sha256": "2bc7e2c54e8338b201dfe26c1ef5279e59f7bc3e6e2fafcdd5e595bd6118d5ae"
+      "sha256": "c6aa7fd7eb5e132fe726dcdbb556bd05ca33f76f7123338f58e6cb55f1feab7a"
     },
     {
       "from": "bundle/cards-prompt.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "67c2a673a85997b5271c242cdb9aecec910e6bf54a2c2a39f6bfab41cfbae0cb"
+      "sha256": "361915c7beab6ce6926aa333394829275fcbcd78b38fd29885f44e70f86bcd08"
     },
     {
       "from": "LICENSE",

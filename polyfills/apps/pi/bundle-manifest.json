@@ -1,7 +1,7 @@
 {
   "extension": "apps",
   "host": "pi",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "folder": "vendor/apps",
   "files": [
     {
@@ -92,7 +92,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "55873275aec09d4ff71f574e9c4d948018107e504d5f68ae516de4109d4d1089"
+      "sha256": "88a7aad00d6fe83100d49f11d11f4cea70d0181cd23e86b9138fa6948fd701e9"
     }
   ],
   "entry": {
