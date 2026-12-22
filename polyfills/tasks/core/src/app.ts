@@ -13,7 +13,7 @@ import { toolAllowed, type ServerTable, type UpstreamConfig } from './upstream.t
 import { describeError, exact, oneLine, visible } from './untrusted.ts';
 import type { TaskOutput, AskForm, CallContext, ToolAnswer, ToolSpec } from './host.ts';
 import { DEFAULT_TOOL_NAMES, PLUGIN, toolNamesFor, type Identity, type ToolNames } from './identity.ts';
-import { claimSessionOwner, type ReleaseOwner } from './owner.ts';
+import { claimSessionOwner, claimTelling, type ReleaseOwner } from './owner.ts';
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -129,7 +129,14 @@ export type AppOptions = {
     holdsSecret?: (v: unknown) => boolean;
 };
 
-type Session = { id: string; store: TaskStore; runner?: TaskRunner; wakeVisible?: boolean; timer?: NodeJS.Timeout; announcing?: boolean; announceAgain?: boolean; owner?: ReleaseOwner };
+type Session = {
+    id: string; store: TaskStore; runner?: TaskRunner; wakeVisible?: boolean; timer?: NodeJS.Timeout; announcing?: boolean; announceAgain?: boolean; owner?: ReleaseOwner;
+    /** What a window that doesn't poll saw waiting to be told at its last look, and what it could not tell. */
+    untold?: Set<string>; failed?: Set<string>;
+};
+const noticeOf = (t: TaskRecord) => `${t.id}/${t.announce}`;
+/** How long a window that closes waits for a wake it has handed to the host. */
+const LAST_WAKE_MS = 3000;
 type ServerNote = { name: string; why: string };
 
 export class TaskApp {
@@ -301,7 +308,8 @@ export class TaskApp {
     }
 
     #importTasks(s: Session): void {
-        try { this.#o.takeOver?.(s.id, s.store.dir); }
+        if (!this.#o.takeOver) return s.store.reload();
+        try { s.store.replacedBy(() => this.#o.takeOver!(s.id, s.store.dir)); }
         catch { this.#log('Could not import pending tasks from the bundled installation.'); }
         s.store.reload();
     }
@@ -322,15 +330,21 @@ export class TaskApp {
         }
     }
 
-    /** At start: every session with a task still open is polled again (C7). Its wakes wait for the person's next turn. */
+    /**
+     * At start: every session with a task still open is polled again (C7). Its wakes wait for the person's next turn.
+     * The others let go what is past its time.
+     */
     resumeAll(): void {
         if (!this.active) return;
         const root = sessionsRoot(this.#o.base, this.#identity);
         for (const id of existsSync(root) ? readdirSync(root) : []) {
             if (!(this.#o.sessionId ?? SESSION_ID).test(id) || this.#sessions.has(id)) continue;
             const store = new TaskStore(this.#o.base, id, this.#identity);
-            // Another process may own this session. Leave its state untouched until we claim it.
             if (store.all().some((t) => t.outcome === 'open' || t.announce)) this.session(id);
+            else {
+                try { store.prune(); }
+                catch (e) { this.#log(`[${id.slice(0, 8)}] could not remove what is past its time (${describeError(e)})`); }
+            }
         }
     }
 
@@ -342,7 +356,21 @@ export class TaskApp {
                 s.store.reload();
                 s.runner?.start();
             }
+            if (!s.owner) this.#tellForPoller(s);
         }
+    }
+
+    /**
+     * The window that polls a session may be one that can't tell it: nobody has used it, or its app may not show a
+     * wake. What still waits at this window's next look is told from here.
+     */
+    #tellForPoller(s: Session): void {
+        if (!this.active || s.wakeVisible !== true) return;
+        s.store.reload();
+        const waiting = s.store.all().filter((t) => t.announce).map(noticeOf);
+        const again = waiting.some((x) => s.untold?.has(x) && !s.failed?.has(x));
+        s.untold = new Set(waiting);
+        if (again) this.#announceSoon(s, 0);
     }
 
     #announceSoon(s: Session, delayMs = this.#o.batchMs ?? 1000): void {
@@ -358,16 +386,39 @@ export class TaskApp {
         s.timer.unref?.();
     }
 
-    /** Wakes the session with what it hasn't been told, if a wake would be seen (see meta.ts). */
+    /**
+     * Wakes the session with what it hasn't been told, if a wake would be seen (see meta.ts). Any window that can
+     * may do it, one at a time, so each notice is told once.
+     */
     async #announce(s: Session): Promise<void> {
-        if (!s.owner || !this.active) return;
+        if (!this.active) return;
+        s.store.reload();
+        const waiting = s.store.all().filter((t) => t.announce).length;
+        if (!waiting) return;
+        if (s.wakeVisible !== true) {
+            this.#log(`[${s.id.slice(0, 8)}] ${waiting} task(s) to announce; held until the person's next turn in ${this.host}'s own app`);
+            return;
+        }
+        const release = claimTelling(s.store.dir);
+        if (!release) return this.#announceSoon(s); // another window is waking it: what is left then is told next
+        const telling = this.#tell(s).finally(release);
+        this.#telling.add(telling);
+        try {
+            await telling;
+        } finally {
+            this.#telling.delete(telling);
+        }
+    }
+
+    readonly #telling = new Set<Promise<void>>();
+    /** Ends the wait for a wake when the window closes. */
+    readonly #closing = new AbortController();
+
+    /** One wake, with this window's claim on telling the session held until what it told is saved. */
+    async #tell(s: Session): Promise<void> {
         s.store.reload();
         const due = s.store.all().filter((t) => t.announce);
         if (!due.length) return;
-        if (s.wakeVisible !== true) {
-            this.#log(`[${s.id.slice(0, 8)}] ${due.length} task(s) to announce; held until the person's next turn in ${this.host}'s own app`);
-            return;
-        }
         // A budget, as for Events: one wake a minute about the same task, and 30 an hour for the session.
         const now = Date.now();
         const gap = this.#o.wakeGapMs ?? 60000;
@@ -388,7 +439,8 @@ export class TaskApp {
         s.announcing = true;
         let r: WakeResult;
         try {
-            r = await this.#o.wake(s.id, text);
+            // A host that took the wake but hasn't answered by the time the window is gone counts as told, as one that hangs does.
+            r = await Promise.race([this.#o.wake(s.id, text), aborted(this.#closing.signal).then((): WakeResult => ({ ok: false, why: 'the window closed first', maybe: true }))]);
         } catch {
             r = { ok: false, why: 'the host declined delivery' };
         } finally {
@@ -398,12 +450,12 @@ export class TaskApp {
                 this.#announceSoon(s);
             }
         }
-        if (!this.active) return;
         if (!r.ok && !r.maybe) {
+            s.failed = new Set(ready.map(noticeOf));
             this.#log(`[${s.id.slice(0, 8)}] could not wake the session (${r.why})`);
             return;
         }
-        s.store.reload();
+        // Saved even if the window is closing: the next one must not tell it again.
         for (const t of ready)
             s.store.update(t.id, (x) => {
                 x.announced = t.announce;
@@ -412,7 +464,7 @@ export class TaskApp {
             });
         s.store.recordWake(now);
         this.#log(`[${s.id.slice(0, 8)}] woke the session about ${ready.map((t) => t.id).join(', ')}`);
-        if (ready.length < due.length) this.#announceSoon(s, gap);
+        if (this.active && ready.length < due.length) this.#announceSoon(s, gap);
     }
 
     // ---- Tools ----
@@ -421,7 +473,10 @@ export class TaskApp {
         if (!(this.#o.sessionId ?? SESSION_ID).test(thread) || !this.active) return;
         const s = this.session(thread);
         if (state.visible !== undefined) s.wakeVisible = state.visible;
-        if (state.userStarted) this.#announceSoon(s);
+        if (state.userStarted) {
+            s.failed = undefined;
+            this.#announceSoon(s);
+        }
     }
 
     async call(name: string, args: Json, ctx: CallContext, thread: string | undefined): Promise<ToolAnswer> {
@@ -458,8 +513,9 @@ export class TaskApp {
                     s.store.reload();
                     const live = s.store.get(t.id);
                     if (!live || live.taskId !== t.taskId || live.startedAt !== t.startedAt || live.filesClaimed) return false;
-                    s.store.update(t.id, task => { task.filesClaimed = true; });
-                    return true;
+                    let mine = false;
+                    s.store.update(t.id, task => { mine = !task.filesClaimed; task.filesClaimed = true; });
+                    return mine;
                 };
                 return this.#present(answer, {claimFiles, filesClaimed:t.filesClaimed, id:t.id, server:t.server, tool:t.tool, args:t.args, appUri:t.appUri, result:t.result}, t.resultScope, ctx);
             }
@@ -581,9 +637,7 @@ export class TaskApp {
                 const result = await this.#answer({ server, tool }, req, ctx.ask, ctx.revision);
                 if (!('response' in result)) return { text: result.note, isError: true };
                 if (result.response.action !== 'accept') return { text: 'Task setup stopped. No answers were sent for this round.' };
-                const content = validateFormAnswer(result.response.content, schema);
-                if (!content || this.#o.holdsSecret?.(content)) return { text: 'The answer could not be safely sent to this server.', isError: true };
-                responses[key] = { action: 'accept', content };
+                responses[key] = result.response;
             }
             continuation = { inputResponses: responses, ...(outcome.requestState !== undefined && { requestState: outcome.requestState }) };
         }
@@ -605,9 +659,7 @@ export class TaskApp {
         this.#progress(s.id, s.store.get(id)!);
         s.runner?.follow(id, conn);
         this.#log(`[${s.id.slice(0, 8)}] started ${id} on ${server}`);
-        const told = s.owner ? 'The session will be told when it finishes or needs input.' :
-            "Another window follows this session's tasks, so it may not be told until that window closes.";
-        return { text: `Started task ${id} on ${server} (tool ${tool}); the server says it is ${task.status}. ${told} ${this.#identity.toolNames.get_task} ${id} reads its status.` };
+        return { text: `Started task ${id} on ${server} (tool ${tool}); the server says it is ${task.status}. The session will be told when it finishes or needs input. ${this.#identity.toolNames.get_task} ${id} reads its status.` };
     }
 
     #listTasks(s: Session): ToolAnswer {
@@ -702,7 +754,7 @@ export class TaskApp {
             } catch (e) {
                 return { text: [`The answers could not be sent (${describeError(e)}).`, ...notes].join('\n'), isError: true };
             }
-            if (!this.active) return { text: 'This Tasks session was closed.' };
+            // Saved even if the window is closing: no window may put an answered question again.
             s.store.update(t.id, (x) => {
                 x.answeredKeys.push(...keys);
                 x.seenKeys.push(...keys.filter((k) => !x.seenKeys.includes(k)));
@@ -737,6 +789,11 @@ export class TaskApp {
             const yes = answer.action === 'accept' && answer.content?.decision === 'accept';
             return { response: yes ? { action: 'accept', content: {} } : { action: answer.action === 'cancel' ? 'cancel' : 'decline' }, note: `- You ${yes ? 'accepted' : 'declined'} ${t.server}'s question.` };
         }
+        if (answer.action === 'accept') {
+            const content = validateFormAnswer(answer.content ?? {}, schema);
+            if (!content) return { note: `- Your answer didn't fit ${t.server}'s form, so it wasn't sent.` };
+            if (this.#o.holdsSecret?.(content)) return { note: `- Your answer holds one of the secrets in your ${this.host} config, so it wasn't sent.` };
+        }
         return { response: answer.action === 'accept' ? { action: 'accept', content: answer.content ?? {} } : { action: answer.action }, note: `- You ${answer.action === 'accept' ? 'answered' : answer.action === 'decline' ? 'declined' : 'closed'} ${t.server}'s question.` };
     }
 
@@ -755,12 +812,14 @@ export class TaskApp {
         if (!latest || latest.outcome !== 'open' || latest.taskId !== t.taskId || latest.startedAt !== t.startedAt)
             return { text: latest ? `Task ${t.id} is no longer running (${describeOutcome(latest)}).` : 'The task is no longer available.' };
         s.runner?.stopPolling(t.id);
-        s.store.update(t.id, (x) => {
+        const saved = s.store.update(t.id, (x) => {
+            if (x.outcome !== 'open') return; // the window that polls it saw it end first
             x.outcome = 'cancel-requested';
             x.announce = undefined;
             x.checkedAt = new Date().toISOString();
         });
-        this.#progress(s.id, s.store.get(t.id)!);
+        if (saved?.outcome !== 'cancel-requested') return { text: saved ? `Task ${t.id} is no longer running (${describeOutcome(saved)}).` : 'The task is no longer available.' };
+        this.#progress(s.id, saved);
         return { text: `${t.server} acknowledged the cancellation of ${t.id}. It decides whether and when to stop the work; this plugin no longer follows the task.` };
     }
 
@@ -770,7 +829,10 @@ export class TaskApp {
             s.runner?.stop();
             clearTimeout(s.timer);
         }
-        await Promise.all([...this.conns.values(), ...this.#opening].map((c) => c.close().catch(() => {})));
+        // A wake under way is waited for and saved before the claims go, so no other window repeats it.
+        const last = setTimeout(() => this.#closing.abort(), LAST_WAKE_MS);
+        await Promise.allSettled([...this.#telling, ...[...this.conns.values(), ...this.#opening].map((c) => c.close())]);
+        clearTimeout(last);
         for (const s of this.#sessions.values()) {
             s.owner?.();
             s.owner = undefined;
@@ -778,6 +840,11 @@ export class TaskApp {
         this.conns.clear();
     }
 }
+
+const aborted = (signal: AbortSignal) => new Promise<void>((done) => {
+    if (signal.aborted) done();
+    else signal.addEventListener('abort', () => done(), { once: true });
+});
 
 /** Whether a set of client capabilities declares the Tasks extension. */
 export function declaresTasks(caps: unknown): boolean {

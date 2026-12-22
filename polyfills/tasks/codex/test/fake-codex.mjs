@@ -3,6 +3,7 @@
 // Codex 0.170 does. FAKE_CODEX_LOG is where; FAKE_CODEX_MODE names a file whose content picks
 // the answer: "ok" (default), "noresume" (queued, but no daemon to resume on), "fail", "old"
 // (a Codex without `queue`), "norollout" (a ChatGPT desktop-app chat, not a local session),
+// "queueslow" (the message is queued, as the log says, and the answer comes 2 s later),
 // "queuehang" (the message is queued, as the log says, and then it hangs for 15 s before answering).
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
@@ -30,9 +31,9 @@ if (mode === 'fail') {
     process.exit(1);
 }
 const thread = args[args.indexOf('--thread') + 1];
-if (mode === 'queuehang') {
+if (mode === 'queuehang' || mode === 'queueslow') {
     // Codex has queued it (the session is woken); the answer comes late, or never if this is killed.
-    setTimeout(() => process.stdout.write(`Queued message q-${Date.now()} for thread ${thread}.\n`), 15000);
+    setTimeout(() => process.stdout.write(`Queued message q-${Date.now()} for thread ${thread}.\n`), mode === 'queueslow' ? 2000 : 15000);
 } else {
 if (mode === 'noresume') process.stderr.write(`Warning: message was queued, but could not resume thread ${thread}: start a local daemon or specify a server with --remote\n`);
 process.stdout.write(`Queued message q-${Date.now()} for thread ${thread}.\n`);

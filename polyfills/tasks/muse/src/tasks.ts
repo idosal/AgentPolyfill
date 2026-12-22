@@ -1,4 +1,4 @@
-import { pendingStatus } from './status.ts';
+import { createdTask, pendingStatus } from './status.ts';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { museSession } from '../../../events/muse/src/bundle-kit/session.ts';
@@ -143,10 +143,10 @@ async function startJob(label: string, name: string, argumentsObject: unknown) {
         const outcome = await wire.callTool(name, argumentsObject as Record<string, unknown>, 30000);
         if (outcome.kind === 'result') return text({ source: label, status: 'completed', result: outcome.result });
         if (outcome.kind !== 'task') throw Error('The tool returned an unsupported response. Do not automatically retry.');
-        const handle = randomUUID();
-        const entry = { source: label, wire, take: pendingStatus(wire, outcome.task), state: outcome.task, expires: Date.now() + 3600000, next: 0, busy: false,
+        const handle = randomUUID(), state = await createdTask(wire, outcome.task);
+        const entry = { source: label, wire, take: pendingStatus(wire, state), state, expires: Date.now() + 3600000, next: 0, busy: false,
             choices: chatChoices || (native && inbox) ? new ChatChoices([], native ? inbox : undefined, chatChoices) : undefined };
-        remember(entry, outcome.task);
+        remember(entry, state);
         entries.set(handle, entry);
         wire = undefined;
         return result(handle, entry);

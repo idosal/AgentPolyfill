@@ -11,7 +11,7 @@ import { Redactor, secrets } from '../../core/src/untrusted.ts';
 import { progress, present, resultHandlers } from './handoff.ts';
 import { askPi } from './forms.ts';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const empty: ServerTable = { servers: {}, skipped: {} };
 
 function servers(pi: ExtensionAPI, ctx: ExtensionContext): ServerTable {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { claimSessionOwner } from '../../core/src/owner.ts';
+import { TaskStore } from '../../core/src/store.ts';
 
 const ownerModule = new URL('../../core/src/owner.ts', import.meta.url).href;
 
@@ -99,5 +100,40 @@ test('migration observes a live legacy PID and leaves an unidentified legacy rec
         release();
     } finally {
         rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('windows that write one session at the same time keep every change', { timeout: 30_000 }, async () => {
+    const base = mkdtempSync(join(tmpdir(), 'tasks-store-'));
+    const workers: ReturnType<typeof worker>[] = [];
+    try {
+        const storeModule = new URL('../../core/src/store.ts', import.meta.url).href;
+        const store = new TaskStore(base, 'session');
+        const count = 40;
+        for (let n = 0; n < 4; n++) workers.push(worker(base, `
+            const { TaskStore } = await import(${JSON.stringify(storeModule)});
+            const store = new TaskStore(process.argv[1], 'session');
+            console.log('ready');
+            await new Promise(r => setTimeout(r, 300));
+            const at = new Date().toISOString();
+            for (let i = 0; i < ${count}; i++) {
+                const id = 't-' + ((${n} + 1) * 65536 + i).toString(16).padStart(6, '0');
+                store.reload();
+                store.add({ id, server: 'jobs', tool: 'slow', args: {}, taskId: id, status: 'working', outcome: 'open', createdAt: at, lastUpdatedAt: at, startedAt: at, ttlMs: null, seenKeys: [], answeredKeys: [] });
+                store.reload();
+                store.update(id, t => { t.announce = 'finished'; });
+                store.reload();
+                store.update(id, t => { t.announce = undefined; t.announced = 'finished'; });
+            }
+        `));
+        await Promise.all(workers.map(w => w.exit));
+        store.reload();
+        assert.equal(store.all().length, 4 * count);
+        assert.equal(store.all().filter(t => t.announced === 'finished' && !t.announce).length, 4 * count);
+        assert.deepEqual(readdirSync(store.dir), ['tasks.json']);
+    } finally {
+        for (const w of workers) w.child.kill('SIGKILL');
+        await Promise.allSettled(workers.map(w => w.exit));
+        rmSync(base, { recursive: true, force: true });
     }
 });

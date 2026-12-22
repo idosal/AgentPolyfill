@@ -12,7 +12,8 @@ lists the supported hosts and explains how each one collects approval and task i
 | `src/protocol.ts` | The wire shapes, and the checks made on everything a server sends. |
 | `src/subscriptions.ts` | Requests status for one task per `subscriptions/listen` stream. Checks the acknowledgement, subscription ID and task ID. Each connection allows up to 32 streams and waits up to five seconds for an acknowledgement. Other tasks use polling. |
 | `src/runner.ts` | Applies notifications and poll results to the same task record. Announces completion, expiry, disappearance or a new question once. Restores ordinary polling if the stream ends. |
-| `src/store.ts` | Each session's tasks on disk, private to the user. |
+| `src/store.ts` | Each session's tasks on disk, private to the user. Every change is made to what the file holds at that moment, with other processes kept out. |
+| `src/owner.ts` | Which process follows a session, which one is waking it, and which one is writing its file. A claim ends with the process that holds it. |
 | `src/headers-helper.ts` | A server's `http_headers_helper`, run as Codex runs it. |
 | `src/untrusted.ts` | How server text is shown, and secrets taken out of logs and answers. |
 | `docs/client-rules.md` | Every MUST, SHOULD and MAY the extension puts on a client, with ids. |

@@ -24,6 +24,13 @@ test('C1: tools/call may come back as a plain result or as a task', () => {
     assert.equal(classify('tools/call', { resultType: 'task', ...task() }).kind, 'task');
 });
 
+test('C1: a task may be created in any status, with none of the fields that tasks/get adds', () => {
+    for (const status of ['working', 'input_required', 'completed', 'failed', 'cancelled']) {
+        const r = classify('tools/call', { resultType: 'task', ...task({ status }) });
+        assert.deepEqual(r, { kind: 'task', task: task({ status }) });
+    }
+});
+
 test('C2: a task for a request that can\'t be answered with one is invalid', () => {
     const r = classify('tools/list', { resultType: 'task', ...task() });
     assert.equal(r.kind, 'invalid');

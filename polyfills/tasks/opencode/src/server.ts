@@ -19,7 +19,7 @@ type Question = {
     ticket: string; proof?: string; title: string; message: string; input: boolean;
     finish: (answer: Reply | { unavailable: string }) => void;
 };
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const SESSION_ID = /^ses_[A-Za-z0-9]{10,80}$/;
 
 function asText(answer: ToolAnswer): string {

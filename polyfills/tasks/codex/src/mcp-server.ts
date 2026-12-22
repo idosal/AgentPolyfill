@@ -1,8 +1,8 @@
 // The MCP server Codex starts for this plugin, over stdio: newline-delimited JSON-RPC, written by
 // hand so that it does exactly this and nothing more (adapted from polyfills/skills/codex/src/mcp.ts):
 //
-//   initialize, ping, tools/list, tools/call    from Codex
-//   elicitation/create                          to Codex: a question Codex puts to the person
+//   initialize, ping, tools/list, tools/call, notifications/cancelled    from Codex
+//   elicitation/create                                                   to Codex: a question Codex puts to the person
 //
 // It speaks the 2025 revisions' opening (`initialize`), which Codex 0.172 uses. A client on revision
 // 2026-07-28 opens with `server/discover` instead. That request's declaration is read, and it is
@@ -45,6 +45,9 @@ export type ServeOptions = {
 };
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isId = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number';
+/** Whether a client takes forms: one that names no mode does, and one that names only others (`url`) doesn't. */
+const asksForms = (elicitation: unknown) => isObject(elicitation) && (!Object.keys(elicitation).length || isObject(elicitation.form));
 
 export function serve(o: ServeOptions): { done: Promise<void>; revision: () => string } {
     const log = o.log ?? (() => {});
@@ -52,6 +55,7 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
     let revision = REVISIONS[0]!;
     let next = 1;
     const waiting = new Map<string, (m: Json) => void>();
+    const calls = new Map<string | number, AbortController>();
     const scrub = o.scrub ?? ((t: string) => t);
     // Every string, keys included; anything nested deeper than 32 levels is cut off rather than sent unscrubbed.
     const deep = (v: unknown, depth = 0): unknown => {
@@ -68,20 +72,30 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
             // Codex is gone
         }
     };
-    const reply = (id: unknown, result: Json) => (typeof id === 'string' || typeof id === 'number') && send({ id, result });
-    const fail = (id: unknown, code: number, message: string) => (typeof id === 'string' || typeof id === 'number') && send({ id, error: { code, message } });
+    const reply = (id: unknown, result: Json) => isId(id) && send({ id, result });
+    const fail = (id: unknown, code: number, message: string) => isId(id) && send({ id, error: { code, message } });
 
     /** One form to the person, through Codex. Only Codex's answer counts; a malformed one is a decline. */
-    const ask: AskForm = (message, requestedSchema) => {
-        if (!isObject(clientCaps.elicitation)) return Promise.resolve({ unavailable: 'Codex did not offer to put questions to you on this connection' });
+    const askOn = (signal: AbortSignal): AskForm => (message, requestedSchema) => {
+        if (signal.aborted) return Promise.resolve({ unavailable: 'the call was cancelled' });
+        if (!asksForms(clientCaps.elicitation)) return Promise.resolve({ unavailable: 'Codex did not offer to put questions to you on this connection' });
         const id = `ask-${next++}`;
-        return new Promise<FormAnswer>((done) => {
-            const timer = setTimeout(() => {
-                waiting.delete(id);
-                done({ unavailable: 'no answer came in time' });
-            }, o.askTimeoutMs ?? ASK_TIMEOUT_MS);
-            waiting.set(id, (m) => {
+        return new Promise<FormAnswer>((resolve) => {
+            const done = (answer: FormAnswer) => {
                 clearTimeout(timer);
+                signal.removeEventListener('abort', cancelled);
+                waiting.delete(id);
+                resolve(answer);
+            };
+            // A question nobody waits for any more is taken back, so that no form stays open for it.
+            const withdraw = (unavailable: string) => {
+                send({ method: 'notifications/cancelled', params: { requestId: id } });
+                done({ unavailable });
+            };
+            const cancelled = () => withdraw('the call was cancelled');
+            const timer = setTimeout(() => withdraw('no answer came in time'), o.askTimeoutMs ?? ASK_TIMEOUT_MS);
+            signal.addEventListener('abort', cancelled, { once: true });
+            waiting.set(id, (m) => {
                 if (m.error !== undefined) return done({ unavailable: 'Codex could not put the question' });
                 const r = (isObject(m.result) ? m.result : {}) as { action?: unknown; content?: unknown };
                 if (r.action === 'accept') return done({ action: 'accept', content: isObject(r.content) ? r.content : {} });
@@ -95,10 +109,7 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
         const id = m.id;
         const method = m.method;
         if (method === undefined) {
-            if (typeof id === 'string' || typeof id === 'number') {
-                waiting.get(String(id))?.(m);
-                waiting.delete(String(id));
-            }
+            if (isId(id)) waiting.get(String(id))?.(m);
             return;
         }
         const params = isObject(m.params) ? m.params : {};
@@ -121,15 +132,25 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
                 return reply(id, {});
             case 'tools/list':
                 return reply(id, { tools: o.tools() });
+            case 'notifications/cancelled':
+                if (isId(params.requestId)) calls.get(params.requestId)?.abort();
+                return;
             case 'tools/call': {
+                if (!isId(id)) return;
                 const meta = isObject(params._meta) ? params._meta : {};
+                const running = new AbortController();
+                calls.set(id, running);
                 let answer: ToolAnswer;
                 try {
-                    answer = await o.call(String(params.name ?? ''), isObject(params.arguments) ? params.arguments : {}, { ask, meta, revision });
+                    answer = await o.call(String(params.name ?? ''), isObject(params.arguments) ? params.arguments : {}, { ask: askOn(running.signal), meta, revision, signal: running.signal });
                 } catch (e) {
                     log(`tools/call ${oneLine(params.name, 60)} failed: ${e instanceof Error ? e.message : String(e)}`);
                     answer = { text: 'mcp-tasks failed to answer this call; its log says why.', isError: true };
+                } finally {
+                    calls.delete(id);
                 }
+                // A cancelled request gets no answer.
+                if (running.signal.aborted) return;
                 return reply(id, { content: [{ type: 'text', text: answer.text }, ...(answer.content ?? [])], ...(answer.isError ? { isError: true } : {}) });
             }
             default:
@@ -163,8 +184,12 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
                 });
             }
         });
-        o.input.on('end', () => resolve());
-        o.input.on('close', () => resolve());
+        const close = () => {
+            for (const running of calls.values()) running.abort();
+            resolve();
+        };
+        o.input.once('end', close);
+        o.input.once('close', close);
     });
     return { done, revision: () => revision };
 }

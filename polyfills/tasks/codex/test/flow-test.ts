@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict';
 import { ToolCatalog } from '../../core/src/catalog.ts';
 import { after, test } from 'node:test';
-import { choose, FakeCodex, idOf, newThread, stopServers, waitFor, world, type World } from './harness.ts';
+import { choose, FakeCodex, idOf, newThread, sleep, stopServers, waitFor, world, type World } from './harness.ts';
 
 const open: FakeCodex[] = [];
+const worlds = new Map<FakeCodex, World>();
 after(async () => {
     for (const c of open) await c.close().catch(() => {});
     stopServers();
@@ -15,6 +16,7 @@ async function started(w?: World, env: Record<string, string> = {}, caps?: Recor
     w ??= await world();
     const c = new FakeCodex(w, { env });
     open.push(c);
+    worlds.set(c, w);
     await c.initialize(caps);
     return c;
 }
@@ -244,42 +246,45 @@ test('C7: after a restart, open tasks are polled again; the wake waits for the p
     assert.equal((await c2.call('get_task_result', { task: id }, thread)).content[0]?.text, 'done: resumed');
 });
 
-test('a second window leaves the polling to the first, and takes it over when the first goes', async () => {
-    const w = await world({ http: true, fixtureEnv: { FIXTURE_TASK_MS: '3000' } });
-    const thread = newThread();
-    const a = await started(w);
-    a.respond = choose('start');
-    const id = idOf((await a.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'two' } }, thread)).text)!;
-    const b = await started(w);
-    await b.call('list_tasks', {}, thread);
-    await a.close();
-    open.splice(open.indexOf(a), 1);
-    await waitFor(() => w.wakes()[0], 20000, 'the wake from the second window');
-    assert.equal((await b.call('get_task_result', { task: id }, thread)).content[0]?.text, 'done: two');
-});
-
-test('a task started in a second window is followed by the first, whose saved results stay', async () => {
-    const w = await world({ http: true });
-    const thread = newThread();
-    const a = await started(w);
-    a.respond = choose('start');
-    const first = idOf((await a.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'one' } }, thread)).text)!;
-    const b = await started(w);
-    // The first task finishes, and is saved, while the second window's form is open.
-    b.respond = async () => {
-        await waitFor(() => w.wakes().length === 1, 10000, 'the first wake');
-        await waitFor(() => /woke the session about/.test(w.helperLog()), 5000, 'the saved wake');
+test('a call Codex cancels takes its question back and starts nothing', async () => {
+    const h = await started();
+    const w = worlds.get(h)!;
+    const withdrawn: unknown[] = [];
+    h.child.stdout!.on('data', (chunk: Buffer) => {
+        for (const line of chunk.toString().split('\n').filter(l => l.includes('notifications/cancelled'))) withdrawn.push(JSON.parse(line).params.requestId);
+    });
+    h.respond = async () => {
+        // The person stops the turn while the form is open. Their answer to it comes too late.
+        h.notify('notifications/cancelled', { requestId: h.last });
+        await waitFor(() => withdrawn.length === 1, 5000, 'the withdrawn question');
         return choose('start')();
     };
-    const answer = (await b.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'two' } }, thread)).text;
-    const second = idOf(answer)!;
-    assert.match(answer, /Another window follows this session's tasks, so it may not be told until that window closes/);
-    assert.equal((await b.call('get_task_result', { task: first }, thread)).content[0]?.text, 'done: one');
-    await waitFor(async () => / completed\./.test((await b.call('get_task', { task: second }, thread)).text), 15000, 'the second task to finish');
-    await waitFor(() => w.wakes().length === 2, 10000, 'the second wake');
-    assert.equal((await b.call('get_task_result', { task: second }, thread)).content[0]?.text, 'done: two');
-    assert.equal(w.wakes().filter(wake => JSON.stringify(wake).includes(first)).length, 1);
+    void h.call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'no' } }, newThread()).then(() => assert.fail('a cancelled request gets no answer'));
+    await waitFor(() => withdrawn.length === 1, 10000, 'the withdrawn question');
+    await sleep(500);
+    assert.equal(calls(w, 'tools/call').length, 0);
 });
+
+test('a task created finished, failed or waiting is read with tasks/get, and the session is told', async () => {
+    const w = await world({ fixtureEnv: { FIXTURE_SEED: '1' } });
+    const h = await started(w);
+    const thread = newThread();
+    h.respond = p => String(p.message).startsWith('Start a task') ? choose('start')() : { action: 'accept', content: { name: 'Ada' } };
+    const start = async (tool: string, status: string) => {
+        const r = await h.call('start_task', { server: 'jobs', tool, arguments: { text: 'seed' } }, thread);
+        assert.match(r.text, new RegExp('^Started task t-[0-9a-f]{6} .* the server says it is ' + status));
+        return idOf(r.text)!;
+    };
+    const done = await start('slow', 'completed'), failed = await start('fail', 'failed'), asking = await start('ask', 'input_required');
+    for (const id of [done, failed, asking]) await waitFor(() => wakesFor(w, id)[0], 10000, 'the wake about ' + id);
+    assert.equal((await h.call('get_task_result', { task: done }, thread)).content[0]?.text, 'done: seed');
+    assert.match((await h.call('get_task_result', { task: failed }, thread)).text, /failed with a protocol error, code -32603/);
+    assert.match((await h.call('provide_task_input', { task: asking }, thread)).text, /Sent 1 answer/);
+    await waitFor(async () => (await h.call('get_task_result', { task: asking }, thread)).content[0]?.text === 'Hello, Ada!', 10000, 'the answered task');
+});
+
+/** The wakes that name a task. */
+const wakesFor = (w: World, id: string) => w.wakes().filter(wake => JSON.stringify(wake).includes(id));
 
 test('creation answers two input rounds on the same connection and keeps continuation state out of tool results', async () => {
     const w = await world({ fixtureEnv: { FIXTURE_PREFLIGHT: 'two' } });

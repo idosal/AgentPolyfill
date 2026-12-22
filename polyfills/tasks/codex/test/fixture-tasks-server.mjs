@@ -17,6 +17,8 @@
 //   relapse         completes, then claims to be working again
 //   bad_create      a CreateTaskResult with no taskId
 //
+// FIXTURE_SEED=1: `slow`, `fail` and `ask` are created in the status they reach (completed, failed, input_required). As the
+// specification has it, the answer that creates a task is a Task: it carries no result, error or inputRequests.
 // FIXTURE_LEGACY=1: a server on the 2025 revisions only (no server/discover), advertising the extension
 // at initialize, where it isn't defined. FIXTURE_NO_TASKS=1: the extension isn't advertised. FIXTURE_OLD_FORM=1: only the 2025-11-25 form's
 // top-level `tasks` capability is advertised.
@@ -82,7 +84,7 @@ function set(t, status, extra = {}) {
 function create(tool, args) {
     const t = { id: randomBytes(16).toString('base64url'), tool, args, status: 'working', createdAt: now(), lastUpdatedAt: now(), gets: 0, keyN: 0 };
     tasks.set(t.id, t);
-    const later = (fn) => setTimeout(fn, TASK_MS);
+    const later = (fn) => (process.env.FIXTURE_SEED ? fn() : setTimeout(fn, TASK_MS));
     if (tool === 'slow' || tool === 'relapse') later(() => set(t, 'completed', { result: { content: [{ type: 'text', text: `done: ${args.text ?? ''}` }], isError: false } }));
     if (tool === 'fail') later(() => set(t, 'failed', { error: { code: -32603, message: 'the fixture failed on purpose' }, statusMessage: 'it failed' }));
     if (tool === 'ask2') later(() => set(t, 'input_required', { inputRequests: { k1: { method: 'elicitation/create', params: { mode: 'form', message: 'First name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } } } } }));
@@ -156,8 +158,8 @@ function handle(m, headers) {
         }
         if (name === 'echo' || !declared(params) || process.env.FIXTURE_NO_TASKS === '1') return ok({ content: [{ type: 'text', text: `echo: ${args.text ?? ''}${headers?.authorization ? ` (you sent ${headers.authorization})` : ''}` }], isError: false });
         if (name === 'bad_create') return send({ id, result: { resultType: 'task', status: 'working', createdAt: now(), lastUpdatedAt: now(), ttlMs: null } });
-        const t = create(name, args);
-        return send({ id, result: { resultType: 'task', ...view(t) } });
+        const { result, error, inputRequests, ...seed } = view(create(name, args));
+        return send({ id, result: { resultType: 'task', ...seed } });
     }
     if (method.startsWith('tasks/')) {
         if (!declared(params)) return send({ id, error: { code: -32021, message: 'Missing required client capability', data: { requiredCapabilities: { extensions: { [EXT]: {} } } } } });

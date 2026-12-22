@@ -1,7 +1,7 @@
 {
   "extension": "tasks",
   "host": "muse",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "folder": "lib/tasks",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/tasks-bundle.mjs",
       "to": "tasks-bundle.mjs",
-      "sha256": "6be8ab1590f1947ddb194e88741690eecd875f06cf1c376ecc636bae5c3cf525"
+      "sha256": "5485d23765e3d078eed8b67e059daee7da1fde63f8d72a88ab87d16a7b6eab4b"
     },
     {
       "from": "bundle/tasks-prompt.mjs",
@@ -22,7 +22,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "0dc178892da5598e2b1410713eb0d486fe2481176216c676444e70500c699d2d"
+      "sha256": "d9413d517a8471c774c9955ae9c21e480a87aec1f58cce6c2ebd502ab4744b85"
     },
     {
       "from": "LICENSE",
@@ -50,7 +50,7 @@
             "command": [
               "node",
               "{folder}/tasks-bundle.mjs",
-              "--tasks=0.1.4"
+              "--tasks=0.1.5"
             ]
           }
         ]
@@ -69,7 +69,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/tasks-prompt.mjs",
-              "--tasks=0.1.4",
+              "--tasks=0.1.5",
               "--prompt"
             ],
             "timeoutMs": 10000

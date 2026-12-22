@@ -59,11 +59,8 @@ export const TASK_ID = /^[\x21-\x7e]{1,512}$/;
 /** A tool name as MCP allows them (1 to 128 of letters, digits, `_`, `-`, `.`, `/`). */
 export const TOOL_NAME = /^[A-Za-z0-9_.\-/]{1,128}$/;
 
-/**
- * Reads a `Task` (in a `CreateTaskResult`, a `tasks/get` result, or a `notifications/tasks`
- * notification) and checks the fields its status requires. Returns why it is refused otherwise.
- */
-export function readTask(r: unknown): TaskState | { invalid: string } {
+/** Reads the fields every `Task` has. A `CreateTaskResult` has only these, whatever status the task starts in. */
+export function readSeed(r: unknown): TaskState | { invalid: string } {
     if (!isObject(r)) return { invalid: 'the answer is not an object' };
     if (typeof r.taskId !== 'string' || !TASK_ID.test(r.taskId)) return { invalid: 'its taskId is missing or is not one this client can carry' };
     if (typeof r.status !== 'string' || !(STATUSES as readonly string[]).includes(r.status)) return { invalid: 'its status is not one the specification defines' };
@@ -71,16 +68,25 @@ export function readTask(r: unknown): TaskState | { invalid: string } {
     if (!(r.ttlMs === null || isMs(r.ttlMs))) return { invalid: 'ttlMs is missing, or neither null nor a whole number of milliseconds' };
     if (r.pollIntervalMs !== undefined && !isMs(r.pollIntervalMs)) return { invalid: 'pollIntervalMs is not a whole number of milliseconds' };
     if (r.statusMessage !== undefined && typeof r.statusMessage !== 'string') return { invalid: 'statusMessage is not text' };
-    const status = r.status as TaskStatus;
-    const out: TaskState = {
+    return {
         taskId: r.taskId,
-        status,
+        status: r.status as TaskStatus,
         createdAt: r.createdAt as string,
         lastUpdatedAt: r.lastUpdatedAt as string,
         ttlMs: r.ttlMs as number | null,
         ...(r.pollIntervalMs !== undefined ? { pollIntervalMs: r.pollIntervalMs as number } : {}),
         ...(typeof r.statusMessage === 'string' ? { statusMessage: r.statusMessage } : {})
     };
+}
+
+/**
+ * Reads a `DetailedTask` (in a `tasks/get` result or a `notifications/tasks` notification) and checks
+ * the fields its status requires. Returns why it is refused otherwise.
+ */
+export function readTask(r: unknown): TaskState | { invalid: string } {
+    const out = readSeed(r);
+    if ('invalid' in out || !isObject(r)) return out;
+    const { status } = out;
     if (status === 'input_required') {
         if (!isObject(r.inputRequests)) return { invalid: 'an input_required task carries no inputRequests' };
         const requests: Record<string, InputRequest> = Object.create(null);
@@ -111,7 +117,7 @@ export function classify(method: string, r: unknown): CallOutcome {
     const type = r.resultType;
     if (type === 'task') {
         if (!TASK_AUGMENTABLE.has(method)) return { kind: 'invalid', why: `a task came back for ${method}, which can't be answered with one` };
-        const t = readTask(r);
+        const t = readSeed(r);
         return 'invalid' in t ? { kind: 'invalid', why: `the task it returned is not valid: ${t.invalid}` } : { kind: 'task', task: t };
     }
     if (type === 'input_required') {
