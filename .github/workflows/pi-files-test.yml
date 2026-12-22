@@ -17,6 +17,8 @@ on:
       - "polyfills/files/codex/test/**"
       - "polyfills/tasks/core/**"
       - "polyfills/events/pi/**"
+      - "polyfills/tasks/pi/**"
+      - "polyfills/apps/pi/**"
       - "tools/bundle-notices.mjs"
       - "examples/plugin-with-polyfill/**"
       - "polyfills/events/core/src/bundle/**"
@@ -31,6 +33,8 @@ on:
       - "polyfills/files/codex/test/**"
       - "polyfills/tasks/core/**"
       - "polyfills/events/pi/**"
+      - "polyfills/tasks/pi/**"
+      - "polyfills/apps/pi/**"
       - "tools/bundle-notices.mjs"
       - "examples/plugin-with-polyfill/**"
       - "polyfills/events/core/src/bundle/**"
@@ -76,6 +80,11 @@ jobs:
       - run: npm test
       - name: List the bundled tools and check full-plugin takeover in Pi
         run: node --test --no-warnings test/real-bundles.ts
+      - name: Follow one task through Tasks, Files and Apps in Pi
+        working-directory: .
+        run: |
+          for d in tasks/pi apps/pi; do npm ci --prefix "polyfills/$d" --ignore-scripts --no-audit --no-fund; done
+          node --test --no-warnings examples/plugin-with-polyfill/test/pi-workflow.test.mjs
 
   interop:
     name: interop with PDF Tools

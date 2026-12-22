@@ -65,7 +65,7 @@ jobs:
         working-directory: polyfills/skills/grok-bot/owner-login
         run: |
           npm ci --ignore-scripts
-          node --test session.test.mjs desktop.test.mjs revocation.test.mjs
+          node --test session.test.mjs desktop.test.mjs revocation.test.mjs publisher.test.mjs
       - name: Test Server Cards and the private team upload
         run: |
           npm ci --prefix polyfills/server-cards/grok-bot

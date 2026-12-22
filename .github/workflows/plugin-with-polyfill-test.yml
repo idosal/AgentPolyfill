@@ -149,7 +149,7 @@ jobs:
           set -o pipefail
           node --test --test-reporter=tap --test-name-pattern='updates capability hints|a capability inventory|--auto|--unified' examples/plugin-with-polyfill/test/add-polyfill.test.mjs | tee "$RUNNER_TEMP/publisher-matrix.tap"
       - name: Check capability changes, pagination, concurrent replies and recovery
-        run: node --test examples/plugin-with-polyfill/test/{discovery,takeover}.test.mjs
+        run: node --test examples/plugin-with-polyfill/test/{discovery,launcher,takeover}.test.mjs
       - name: Measure discovery, approvals and cancellation in Codex
         run: |
           set -o pipefail
