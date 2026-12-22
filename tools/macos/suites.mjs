@@ -90,13 +90,20 @@ export function plan(changed) {
     ({ group, suites: due.filter(suite => suite.group === group).map(suite => suite.id).join(' ') }))
 }
 
-function changedFiles({ BASE, BEFORE }) {
+// Where the change starts. On main that is the previous push. A branch counts from where it left
+// main, because a push cancels the branch's unfinished run and has to cover what that run would have.
+export function startOf({ BASE, BEFORE, GITHUB_REF }) {
+  const pushed = !BASE && GITHUB_REF === 'refs/heads/main' && /[1-9a-f]/.test(BEFORE ?? '')
+  return pushed ? { commit: BEFORE } : { leaves: BASE || 'origin/main' }
+}
+
+function changedFiles(env) {
   const git = (...args) => {
     const run = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 })
     return run.status === 0 ? run.stdout.trim() : undefined
   }
-  // A pull request is compared with its base, and a new branch with main.
-  const from = BASE || !/[1-9a-f]/.test(BEFORE ?? '') ? git('merge-base', BASE || 'origin/main', 'HEAD') : BEFORE
+  const { commit, leaves } = startOf(env)
+  const from = commit ?? git('merge-base', leaves, 'HEAD')
   return from && git('-c', 'core.quotePath=false', 'diff', '--name-only', from, 'HEAD')?.split('\n').filter(Boolean)
 }
 

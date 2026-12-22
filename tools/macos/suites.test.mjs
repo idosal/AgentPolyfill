@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
-import { matches, pathsOf, plan, suites } from './suites.mjs'
+import { matches, pathsOf, plan, startOf, suites } from './suites.mjs'
 
 const root = new URL('../../', import.meta.url)
 const workflow = name => readFileSync(new URL('.github/workflows/' + name, root), 'utf8')
@@ -35,6 +35,16 @@ test('everything runs when the list itself changes, or when it is not known what
     assert.equal(ids(groups).length, suites.length)
     assert.ok(groups.length <= 4, 'GitHub runs few macOS jobs at once')
   }
+})
+
+test('a push to a branch covers the whole branch, and a push to main only what it adds', () => {
+  const none = '0'.repeat(40), before = 'a'.repeat(40)
+  assert.deepEqual(startOf({ BEFORE: before, GITHUB_REF: 'refs/heads/fix' }), { leaves: 'origin/main' })
+  assert.deepEqual(startOf({ BEFORE: before, GITHUB_REF: 'refs/heads/main' }), { commit: before })
+  assert.deepEqual(startOf({ BEFORE: none, GITHUB_REF: 'refs/heads/main' }), { leaves: 'origin/main' })
+  assert.deepEqual(startOf({ BASE: 'b'.repeat(40), BEFORE: '', GITHUB_REF: 'refs/pull/1/merge' }), { leaves: 'b'.repeat(40) })
+  // A run on main is never cancelled, so nothing it covers is lost to the next push.
+  assert.match(workflow('macos-test.yml'), /group: macos-test-\$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| github\.ref \}\}/)
 })
 
 test('path patterns follow GitHub: the last match decides, and only ** crosses folders', () => {
