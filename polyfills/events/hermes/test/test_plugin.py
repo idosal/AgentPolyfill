@@ -157,6 +157,37 @@ class Plugin(unittest.TestCase):
         self.assertIn("do it", d["message"])
         self.assertEqual(pre(tool_name="unwatch_event", args={"watch": "w-1"})["action"], "approve")
 
+    def test_a_watch_that_cannot_be_made_is_not_put_to_the_user(self):
+        pre = self.ctx.hooks["pre_tool_call"]
+        base = {"server": "s", "event": "e.x"}
+        for age in (0, -1, 1.5, True, "60000", None, float("inf")):
+            d = pre(tool_name="watch_event", args={**base, "maxAgeMs": age}, session_id="s1")
+            self.assertEqual(d["action"], "block", age)
+            self.assertIn("positive whole number", d["message"])
+            self.assertIn("wasn't asked", d["message"])
+        for age in (1, 60000, 60000.0):
+            self.assertEqual(pre(tool_name="watch_event", args={**base, "maxAgeMs": age})["action"], "approve", age)
+
+        asked = []
+
+        def request(method, params, timeout=None):
+            asked.append((method, params["arguments"]["event"]))
+            if params["arguments"]["event"] == "slow":
+                raise TimeoutError("no answer")
+            return {"refused": None if params["arguments"]["event"] == "e.x" else "No event type by that name"}
+
+        self.rt.wanted = lambda config=None: ({"s": {"command": "x"}}, {"left": "Hermes handles it"})
+        self.assertIn("It can use: s", pre(tool_name="watch_event", args={**base, "server": "t"})["message"])
+        self.assertIn("Hermes handles it", pre(tool_name="watch_event", args={**base, "server": "left"})["message"])
+        self.assertEqual(pre(tool_name="watch_event", args=base)["action"], "approve", "no helper runs yet")
+        self.rt.helper = SimpleNamespace(closed=False, request=request, close=lambda: None)
+        self.assertEqual(pre(tool_name="watch_event", args=base)["action"], "approve")
+        d = pre(tool_name="watch_event", args={**base, "event": "e.lost"}, session_id="s9")
+        self.assertEqual(d["action"], "block")
+        self.assertIn("No event type by that name", d["message"])
+        self.assertEqual(pre(tool_name="watch_event", args={**base, "event": "slow"})["action"], "approve", "a slow check holds up no question")
+        self.assertEqual([m for m, _ in asked], ["check"] * 3)
+
     def test_no_watch_where_hermes_approves_without_asking(self):
         pre = self.ctx.hooks["pre_tool_call"]
         with hermes_approval(yolo=True):

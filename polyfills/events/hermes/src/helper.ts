@@ -166,6 +166,29 @@ async function resumeSaved(): Promise<void> {
 
 const names = new Set(TOOLS.map((t) => t.name));
 
+/** How long a call waits, before the person is asked about it, for what the server says. */
+const CHECK_MS = 5000;
+
+/**
+ * Why a watch the person is about to be asked about could not be made, whatever they answer. Null when
+ * it could, or when that is not known in time: the call itself says so then.
+ */
+async function refusal(args: Json): Promise<string | null> {
+    const { server, event } = args;
+    if (typeof server !== 'string') return '"server" must be text';
+    if (typeof event !== 'string') return '"event" must be text';
+    if (withdrawn.has(server)) return 'This server is no longer available to the plugin';
+    await discover();
+    await rechecks.refresh('watch_event', args);
+    const conn = connections.get(server);
+    if (!conn) {
+        const why = unavailable.find((u) => u.name === server)?.why;
+        return why ? `The server "${oneLine(server, 64)}" is unavailable (${why})` : `No MCP server by that name offers events. Known: ${[...connections.keys()].join(', ') || 'none'}`;
+    }
+    if (!conn.connected || (await conn.find(event)) || !conn.connected) return null;
+    return `The server "${oneLine(server, 64)}" has no event type by that name. It has: ${conn.eventTypes.map((t) => t.name).join(', ') || 'none'}`;
+}
+
 async function handle(method: string, params: Json): Promise<unknown> {
     switch (method) {
         case 'initialize': {
@@ -232,6 +255,14 @@ async function handle(method: string, params: Json): Promise<unknown> {
             } finally {
                 startingWatches.delete(call);
             }
+        }
+        case 'check': {
+            if (!base) throw new RpcError(-32002, 'not initialized');
+            const why = await Promise.race([
+                refusal(isObject(params.arguments) ? params.arguments : {}).catch(() => null),
+                new Promise<null>((done) => setTimeout(done, CHECK_MS, null).unref())
+            ]);
+            return { refused: why === null ? null : oneLine(secrets.scrub(why), 600) };
         }
         case 'spoke': {
             const key = typeof params.session === 'string' ? params.session : '';
