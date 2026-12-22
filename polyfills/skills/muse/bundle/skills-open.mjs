@@ -1,1 +1,0 @@
-import './skills-bundle.mjs';
