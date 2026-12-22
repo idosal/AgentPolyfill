@@ -4,7 +4,7 @@
   "version": "0.1.1",
   "folder": "lib/server-cards",
   "files": [
-    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "c23ca5ecb2aa283ecda0df4f83e4cdf7d47c9b9699b728dd64d69afb2a0f1957" },
+    { "from": "bundle/server.mjs", "to": "server.mjs", "sha256": "7b47f71d612005179593d0a8e31a0ebf5f444887074e66c6b6c25158c88a7a52" },
     { "from": "bundle/choice.mjs", "to": "choice.mjs", "sha256": "6d05ffc39f7ab267c3263a830b3c6856cb23759b2b39f25cbce28a739c6b611f" },
     { "from": "bundle/release.json", "to": "release.json", "sha256": "91d1701b98789a28582f259a4c6d3e6afbc65a45216f25989f1d679e7fde2d68" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },

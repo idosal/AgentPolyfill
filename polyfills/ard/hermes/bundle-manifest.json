@@ -37,7 +37,7 @@
     {
       "from": "bundle/ard.mjs",
       "to": "ard.mjs",
-      "sha256": "dd6a94c6e17844cf824aff3215bb6bd1b0fa72c5d50bd55fadbc5c95e9121123"
+      "sha256": "b59ee308ae44524c7440b5e084a99d989367188b0a627ebafd35476af4d9eb90"
     },
     {
       "from": "bundle/version.json",

@@ -36055,12 +36055,15 @@ var App = class {
           const last = this.#listedAt.get(name2);
           if (!this.conns.has(name2)) await this.#probe(name2);
           else if (!last || this.#now() - last.at >= Math.max(last.ttl, 1e4)) {
+            let why;
             try {
               await this.#ensure(name2);
               await this.#list(name2);
             } catch (error2) {
-              this.unavailable.push({ name: name2, why: describeError(error2) });
+              why = describeError(error2);
             }
+            this.#checks.clearNotes(name2, this);
+            if (why !== void 0) this.unavailable.push({ name: name2, why });
           }
           if (returned && !this.#off) this.#sync();
         });

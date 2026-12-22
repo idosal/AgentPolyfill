@@ -12,7 +12,7 @@
     {
       "from": "bundle/__init__.py",
       "to": "__init__.py",
-      "sha256": "9cbb7e2180f5ea904aac7ef2981ba48360c19a824e17069c5c4a2c1c95c8ea2d"
+      "sha256": "9b82bfe19995f83fb223ffa54c10930c70d579d270271b50332b17f9d77977a0"
     },
     {
       "from": "bundle/_bundle_kit.py",
@@ -42,7 +42,7 @@
     {
       "from": "bundle/dist/helper.mjs",
       "to": "dist/helper.mjs",
-      "sha256": "31036fd5e76d26b21e3db1c034f79dd451b7d3c428ccc71b212170078227e180"
+      "sha256": "94a777568569697d74f8a709720829e8f33479019ca03580933dfc2af47b2e17"
     },
     {
       "from": "bundle/version.json",

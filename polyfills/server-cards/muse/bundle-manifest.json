@@ -12,7 +12,7 @@
     {
       "from": "bundle/cards-bundle.mjs",
       "to": "cards-bundle.mjs",
-      "sha256": "2be1e301e2e066ba6875dade8354e637ecf86e417f22837ddea9076fefabe48e"
+      "sha256": "567c86ab9054ec8d23a1b5406267c07087e94600be2eb1c061cb7bf2ec258d7c"
     },
     {
       "from": "bundle/cards-prompt.mjs",

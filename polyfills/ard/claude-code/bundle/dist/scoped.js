@@ -1140,6 +1140,9 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     if (!envVars.some((e) => e.name === v)) envVars.push({ name: v, for: label, description: input2.description });
     return `\${${v}}`;
   };
+  const ask = (key, input2) => {
+    if (!missing.some((m) => m.input === key)) missing.push({ input: key, description: input2.description, choices: input2.choices });
+  };
   const valueOf = (key, label, input2) => {
     if (input2.isSecret && input2.value !== void 0) {
       problems.push(`the card sets a value for the secret ${label}; cards may not carry credentials`);
@@ -1149,7 +1152,7 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
     if (input2.isSecret) return secretRef(key, label, input2);
     const given = values[key] ?? input2.default;
     if (given === void 0) {
-      if (input2.isRequired) missing.push({ input: key, description: input2.description, choices: input2.choices });
+      if (input2.isRequired) ask(key, input2);
       return void 0;
     }
     const bad = checkValue(label, input2, given);
@@ -1168,7 +1171,10 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
       return whole;
     }
     const v = valueOf(key, `{${key}}`, input2);
-    if (v === void 0) return whole;
+    if (v === void 0) {
+      ask(key, input2);
+      return whole;
+    }
     if (!input2.isSecret) {
       if (at === 0) {
         if (!PLAIN_URL.test(v)) problems.push(`{${key}} must be a URL, in printable ASCII without \`, <, >, a backslash or square brackets (but an IPv6 host's)`);
@@ -1186,14 +1192,19 @@ var planAdd = (card, remoteIndex, values, name, scope, fromLocal = false) => {
         problems.push(`the card sets a value for the secret header ${h.name}; cards may not carry credentials`);
         continue;
       }
+      const unset = [];
       const v2 = noDollar(`header ${h.name}`, h.value).replace(VAR, (whole, key) => {
         const input2 = h.variables?.[key] ?? remote.variables?.[key];
         if (!input2) {
           problems.push(`header ${h.name} uses {${key}}, which the card does not define`);
           return whole;
         }
-        return valueOf(key, `{${key}}`, input2) ?? whole;
+        const filled = valueOf(key, `{${key}}`, input2);
+        if (filled === void 0) unset.push([key, input2]);
+        return filled ?? whole;
       });
+      if (unset.length && unset.length === vars.length && !h.isRequired) continue;
+      for (const [key, input2] of unset) ask(key, input2);
       headers.push({ name: h.name, value: v2 });
       continue;
     }

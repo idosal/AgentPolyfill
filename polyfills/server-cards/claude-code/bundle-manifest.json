@@ -57,7 +57,7 @@
     {
       "from": "bundle/dist/describe.js",
       "to": "dist/describe.js",
-      "sha256": "609c8d9e810c93d2a4b0c1911f2d2ad2dcc6611956ff0415375a08aa2a33121d"
+      "sha256": "c651881be0523e21493867edbe14a94b92307c21b601f02743234485331c090f"
     },
     {
       "from": "bundle/dist/package.json",

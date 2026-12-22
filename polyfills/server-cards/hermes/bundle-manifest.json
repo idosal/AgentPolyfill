@@ -37,7 +37,7 @@
     {
       "to": "describe.mjs",
       "from": "bundle/describe.mjs",
-      "sha256": "16ac86d25342956a01c2a14f347c1848daa031c23f9de454530f00c42afa8fc6"
+      "sha256": "56f66df12612ddd8f1ae08b2233209d2274e91d02ee96fed6a2df9cf85aa2e22"
     },
     {
       "to": "version.json",
