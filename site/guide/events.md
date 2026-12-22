@@ -1,5 +1,5 @@
 ---
-description: mcp-events adds the client side of the MCP Events extension (SEP-3415). The agent watches events on your MCP servers and acts when one fires, even while the session is idle. Install and limits are listed per host.
+description: Let your agent watch events on your MCP servers and act when one fires, even while the session is idle. Install steps and limits for each host.
 ---
 
 # Events

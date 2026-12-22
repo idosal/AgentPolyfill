@@ -1,5 +1,5 @@
 ---
-description: ard-discovery adds the consumer side of Agentic Resource Discovery (ARD v0.91, draft) for MCP servers. Install and search approval for the full plugin, and discovery on sites named by a plugin that carries ARD.
+description: Find MCP servers by domain, or by task through a registry you approve, with Agentic Resource Discovery (ARD v0.91, draft). Install steps for each host.
 ---
 
 # ARD discovery

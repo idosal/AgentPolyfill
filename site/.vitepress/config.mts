@@ -22,6 +22,14 @@ const mediaVersions = Object.fromEntries(
     .filter((file) => /\.(mp4|jpg)$/.test(file))
     .map((file) => [file, createHash('sha256').update(readFileSync(new URL(file, mediaDir))).digest('hex').slice(0, 12)]),
 )
+// GitHub's code colours are drawn for white and near-black. On this site's warm
+// code background these fall under 4.5:1, so each moves to the nearest shade that passes.
+const codeColors: Record<string, string> = {
+  '--shiki-light:#D73A49': '--shiki-light:#C02F3E',
+  '--shiki-light:#22863A': '--shiki-light:#1F7A35',
+  '--shiki-light:#6A737D': '--shiki-light:#5F6771',
+  '--shiki-dark:#6A737D': '--shiki-dark:#929AA3',
+}
 const description =
   'Use the latest agentic protocols wherever your users are. Bundle it into your plugin, or install it in your agent.'
 
@@ -36,7 +44,8 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: artwork('favicon-32.png') }],
     ['link', { rel: 'icon', type: 'image/svg+xml', sizes: 'any', href: artwork('mark.svg') }],
     ['link', { rel: 'apple-touch-icon', sizes: '180x180', href: artwork('apple-touch-icon.png') }],
-    ['meta', { name: 'theme-color', content: '#f8f1e9' }],
+    ['meta', { name: 'theme-color', content: '#f8f1e9', media: '(prefers-color-scheme: light)' }],
+    ['meta', { name: 'theme-color', content: '#1c1917', media: '(prefers-color-scheme: dark)' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:site_name', content: 'AgentPolyfill' }],
     ['meta', { property: 'og:image', content: ogImage }],
@@ -73,6 +82,9 @@ export default defineConfig({
     // The text face, fetched with the CSS rather than after it.
     const font = assets.find((a) => /schibsted-grotesk-latin-wght-normal\.[\w-]+\.woff2$/.test(a))
     const preload = font ? [['link', { rel: 'preload', href: font, as: 'font', type: 'font/woff2', crossorigin: '' }]] : []
+    // The landing page's module is drawn inside an SVG, where the browser finds it late.
+    const hero = pageData.relativePath === 'index.md' && assets.find((a) => /\/module\.[\w-]+\.webp$/.test(a))
+    if (hero) preload.push(['link', { rel: 'preload', href: hero, as: 'image', type: 'image/webp', fetchpriority: 'high' }])
     if (pageData.isNotFound || pageData.relativePath === '404.md') return preload
     const page = pageData.relativePath.replace(/\.md$/, '')
     const url = new URL(page.replace(/(^|\/)index$/, '$1'), site + '/').href
@@ -94,6 +106,14 @@ export default defineConfig({
 
   markdown: {
     theme: { light: 'github-light', dark: 'github-dark' },
+    codeTransformers: [{
+      name: 'readable-code-colors',
+      span(node) {
+        const style = node.properties.style
+        if (typeof style !== 'string') return
+        node.properties.style = style.split(';').map((rule) => codeColors[rule] ?? rule).join(';')
+      },
+    }],
   },
 
   themeConfig: {

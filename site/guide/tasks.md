@@ -16,7 +16,7 @@ input. Muse Code and Grok Bot can start, check and cancel a job. Ask for its
 status to get the result. Muse can collect a typed answer in the same chat.
 Grok can collect a single-choice preference when the connector enables it.
 
-### How updates arrive
+## How updates arrive
 
 The shared client requests status updates for each open task through
 `subscriptions/listen`. These [Tasks notifications](https://modelcontextprotocol.io/extensions/tasks/overview)

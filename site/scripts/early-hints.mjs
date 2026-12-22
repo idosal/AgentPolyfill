@@ -18,6 +18,6 @@ if (!css || !font) {
   process.exit(1)
 }
 const link = `</assets/${css}>; rel=preload; as=style, </assets/${font}>; rel=preload; as=font; type="font/woff2"; crossorigin`
-const rules = ['/', '/guide/*', '/about'].map((path) => `${path}\n  Link: ${link}\n`).join('\n')
+const rules = ['/', '/guide/*', '/compatibility', '/about'].map((path) => `${path}\n  Link: ${link}\n`).join('\n')
 writeFileSync(join(dist, '_headers'), `${readFileSync(join(dist, '_headers'), 'utf8').trimEnd()}\n\n${rules}`)
 console.log(`early-hints: ${css}, ${font}`)

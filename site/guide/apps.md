@@ -1,5 +1,5 @@
 ---
-description: mcp-apps-cli renders MCP Apps inline in the Claude Code terminal, with mouse and keyboard. Graphics in iTerm2, kitty and Ghostty, character cells elsewhere. Pi and the OpenCode terminal have their own Apps adapters.
+description: Use MCP Apps inline in the Claude Code, Pi and OpenCode terminals with mouse and keyboard, as graphics or as character cells.
 ---
 
 # Apps

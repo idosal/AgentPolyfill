@@ -7,6 +7,7 @@
       "hosts": [
         "Claude Code",
         "Codex",
+        "Cursor IDE (bundled)",
         "Pi",
         "OpenCode",
         "Antigravity",
@@ -29,6 +30,7 @@
       "spec": "SEP-2640, Final",
       "hosts": [
         "Codex",
+        "Cursor IDE (bundled)",
         "Pi",
         "OpenCode",
         "Antigravity",
@@ -88,6 +90,7 @@
       "spec": "MCP Tasks, SEP-2663",
       "hosts": [
         "Codex",
+        "Cursor IDE (bundled)",
         "Pi",
         "OpenCode",
         "Hermes",
@@ -113,7 +116,7 @@
       "name": "Files",
       "plugin": "mcp-files",
       "spec": "MCP Files, experimental draft",
-      "hosts": ["Codex", "Pi", "OpenCode", "Copilot CLI", "Antigravity", "Hermes", "Muse Code", "T3 Code (Pi)"],
+      "hosts": ["Codex", "Cursor IDE (bundled)", "Pi", "OpenCode", "Copilot CLI", "Antigravity", "Hermes", "Muse Code", "T3 Code (Pi)"],
       "line": "Send a local file to an MCP tool or save a download after reviewing the request.",
       "note": "Files follows an experimental draft. Claude Code has native beta support for directory connectors.",
       "example": "Export the October orders from shop as a file.",
@@ -128,6 +131,7 @@
       "hosts": [
         "Claude Code",
         "Codex",
+        "Cursor IDE (bundled)",
         "Pi",
         "OpenCode",
         "Antigravity",

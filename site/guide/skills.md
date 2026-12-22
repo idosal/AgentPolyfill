@@ -1,5 +1,5 @@
 ---
-description: mcp-skills adds the client side of the MCP Skills extension (SEP-2640) to Codex, Pi, OpenCode, Antigravity and Hermes Agent. Skills your MCP servers serve are listed, approved once, loaded, and checked against the server's digests. Install and limits are listed per host. Muse Code has its own plugin, and Grok Bot support is experimental. Claude Code lists skills from MCP servers itself, in beta, and Copilot CLI has Skills over MCP built in.
+description: Load the skills your MCP servers publish, with approval and digest checks, in Codex, Pi, OpenCode, Antigravity, Hermes and Muse Code.
 ---
 
 # Skills

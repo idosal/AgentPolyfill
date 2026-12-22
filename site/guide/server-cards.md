@@ -1,5 +1,5 @@
 ---
-description: mcp-server-cards adds the client side of MCP Server Cards (SEP-2127). The agent finds the MCP servers a domain publishes, checks each card, and adds the one you pick to the host's own config. Install and limits are listed per host.
+description: Find the MCP servers a domain publishes, check each card, and add the one you pick to your agent's configuration. Install steps and limits for each host.
 ---
 
 # Server Cards
