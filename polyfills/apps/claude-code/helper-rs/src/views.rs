@@ -1426,6 +1426,7 @@ async fn open_now(helper: &Arc<Helper>, options: &Value) -> Result<Value> {
             "width":cols*8,"maxHeight":f64::from(max_rows)*cell_h,"fit":image,"theme":scheme,"styles":theme["styles"],
             "tool":discovered["definitions"][tool],"userAgent":options["userAgent"].as_str().unwrap_or("Claude Code (mcp-apps-cli)"),
             "csp":csp,"clipboard":clipboard,"border":meta["prefersBorder"] == true,
+            "serverTools":true,
         });
         // Chrome and Node use the same machine locale/time zone. Read Intl
         // here instead of guessing from LANG (often unset in GUI launches).
@@ -1656,7 +1657,8 @@ fn compose(png: &[u8], texts: &Value, options: &Value, s: &mut State, helper: &O
 /// A resource read's HTML (its text, or its base64 blob decoded), taken out
 /// so it's held once: the read keeps everything else (mimeType, _meta).
 fn split_html(mut read: Value) -> (Value, Option<Arc<str>>) {
-    let content = &mut read["contents"][0];
+    // A server may answer with no contents at all.
+    let Some(content) = read.get_mut("contents").and_then(|contents| contents.get_mut(0)) else { return (read, None) };
     let html: Option<Arc<str>> = if let Some(text) = content.get("text").and_then(Value::as_str) {
         Some(Arc::from(text))
     } else if let Some(blob) = content.get("blob").and_then(Value::as_str) {
@@ -1674,6 +1676,18 @@ fn split_html(mut read: Value) -> (Value, Option<Arc<str>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resource_read_gives_its_html_or_none_whatever_the_server_answers() {
+        let html = |read: Value| split_html(read).1;
+        for read in [json!({"contents":[]}), json!({}), json!({"contents":null}), json!({"contents":{}}), json!({"contents":"<p>"}),
+            json!({"contents":[null]}), json!({"contents":[{"uri":"ui://a"}]}), json!({"contents":[{"text":1}]}), json!({"contents":[{"blob":"%"}]}), Value::Null] {
+            assert_eq!(html(read.clone()), None, "{read}");
+        }
+        assert_eq!(html(json!({"contents":[{"blob":"PHA+"}]})).as_deref(), Some("<p>"));
+        let (read, html) = split_html(json!({"contents":[{"text":"<p>","mimeType":"text/html"}]}));
+        assert_eq!((read, html.as_deref()), (json!({"contents":[{"mimeType":"text/html"}]}), Some("<p>")));
+    }
 
     #[test]
     fn raster_motion_needs_repeated_changes_and_settles_without_new_pixels() {

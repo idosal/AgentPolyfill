@@ -600,7 +600,7 @@ impl Page {
             }
             "Runtime.bindingCalled" if p["name"] == "__cliHost" => {
                 let Some(context) = p["executionContextId"].as_i64() else { return };
-                let Ok(call) = serde_json::from_str(p["payload"].as_str().unwrap_or("")) else { return };
+                let Ok(call) = crate::json::parse(p["payload"].as_str().unwrap_or("").as_bytes()) else { return };
                 let allowed = {
                     let s = self.state.lock().unwrap();
                     s.host_binding(&session,&self.session,context,&self.origins.host)

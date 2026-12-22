@@ -5561,6 +5561,8 @@ test('the size of a large copy is printed before it is written, and the guide gi
     for (const host of readdirSync(join(REPO, 'polyfills', family), { withFileTypes: true })) {
       const file = join(REPO, 'polyfills', family, host.name, 'bundle-manifest.json')
       if (!host.isDirectory() || !existsSync(file)) continue
+      // Between a version change and its release, the sizes of the downloads are not known.
+      if (json(file).files.some(item => item.url && item.sha256 === null)) continue
       const total = json(file).files.reduce((sum, item) => sum + (item.size ?? statSync(join(dirname(file), item.from)).size), 0)
       sizes.set(family + '@' + host.name, total / 1024)
     }
@@ -5569,7 +5571,7 @@ test('the size of a large copy is printed before it is written, and the guide gi
   const [, low, high, pi, claudeCode] = /take about (\d+) KiB to ([\d.]+) MiB each, except for Apps: about (\d+) MiB on Pi and about (\d+) MiB on Claude Code/.exec(guide)
   const near = (value, said) => assert.ok(Math.abs(value - said) <= said * 0.1, `${value} is not about ${said}`)
   near(sizes.get('apps@pi') / 1024, Number(pi))
-  near(sizes.get('apps@claude-code') / 1024, Number(claudeCode))
+  if (sizes.has('apps@claude-code')) near(sizes.get('apps@claude-code') / 1024, Number(claudeCode))
   const others = [...sizes].filter(([name]) => !name.startsWith('apps@')).map(([, size]) => size)
   near(Math.min(...others), Number(low))
   near(Math.max(...others) / 1024, Number(high))

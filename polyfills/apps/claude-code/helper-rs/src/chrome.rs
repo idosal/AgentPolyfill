@@ -430,7 +430,7 @@ async fn read_pipe(chrome: Arc<Chrome>, browser: Arc<Browser>, reader: tokio::fs
         if buf.last() == Some(&0) {
             buf.pop();
         }
-        let Ok(message) = serde_json::from_slice::<Value>(&buf) else { continue };
+        let Ok(message) = crate::json::parse(&buf) else { continue };
         if let Some(id) = message.get("id").and_then(Value::as_u64) {
             if let Some(tx) = browser.pending.lock().await.remove(&id) {
                 let answer = match message.get("error") {

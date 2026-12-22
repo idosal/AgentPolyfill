@@ -69,8 +69,11 @@ export function createNativeCellWorker(binary = nativeCellBinary, timeoutMs = 50
       if (failure) throw failure;
       if (pending) throw Error('Cell worker already has a frame');
       // Rust consumes the same grapheme boundaries and UTF-16 caret offsets as Node.
-      const lines = texts.map(line => ({...line, glyphs:/[^\x20-\x7e]/.test(line.t)
-        ? terminalGlyphs(line.t, segmenter) : undefined}));
+      // It refuses JSON with half an emoji in it (text cut through one).
+      const lines = texts.map(line => {
+        const t = line.t.toWellFormed();
+        return {...line, t, glyphs:/[^\x20-\x7e]/.test(t) ? terminalGlyphs(t, segmenter) : undefined};
+      });
       // With no page background, JS treats no RGB as terminal-default.
       // Its bitwise palette comparisons still see black in the low 24 bits.
       const json = Buffer.from(JSON.stringify({...options, pageBackground:options.pageBackground ?? 0x1000000, texts:lines}));

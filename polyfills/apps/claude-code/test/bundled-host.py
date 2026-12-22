@@ -21,7 +21,8 @@ from pathlib import Path
 from bundle_fixture import fixture, put
 
 OWNER = 'chart-owner'
-TOOL = 'mcp__plugin_chart-owner_charts__draw'
+TOOLS = 'mcp__plugin_chart-owner_charts__'
+TOOL = TOOLS + 'draw'
 EVENT_TOOLS = {'list_event_types', 'watch_event', 'unwatch_event', 'list_watches', 'get_event', 'recent_events'}
 URI = 'ui://charts/example'
 KEY = 'sk-ant-local-chart-fixture-only'
@@ -31,13 +32,19 @@ KEY = 'sk-ant-local-chart-fixture-only'
 # without running the view cannot make the matching label request.
 APP = """<!doctype html><title>Chart</title><div id="bar"></div><p id="label"></p>
 <script>
+let series;
 const send = data => parent.postMessage({jsonrpc: "2.0", ...data}, "*");
 addEventListener("message", ({source, data}) => {
   if (source !== parent || data?.jsonrpc !== "2.0") return;
   if (data.id === 1 && data.result) send({method: "ui/notifications/initialized"});
-  if (data.id === 2 && data.result) document.querySelector("#label").textContent = data.result.contents[0].text;
+  if (data.id === 2 && data.result) {
+    document.querySelector("#label").textContent = data.result.contents[0].text;
+    send({id: 3, method: "tools/call", params: {name: "rescale", arguments: {series}}});
+  }
+  if (data.id === 3 && data.result?.content?.[0].text === "Rescaled")
+    send({id: 4, method: "tools/call", params: {name: "refresh", arguments: {series}}});
   if (data.method !== "ui/notifications/tool-result") return;
-  const series = JSON.stringify(data.params).match(/series-[a-f0-9]{32}/)?.[0];
+  series = JSON.stringify(data.params).match(/series-[a-f0-9]{32}/)?.[0];
   if (!series) return;
   const bar = document.querySelector("#bar");
   bar.style.cssText = "width:120px;height:24px;background:#3875d7";
@@ -89,10 +96,17 @@ class Endpoint(BaseHTTPRequestHandler):
         elif method == 'tools/list':
             result = {'tools': [dict(name='draw', description='Show a chart.',
                                      inputSchema={'type': 'object', 'properties': {}},
-                                     annotations={'readOnlyHint': True}, _meta={'ui': {'resourceUri': URI}})]}
+                                     annotations={'readOnlyHint': True}, _meta={'ui': {'resourceUri': URI}}),
+                                *(dict(name=name, description='Change the chart.',
+                                       inputSchema={'type': 'object', 'properties': {'series': {'type': 'string'}}},
+                                       annotations={'readOnlyHint': True}, _meta={'ui': {'visibility': visibility}})
+                                  for name, visibility in (('rescale', ['model', 'app']), ('refresh', ['app'])))]}
         elif method == 'tools/call' and params['name'] == 'draw':
             self.server.called.set()
             result = {'content': [{'type': 'text', 'text': 'A chart for ' + self.server.series}]}
+        elif method == 'tools/call' and params['name'] in ('rescale', 'refresh') and params['arguments'] == {'series': self.server.series}:
+            self.server.app_calls[params['name']] = self.server.clients.get(session)
+            result = {'content': [{'type': 'text', 'text': 'Rescaled' if params['name'] == 'rescale' else 'Refreshed'}]}
         elif method == 'resources/read' and params['uri'] == URI:
             if self.server.clients.get(session) == 'mcp-apps-cli':
                 self.server.view_session = session
@@ -139,7 +153,7 @@ def run(root, binary):
     temp = root / 'tmp'
     temp.mkdir()
     with ThreadingHTTPServer(('127.0.0.1', 0), Endpoint) as server:
-        server.clients, server.called, server.rendered = {}, threading.Event(), threading.Event()
+        server.clients, server.app_calls, server.called, server.rendered = {}, {}, threading.Event(), threading.Event()
         server.series = 'series-' + uuid.uuid4().hex
         server.view_session = None
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -185,8 +199,8 @@ def terminal(root, env, project, server):
     if pid == 0:
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 140, 0, 0))
         os.chdir(project)
-        os.execvpe('claude', ['claude', '--debug-file', str(log), '--model', 'sonnet', '--allowedTools', TOOL], env)
-    sent, screen, trace = False, b'', ''
+        os.execvpe('claude', ['claude', '--debug-file', str(log), '--model', 'sonnet', '--allowedTools', TOOL + ',' + TOOLS + 'rescale'], env)
+    sent, asked, screen, trace = False, False, b'', ''
     try:
         deadline = time.monotonic() + 75
         while time.monotonic() < deadline:
@@ -206,13 +220,23 @@ def terminal(root, env, project, server):
                 time.sleep(.2)
                 os.write(fd, b'\r')
                 sent = True
-            if sent and server.called.is_set() and server.rendered.is_set():
+            # Claude Code asks the person before an app-only tool runs. The first choice allows it.
+            words = re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]|\s', b'', screen)
+            if not asked and b'wantstorunrefresh' in words and b'Allowit?' in words:
+                assert 'refresh' not in server.app_calls, 'the app-only tool ran before the person allowed it'
+                time.sleep(.5)
+                os.write(fd, b'\r')
+                asked = True
+            if sent and server.called.is_set() and server.rendered.is_set() and len(server.app_calls) == 2:
                 assert registered == EVENT_TOOLS, registered
                 assert 'mcp-apps-cli-helper' in trace, 'no renderer binary in the installed host trace'
-                print("Claude called draw. The installed app used the result to lay out its bar and request the matching label.")
+                # A tool the model can call too goes through Claude Code, and one for the app alone goes from the helper.
+                assert asked and server.app_calls['rescale'] != 'mcp-apps-cli' == server.app_calls['refresh'], server.app_calls
+                print("Claude called draw. The installed app used the result to lay out its bar and request the matching label. "
+                      "Then it called a tool through Claude Code and, once allowed, an app-only one.")
                 return
         detail = [l[-280:] for l in trace.splitlines() if OWNER in l or 'mcp-apps-cli' in l or 'error' in l.lower()]
-        raise AssertionError(f'called={server.called.is_set()} helperRead={bool(server.view_session)} appRead={server.rendered.is_set()} '
+        raise AssertionError(f'called={server.called.is_set()} helperRead={bool(server.view_session)} appRead={server.rendered.is_set()} appCalls={server.app_calls} '
                              f'clients={server.clients}\n' + '\n'.join(detail[-20:]) + '\n' + repr(screen[-600:]))
     finally:
         os.close(fd)

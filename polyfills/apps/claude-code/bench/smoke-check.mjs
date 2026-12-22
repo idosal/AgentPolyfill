@@ -3,6 +3,10 @@
 // - the ready line and its token (a request without it is refused);
 // - /ping, and /discover against a small MCP server in this process;
 // - Chrome started, and a view opened, its first frame drawn, then closed;
+// - a view's own tool calls: one Claude Code runs, one only apps may call;
+// - half an emoji (text cut through one) in a view's text, in its requests
+//   and in a tool's result; a server that answers a read with no content;
+// - on macOS, an editing key (Ctrl+Left) in a text field;
 // - the helper ended outright, with Chrome running: no Chrome of it left
 //   (Unix: its watcher; Windows: its job object).
 //
@@ -26,12 +30,44 @@ const { McpServer } = await import(sdk("server/mcp.js"));
 const { StreamableHTTPServerTransport } = await import(sdk("server/streamableHttp.js"));
 
 const APP = `<!doctype html><html><body style="margin:0;font:16px sans-serif;background:#fff"><h1>Smoke</h1><p>a view</p></body></html>`;
+// Says in its text what it got: the tool result, then the answer to each request it makes.
+const CALLS = `<!doctype html><html><body style="margin:0;font:16px sans-serif;background:#fff"><input value="one two" style="border:0;outline:0;background:none"><h1>Calls</h1><script>
+const HALF = "party \\u{1F389}".slice(0, 7);
+let last = 0;
+const waiting = {};
+const send = (m) => parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+const line = (text) => document.body.append(Object.assign(document.createElement("p"), { textContent: text }));
+const ask = (method, params) => new Promise((done) => { waiting[++last] = done; send({ id: last, method, params }); });
+const answer = ({ result, error }) => (error ? "error " + error.code : result.content[0].text);
+addEventListener("message", ({ data: m }) => {
+  if (m.method === "ui/notifications/tool-result") line("result " + m.params.content[0].text.length);
+  if (!m.method && waiting[m.id]) waiting[m.id](m);
+});
+(async () => {
+  await ask("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "calls", version: "1" }, appCapabilities: {} });
+  send({ method: "ui/notifications/initialized" });
+  line("typed " + HALF + ".");
+  line("refresh " + answer(await ask("tools/call", { name: "refresh", arguments: { text: "whole" } })));
+  line("half " + answer(await ask("tools/call", { name: "refresh", arguments: { text: HALF } })));
+  line("app-only " + answer(await ask("tools/call", { name: "app-only", arguments: {} })));
+})();
+</script></body></html>`;
+const ui = (uri) => ({ inputSchema: {}, _meta: { ui: { resourceUri: uri } } });
+const text = (value) => async () => ({ content: [{ type: "text", text: value }] });
+let emptied = false; // from then on, a read of ui://smoke/app has no content
 function mcpServer() {
   const server = new McpServer({ name: "smoke", version: "1.0.0" });
-  server.registerTool("show", { description: "Has a UI", inputSchema: {}, _meta: { ui: { resourceUri: "ui://smoke/app" } } }, async () => ({ content: [{ type: "text", text: "ok" }] }));
-  server.registerResource("app", "ui://smoke/app", { mimeType: "text/html;profile=mcp-app" }, async () => ({
-    contents: [{ uri: "ui://smoke/app", mimeType: "text/html;profile=mcp-app", text: APP }],
-  }));
+  server.registerTool("show", { description: "Has a UI", ...ui("ui://smoke/app") }, text("ok"));
+  server.registerTool("calls", { description: "Has a UI that calls tools", ...ui("ui://smoke/calls") }, text("ok"));
+  server.registerTool("empty", { description: "Its UI has no content", ...ui("ui://smoke/empty") }, text("ok"));
+  server.registerTool("refresh", { description: "A tool" }, text("by the server"));
+  server.registerTool("app-only", { description: "For apps", _meta: { ui: { visibility: ["app"] } } }, text("by the server"));
+  for (const [name, html] of [["app", APP], ["calls", CALLS], ["empty"]]) {
+    const uri = `ui://smoke/${name}`;
+    server.registerResource(name, uri, { mimeType: "text/html;profile=mcp-app" }, async () => ({
+      contents: html && !(emptied && name === "app") ? [{ uri, mimeType: "text/html;profile=mcp-app", text: html }] : [],
+    }));
+  }
   return server;
 }
 const mcp = http.createServer(async (req, res) => {
@@ -75,6 +111,11 @@ const ready = await Promise.race([
         try { m = JSON.parse(line); } catch { continue; }
         if (m.type === "ready") resolve(m);
         if (m.type === "frame") frames.push(m);
+        // What the mod does: allows the call, and has Claude Code run it.
+        if (m.type === "request") {
+          const result = m.method === "tools/call" ? { content: [{ type: "text", text: "by Claude Code" }] } : { allow: true, epoch: 0 };
+          void post("/reply", { id: m.id, gen: m.gen, result });
+        }
       }
     }),
   ),
@@ -109,14 +150,47 @@ const warm = await post("/prewarm");
 check("Chrome starts", warm.json.ok === true, JSON.stringify(warm.json));
 const opened = await post("/open", { viewId: "v", server: "smoke", toolName: "show", toolInput: {}, cols: 60, maxRows: 8, theme: "light", mode: "cells" });
 check("a view opens", opened.json.ok === true, JSON.stringify(opened.json));
-const deadline = Date.now() + 20_000;
-while (!frames.some((f) => f.viewId === "v") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+const until = async (done, ms = 20_000) => {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+};
+await until(() => frames.some((f) => f.viewId === "v"));
 const frame = frames.find((f) => f.viewId === "v")?.frame;
 // Rows of styled runs, [text, fg, bg, flags]: a row's text is its runs' joined.
-const rows = (frame?.styled ?? []).map((row) => row.map((run) => run[0]).join(""));
+const drawn = (frame) => (frame?.styled ?? []).map((row) => row.map((run) => run[0]).join(""));
+const rows = drawn(frame);
 const heading = rows.find((row) => row.includes("Smoke"));
 check("its first frame is drawn, with the app's text", Boolean(heading), frame ? `${frame.cols}x${frame.rows}: ${JSON.stringify((heading ?? rows.join("|")).trim().slice(0, 60))}` : "no frame");
 check("/close", (await post("/close", { viewId: "v" })).json.ok === true);
+
+const half = "party \u{1F389}".slice(0, 7);
+const calls = await post("/open", { viewId: "c", server: "smoke", toolName: "calls", toolInput: {}, toolResult: { content: [{ type: "text", text: half }] }, cols: 60, maxRows: 24, theme: "light", mode: "cells" });
+check("a view opens with half an emoji in its tool's result", calls.json.ok === true, JSON.stringify(calls.json));
+const shown = () => drawn(frames.findLast((f) => f.viewId === "c")?.frame).map((row) => row.trim()).filter((row) => /[a-z]/.test(row));
+await until(() => shown().some((row) => row.startsWith("app-only")), calls.json.ok ? 20_000 : 0);
+const says = (line) => shown().some((row) => row.startsWith(line));
+check("the view gets that result", says("result 7"), shown().join(" | ") || "nothing drawn");
+check("text with half an emoji is drawn", says("typed party"));
+check("the view's call of a tool goes to Claude Code", says("refresh by Claude Code"));
+check("so does one with half an emoji in its arguments", says("half by Claude Code"));
+check("its call of an app-only tool goes to the server", says("app-only by the server"));
+const empty = await post("/open", { viewId: "e", server: "smoke", toolName: "empty", toolInput: {}, cols: 60, maxRows: 8, theme: "light", mode: "cells" });
+check("a UI with no content is refused, with the reason", empty.json.ok === false && /no content/.test(empty.json.error), JSON.stringify(empty.json));
+check("and the helper goes on", (await post("/ping")).json.views?.includes("c"));
+// A UI read before opens as it was, and is read again behind it.
+emptied = true;
+await post("/open", { viewId: "a", server: "smoke", toolName: "show", toolInput: {}, cols: 60, maxRows: 8, theme: "light", mode: "cells" });
+await new Promise((r) => setTimeout(r, 500));
+check("nor does a UI that lost its content end it", (await post("/ping")).json.views?.includes("c"));
+if (process.platform === "darwin" && says("Calls")) {
+  const input = (event) => post("/input", { viewId: "c", event });
+  for (const type of ["down", "up"]) await input({ kind: "pointer", type, x: 15, y: 0, button: "left" });
+  await input({ kind: "key", key: "left", ctrl: true });
+  await input({ kind: "key", key: "x" });
+  await until(() => says("xone two"), 5_000);
+  check("Ctrl+Left goes to the start of a field's line", says("xone two"), shown()[0]);
+}
+await post("/close", { viewId: "c" });
 await post("/open", { viewId: "w", server: "smoke", toolName: "show", toolInput: {}, cols: 60, maxRows: 8, theme: "light", mode: "cells" });
 
 // Chrome processes on this helper's profile (its folder is named for its pid).

@@ -9,7 +9,7 @@ import type { PanelInput } from '@opencode/plugin/tui/context';
 import { TextAttributes, type BoxRenderable, type KeyEvent, type MouseEvent, type Renderable } from '@opentui/core';
 import { createEffect, createSignal, For, on, onCleanup } from 'solid-js';
 import { openRenderer, rendererSetupMessage } from '../pi/renderer.mjs';
-import { appRequests, appResults, appsEnabled, hasApp, panelOffers, pointerInput, terminalTraits, reviewMessage, statusText, viewConnection } from './views.mjs';
+import { appRequests, appResults, appsEnabled, hasApp, keyInput, panelOffers, pointerInput, terminalTraits, reviewMessage, statusText, viewConnection } from './views.mjs';
 
 type Run = [string, string, string, number?];
 type Item = ReturnType<typeof appResults>[number];
@@ -19,15 +19,6 @@ type Viewer = NonNullable<Awaited<ReturnType<typeof openRenderer>>>;
 const panelName = 'mcp-apps.view';
 const turnOn = 'Turn on MCP Apps in OpenCode, then call the tool again: add "experimental": {"mcp_apps": true} to opencode.json, ' +
     'or start OpenCode with OPENCODE_FLAGS=mcp_apps.';
-
-// The renderer takes keys by name and printable text as text.
-function keyInput(key: KeyEvent) {
-    if (!key.ctrl && !key.meta && !key.option && key.sequence.length === 1 && key.sequence >= ' ' && key.sequence !== '\x7f') {
-        return {kind: 'text', text: key.sequence};
-    }
-    const name = key.name === 'enter' ? 'return' : key.name === 'space' ? ' ' : key.name;
-    return {kind: 'key', key: name, shift: key.shift, ctrl: key.ctrl, meta: key.meta || key.option};
-}
 
 function ViewPanel(props: {panel: PanelInput; chosen: Chosen | undefined}) {
     const ctx = usePlugin();

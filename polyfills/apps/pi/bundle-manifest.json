@@ -22,7 +22,7 @@
     {
       "from": "bundle/renderer/cell-frame.mjs",
       "to": "renderer/cell-frame.mjs",
-      "sha256": "347c63cebfb2caf0114b27d42593c511e5a8c5aaae531b0393d14107af990d32"
+      "sha256": "5c42dc9596c5da50d10ec5bac24575c7c8716941ebd3c9f3a5656383b72fbcd6"
     },
     {
       "from": "bundle/renderer/strips-worker.mjs",

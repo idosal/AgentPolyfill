@@ -121,6 +121,7 @@ appears under the call, sized to fit.
 - Click into the view to use it. **Esc** gives the keyboard back. **ctrl+]**,
   or **esc** in the view's header, sends the app an Escape.
 - **Ctrl+G** opens a searchable list of the app’s controls. Selecting a control moves focus. Press Enter or Space to activate it.
+- On macOS a text field takes the usual editing keys, such as Ctrl+A, Ctrl+E and Ctrl+K.
 - To paste into a focused app field, choose **insert text** in the active view’s header, paste the text and submit it.
 - A view taller than its box scrolls with PgUp/PgDn.
 - The header moves the view: **fullscreen**, **pane** (beside the chat, still
