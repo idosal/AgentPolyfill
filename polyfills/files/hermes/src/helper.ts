@@ -13,7 +13,12 @@ import { keepSecret, openLog, settings } from '../../core/src/settings.ts';
 // The full build omits the bundled command's names and owner inventory.
 declare const BUNDLED_FILES: boolean;
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
+/**
+ * How long a call may take in all: nine minutes for the question, then five for each of the server's answers and ten
+ * for a transfer, which the client limits itself. The plugin (CALL_WAIT) waits a minute longer.
+ */
+const CALL_MS = 29 * 60 * 1000;
 /**
  * How much of the question one chooser shows. Hermes's chooser draws the question as one paragraph in a box about 72
  * columns wide; a part of at most 10 lines of 64 stays whole with the choices in a terminal of 80 by 24.
@@ -93,7 +98,7 @@ const bridge: Bridge = new Bridge(async (method, params): Promise<unknown> => {
     const result = await app.call(String(params.tool), params.args as Record<string, unknown>, {
         cwd: typeof params.cwd === 'string' ? params.cwd : undefined, meta: {},
         revision: '2025-11-25',
-        signal: AbortSignal.timeout(10 * 60 * 1000),
+        signal: AbortSignal.timeout(CALL_MS),
         async ask(message): Promise<Answer> {
             // A secret from the configuration, or one remembered from an earlier result's download, is never shown.
             if (secrets.scrub(message) !== message || app.holdsSecret(message)) return { unavailable: 'the question holds a value that cannot be shown' };

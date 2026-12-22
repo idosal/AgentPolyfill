@@ -16,7 +16,7 @@ import { MAX_RESPONSE_BYTES, tasksFetch as boundedFetch } from '../../../tasks/c
 import { helperEnvironment, mergeHeaders, runHeadersHelper } from '../../../tasks/core/src/headers-helper.ts';
 import { describeError, errorCode, LocalError, secrets } from '../../../tasks/core/src/untrusted.ts';
 import { isHttp, type UpstreamConfig } from '../../../tasks/core/src/upstream.ts';
-import { CLIENT_CAPABILITIES, offerOf, type Origin } from './targets.ts';
+import { CLIENT_CAPABILITIES, FILES_EXTENSION, offerOf, type Origin } from './targets.ts';
 
 type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -54,8 +54,19 @@ function sentOnce(init: RequestInit, body: string): RequestInit {
 /** The SDK starts a local server once more to ask which revision it speaks, unless the transport isn't its own class. */
 class LocalTransport extends StdioClientTransport {}
 
-// The pinned SDK does not recognize the draft result discriminator. Only a genuine
-// upload_required response reaches this private channel. Wire errors cannot forge object identity.
+/**
+ * The upload request a result makes, in one form: `upload_required` with its list, or, in later drafts, an
+ * `input_required` result with the list in its `_meta`. Questions beside the list are kept, so that it is refused.
+ */
+function uploadRequest(result: Json): Json | undefined {
+    if (result.resultType === 'upload_required') return result;
+    const meta = result.resultType === 'input_required' && isObject(result._meta) ? result._meta[FILES_EXTENSION] : undefined;
+    if (!isObject(meta) || meta.uploads === undefined) return undefined;
+    return { resultType: 'upload_required', uploads: meta.uploads, requestState: result.requestState, inputRequests: result.inputRequests };
+}
+
+// The pinned SDK, with its own handling of questions off, returns neither form as a result. Only a genuine
+// upload request reaches this private channel. Wire errors cannot forge object identity.
 class FilesClient extends Client {
     readonly uploads = new WeakSet<object>();
     protected override _onresponse(response: JSONRPCResponse): void {
@@ -64,9 +75,10 @@ class FilesClient extends Client {
                 if (isObject(tool) && tool.inputSchema) tool.inputSchema = bodyOnlyFileSchemas(tool.inputSchema);
             }
         }
-        if ('result' in response && response.result.resultType === 'upload_required') {
-            this.uploads.add(response.result);
-            super._onresponse({ jsonrpc: '2.0', id: response.id, error: { code: -32000, message: 'Upload requested', data: response.result } });
+        const upload = 'result' in response ? uploadRequest(response.result) : undefined;
+        if (upload) {
+            this.uploads.add(upload);
+            super._onresponse({ jsonrpc: '2.0', id: response.id, error: { code: -32000, message: 'Upload requested', data: upload } } as JSONRPCResponse);
         } else super._onresponse(response);
     }
 }

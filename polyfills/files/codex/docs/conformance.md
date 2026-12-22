@@ -2,7 +2,7 @@
 
 File tool approval, download origin restrictions and integrity checks apply to plugin servers and personal servers alike.
 
-How this client (mcp-files for Codex, 0.1.3) stands against the File Uploads and Downloads
+How this client (mcp-files for Codex, 0.1.4) stands against the File Uploads and Downloads
 extension, **Experimental**, at commit `8a859b8` of
 `modelcontextprotocol/experimental-ext-file-uploads`. The rules, with their ids and where
 each is written, are in [`../../core/docs/client-rules.md`](../../core/docs/client-rules.md).
@@ -25,7 +25,7 @@ and hasn't been run.
 
 Tests:
 
-- `test/upload-test.ts` covers local file selection, descriptors, multipart requests and invalid targets. The shared flow tests cover metadata rejection, retries, refusals and tools that return downloads after an upload.
+- `test/upload-test.ts` covers local file selection, descriptors, multipart requests and invalid targets. The shared flow tests cover both forms of an upload request, metadata rejection, retries, refusals and tools that return downloads after an upload.
 - `test/rules-test.ts`: the shared client's rules one by one, against a local file server.
 - `test/flow-test.ts`: the helper as Codex runs it, against `test/fixture-files-server.mjs`,
   over HTTP and stdio.

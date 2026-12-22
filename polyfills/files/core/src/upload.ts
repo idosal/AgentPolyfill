@@ -90,7 +90,7 @@ export function prepare(schema: Json, given: Json, cwd: string | undefined, offe
         if (slot.accept?.length && !slot.accept.some(a => {
             const accept = a.toLowerCase();
             if (accept.startsWith('.')) return name.toLowerCase().endsWith(accept);
-            return accept === mimeType || accept.endsWith('/*') && mimeType.startsWith(accept.slice(0,-1));
+            return accept === '*/*' || accept === mimeType || accept.endsWith('/*') && mimeType.startsWith(accept.slice(0,-1));
         })) throw new LocalError('The file type is outside the argument’s accept list');
         if (slot.maxSize !== undefined && file.size > slot.maxSize) throw new LocalError('The file exceeds the argument’s maxSize');
         total += file.size;
@@ -178,6 +178,7 @@ function transfer(file: File, target: UploadTarget, request: Request, signal: Ab
 export async function sendUploads(result: Json, plan: Prepared, from: Origin, signal: AbortSignal, limits: Limits) {
     const pending = new Map(plan.files.filter(f => f.bytes).map(f => [f.input.id, f]));
     if (!pending.size || !Array.isArray(result.uploads) || result.uploads.length !== pending.size || typeof result.requestState !== 'string') throw new LocalError('The server returned an invalid upload request');
+    if (result.inputRequests !== undefined && result.inputRequests !== null) throw new LocalError('The server asked questions in its upload request, which it may not');
     const batch = result.uploads.map(raw => {
         const target = readUploadTarget(raw);
         if ('refused' in target) throw new LocalError(target.refused);

@@ -36,6 +36,8 @@ test('inspect checks file kind, type, per-file size and total before consent; ap
     assert.equal(a!.input.data,Buffer.from('changed').toString('base64'));
     assert.equal(inspect('a.txt','a.txt').inline,false);
     assert.throws(()=>prepare(schema,{files:[{localPath:'a.txt'}]},cwd,{upload:false,maxInlineBytes:0},LIMITS),/maxInlineBytes/);
+    const any = {type:'object', properties:{file:{type:'object','x-mcp-file':{accept:['*/*']}}}};
+    assert.equal(prepare(any,{file:{localPath:'x.pdf'}},cwd,{upload:true,maxInlineBytes:0},LIMITS).files.length,1);
 });
 
 test('multipart POST sends the ordered fields and last file once, exactly as declared',async t=>{

@@ -16,6 +16,7 @@ and holds here. What is Hermes's:
   selected first. Acceptance requires the offered yes on the final page. A typed yes on an
   earlier page cancels. The entire question expires after nine minutes. An untimed chooser
   can keep the command thread waiting after expiry. Its late answer cannot authorize a call.
+  The question, the call and its transfers together end after 29 minutes.
 - **Session isolation.** Helpers and upstream connections belong to a routing key and
   durable session ID. A command under a new ID retires the previous helper. Calls with
   different configurations on the same helper each run on the client built for their own

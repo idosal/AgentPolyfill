@@ -97,7 +97,8 @@ is selected first. Closing the chooser or giving any unoffered answer cancels th
 
 The entire question lapses after nine minutes. On a Hermes surface with an untimed chooser,
 the slash-command thread can stay in the chooser until you answer or dismiss it. A late yes
-cannot call the tool. Hermes may keep the command and its arguments in history.
+cannot call the tool. Hermes may keep the command and its arguments in history. The question,
+the call and its transfers together end after 29 minutes.
 
 The model can list servers with `list_file_servers`, inspect local path arguments with `describe_file_tool`, and request a transfer with `call_file_tool`. Hermes shows the question through the callback for the current conversation. If the session has no way to ask, the tool refuses the call. The command remains available wherever Hermes supplies a command chooser.
 

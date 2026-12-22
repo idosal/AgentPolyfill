@@ -18,7 +18,7 @@ import { isDeepStrictEqual } from 'node:util';
 //   attach          needs a file sent to it
 //   convert         takes a file or text
 //   heavy           one file with more headers than are looked for in what is shown, named after one of them
-//   slow            answers when the test says so
+//   slow            answers when the test says so, or as a program after FIXTURE_SLOW_MS
 //   plain           returns no file
 //   many            lists more files than any client would read, and repeats the address of one
 //   broken          a JSON-RPC error
@@ -114,7 +114,9 @@ async function answer(m, o) {
         } else if (f.size > 0 && f.data === undefined) {
             if (!declared.upload || !o.settings?.upload || !o.staged || name === 'inline_upload') return ok({ isError:true, content:[] });
             const state = args.note === 'short staging state' ? 'file' : randomUUID(), token = 'staging-secret-' + randomUUID(), expires = Date.now() + 60000;
-            const response = { resultType:'upload_required', requestState: state, uploads:[{ fileId:f.id, path:'/stage/' + token, credentials:'omit', headers: { 'Content-Type': f.mimeType }, expiresAt:new Date(expires).toISOString() }] };
+            const uploads = [{ fileId:f.id, path:'/stage/' + token, credentials:'omit', headers: { 'Content-Type': f.mimeType }, expiresAt:new Date(expires).toISOString() }];
+            const response = o.inMeta ? { resultType:'input_required', requestState: state, ...(o.inMeta === true ? {} : { inputRequests: o.inMeta.inputRequests }), _meta: { [EXT]: { uploads } } }
+                : { resultType:'upload_required', requestState: state, uploads };
             o.staged.set(state, { name, args:structuredClone(args), principal:o.headers?.authorization, token, size:f.size, expires, response });
             const timer = setTimeout(() => o.staged.delete(state), 60000); timer.unref();
             return { jsonrpc:'2.0', id, result:response };
@@ -131,10 +133,11 @@ async function answer(m, o) {
  * The fixture over Streamable HTTP, on loopback. `settings` is what it advertises for the extension, `moved`
  * where its address redirects to, and `release` what the slow tool waits for. With `answersCalls`, it runs a tool
  * and then answers with that HTTP status, such as one that a client may take for "send it again". With `logFile`,
- * each message it is sent is also appended there as a line of JSON, for a test in another process.
- * @param {{ settings?: object | null, legacy?: boolean, moved?: string, answersCalls?: number, release?: Promise<void>, port?: number, logFile?: string }} [o]
+ * each message it is sent is also appended there as a line of JSON, for a test in another process. With `inMeta`,
+ * it asks for uploads in an `input_required` result's `_meta`, as later drafts have it, beside those `inputRequests`.
+ * @param {{ settings?: object | null, legacy?: boolean, moved?: string, answersCalls?: number, release?: Promise<void>, port?: number, logFile?: string, inMeta?: true | { inputRequests: unknown } }} [o]
  */
-export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }, legacy = false, moved, answersCalls, release, port = 0, logFile } = {}) {
+export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }, legacy = false, moved, answersCalls, release, port = 0, logFile, inMeta } = {}) {
     /** @type {{ method: string, params: any, headers?: any }[]} */
     const log = [];
     /** @type {{ url: string, headers: import('node:http').IncomingHttpHeaders }[]} */
@@ -176,7 +179,7 @@ export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }
         let body = '';
         for await (const chunk of req) body += chunk;
         if (logFile) appendFileSync(logFile, `${JSON.stringify(JSON.parse(body), (key, value) => ['requestState', 'data'].includes(key) ? '[redacted]' : value)}\n`);
-        const out = await answer(JSON.parse(body), { log, origin, settings, legacy, headers, release, staged });
+        const out = await answer(JSON.parse(body), { log, origin, settings, legacy, headers, release, staged, inMeta });
         if (answersCalls && JSON.parse(body).method === 'tools/call') return void res.writeHead(answersCalls, answersCalls < 400 ? { location: '/mcp' } : {}).end();
         if (out) res.writeHead(out.error?.code === -32601 ? 404 : 200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
         else res.writeHead(202).end();
@@ -193,8 +196,9 @@ export async function serveFiles({ settings = { upload: {}, maxInlineBytes: 32 }
     };
 }
 
+const slowMs = Number(process.env.FIXTURE_SLOW_MS ?? 0);
 const main = import.meta.url === pathToFileURL(process.argv[1] ?? '').href;
-if (main && process.argv[2] === '--http') console.log((await serveFiles({ port: Number(process.argv[3] ?? 0), logFile: process.env.FIXTURE_LOG })).url);
+if (main && process.argv[2] === '--http') console.log((await serveFiles({ port: Number(process.argv[3] ?? 0), logFile: process.env.FIXTURE_LOG, ...(slowMs ? { release: { then: (done) => void setTimeout(done, slowMs) } } : {}) })).url);
 else if (main) {
     if (process.env.FIXTURE_PIDS) appendFileSync(process.env.FIXTURE_PIDS, `${process.pid} ${process.env.FIXTURE_ACCOUNT ?? ''}\n`);
     const log = [];

@@ -40,10 +40,13 @@ export type ServeOptions = {
     input: Readable;
     output: Writable;
     log: (line: string) => void;
+    askTimeoutMs?: number;
 };
 
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number';
+/** Whether a client takes forms: one that names no mode does, and one that names only others (`url`) doesn't. */
+const asksForms = (elicitation: unknown) => isObject(elicitation) && (!Object.keys(elicitation).length || isObject(elicitation.form));
 
 /** Serves until Codex closes its end. */
 export function serve(o: ServeOptions): Promise<void> {
@@ -75,7 +78,7 @@ export function serve(o: ServeOptions): Promise<void> {
         (signal: AbortSignal): AskForm =>
         (message, requestedSchema) => {
             if (signal.aborted) return Promise.resolve({ unavailable: 'the call was cancelled' });
-            if (!isObject(clientCaps.elicitation)) return Promise.resolve({ unavailable: 'Codex did not offer to put questions to you on this connection' });
+            if (!asksForms(clientCaps.elicitation)) return Promise.resolve({ unavailable: 'Codex did not offer to put questions to you on this connection' });
             const id = `ask-${next++}`;
             return new Promise<FormAnswer>((resolve) => {
                 const done = (a: FormAnswer) => {
@@ -84,11 +87,13 @@ export function serve(o: ServeOptions): Promise<void> {
                     waiting.delete(id);
                     resolve(a);
                 };
-                const cancelled = () => {
+                // A question nobody waits for any more is taken back, so that no form stays open for it.
+                const withdraw = (unavailable: string) => {
                     send({ method: 'notifications/cancelled', params: { requestId: id } });
-                    done({ unavailable: 'the call was cancelled' });
+                    done({ unavailable });
                 };
-                const timer = setTimeout(() => done({ unavailable: 'no answer came in time' }), ASK_TIMEOUT_MS);
+                const cancelled = () => withdraw('the call was cancelled');
+                const timer = setTimeout(() => withdraw('no answer came in time'), o.askTimeoutMs ?? ASK_TIMEOUT_MS);
                 signal.addEventListener('abort', cancelled);
                 waiting.set(id, (m) => {
                     if (m.error !== undefined) return done({ unavailable: 'Codex could not put the question' });

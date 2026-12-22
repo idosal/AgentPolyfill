@@ -1,6 +1,6 @@
 # Files client conformance, in OpenCode
 
-mcp-files for OpenCode 0.1.0 uses the shared client in [`../../core`](../../core). The rules of
+mcp-files for OpenCode 0.1.1 uses the shared client in [`../../core`](../../core). The rules of
 the File Uploads and Downloads extension, **Experimental**, at commit `8a859b8`, are in
 [`client-rules.md`](../../core/docs/client-rules.md), and how the client meets each, with its
 test, is in [the Codex plugin's table](../../codex/docs/conformance.md). These are the checks of

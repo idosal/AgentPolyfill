@@ -3,6 +3,6 @@
   "name": "mcp-files",
   "displayName": "MCP Files (experimental)",
   "description": "Experimental. Saves the files your MCP servers' tools return, outside the conversation, after you approve each call.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0"
 }

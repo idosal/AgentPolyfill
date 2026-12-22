@@ -58,7 +58,7 @@ function compile(schema: unknown): Node {
         const desc = schema[MARK];
         if (!isObject(desc) || schema.type !== 'object') return unsupported();
         const { accept, maxSize } = desc;
-        if (accept !== undefined && (!Array.isArray(accept) || !accept.every(a => typeof a === 'string' && /^(?:\.[a-z0-9.+_-]+|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+))$/i.test(a)))) return unsupported();
+        if (accept !== undefined && (!Array.isArray(accept) || !accept.every(a => typeof a === 'string' && /^(?:\.[a-z0-9.+_-]+|\*\/\*|[a-z0-9!#$&^_.+-]+\/(?:\*|[a-z0-9!#$&^_.+-]+))$/i.test(a)))) return unsupported();
         if (maxSize !== undefined && (typeof maxSize !== 'number' || !Number.isSafeInteger(maxSize) || maxSize < 0)) return unsupported();
         const slot = { accept, maxSize, digest: Array.isArray(schema.required) && schema.required.includes('digest') };
         return { model: handle, bind(value, visit, at) {

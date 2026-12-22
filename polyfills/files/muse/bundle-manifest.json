@@ -1,7 +1,7 @@
 {
   "extension": "files",
   "host": "muse",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "folder": "lib/files",
   "files": [
     {
@@ -12,7 +12,7 @@
     {
       "from": "bundle/files-bundle.mjs",
       "to": "files-bundle.mjs",
-      "sha256": "00da84c9fd0855927f41e95e0e4590951bf7ce187cad6cd50e5be0f6a4c63204"
+      "sha256": "0ecf1c4fac3d71927f95dbc419b663bad41afce703927fc22e3087f9def2a9c3"
     },
     {
       "from": "bundle/files-prompt.mjs",
@@ -27,7 +27,7 @@
     {
       "from": "bundle/version.json",
       "to": "version.json",
-      "sha256": "634d65a3c14ebb292e79e0db57a02da33fd5990e2e30f991a5dfd18ecceb115e"
+      "sha256": "e67f8ba17cdbd31872823f230538502e6a448206c6562d2e9c17feb3092e5f0f"
     },
     {
       "from": "LICENSE",
@@ -55,7 +55,7 @@
             "command": [
               "node",
               "{folder}/files-bundle.mjs",
-              "--files=0.1.1"
+              "--files=0.1.2"
             ]
           }
         ]
@@ -74,7 +74,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/files-prompt.mjs",
-              "--files=0.1.1",
+              "--files=0.1.2",
               "--prompt"
             ],
             "timeoutMs": 10000
@@ -86,7 +86,7 @@
               "node",
               "--disable-warning=ExperimentalWarning",
               "{folder}/files-question.mjs",
-              "--files=0.1.1",
+              "--files=0.1.2",
               "--question"
             ],
             "timeoutMs": 10000

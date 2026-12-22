@@ -34,6 +34,8 @@ SETTINGS = {"dir": "MCP_FILES_DIR", "max_mb": "MCP_FILES_MAX_MB", "origins": "MC
             "connect_timeout_ms": "MCP_FILES_CONNECT_TIMEOUT_MS"}
 # How long a question stays open: the helper gives up on it a little later.
 QUESTION_WAIT = 9 * 60
+# The helper ends a call, the question included, after 29 minutes (CALL_MS in src/helper.ts).
+CALL_WAIT = 30 * 60
 # A session's helper, and its connections, go after this long without a call.
 IDLE = 15 * 60
 MEMORY_IDLE = 24 * 60 * 60
@@ -381,7 +383,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
 
         def call():
             try:
-                result = child.request("call", {"tool": tool, "args": args, "id": rid, "config": config, "cwd": cwd}, timeout=QUESTION_WAIT + 6 * 60)
+                result = child.request("call", {"tool": tool, "args": args, "id": rid, "config": config, "cwd": cwd}, timeout=CALL_WAIT)
                 text = result.get("text", "")
                 with lock:
                     if share_saved_files and tool == "call_file_tool" and sessions.get(key) is session:
@@ -405,7 +407,7 @@ def command_runtime(ctx, configuration, name="mcp-files", *, share_saved_files=F
         _helper.spawn(call, name=f"hermes-{name}-call")
         try:
             while True:
-                event, value = events.get(timeout=QUESTION_WAIT + 7 * 60)
+                event, value = events.get(timeout=CALL_WAIT + 60)
                 if event == "done":
                     return value
                 question, reply = value
