@@ -4,6 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -260,6 +261,41 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
             all(r.headers["A2A-Extensions"] == STRUCTURED for r in self.remote.requests if r.method == "POST")
         )
 
+    async def test_the_reported_update_time_never_goes_back(self):
+        # The Tasks client ignores an answer older than the last one it was given.
+        slow, now = "2020-01-01T00:00:00Z", "2099-01-01T00:00:00.123456789Z"
+        done = {"artifacts": [{"artifactId": "a", "parts": [{"text": "Ready."}]}]}
+        cases = {
+            "no timestamp, then a slow clock": (None, [slow, slow]),
+            "a timestamp, then none": (now, [None, None]),
+            "a fast clock, none, then a slow clock": (None, [now, None, slow]),
+            "a zero timestamp": (None, ["0001-01-01T00:00:00Z", None]),
+        }
+        for name, (first, later) in cases.items():
+            for asks in (False, True):
+                with self.subTest(name, asks=asks):
+                    self.remote.task = {"id": "remote", "contextId": "context", "status": {
+                        "state": "TASK_STATE_WORKING", **({"timestamp": first} if first else {})}}
+                    created = await self.start()
+                    last = datetime.fromisoformat(created["lastUpdatedAt"])
+                    self.assertGreaterEqual(last, datetime.fromisoformat(created["createdAt"]))
+                    for number, stamp in enumerate(later, 1):
+                        if number == len(later):
+                            if asks:
+                                self.remote.ask(number)
+                            else:
+                                self.remote.task.update(status={"state": "TASK_STATE_COMPLETED"}, **done)
+                        self.remote.task["status"].pop("timestamp", None)
+                        if stamp:
+                            self.remote.task["status"]["timestamp"] = stamp
+                        self.reconnect()  # The last reported time outlives the helper.
+                        view = await self.call("tasks/get", taskId=created["taskId"])
+                        updated = datetime.fromisoformat(view["lastUpdatedAt"])
+                        self.assertGreaterEqual(updated, last)
+                        last = updated
+                    self.assertEqual(view["status"], "input_required" if asks else "completed")
+                    self.assertEqual(view["createdAt"], created["createdAt"])
+
     async def test_legacy_catalog_allows_discovery_without_delegation(self):
         await self.adapter.dispatch("initialize", {"protocolVersion": "2025-11-25"})
         catalog = await self.adapter.dispatch("tools/list", {})
@@ -356,6 +392,42 @@ class AdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["inputRequests"][key]["params"]["requestedSchema"]["properties"], {})
         await self.call("tasks/update", taskId=handle, inputResponses={key: {"action": "accept", "content": {}}})
         self.assertEqual(len(self.remote.messages), 1)
+
+    async def test_a_field_can_ask_for_a_format_and_the_reply_has_to_match_it(self):
+        good = {
+            "email": ["luca@example.com", '"a b"@example.com', "zo\u00eb@b\u00fccher.example"],
+            "uri": ["https://example.com/a?b=c#d", "urn:isbn:0451450523"],
+            "date": ["2024-02-29"],
+            "date-time": ["2026-03-31T09:30:00.5+05:30", "2026-03-31t09:30:00z", "2026-12-31T23:59:60Z"],
+        }
+        bad = {
+            "email": ["luca", "luca @example.com"], "uri": ["example.com", "https://example.com/a b"],
+            "date": ["31 March", "2026-02-29"], "date-time": ["2026-03-31", "2026-03-31T09:30:00", "2026-03-31T24:00:00Z"],
+        }
+        number = 0
+        for format, values in good.items():
+            handle = (await self.start())["taskId"]
+            for value in values:
+                with self.subTest(format=format, value=value):
+                    number += 1
+                    self.remote.ask(number)
+                    option = self.remote.task["status"]["message"]["parts"][-1]["data"]["properties"]["option"]
+                    del option["oneOf"]
+                    option["format"] = format
+                    ((key, request),) = (await self.call("tasks/get", taskId=handle))["inputRequests"].items()
+                    self.assertEqual(request["params"]["requestedSchema"]["properties"]["option"]["format"], format)
+                    sent = len(self.remote.messages)
+                    for wrong in bad[format]:
+                        with self.assertRaisesRegex(AdapterError, '"option" has to be an? '):
+                            await self.call("tasks/update", taskId=handle, inputResponses={key: {"action": "accept", "content": {"option": wrong}}})
+                    self.assertEqual(len(self.remote.messages), sent)
+                    await self.call("tasks/update", taskId=handle, inputResponses={key: {"action": "accept", "content": {"option": value}}})
+                    self.assertEqual(self.remote.messages[-1]["parts"][0]["data"]["option"], value)
+        for format in ("hostname", "", 7):
+            self.remote.ask(99)
+            self.remote.task["status"]["message"]["parts"][-1]["data"]["properties"]["option"]["format"] = format
+            (request,) = (await self.call("tasks/get", taskId=handle))["inputRequests"].values()
+            self.assertEqual(request["params"]["requestedSchema"]["properties"], {})
 
     async def test_unrequested_fields_are_never_forwarded(self):
         handle = (await self.start())["taskId"]

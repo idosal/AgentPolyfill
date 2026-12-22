@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { parse as parseYaml } from 'yaml';
-import { LIMITS } from '../../core/src/skills.ts';
+import { checkEntry, LIMITS } from '../../core/src/skills.ts';
 import { stubPath } from '../src/stubs.ts';
 import { Store } from '../src/store.ts';
 import { closeAll, digest, Fixture, scenarioOf, sizeOf, skill, skillMd, startApp, temp, type Entry, type Started } from './harness.ts';
@@ -333,6 +333,29 @@ describe('Reading and verification', () => {
         assert.match(await ok(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: './references/../references/GUIDE.md' }), /\nG\n/);
         await fails(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: '../lint2/SKILL.md' }, /outside the skill/);
         await fails(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: 'skill://acme/other/SKILL.md' }, /outside the skill/);
+    });
+
+    test('D3: an encoded dot segment is one, an encoded slash is refused, and other encoded names are sent as written', async () => {
+        const s = skill('acme/tools/lint');
+        const names = ['my%20file.md', 'a%2emd', '100%25.md', '50%.md', '%252e%252e', '..notes.md'];
+        const files = Object.fromEntries([...names, 'top.md'].map((n) => [`${s.root}/${n}`, { text: `${n}\n` }]));
+        const f = new Fixture(scenarioOf([s], { listed: [{ ...s.entry, resources: 'dynamic' }], directoryRead: true, files: { ...s.files, ...files, 'skill://acme/tools/other/notes.md': { text: 'O\n' } } }));
+        const st = await startApp({ docs: f }, { answers: ['load', 'load'] });
+        await ok(st, 'load_skill', { server: 'docs', uri: s.uri });
+        const sent = f.requests('resources/read').length;
+        for (const up of ['%2e%2e', '%2E%2E', '.%2e', '%2e.', '%2e/%2e%2e', 'refs/%2e%2e/%2e%2e']) {
+            await fails(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: `${up}/other/notes.md` }, /outside the skill/);
+            await fails(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: `${s.root}/${up}/other/notes.md` }, /outside the skill/);
+            await fails(st, 'list_skill_directory', { server: 'docs', skill: s.uri, path: up }, /outside the skill/);
+        }
+        for (const slash of ['..%2fother%2fnotes.md', '%2e%2e%2Fother/notes.md', '..%5cother%5cnotes.md', '%2e%2e%5Cother/notes.md', '..\\other\\notes.md', 'a%2fb.md'])
+            await fails(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: slash }, /encoded slash or a backslash/);
+        assert.equal(f.requests('resources/read').length, sent, 'none of them was asked for');
+        for (const name of names) assert.match(await ok(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: name }), new RegExp(`\\n${name.replaceAll('.', '\\.')}\\n`));
+        assert.match(await ok(st, 'read_skill_file', { server: 'docs', skill: s.uri, path: 'refs/%2e%2E/%2e/top.md' }), /\ntop\.md\n/);
+        for (const uri of [`${s.root}/%2e%2e/other/notes.md`, `${s.root}/a%2Fb.md`, `${s.root}/a\\b.md`])
+            assert.ok('invalid' in checkEntry({ ...s.entry, resources: [...s.entry.resources as object[], { uri, digest: digest('O\n'), size: 2 }] }), uri);
+        assert.ok('entry' in checkEntry({ ...s.entry, resources: [...s.entry.resources as object[], { uri: `${s.root}/my%20file.md`, digest: digest('O\n'), size: 2 }] }));
     });
 
     test('V3: a load from a stale listing reads the entry again with skills/get and goes on from the current one', async () => {

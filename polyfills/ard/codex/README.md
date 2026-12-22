@@ -256,7 +256,7 @@ the rows where Codex differs:
 | Q-5 | The query goes only where the form said | this plugin's own | mcp-server-cards F-5 | met: a redirect to another origin, or one that would turn the `POST` into a `GET`, isn't followed |
 | Q-6 | A registry's own words are shown as one line, with nothing hidden | this plugin's own | L-1 to L-4, A-14 | met: its error messages, the referrals it names, and each result's name and description are one line, capped, with control and invisible characters out. A result whose identifier holds one is skipped |
 | V-3 | No URL that displays as something else | the polyfills' own | A-8, A-10; mcp-server-cards X-4, X-5, P-6, P-7, O-9, O-10 (run here) | met: a result's card URL, its card's remote URL, a registry URL a catalog names, and where a result was found may hold no `` ` ``, `<`, `>` or square bracket outside an IPv6 host. Such a result is refused and never put in a form. Nor may they, or a registry the request names, name a user before the host. A search to such a registry is refused before the form |
-| D-1 | Domain discovery reads `ard.json`, which needs no `specVersion` | §5.1 | A-2 | met |
+| D-1 | Domain discovery reads `ard.json` and `ai-catalog.json`, neither of which needs a `specVersion` | §5.1, §D.2 | A-2; mcp-server-cards D-9, O-8 (run here) | met |
 | H-3 | A search result is confirmed only by its publisher's own catalog | the polyfills' own | mcp-server-cards O-2 to O-4, O-8 (run here) | met |
 
 ### Proof

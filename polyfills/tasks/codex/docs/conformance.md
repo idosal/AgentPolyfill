@@ -66,7 +66,10 @@ sent on its own, as far as a plugin can:
 - **A form** (`elicitation/create`, form mode) goes to the person in Codex's
   form, with the server's schema. Codex heads it with the plugin's name, and
   its text begins `The MCP server "<name>" asks, for task t-…`. Codex's own
-  rules for questions from that server apply to the plugin instead.
+  rules for questions from that server apply to the plugin instead. A text
+  field may name one of the four formats of form mode (`email`, `uri`, `date`,
+  `date-time`), and the answer is checked against it: core "a form can ask
+  for…"; flow "an answer that misses the format…".
 - **A form with no fields** becomes a required Accept/Decline choice. Codex
   might accept such a form by itself where approvals are automatic; the choice
   makes the person decide, which is stricter, not looser.
@@ -102,6 +105,7 @@ only the person answers. The presentation isn't quite, and the README says so.
 | Secrets kept out of what reaches Codex, and out of arguments | http "a header from the config is sent, and never shown to Codex" (the server echoes it back); hardening "secrets are found whole…", "object keys are scrubbed…" |
 | The question shows the arguments exactly as sent | hardening "the question shows every argument exactly as sent…", "the length limit is on the text as shown" |
 | A finished task is told once, whichever window started it, follows it or closes | flow "a task started in a second window is told once…", "a notice held by the window that polls…", "two windows that can both be woken…", "a window that closes while Codex takes its wake…"; the model |
+| The session isn't woken for a result it has read, nor for a question it has answered; one whose answer never reached it is told | bundled-core "the session is not woken for a result it has read…", "a question is not announced while its form is open…", "an answer retires a question…", "another window of the session is told…"; server "…says an answer was delivered once it is written…" |
 | Windows that write one session's file keep each other's changes | owner "windows that write one session…" |
 | A call Codex cancels, or a question left past its time, is taken back | flow "a call Codex cancels…"; server |
 | An answer that doesn't fit the form, or holds a secret, isn't sent | bundled-core "an answer to a running task that does not fit…" |

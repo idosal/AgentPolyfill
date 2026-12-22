@@ -188,6 +188,34 @@ for (const [form, delivered] of [['full', true], ['full', false], ['bundled', tr
     } finally { await r.stop(); }
 });
 
+for (const form of ['full', 'bundled']) test('a result Pi has shown needs no wake, and one whose call was stopped does, with the ' + form + ' polyfill', async t => {
+    const root = setup(t), r = runtime(root), acme = plugin(root, 'acme'), api = r.api('acme');
+    setEnv(t, 'MCP_TASKS_STATE', join(root, 'mcp-tasks'));
+    const cfg = { command: process.execPath, args: [fixture], env: { FIXTURE_LOG: join(root, 'requests.jsonl'), FIXTURE_TASK_MS: '100', FIXTURE_POLL_MS: '100' } };
+    r.seen.set('acme', [row('jobs', acme.server, cfg)]);
+    const builtin = { name: 'mcp__jobs__slow', description: 'Run a job', parameters: { type: 'object' }, sourceInfo: { path: 'builtin:mcp' }, namespace: { aliases: ['jobs'] } };
+    t.mock.method(api, 'getAllTools', () => [builtin] as unknown as ReturnType<ExtensionAPI['getAllTools']>);
+    const ctx = Object.assign(r.ctx, { tools: [builtin], isIdle: () => true });
+    const wakes: string[] = [];
+    t.mock.method(api, 'sendMessage', (msg: Parameters<ExtensionAPI['sendMessage']>[0]) => { wakes.push(JSON.stringify(msg)); });
+    if (form === 'full') mcpTasks(api); else registerTasks(api, acme.tasks);
+    await r.start();
+    try {
+        r.ctx.ui.select = async () => 'Start it';
+        await r.fire('input', { source: 'rpc', text: 'start two jobs' });
+        const call = async (name: string, args: object, signal?: AbortSignal) =>
+            (await r.registrations.get('acme')!.find(tool => tool.name.endsWith(name))!.execute('test', args, signal, undefined, ctx)).content.map((c: { text?: string }) => c.text).join('\n');
+        const start = async () => /t-[0-9a-f]{6}/.exec(await call('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'invoice' } }))![0];
+        const read = await start(), stopped = await start();
+        for (const [task, signal] of [[read, undefined], [stopped, AbortSignal.abort()]] as const)
+            await waitFor(async () => (await call('get_task_result', { task }, signal)).includes('done: invoice'), 5000, 'the result');
+        await waitFor(() => wakes.length > 0, 5000, 'the wake about the stopped call');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.match(wakes.join(), new RegExp(stopped));
+        assert.doesNotMatch(wakes.join(), new RegExp(read));
+    } finally { await r.stop(); }
+});
+
 test('a start needs approval, wakes name the tools, and a new leader preserves only the participating owners’ handles', async t => {
     const root = setup(t), r = runtime(root);
     const a = plugin(root, 'alpha'), b = plugin(root, 'beta', '2.0.0', { ask: true });

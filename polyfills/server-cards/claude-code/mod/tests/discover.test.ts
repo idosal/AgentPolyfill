@@ -165,22 +165,47 @@ test('D-8 nested catalogs are followed to depth 4 and no deeper', async () => {
   expect(calls.some(c => c.url === 'https://example.com/5')).toBe(false)
 })
 
-test('D-9 specVersion: an unsupported major is refused; ard.json may omit it, ai-catalog.json may not', async () => {
+test('D-9 specVersion: an unsupported major is refused; ai-catalog.json may omit it only beside a catalog that need not carry it', async () => {
   const { deps } = web({
     'https://a.example/.well-known/ai-catalog.json': { body: catalog([], '2.0') },
     'https://b.example/.well-known/ai-catalog.json': { body: catalog([], null) },
     'https://c.example/.well-known/ard.json': { body: catalog([], null) },
     'https://d.example/.well-known/ai-catalog.json': { body: catalog([], '0.9') },
   })
-  const state = async (domain: string, path: string) => {
-    const d = await discover(deps, domain)
+  const state = async (domain: string, path: string, look = discover) => {
+    const d = await look(deps, domain)
     if ('error' in d) throw new Error(d.error)
     return d.sources.find(s => s.url.endsWith(path))?.state
   }
   expect(await state('a.example', 'ai-catalog.json')).toBe('invalid')
-  expect(await state('b.example', 'ai-catalog.json')).toBe('invalid')
+  expect(await state('b.example', 'ai-catalog.json')).toBe('found')
+  expect(await state('b.example', 'ai-catalog.json', discoverWith)).toBe('invalid')
   expect(await state('c.example', 'ard.json')).toBe('found')
   expect(await state('d.example', 'ai-catalog.json')).toBe('found')
+})
+
+test('D-9 ARD resolves a rel="ai-catalog" link and a nested catalog without specVersion too; Server Cards alone refuse them', async () => {
+  const routes = {
+    'https://example.com/': { headers: { link: '</catalogs/linked.json>; rel="ai-catalog"' }, body: '' },
+    'https://example.com/catalogs/linked.json': { body: catalog([
+      entry('linked', 'https://example.com/card'),
+      { identifier: 'inline', type: 'application/ai-catalog+json', data: catalog([entry('inline-card', 'https://example.com/card')], null) },
+      { identifier: 'nested', type: 'application/ai-catalog+json', url: '/catalogs/nested.json' },
+    ], null) },
+    'https://example.com/catalogs/nested.json': { body: catalog([entry('nested-card', 'https://example.com/card')], null) },
+    'https://example.com/card': { body: CARD },
+  }
+  const found = async (look: typeof discover) => {
+    const d = await look(web(routes).deps, 'example.com')
+    if ('error' in d) throw new Error(d.error)
+    return [d.servers.filter(s => s.card).map(s => s.identifier), d.sources.find(s => s.url.endsWith('linked.json'))?.note]
+  }
+  expect(await found(discover)).toEqual([['linked', 'inline-card', 'nested-card'], '3 entries'])
+  expect(await found(discoverWith)).toEqual([[], 'has no "specVersion"'])
+  // The version is optional, not free text.
+  const { deps } = web({ 'https://example.com/.well-known/ai-catalog.json': { body: catalog([], 'draft') } })
+  const d = await discover(deps, 'example.com')
+  expect('error' in d ? d.error : d.sources.find(s => s.url.endsWith('ai-catalog.json'))?.state).toBe('invalid')
 })
 
 test('S-1 a card served over plain HTTP is refused', async () => {

@@ -65,14 +65,14 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
         if (Array.isArray(v)) return v.map((x) => deep(x, depth + 1));
         return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrub(k), deep(x, depth + 1)]));
     };
-    const send = (m: Json) => {
+    const send = (m: Json, written?: () => void) => {
         try {
-            o.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...(deep(m) as Json) })}\n`);
+            o.output.write(`${JSON.stringify({ jsonrpc: '2.0', ...(deep(m) as Json) })}\n`, (e) => { if (!e) written?.(); });
         } catch {
             // Codex is gone
         }
     };
-    const reply = (id: unknown, result: Json) => isId(id) && send({ id, result });
+    const reply = (id: unknown, result: Json, written?: () => void) => isId(id) && send({ id, result }, written);
     const fail = (id: unknown, code: number, message: string) => isId(id) && send({ id, error: { code, message } });
 
     /** One form to the person, through Codex. Only Codex's answer counts; a malformed one is a decline. */
@@ -151,7 +151,7 @@ export function serve(o: ServeOptions): { done: Promise<void>; revision: () => s
                 }
                 // A cancelled request gets no answer.
                 if (running.signal.aborted) return;
-                return reply(id, { content: [{ type: 'text', text: answer.text }, ...(answer.content ?? [])], ...(answer.isError ? { isError: true } : {}) });
+                return reply(id, { content: [{ type: 'text', text: answer.text }, ...(answer.content ?? [])], ...(answer.isError ? { isError: true } : {}) }, answer.delivered);
             }
             default:
                 if (typeof method === 'string' && method.startsWith('notifications/')) return;

@@ -284,11 +284,19 @@ test('a handle and wake from an approved start survive leadership changes, and a
     assert.match(wakes[0]!, /alpha_tasks_get_task_result/);
     assert.doesNotMatch(wakes[0]!, /handle takeover/);
     assert.match(questions.join('\n'), /handle takeover/);
+    const [shownTask, stoppedTask] = await Promise.all([undefined, AbortSignal.abort()].map(async signal => {
+        const task = /Started task (t-[a-f0-9]{6})/.exec(JSON.stringify(await start.handler(args, { sessionId })))![1]!;
+        const result = defs.find(t => t.name === 'alpha_tasks_get_task_result')!;
+        await waitFor(async () => JSON.stringify(await result.handler({ task }, { sessionId, signal })).includes('done: handle takeover'));
+        return task;
+    }));
+    await waitFor(() => wakes.some(text => text.includes(stoppedTask!)));
+    assert.ok(!wakes.some(text => text.includes(shownTask!)));
     revoke = true;
     const withdrawn = await start.handler(args, { sessionId });
     assert.match(JSON.stringify(withdrawn), /access changed|not started|cancelled/);
     const sent = readFileSync(join(beta.rootPath, 'requests.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(sent.filter(r => r.method === 'tools/call').length, 1);
+    assert.equal(sent.filter(r => r.method === 'tools/call').length, 3);
     assert.doesNotMatch(JSON.stringify(await defs.find(t => t.name === 'alpha_tasks_list_tasks')!.handler({}, { sessionId })), new RegExp(handle));
     await close();
     close = async () => {};

@@ -1,4 +1,4 @@
-import { createdTask, pendingStatus } from './status.ts';
+import { createdTask, HANDLE_LIFE, handleExpiry, pendingStatus } from './status.ts';
 import { TextInbox } from './text-inbox.ts';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -47,7 +47,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
         return [
             { name: 'list_task_tools', description: 'List the tools and input schemas on the selected Tasks publisher.',
                 annotations: read, inputSchema: schema({ source }) },
-            { name: 'run_task', description: 'Start one job on the selected publisher with these arguments. Keep its handle.',
+            { name: 'run_task', description: 'Start one job on the selected publisher with these arguments. ' + HANDLE_LIFE,
                 inputSchema: schema({ source, tool: stringField, arguments: { type: 'object', additionalProperties: true } }) },
             { name: 'check_task', description: 'Read the current status and result using the task handle.',
                 annotations: read, inputSchema: handle },
@@ -72,8 +72,8 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
     }
     function remember(id: string, job: Job, state: TaskState, choices?: ChatChoices) {
         job.state = state;
-        job.expires = Math.min(job.expires, Date.parse(state.createdAt) + (state.ttlMs ?? 3600000));
-        if (TERMINAL.has(state.status)) job.expires = Math.min(job.expires, Date.now() + 600000);
+        job.seen = Date.now();
+        job.expires = handleExpiry(state, job.seen);
         choices?.observe(state, job.expires);
         job.next = Date.now() + Math.max(250, state.pollIntervalMs ?? 1000);
         handles.save(id, job);
@@ -116,7 +116,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             if (outcome.kind === 'result') return text({ source: p.source, status: 'completed', result: outcome.result });
             if (outcome.kind !== 'task') return failure('Unconfirmed task start. Check the publisher before retrying.');
             const state = await createdTask(wire, outcome.task);
-            const job = { publisher: p.native, fingerprint: wire.fingerprint, state, next: 0, expires: Date.now() + 3600000 };
+            const job = { publisher: p.native, fingerprint: wire.fingerprint, state, seen: 0, next: 0, expires: 0 };
             const choices = new ChatChoices([], inbox(p));
             remember(id, job, state, choices);
             if (!TERMINAL.has(job.state.status)) live.set(id, { wire, choices, take: pendingStatus(wire, job.state) });
@@ -178,7 +178,7 @@ export function taskService(scopes: OwnerScope[], session: string, base: string,
             if (TERMINAL.has(state.status) || job.expires <= Date.now()) {
                 live.delete(id);
                 await wire.close();
-                if (job.expires <= Date.now()) return unknown();
+                if (!TERMINAL.has(state.status)) return unknown();
                 return reply ? failure('This question is no longer pending. Check the task.') : result(id, p, job);
             }
             if (reply && choices) {

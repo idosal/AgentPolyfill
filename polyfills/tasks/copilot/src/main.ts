@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { copilotHome, sessionServers, type DiscoveryRpc } from '../../../events/copilot/src/copilot-config.ts';
 import { isThePersons, sendWake, type Sender } from '../../../events/copilot/src/waker.ts';
 import { TaskApp, TOOLS } from '../../core/src/app.ts';
-import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
+import { misfit, supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import { type AskForm, type FormAnswer, type ToolAnswer } from '../../core/src/host.ts';
 import type { ServerTable, UpstreamConfig } from '../../core/src/upstream.ts';
 import { secrets } from '../../core/src/untrusted.ts';
@@ -55,7 +55,7 @@ export function ask(session: Session, signal: AbortSignal): AskForm {
                 const answer = await elicit({ message, requestedSchema: schema });
                 if (answer.action !== 'accept') return answer;
                 const content = validateFormAnswer(answer.content, original ?? schema);
-                return content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
+                return content ? { action: 'accept', content } : { unavailable: misfit(answer.content, original ?? schema) };
             }
             // Copilot's terminal can clip long prompts. Review the complete question in pages
             // before the Start or Accept choice appears.
@@ -132,14 +132,16 @@ export async function start(joinSession: Join, env: NodeJS.ProcessEnv = process.
                 const deadline = AbortSignal.timeout(120000);
                 const signal = invocation.signal ? AbortSignal.any([deadline, invocation.signal]) : deadline;
                 const askForm = ask(session, signal);
-                return result(await app.call(tool.name, args ?? {}, {
+                const answer = await app.call(tool.name, args ?? {}, {
                     meta: {}, revision: '2025-11-25', signal,
                     async ask(...params) {
                         const answer = await askForm(...params);
                         await refresh();
                         return answer;
                     }
-                }, id));
+                }, id);
+                if (!signal.aborted) answer.delivered?.();
+                return result(answer);
             }
         }))
     });

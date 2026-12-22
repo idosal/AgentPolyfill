@@ -62,6 +62,20 @@ test('Copilot declines without a call and routes an accepted task and its answer
         assert.match(submitted.textResultForLlm, /Sent 1 answer/);
         const update = requests().find((request) => request.method === 'tasks/update');
         assert.deepEqual(update?.params.inputResponses.k1, { action: 'accept', content: { name: 'Luca' } });
+        // Two finished tasks: one result is shown, the other call is stopped.
+        const finish = async (signal?: AbortSignal) => {
+            const started = await run('start_task', { server: 'jobs', tool: 'slow', arguments: { text: 'invoice' } });
+            const task = started.textResultForLlm.match(/t-[a-f0-9]{6}/)![0];
+            const result = tools!.find((tool) => tool.name === 'get_task_result')!;
+            const end = Date.now() + 8000;
+            while (!(await result.handler({ task }, { sessionId, signal })).textResultForLlm.includes('done: invoice') && Date.now() < end) await delay(100);
+            return task;
+        };
+        const [shownTask, stoppedTask] = await Promise.all([finish(), finish(AbortSignal.abort())]);
+        const toldBy = Date.now() + 5000;
+        while (!wakes.some(({ prompt }) => prompt.includes(stoppedTask)) && Date.now() < toldBy) await delay(100);
+        assert.ok(wakes.some(({ prompt }) => prompt.includes(stoppedTask)));
+        assert.ok(!wakes.some(({ prompt }) => prompt.includes(shownTask)));
     } finally {
         await runtime.stop();
         rmSync(home, { force: true, recursive: true });

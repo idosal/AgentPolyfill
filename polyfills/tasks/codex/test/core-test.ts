@@ -6,6 +6,7 @@ import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ServerError, tasksFetch, type TasksConnection } from '../../core/src/connection.ts';
+import { misfit, supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import { mergeHeaders, runHeadersHelper } from '../../core/src/headers-helper.ts';
 import { classify, readGetResult, readTask, type TaskState } from '../../core/src/protocol.ts';
 import { TaskRunner } from '../../core/src/runner.ts';
@@ -234,8 +235,30 @@ test('the headers helper: its headers win, except an Authorization the config se
     await assert.rejects(runHeadersHelper({ command: 'echo not-json', cwd: temp() }, env), /JSON object/);
 });
 
+test('a form can ask for an email address, a URI, a date or a date and time, and the answer has to be one', () => {
+    const form = (format: string, more: object = {}) => ({ type: 'object', properties: { value: { type: 'string', format, ...more } }, required: ['value'] });
+    const cases: Record<string, { fits: string[]; not: string[] }> = {
+        email: { fits: ['luca@example.com', 'a.b+c@mail.example.co.uk', '"a b"@example.com', 'o\'neil@localhost', 'zo\u00eb@b\u00fccher.example', 'a@[192.0.2.1]'], not: ['luca', 'luca@', '@example.com', 'luca @example.com', 'luca@example .com', ''] },
+        uri: { fits: ['https://example.com/a?b=c#d', 'mailto:luca@example.com', 'urn:isbn:0451450523', 'file:///tmp/x', 'HTTP://example.com', 'https://b\u00fccher.example/\u00e4'], not: ['example.com', '/a/b', 'https://example.com/a b', '1a:b', ''] },
+        date: { fits: ['2026-03-31', '2024-02-29', '0001-01-01', '9999-12-31'], not: ['31.03.2026', '2026-3-31', '2026-02-29', '2026-13-01', '2026-03-31T00:00:00Z', ' 2026-03-31', ''] },
+        'date-time': { fits: ['2026-03-31T09:30:00Z', '2026-03-31t09:30:00z', '2026-03-31 09:30:00Z', '2026-03-31T09:30:00.123456789+05:30', '2026-12-31T23:59:60Z', '2026-03-31T09:30:00-00:00'], not: ['2026-03-31', '2026-03-31T09:30:00', '2026-03-31T09:30Z', '2026-03-31T24:00:00Z', '2026-02-30T09:30:00Z', '2026-03-31T09:30:00+24:00', ''] }
+    };
+    for (const [format, { fits, not }] of Object.entries(cases)) {
+        assert.ok(supportsForm(form(format)), format);
+        for (const value of fits) assert.deepEqual(validateFormAnswer({ value }, form(format)), { value }, `${format}: ${value}`);
+        for (const value of not) {
+            assert.equal(validateFormAnswer({ value }, form(format)), undefined, `${format}: ${value}`);
+            assert.match(misfit({ value }, form(format)), /^the answer did not match the requested form: "value" has to be an? /);
+        }
+        assert.equal(validateFormAnswer({}, { ...form(format), required: [] }) && 'optional', 'optional');
+    }
+    assert.equal(misfit({ value: 7 }, form('date')), 'the answer did not match the requested form');
+    for (const format of ['hostname', 'ipv4', 'password', 'toString', '', 7, null]) assert.ok(!supportsForm(form(format as string)), String(format));
+});
+
 test('server text is shown as data: hidden characters marked, control characters gone', () => {
     assert.equal(visible('a\u200b\u200bb\u001b[31mc'), 'a\u27e62 hidden characters\u27e7bc');
+    assert.equal(visible('a\u2800\ufff9b\u{1d173}\u{e0041}\u{1bca0}c\td\ne\u00a0f'), 'a\u27e62 hidden characters\u27e7b\u27e63 hidden characters\u27e7c\td\ne\u00a0f');
     const r = renderResult('jobs', 'slow', { content: [{ type: 'text', text: 'hi\u0007' }, { type: 'script', text: 'x' }], isError: true }, 'head');
     assert.equal(r.content?.length, 1);
     assert.equal(r.content?.[0]?.text, 'hi');

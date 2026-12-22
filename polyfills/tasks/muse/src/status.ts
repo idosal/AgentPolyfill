@@ -5,6 +5,23 @@ import type { TasksConnection } from '../../core/src/connection.ts';
 import type { TaskStream } from '../../core/src/subscriptions.ts';
 import { repeatsOpenState, TERMINAL, type TaskState } from '../../core/src/protocol.ts';
 
+const HOUR = 3600000;
+/** The most handles one session or connector keeps. */
+export const MAX_HANDLES = 64;
+/** With that many, a handle whose server last answered about it longer ago than this gives way to a new job. */
+export const IDLE_MS = HOUR;
+/** What `run_task` says about its handle. */
+export const HANDLE_LIFE = 'Keep its handle: it works for the time limit the publisher sets for the job, or, without one, until 7 days after the last check.';
+
+/**
+ * When a handle expires, by the state the server has just given: while the job runs, at the time limit it sets
+ * (counted from the job's creation), and a week from now where it sets none. A finished job is kept ten minutes at most.
+ */
+export function handleExpiry(state: TaskState, now = Date.now()): number {
+    const limit = state.ttlMs === null ? now + 7 * 24 * HOUR : Date.parse(state.createdAt) + state.ttlMs;
+    return TERMINAL.has(state.status) ? Math.min(limit, now + HOUR / 6) : limit;
+}
+
 /**
  * A task as it is known once it has been created. The answer that creates one says only its status, so one
  * that starts past `working` is read for its result, error or questions. If that read fails, the handle is

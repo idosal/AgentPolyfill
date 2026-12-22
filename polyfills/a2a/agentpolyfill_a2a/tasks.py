@@ -2,13 +2,15 @@
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
+from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 
 from a2a.types import a2a_pb2 as a2a
 from google.protobuf.json_format import MessageToDict, ParseDict
 from google.protobuf.struct_pb2 import Value
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError, ValidationError
 from referencing import Registry
 from referencing.exceptions import Unresolvable
@@ -78,8 +80,10 @@ class Question:
             values = {**values, **self.sequence}
             try:
                 # Remote references are never fetched while validating an agent's schema.
-                Draft202012Validator(self.schema, registry=Registry()).validate(values)
+                Draft202012Validator(self.schema, registry=Registry(), format_checker=FORMAT_CHECKER).validate(values)
             except (ValidationError, SchemaError, Unresolvable) as exc:
+                if getattr(exc, "validator", None) == "format" and exc.path:
+                    raise AdapterError(f"{json.dumps(exc.path[0])} has to be {FORMATS[exc.validator_value][0]}.") from exc
                 raise AdapterError("The answer does not satisfy the agent's schema.") from exc
             part = a2a.Part(data=ParseDict(values, Value()))
             part.metadata.update({STRUCTURED: self.tag})
@@ -112,12 +116,42 @@ def tool_details(parts):
 FORM_KEYS = {"type", "properties", "required", "additionalProperties", "$schema", "title", "description"}
 FIELD_KEYS = {
     "type", "title", "description", "default", "enum", "enumNames", "oneOf", "anyOf", "items", "const",
-    "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "uniqueItems",
+    "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "uniqueItems", "format",
 }
+
+
+def is_date(text):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+TIME = re.compile(
+    r"[Tt ]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])"
+)
+# The string formats of form mode elicitation, checked as the Tasks client does: only what is plainly not one is refused.
+FORMATS = {
+    "email": ("an email address, as name@example.com", lambda s: re.fullmatch(r'([^\s@]+|".+")@[^\s@]+', s)),
+    "uri": ("a full URI, as https://example.com/page", lambda s: re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*:\S*", s)),
+    "date": ("a date, as 2026-03-31", is_date),
+    "date-time": (
+        "a date and time with its zone, as 2026-03-31T09:30:00Z",
+        lambda s: is_date(s[:10]) and TIME.fullmatch(s[10:]),
+    ),
+}
+FORMAT_CHECKER = FormatChecker(formats=())
+for _name, (_, _fits) in FORMATS.items():
+    FORMAT_CHECKER.checks(_name)(lambda value, fits=_fits: not isinstance(value, str) or bool(fits(value)))
 
 
 def supported_field(field, depth=0):
     if depth > 2 or not isinstance(field, dict) or field.keys() - FIELD_KEYS:
+        return False
+    if "format" in field and (not isinstance(field["format"], str) or field["format"] not in FORMATS):
         return False
     if field.get("type") not in (None, "string", "integer", "number", "boolean", "array"):
         return False

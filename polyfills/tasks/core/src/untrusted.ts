@@ -44,40 +44,40 @@ export function oneLine(s: unknown, max = 120): string {
 }
 
 /**
+ * Every character that shows as nothing: controls, format, private-use and unassigned characters, line and
+ * paragraph separators, the default-ignorable ones and the blank Braille cell. Files names a file by the same set.
+ */
+export const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const UNSEEN_RUN = new RegExp(`(?:(?![\\n\\t])${UNSEEN.source})+`, 'gu');
+const UNSEEN_OR_SPACE = new RegExp(`(?!\\n)(?:${UNSEEN.source}|[^\\S ])`, 'gu');
+
+/**
  * Text a server wrote, made safe to show to a person or a model inside a frame: control characters
  * and escapes removed (line breaks kept), and every run of characters nobody can see shown as
  * ⟦n hidden characters⟧, so it can't rewrite what surrounds it.
  */
 export function visible(s: unknown, max = Infinity): string {
-    let text = String(s ?? '')
+    const text = String(s ?? '')
         // eslint-disable-next-line no-control-regex
         .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
         .replace(/\r\n?/g, '\n')
         // eslint-disable-next-line no-control-regex
-        .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '');
-    text = text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]|\udb40[\udc00-\udfff]/g, '\u0000');
-    text = text.replace(/\u0000+/g, (m) => `\u27e6${m.length} hidden character${m.length > 1 ? 's' : ''}\u27e7`);
+        .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, '')
+        .replace(UNSEEN_RUN, (run) => {
+            const n = [...run].length;
+            return `\u27e6${n} hidden character${n > 1 ? 's' : ''}\u27e7`;
+        });
     return text.length > max ? text.slice(0, max - 1) + '\u2026' : text;
 }
 
 /**
- * Every character a person can't see (controls, line and paragraph separators, format and default-ignorable
- * characters), but the line feed: in `exact`'s text, JSON, the only raw line feeds are its own layout
- * (JSON.stringify escapes one inside a string).
- */
-const UNSEEN = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8]|\udb40[\udc00-\udfff]/g;
-
-/**
- * Text that will be sent, shown so that nothing in it is hidden: each character nobody can see is
- * written as `\u{…}`. Nothing is cut. Says whether anything was escaped.
+ * Text that will be sent, shown so that nothing in it is hidden and no two texts look the same for what can't
+ * be seen: each such character, and each space but the ordinary one, is written as `\u{…}`. Nothing is cut.
+ * The only line breaks are the text's layout: JSON writes the others as `\n`. Says whether anything was escaped.
  */
 export function exact(s: string): { text: string; escaped: boolean } {
-    let escaped = false;
-    const text = s.replace(UNSEEN, (c) => {
-        escaped = true;
-        return `\\u{${c.codePointAt(0)!.toString(16)}}`;
-    });
-    return { text, escaped };
+    const text = s.replace(UNSEEN_OR_SPACE, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+    return { text, escaped: text !== s };
 }
 
 /** A date the server gave, if it is one; otherwise nothing. */

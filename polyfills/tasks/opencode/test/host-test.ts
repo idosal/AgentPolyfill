@@ -111,6 +111,15 @@ test('text and existing structured answers retain field validation', async () =>
     assert.equal(formAnswer('Luca', { ...required, properties: { name: { type: 'string' }, other: { type: 'string' } } }), undefined);
 });
 
+test('a text field with a format says what it takes and refuses anything else', async () => {
+    const { formPrompt, formReply } = await import('../src/form-input.ts');
+    const form = { type: 'object', properties: { when: { type: 'string', format: 'date' } }, required: ['when'] };
+    assert.match(formPrompt(form, form), /^Type your answer for when\.\nIt has to be a date, as 2026-03-31$/);
+    for (const input of ['2026-03-31', '{"when":"2026-03-31"}']) assert.deepEqual(formReply(input, form), { action: 'accept', content: { when: '2026-03-31' } });
+    for (const input of ['31 March', '{"when":"31 March"}'])
+        assert.deepEqual(formReply(input, form), { unavailable: 'the answer did not match the requested form: "when" has to be a date, as 2026-03-31' });
+});
+
 test('the compact prompt quotes publisher text and shows the field limits', async () => {
     const { formPrompt } = await import('../src/form-input.ts');
     const form = { type: 'object', properties: { name: {

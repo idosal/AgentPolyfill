@@ -28,7 +28,7 @@ forms), 1 met with a stated exception (Q-3).
 | W-1 | Fetch `https://{domain}/.well-known/ard.json` | met | `shared`; `e2e` |
 | W-2 | Honour `rel="ard"` links | met | `shared` |
 | W-3 | Fetch `/.well-known/ai-catalog.json` and honour `rel="ai-catalog"` too | met | `shared` |
-| W-4 | An `ard.json` manifest need not carry `specVersion` | met | `e2e` |
+| W-4 | An ARD document, at either well-known path, behind either link relation or nested, need not carry `specVersion` | met | `shared`; `e2e` |
 | W-5 | An entry carries `url` or `data`, never both | met | `shared` |
 | W-6 | The same `identifier` in both documents is one server | met | `shared` |
 | W-7 | Expand an entry with the ARD base JSON-LD context, then its own `@context` | partly | The core terms are read by their plain names. A core term written with a prefix that `@context` declares isn't recognised, and terms from other namespaces are ignored. No test |

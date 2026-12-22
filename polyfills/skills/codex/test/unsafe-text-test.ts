@@ -158,6 +158,12 @@ describe('hidden (default-ignorable) characters are shown, counted and kept out 
         for (const c of [TAGS_IGN, VS16, VS17, CGJ]) assert.ok(!shown.includes(c), 'none is left in the text');
     });
 
+    test('a blank Braille cell and an annotation mark are shown as hidden characters too', async () => {
+        const { st, uri } = await withBody(`one${cp(0x2800, 0x2800)}two${cp(0xfff9)}three\n`, ['show', 'no']);
+        await st.call('load_skill', { server: 'docs', uri });
+        assert.ok(st.questions[1]!.message.includes(`${BAR}one${hidden(2)}two${hidden(1)}three`), st.questions[1]!.message);
+    });
+
     test('a loaded skill whose SKILL.md holds them says how many, and a clean one says nothing of it', async () => {
         const { st, uri } = await withBody(`fake${TAGS_IGN} text${VS16}\n`, ['load']);
         const loaded = (await st.call('load_skill', { server: 'docs', uri })).text;
@@ -170,7 +176,7 @@ describe('hidden (default-ignorable) characters are shown, counted and kept out 
         const { plain } = await import('../src/stubs.ts');
         assert.equal(plain(`Release${VS16} no${CGJ}tes${VS17} ${TAGS_IGN}now`, 200), 'Release notes now');
         const { INVISIBLE_TEXT } = await import('../../core/src/untrusted.ts');
-        for (const c of [VS16, VS17, CGJ, cp(0xe0049), cp(0x00ad), cp(0x061c), cp(0x3164), cp(0x180e), cp(0x17b4), cp(0x1d173)]) assert.ok(INVISIBLE_TEXT.test(c), `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`);
+        for (const c of [VS16, VS17, CGJ, cp(0xe0049), cp(0x00ad), cp(0x061c), cp(0x3164), cp(0x180e), cp(0x17b4), cp(0x1d173), cp(0x2800), cp(0xfff9)]) assert.ok(INVISIBLE_TEXT.test(c), `U+${c.codePointAt(0)!.toString(16).toUpperCase()}`);
         assert.ok(!INVISIBLE_TEXT.test('a') && !INVISIBLE_TEXT.test(cp(0xe9)), 'letters are not hidden');
     });
 });

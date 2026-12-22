@@ -1,6 +1,6 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { AskForm } from '../../core/src/host.ts';
-import { supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
+import { misfit, supportsForm, validateFormAnswer } from '../../core/src/forms.ts';
 import { exact, secrets } from '../../core/src/untrusted.ts';
 import { askCompact, questionText } from './compact-form.ts';
 
@@ -50,6 +50,6 @@ export function askPi(ctx: ExtensionContext, signal?: AbortSignal): AskForm {
         let data: unknown;
         try { data = input.length <= 6000 ? JSON.parse(input) : undefined; } catch { data = undefined; }
         const content = validateFormAnswer(data, requested);
-        return content ? { action: 'accept', content } : { unavailable: 'the answer did not match the requested form' };
+        return content ? { action: 'accept', content } : { unavailable: misfit(data, requested) };
     };
 }

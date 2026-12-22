@@ -80,9 +80,9 @@ It works on its own; installing `mcp-server-cards` beside it is optional.
 
 ## How it works
 
-- **`ard_discover`** reads `ard.json` (a manifest that needs no
-  `specVersion`), `rel="ard"` links and the AI Catalog, then fetches and
-  checks each card. Read-only.
+- **`ard_discover`** reads `ard.json`, `rel="ard"` links and the AI Catalog
+  (none of which needs a `specVersion`), then fetches and checks each card.
+  Read-only.
 - **`ard_search`** posts the query to the registry's `/search` endpoint (or to
   the registries a domain's catalog lists, at most three), and follows its
   referrals one hop. Before anything is sent, it asks OpenCode's rules about

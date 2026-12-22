@@ -117,7 +117,7 @@ publishers currently serve. The automated Pi tests use a fully local fixture.
 ### Discovery and search
 
 A domain lookup uses plain GET requests and sends no task query. An ARD
-manifest needs no `specVersion`. A registry named by domain is resolved
+manifest or AI Catalog needs no `specVersion` here. A registry named by domain is resolved
 through that domain's catalogs first, so the question can name the exact
 search endpoints. Those preliminary GETs carry no query text.
 

@@ -28,6 +28,7 @@ runChecks(import.meta.dirname, [
   ["telling-claim.cfg", "Telling.tla", "ToldOnce"],
   ["telling-look.cfg", "Telling.tla", "ToldOnce"],
   ["telling-close.cfg", "Telling.tla", "ToldOnce"],
+  ["telling-read.cfg", "Telling.tla", "NotLost"],
   ["telling-witness.cfg", "Telling.tla", "NeverTold"],
 ]);
 

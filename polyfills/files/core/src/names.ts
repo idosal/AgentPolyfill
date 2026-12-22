@@ -2,11 +2,12 @@
 // platform, that shows as what it is, and that no other file of the same result has (D9).
 
 import { extname } from 'node:path';
+import { UNSEEN } from '../../../tasks/core/src/untrusted.ts';
+
+export { exact as exactly } from '../../../tasks/core/src/untrusted.ts';
 
 /** The most a name takes on disk: file systems allow 255 bytes, and a copy's number has to fit. */
 const MAX_BYTES = 200;
-/** Controls, format and other characters nobody can see, and the ones that reverse how text reads. */
-const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\.|$)/i;
 
 function cut(name: string, bytes: number): string {
@@ -18,16 +19,6 @@ function cut(name: string, bytes: number): string {
         stem += c;
     }
     return stem + ext;
-}
-
-/**
- * Text that will be sent, shown so that nothing in it is hidden and no two texts look the same for what can't
- * be seen: each such character, and each space but the ordinary one, is written as `\\u{…}`. Nothing is cut.
- * The only line breaks are the text's layout: JSON writes the others as `\\n`.
- */
-export function exactly(s: string): { text: string; escaped: boolean } {
-    const text = s.replace(new RegExp(`(?!\\n)(?:${UNSEEN.source}|[^\\S ])`, 'gu'), (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
-    return { text, escaped: text !== s };
 }
 
 export function safeName(given: string | undefined, fallback?: string): string {

@@ -58,11 +58,13 @@ export default function mcpTasks(pi: ExtensionAPI) {
                 const active = current;
                 if (!active || !piRunsMcp(pi.getCommands())) return asPiResult({ text: 'MCP Tasks is unavailable in this Pi session.', isError: true });
                 const targets = new Redactor();
-                return asPiResult(await active.app.call(tool.name, (args ?? {}) as Record<string, unknown>, {
+                const answer = await active.app.call(tool.name, (args ?? {}) as Record<string, unknown>, {
                     onResult: present(pi, ctx, signal, name => ({name, config:active.table.servers[name]!}), targets),
                     ask: askPi(ctx, signal), signal, meta: {}, revision: '2026-07-28',
                     toolAllowed: (server, name) => toolIsExposed(server, name, ctx.tools)
-                }, active.id), targets);
+                }, active.id);
+                if (!signal?.aborted) answer.delivered?.();
+                return asPiResult(answer, targets);
             }
         });
     }

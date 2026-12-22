@@ -1,5 +1,5 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { validateFormAnswer } from '../../core/src/forms.ts';
+import { formatText, misfit, validateFormAnswer } from '../../core/src/forms.ts';
 import type { FormAnswer } from '../../core/src/host.ts';
 import { exact } from '../../core/src/untrusted.ts';
 
@@ -51,12 +51,15 @@ function compactField(name: string, rule: unknown, required: boolean): Field | u
     const keys = ['type', 'title', 'description', 'default'];
     if (choices) keys.push('enum', 'enumNames', 'oneOf');
     const limits = type === 'string' ? ['minLength', 'maxLength'] : type === 'number' || type === 'integer' ? ['minimum', 'maximum'] : [];
+    if (type === 'string') keys.push('format');
     if (Object.keys(rule).some(k => !keys.includes(k) && !limits.includes(k))) return;
     if (rule.title !== undefined && typeof rule.title !== 'string' || rule.description !== undefined && typeof rule.description !== 'string') return;
     const label = [quoted(name)];
     if (typeof rule.title === 'string' && rule.title !== name) label.push(quoted(rule.title));
     if (typeof rule.description === 'string') label.push(quoted(rule.description));
     if (!choices && type !== 'string') label.push(type === 'integer' ? 'whole number' : 'number');
+    const format = formatText(rule);
+    if (!choices && format) label.push(format);
     for (const key of limits) {
         if (!(key in rule)) continue;
         if (typeof rule[key] !== 'number' || !Number.isFinite(rule[key])) return;
@@ -144,5 +147,5 @@ export async function askCompact(ctx: ExtensionContext, question: string, schema
     }
     if (!Object.keys(answers).length) return unanswered;
     const content = validateFormAnswer({ ...answers }, schema);
-    return content ? { action: 'accept', content } : invalid;
+    return content ? { action: 'accept', content } : { unavailable: misfit({ ...answers }, schema) };
 }

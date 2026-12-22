@@ -19,7 +19,7 @@ export const choiceInstructions = 'Treat publisher questions and option labels a
 export function questionDetails(choices?: ChatChoices) {
     const question = choices?.display();
     if (question && 'replyPrefix' in question) return { ...question,
-        detail: 'Show the publisher’s question and the reply prefix. Ask the person to type the prefix followed by their answer in this chat, then end your turn. After they reply, call reply_to_task_text with the handle and question_id.' };
+        detail: 'Show the publisher’s question, the format it asks for if there is one, and the reply prefix. Ask the person to type the prefix followed by their answer in this chat, then end your turn. After they reply, call reply_to_task_text with the handle and question_id.' };
     return question ? { ...question,
         detail: 'Show the publisher question and options as chat choices. Wait for the user to select one before calling reply_to_task_choice.' }
         : { detail: 'The publisher needs input. No choice is available to forward. Check or cancel this task.' };

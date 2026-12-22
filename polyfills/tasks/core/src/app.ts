@@ -2,7 +2,7 @@
 
 import { DiscoveryRetry, waitForDiscovery } from '../../../events/core/src/bundle/discovery.ts';
 import { isDeepStrictEqual } from 'node:util';
-import { supportsForm, validateFormAnswer } from './forms.ts';
+import { misfit, supportsForm, validateFormAnswer } from './forms.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { TasksConnection, type ToolInfo } from './connection.ts';
@@ -367,7 +367,7 @@ export class TaskApp {
     #tellForPoller(s: Session): void {
         if (!this.active || s.wakeVisible !== true) return;
         s.store.reload();
-        const waiting = s.store.all().filter((t) => t.announce).map(noticeOf);
+        const waiting = this.#untold(s).map(noticeOf);
         const again = waiting.some((x) => s.untold?.has(x) && !s.failed?.has(x));
         s.untold = new Set(waiting);
         if (again) this.#announceSoon(s, 0);
@@ -386,6 +386,11 @@ export class TaskApp {
         s.timer.unref?.();
     }
 
+    /** What the session has not been told. A question that this window has on the screen is not among it. */
+    #untold(s: Session): TaskRecord[] {
+        return s.store.all().filter((t) => t.announce && !(t.announce === 'input' && this.#answering.has(`${s.id}/${t.id}`)));
+    }
+
     /**
      * Wakes the session with what it hasn't been told, if a wake would be seen (see meta.ts). Any window that can
      * may do it, one at a time, so each notice is told once.
@@ -393,7 +398,7 @@ export class TaskApp {
     async #announce(s: Session): Promise<void> {
         if (!this.active) return;
         s.store.reload();
-        const waiting = s.store.all().filter((t) => t.announce).length;
+        const waiting = this.#untold(s).length;
         if (!waiting) return;
         if (s.wakeVisible !== true) {
             this.#log(`[${s.id.slice(0, 8)}] ${waiting} task(s) to announce; held until the person's next turn in ${this.host}'s own app`);
@@ -417,7 +422,7 @@ export class TaskApp {
     /** One wake, with this window's claim on telling the session held until what it told is saved. */
     async #tell(s: Session): Promise<void> {
         s.store.reload();
-        const due = s.store.all().filter((t) => t.announce);
+        const due = this.#untold(s);
         if (!due.length) return;
         // A budget, as for Events: one wake a minute about the same task, and 30 an hour for the session.
         const now = Date.now();
@@ -506,7 +511,12 @@ export class TaskApp {
             case toolNames.get_task:
                 return this.#getTask(s, t);
             case toolNames.get_task_result: {
-                const answer = resultOf(t);
+                const answer: ToolAnswer = resultOf(t);
+                if (t.announce === 'finished') answer.delivered = () => s.store.update(t.id, (x) => {
+                    if (x.announce !== 'finished') return;
+                    x.announced = 'finished';
+                    x.announce = undefined;
+                });
                 if (t.outcome !== 'completed' || !t.result || !t.resultScope) return answer;
                 const claimFiles = () => {
                     if (!this.active || !s.owner || ctx.signal?.aborted) return false;
@@ -695,6 +705,8 @@ export class TaskApp {
             return await this.#provideInputOnce(s, t, ctx);
         } finally {
             this.#answering.delete(key);
+            // What the form left unanswered, or was asked meanwhile, was not announced while it was open.
+            if (this.active && this.#untold(s).some((x) => x.id === t.id)) this.#announceSoon(s);
         }
     }
 
@@ -761,6 +773,7 @@ export class TaskApp {
                 // The answer was the person's turn, so the next wake about this task (its finish, or
                 // its next question) does not wait out the gap. The hourly budget still applies.
                 delete x.lastWakeAt;
+                if (x.announce === 'input' && !Object.keys(x.inputRequests ?? {}).some((k) => !x.answeredKeys.includes(k))) x.announce = undefined;
             });
             s.runner?.schedule(t.id);
         }
@@ -791,7 +804,7 @@ export class TaskApp {
         }
         if (answer.action === 'accept') {
             const content = validateFormAnswer(answer.content ?? {}, schema);
-            if (!content) return { note: `- Your answer didn't fit ${t.server}'s form, so it wasn't sent.` };
+            if (!content) return { note: `- ${misfit(answer.content, schema, `Your answer didn't fit ${t.server}'s form, so it wasn't sent`)}.` };
             if (this.#o.holdsSecret?.(content)) return { note: `- Your answer holds one of the secrets in your ${this.host} config, so it wasn't sent.` };
         }
         return { response: answer.action === 'accept' ? { action: 'accept', content: answer.content ?? {} } : { action: answer.action }, note: `- You ${answer.action === 'accept' ? 'answered' : answer.action === 'decline' ? 'declined' : 'closed'} ${t.server}'s question.` };

@@ -9,6 +9,58 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { copies } from './copy-fixture.ts';
 import { tmpdir } from 'node:os';
 import { TextInbox } from '../src/text-inbox.ts';
+import { ChatChoices } from '../src/chat-choices.ts';
+import type { TaskState } from '../../core/src/protocol.ts';
+
+test('a question with a character that shows as nothing is not offered, and one with a no-break space is', () => {
+    const offered = (label: string) => {
+        const choices = new ChatChoices();
+        choices.observe({ status: 'input_required', inputRequests: { q: { method: 'elicitation/create', params: {
+            message: 'Continuer\u00a0?', requestedSchema: { type: 'object', required: ['go'], properties: { go: { type: 'string', enum: ['y'], enumNames: [label] } } }
+        } } } } as unknown as TaskState);
+        return choices.display()?.choices;
+    };
+    assert.deepEqual(offered('Oui\u00a0!'), ['Oui\u00a0!']);
+    for (const point of [0x200b, 0x2800, 0xfff9, 0x1d173]) assert.equal(offered(`Oui${String.fromCodePoint(point)}`), undefined, point.toString(16));
+});
+
+test('a text question says which format it takes, and an answer that misses it is not sent', t => {
+    const base = mkdtempSync(join(tmpdir(), 'muse-typed-'));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const inbox = new TextInbox(base, randomUUID());
+    const waiting = (format: string) => ({ status: 'input_required', inputRequests: { q: { method: 'elicitation/create', params: {
+        message: 'When?', requestedSchema: { type: 'object', required: ['when'], properties: { when: { type: 'string', format } } }
+    } } } }) as unknown as TaskState;
+    const choices = new ChatChoices([], inbox);
+    choices.observe(waiting('date'));
+    const shown = choices.display()!;
+    assert.equal('format' in shown && shown.format, 'a date, as 2026-03-31');
+    const say = (value: string) => inbox.record(`answer ${shown.question_id} ${value}`);
+    say('31 March');
+    assert.throws(() => choices.takeText(shown.question_id), /enter a date, as 2026-03-31\./);
+    say('2026-03-31');
+    assert.deepEqual(choices.takeText(shown.question_id), { q: { action: 'accept', content: { when: '2026-03-31' } } });
+    const other = new ChatChoices([], inbox);
+    other.observe(waiting('hostname'));
+    assert.equal(other.display(), undefined);
+});
+
+test('a text question stays open as long as its handle, also when the server extends that', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'typed-answer-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const inbox = new TextInbox(dir, 'session'), choices = new ChatChoices([], inbox);
+    const state = { status: 'input_required', inputRequests: { q: { method: 'elicitation/create', params: { message: 'Name?',
+        requestedSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string' } } } } } } } as unknown as TaskState;
+    choices.observe(state, Date.now() + 100);
+    const { question_id } = choices.display()!;
+    choices.observe(state, Date.now() + 60000);
+    assert.equal(choices.display()!.question_id, question_id);
+    await delay(150);
+    assert.ok(inbox.record(`answer ${question_id} Ada`));
+    // Another look at the task leaves what the person typed.
+    choices.observe(state, Date.now() + 60000);
+    assert.deepEqual(choices.takeText(question_id), { q: { action: 'accept', content: { name: 'Ada' } } });
+});
 
 test('the prompt receipt preserves the entire typed string until dispatch', t => {
     const base = mkdtempSync(join(tmpdir(), 'muse-typed-'));

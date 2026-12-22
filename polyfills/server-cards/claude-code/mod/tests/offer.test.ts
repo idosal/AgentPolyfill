@@ -138,6 +138,19 @@ test('O-8 the finder\'s further sources are read on the publisher\'s domain too:
   expect(calls.some(c => c.url === 'https://buildkite.com/.well-known/ai-catalog.json')).toBe(true)
 })
 
+test('O-8 a publisher\'s ai-catalog.json without specVersion confirms a server for ARD, and not for Server Cards alone', async () => {
+  const ARD = { catalogs: [{ url: '/.well-known/ard.json', requireVersion: false }], rels: ['ard'], by: 'a test' }
+  const { specVersion: _, ...unversioned } = BUILDKITE_CATALOG as Record<string, unknown>
+  const routes = {
+    'https://buildkite.com/.well-known/ai-catalog.json': { body: unversioned },
+    'https://mcp.buildkite.com/mcp/server-card': { body: BUILDKITE_CARD },
+  }
+  const state = async (sources?: typeof ARD) =>
+    (await readOffered(web(routes).deps, [entry('urn:air:buildkite.com:mcp:buildkite', 'https://mcp.buildkite.com/mcp/server-card')], sources)).offered[0]!.publisher?.state
+  expect(await state(ARD)).toBe('confirmed')
+  expect(await state()).toBe('unread')
+})
+
 test('O-9 a finder\'s card URL or "listedIn" with markup is not used', async () => {
   const { deps, calls } = web({})
   const r = await readOffered(deps, [

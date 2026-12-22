@@ -128,6 +128,7 @@ export async function startTasks(ctx: Context, leader: RuntimeScope, combine: bo
                 }
             }, sessionID);
             if (signal.aborted || !active() || !current || !Object.keys(current.sources).every(current.allowed)) return 'This copy is inactive.';
+            answer.delivered?.();
             const content = (answer.content ?? []).map(block => {
                 if (block.type === 'text') return String(block.text ?? '');
                 if (block.type === 'resource_link' || (block.type === 'resource' && typeof (block.resource as { text?: unknown })?.text === 'string')) return JSON.stringify(block);
