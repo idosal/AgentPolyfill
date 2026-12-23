@@ -156,7 +156,8 @@ describe('the bundled plugin server', () => {
         mkdirSync(stubs, { recursive: true });
         const first = codex(env);
         await first.init();
-        await until(() => stubFiles(stubs).length === 1);
+        // The stub appears before its writer lets go of the folder. A server killed in between leaves its lock.
+        await until(() => stubFiles(stubs).length === 1 && !existsSync(join(stubs, '.lock')));
         first.child.kill();
         const native = codex(env);
         await native.init({ elicitation: { form: {} }, extensions: { 'io.modelcontextprotocol/skills': {} } });
