@@ -123,12 +123,18 @@ Contact huggingface.co once to see what it supports? (y/N)
 
 After a yes, the run asks that server what it supports and adds the polyfills
 it uses. It sends no sign-in, contacts no other server and starts none. The
-answer can add a bundle and never takes one out. After anything else, nothing
-is contacted. A plugin that `--auto` has already set up is asked about again
+answer can add a bundle and never takes one out. A server that is down, wants a
+sign-in or gives no answer within ten seconds is named with the reason and what
+to run next, and what your code showed is still added. After any other reply to
+the question, nothing is contacted. With `--check`, the command asks too, and a
+yes contacts the server but writes nothing. A plugin that `--auto` has already set up is asked about again
 only after its list of servers changes.
 
-The question never comes up in CI, in an agent's shell, or with `--no-input` or
-`--source-only`. There, `add --auto` adds nothing for this plugin, says why and
+The question covers only addresses. A server your plugin starts, such as a
+package from a registry, runs only with `--probe`.
+
+The question never comes up in CI, with piped input, in an agent's shell, or
+with `--no-input` or `--source-only`. There, `add --auto` adds nothing for this plugin, says why and
 exits 1. Name what the server uses, as in `add skills`, or ask the server with
 `--probe`.
 
@@ -149,7 +155,8 @@ follows no redirects and does not read your host's credentials, so it cannot ask
 a server that needs a sign-in. Name the extension for such a server, or supply a
 [capability file](#supply-capabilities-without-starting-servers). The tool list
 is read only for hosts that can use Apps. A server that closes the first pipe
-without a reply gets one legacy handshake within the same ten seconds.
+without a reply gets one legacy handshake within its ten seconds. A remote
+server has ten seconds too.
 
 Only a complete answer can rule a server out. If `jobs` answers with Tasks and
 `clock` with no extension, Codex gets one Tasks bundle that skips `clock`. Each

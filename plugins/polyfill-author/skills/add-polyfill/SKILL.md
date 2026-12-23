@@ -43,6 +43,9 @@ not port the plugin to a new host.
 and Python in this repository, and starts and contacts no server. The preview
 exits 1 when it would change files, and also when it could tell nothing from
 the code. Its last part names each server it could not read and why.
+When a person runs it in their own terminal, it asks before it contacts a
+server that has only an address. That question is for the author. In your own
+runs, contact servers only with `--probe`, and only when the author agrees.
 
 For a custom wrapper or dynamic registration, trace the declared entry point
 to the real server capabilities and model-visible tools. Look at the active
@@ -98,7 +101,8 @@ npx --yes agentpolyfill add server-cards --origin https://docs.example.com
 If the author would rather choose for themselves, give them
 `npx agentpolyfill add` to run in their own terminal. It asks which hosts and
 polyfills, and prints the command for their choices before it changes
-anything.
+anything. For a plugin that has only a server's address, they can run
+`npx agentpolyfill add --auto` there and answer its question.
 
 Each run adds to the last. Use only origins that belong to the plugin's
 author. A discovery copy whose lists are empty serves nothing, and the command

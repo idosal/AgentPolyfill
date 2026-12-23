@@ -65,7 +65,10 @@ Contact huggingface.co once to see what it supports? (y/N)
 ```
 
 After a yes, it asks that server and adds the polyfills it uses. It sends no
-sign-in. In CI and in an agent's shell it never asks, and contacts nothing.
+sign-in. If the server is down, wants a sign-in or gives no answer within ten
+seconds, the run says so and prints what to do next. With `--check` it asks too,
+and writes nothing. In CI, with piped input and in an agent's shell it never
+asks, and contacts nothing.
 
 It cannot read other languages, compiled programs, JSX and TSX, installed
 packages, or code in another repository. The run then names the server, says

@@ -218,8 +218,9 @@ ${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map
                       These four options can name polyfills, as in --ask=ard,skills.
   --auto              read your servers' code in this repository (JavaScript,
                       TypeScript and Python) and add the polyfills it uses.
-                      No server is started or contacted. At a terminal, the run
-                      asks before it contacts a server that has only an address
+                      No server is started or contacted. At a terminal, also
+                      with --check, the run asks before it contacts a server
+                      that has only an address
   --probe             with --auto, also ask the servers. This starts the local ones
                       and contacts the others, even with --check. Use it on
                       plugins you trust
@@ -617,7 +618,7 @@ function httpTarget(server) {
 async function probeHttp(url, inspectApps) {
   if (!httpTarget({ url })) throw Error('Unsupported HTTP probe address')
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
+  const timer = setTimeout(() => controller.abort(), PROBE_WAIT)
   let session, version = '2026-07-28', next = 0, remaining = 4 * 1024 * 1024
   async function post(method, params, id) {
     const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-method': method }
@@ -677,9 +678,12 @@ async function probeHttp(url, inspectApps) {
   }
 }
 
+/** How long one server gets to answer. */
+const PROBE_WAIT = 10000
+
 async function probeServer(launch, inspectApps = true) {
   if (launch.url) return probeHttp(launch.url, inspectApps)
-  const deadline = Date.now() + 10000
+  const deadline = Date.now() + PROBE_WAIT
   try {
     return await probePipe(launch, inspectApps, false, deadline)
   } catch (error) {
@@ -3286,7 +3290,8 @@ function openQuestion({ source, gap, result, error, launch, asked }) {
     if ([401, 403].includes(error?.status)) return `${host} asks for a sign-in, and this command has none to give`
     if (error?.status) return `${host} answered with HTTP status ${error.status}`
     if (/redirect/.test(error?.cause?.message)) return `${host} redirects to another address, and this command follows none`
-    return error?.message === 'fetch failed' || error?.name === 'AbortError' ? `${host} could not be reached` : `${host} did not answer as an MCP server`
+    if (error?.name === 'AbortError') return `${host} gave no answer within ${PROBE_WAIT / 1000} seconds`
+    return error?.message === 'fetch failed' ? `${host} could not be reached` : `${host} did not answer as an MCP server`
   }
   if (gap) {
     if (gap.why === 'address') return `the plugin has only its address, at ${gap.host}. Nothing in this repository says which code runs there`
@@ -3463,10 +3468,12 @@ async function autoCapabilities(contexts, opts) {
   }
   for (const scan of possible) text.push(`${shown(scan.entry)} uses ${inWords([...scan.found].sort())}. If that is the code at ${addresses === 1 ? 'that address' : 'one of these addresses'}, name what it uses.`)
   const more = override ? ['--probe-config', override] : []
-  const askable = unread.filter(row => !row.asked && row.launch)
+  // A server that was down can answer later. One that wants a sign-in will not.
+  const again = !asked && unread.filter(row => row.asked && row.error && ![401, 403].includes(row.error.status))
+  const askable = asked ? [] : [...again, ...unread.filter(row => !row.asked && row.launch)]
   if (askable.length) {
     const picks = opts.picks.map(({ name, hosts }) => name + (hosts ? '@' + hosts.join(',') : ''))
-    text.push(`To ask your servers, run the line below. It ${asksWhom(rows.filter(row => row.launch).map(row => row.launch))}:\n\n    ${command('add', [...picks, '--auto', '--probe', ...more, ...located(opts)])}`)
+    text.push(`To ask ${askable.length === again.length ? 'again' : 'your servers'}, run the line below. It ${asksWhom(rows.filter(row => row.launch).map(row => row.launch))}:\n\n    ${command('add', [...picks, '--auto', '--probe', ...more, ...located(opts)])}`)
   }
   // A copy the plugin already has needs no naming again.
   const has = new Set(contexts.flatMap(ctx => Object.keys(ctx.state.bundles ?? {})))

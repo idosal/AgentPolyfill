@@ -151,7 +151,7 @@ function terminal(p, args, steps, { locked = false, env = {} } = {}) {
   assert.equal(result.restored, true, result.output)
   return result
 }
-/** An MCP server in a process of its own, and the requests it got. */
+/** An MCP server in a process of its own, and the requests it got. Status 0 never answers. */
 async function publisher(t, status = 200) {
   const log = join(mkdtempSync(join(scratch, 'server-')), 'log')
   write(log, '')
@@ -161,7 +161,7 @@ async function publisher(t, status = 200) {
       for await (const chunk of req) body += chunk
       const { id, method } = JSON.parse(body)
       require('node:fs').appendFileSync(${JSON.stringify(log)}, method + ' ' + (req.headers.authorization ?? '') + '\\n')
-      res.writeHead(${status}, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result: {
+      if (${status}) res.writeHead(${status}, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result: {
         supportedVersions: ['2026-07-28'], capabilities: { extensions: ${events} } } }))
     }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => child.kill())
@@ -238,6 +238,30 @@ test('a yes takes no copy out, and an answer that settles nothing is explained',
   assert.doesNotMatch(refused.output, /--probe/)
 })
 
+test('a server that is down or silent ends in a reason and a next step, and the code still counts', { skip: !canDriveTerminal, timeout: 60000 }, async t => {
+  const silent = await publisher(t, 0)
+  for (const [url, reason] of [['http://127.0.0.1:9/mcp', 'could not be reached'], [silent.url, 'gave no answer within 10 seconds']]) {
+    const p = repository({ [codex]: manifest, '.mcp.json': mcp({ acme: { url } }) })
+    const before = snapshot(p.root)
+    const from = Date.now()
+    const ran = terminal(p, ['--auto'], [[question, 'y\r']])
+    assert.ok(Date.now() - from < 15000)
+    assert.equal(ran.status, 1, ran.output)
+    assert.match(ran.output, new RegExp(`acme: 127\\.0\\.0\\.1 ${reason}\\.`))
+    assert.match(ran.output, /To ask again, run the line below\. It contacts 127\.0\.0\.1:\n\n {4}node .*--auto --probe/)
+    assert.match(ran.output, /If you know what it uses, name it/)
+    assert.doesNotMatch(ran.output, /\n\s+at |Error:/)
+    assert.deepEqual(snapshot(p.root), before)
+  }
+  const p = repository({ [codex]: manifest, '.mcp.json': mcp({ acme: { url: 'http://127.0.0.1:9/mcp' }, clock: node('./clock.mjs') }),
+    'clock.mjs': `server.registerCapabilities({ extensions: ${events} })` })
+  const ran = terminal(p, ['--auto'], [[question, 'y\r']])
+  assert.equal(ran.status, 0, ran.output)
+  assert.match(ran.output, /clock uses events \(clock\.mjs\)/)
+  assert.match(ran.output, /acme: 127\.0\.0\.1 could not be reached/)
+  assert.deepEqual(p.bundles(), ['events'])
+})
+
 test('a run that nobody watches is never asked', { skip: !canDriveTerminal }, () => {
   const p = repository({ [codex]: manifest, '.mcp.json': mcp({ acme: { url: 'https://mcp.example.org/mcp' } }) })
   for (const [args, env] of [[['--auto', '--no-input']], [['--auto'], { CI: '1' }], [['--auto'], { CLAUDECODE: '1' }], [['--source-only']]]) {
@@ -247,6 +271,13 @@ test('a run that nobody watches is never asked', { skip: !canDriveTerminal }, ()
     assert.doesNotMatch(ran.output, /once to see/)
   }
   assert.doesNotMatch(terminal(p, ['--auto', 'events', '--check'], [], { locked: true }).output, /once to see/)
+  // An answer that is piped in is not a person at a terminal.
+  const piped = spawnSync(process.execPath, ['--require', deny, SCRIPT, '--from', REPO, '--auto'], { cwd: p.dir, encoding: 'utf8', input: 'y\n',
+    env: { ...process.env, AI_AGENT: '', CLAUDECODE: '', CODEX_SANDBOX: '', CURSOR_AGENT: '', GEMINI_CLI: '', CI: '' } })
+  assert.equal(piped.status, 1, piped.stderr)
+  assert.match(piped.stdout, /Read your files only/)
+  assert.match(piped.stderr, /--auto --probe/)
+  assert.doesNotMatch(piped.stdout, /once to see/)
   untouched()
 })
 
