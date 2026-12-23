@@ -7,7 +7,7 @@
     {
       "from": "plugin/dist/server.mjs",
       "to": "server.mjs",
-      "sha256": "12ca94bf3fde3bbcdb6694559da6fe672e934673b006446becd18df84437bff8"
+      "sha256": "f41214c0b6aa4ea188b3af36251f48cdee3515ad3388489ac0957a6a0c160bd3"
     },
     {
       "from": "version.json",

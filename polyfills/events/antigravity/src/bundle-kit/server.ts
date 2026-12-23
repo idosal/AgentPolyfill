@@ -68,6 +68,7 @@ export async function start(kit: Policy, service: Service, s: View, inspect: () 
     }
     const inFlight = new Set<ReturnType<typeof dispatch>>();
     async function dispatch(name: string, args: Record<string, unknown>) {
+        kit.startup.end();
         const { view, reasons } = inspect();
         if (!view || closing || !kit.names.includes(name)) return failed(reasons[0] ?? label + ' is unavailable.');
         const ownArgs = host.ownArgs(args);
@@ -110,6 +111,8 @@ export async function start(kit: Policy, service: Service, s: View, inspect: () 
         name: kit.serverName(s.owner), title: label + ' for ' + s.owner, version: service.version, endAfterList: quiet,
         instructions: service.instructions,
         tools() {
+            // A family can look again within the same answer, so the shared list ends after it.
+            setImmediate(kit.startup.end);
             const view = reload();
             if (members(view).length) return options.tools;
             return view && offer(view, attended) ? [enable] : [];

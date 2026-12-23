@@ -33949,7 +33949,7 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
     return false;
   }
 }
-function installedPlugins(file, personal, self, env, fullName, onFailure) {
+function installedPlugins(file, personal, self, env, fullName, onFailure, startup) {
   const location = "cannot read the installed plugins directory, so run agy plugin list --json to check the installation.";
   const policyFile = "cannot read the plugin switches in config.json, so open that file and check its plugins object.";
   const listing = "cannot read the plugin inventory, so run agy plugin list --json to check its output.";
@@ -33972,7 +33972,7 @@ function installedPlugins(file, personal, self, env, fullName, onFailure) {
     const dirs = [...(env.PATH ?? "").split(delimiter), join4(dirname2(dirname2(config2)), ".local", "bin")];
     const cli = dirs.filter((dir) => isAbsolute(dir) && !inside(installs, dir)).map((dir) => join4(dir, exe)).find((path) => existsSync(path) && !inside(installs, realpathSync(path)));
     if (!cli) return fail(listing);
-    const rows = JSON.parse(execFileSync(cli, ["plugin", "list", "--json"], {
+    const list = () => JSON.parse(execFileSync(cli, ["plugin", "list", "--json"], {
       cwd: config2,
       env,
       encoding: "utf8",
@@ -33981,6 +33981,7 @@ function installedPlugins(file, personal, self, env, fullName, onFailure) {
       killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024
     }));
+    const rows = startup ? startup.read(list) : list();
     if (!Array.isArray(rows) || !rows.every(object2)) return fail(listing);
     const counts = /* @__PURE__ */ new Map();
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);

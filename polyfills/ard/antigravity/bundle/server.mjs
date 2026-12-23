@@ -536,7 +536,7 @@ var discover = async (deps, input, options = {}) => {
           if (!known2.listedIn.includes(catalogUrl)) known2.listedIn.push(catalogUrl);
           continue;
         }
-        const found = {
+        const found2 = {
           identifier: id,
           ...typeof entry.displayName === "string" ? { displayName: entry.displayName } : {},
           listedIn: [catalogUrl],
@@ -546,24 +546,24 @@ var discover = async (deps, input, options = {}) => {
         };
         if (hasData) {
           const read = readCard(entry.data);
-          if ("card" in read) found.card = read.card;
-          else found.errors = read.errors;
+          if ("card" in read) found2.card = read.card;
+          else found2.errors = read.errors;
         } else if (typeof entry.url !== "string") {
-          found.errors = ['"url" is not a string'];
+          found2.errors = ['"url" is not a string'];
         } else {
           const u = resolve(entry.url, catalogUrl);
-          if (!u) found.errors = [`"${entry.url}" is not a URL`];
-          else if (!isAllowedUrl(u)) found.errors = [`${u.href}: Server Cards must be served over HTTPS`];
-          else if (!mayFollow(u, catalogIsLocal)) found.errors = [`${u.href}: a public catalog may not point at a local or private address`];
-          else if (hasMarkup(u.href)) found.errors = ["the card URL holds `, <, > or a square bracket outside an IPv6 host, which could show as something else"];
-          else if (hasUserinfo(u.href)) found.errors = ['the card URL names a user before its host (an "@"), so it would show one host and connect to another'];
+          if (!u) found2.errors = [`"${entry.url}" is not a URL`];
+          else if (!isAllowedUrl(u)) found2.errors = [`${u.href}: Server Cards must be served over HTTPS`];
+          else if (!mayFollow(u, catalogIsLocal)) found2.errors = [`${u.href}: a public catalog may not point at a local or private address`];
+          else if (hasMarkup(u.href)) found2.errors = ["the card URL holds `, <, > or a square bracket outside an IPv6 host, which could show as something else"];
+          else if (hasUserinfo(u.href)) found2.errors = ['the card URL names a user before its host (an "@"), so it would show one host and connect to another'];
           else {
-            found.cardUrl = found.cardFrom = u.href;
-            found.isLocal = catalogIsLocal && isPrivateHost(u.hostname);
+            found2.cardUrl = found2.cardFrom = u.href;
+            found2.isLocal = catalogIsLocal && isPrivateHost(u.hostname);
           }
         }
-        byId.set(id, found);
-        result.servers.push(found);
+        byId.set(id, found2);
+        result.servers.push(found2);
       } else if (type === CATALOG_TYPE) {
         if (depth >= MAX_DEPTH) {
           result.problems.push(`${catalogUrl}: nested catalog ${id} is deeper than ${MAX_DEPTH}; not read`);
@@ -1111,8 +1111,8 @@ function callOf(call, handlers, server) {
     const tool = name.startsWith(prefix) ? name.slice(prefix.length) : "";
     return Object.hasOwn(handlers, tool) ? { tool, args: own2 } : void 0;
   }
-  const found = handlerFor(name, handlers);
-  return found ? { tool: found.short, args: own2 } : void 0;
+  const found2 = handlerFor(name, handlers);
+  return found2 ? { tool: found2.short, args: own2 } : void 0;
 }
 var LET_BE = Object.freeze({ decision: "allow" });
 function identify(input, tools, server) {
@@ -1125,19 +1125,19 @@ function identify(input, tools, server) {
   }
 }
 async function answerHook(input, handlers, dir, now = Date.now(), server) {
-  const found = identify(input, handlers, server);
-  if (!found || !isObject3(input)) return { ...LET_BE };
+  const found2 = identify(input, handlers, server);
+  if (!found2 || !isObject3(input)) return { ...LET_BE };
   try {
     if (surfaceOf(input.transcriptPath) === "ide")
       return { decision: "deny", reason: "This plugin isn't supported in the Antigravity IDE, which documents no plugin hooks; use the Antigravity App or the CLI." };
     const conversationId2 = typeof input.conversationId === "string" ? input.conversationId : "";
-    const args = ownArgs(found.args);
-    const named2 = server ? { ...input, toolCall: { name: `mcp_${server}_${found.tool}`, args } } : input;
-    const v = await handlers[found.tool](args, named2);
+    const args = ownArgs(found2.args);
+    const named2 = server ? { ...input, toolCall: { name: `mcp_${server}_${found2.tool}`, args } } : input;
+    const v = await handlers[found2.tool](args, named2);
     if ("deny" in v) return { decision: "deny", reason: v.deny };
-    const ticket = issueTicket(dir, { tool: found.tool, digest: v.digest, conversationId: conversationId2, ...v.meta ? { meta: v.meta } : {} }, now);
+    const ticket = issueTicket(dir, { tool: found2.tool, digest: v.digest, conversationId: conversationId2, ...v.meta ? { meta: v.meta } : {} }, now);
     const withTicket = { ...args, [TICKET_ARG]: ticket };
-    const overwrite = found.lazy ? { Arguments: found.lazy.asText ? JSON.stringify(withTicket) : withTicket } : { [TICKET_ARG]: ticket };
+    const overwrite = found2.lazy ? { Arguments: found2.lazy.asText ? JSON.stringify(withTicket) : withTicket } : { [TICKET_ARG]: ticket };
     return "ask" in v ? { decision: "force_ask", reason: v.ask, overwrite } : { decision: "allow", reason: v.pass, overwrite };
   } catch (err) {
     return { decision: "deny", reason: `The plugin's check of this call failed (${err instanceof Error ? err.message : String(err)}), so it was stopped.` };
@@ -2275,7 +2275,26 @@ function enabledFullInstallation(root, switches, fullName, workspace = false) {
     return false;
   }
 }
-function installedPlugins(file2, personal, self, env, fullName, onFailure) {
+function startupList(maxAge = 2e3) {
+  let starting = false, held;
+  return {
+    begin() {
+      starting = true;
+    },
+    end() {
+      starting = false;
+      held = void 0;
+    },
+    read(list) {
+      const at = performance.now();
+      if (held && at - held.at < maxAge) return held.rows;
+      const rows = list();
+      held = starting ? { rows, at } : void 0;
+      return rows;
+    }
+  };
+}
+function installedPlugins(file2, personal, self, env, fullName, onFailure, startup) {
   const location = "cannot read the installed plugins directory, so run agy plugin list --json to check the installation.";
   const policyFile = "cannot read the plugin switches in config.json, so open that file and check its plugins object.";
   const listing = "cannot read the plugin inventory, so run agy plugin list --json to check its output.";
@@ -2298,7 +2317,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
     const dirs = [...(env.PATH ?? "").split(delimiter), join9(dirname4(dirname4(config)), ".local", "bin")];
     const cli = dirs.filter((dir) => isAbsolute2(dir) && !inside(installs, dir)).map((dir) => join9(dir, exe)).find((path) => existsSync3(path) && !inside(installs, realpathSync(path)));
     if (!cli) return fail(listing);
-    const rows = JSON.parse(execFileSync3(cli, ["plugin", "list", "--json"], {
+    const list = () => JSON.parse(execFileSync3(cli, ["plugin", "list", "--json"], {
       cwd: config,
       env,
       encoding: "utf8",
@@ -2307,6 +2326,7 @@ function installedPlugins(file2, personal, self, env, fullName, onFailure) {
       killSignal: "SIGKILL",
       maxBuffer: 4 * 1024 * 1024
     }));
+    const rows = startup ? startup.read(list) : list();
     if (!Array.isArray(rows) || !rows.every(object)) return fail(listing);
     const counts = /* @__PURE__ */ new Map();
     for (const row of rows) if (typeof row.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
@@ -2424,6 +2444,7 @@ function savedSettings(file2, family2, keys, env, defaults = {}, unreadable) {
 // polyfills/events/antigravity/src/bundle-kit/view.ts
 function discovery(options, host2) {
   const { family: family2, serverKey } = options;
+  const startup = startupList();
   const keys = [...options.settingsKeys ?? []];
   if (options.pluginsSwitch) keys.push(options.pluginsSwitch);
   const toolNames = [...options.tools.map((tool) => tool.name), "enable"];
@@ -2511,7 +2532,8 @@ function discovery(options, host2) {
       family2.full,
       (why) => {
         inventoryFailure = why;
-      }
+      },
+      startup
     );
     if (inventory?.full || inventory?.ownerDisabled) return;
     if (!personal) return explain(settingsFailure);
@@ -2565,7 +2587,7 @@ function discovery(options, host2) {
   function bundleView(entry, allowAsked, env = process.env, hostPid = process.ppid) {
     return inspect(entry, allowAsked, env, hostPid).view;
   }
-  return { inspect, warn, bundleView, choiceLocation, copySettings, sharedClaims: sharedClaims2 };
+  return { inspect, warn, bundleView, choiceLocation, copySettings, sharedClaims: sharedClaims2, startup };
 }
 function ownerScope(view, copy) {
   return {
@@ -2733,7 +2755,12 @@ function terminalLaunch(command, tty) {
   }
   return true;
 }
+var found;
 function hostProcess() {
+  if (found?.parent !== process.ppid) found = { parent: process.ppid, host: findHost() };
+  return found.host;
+}
+function findHost() {
   let pid = process.ppid;
   let appPid;
   try {
@@ -2817,6 +2844,7 @@ async function start(kit, service, s, inspect, attended) {
   }
   const inFlight = /* @__PURE__ */ new Set();
   async function dispatch(name, args) {
+    kit.startup.end();
     const { view, reasons } = inspect();
     if (!view || closing || !kit.names.includes(name)) return failed(reasons[0] ?? label + " is unavailable.");
     const ownArgs2 = host2.ownArgs(args);
@@ -2865,6 +2893,7 @@ To turn it off, run ${choiceCommand(s.self.entry, "off")}` };
     endAfterList: quiet,
     instructions: service.instructions,
     tools() {
+      setImmediate(kit.startup.end);
       const view = reload();
       if (members(view).length) return options.tools;
       return view && offer(view, attended) ? [enable] : [];
@@ -2969,6 +2998,7 @@ function createBundleKit(options, host2) {
       }
       const appData = join15(dirname8(dirname8(host2.configPath())), "antigravity", "plugin_data");
       const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname8(process.env.PLUGIN_DATA) === appData);
+      kit.startup.begin();
       const { view, reasons } = reload();
       if (view) return start(kit, service, view, reload, parent.attended);
       host2.serve({
@@ -3295,8 +3325,8 @@ var search = async (post, text, endpoints) => {
   const ask = async (endpoint, isReferral) => {
     if (asked.has(endpoint)) return;
     asked.add(endpoint);
-    const found = [];
-    answers.push(found);
+    const found2 = [];
+    answers.push(found2);
     const fromLocal = isPrivateHost2(new URL(endpoint).hostname);
     const call = { endpoint, state: "error" };
     out.registries.push(call);
@@ -3352,7 +3382,7 @@ var search = async (post, text, endpoints) => {
           out.skipped++;
           continue;
         }
-        found.push({
+        found2.push({
           identifier: r.identifier,
           type: CARD_TYPE2,
           ...typeof r.url === "string" ? { url: r.url } : {},

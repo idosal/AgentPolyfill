@@ -3,12 +3,13 @@ import { dirname, join, relative, sep } from 'node:path';
 import { antigravityCopy, familyOff, readList, readSettings } from '../../../core/src/bundle/index.ts';
 import { choice } from './choice.ts';
 import { ownerBase, sharedClaims as claims } from './claims.ts';
-import { installedPlugins, manifestAt } from './inventory.ts';
+import { installedPlugins, manifestAt, startupList } from './inventory.ts';
 import { savedSettings } from './settings.ts';
 import type { Host, Options, OwnerScope } from './types.ts';
 
 export function discovery(options: Options, host: Host) {
     const { family, serverKey } = options;
+    const startup = startupList();
     const keys = [...(options.settingsKeys ?? [])];
     if (options.pluginsSwitch) keys.push(options.pluginsSwitch);
     const toolNames = [...options.tools.map(tool => tool.name), 'enable'];
@@ -87,7 +88,7 @@ export function discovery(options: Options, host: Host) {
         const personal = off ? undefined : host.readConfig(file);
         let inventoryFailure: string | undefined;
         const inventory = installedPlugins(file, personal && 'config' in personal ? personal.config.mcpServers : undefined, owner, env, family.full,
-            why => { inventoryFailure = why; });
+            why => { inventoryFailure = why; }, startup);
         if (inventory?.full || inventory?.ownerDisabled) return;
         if (!personal) return explain(settingsFailure!);
         if ('error' in personal) return explain('cannot confirm personal servers from mcp_config.json, so run agy mcp list to check that file.');
@@ -142,7 +143,7 @@ export function discovery(options: Options, host: Host) {
     function bundleView(entry: string, allowAsked: boolean, env = process.env, hostPid = process.ppid) {
         return inspect(entry, allowAsked, env, hostPid).view;
     }
-    return { inspect, warn, bundleView, choiceLocation, copySettings, sharedClaims };
+    return { inspect, warn, bundleView, choiceLocation, copySettings, sharedClaims, startup };
 }
 export type View = NonNullable<ReturnType<ReturnType<typeof discovery>['bundleView']>>;
 

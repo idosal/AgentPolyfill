@@ -18,7 +18,13 @@ export function terminalLaunch(command: string, tty: string) {
     }
     return true;
 }
+// The kit and the family's own code both ask while a server starts, and each walk runs ps for every ancestor.
+let found: { parent: number; host: ReturnType<typeof findHost> } | undefined;
 export function hostProcess() {
+    if (found?.parent !== process.ppid) found = { parent: process.ppid, host: findHost() };
+    return found.host;
+}
+function findHost() {
     let pid = process.ppid;
     let appPid: number | undefined;
     try {

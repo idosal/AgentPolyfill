@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
@@ -191,6 +191,26 @@ for (const tie of [false, true]) test('Files combines eligible plugins by ' + (t
     } finally { await leader.close(); }
 });
 
+test('a starting server reads the plugin list once, and reads it again for each later list and call', async t => {
+    const w = rig(t), a = w.copy('alpha'), calls = join(w.home, 'calls');
+    writeFileSync(join(w.home, 'bin/agy'), '#!/bin/sh\necho x >> "$HOME/calls"\n/bin/cat "$HOME/rows"\n', { mode: 0o700 });
+    const reads = () => existsSync(calls) ? readFileSync(calls, 'utf8').length / 2 : 0;
+    w.rows(a);
+    w.change(a.entry, 'on');
+    rmSync(calls, { force: true });
+    const server = await client(a, w.env, 'fi');
+    t.after(() => server.close());
+    assert.deepEqual(await server.tools(), ['list_servers']);
+    assert.equal(reads(), 1);
+    // The next list sees a plugin that was turned off right after the first one.
+    w.rows({ ...a, enabled: false });
+    assert.deepEqual(await server.tools(), []);
+    w.rows(a);
+    assert.deepEqual(await server.tools(), ['list_servers']);
+    const before = reads();
+    assert.equal((await server.request('tools/call', { name: 'list_servers', arguments: {} })).isError, true);
+    assert.ok(reads() > before);
+});
 test('a family can bind an operation approval to the owner declarations it showed', async t => {
     const w = rig(t), a = w.copy('alpha'), id = randomUUID();
     w.rows(a);
