@@ -64,7 +64,9 @@ the exact endpoint and query. Session and always cover only that exact query
 to that endpoint; different words ask again. A referral needs a separate
 call and approval; a decline or an unanswerable approval sends no query.
 
-In Muse Code and Grok Bot there is no registry search, so no query is sent.
+In Muse Code and Grok Bot the polyfill has no registry search and sends no
+query. In Grok Bot it names the registries a site lists, and Grok can query
+one itself from the Bot's computer if you ask it to.
 
 :::
 

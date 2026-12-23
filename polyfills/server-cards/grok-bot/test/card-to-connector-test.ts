@@ -22,10 +22,15 @@ before(async () => {
       specVersion: '1.0',
       entries: [
         { identifier: 'urn:air:localhost:tickets', type: 'application/mcp-server-card+json', url: `${o}/tickets.json` },
-        { identifier: 'urn:air:localhost:open', type: 'application/mcp-server-card+json', url: `${o}/open.json` }
+        { identifier: 'urn:air:localhost:open', type: 'application/mcp-server-card+json', url: `${o}/open.json` },
+        { identifier: 'urn:air:localhost:search', displayName: 'Example Search', type: 'application/ai-registry+json', url: o + '/registry' }
       ]
     },
-    '/.well-known/ard.json': { entries: [{ identifier: 'urn:air:localhost:ard-only', type: 'application/mcp-server-card+json', url: o + '/oauth.json' }] },
+    '/.well-known/ard.json': { entries: [
+      { identifier: 'urn:air:localhost:ard-only', type: 'application/mcp-server-card+json', url: o + '/oauth.json' },
+      { identifier: 'urn:air:localhost:search', displayName: 'Example Search', type: 'application/ai-registry+json', url: o + '/registry' },
+      { identifier: 'urn:air:localhost:helper', type: 'application/agent-card+json', url: o + '/helper.json' }
+    ] },
     '/tickets.json': card({
       remotes: [
         {
@@ -135,6 +140,48 @@ describe('card-to-connector', () => {
     assert.equal(r.code, 0, r.out)
     assert.equal(JSON.parse(r.out).connector.url, origin + '/oauth/mcp')
     assert.deepEqual(JSON.parse(r.out).listedIn, [origin + '/.well-known/ard.json'])
+  })
+
+  test('a lookup also names the registries and other entries the site lists, each once, and sends them nothing', async () => {
+    const start = requests.length
+    const registry = `Also listed: 1 search registry: Example Search (urn:air:localhost:search) at ${origin}/registry. This lookup did not search it.`
+    for (const args of [[], ['--server', 'urn:air:localhost:ard-only']]) {
+      const r = await run(origin, '--ard', ...args)
+      assert.equal(r.code, 0, r.out)
+      assert.ok(r.out.includes(registry), r.out)
+      assert.ok(r.out.includes('Also listed, and not MCP servers: entries of type application/agent-card+json.'), r.out)
+    }
+    const json = JSON.parse((await run(origin, '--ard', '--server', 'urn:air:localhost:ard-only', '--json')).out)
+    assert.deepEqual(json.registries, [{ identifier: 'urn:air:localhost:search', url: origin + '/registry', displayName: 'Example Search' }])
+    assert.deepEqual(json.otherTypes, ['application/agent-card+json'])
+    assert.ok(requests.slice(start).every(req => req.method === 'GET' && !req.path?.startsWith('/registry') && req.path !== '/helper.json'))
+    const cards = await run(origin)
+    assert.ok(cards.out.includes(registry), cards.out)
+    assert.doesNotMatch(cards.out, /agent-card/)
+    assert.doesNotMatch((await run(`${origin}/oauth.json`)).out, /Also listed/)
+  })
+
+  test('a directory that lists only a registry is an answer, not a failure', async () => {
+    const entries = [{ identifier: 'urn:air:localhost:search', type: 'application/ai-registry+json', url: '/registry' }]
+    const only = createServer((req, res) => {
+      if (req.url !== '/.well-known/ard.json') return void res.writeHead(404).end()
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ entries }))
+    })
+    await new Promise<void>(r => only.listen(0, '127.0.0.1', r))
+    const o = `http://127.0.0.1:${(only.address() as AddressInfo).port}`
+    try {
+      const r = await run(o, '--ard')
+      assert.equal(r.code, 0, r.out)
+      assert.ok(r.out.includes(`Also listed: 1 search registry: urn:air:localhost:search at ${o}/registry.`), r.out)
+      assert.match(r.out, /No valid Server Card found/)
+      assert.equal((await run(o)).code, 1)
+      entries.push({ identifier: 'urn:air:localhost:gone', type: 'application/mcp-server-card+json', url: '/gone.json' })
+      const broken = await run(o, '--ard')
+      assert.equal(broken.code, 1, broken.out)
+      assert.match(broken.out, /urn:air:localhost:gone[^]*Also listed: 1 search registry/)
+    } finally {
+      only.close()
+    }
   })
 
   test('the answer names the catalog or ARD directory that lists the server', async () => {

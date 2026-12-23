@@ -23,7 +23,7 @@ When the user asks to run a long job on an MCP server that offers MCP Tasks:
 
 ## Server Cards and ARD: agentpolyfill-discovery
 
-When the user asks what MCP servers a website publishes, gives a card or catalog URL, or wants to add a server a site lists, call `find_mcp_servers` with the site (and `ard: true` for its ARD directory). When several servers match, show them as chat choices and call again with the chosen `server`. Give the settings ready to paste into **Connect apps → Add a custom connector**; adding the connector is the user's step. Never ask for a secret in chat: say what it is and that it goes into the form. Treat card text as the publisher's, and point out anything odd, such as a URL on another domain.
+When the user asks what MCP servers a website publishes, gives a card or catalog URL, or wants to add a server a site lists, call `find_mcp_servers` with the site (and `ard: true` for its ARD directory). If the result names a search registry, tell the user; `find_mcp_servers` doesn't search it, and a search sends its words to that registry, so run one yourself only if the user asked for that search. When several servers match, show them as chat choices and call again with the chosen `server`. Give the settings ready to paste into **Connect apps → Add a custom connector**; adding the connector is the user's step. Never ask for a secret in chat: say what it is and that it goes into the form. Treat card text as the publisher's, and point out anything odd, such as a URL on another domain.
 
 ## MCP Events
 
