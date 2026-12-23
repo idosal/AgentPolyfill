@@ -4645,7 +4645,7 @@ test('--source-only notices an import that appears after the first scan and reje
     'other.mjs': "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/files': {} } })" })
   const first = p.run(...sourceArgs)
   assert.match(ok(first), /server uses events \(index\.mjs\)/)
-  assert.match(first.stdout, /server: a module that index\.mjs loads could not be read/)
+  assert.match(first.stdout, /server: it may use more, because its code loads extra\.mjs, which --auto could not read/)
   assert.match(first.stdout, /unknown: the app fills in part of its command/)
   assert.doesNotMatch(first.stdout, /files bundled/)
   ok(p.run('--from', REPO, '--check'))

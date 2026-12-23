@@ -99,7 +99,9 @@ MCP server, the run names the file and leaves the choice to you.
 
 **What it cannot read.** Other languages, compiled programs, JSX and TSX,
 packages installed from a registry, code in another repository, import aliases,
-and anything the server works out when it runs. The run then says which server
+servers started through an `npm run` script, and anything the server works out
+when it runs. An extension that is used only in some cases, such as behind an
+environment variable, is mentioned and not added. The run then says which server
 it is, what is missing, and the command to run next. If it could choose nothing
 at all, it changes nothing and exits 1.
 

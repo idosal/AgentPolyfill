@@ -872,71 +872,88 @@ function sourceParts(tokens) {
 
 const property = (obj, name) => obj === UNKNOWN || (obj?.[UNKNOWN] && !Object.hasOwn(obj, name)) ? UNKNOWN : obj?.[name]
 
-// Judge declarations in any language by the protocol requirements a live
-// answer has to meet. `sure` is false for code that runs only in some cases.
-function sourceEvidence(scan) {
-  function uses(family, sure) {
-    scan.server = true
-    if (!sure) scan.dynamic = true
-    ;(sure ? scan.found : scan.maybe).add(family)
-  }
-  function capabilities(caps, sure = true, legacy = false) {
-    scan.server = true
-    if (!probeObject(caps)) { scan.dynamic = true; return }
+/**
+ * Judge declarations in any language by the protocol requirements a live
+ * answer has to meet. Every claim keeps its place: the function it is made in
+ * and the number of conditions around it there. Whether that function runs is
+ * known only once every module is read.
+ */
+function sourceEvidence(facts) {
+  const claim = (kind, place, what) => { facts.claims.push({ kind, place, what }) }
+  const open = place => claim('open', place)
+  const uses = (family, place) => claim('uses', place, family)
+  function capabilities(caps, place, legacy = false) {
+    claim('server', place)
+    if (!probeObject(caps)) return open(place)
     const extensions = property(caps, 'extensions')
     const tools = property(caps, 'tools')
     if (tools !== undefined) {
-      scan.tools = true
-      if (!probeObject(tools) || property(tools, 'listChanged')) scan.dynamic = true
+      claim('tools', place)
+      if (!probeObject(tools) || property(tools, 'listChanged')) open(place)
     }
-    if (extensions === undefined) return
-    if (!probeObject(extensions) || extensions[UNKNOWN]) scan.dynamic = true
+    if (extensions === undefined) {
+      if (caps[UNKNOWN]) open(place)
+      return
+    }
+    if (!probeObject(extensions) || extensions[UNKNOWN]) open(place)
     for (const family of DETECTABLE) {
       if (family === 'apps' || (legacy && family !== 'skills')) continue
       const declared = property(extensions, 'io.modelcontextprotocol/' + family)
       if (declared === undefined) continue
       if (!validExtension(family, declared, property(caps, 'resources')) ||
-          (family === 'files' && property(declared, 'revision') === UNKNOWN)) scan.dynamic = true
-      else uses(family, sure)
+          (family === 'files' && property(declared, 'revision') === UNKNOWN)) open(place)
+      else uses(family, place)
     }
   }
-  function tool(config, sure = true, app = false) {
-    scan.server = scan.listed = true
+  function tool(config, place, app = false) {
+    claim('listed', place)
     const meta = property(config, '_meta')
     const ui = property(meta, 'ui')
     const visibility = property(ui, 'visibility')
     const uri = property(ui, 'resourceUri') ?? property(meta, 'ui/resourceUri')
     if (!probeObject(config) || [meta, ui, visibility].includes(UNKNOWN) || (uri === UNKNOWN && !app) ||
-        (Array.isArray(visibility) && visibility.includes(UNKNOWN))) {
-      scan.dynamic = true
-      return
-    }
+        (Array.isArray(visibility) && visibility.includes(UNKNOWN))) return open(place)
     // The call that registers an app tool already says there is a view behind an address made at run time.
-    if (appResource(uri === UNKNOWN ? 'ui://' : uri, visibility)) uses('apps', sure)
-    else if (app && uri === undefined) scan.dynamic = true
+    if (appResource(uri === UNKNOWN ? 'ui://' : uri, visibility)) uses('apps', place)
+    else if (app && uri === undefined) open(place)
   }
-  function response(method, result, sure = true) {
-    scan.server = true
+  function response(method, result, place) {
+    claim('server', place)
     if (method === 'tools/list') {
       const tools = property(result, 'tools')
-      if (!Array.isArray(tools) || property(result, 'nextCursor') !== undefined) scan.dynamic = true
-      else {
-        scan.listed = true
-        for (const entry of tools) tool(entry, sure)
-      }
+      if (!Array.isArray(tools) || property(result, 'nextCursor') !== undefined) return open(place)
+      claim('listed', place)
+      for (const entry of tools) tool(entry, place)
       return
     }
     const legacy = method === 'initialize'
     const versions = property(result, 'supportedVersions')
-    if (!legacy && (!Array.isArray(versions) || !versions.includes('2026-07-28'))) scan.dynamic = true
-    else capabilities(property(result, 'capabilities'), sure, legacy)
+    if (!legacy && (!Array.isArray(versions) || !versions.includes('2026-07-28'))) open(place)
+    else capabilities(property(result, 'capabilities'), place, legacy)
   }
-  return { uses, capabilities, tool, response }
+  /** Text that names an extension. Alone it only shows that there may be more than the rules above found. */
+  function text(value, place) {
+    if (typeof value !== 'string') return
+    const id = /^io\.modelcontextprotocol\/(\w+)/.exec(value)?.[1]
+    const family = value.startsWith('ui://') || value === 'ui/resourceUri' || id === 'ui' ? 'apps' : DETECTABLE.find(name => name !== 'apps' && name === id)
+    if (family) claim('names', place, family)
+  }
+  return { claim, open, uses, capabilities, tool, response, text }
 }
 
 const CATALOG_METHODS = new Set(['server/discover', 'tools/list', 'initialize'])
-// Handing the server to one of these starts it. It adds nothing to what the server supports.
-const SERVES = /transport|serve|listen|connect|handler|response|start|run|main/i
+/** Whether a call that is given the server only runs it, going by the call's name. Any other call can add to it. */
+function onlyRuns(name) {
+  const words = String(name).replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase().split('_').filter(Boolean)
+  if (/^(?:wrap|with|instrument).*sentry/i.test(name)) return true
+  return !words.some(word => /^(?:apps?|events?|files?|skills?|tasks?|tools?|ui|views?|extensions?|plugins?|features?|add|register|install|enable|extend|apply|use|with|setup|mount|attach)$/.test(word)) &&
+    (/^(?:serve|start|run|connect|listen|close|stop|shutdown|handle|log|main)/.test(words[0]) || /^(?:transport|handler|http|stdio|sse|response|fetch)$/.test(words.at(-1)))
+}
+/** Whether any call here starts a server. */
+const startsServer = tokens => tokens.some((token, i) => token?.open ? startsServer(token.items) :
+  typeof token === 'string' && tokens[i + 1]?.open === '(' && /^(?:connect|serve|listen|run|start)/.test(token))
+/** Methods that keep a value and do nothing to it. */
+const KEEPS = new Set(['set', 'push', 'add', 'append', 'delete', 'has', 'unshift', 'resolve', 'update'])
 
 function jsTokens(text) {
   const words = /\s+|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w$]+|\.\.\.|===?|=>|&&|\|\||\?\?|./gy
@@ -980,9 +997,11 @@ function jsTokens(text) {
         tokens.push(!known ? { literal: UNKNOWN } : parts.length === 1 ? { literal: parts[0] } : { literal: UNKNOWN, parts })
       } else if (word === '/') {
         if (text[at] === '*') throw Error('Unterminated comment')
-        const previous = tokens.at(-1)
-        const pattern = previous === undefined || (previous.open === '{' && first) || (typeof previous === 'string' &&
-          /^(?:(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await|yield|instanceof)$|[^\w$])/.test(previous))
+        const previous = tokens.at(-1), before = tokens.at(-2)
+        // After n++ a slash divides. After if (...) it starts a pattern.
+        const counted = ['+', '-'].includes(previous) && before === previous && (tokens.at(-3)?.open || /^[\w$]/.test(tokens.at(-3)))
+        const pattern = previous === undefined || (previous.open === '{' && first) || (previous.open === '(' && ['if', 'while', 'for'].includes(before)) ||
+          (typeof previous === 'string' && !counted && /^(?:(?:return|typeof|case|in|of|delete|void|throw|new|else|do|await|yield|instanceof)$|[^\w$])/.test(previous))
         let end = at, bracket = false
         while (pattern && end < text.length && text[end] !== '\n' && (bracket || text[end] !== '/')) {
           if (text[end] === '\\') end++
@@ -1013,24 +1032,54 @@ function jsJoins(before, after) {
     after?.open === '(' || after?.open === '['
 }
 
-/**
- * Read one JavaScript or TypeScript module. `load` returns the exports of a
- * module it names, and `base` counts the conditions the module is loaded under.
- */
-function jsModule(text, load, scan, base) {
-  const say = sourceEvidence(scan)
-  const exports = new Map()
-  const appCalls = new Set(['registerAppTool'])
-  const constructors = new Set(['Server', 'McpServer', 'FastMCP'])
-  // Each server's name, with the number of conditions it was created under.
-  const servers = new Map([['mcp', base], ['server', base]])
-  const outside = new Set()
-  const functions = new Map()
-  let budget = 400000
+const isName = token => typeof token === 'string' && /^[A-Za-z_$]/.test(token)
+/** Names whose value is changed after they get it, such as TOOLS in TOOLS.push(...). */
+function jsChanged(body, out = new Set()) {
+  body.forEach((token, i) => {
+    if (token?.open) return void jsChanged(token.items, out)
+    if (!isName(token) || body[i - 1] === '.') return
+    let at = i + 1, last
+    while ((body[at] === '.' && isName(body[at + 1])) || body[at]?.open === '[') {
+      last = body[at] === '.' ? body[at + 1] : undefined
+      at += body[at] === '.' ? 2 : 1
+    }
+    if (at > i + 1 && (body[at] === '=' || (body[at]?.open === '(' && ['push', 'unshift', 'splice'].includes(last)))) out.add(token)
+    if (token === 'Object' && ['assign', 'defineProperty'].includes(last) && isName(body[at]?.items?.[0])) out.add(body[at].items[0])
+  })
+  return out
+}
 
+/**
+ * Read one JavaScript or TypeScript module into its facts. `load` returns the
+ * facts of a module it names. A place in the code counts the conditions
+ * around it, up to the function that holds it.
+ */
+function jsModule(text, facts, load) {
+  const say = sourceEvidence(facts)
+  const { names: exports, units: offers, constructors, servers } = facts
+  const appCalls = new Set(['registerAppTool']), appResources = new Set(['registerAppResource'])
+  for (const name of ['Server', 'McpServer', 'FastMCP']) constructors.add(name)
+  // Each server's name, with the place it is made. These two are what authors call one they are given.
+  for (const name of ['mcp', 'server']) servers.set(name, undefined)
+  // The packages that names come from, and the calls that made other names.
+  const outside = new Map(), makers = new Map()
+  const functions = new Map()
+  // The stretches of a block that belong to a function or class of their own, and the names that only declare something.
+  const ranges = new Map(), declared = new Map(), lists = new Set()
+  const tokens = jsTokens(text)
+  const changed = jsChanged(tokens)
+  let budget = 400000, subclass = false
+
+  const inner = (parent, names = []) => ({ vars: new Map(names.map(name => [name, UNKNOWN])), units: new Map(), parent })
   function lookup(name, scope) {
     for (let at = scope; at; at = at.parent) if (at.vars.has(name)) return at.vars.get(name)
     return UNKNOWN
+  }
+  function unitOf(name, scope) {
+    for (let at = scope; at; at = at.parent) {
+      if (at.units.has(name)) return at.units.get(name)
+      if (at.vars.has(name)) return
+    }
   }
   // Resolve only data. Calls, templates with unknown parts and conditional
   // values never become literal evidence.
@@ -1081,9 +1130,9 @@ function jsModule(text, load, scan, base) {
           continue
         }
         // { ...(modern && fields) } can change only the fields it names.
-        const inner = part.length === 2 && part[1]?.open === '(' ? part[1].items : part.slice(1)
-        const and = inner.lastIndexOf('&&')
-        const some = and === -1 || inner.some(token => ['?', '||', '??', ','].includes(token)) ? undefined : value(inner.slice(and + 1), scope)
+        const group = part.length === 2 && part[1]?.open === '(' ? part[1].items : part.slice(1)
+        const and = group.lastIndexOf('&&')
+        const some = and === -1 || group.some(token => ['?', '||', '??', ','].includes(token)) ? undefined : value(group.slice(and + 1), scope)
         if (probeObject(some) && !some[UNKNOWN]) {
           budget -= Object.keys(some).length
           for (const [name, item] of Object.entries(some)) if (!Object.hasOwn(obj, name) || obj[name] !== item) obj[name] = UNKNOWN
@@ -1127,23 +1176,40 @@ function jsModule(text, load, scan, base) {
     [part[0] === '...' ? part[1] : part[0]]).filter(name => typeof name === 'string') : []
 
   const imported = spec => typeof spec === 'string' && spec.startsWith('.')
-  function bindImport(body, i, scope, cond) {
+  // '@/views' and '#views' name the author's own modules through settings that are not read.
+  const alias = spec => typeof spec === 'string' && /^(?:[#~]|@\/)/.test(spec)
+  const everything = from => Object.assign(Object.create(null), Object.fromEntries(from.names))
+  function follow(spec, place) {
+    const from = load(spec, place)
+    if (from) place.unit.refs.push({ at: place.at, load: from })
+    return from
+  }
+  /** The module that require('./x') or import('./x') gives. */
+  const moduleCall = expr => expr.length === 2 && ['require', 'import'].includes(expr[0]) ? expr[1].items?.[0]?.literal : undefined
+
+  function bindImport(body, i, scope, place) {
     let j = i + 1
     while (j < body.length && j < i + 60 && body[j]?.literal === undefined && body[j] !== ';') j++
     const spec = body[j]?.literal
     if (typeof spec !== 'string' || (body[i + 1] === 'type' && body[i + 2] !== 'from' && body[i + 2] !== ',')) return
     const names = sourceParts(body.slice(i + 1, body[j - 1] === 'from' ? j - 1 : j)).flatMap(part =>
       part[0]?.open === '{' ? pattern(part[0], 'as') : part[0] === '*' ? [['*', part[2]]] : [['default', part[0]]])
-    const from = imported(spec) ? load(spec, cond) : undefined
+    const from = imported(spec) ? follow(spec, place) : undefined
+    if (alias(spec)) say.claim('lost', place, spec)
     for (const [name, local] of names) {
       if (typeof local !== 'string') continue
-      if (from) scope.vars.set(local, name === '*' ? Object.assign(Object.create(null), Object.fromEntries(from)) : from.get(name) ?? UNKNOWN)
-      else {
+      if (from) {
+        scope.vars.set(local, changed.has(local) ? UNKNOWN : name === '*' ? everything(from) : from.names.get(name) ?? UNKNOWN)
+        scope.units.set(local, { facts: from, name })
+        if (from.constructors.has(name)) constructors.add(local)
+        if (from.servers.has(name)) servers.set(local, undefined)
+      } else {
         scope.vars.set(local, UNKNOWN)
-        outside.add(local)
+        if (!imported(spec)) outside.set(local, spec)
       }
       if (/^@modelcontextprotocol\/ext-apps(?:\/|$)/.test(spec)) {
         if (name === 'registerAppTool') appCalls.add(local)
+        if (name === 'registerAppResource') appResources.add(local)
         if (name === 'RESOURCE_URI_META_KEY') scope.vars.set(local, 'ui/resourceUri')
       }
       if (['Server', 'McpServer', 'FastMCP'].includes(name)) {
@@ -1153,27 +1219,90 @@ function jsModule(text, load, scan, base) {
     }
   }
 
-  /** Give a block's own names their values before reading what is nested in it. */
-  function bind(body, scope, cond) {
+  /** A stretch of a block that runs only when its name is used. */
+  function unitIn(body, from, to, name) {
+    const unit = { facts, refs: [] }
+    facts.all.push(unit)
+    if (!ranges.has(body)) ranges.set(body, [])
+    ranges.get(body).push({ from, to, unit })
+    declares(body, name)
+    return unit
+  }
+  function declares(body, at) {
+    if (!declared.has(body)) declared.set(body, new Set())
+    declared.get(body).add(at)
+  }
+  /** The braces of the function or class that starts at one token. */
+  function braces(body, i) {
+    for (let j = i + 1; j < Math.min(body.length, i + 60); j++) {
+      if (body[j] === ';') return -1
+      if (body[j]?.open !== '{') continue
+      if (body[i] === 'class' ? !['>', ','].includes(body[j + 1]) : jsBlock(body, j).kind === 'function') return j
+    }
+    return -1
+  }
+  /** Whether an expression is a function or a class, which does nothing until it is used. */
+  const deferred = expr => expr.includes('=>') || ['function', 'class'].includes(expr[0] === 'async' ? expr[1] : expr[0])
+
+  /** Give a block's own names their values before reading what is nested in it. A handler's block is read once more for its answers alone. */
+  function bind(body, scope, place, again = false) {
     const late = []
+    const offer = (name, unit) => { if (unit) offers.set(name, unit) }
     for (let i = 0; i < body.length; i++) {
       const word = body[i], next = body[i + 1]
       if (typeof word !== 'string' || body[i - 1] === '.') continue
-      if (word === 'import' && next?.open !== '(' && next !== '.') bindImport(body, i, scope, cond)
+      const shared = body[i - 1] === 'export' || (['async', 'default', 'abstract'].includes(body[i - 1]) && [body[i - 2], body[i - 3]].includes('export'))
+      if (word === 'import' && next?.open !== '(' && next !== '.') { if (!again) bindImport(body, i, scope, place) }
       else if (word === 'export' && next?.open === '{') {
         const spec = body[i + 2] === 'from' ? body[i + 3]?.literal : undefined
         late.push([pattern(next, 'as'), spec])
-      } else if (word === 'export' && next === '*' && imported(body[i + 3]?.literal)) late.push([undefined, body[i + 3].literal])
-      else if (word === 'export' && next === 'default') exports.set('default', value(body.slice(i + 2, end(body, i + 2)), scope))
-      else if ((word === 'module' && next === '.' && body[i + 2] === 'exports' && body[i + 3] === '=') || (word === 'exports' && next === '.' && body[i + 3] === '=')) {
-        const data = value(body.slice(i + 4, end(body, i + 4)), scope)
+      } else if (word === 'export' && next === '*') {
+        const spec = body.slice(i + 2, i + 5).find(token => token?.literal !== undefined)?.literal
+        late.push([body[i + 2] === 'as' ? [['*', body[i + 3]]] : undefined, spec])
+      } else if (word === 'export' && next === 'default') {
+        const stop = end(body, i + 2)
+        const expr = body.slice(i + 2, stop)
+        exports.set('default', value(expr, scope))
+        if (expr.length === 1 && isName(expr[0])) {
+          declares(body, i + 2)
+          late.push([[[expr[0], 'default']]])
+        } else if (deferred(expr) && !again) {
+          const heading = expr[0] === 'async' ? i + 3 : i + 2
+          const close = ['function', 'class'].includes(body[heading]) ? braces(body, heading) : -1
+          if (!isName(body[heading + 1]) || body[heading + 1] === 'extends' || close === -1) offer('default', unitIn(body, i + 2, close === -1 ? stop : close + 1, -1))
+        }
+      } else if ((word === 'module' && next === '.' && body[i + 2] === 'exports' && body[i + 3] === '=') || (word === 'exports' && next === '.' && body[i + 3] === '=')) {
+        const stop = end(body, i + 4)
+        const expr = body.slice(i + 4, stop)
+        const data = value(expr, scope)
         if (word === 'exports') exports.set(body[i + 2], data)
         else if (probeObject(data)) for (const [name, item] of Object.entries(data)) exports.set(name, item)
-      } else if (['function', 'class'].includes(word) && typeof next === 'string') {
-        const name = next === '*' ? body[i + 2] : next
+        if (again) continue
+        const name = word === 'exports' ? body[i + 2] : 'default'
+        if (expr.length === 1 && isName(expr[0])) {
+          declares(body, i + 4)
+          late.push([[[expr[0], name]]])
+        } else if (expr.length === 1 && expr[0]?.open === '{') {
+          lists.add(expr[0].items)
+          late.push([sourceParts(expr[0].items).filter(part => isName(part[0]) && (part.length === 1 || part.length === 3 && part[1] === ':' && isName(part[2]))).map(part => [part.at(-1), part[0]])])
+        } else if (deferred(expr)) offer(name, unitIn(body, i + 4, stop, -1))
+      } else if (['function', 'class'].includes(word) && isName(next === '*' ? body[i + 2] : next) && next !== 'extends') {
+        const at = next === '*' ? i + 2 : i + 1
+        const name = body[at]
         scope.vars.set(name, UNKNOWN)
-        const block = body.slice(i, i + 60).find((token, j) => token?.open === '{' && jsBlock(body, i + j).kind === 'function')
-        if (word === 'function' && block) functions.set(name, block)
+        const close = braces(body, i)
+        if (close === -1) continue
+        if (word === 'function') functions.set(name, body[close])
+        const parent = word === 'class' && body.slice(at, close).includes('extends') ? body.slice(at, close).filter((token, j, all) => isName(token) && j > all.indexOf('extends')) : []
+        if (parent.some(name => constructors.has(name))) {
+          constructors.add(name)
+          subclass = true
+        }
+        if (again) continue
+        const unit = unitIn(body, i, close + 1, at)
+        scope.units.set(name, unit)
+        if (shared) offer(name, unit)
+        if (body[i - 1] === 'default' || body[i - 2] === 'default') offer('default', unit)
       } else if (['const', 'let', 'var'].includes(word) && (typeof next === 'string' && /^[\w$]/.test(next) && next !== 'as' || next?.open)) {
         for (let at = i + 1; at < body.length;) {
           let equals = at + 1
@@ -1184,21 +1313,35 @@ function jsModule(text, load, scan, base) {
           const stop = has ? end(body, equals + 1) : equals
           const expr = has ? body.slice(equals + 1, stop) : []
           const name = body[at]
+          const call = expr[0] === 'await' ? expr.slice(1) : expr
+          const spec = moduleCall(call)
+          const from = imported(spec) ? load(spec) : undefined
           if (name?.open === '{') {
-            const call = expr[0] === 'await' ? expr.slice(1) : expr
-            const spec = call.length === 2 && ['require', 'import'].includes(call[0]) ? call[1].items?.[0]?.literal : undefined
-            const from = imported(spec) ? load(spec, cond) : undefined
             for (const [key, local] of pattern(name, ':')) {
               if (typeof local !== 'string') continue
-              scope.vars.set(local, from?.get(key) ?? UNKNOWN)
-              if (typeof spec === 'string' && !from) outside.add(local)
+              scope.vars.set(local, from?.names.get(key) ?? UNKNOWN)
+              if (from) {
+                scope.units.set(local, { facts: from, name: key })
+                if (from.servers.has(key)) servers.set(local, undefined)
+              } else if (typeof spec === 'string') outside.set(local, spec)
+              else madeBy(local, call)
+              if (typeof spec === 'string' && ['registerAppTool', 'registerAppResource'].includes(key)) (key === 'registerAppTool' ? appCalls : appResources).add(local)
             }
-          } else if (typeof name === 'string') {
-            const v = word === 'const' && has ? value(expr, scope) : UNKNOWN
+          } else if (isName(name)) {
+            const v = from ? everything(from) : word === 'const' && has && !changed.has(name) ? value(expr, scope) : UNKNOWN
             scope.vars.set(name, v)
-            if (body[i - 1] === 'export') exports.set(name, v)
+            if (shared) exports.set(name, v)
             const arrow = expr.indexOf('=>')
             if (arrow !== -1 && expr[arrow + 1]?.open === '{') functions.set(name, expr[arrow + 1])
+            if (from) scope.units.set(name, { facts: from, name: '*' })
+            else if (typeof spec === 'string') outside.set(name, spec)
+            else if (deferred(expr)) {
+              if (!again) {
+                const unit = unitIn(body, equals + 1, stop, at)
+                scope.units.set(name, unit)
+                if (shared) offer(name, unit)
+              }
+            } else madeBy(name, call)
           }
           if (body[stop] !== ',') break
           at = stop + 1
@@ -1206,10 +1349,38 @@ function jsModule(text, load, scan, base) {
       }
     }
     for (const [names, spec] of late) {
-      const from = imported(spec) ? load(spec, cond) : undefined
-      if (!names) for (const [name, item] of from ?? []) { if (name !== 'default' && !exports.has(name)) exports.set(name, item) }
-      else for (const [name, alias] of names) exports.set(alias, (spec === undefined ? lookup(name, scope) : from?.get(name)) ?? UNKNOWN)
+      const from = imported(spec) ? again ? load(spec) : follow(spec, place) : undefined
+      if (alias(spec) && !again) say.claim('lost', place, spec)
+      if (!names) {
+        if (from) facts.stars.push(from)
+        for (const [name, item] of from?.names ?? []) { if (name !== 'default' && !exports.has(name)) exports.set(name, item) }
+      } else {
+        for (const [name, other] of names) {
+          exports.set(other, (spec === undefined ? lookup(name, scope) : from?.names.get(name)) ?? UNKNOWN)
+          if (servers.get(name) && spec === undefined) servers.set(other, servers.get(name))
+          if (!again) offer(other, spec === undefined ? unitOf(name, scope) : from && { facts: from, name })
+        }
+      }
     }
+  }
+
+  /** Note the call that made a name's value. */
+  function madeBy(name, expr) {
+    const call = expr[0] === 'new' ? expr.slice(1) : expr
+    const group = call.findIndex(token => token?.open === '(')
+    if (group > 0 && isName(call[0])) makers.set(name, { root: call[0], name: call.slice(0, group).findLast(isName), listens: call.includes('listen') })
+  }
+  /** Whose code a name comes from: the author's own ('here'), a package, a web server that is not an MCP one, or not known. */
+  function origin(name, scope, depth = 0) {
+    if (name === undefined || depth > 5) return
+    if (unitOf(name, scope)) return 'here'
+    const made = makers.get(name)
+    if (made?.listens) return 'web'
+    const spec = outside.get(name)
+    if (spec !== undefined) return /^(?:node:)?(?:https?|http2|net|tls)$|^(?:express|hono|fastify|koa|polka|ws)(?:\/|$)/.test(spec) ? 'web' : 'package'
+    if (made && ['Bun', 'Deno'].includes(made.root)) return 'web'
+    if (made && (constructors.has(made.name) || onlyRuns(made.name))) return
+    return made && made.root !== name ? origin(made.root, scope, depth + 1) : undefined
   }
 
   /** The literal a handler answers with, also through a call such as done({ ... }). Undefined for an error. */
@@ -1217,8 +1388,8 @@ function jsModule(text, load, scan, base) {
     let result = value(expr, scope)
     if (!probeObject(result) && expr.at(-1)?.open === '(') {
       for (const part of sourceParts(expr.at(-1).items)) {
-        const inner = part.length > 1 && part.at(-1)?.open === '(' ? answer(part, scope) : value(part, scope)
-        if (probeObject(inner)) result = inner
+        const given = part.length > 1 && part.at(-1)?.open === '(' ? answer(part, scope) : value(part, scope)
+        if (probeObject(given)) result = given
       }
     }
     if (!probeObject(result)) return UNKNOWN
@@ -1247,13 +1418,14 @@ function jsModule(text, load, scan, base) {
     return out
   }
   function block(body, parent, out = [], sure = true) {
-    const scope = { vars: new Map(), parent }
-    bind(body, scope, base)
+    const scope = inner(parent)
+    bind(body, scope, undefined, true)
     return results(body, 0, body.length, scope, out, sure)
   }
-  function respond(method, answers) {
-    if (!answers.length) scan.dynamic = true
-    for (const [result, sure] of answers) if (result !== undefined) say.response(method, result, sure)
+  // An answer counts whenever its handler is part of the server.
+  function respond(method, answers, unit) {
+    if (!answers.length) say.open({ unit, sure: true })
+    for (const [result, sure] of answers) if (result !== undefined) say.response(method, result, { unit, sure })
   }
   /** What a function given as a value answers with. */
   function returned(expr, scope) {
@@ -1271,51 +1443,145 @@ function jsModule(text, load, scan, base) {
     return schema ? { ListTools: 'tools/list', Initialize: 'initialize', Discover: 'server/discover', ServerDiscover: 'server/discover' }[schema] ?? '' : property(value(expr, scope), 'method')
   }
 
-  function visit(body, parent, cond, names = []) {
-    const scope = { vars: new Map(names.map(name => [name, UNKNOWN])), parent }
-    bind(body, scope, cond)
+  /** Where the arguments of a call are, also after types as in new Server<Request>(...). */
+  function argumentsAt(body, i) {
+    if (body[i + 1]?.open === '(') return i + 1
+    if (body[i + 1] !== '<') return -1
+    for (let j = i + 1, depth = 0; j < Math.min(body.length, i + 60); j++) {
+      depth += body[j] === '<' ? 1 : body[j] === '>' ? -1 : 0
+      if (!depth) return body[j + 1]?.open === '(' ? j + 1 : -1
+    }
+    return -1
+  }
+  /** The name something is called on, as in server?.registerTool or this.server!.registerTool. */
+  function receiverOf(body, i) {
+    let at = i - 2
+    while (['?', '!'].includes(body[at])) at--
+    return body[at]
+  }
+  /** The call that a pair of parentheses belongs to. Undefined when they group something or list parameters. */
+  function callOf(body, i) {
+    let at = i - 1
+    if (body[at] === '>') {
+      for (let depth = 0; at >= 0; at--) {
+        depth += body[at] === '>' ? 1 : body[at] === '<' ? -1 : 0
+        if (!depth) break
+      }
+      at--
+    }
+    if (body[at]?.open === '(' || body[at]?.open === '[') return {}
+    if (!isName(body[at]) || ['if', 'while', 'for', 'switch', 'catch', 'with', 'return', 'await', 'typeof', 'case', 'async', 'function', 'in', 'of', 'else', 'yield', 'void'].includes(body[at]) && body[at - 1] !== '.') return
+    if (body[i + 1]?.open === '{' || body[at - 1] === 'function' || body[at - 2] === 'function') return
+    const name = body[at]
+    let steps = 0
+    while (body[at - 1] === '.') {
+      at -= 2
+      while (['?', '!'].includes(body[at])) at--
+      while (body[at]?.open) at--
+      if (body[at + 1]?.open && !isName(body[at])) return { name, member: true }
+      steps++
+    }
+    return { name, root: body[at], member: steps > 0, near: steps < 2 }
+  }
+  /** Whether a call that is given the server leaves what it supports as it is, or is the author's own code, which is read. */
+  function harmless({ name, root, member, near }, scope) {
+    if (name === undefined) return false
+    if (constructors.has(name) || onlyRuns(name) || appCalls.has(name) || appResources.has(name) || ['console', 'JSON', 'super'].includes(root)) return true
+    const from = origin(root, scope)
+    if (from === 'package') return false
+    return from !== undefined || (root === 'this' && near) || (member && KEEPS.has(name))
+  }
+  const isServer = name => servers.has(name)
+  /** Whether a name here is the server itself, on its way into a call. */
+  function passes(body, i, scope) {
+    const name = body[i], next = body[i + 1]
+    const on = body[i - 1] === '.' ? receiverOf(body, i) : undefined
+    if (!isServer(name) || (on !== undefined && on !== 'this' && !(name === 'server' && isServer(on)))) return false
+    if (['.', '=', ':', '=>'].includes(next) || next?.open || (['?', '!'].includes(next) && body[i + 2] === '.')) return false
+    return servers.get(name) !== undefined || origin(name, scope) !== 'web'
+  }
+
+  function visit(body, parent, { unit, cond = 0, names = [], call }) {
+    const scope = inner(parent, names)
+    bind(body, scope, { unit, at: cond })
+    const own = ranges.get(body)?.sort((a, b) => a.from - b.from) ?? []
+    let part = 0
     // `some` marks the rest of a statement that runs only in some cases, and `hold` where the one after a bare `if` starts.
     let some = false, hold = -1
+    // What follows a return in only some cases runs in the others, unless the server itself starts there.
+    let early = 0, leaving = false, left = false
+    const leaves = i => { left = true; if (!startsServer(body.slice(i))) leaving = true }
     for (let i = 0; i < body.length; i++) {
       const word = body[i], next = body[i + 1]
+      const fresh = starts(body, i)
+      if (leaving && (body[i - 1] === ';' || body[i - 1]?.open === '{' || fresh)) { early = 1; leaving = false }
       if (i === hold) some = true
-      else if ([';', ',', '=', 'return', '=>'].includes(word) || starts(body, i)) some = false
+      else if ([';', ',', '=', 'return', '=>'].includes(word) || fresh) some = false
+      if (word === 'return' && i === hold) leaves(i + 1)
+      else if (word === 'return') left = true
       if (['&&', '||', '??'].includes(word) || (word === '?' && next !== '.' && next !== ':')) some = true
-      const here = cond + (some ? 1 : 0)
+      while (part < own.length && own[part].to <= i) part++
+      const range = own[part]?.from <= i ? own[part] : undefined
+      const holder = range?.unit ?? unit
+      const here = (range ? 0 : cond + early) + (some ? 1 : 0)
+      const place = { unit: holder, at: here }
       if (['if', 'while', 'for'].includes(word)) {
         const after = i + (next === 'await' ? 3 : 2)
         if (body[after - 1]?.open === '(' && body[after]?.open !== '{') hold = after
       } else if (word === 'else' && next !== 'if' && next?.open !== '{') hold = i + 1
 
+      // Lists of names to import and export say nothing about what is used.
+      if (word === 'import' && next?.open !== '(' && next !== '.') {
+        while (i + 1 < body.length && body[i]?.literal === undefined && body[i] !== ';') i++
+        continue
+      }
+      if (word === 'export' && (next?.open === '{' || next === '*')) {
+        i++
+        if (next === '*' || body[i + 1] === 'from') while (i + 1 < body.length && body[i]?.literal === undefined && body[i] !== ';') i++
+        continue
+      }
+      if (word?.literal !== undefined) {
+        say.text(word.parts?.[0] ?? word.literal, { unit: holder, sure: true })
+        word.parts?.forEach((inside, j) => { if (j % 2) visit(inside, scope, { unit: holder, cond: here }) })
+        continue
+      }
       if (word?.open === '{') {
         const { kind, params } = jsBlock(body, i)
-        for (const part of params ? sourceParts(params.items) : []) {
-          const colon = part.indexOf(':')
-          if (colon > 0 && constructors.has(part.at(-1))) servers.set(part[0], here)
+        for (const param of params ? sourceParts(params.items) : []) {
+          const colon = param.indexOf(':')
+          if (colon > 0 && constructors.has(param.at(-1))) servers.set(param[0], undefined)
         }
-        visit(word.items, scope, here + (kind === 'condition' ? 1 : 0), kind === 'function' ? parameters(params) : [])
-        if (body[i - 2] === 'switch' && body[i - 1]?.items?.at(-1) === 'method') dispatch(word.items, scope)
+        const returns = visit(word.items, scope, { unit: holder, cond: here + (kind === 'condition' ? 1 : 0), names: kind === 'function' ? parameters(params) : [], call: kind === 'plain' ? call : undefined })
+        if (returns && !range && ['condition', 'plain'].includes(kind)) leaves(i + 1)
+        if (body[i - 2] === 'switch' && body[i - 1]?.items?.at(-1) === 'method') dispatch(word.items, scope, holder)
         // A table of handlers has a method's name for each key.
         for (let j = 0; j < word.items.length; j++) {
           const method = known(word.items[j])
           if (!method) continue
           if (word.items[j + 1] === ':') {
             const handler = word.items.slice(j + 2, end(word.items, j + 2))
-            if (handler.includes('=>') || handler.includes('function')) respond(method, returned(handler, scope))
-          } else if (word.items[j + 1]?.open === '(' && word.items[j + 2]?.open === '{') respond(method, block(word.items[j + 2].items, scope))
+            if (handler.includes('=>') || handler.includes('function')) respond(method, returned(handler, scope), holder)
+          } else if (word.items[j + 1]?.open === '(' && word.items[j + 2]?.open === '{') respond(method, block(word.items[j + 2].items, scope), holder)
         }
         continue
       }
       if (word?.open) {
-        visit(word.items, scope, here)
+        const outer = word.open !== '(' ? call : next === '=>' ? undefined : callOf(body, i) ?? (isName(body[i - 1]) ? undefined : call)
+        visit(word.items, scope, { unit: holder, cond: here, call: outer })
         continue
       }
+      if (!isName(word)) continue
+      if (body[i - 1] !== '.' && !declared.get(body)?.has(i) && !(lists.has(body) && [undefined, ',', ':'].includes(body[i - 1]) && [undefined, ','].includes(next))) {
+        const used = unitOf(word, scope)
+        if (used?.name === '*') holder.refs.push({ at: here, facts: used.facts, name: next === '.' && isName(body[i + 2]) ? body[i + 2] : '*' })
+        else if (used) holder.refs.push(used.refs ? { at: here, unit: used } : { at: here, facts: used.facts, name: used.name })
+      }
+      if (word === 'resourceUri') say.claim('names', { unit: holder, sure: true }, 'apps')
+      if (call && passes(body, i, scope) && !harmless(call, scope)) say.open(place)
       // A literal declaration followed by mutation is only partial evidence.
       if (['extensions', 'capabilities', 'tools'].includes(word) &&
           (body[i - 1] === '.' && next === '=' || next?.open === '[' && body[i + 2] === '=' ||
-            next === '.' && (body[i + 3] === '=' || ['push', 'splice'].includes(body[i + 2])))) {
-        scan.dynamic = true
-      }
+            next === '.' && (body[i + 3] === '=' || ['push', 'splice'].includes(body[i + 2])))) say.open(place)
       if (word === 'if' && next?.open === '(') {
         const test = next.items
         const method = ['===', '=='].includes(test.at(-2)) && test.at(-3) === 'method' ? known(test.at(-1)) :
@@ -1323,55 +1589,85 @@ function jsModule(text, load, scan, base) {
         const then = body[i + 2]?.open === '{' ? body[i + 2].items : body.slice(i + 2, end(body, i + 2))
         // A branch that neither calls nor returns anything, such as era = 'legacy', gives no answer.
         const answers = then.some(token => token === 'return' || token?.open)
-        if (method && answers && test.some(token => ['&&', '||', '?'].includes(token))) scan.dynamic = true
-        else if (method && answers) respond(method, body[i + 2]?.open === '{' ? block(then, scope) : results(body, i + 2, end(body, i + 2), scope))
+        if (method && answers && test.some(token => ['&&', '||', '?'].includes(token))) say.open(place)
+        else if (method && answers) respond(method, body[i + 2]?.open === '{' ? block(then, scope) : results(body, i + 2, end(body, i + 2), scope), holder)
       }
-      if (next?.open !== '(') continue
-      const args = sourceParts(next.items)
+      const registers = ['registerCapabilities', 'registerTool'].includes(word)
+      const at = argumentsAt(body, i)
+      if (at === -1) {
+        // server.registerTool.bind(server) and const { registerTool } = server add tools this does not follow.
+        if (registers && (body[i - 1] === '.' || lookup(word, scope) === UNKNOWN && !unitOf(word, scope) && [undefined, ',', ':'].includes(next))) say.open(place)
+        continue
+      }
+      const args = sourceParts(body[at].items)
       if (['import', 'require'].includes(word) && body[i - 1] !== '.') {
         const spec = args[0]?.length === 1 ? args[0][0]?.literal : undefined
-        if (typeof spec !== 'string') scan.dynamic = true
-        else if (imported(spec)) load(spec, here)
+        if (typeof spec !== 'string') say.open(place)
+        else if (imported(spec)) follow(spec, place)
+        else if (alias(spec)) say.claim('lost', place, spec)
         continue
       }
-      if (word === 'assign' && ['capabilities', 'extensions'].includes(args[0]?.at(-1))) scan.dynamic = true
+      if (word === 'assign' && ['capabilities', 'extensions'].includes(args[0]?.at(-1))) say.open(place)
       if (word === 'setRequestHandler') {
         const method = schemaMethod(args[0] ?? [], scope)
-        scan.server = true
-        if (CATALOG_METHODS.has(method)) respond(method, returned(args[1] ?? [], scope))
-        else if (typeof method !== 'string') scan.dynamic = true
+        say.claim('server', place)
+        if (CATALOG_METHODS.has(method)) respond(method, returned(args[1] ?? [], scope), holder)
+        else if (typeof method !== 'string') say.open(place)
         continue
       }
-      if (body[i - 1] === 'new' && constructors.has(word)) {
-        if (body[i - 2] === '=') {
-          let from = i - 3
-          while (from > 0 && from > i - 12 && !body.breaks.has(from) && typeof body[from - 1] === 'string' && body[from - 1] !== ';') from--
-          const target = body.slice(from, i - 2)
-          const colon = target.indexOf(':')
-          servers.set(target.at(colon > 0 ? colon - 1 : -1), here)
+      // Whenever a server exists it has the capabilities it is made with, so a condition around it changes nothing.
+      const always = { unit: holder, sure: true }
+      if ((body[i - 1] === 'new' && constructors.has(word)) || (word === 'super' && subclass)) {
+        if (word !== 'super') {
+          if (body[i - 2] === '=') {
+            let from = i - 3
+            while (from > 0 && from > i - 12 && !body.breaks.has(from) && typeof body[from - 1] === 'string' && body[from - 1] !== ';') from--
+            const target = body.slice(from, i - 2)
+            const colon = target.indexOf(':')
+            servers.set(target.at(colon > 0 ? colon - 1 : -1), place)
+          }
+          say.claim('made', place)
+          if (call && !harmless(call, scope)) say.open(place)
         }
-        scan.server = true
-        // Whenever this server exists it has these, so a condition around it changes nothing.
         const caps = args[1] && property(value(args[1], scope), 'capabilities')
-        if (caps !== undefined) say.capabilities(caps)
+        if (caps !== undefined) say.capabilities(caps, always)
         continue
       }
-      const passed = args.map(part => part.at(-1)).find(name => servers.has(name))
       if (appCalls.has(word)) {
-        say.tool(value(args[2] ?? [], scope), here <= (servers.get(passed) ?? base), true)
+        const passed = args.map(arg => arg.at(-1)).find(isServer)
+        say.tool(value(args[2] ?? [], scope), { ...place, from: servers.get(passed) }, true)
         continue
       }
-      if (outside.has(word) && passed && body[i - 1] !== '.' && !SERVES.test(word)) scan.dynamic = true
-      if (body[i - 1] !== '.' || !['registerCapabilities', 'registerTool', 'tool', 'addTool'].includes(word)) continue
-      const receiver = body[i - 2]
-      if (!servers.has(receiver) && !(typeof receiver === 'string' && /Server$/.test(receiver))) continue
-      const sure = here <= (servers.get(receiver) ?? base)
-      if (word === 'registerCapabilities') say.capabilities(value(args[0] ?? [], scope), sure)
-      else if (word === 'tool') say.tool({})
-      else say.tool(value(args[word === 'addTool' ? 0 : 1] ?? [], scope), sure)
+      // A package's function can take the same settings and make the server itself.
+      if (body[i - 1] !== '.' && origin(word, scope) === 'package' && /mcp|server|handler/i.test(word) && !/client/i.test(word)) {
+        for (const arg of args) {
+          if (arg.length !== 1 || arg[0]?.open !== '{') continue
+          const caps = property(value(arg, scope), 'capabilities')
+          if (caps !== undefined) say.capabilities(caps, always)
+        }
+      }
+      if (!registers && !['tool', 'addTool'].includes(word)) continue
+      // A class can define a method of this name.
+      if (body[at + 1]?.open === '{' && body[i - 1] !== '.') continue
+      if (body[i - 1] !== '.') {
+        if (registers && !unitOf(word, scope)) say.open(place)
+        continue
+      }
+      const receiver = receiverOf(body, i)
+      if (/client/i.test(isName(receiver) ? makers.get(receiver)?.name ?? receiver : '')) continue
+      const sure = isServer(receiver) || (isName(receiver) && /server$/i.test(receiver))
+      if (origin(receiver, scope) === 'package') say.open(place)
+      const spot = { ...place, from: servers.get(receiver) }
+      if (word === 'registerCapabilities') say.capabilities(value(args[0] ?? [], scope), spot)
+      else if (word === 'registerTool') say.tool(value(args[1] ?? [], scope), spot)
+      else if (word === 'tool') {
+        if (sure || (args.length > 1 && typeof args[0][0]?.literal === 'string')) say.tool({}, spot)
+      } else if (sure) say.tool(value(args[0] ?? [], scope), spot)
+      else say.open(place)
     }
+    return left
   }
-  function dispatch(body, scope) {
+  function dispatch(body, scope, unit) {
     for (let i = 0; i < body.length; i++) {
       const method = body[i] === 'case' && body[i + 2] === ':' && known(body[i + 1])
       if (!method) continue
@@ -1380,13 +1676,12 @@ function jsModule(text, load, scan, base) {
       while (body[from] === 'case') from = body.indexOf(':', from) + 1 || body.length
       let to = from
       while (to < body.length && body[to] !== 'case' && !(body[to] === 'default' && body[to + 1] === ':')) to++
-      const inner = { vars: new Map(), parent: scope }
-      bind(body, inner, base)
-      respond(method, results(body, from, to, inner))
+      const own = inner(scope)
+      bind(body, own, undefined, true)
+      respond(method, results(body, from, to, own), unit)
     }
   }
-  visit(jsTokens(text), undefined, base)
-  return exports
+  visit(tokens, undefined, { unit: facts.top })
 }
 
 /** What a pair of braces belongs to. A condition's block runs only in some cases. */
@@ -1506,15 +1801,28 @@ function pyFamily({ module, name }) {
   if (/(?:^|[._])skills(?:[._]|$)/.test(module) && ['Skills', 'SkillsExtension', 'SkillCatalogProvider', 'SkillsDirectoryProvider'].includes(name)) return 'skills'
 }
 
-/** Read one Python module. Returns the names it defines. `load` returns those of a module it names. */
-function pyModule(text, load, scan, base) {
-  const say = sourceEvidence(scan)
-  const servers = new Set(['mcp', 'server'])
+/** A function, a class or a module of the author's own, which is read by itself. */
+const OWN = Symbol('own code')
+const PY_BUILT_IN = new Set(['print', 'isinstance', 'type', 'id', 'len', 'str', 'repr', 'hasattr', 'getattr', 'super', 'vars', 'dir'])
+
+/** Read one Python module into its facts. `load` returns the facts of a module it names. */
+function pyModule(text, facts, load) {
+  const say = sourceEvidence(facts)
+  const { names: globals, units: offers, servers } = facts
+  for (const name of ['mcp', 'server']) servers.set(name, undefined)
   const apps = new Set()
+  const bodies = new Map()
   let budget = 400000
 
+  const nested = (parent, vars = new Map(), units = new Map()) => ({ vars, units, parent })
   function lookup(name, scope) {
     for (let at = scope; at; at = at.parent) if (at.vars.has(name)) return at.vars.get(name)
+  }
+  function unitOf(name, scope) {
+    for (let at = scope; at; at = at.parent) {
+      if (at.units.has(name)) return at.units.get(name)
+      if (at.vars.has(name)) return
+    }
   }
   /** What a dotted name stands for: a value, or a name in a module that is not read. */
   function resolve(chain, scope) {
@@ -1522,11 +1830,11 @@ function pyModule(text, load, scan, base) {
     for (const name of chain.slice(1)) {
       if (found instanceof Map) found = found.get(name)
       else if (found instanceof PyName) found = new PyName([found.module, found.name].filter(Boolean).join('.'), name)
-      else return
+      else return found === OWN ? OWN : undefined
     }
     return found
   }
-  const plain = found => found === undefined || found instanceof PyName || found instanceof PyExtension || found instanceof Map ? UNKNOWN : found
+  const plain = found => found === undefined || found instanceof PyName || found instanceof PyExtension || found instanceof Map || found === OWN ? UNKNOWN : found
   const camel = name => name.replace(/(?<=\w)_([a-z])/g, (_, letter) => letter.toUpperCase())
   /** The values a call names. Undefined when a value spread into the call is not known. */
   function named(items, scope) {
@@ -1561,6 +1869,9 @@ function pyModule(text, load, scan, base) {
       const path = (call ? expr.slice(0, -1) : expr).filter((_, i) => !(i % 2))
       if (!path.every(name => typeof name === 'string' && /^\w+$/.test(name)) || expr.some((token, i) => i % 2 && token !== '.' && token !== call)) return UNKNOWN
       if (!call) return plain(resolve(path, scope))
+      const target = resolve(path, scope)
+      const family = target instanceof PyExtension ? target.family : target instanceof PyName ? pyFamily(target) : undefined
+      if (family) return new PyExtension(family)
       return path.at(-1) === 'dict' || /(?:Capability|Capabilities|Config|Meta|UI)$/.test(path.at(-1)) ? constructed(named(call.items, scope)) : UNKNOWN
     }
     if (first?.parts) return joined(first.parts.map((part, i) => i % 2 ? value(part, scope) : part))
@@ -1601,7 +1912,12 @@ function pyModule(text, load, scan, base) {
   }
   const joined = parts => parts.every(part => typeof part === 'string') ? parts.join('') : UNKNOWN
 
-  function bindImport(tokens, scope, cond) {
+  function follow(level, name, place, optional) {
+    const from = load(level, name, place, optional)
+    if (from) place.unit.refs.push({ at: place.at, load: from })
+    return from
+  }
+  function bindImport(tokens, scope, place) {
     const from = tokens[0] === 'from'
     const at = from ? tokens.indexOf('import') : 0
     if (at === -1) return
@@ -1610,40 +1926,71 @@ function pyModule(text, load, scan, base) {
       for (const part of sourceParts(list)) {
         const as = part.indexOf('as')
         const module = (as === -1 ? part : part.slice(0, as)).join('')
-        const found = load(0, module, cond)
-        if (as !== -1) scope.vars.set(part[as + 1], found ?? new PyName(module))
-        else scope.vars.set(part[0], module === part[0] && found ? found : new PyName(part[0]))
+        const found = follow(0, module, place)
+        const name = as === -1 ? part[0] : part[as + 1]
+        scope.vars.set(name, !found ? new PyName(as === -1 ? part[0] : module) : as === -1 && module !== part[0] ? OWN : found.names)
+        if (found) scope.units.set(name, { facts: found, name: '*' })
       }
       return
     }
     const source = tokens.slice(1, at).join('')
     const level = /^\.*/.exec(source)[0].length
     const module = source.slice(level)
-    const found = load(level, module, cond)
+    const found = follow(level, module, place)
     for (const part of sourceParts(list)) {
       const [name, , alias = name] = part
-      if (name === '*') for (const [key, item] of found ?? []) scope.vars.set(key, item)
-      else scope.vars.set(alias, found?.has(name) ? found.get(name) : load(level, (module && module + '.') + name, cond, true) ?? (found || level ? undefined : new PyName(module, name)))
+      if (name === '*') {
+        for (const [key, item] of found?.names ?? []) {
+          scope.vars.set(key, item)
+          scope.units.set(key, { facts: found, name: key })
+        }
+      } else if (found?.names.has(name)) {
+        scope.vars.set(alias, found.names.get(name))
+        scope.units.set(alias, { facts: found, name })
+        if (found.servers.has(name)) servers.set(alias, undefined)
+      } else {
+        const inside = follow(level, (module && module + '.') + name, place, true)
+        scope.vars.set(alias, inside?.names ?? (found || level ? undefined : new PyName(module, name)))
+        if (inside) scope.units.set(alias, { facts: inside, name: '*' })
+      }
     }
   }
 
   /** Give a block's own names their values before reading what is nested in it. */
-  function bind(statements, scope, cond) {
-    for (const { tokens, body } of statements) {
+  function bind(statements, scope, place, member) {
+    // A function or a class does nothing until its name is used. A decorator uses it at once.
+    const unit = (statement, name, i) => {
+      if (member) return
+      const own = { facts, refs: [] }
+      facts.all.push(own)
+      bodies.set(statement, own)
+      scope.units.set(name, own)
+      if (scope.vars === globals) offers.set(name, own)
+      if (statements[i - 1]?.tokens[0] === '@') place.unit.refs.push({ at: place.at, unit: own })
+    }
+    for (const [i, statement] of statements.entries()) {
+      const { tokens, body } = statement
       const [first, second] = tokens
-      if (first === 'from' || first === 'import') bindImport(tokens, scope, cond)
+      if (first === 'from' || first === 'import') bindImport(tokens, scope, place)
       else if (first === 'class') {
-        const inner = { vars: new Map(), parent: scope }
-        bind(body.filter(({ tokens }) => ['=', ':'].includes(tokens[1])), inner, cond)
+        const inner = nested(scope)
+        bind(body.filter(({ tokens }) => ['=', ':'].includes(tokens[1])), inner, place, true)
         const id = inner.vars.get('identifier')
         const family = typeof id === 'string' ? DETECTABLE.find(name => name !== 'apps' && id === 'io.modelcontextprotocol/' + name) : undefined
-        scope.vars.set(second, family ? new PyExtension(family) : undefined)
-      } else if (first === 'def' || first === 'async' && second === 'def') scope.vars.set(first === 'def' ? second : tokens[2], undefined)
-      else if (typeof first === 'string' && /^\w+$/.test(first)) {
+        scope.vars.set(second, family ? new PyExtension(family) : OWN)
+        unit(statement, second, i)
+      } else if (first === 'def' || first === 'async' && second === 'def') {
+        const name = first === 'def' ? second : tokens[2]
+        scope.vars.set(name, OWN)
+        unit(statement, name, i)
+      } else if (typeof first === 'string' && /^\w+$/.test(first)) {
         const equals = tokens.indexOf('=')
         if (equals === 1 || (second === ':' && equals > 1)) {
           // A name given a second value has no one value.
-          scope.vars.set(first, scope.vars.has(first) ? undefined : value(tokens.slice(equals + 1), scope))
+          const expr = tokens.slice(equals + 1)
+          const made = expr.length > 1 && expr.at(-1)?.open === '(' && expr.slice(0, -1).every(token => typeof token === 'string') &&
+            resolve(expr.slice(0, -1).filter(token => token !== '.'), scope) === OWN
+          scope.vars.set(first, scope.vars.has(first) ? undefined : made ? OWN : value(expr, scope))
         } else if (/^[^=!<>]=$/.test(second ?? '') || (second?.open === '[' && tokens.includes('=')) ||
             (second === '.' && ['update', 'append', 'extend', 'pop', 'insert', 'clear', 'setdefault', 'remove'].includes(tokens[2]))) {
           if (probeObject(lookup(first, scope)) || Array.isArray(lookup(first, scope))) scope.vars.set(first, undefined)
@@ -1652,175 +1999,346 @@ function pyModule(text, load, scan, base) {
     }
   }
 
-  function call(tokens, i, scope, sure) {
+  /** Whether a call is given the server itself. What an inner call gets counts there. */
+  const gives = items => items.some((token, i) => token?.open ? !(token.open === '(' && isName(items[i - 1])) && gives(token.items) :
+    servers.has(token) && items[i - 1] !== '.' && (![undefined, ','].includes(items[i + 1]) ? items[i + 1] === '.' && items[i + 2] === '_mcp_server' : true))
+  /** Whether an expression is an extension the rules know, or a server that is read. */
+  function understood(expr, scope) {
+    const called = expr.at(-1)?.open === '('
+    const chain = (called ? expr.slice(0, -1) : expr).filter(token => token !== '.')
+    if (!chain.length || !chain.every(isName)) return false
+    const target = resolve(chain, scope)
+    return target instanceof PyExtension || target === OWN || (target instanceof PyName && !!(pyFamily(target) || called && PY_SERVERS.includes(target.name))) || (!called && servers.has(chain[0]))
+  }
+  /** What a server is made with, apart from the extensions and tools its own calls show. */
+  function made(items, scope, place) {
+    for (const part of sourceParts(items)) {
+      if (part[0] === '**') say.open(place)
+      if (part[1] !== '=') continue
+      const [name, , ...expr] = part
+      const list = expr.length === 1 && expr[0]?.open === '[' ? sourceParts(expr[0].items) : undefined
+      if (['extensions', 'providers', 'transforms'].includes(name) && expr[0]?.open !== '{' && expr[0] !== 'None' && !list?.every(entry => understood(entry, scope))) say.open(place)
+      if (name === 'tools') {
+        say.tool({}, place)
+        if (!list) say.open(place)
+      }
+      if (/^on_(?:list_tools|initialize|discover|server_discover)$/.test(name)) {
+        say.claim('tools', place)
+        say.open(place)
+      }
+    }
+  }
+
+  function call(tokens, i, scope, place) {
     const { items } = tokens[i + 1]
     let from = i
     while (tokens[from - 1] === '.' && typeof tokens[from - 2] === 'string' && /^\w+$/.test(tokens[from - 2])) from -= 2
     const chain = tokens.slice(from, i + 1).filter(token => token !== '.')
     const member = tokens[i - 1] === '.'
     const name = tokens[i]
-    const target = tokens[from - 1] === '.' ? undefined : resolve(chain, scope)
-    if (target instanceof PyExtension) say.uses(target.family, sure)
-    if (target instanceof PyName) {
-      const family = pyFamily(target)
-      if (family) say.uses(family, sure)
-      if (PY_SERVERS.includes(target.name) && /mcp/i.test(target.module)) {
-        scan.server = true
-        if (tokens[1] === '=' || tokens[1] === ':') servers.add(tokens[0])
-        if (target.name === 'FastMCPApp') apps.add(tokens[0])
-      }
-      if (/^(?:as_proxy|create_proxy|FastMCPProxy|from_openapi|from_fastapi)$/.test(target.name)) scan.server = scan.dynamic = true
-      // Code in an installed package can add to a server it is given.
-      if (!member && !family && !PY_SERVERS.includes(target.name) && !SERVES.test(target.name) &&
-          sourceParts(items).some(part => part.length === 1 && servers.has(part[0]))) scan.dynamic = true
+    // Charts().register(mcp) belongs to the class that is called first.
+    const chained = tokens[from - 1] === '.'
+    const target = chained ? tokens[from - 2]?.open === '(' && isName(tokens[from - 3]) && resolve([tokens[from - 3]], scope) === OWN ? OWN : undefined : resolve(chain, scope)
+    const family = target instanceof PyExtension ? target.family : target instanceof PyName ? pyFamily(target) : undefined
+    if (family) say.uses(family, place)
+    const makes = target instanceof PyName && PY_SERVERS.includes(target.name) && /mcp/i.test(target.module)
+    if (makes) {
+      say.claim('made', place)
+      if (tokens[1] === '=' || tokens[1] === ':') servers.set(tokens[0], place)
+      if (target.name === 'FastMCPApp') apps.add(tokens[0])
+      made(items, scope, place)
     }
-    if (/^(?:as_proxy|from_openapi|from_fastapi)$/.test(name) && member) scan.dynamic = true
+    if (target instanceof PyName && /^(?:as_proxy|create_proxy|FastMCPProxy|from_openapi|from_fastapi)$/.test(target.name)) {
+      say.claim('server', place)
+      say.open(place)
+    }
+    if ((/^(?:as_proxy|from_openapi|from_fastapi|import_module)$/.test(name) && member) || name === '__import__') say.open(place)
+    const on = member && !chained && servers.has(chain[0]) ? { ...place, from: servers.get(chain[0]) } : place
     if (name === 'add_extension') {
-      const given = items.at(-1)?.open === '(' ? items.slice(0, -1).filter(token => token !== '.') : items
-      const extension = given.every(token => typeof token === 'string') ? resolve(given, scope) : undefined
-      if (!(extension instanceof PyExtension) && !(extension instanceof PyName && pyFamily(extension))) scan.dynamic = true
-    }
+      if (!understood(items, scope)) say.open(place)
+    } else if (on !== place && ['mount', 'import_server', 'add_provider', 'add_transform'].includes(name)) {
+      if (!sourceParts(items).every(part => part.length === 1 && part[0]?.literal !== undefined || part[1] === '=' && !['server', 'provider'].includes(part[0]) || understood(part[1] === '=' ? part.slice(2) : part, scope))) say.open(place)
+    } else if (on !== place && name === 'add_tool') {
+      // A tool that a package made can have a view of its own.
+      say.tool({}, on)
+      if (items.every(token => typeof token === 'string') && resolve(items.filter(token => token !== '.'), scope) instanceof PyName) say.open(place)
+    } else if (!makes && !family && on === place && gives(items) && target !== OWN && !onlyRuns(name) && !/client/i.test(name) &&
+        !(chain.length === 1 && !target && PY_BUILT_IN.has(name)) && !(member && !(target instanceof PyName) && KEEPS.has(name)) && !(['self', 'cls'].includes(chain[0]) && chain.length === 2)) say.open(place)
     if (/client/i.test(chain.join('.'))) return
     const fields = named(items, scope)
-    if (name === 'ServerCapabilities') say.capabilities(constructed(fields), sure)
-    else if (probeObject(fields.extensions)) say.capabilities(Object.assign(Object.create(null), { resources: {}, extensions: fields.extensions }), sure)
-    if (name === 'list_tools' && member) scan.tools = true
-    if (name === 'ui' && member && apps.has(chain[0])) say.uses('apps', sure)
-    if (!(name === 'tool' && member) && !(name === 'Tool' && (target === undefined || target instanceof PyName))) return
+    if (name === 'ServerCapabilities') say.capabilities(constructed(fields), on)
+    else if (probeObject(fields.extensions)) say.capabilities(Object.assign(Object.create(null), { resources: {}, extensions: fields.extensions }), on)
+    if (name === 'list_tools' && member) say.claim('tools', place)
+    if (name === 'ui' && member && apps.has(chain[0])) say.uses('apps', on)
+    if (!(name === 'tool' && member) && !(name === 'from_function' && member) && !(name === 'Tool' && (target === undefined || target instanceof PyName))) return
     const meta = fields.meta ?? fields._meta
     const view = fields.app ?? (fields.resource_uri === undefined ? undefined : constructed(fields))
-    if (fields[UNKNOWN]) scan.dynamic = scan.server = true
-    else if (view === true) say.uses('apps', sure)
-    else say.tool(view === undefined || view === false ? { _meta: meta } : { _meta: { ui: view } }, sure)
+    if (fields[UNKNOWN]) {
+      say.claim('listed', on)
+      say.open(on)
+    } else if (view === true) {
+      say.claim('listed', on)
+      say.uses('apps', on)
+    } else say.tool(view === undefined || view === false ? { _meta: meta } : { _meta: { ui: view } }, on)
   }
-  function expressions(tokens, scope, cond) {
+  function expressions(tokens, scope, { unit, at }, inCall) {
     for (const part of sourceParts(tokens)) {
-      const sure = cond + (part.some(token => ['if', 'and', 'or', 'for'].includes(token)) ? 1 : 0)
+      const place = { unit, at: at + (part.some(token => ['if', 'and', 'or', 'for'].includes(token)) ? 1 : 0) }
+      const always = { unit, sure: true }
       part.forEach((token, i) => {
-        if (typeof token === 'string' && part[i + 1]?.open === '(') call(part, i, scope, sure <= base)
+        if (isName(token)) {
+          if (part[i - 1] !== '.' && !(inCall && i === 0 && part[1] === '=')) {
+            const used = unitOf(token, scope)
+            if (used?.name === '*') unit.refs.push({ at: place.at, facts: used.facts, name: part[i + 1] === '.' && isName(part[i + 2]) ? part[i + 2] : '*' })
+            else if (used) unit.refs.push(used.refs ? { at: place.at, unit: used } : { at: place.at, facts: used.facts, name: used.name })
+          }
+          if (['resourceUri', 'resource_uri'].includes(token)) say.claim('names', always, 'apps')
+          if (part[i + 1]?.open === '(') call(part, i, scope, place)
+        }
+        if (token?.literal !== undefined) say.text(token.parts?.[0] ?? token.literal, always)
         if (!token?.open) return
         // An answer written as a dictionary, for a server without an SDK.
         const has = key => token.items.some((item, j) => item?.literal === key && token.items[j + 1] === ':')
-        if (token.open === '{' && has('supportedVersions') && has('capabilities')) say.response('server/discover', value([token], scope))
-        else if (token.open === '{' && has('protocolVersion') && has('capabilities')) say.response('initialize', value([token], scope))
+        if (token.open === '{' && has('supportedVersions') && has('capabilities')) say.response('server/discover', value([token], scope), always)
+        else if (token.open === '{' && has('protocolVersion') && has('capabilities')) say.response('initialize', value([token], scope), always)
         else if (token.open === '{' && has('tools')) {
           const answer = value([token], scope)
-          if (Array.isArray(answer.tools)) say.response('tools/list', answer)
+          if (Array.isArray(answer.tools)) say.response('tools/list', answer, always)
         }
-        expressions(token.items, scope, sure)
+        expressions(token.items, scope, place, token.open === '(' && isName(part[i - 1]))
       })
     }
   }
-  function visit(statements, scope, cond) {
-    bind(statements, scope, cond)
-    for (const { tokens, body } of statements) {
+  /** Read a block. Returns whether it leaves its function before the end. */
+  function visit(statements, scope, { unit, at }, member) {
+    bind(statements, scope, { unit, at }, member)
+    let early = 0, left = false
+    for (const [i, statement] of statements.entries()) {
+      const { tokens, body } = statement
       const words = tokens[0] === 'async' ? tokens.slice(1) : tokens
       const [first, second] = words
+      const place = { unit, at: at + early }
+      if (first === 'return') left = true
       if (first === 'if' && words.includes('TYPE_CHECKING')) continue
       if (first === 'from' || first === 'import') continue
-      if (first === '@' && words.at(-1) === 'tool') say.tool({})
+      if (first === '@' && words.at(-1) === 'tool') say.tool({}, place)
       if (first === 'def' || first === 'class') {
-        const inner = { vars: new Map(), parent: scope }
-        const list = first === 'def' ? words.find(token => token?.open === '(') : undefined
-        for (const part of sourceParts(list?.items ?? [])) {
+        const inner = nested(scope)
+        const list = words.find(token => token?.open === '(')
+        const own = bodies.get(statement)
+        for (const part of first === 'def' ? sourceParts(list?.items ?? []) : []) {
           const name = part.find(token => typeof token === 'string' && /^\w+$/.test(token))
           inner.vars.set(name, undefined)
-          if (PY_SERVERS.includes(part[part.indexOf(':') + 1]) && part.includes(':')) servers.add(name)
+          if (PY_SERVERS.includes(part[part.indexOf(':') + 1]) && part.includes(':')) servers.set(name, undefined)
         }
-        visit(body, inner, cond)
+        // Default values and base classes are used where the function or class is written.
+        if (list) expressions(list.items, scope, place, true)
+        visit(body, inner, own ? { unit: own, at: 0 } : place, first === 'class')
         continue
       }
-      expressions(['if', 'elif', 'while', 'for', 'with', 'match', 'case', 'return'].includes(first) ? words.slice(1) : words, scope, cond)
+      expressions(['if', 'elif', 'while', 'for', 'with', 'match', 'case', 'return'].includes(first) ? words.slice(1) : words, scope, place)
       const some = ['if', 'elif', 'else', 'for', 'while', 'except', 'match', 'case'].includes(first) && !(first === 'if' && second === '__name__')
-      if (body.length) visit(body, scope, cond + (some ? 1 : 0))
+      if (body.length && visit(body, scope, { unit, at: place.at + (some ? 1 : 0) }, member)) {
+        left = true
+        // What follows runs in the other cases, unless the server itself starts there.
+        if (some && !startsServer(statements.slice(i + 1).flatMap(function all({ tokens, body }) { return [...tokens, ...body.flatMap(all)] }))) early = 1
+      }
     }
+    return left
   }
-  const top = { vars: new Map() }
-  visit(pyStatements(text), top, base)
-  return top.vars
+  visit(pyStatements(text), nested(undefined, globals), { unit: facts.top, at: 0 })
 }
 
 /** The first of these paths that is a file. */
-const firstFile = paths => paths.find(file => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+const firstFile = paths => paths.find(file => {
+  try { return fs.lstatSync(file).isFile() } catch { return false }
+})
 const JS_ENDINGS = ['.ts', '.js', '.mjs', '.cjs', '.mts', '.cts']
 const PY_MODULE = (roots, name) => firstFile(roots.flatMap(root => ['.py', '/__main__.py', '/__init__.py'].map(ending => path.join(root, ...name.split('.')) + ending)))
 
+// One run reads a module once, for every server, host and pass that loads it.
+const readModules = new Map()
+
 /**
- * Read one server from its first file on, following the modules of the
- * author's own that it loads. Nothing outside `root` is read, and no link is
- * followed.
+ * The facts of one module and, through it, of the modules of the author's own
+ * that it loads. Nothing outside `root` is read, and no link is followed.
  */
+function moduleFacts(root, file, roots, budget) {
+  const key = PY_SOURCE.test(file) ? [file, ...roots].join('\0') : file
+  if (readModules.has(key)) return readModules.get(key)
+  const inside = path.relative(root, file).split(path.sep).join('/')
+  if (path.isAbsolute(inside) || inside.toLowerCase().split('/').some(part => ['..', 'node_modules', '.git'].includes(part))) throw Error('External source')
+  const stat = fs.lstatSync(withoutLinks(root, inside))
+  if (!stat.isFile() || stat.size > 1024 * 1024 || (budget.bytes -= stat.size) < 0 || budget.depth > 200) throw Error('Large source')
+  const bytes = fs.readFileSync(file)
+  // `names` holds the values a module gives its names, and `units` the functions and classes it offers.
+  const facts = { file, hash: digest(bytes), names: new Map(), units: new Map(), stars: [], servers: new Map(), constructors: new Set(), claims: [], all: [], top: { refs: [] } }
+  facts.top.facts = facts
+  readModules.set(key, facts)
+  const lost = (place, what) => { if (place) facts.claims.push({ kind: 'lost', place, what }) }
+  const follow = (target, place) => {
+    budget.depth++
+    try { return moduleFacts(root, target, roots, budget) } catch { lost(place, target) } finally { budget.depth-- }
+  }
+  function loadScript(spec, place) {
+    const target = path.resolve(path.dirname(file), spec.replace(/[?#].*$/, ''))
+    // Styles, data and markup add nothing to what a server supports.
+    if (/\.(?:json|css|html?|txt|md|svg|wasm|sql|png)$/i.test(target)) return
+    // NodeNext TypeScript sources often name the emitted file in imports.
+    const found = JS_SOURCE.test(target) ? firstFile([target, ...(/\.[cm]?js$/i.test(target) ? [target.slice(0, -2) + 'ts'] : [])]) :
+      firstFile([...JS_ENDINGS.map(ending => target + ending), ...JS_ENDINGS.map(ending => path.join(target, 'index' + ending))])
+    if (found) return follow(found, place)
+    lost(place, firstFile([target, target + '.tsx', target + '.jsx', target.replace(/\.jsx?$/i, '.tsx')]) ?? target)
+  }
+  function loadPython(level, name, place, optional) {
+    let folder = path.dirname(file)
+    for (let i = 1; i < level; i++) folder = path.dirname(folder)
+    if (level && !name) return firstFile([path.join(folder, '__init__.py')]) ? follow(path.join(folder, '__init__.py'), place) : undefined
+    const found = PY_MODULE(level ? [folder] : [...new Set([path.dirname(file), ...roots])], name)
+    if (found) return found === file ? undefined : follow(found, place)
+    if (level && !optional && !fs.existsSync(path.join(folder, ...name.split('.')))) lost(place, path.join(folder, ...name.split('.')) + '.py')
+  }
+  try {
+    if (PY_SOURCE.test(file)) pyModule(bytes.toString('utf8'), facts, loadPython)
+    else jsModule(bytes.toString('utf8'), facts, loadScript)
+  } catch { lost({ unit: facts.top, sure: true }, file) }
+  return facts
+}
+
+/** The functions and classes a module offers under one name, or all of them for '*'. */
+function offered(facts, name, seen = new Set()) {
+  if (seen.has(facts)) return []
+  seen.add(facts)
+  const own = name === '*' ? [...facts.units.values()] : facts.units.has(name) ? [facts.units.get(name)] : []
+  const found = own.flatMap(unit => unit.refs ? [unit] : offered(unit.facts, unit.name))
+  if (own.length && name !== '*') return found
+  found.push(...facts.stars.flatMap(from => offered(from, name, seen)))
+  // Data does nothing by itself. A name that is not found can be any of them.
+  return found.length || name === '*' || facts.names.has(name) ? found : offered(facts, '*')
+}
+
+/** Put together what the server that starts in one file supports, from the modules it loads and the functions it uses. */
 function scanSource(root, entry, roots, cache) {
   if (cache.has(entry)) return cache.get(entry)
-  const scan = { entry, found: new Set(), maybe: new Set(), files: new Map(), server: false, tools: false, listed: false, dynamic: false, unresolved: false }
-  const modules = new Map()
-  let remaining = 4 * 1024 * 1024
-  const lost = () => { scan.unresolved = scan.dynamic = true }
-  function read(file, cond) {
-    const key = path.relative(root, file).split(path.sep).join('/')
-    if (path.isAbsolute(key) || key.toLowerCase().split('/').some(part => ['..', 'node_modules', '.git'].includes(part))) throw Error('External source')
-    if (modules.has(file)) return modules.get(file)
-    if (modules.size >= 128) throw Error('Too many modules')
-    const stat = fs.lstatSync(withoutLinks(root, key))
-    if (!stat.isFile() || stat.size > 1024 * 1024 || stat.size > remaining) throw Error('Large source')
-    const bytes = fs.readFileSync(file)
-    remaining -= bytes.length
-    scan.files.set(file, digest(bytes))
-    modules.set(file, new Map())
-    const text = bytes.toString('utf8')
-    const names = PY_SOURCE.test(file) ? pyModule(text, (...where) => loadPython(file, ...where), scan, cond) :
-      jsModule(text, (spec, under) => loadScript(file, spec, under), scan, cond)
-    modules.set(file, names)
-    return names
+  let scan = settleSource(root, entry, roots)
+  // A module read earlier in this run can have changed since.
+  const same = ([file, hash]) => {
+    if (!cache.has('hash ' + file)) {
+      let now
+      try { now = digest(fs.readFileSync(file)) } catch { /* It is gone. */ }
+      cache.set('hash ' + file, now)
+    }
+    return cache.get('hash ' + file) === hash
   }
-  function follow(file, cond) {
-    try { return read(file, cond) } catch { lost() }
+  if (![...scan.files].every(same)) {
+    readModules.clear()
+    scan = settleSource(root, entry, roots)
   }
-  function loadScript(from, spec, cond) {
-    const target = path.resolve(path.dirname(from), spec.replace(/[?#].*$/, ''))
-    // NodeNext TypeScript sources often name the emitted file in imports.
-    const file = JS_SOURCE.test(target) ? firstFile([target, ...(/\.[cm]?js$/i.test(target) ? [target.slice(0, -2) + 'ts'] : [])]) :
-      firstFile([...JS_ENDINGS.map(ending => target + ending), ...JS_ENDINGS.map(ending => path.join(target, 'index' + ending))])
-    if (file) return follow(file, cond)
-    // Styles, data and markup add nothing to what a server supports.
-    if (firstFile([target, target + '.tsx', target + '.jsx', target.replace(/\.jsx?$/i, '.tsx')]) || /\.(?:json|css|html?|txt|md|svg|wasm|sql|png)$/i.test(target)) return
-    lost()
-  }
-  function loadPython(from, level, name, cond, optional) {
-    let folder = path.dirname(from)
-    for (let i = 1; i < level; i++) folder = path.dirname(folder)
-    if (level && !name) return follow(path.join(folder, '__init__.py'), cond)
-    const file = PY_MODULE(level ? [folder] : [...new Set([path.dirname(from), ...roots])], name)
-    if (file) return follow(file, cond)
-    if (level && !optional && !fs.existsSync(path.join(folder, ...name.split('.')))) lost()
-  }
-  follow(entry, 0)
   cache.set(entry, scan)
+  return scan
+}
+
+function settleSource(root, entry, roots) {
+  const scan = { entry, found: new Set(), maybe: new Set(), named: new Set(), files: new Map(), server: false, tools: false, listed: false, dynamic: false, unresolved: false, lost: undefined }
+  let first
+  try { first = moduleFacts(root, entry, roots, { bytes: 32 * 1024 * 1024, depth: 0 }) } catch {
+    Object.assign(scan, { unresolved: true, dynamic: true, lost: entry })
+    return scan
+  }
+  // The fewest conditions under which each function is used, from the first file on.
+  const level = new Map(), queue = [], loaded = new Set()
+  const reach = (unit, at) => {
+    if (at >= (level.get(unit) ?? Infinity)) return
+    level.set(unit, at)
+    queue.push(unit)
+  }
+  const targets = ref => ref.unit ? [ref.unit] : ref.facts ? offered(ref.facts, ref.name) : []
+  loaded.add(first)
+  reach(first.top, 0)
+  // Whoever runs the first file can use what it offers, such as a Worker's classes, unless the file does so itself.
+  const used = new Set([first.top, ...first.all].flatMap(unit => unit.refs.flatMap(targets)))
+  for (const unit of PY_SOURCE.test(entry) ? [...first.units.values()].filter(unit => unit.refs) : offered(first, '*')) if (!used.has(unit)) reach(unit, 0)
+  for (const unit of queue) {
+    for (const ref of unit.refs) {
+      const at = level.get(unit) + ref.at
+      if (ref.load) {
+        loaded.add(ref.load)
+        reach(ref.load.top, at)
+      }
+      for (const target of targets(ref)) if (target !== unit) reach(target, at)
+    }
+  }
+  const claims = []
+  for (const facts of loaded) {
+    scan.files.set(facts.file, facts.hash)
+    for (const claim of facts.claims) if (level.has(claim.place.unit)) claims.push(claim)
+  }
+  const height = ({ unit, at }) => level.get(unit) + at
+  const made = Math.min(...claims.filter(({ kind }) => kind === 'made').map(({ place }) => height(place)))
+  for (const { kind, place, what } of claims) {
+    if (kind === 'open') scan.dynamic = true
+    else if (kind === 'lost') {
+      scan.unresolved = scan.dynamic = true
+      scan.lost ??= what
+    } else if (kind === 'names') scan.named.add(what)
+    else {
+      scan.server = true
+      if (kind === 'tools') scan.tools = true
+      if (kind === 'listed') scan.listed = true
+      if (kind !== 'uses') continue
+      // Code under more conditions than the server it adds to runs only in some cases.
+      const from = place.from && place.from.unit === place.unit ? height(place.from) : made === Infinity ? 0 : made
+      if (place.sure ?? height(place) <= from) scan.found.add(what)
+      else {
+        scan.maybe.add(what)
+        scan.dynamic = true
+      }
+    }
+  }
+  // An extension that the code names in a way no rule covers is a question, not a no.
+  for (const family of scan.named) if (scan.found.has(family) || scan.maybe.has(family)) scan.named.delete(family)
+  if (scan.named.size) scan.dynamic = true
   return scan
 }
 
 const JS_RUNNERS = ['node', 'nodejs', 'tsx', 'ts-node', 'ts-node-esm', 'bun', 'deno']
 const PY_RUNNER = /^(?:python(?:\d(?:\.\d+)?)?|py|pypy3?)$/
-/** Options of the commands below whose value is the next argument. */
+/** Options of the commands below whose value is the next argument, and those that take none. */
 const TAKE_VALUE = {
-  js: ['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists', '-C', '--conditions', '--tsconfig', '-P', '--project', '-c', '--config', '--import-map', '--preload'],
+  js: ['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists', '-C', '--conditions', '--tsconfig', '-P', '--project', '-c', '--config', '--import-map', '--preload',
+    '--max-old-space-size', '--max-semi-space-size', '--stack-size', '--title', '--input-type', '--inspect-port', '--unhandled-rejections', '--dns-result-order', '--watch-path', '--cwd', '--define', '-d', '--lock', '--location', '--seed', '-L', '--log-level'],
   py: ['-W', '-X'],
-  npm: ['-p', '--package', '-c', '--call', '--registry', '-w', '--workspace'],
-  uv: ['--with', '--with-requirements', '--with-editable', '--directory', '--project', '-p', '--python', '--extra', '--group', '--env-file', '--index', '--default-index', '--index-url', '--extra-index-url', '--package', '--from'],
+  npm: ['-p', '--package', '-c', '--call', '--registry', '-w', '--workspace', '--prefix', '--cache', '--userconfig', '--loglevel', '--tag', '--node-options', '--script-shell'],
+  uv: ['--with', '--with-requirements', '--with-editable', '--directory', '--project', '-p', '--python', '--extra', '--group', '--env-file', '--index', '--default-index', '--index-url', '--extra-index-url', '--package', '--from',
+    '-i', '-f', '--find-links', '--refresh-package', '--reinstall-package', '--upgrade-package', '-P', '-w', '--no-extra', '--no-group', '--only-group', '-c', '--constraints', '--overrides', '-b', '--build-constraints', '--prerelease',
+    '--resolution', '--index-strategy', '--keyring-provider', '--link-mode', '-C', '--config-setting', '--config-file', '--cache-dir', '--color', '--exclude-newer', '--no-binary-package', '--no-build-package', '--python-platform'],
+  mcp: ['-t', '--transport', '--with', '--python', '--project', '--host', '--port', '--path', '--log-level', '-l', '-f', '--with-requirements', '--with-editable', '-e'],
 }
+const STAND_ALONE = {
+  js: /^(?:-[ehipqAu]|--(?:eval|print|check|quiet|watch|hot|smol|bun|esm|swc|files|test|strip-types|transpile-only|transpileOnly|cached-only|expose-gc|inspect(?:-brk|-wait)?|preserve-symlinks(?:-main)?|(?:no|enable|disable|experimental|trace|allow|deny|unstable|harmony|use|throw|abort|report)(?:-[\w-]+)?))$/,
+  py: /^-[a-zA-Z]+$/,
+  npm: /^(?:-[yqsd]|-ws|--(?:yes|quiet|silent|verbose|offline|prefer-offline|prefer-online|workspaces|include-workspace-root|ignore-existing|ignore-scripts|bun|no(?:-[\w-]+)?))$/,
+  uv: /^(?:-[qvnUsm]+|--(?:module|script|gui-script|quiet|verbose|isolated|active|locked|frozen|offline|refresh|reinstall|upgrade|exact|dev|only-dev|editable|native-tls|managed-python|all-extras|all-groups|all-packages|compile-bytecode|(?:no|show)-[\w-]+))$/,
+  mcp: /^(?:--(?:no|skip)-[\w-]+|--reload|--stateless)$/,
+}
+/** Whether a package is named by its folder. */
+const isFolder = name => /^(?:\.{1,2}(?:[/\\]|$)|~)/.test(name) || path.isAbsolute(name)
 
 /**
  * What a command starts: a file, a Python module, or a program a package
  * provides. An argument that ends in .js can be data, so only the operand
- * counts. A value the host fills in reads as an empty string.
+ * counts. A value the host fills in reads as an empty string. An option that
+ * is not known can take the next argument, so what follows it is not guessed.
  */
 function launched({ command, args, cwd }, depth = 0) {
   if (depth > 4) return {}
   const runner = path.basename(command).replace(/\.(?:exe|cmd)$/i, '')
-  const operand = (at, valued) => {
+  const operand = (at, kind) => {
     while (args[at]?.startsWith('-')) {
-      if (args[at] === '--') return at + 1
-      at += valued.includes(args[at]) ? 2 : 1
+      const arg = args[at++]
+      if (arg === '--') return at
+      if (TAKE_VALUE[kind].includes(arg)) at++
+      else if (!arg.includes('=') && !STAND_ALONE[kind].test(arg) && args[at] !== undefined && !args[at].startsWith('-')) throw Error('Unknown option')
     }
     return at
   }
@@ -1829,31 +2347,38 @@ function launched({ command, args, cwd }, depth = 0) {
   const file = (name, dir = cwd) => name ? { file: path.resolve(dir, name) } : { hidden: name === '' }
   if (JS_RUNNERS.includes(runner)) {
     if (runner === 'bun' && args[0] === 'x') return npmPackage(1)
-    const at = operand(['run', 'watch', 'serve'].includes(args[0]) && !runner.startsWith('node') ? 1 : 0, TAKE_VALUE.js)
-    return args.slice(0, at).some(arg => ['-e', '--eval', '-p', '--print'].includes(arg) && !(arg === '-p' && runner.startsWith('ts'))) ? {} : file(args[at])
+    const at = operand(['run', 'watch', 'serve'].includes(args[0]) && !runner.startsWith('node') ? 1 : 0, 'js')
+    const dir = path.resolve(cwd, runner === 'bun' && option(['--cwd'], at) || '.')
+    return args.slice(0, at).some(arg => ['-e', '--eval', '-p', '--print'].includes(arg) && !(arg === '-p' && runner.startsWith('ts'))) ? {} :
+      // bun run and deno run also take the name of a script in package.json.
+      args[0] === 'run' && args[at] && !path.extname(args[at]) && !/[/\\]/.test(args[at]) ? { binary: true } : file(args[at], dir)
   }
   if (PY_RUNNER.test(runner)) {
     const module = args.findIndex(arg => /^-[a-zA-Z]*m$/.test(arg))
-    const at = operand(0, TAKE_VALUE.py)
+    const at = operand(0, 'py')
     if (module !== -1 && module < at) return ['fastmcp', 'mcp', 'uv'].includes(args[module + 1]) ? again(module + 1) : args[module + 1] ? { module: args[module + 1], cwd } : { hidden: true }
     return args.slice(0, at).includes('-c') ? {} : file(args[at])
   }
-  if (['fastmcp', 'mcp'].includes(runner) && ['run', 'dev'].includes(args[0])) return file(args[operand(1, ['-t', '--transport', '--with', '--python', '--project', '--host', '--port', '--path', '--log-level'])]?.replace(/(\.py):[\w.]+$/i, '$1'))
+  if (['fastmcp', 'mcp'].includes(runner) && ['run', 'dev'].includes(args[0])) return file(args[operand(1, 'mcp')]?.replace(/(\.py):[\w.]+$/i, '$1'))
   function npmPackage(from) {
-    const at = operand(from, TAKE_VALUE.npm)
+    const at = operand(from, 'npm')
     const name = args[at]
     if (!name) return { hidden: name === '' }
     const bare = /^(?:@[^/]+\/)?[^@]*/.exec(name)[0]
     if ([...JS_RUNNERS, 'fastmcp'].includes(bare)) return again(at, cwd, bare)
     if (bare === 'mcp-remote') return { address: args.slice(at + 1).find(arg => /^https?:\/\//i.test(arg)) ?? '' }
-    return { package: /^(?:@[^/]+\/)?[^@]*/.exec(option(['-p', '--package'], at) ?? name)[0], bin: bare }
+    const given = option(['-p', '--package'], at)
+    if (isFolder(given ?? name)) return { folder: path.resolve(cwd, given ?? name), kind: 'npm', bin: given && bare }
+    return { package: /^(?:@[^/]+\/)?[^@]*/.exec(given ?? name)[0], bin: bare, exact: !!given }
   }
   function pyPackage(from) {
-    const at = operand(from, TAKE_VALUE.uv)
+    const at = operand(from, 'uv')
     const name = args[at]
     if (!name) return { hidden: name === '' }
     const bare = /^[\w.-]*/.exec(name)[0]
     if (['fastmcp', 'mcp'].includes(bare) && args[at + 1]) return again(at, cwd, bare)
+    const given = option(['--from'], at)?.replace(/\[[^\]]*\]$/, '')
+    if (isFolder(given ?? name)) return { folder: path.resolve(cwd, given ?? name), kind: 'py', bin: given && bare }
     return { project: /^[\w.-]*/.exec(option(['--from'], at) ?? name)[0], bin: bare, remote: /:\/\//.test(option(['--from'], at) ?? name) }
   }
   if (['npx', 'bunx', 'pnpx'].includes(runner)) return npmPackage(0)
@@ -1863,7 +2388,7 @@ function launched({ command, args, cwd }, depth = 0) {
   if (runner === 'uv' && args.includes('run')) {
     const run = args.indexOf('run')
     const module = args.findIndex((arg, i) => i > run && ['-m', '--module'].includes(arg))
-    const at = operand(run + 1, TAKE_VALUE.uv)
+    const at = operand(run + 1, 'uv')
     const dir = path.resolve(cwd, option(['--directory'], at) ?? '.')
     if (module !== -1 && module < at) return { module: args[module + 1] ?? '', cwd: dir }
     if (PY_SOURCE.test(args[at] ?? '')) return file(args[at], dir)
@@ -2039,7 +2564,8 @@ const sameProject = name => typeof name === 'string' ? name.toLowerCase().replac
 function projectScript(repo, file, bin) {
   const { project, tool } = repo.read(file)
   const scripts = project?.scripts ?? tool?.poetry?.scripts
-  const target = probeObject(scripts) ? scripts[bin] ?? (Object.keys(scripts).length === 1 ? Object.values(scripts)[0] : undefined) : undefined
+  // Without a command of its own, a package runs the only one it has.
+  const target = !probeObject(scripts) ? undefined : bin ? scripts[bin] : Object.keys(scripts).length === 1 ? Object.values(scripts)[0] : undefined
   const roots = [path.dirname(file), path.join(path.dirname(file), 'src')]
   return { roots, file: typeof target === 'string' ? PY_MODULE(roots, target.split(':')[0]) : undefined }
 }
@@ -2048,7 +2574,8 @@ function projectScript(repo, file, bin) {
 function folderEntry(repo, folder, cache) {
   const pkg = firstFile([path.join(folder, 'package.json')])
   const start = pkg && repo.read(pkg).scripts?.start
-  const named = typeof start === 'string' && !/[&|;<>$`]/.test(start) ? launched({ command: start.split(/\s+/)[0], args: start.split(/\s+/).slice(1), cwd: folder }).file : undefined
+  let named
+  try { if (typeof start === 'string' && !/[&|;<>$`]/.test(start)) named = launched({ command: start.split(/\s+/)[0], args: start.split(/\s+/).slice(1), cwd: folder }).file } catch { /* The usual names are tried next. */ }
   const candidates = [named, pkg && folder, ...['src', '.'].flatMap(sub => ['index', 'server', 'main', 'app'].flatMap(name => [...JS_ENDINGS, '.py'].map(ending => path.join(folder, sub, name + ending))))]
   for (const candidate of candidates) {
     const file = candidate && scriptFile(repo, candidate)
@@ -2119,7 +2646,8 @@ function possibleServers(repo, used, cache) {
 function serverSource(ctx, server, launch, cache) {
   if (server?.enabled === false || server?.disabled) return { why: 'off' }
   const repo = repositoryOf(ctx.dir)
-  const starts = launch ? launched(launch) : {}
+  let starts = {}
+  try { if (launch) starts = launched(launch) } catch { return { why: 'option' } }
   let address = server?.url ?? server?.serverUrl ?? server?.httpUrl ?? starts.address
   if (address !== undefined) {
     // An address can carry a secret in its path or its query. Only its host is ever shown.
@@ -2142,19 +2670,20 @@ function serverSource(ctx, server, launch, cache) {
     roots = [starts.cwd, path.join(starts.cwd, 'src')]
     file = PY_MODULE(roots, starts.module)
     if (!file) return { why: 'package', name: starts.module.split('.')[0] }
-  } else if (starts.package) {
-    const pkg = repo.files().packages.find(file => repo.read(file).name === starts.package)
-    if (!pkg) return { why: 'package', name: /^[@\w./-]+$/.test(starts.package) ? starts.package : undefined }
-    const { bin, main } = repo.read(pkg)
-    const target = probeObject(bin) ? bin[starts.bin] ?? bin[starts.package.split('/').pop()] ?? (Object.keys(bin).length === 1 ? Object.values(bin)[0] : undefined) : bin ?? main
+  } else if (starts.package || starts.kind === 'npm') {
+    const pkg = starts.package ? repo.files().packages.find(file => repo.read(file).name === starts.package) : firstFile([path.join(starts.folder, 'package.json')])
+    if (!pkg) return starts.folder ? { why: 'missing', file: path.join(starts.folder, 'package.json') } : { why: 'package', name: /^[@\w./-]+$/.test(starts.package) ? starts.package : undefined }
+    const { name = '', bin, main } = repo.read(pkg)
+    const target = !probeObject(bin) ? bin ?? main : (starts.exact || starts.folder && starts.bin) ? bin[starts.bin] : bin[starts.bin] ?? bin[String(name).split('/').pop()] ?? (Object.keys(bin).length === 1 ? Object.values(bin)[0] : undefined)
     file = typeof target === 'string' ? scriptFile(repo, path.resolve(path.dirname(pkg), target)) : undefined
     if (!file) return { why: 'missing', file: path.resolve(path.dirname(pkg), typeof target === 'string' ? target : '.') }
-  } else if (starts.project || starts.script) {
-    const pyproject = starts.script ? firstFile([path.join(starts.cwd, 'pyproject.toml')]) :
+  } else if (starts.project || starts.script || starts.kind === 'py') {
+    const pyproject = starts.folder ? firstFile([path.join(starts.folder, 'pyproject.toml')]) : starts.script ? firstFile([path.join(starts.cwd, 'pyproject.toml')]) :
       !starts.remote && repo.files().projects.find(file => sameProject(repo.read(file).project?.name ?? repo.read(file).tool?.poetry?.name) === sameProject(starts.project))
-    if (!pyproject) return { why: 'package', name: starts.remote ? undefined : starts.project ?? starts.script }
-    ;({ file, roots } = projectScript(repo, pyproject, starts.bin ?? starts.script))
-    if (!file) return { why: 'script', file: pyproject }
+    if (!pyproject) return starts.folder ? { why: 'missing', file: path.join(starts.folder, 'pyproject.toml') } : { why: 'package', name: starts.remote ? undefined : starts.project ?? starts.script }
+    ;({ file, roots } = projectScript(repo, pyproject, starts.script ?? starts.bin))
+    // uv run also starts the commands of the packages a project installs.
+    if (!file) return starts.script ? { why: 'package', name: /^[\w.-]+$/.test(starts.script) ? starts.script : undefined } : { why: 'script', file: pyproject }
   } else return { why: 'command' }
   let scan = scanSource(repo.root, file, roots, cache)
   // A bundler's output says less than the source it was made from.
@@ -2182,7 +2711,7 @@ function probeFingerprint(ctx, config, { entries = probeEntries(ctx, config), in
     let read = { why: 'command' }
     try {
       let command = launch
-      try { command ??= probeLaunch(ctx, name, server, config, true) } catch { read = { why: 'hidden command' } }
+      try { command ??= probeLaunch(ctx, name, server, config, true) } catch (error) { read = { why: /^(?:Path|Link) outside/.test(error.message) ? 'outside' : 'hidden command' } }
       if (command || read.why === 'command') read = serverSource(ctx, server, command, cache)
     } catch { /* Code that cannot be followed is a gap like any other. */ }
     if (read.scan) {
@@ -2283,10 +2812,10 @@ function freshHint(hint) {
 }
 
 // Mirror the bounded runtime check without starting servers or reading host credentials.
-function effectiveExclusions(ctx, form, configured, hint, evidence, config) {
+function effectiveExclusions(ctx, form, configured, hint, evidence, config, kept = false) {
   if (hint === undefined) return configured
   if (!freshHint(hint) || !Array.isArray(hint.inputs) || !hint.inputs.length || hint.inputs.length > 32 ||
-      (ctx.id === 'claude-code' && form === 'apps')) return []
+      (!kept && ctx.id === 'claude-code' && form === 'apps')) return []
   const origins = new Map(), servers = new Map()
   if (hint.version !== undefined) {
     if (hint.version !== 2 || !Array.isArray(hint.byServer)) return []
@@ -2710,7 +3239,7 @@ function keptExclusions(ctx, config) {
       const { skipServers, autoDiscovery } = ctx.files.json(withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder') + '/bundle.json'), {}).value
       if (!Array.isArray(skipServers) || autoDiscovery === undefined) continue
       const evidence = new Map()
-      kept.set(form, { names: effectiveExclusions(ctx, form, skipServers, autoDiscovery, evidence, config), evidence })
+      kept.set(form, { names: effectiveExclusions(ctx, form, skipServers, autoDiscovery, evidence, config, true), evidence })
     } catch { /* Settings that cannot be read are reported where the copy is refreshed. */ }
   }
   return kept
@@ -2761,6 +3290,8 @@ function openQuestion({ source, gap, result, error, launch, asked }) {
     if (gap.why === 'address') return `the plugin has only its address, at ${gap.host}. Nothing in this repository says which code runs there`
     if (gap.why === 'hidden address') return 'the app fills in part of its address'
     if (gap.why === 'hidden command') return 'the app fills in part of its command'
+    if (gap.why === 'outside') return "its working folder is outside the plugin's folder"
+    if (gap.why === 'option') return 'its command has an option that --auto does not know, so the file it starts is not clear'
     if (gap.why === 'package') return `it runs ${gap.name ? 'the package ' + gap.name + ',' : 'a package'} whose code is not in this repository`
     if (gap.why === 'script') return `${shown(gap.file)} names no script whose code is here`
     if (gap.why === 'off') return 'the plugin turns it off'
@@ -2771,10 +3302,12 @@ function openQuestion({ source, gap, result, error, launch, asked }) {
   const file = shown(source.entry)
   const maybe = [...source.maybe].filter(form => !source.found.has(form)).sort()
   if (!source.files.size) return `${file} could not be read`
+  if (source.lost === source.entry) return `${file} has parts that --auto could not read`
   if (maybe.length) return `${file} uses ${inWords(maybe)} only in some cases`
-  if (source.unresolved) return `a module that ${file} loads could not be read`
-  if (!source.server) return `${file} sets up no MCP server that --auto recognizes`
   const may = source.found.size ? 'it may use more, because ' : ''
+  if (source.unresolved) return `${may}its code loads ${path.isAbsolute(source.lost) ? shown(source.lost) : source.lost}, which --auto could not read`
+  if (!source.server) return `${file} sets up no MCP server that --auto recognizes`
+  if (source.named.size) return `${may}${file} names ${inWords([...source.named].sort())} in a way that does not show whether the server uses ${source.named.size === 1 ? 'it' : 'them'}`
   return may + (source.dynamic ? `${file} decides part of what the server supports when it runs` : `${file} does not show the server's list of tools`)
 }
 
@@ -2807,7 +3340,7 @@ async function autoCapabilities(contexts, opts) {
       config: override, inputs, asked, ...probeFingerprint(ctx, override, { entries, inputs, origins, sources, gaps }),
       // An inventory holds complete live answers only. Settled servers also count those whose code says everything.
       inventory: new Map(), settled: new Set(), uses: new Map(), exclusions: keptExclusions(ctx, override),
-      recommended: new Set(), noTools: new Set(), incomplete: false, lent: !!lender
+      recommended: new Set(), noTools: new Set(), withTools: new Set(), incomplete: false, lent: !!lender
     })
     for (const [name, server] of servers) {
       const inspectApps = !!(HOSTS[ctx.id].names.apps || ctx.state.bundles?.apps)
@@ -2861,6 +3394,7 @@ async function autoCapabilities(contexts, opts) {
       if (asked) profile.inventory.set(name, result.found)
       if (id === 'codex' && !override && found.has('skills') && (asked ? result.noTools : !source.tools && !source.listed)) profile.noTools.add(name)
     }
+    if (!asked && (source?.tools || source?.listed)) profile.withTools.add(name)
     if (!settled) profile.incomplete = true
     if (found.size || settled) {
       const code = source && shown(source.entry) + (source.via ? `, which ${shown(source.via)} runs at ${source.host}` : '')
@@ -2878,7 +3412,9 @@ async function autoCapabilities(contexts, opts) {
   const text = [(asked ? 'What your servers did not say:' : 'What your files do not say:') + '\n' + lines(open).join('\n')]
   const used = new Set([...rows.flatMap(row => [...(row.source?.files.keys() ?? [])])])
   const possible = !asked && unread.some(({ gap }) => gap?.why === 'address') ? possibleServers(repositoryOf(contexts[0].dir), used, new Map()) : []
-  const addresses = unread.filter(({ gap }) => gap?.why === 'address').length
+  // Each host has a row for the same server.
+  const count = list => new Set(list.map(({ name }) => name)).size
+  const addresses = count(unread.filter(({ gap }) => gap?.why === 'address'))
   if (!asked && unread.some(({ gap }) => ['address', 'package'].includes(gap?.why)) && repositoryOf(contexts[0].dir).files().limited) {
     text.push('This repository has more folders than --auto looks through, so it may have missed the code.')
   }
@@ -2891,11 +3427,13 @@ async function autoCapabilities(contexts, opts) {
   }
   // A copy the plugin already has needs no naming again.
   const has = new Set(contexts.flatMap(ctx => Object.keys(ctx.state.bundles ?? {})))
-  const guess = [...new Set([...possible.flatMap(scan => [...scan.found]), ...unread.flatMap(({ source }) => [...(source?.maybe ?? [])])])].filter(form => !has.has(form) && ![...profiles.values()].some(profile => profile.recommended.has(form))).sort()
+  // Name only what the hosts of this plugin have a polyfill for.
+  const carried = DETECTABLE.filter(form => contexts.some(({ id }) => HOSTS[id].names[form] || (id === 'cursor' && form !== 'apps')))
+  const guess = [...new Set([...possible.flatMap(scan => [...scan.found]), ...unread.flatMap(({ source }) => [...(source?.maybe ?? []), ...(source?.named ?? [])])])].filter(form => carried.includes(form) && !has.has(form) && ![...profiles.values()].some(profile => profile.recommended.has(form))).sort()
   const chosen = [...profiles.values()].some(profile => profile.recommended.size)
-  if (!opts.picks.length && (guess.length || !has.size && !chosen)) {
-    const names = guess.length ? guess : ['events']
-    text.push(`If you know what ${unread.length === 1 ? 'it uses' : 'they use'}, name it${guess.length ? '' : ` (${inWords(DETECTABLE).replace(' and ', ' or ')}). For example`}:\n\n    ${command('add', [...names, ...located(opts)])}`)
+  if (!opts.picks.length && carried.length && (guess.length || !has.size && !chosen)) {
+    const names = guess.length ? guess : [carried.includes('events') ? 'events' : carried[0]]
+    text.push(`If you know what ${count(unread) === 1 ? 'it uses' : 'they use'}, name it${guess.length ? '' : ` (${inWords(carried).replace(' and ', ' or ')}). For example`}:\n\n    ${command('add', [...names, ...located(opts)])}`)
   }
   opts.unsettled = text.join('\n\n')
   return profiles
@@ -6481,8 +7019,11 @@ function planSkillsStdio(ctx, profile, bundle) {
       servers[name] = original
       changed = true
     }
-    const detected = profile && !profile.config && profile.settled.has(name)
-    if ((detected ? profile.noTools.has(name) : wrapped) &&
+    const read = profile && !profile.config
+    // A server's answer decides. Code alone can add the launcher, and takes it away only when it shows tools.
+    const relay = read && profile.asked && profile.settled.has(name) ? profile.noTools.has(name) :
+      read && profile.noTools.has(name) || wrapped && !(read && profile.withTools.has(name))
+    if (relay &&
         typeof original.cwd === 'string' && original.cwd && typeof original.command === 'string' &&
         Array.isArray(original.args) && !codexWrapper(ctx.dir, original) &&
         (bundle ? bundle.folder === 'lib/skills' && bundle.files.some(f => f.to === 'stdio.mjs') : wrapped)) {

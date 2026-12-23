@@ -127,12 +127,13 @@ test('--probe is what contacts a server, and it names each one first', { timeout
 })
 
 test('a plugin with only an address is told which server, why, and the next command', () => {
-  const p = repository({ [codex]: manifest, '.mcp.json': mcp({ huggingface: { url: 'https://huggingface.co/mcp' } }) })
+  const p = repository({ [codex]: manifest, [claude]: manifest, '.mcp.json': mcp({ huggingface: { type: 'http', url: 'https://huggingface.co/mcp' } }) })
   const before = snapshot(p.root)
   const ran = p.run('--auto')
   assert.equal(ran.status, 1)
   assert.match(ran.text, /huggingface: .*only its address.*huggingface\.co/)
   assert.match(ran.text, /\n    node add-polyfill\.cjs --auto --probe --from \S+\n/)
+  assert.match(ran.text, /If you know what it uses, name it \(apps, events, tasks, files or skills\)/)
   assert.match(ran.text, /\n    node add-polyfill\.cjs events --from \S+\n/)
   assert.match(ran.text, /Nothing was changed/)
   assert.deepEqual(snapshot(p.root), before)
@@ -240,7 +241,8 @@ function handle(method, modern) {
     case 'server/discover': return { result: { ...(modern && extra), supportedVersions: ['2026-07-28'], capabilities } }
     case 'tools/list': return { result: { ...(modern && extra), tools: [] } }
   }
-}`,
+}
+process.stdin.on('data', line => reply(handle(JSON.parse(line).method, true)))`,
   // A branch on the method that answers nothing is not a handler.
   'era.mjs': `let era
 if (msg.method === 'initialize') era = 'legacy'
@@ -355,10 +357,136 @@ test('a Codex server whose code shows Skills and no tools gets the relay, and ke
   ok(p.run('--auto'))
   assert.deepEqual(launch().args, ['./lib/skills/stdio.mjs', 'node', './docs.mjs'])
   assert.deepEqual(p.bundles(), ['skills'])
+  // Only tools make the launcher needless. Code that shows neither them nor Skills does not take it away.
+  write(join(p.dir, 'docs.mjs'), 'server.registerCapabilities({ resources: {} })')
+  ok(p.run('--auto'))
+  assert.deepEqual(launch().args, ['./lib/skills/stdio.mjs', 'node', './docs.mjs'])
   code('tools: {}, ')
   ok(p.run('--auto'))
   assert.deepEqual(launch(), docs)
   assert.deepEqual(p.bundles(), ['skills'])
+  untouched()
+})
+
+/** One plugin with a server for each case. Returns what the run says about each of them. */
+function servers(cases) {
+  const files = { [codex]: manifest, '.mcp.json': mcp(Object.fromEntries(Object.entries(cases).map(([name, value]) => {
+    const file = typeof value === 'string' ? name + '/server.mjs' : Object.keys(value)[0]
+    return [name, file.endsWith('.py') ? { command: 'python3', args: ['./' + file], cwd: '.' } : node('./' + file)]
+  }))) }
+  for (const [name, value] of Object.entries(cases)) Object.assign(files, typeof value === 'string' ? { [name + '/server.mjs']: value } : value)
+  const ran = repository(files).run('--auto', '--check')
+  untouched()
+  return Object.fromEntries(Object.keys(cases).map(name => [name, {
+    uses: new RegExp(`^  ${name} uses (.*) \\(`, 'm').exec(ran.text)?.[1], open: new RegExp(`^  ${name}: (.*)`, 'm').exec(ran.text)?.[1],
+  }]))
+}
+const sdk = "import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'\n"
+const made = sdk + "const server = new McpServer({ name: 'acme', version: '1' })\n"
+const view = "{ _meta: { ui: { resourceUri: 'ui://acme/chart' } } }"
+const declares = `registerCapabilities({ extensions: ${events} })`
+
+test('code that no rule covers is a question, never "uses none"', () => {
+  const py = 'from fastmcp import FastMCP\n'
+  const seen = servers({
+    helper: made + "import { registerServerEvents } from '@acme/kit'\nregisterServerEvents(server)",
+    handlers: made + "import { registerEventHandlers } from '@acme/kit'\nregisterEventHandlers(server)",
+    bag: made + "import { addEvents } from '@acme/kit'\naddEvents({ server, store })",
+    wrapped: sdk + "import { withEvents } from '@acme/kit'\nconst server = withEvents(new McpServer({ name: 'acme' }))\nserver.registerTool('now', {}, now)",
+    factory: "import { createMcp } from '@acme/kit'\nconst server = createMcp({ events: true })\nserver.registerTool('now', {}, now)",
+    pushed: `import { Server } from '@modelcontextprotocol/sdk/server/index.js'\nconst TOOLS = []\nTOOLS.push({ name: 'chart', ...${view} })\nconst server = new Server({ name: 'acme' }, { capabilities: { tools: {} } })\nserver.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))`,
+    later: sdk + "const ext = {}\next['io.modelcontextprotocol/events'] = {}\nconst server = new McpServer({ name: 'acme' }, { capabilities: { extensions: ext } })",
+    bound: made + `const add = server.registerTool.bind(server)\nadd('chart', ${view}, draw)`,
+    alias: made + "import '@/events'\nserver.registerTool('now', {}, now)",
+    markup: { 'markup/server.ts': made + "import './views.js'", 'markup/views.tsx': 'export const View = () => <b>Hi</b>' },
+    mount: { 'mount/server.py': py + 'from acme_github import github\nmcp = FastMCP("acme")\nmcp.mount(github)' },
+    given: { 'given/server.py': 'from mcp.server import MCPServer\nfrom acme_ext import extension\nmcp = MCPServer("acme", extensions=[extension])' },
+    built: { 'built/server.py': 'from mcp.server import MCPServer\nmcp = MCPServer("acme", extensions=build())' },
+    provider: { 'provider/server.py': py + 'from fastmcp.server.providers import FileSystemProvider\nmcp = FastMCP("acme", providers=[FileSystemProvider("parts")])' },
+    lists: { 'lists/server.py': 'from mcp.server.lowlevel import Server\nfrom acme.tools import list_tools\nserver = Server("acme", on_list_tools=list_tools)' },
+    install: { 'install/server.py': py + 'import acme_events\nmcp = FastMCP("acme")\nacme_events.install(mcp)' },
+  })
+  for (const [name, { uses, open }] of Object.entries(seen)) {
+    assert.equal(uses, undefined, name)
+    assert.ok(open, name)
+  }
+  assert.match(seen.pushed.open, /names apps in a way/)
+  assert.match(seen.later.open, /names events in a way/)
+  assert.match(seen.alias.open, /loads @\/events, which --auto could not read/)
+  assert.match(seen.markup.open, /loads markup\/views\.tsx, which --auto could not read/)
+})
+
+test('the usual ways to write a server are read in full', () => {
+  const seen = servers({
+    parameter: { 'parameter/server.mjs': made + "import { charts } from './charts.mjs'\ncharts(server)", 'parameter/charts.mjs': `export function charts(s) { s.registerTool('chart', ${view}, draw) }` },
+    each: { 'each/server.mjs': made + "import { views } from './views.mjs'\nviews.forEach(add => add(server))", 'each/views.mjs': `export const views = [on => on.registerTool('chart', ${view}, draw)]` },
+    fields: { 'fields/server.ts': made + "import { charts } from './charts.js'\ncharts({ app: server, db })", 'fields/charts.ts': `export function charts({ app, db }: Deps): void { app.registerTool<Args>('chart', ${view}, draw) }` },
+    data: { 'data/server.mjs': made + `import pkg from './package.json' with { type: 'json' }\nserver.server.${declares}`, 'data/package.json': { name: 'data' } },
+    optional: made + `server?.registerTool('chart', ${view}, draw)`,
+    official: made + `import { registerAppTool, registerAppResource } from '@modelcontextprotocol/ext-apps/server'\nconst resourceUri = 'ui://acme/chart'\nregisterAppTool(server, 'chart', { _meta: { ui: { resourceUri } } }, draw)\nregisterAppResource(server, resourceUri, resourceUri, {}, read)\nawait server.connect(new StdioServerTransport())`,
+    typed: { 'typed/server.ts': `import { Server } from '@modelcontextprotocol/sdk/server/index.js'\nconst server = new Server<Request, Note, Result>({ name: 'acme' }, { capabilities: { extensions: ${events} } })` },
+    handler: `import { createMcpHandler } from 'mcp-handler'\nexport const GET = createMcpHandler(server => { server.registerTool('now', {}, now) }, { capabilities: { extensions: ${events} } })`,
+    extended: sdk + `class Acme extends McpServer { constructor() { super({ name: 'acme' }, { capabilities: { extensions: ${events} } }) } }\nconst server = new Acme()\nserver.registerTool('now', {}, now)`,
+    halves: made + `let n = 0\nconst half = n++ / 2 // don't round\nif (name) /['"]/.test(name)\nserver.server.${declares}`,
+    sessions: sdk + `const sessions = new Map()\nfunction create() { const server = new McpServer({ name: 'acme' }); server.server.${declares}; return server }\napp.post('/mcp', async (req, res) => {\n  if (!req.body) return res.end()\n  const server = create()\n  sessions.set(req.id, { server })\n  await server.connect(transport)\n})`,
+    kept: { 'kept/server.py': 'from fastmcp import FastMCP\nfrom fastmcp_events import EventsExtension\nmcp = FastMCP("acme")\nevents = EventsExtension()\nmcp.add_extension(events)\n@mcp.tool\ndef now(): pass' },
+    parts: { 'parts/server.py': 'from fastmcp import FastMCP\nfrom shared import add_events\nmcp = FastMCP("acme")\nadd_events(mcp)\nmcp.run()', 'parts/shared.py': 'from fastmcp_events import EventsExtension\nfrom fastmcp_tasks import TasksExtension\ndef add_events(server):\n    server.add_extension(EventsExtension())\ndef add_tasks(server):\n    server.add_extension(TasksExtension())' },
+  })
+  for (const [name, { uses, open }] of Object.entries(seen)) {
+    assert.equal(uses, ['parameter', 'each', 'fields', 'optional', 'official'].includes(name) ? 'apps' : 'events', name)
+    // A function that is only a parameter here could do more with the server.
+    assert.equal(open, name === 'each' ? 'it may use more, because each/server.mjs decides part of what the server supports when it runs.' : undefined, name)
+  }
+})
+
+test('code counts by whether the server runs it', () => {
+  const tasks = "registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })"
+  const python = 'import os\nfrom fastmcp import FastMCP\nfrom fastmcp_events import EventsExtension\nmcp = FastMCP("acme")\n'
+  const seen = servers({
+    unused: { 'unused/server.mjs': made + "import { addEvents } from './kit.mjs'\naddEvents(server)", 'unused/kit.mjs': `export function addEvents(server) { server.server.${declares} }\nexport function addTasks(server) { server.server.${tasks} }` },
+    space: { 'space/server.mjs': made + "import * as kit from './kit.mjs'\nkit.addEvents(server)", 'space/kit.mjs': `export * from './all.mjs'`, 'space/all.mjs': `export const addEvents = server => { server.server.${declares} }\nexport const addTasks = server => { server.server.${tasks} }` },
+    common: { 'common/server.cjs': "const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js')\nconst { addEvents } = require('./kit.cjs')\nconst server = new McpServer({ name: 'acme' })\naddEvents(server)", 'common/kit.cjs': `function addEvents(server) { server.server.${declares} }\nfunction addTasks(server) { server.server.${tasks} }\nmodule.exports = { addEvents, addTasks }` },
+    called: made + `function enable(server) { server.server.${declares} }\nif (process.env.EVENTS) enable(server)`,
+    loaded: { 'loaded/server.mjs': made + "if (process.env.EVENTS) await import('./events.mjs')", 'loaded/events.mjs': `import { server } from './shared.mjs'\nserver.server.${declares}`, 'loaded/shared.mjs': 'export let server' },
+    early: made + `function setup() {\n  if (!process.env.EVENTS) return\n  server.server.${declares}\n}\nsetup()\nawait server.connect(transport)`,
+    guarded: sdk + `async function main() {\n  if (!process.env.TOKEN) return\n  const server = new McpServer({ name: 'acme' })\n  server.server.${declares}\n  await server.connect(transport)\n}\nmain()`,
+    pyCalled: { 'pycalled/server.py': python + 'def install(mcp):\n    mcp.add_extension(EventsExtension())\nif os.environ.get("EVENTS"):\n    install(mcp)' },
+    pyEarly: { 'pyearly/server.py': python + 'def install():\n    if not os.environ.get("EVENTS"):\n        return\n    mcp.add_extension(EventsExtension())\ninstall()\nmcp.run()' },
+  })
+  for (const [name, { uses, open }] of Object.entries(seen)) {
+    const some = ['called', 'loaded', 'early', 'pyCalled', 'pyEarly'].includes(name)
+    assert.equal(uses, some ? undefined : 'events', name)
+    if (some) assert.match(open ?? '', /uses events only in some cases/, name)
+    else assert.equal(open, undefined, name)
+  }
+})
+
+test('commands are followed to their file, and no argument is printed as a name', () => {
+  const code = `server.${declares}`
+  const p = repository({ [claude]: manifest, 'js/package.json': { name: '@acme/js', bin: 'index.js', scripts: { start: 'node index.js' } }, 'js/index.js': code,
+    'py/pyproject.toml': '[project]\nname = "acme-mcp"\n[project.scripts]\nacme-mcp = "acme_mcp:main"\n',
+    'py/acme_mcp.py': 'from fastmcp import FastMCP\nfrom fastmcp_events import EventsExtension\nmcp = FastMCP("acme")\nmcp.add_extension(EventsExtension())\ndef main(): mcp.run()',
+    '.mcp.json': mcp({
+      uvx: { command: 'uvx', args: ['--from', '${CLAUDE_PLUGIN_ROOT}/py', 'acme-mcp'] }, npx: { command: 'npx', args: ['-y', './js'], cwd: '.' },
+      memory: node('--max-old-space-size', '4096', './js/index.js'), title: node('--title', 'SECRET-title', './js/index.js'),
+      other: { command: 'uv', args: ['run', 'other-server'], cwd: 'py' }, script: { command: 'bun', args: ['run', 'start'], cwd: 'js' },
+      token: { command: 'npx', args: ['-y', '--//npm.example/:_authToken', 'SECRET-token', '@acme/server'] }, outside: { ...node('index.js'), cwd: '../other' },
+    }) })
+  const { text } = p.run('--auto', '--check')
+  for (const name of ['uvx', 'npx', 'memory', 'title']) assert.match(text, new RegExp(`^  ${name} uses events \\((?:js/index\\.js|py/acme_mcp\\.py)\\)`, 'm'), name)
+  assert.match(text, /other: it runs the package other-server, whose code is not in this repository/)
+  assert.match(text, /script: --auto reads JavaScript, TypeScript and Python, and its command starts something else/)
+  assert.match(text, /token: its command has an option that --auto does not know/)
+  assert.match(text, /outside: its working folder is outside the plugin's folder/)
+  assert.doesNotMatch(text, /SECRET/)
+  untouched()
+})
+
+test('the commands it prints work for the hosts of the plugin', () => {
+  const some = made + `if (process.env.CHARTS) server.registerTool('chart', ${view}, draw)\nif (process.env.JOBS) server.server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })`
+  const on = host => repository({ [host]: manifest, '.mcp.json': mcp({ some: node('./some.mjs') }), 'some.mjs': some }).run('--auto', '--check').text
+  assert.match(on(claude), /name it:\n\n.* apps(?: |\n)/)
+  assert.match(on(codex), /name it:\n\n.* tasks(?: |\n)/)
   untouched()
 })
 
