@@ -1,6 +1,6 @@
 {
   "name": "polyfill-author",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Skills for adding a polyfill to your own plugin, for building a polyfill (client support for an MCP extension in a host that hasn't shipped it), and for designing a new extension on top of MCP.",
   "author": {
     "name": "Ido Salomon",

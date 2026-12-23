@@ -33,33 +33,36 @@ The CLI prints each change and flags any steps you need to finish by hand.
 Ship the generated files with your plugin so your users get the bundled
 copies when they install it.
 
+[Try it and fix it](/guide/try-and-fix) covers what comes next: loading the
+plugin in your own hosts, finding out why a copy does nothing, and releasing.
+
 In the [compatibility matrix](/compatibility), choose **Can bundle** to see
 the supported hosts for each feature. Choose a host name for packaging
 instructions.
 
 ### Detect protocols from code
 
-The repository CLI checks local JavaScript and TypeScript first. It recognizes
+The command reads local JavaScript and TypeScript first. It recognizes
 MCP Apps from tool UI resources and Events from declared server extensions,
 for example. It labels matches `(source)` and probes unresolved servers with
 `--auto`.
 
 To preview without starting or contacting MCP servers, run the following
-command in your plugin folder if `npx agentpolyfill help` lists `--source-only`.
+command in your plugin folder.
 
 ```sh
 npx agentpolyfill add --source-only --check
 ```
 
-If your npm version lacks this option, use the [repository CLI](#without-npm)
-with `node add-polyfill.cjs add --source-only --check`. Review unresolved servers
-and name any missing polyfills explicitly. Omit `--check` to bundle the matches.
+Review unresolved servers and name any missing polyfills explicitly. Omit
+`--check` to bundle the matches.
 
 ### Guided setup
 
 Run `npx agentpolyfill add` at a terminal to see what each host can carry.
-The CLI asks which polyfills your server uses and prints a repeatable command
-before making changes. In CI or with `--no-input`, name the polyfills directly.
+The CLI asks which polyfills your server uses, with the ones it finds in your
+code already selected, and prints a repeatable command before making changes.
+It starts no server. In CI or with `--no-input`, name the polyfills directly.
 
 An agent can do the setup for you. The `add-polyfill` skill reads your
 server, runs the command with the polyfills named, and finishes the steps the
@@ -154,8 +157,10 @@ run. To add a host to the ones it finds in the same run, pair it instead:
 
 | Run | What it does |
 | --- | --- |
+| `npx agentpolyfill try` | Prints the commands that load this plugin from its folder in each host. Runs none of them. [Try it in your hosts](/guide/try-and-fix#try-it-in-your-hosts). |
+| `npx agentpolyfill doctor` | Says whether each copy is ready or will not run, with the reason and the fix. Works offline, changes nothing, and exits 1 if a copy will not run. [What it finds](/guide/try-and-fix#find-out-why-a-copy-does-nothing). |
 | `npx agentpolyfill list` | Shows what the plugin has on each host, what it could have, and what the host has built in. Changes nothing. |
-| `npx agentpolyfill update` | Refreshes each copy and each offer in the form it already has. When an offer can now be bundled, the run prints `npx agentpolyfill add <polyfill>@<host>`. Run that to bundle it, or use `--offer` to keep the offer. |
+| `npx agentpolyfill update` | Refreshes each copy and each offer in the form it already has. When an offer can now be bundled, the run prints `npx agentpolyfill add <polyfill>@<host>`. Run that to bundle it. |
 | `npx agentpolyfill check` | Changes nothing, and exits 1 if a run would change a file. For a release checklist or CI. |
 | `npx agentpolyfill remove tasks@codex` | Takes that polyfill out of that host again. `remove events` takes it out of every host, `remove all@codex` takes everything out of one host, and `remove all` takes out everything the command added. A file you changed since is left in place, and the run names it. |
 
@@ -207,7 +212,7 @@ command, until you give another `--ref` or clear it with `--no-ref`.
 
 | Option | What it does |
 | --- | --- |
-| `--auto` | Detects server capabilities and selects available bundles. The [repository CLI](#detect-protocols-from-code) checks local code first. |
+| `--auto` | Detects server capabilities and selects available bundles. It [reads local code first](#detect-protocols-from-code). |
 | `--source-only` | Detects protocols from local JavaScript and TypeScript without starting or contacting MCP servers. |
 | `--probe` | With `--auto`, requests a live inventory from every eligible server. |
 | `--probe-config <file>` | With `--auto`, reads server declarations from this file in the plugin folder. |
@@ -215,7 +220,7 @@ command, until you give another `--ref` or clear it with `--no-ref`.
 | `--host <hosts>` | The hosts for polyfills named without `@`, separated by commas. |
 | `--ask` | Asks once before the copy starts. `--no-ask` starts it without the question where the copy allows it. |
 | `--no-combine` | Your plugin's servers stay with your own copy when other plugins bundle one too. `--combine` turns that off again. |
-| `--offer` | Sets up or keeps the offer to install the full polyfill where the host can offer it. |
+| `--offer` | Offers to install the full polyfills you name, where the host can offer them, in place of a copy. |
 | `--no-offer` | Bundles where it can and skips the hosts where the polyfill can only be offered. |
 | `--ref <tag or commit>` | Reads the files from that tag, branch or commit of AgentPolyfill. The plugin keeps the choice for later runs. Without it, a published version reads the files of its own release, and the file run without npm reads `main`. |
 | `--no-ref` | Clears the choice `--ref` left in the plugin. |
@@ -465,11 +470,12 @@ helpers from the matching `mcp-apps-cli` release. The command verifies each
 download against the bundle manifest. Use `--assets <folder>` to read the
 release files from a local folder, or `--offer` to offer a separate install.
 
-To try your plugin before you publish it, add the folder that holds your
-marketplace file with `claude plugin marketplace add ./my-marketplace`, then
-install the plugin from it. Events, Server Cards and ARD also run in a plugin
-opened with `claude --plugin-dir`. Apps finds your servers in Claude Code's
-list of installed plugins, which leaves that plugin out, so no views open.
+To try your plugin before you publish it, run
+`npx agentpolyfill try --host claude-code` and use the commands it prints.
+Events, Server Cards and ARD run in a plugin opened with
+`claude --plugin-dir`. Apps finds your servers in Claude Code's list of
+installed plugins, which leaves that plugin out, so no views open. For a
+plugin that carries Apps, `try` makes a copy you can install.
 
 Events serves the stdio and Streamable HTTP servers your plugin declares in
 `.mcp.json` or `plugin.json`, once Claude Code reports them connected. If your
@@ -598,8 +604,9 @@ folder. One added from a repository or a URL keeps its own copy of the
 plugin in Copilot's folder, and the bundled copies run from there. They work
 the same way from either.
 
-Install from a folder to try your plugin before you publish it. ARD and
-Server Cards check Copilot's list of installed plugins before they start.
+To try your plugin before you publish it, run
+`npx agentpolyfill try --host copilot`, which writes such a folder for you and
+prints the commands to install from it. ARD and Server Cards check Copilot's list of installed plugins before they start.
 That list leaves out a plugin opened with `copilot --plugin-dir`, so there
 they add no tools.
 
@@ -728,6 +735,13 @@ The key starts with your plugin's name, as in `<your-plugin>-events` or
   names the servers that differ. A `cwd` that only Codex's list carries is
   not counted as a difference. If you changed that list, removal leaves it in
   place and says how to go back to one file.
+
+To try your plugin before you publish it, run
+`npx agentpolyfill try --host codex` and use the commands it prints. Codex
+installs plugins from a marketplace, which can be a folder with
+`.agents/plugins/marketplace.json`, and `try` writes one that links to your
+plugin. Codex keeps its own copy of the plugin, so run the printed
+`codex plugin add` line again after an edit and open a new session.
 - When several plugins carry Events, Codex can list a second copy's tools
   until the first call settles which copy serves. An optional hook entry
   settles this before the first call.

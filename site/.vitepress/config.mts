@@ -145,6 +145,7 @@ export default defineConfig({
           items: [
             { text: 'Introduction', link: '/guide/introduction' },
             { text: 'Bundle in a plugin', link: '/guide/plugin-authors' },
+            { text: 'Try it and fix it', link: '/guide/try-and-fix' },
             { text: 'Install in an agent', link: '/guide/getting-started' },
             { text: 'Compatibility', link: '/compatibility' },
           ],

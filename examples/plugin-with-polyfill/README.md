@@ -13,15 +13,16 @@ npx agentpolyfill add events
 | `add events` | Add Events on the hosts found in this plugin. Name a pair such as `events@codex` to choose a host. |
 | `add --auto` | Read server code and probe unresolved servers to select bundles for each host. |
 | `add --source-only` | Select bundles from local JavaScript and TypeScript without starting or contacting MCP servers. |
+| `try` | Print the commands that load your plugin from its folder in each host. It runs none of them. |
+| `doctor` | Say whether each copy will run, why not and how to fix it. It works offline and exits 1 if a copy will not run. Add `--json` for machine-readable output. |
 | `list` | Show what each host has and what it can bundle or offer. |
-| `doctor` | Inspect installed files and capability hints offline. Add `--json` for machine-readable output. |
 | `check` | Preview a refresh. It exits 1 if a file would change. |
 | `update` | Refresh the copies and offers already set up. |
 | `remove events@codex` | Remove Events from Codex. Use `remove all` to remove every configured polyfill. |
-| `help` | Show the hosts, polyfills and options. |
+| `help` | Show the commands. Use `help --all` for every option and `help --host codex` for what one host can carry. |
 | `version` | Print the package version. |
 
-Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. Each choice lists the hosts it applies to in your plugin. Files is available for Codex, Copilot CLI, Pi, OpenCode, Hermes, Antigravity, Muse Code and Cursor / Grok Build. You see the command for your choices before you confirm.
+Run `npx agentpolyfill add` at a terminal to choose hosts and polyfills. The ones your server code uses are already selected. Each choice lists the hosts it applies to in your plugin. Files is available for Codex, Copilot CLI, Pi, OpenCode, Hermes, Antigravity, Muse Code and Cursor / Grok Build. You see the command for your choices before you confirm.
 
 A run with no arguments offers the same guide on first setup and refreshes a configured plugin. For scripts and CI, name the polyfills on the command line. Use `--no-input` to turn off questions.
 
@@ -33,7 +34,7 @@ extensions with `--experimental`. Hermes requires permission before Events
 can start a turn. Use `/<plugin>-events` to see the permission command for
 the active profile.
 
-Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) for the host manifests and setup options. The [command's folder](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill) in the repository also has an example plugin for each host.
+[Try it and fix it](https://agentpolyfill.com/guide/try-and-fix) goes from setup to a release. Read the [plugin author guide](https://agentpolyfill.com/guide/plugin-authors) for the host manifests and setup options. The [command's folder](https://github.com/idosal/AgentPolyfill/tree/main/examples/plugin-with-polyfill) in the repository also has an example plugin for each host.
 
 
 ## Try a Cursor or Grok Build plugin
@@ -69,7 +70,7 @@ npx agentpolyfill add --auto --check
 npx agentpolyfill add --auto
 ```
 
-In the repository CLI, `--auto` starts with each server's declared entry point. For local JavaScript
+`--auto` starts with each server's declared entry point. For local JavaScript
 and TypeScript it reads literal MCP registrations, discovery replies and tool
 metadata. For example, a model-visible `registerAppTool` can select Apps, and
 a server declaring `io.modelcontextprotocol/events` can select Events. The
@@ -77,17 +78,10 @@ CLI follows relative imports inside the plugin and labels matches `(source)`.
 It skips unsupported bundles for each host. Add Server Cards and ARD explicitly.
 
 **For CI without MCP startup or network discovery**, run this from the plugin
-folder with a CLI that lists `--source-only` in `help`.
+folder.
 
 ```sh
 npx agentpolyfill add --source-only --check
-```
-
-If your npm version lacks this option, run the CLI from a checkout of this
-repository in the same plugin folder.
-
-```sh
-node /path/to/AgentPolyfill/examples/plugin-with-polyfill/add-polyfill.cjs add --source-only --check
 ```
 
 Omit `--check` to bundle the matches. This mode reports unresolved servers and
@@ -255,7 +249,7 @@ so the agent can still choose an earlier event to watch. Use
 `cursor: "first"` to refresh that server. Refreshing or reconnecting clears
 the previous pages and invalidates the old cursor.
 
-### Inspect a plugin offline
+### Find out why a copy does nothing
 
 ```sh
 npx agentpolyfill doctor
@@ -264,7 +258,14 @@ npx agentpolyfill doctor --fix --check
 npx agentpolyfill doctor --fix
 ```
 
-The report checks installed files against local receipts, lists offers and
+Each copy is `ready` or `will not run`. A copy that will not run comes with the
+reason and, where one command fixes it, that command. The reasons include a
+missing file, an empty origins or registries list, a registration that is gone
+from a hooks file or manifest, and a Codex server without a `cwd`. The command
+exits 1 if any copy will not run. In the JSON, each copy has `ready`,
+`problems` with a `reason` and an optional `fix`, and `notes`.
+
+The report also lists offers and
 distinguishes saved exclusions (`configuredExclusions`) from effective ones
 (`excluded`). Add `--explain` for each server's discovery decision and its
 reason. It reads local files without starting servers or downloading releases.
