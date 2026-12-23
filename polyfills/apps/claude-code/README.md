@@ -360,7 +360,7 @@ crates and npm packages under their own licenses:
 
 Starting with Apps 0.1.8, the marketplace update pins five release helpers.
 After that update reaches the setup CLI, run `npx agentpolyfill add --auto`
-in the publisher plugin to detect app views from trusted local servers.
+in the publisher plugin to detect app views from your servers' code.
 Run `npx agentpolyfill doctor` to check that Apps appears with intact files.
 For remote servers or to select Apps explicitly from a checkout with the
 published helper hashes, run the following command.

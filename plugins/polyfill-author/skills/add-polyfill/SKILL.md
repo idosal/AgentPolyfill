@@ -39,15 +39,17 @@ The command adds a polyfill to the hosts the plugin already supports. It does
 not port the plugin to a new host.
 
 **The extensions.** Read the MCP server the plugin declares. Preview with
-`npx --yes agentpolyfill add --source-only --check`. The preview can exit 1
-when it would change files. Check the output for unresolved servers.
+`npx --yes agentpolyfill add --auto --check`. It reads JavaScript, TypeScript
+and Python in this repository, and starts and contacts no server. The preview
+exits 1 when it would change files, and also when it could tell nothing from
+the code. Its last part names each server it could not read and why.
 
 For a custom wrapper or dynamic registration, trace the declared entry point
 to the real server capabilities and model-visible tools. Look at the active
 configuration and follow imports. Ignore client capabilities, examples and
 unused registrations. Never infer that a protocol is absent from a missing
-source match. If the publisher trusts the servers and wants a live check,
-`add --auto --probe --check` can start them or contact HTTP endpoints.
+source match. `add --auto --probe --check` asks the servers instead. It starts
+the local ones and contacts the others, so run it only when the author agrees.
 Otherwise name the families you verified in the code. Match what the server uses.
 
 | Polyfill | The server |
@@ -163,7 +165,7 @@ Tell the author:
   the check fails when a set-up file was edited, and not because a newer copy
   came out. After an `update` with a newer version, CI names that version.
   After `--auto`, the check may print a note that its hints are out of date.
-  The note is no failure, and `update --auto` clears it.
+  The note is no failure, and the command it prints clears it.
 
 ## Later: update, check, remove
 

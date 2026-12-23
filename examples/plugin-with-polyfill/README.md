@@ -11,8 +11,8 @@ npx agentpolyfill add events
 | Command | What it does |
 | --- | --- |
 | `add events` | Add Events on the hosts found in this plugin. Name a pair such as `events@codex` to choose a host. |
-| `add --auto` | Read server code and probe unresolved servers to select bundles for each host. |
-| `add --source-only` | Select bundles from local JavaScript and TypeScript without starting or contacting MCP servers. |
+| `add --auto` | Read your servers' code in this repository and add the polyfills it uses. It starts no server and contacts none. |
+| `add --auto --probe` | Also ask the servers what they support. This starts the local ones and contacts the others. |
 | `try` | Print the commands that load your plugin from its folder in each host. It runs none of them. |
 | `doctor` | Say whether each copy will run, why not and how to fix it. It works offline and exits 1 if a copy will not run. Add `--json` for machine-readable output. |
 | `list` | Show what each host has and what it can bundle or offer. |
@@ -61,80 +61,118 @@ covers server declarations, allowed jobs and origins. Grok Bot cloud loading
 is experimental. A connected local marketplace entry did not expose tools
 to the test Bot.
 
-## Choose bundles from server capabilities
+## Choose bundles from your servers' code
 
-Run the preview in a plugin you trust, then apply the changes.
+Run this in your plugin's folder. Add `--check` to see the changes first.
 
 ```sh
-npx agentpolyfill add --auto --check
 npx agentpolyfill add --auto
 ```
 
-`--auto` starts with each server's declared entry point. For local JavaScript
-and TypeScript it reads literal MCP registrations, discovery replies and tool
-metadata. For example, a model-visible `registerAppTool` can select Apps, and
-a server declaring `io.modelcontextprotocol/events` can select Events. The
-CLI follows relative imports inside the plugin and labels matches `(source)`.
-It skips unsupported bundles for each host. Add Server Cards and ARD explicitly.
+`--auto` finds the code of each server your plugin declares, reads which
+extensions it uses, and adds their bundles for each host. **It starts no server
+and contacts none**, also with `--check`. It still downloads AgentPolyfill's own
+files. To avoid that too, use a local checkout with `--from` and local release
+files with `--assets`.
 
-**For CI without MCP startup or network discovery**, run this from the plugin
-folder.
-
-```sh
-npx agentpolyfill add --source-only --check
+```text
+Read your files only. No server was started or contacted.
+  clock uses events (clock.mjs)
+  acme uses skills (../worker/src/index.ts, which ../worker/wrangler.jsonc runs at mcp.acme.example)
 ```
 
-Omit `--check` to bundle the matches. This mode reports unresolved servers and
-stops without changes if it cannot select any family. Source analysis is
-conservative. A missing match never excludes a server, removes a bundle or
-changes the server command. Use a local CLI with `--from /path/to/AgentPolyfill`
-and local release assets if you also need to avoid downloading the CLI or bundles.
+It recognizes Apps, Events, Skills, Tasks and Files. Add Server Cards and ARD by
+name.
 
-**Both `--auto` and `--auto --check` can start local commands with your privileges
-and contact configured Streamable HTTP endpoints.** The CLI probes servers
-whose code is unavailable or ambiguous, including other languages and dynamic
-registrations. Codex also needs a probe to confirm a Skills-only server.
-Use `--auto --probe` to request a live inventory for every eligible server.
-Naming families with `--auto` or passing `--auto --prune` also requests a live
-inventory. Use HTTPS for remote servers. Plain
-HTTP is limited to loopback. The installer follows no redirects and does not
-read your host's credentials. For servers that require authentication, name
-the extension explicitly or supply a capability manifest.
+**What it reads.** JavaScript, TypeScript and Python, in the repository that
+holds your plugin. It follows the command your plugin declares to a script, a
+Python module, or a package that is in the same repository, and then follows
+that file's relative imports. When the command runs built files, it looks for
+the source they came from.
 
-For example, for a Codex plugin with this `.mcp.json`, run the commands
-above to detect Skills from Hugging Face. The original server continues to
-provide its own tools. If the same plugin is also a Pi extension that
-registers this URL in code, the run bundles Skills for Pi as well.
+**Servers with only an address.** `--auto` looks for a deployment file in the
+repository that names the address: the routes, custom domains and `workers.dev`
+name in a Wrangler file, the app in `fly.toml`, or the remotes in
+`server.json`. It reads the code that file deploys. If two files claim the
+address equally, it uses neither. If other code in the repository looks like an
+MCP server, the run names the file and leaves the choice to you.
+
+**What it cannot read.** Other languages, compiled programs, JSX and TSX,
+packages installed from a registry, code in another repository, import aliases,
+and anything the server works out when it runs. The run then says which server
+it is, what is missing, and the command to run next. If it could choose nothing
+at all, it changes nothing and exits 1.
+
+A plugin that declares only a remote server is the common case:
 
 ```json
 { "mcpServers": { "huggingface": { "url": "https://huggingface.co/mcp" } } }
 ```
 
-The preview leaves installer files unchanged and exits 1 if setup would change
-them. A server can still have startup side effects. The probe negotiates MCP
-and reads the tool catalog only for hosts that can use Apps metadata. It never
-calls a tool. A server that closes the initial discovery pipe without a reply
-gets one legacy handshake retry within the same ten-second deadline.
+There is no code to read here, so `add --auto` adds nothing and says so. Name
+what the server uses, as in `add skills`, or ask the server with `--probe`.
 
-For example, if a live probe finds Tasks on `jobs` and no extensions on `clock`, Codex
-gets one Tasks bundle that skips `clock`. Each host gets its own selection.
-The probe runs during development. Installing the resulting plugin adds no
-extra probe. A plain `check` or `update` fingerprints declarations, local entry scripts,
-the local modules read during detection and common package lockfiles, and prints a note
-when they changed or the hints are more than seven days old. The note does not
-change the exit code. It cannot detect changes in accounts or remote services.
+### Ask the servers
+
+```sh
+npx agentpolyfill add --auto --probe --check
+npx agentpolyfill add --auto --probe
+```
+
+**`--probe` starts local servers with your privileges and contacts the others,
+also with `--check`.** The run first prints which ones. Use it on plugins you
+trust. It never calls a tool. A complete answer replaces what the code says. The
+polyfills that the code shows are kept when a server gives no complete answer.
+
+Use HTTPS for remote servers. Plain HTTP is limited to loopback. The command
+follows no redirects and does not read your host's credentials, so it cannot ask
+a server that needs a sign-in. Name the extension for such a server, or supply a
+[capability file](#supply-capabilities-without-starting-servers). The tool list
+is read only for hosts that can use Apps. A server that closes the first pipe
+without a reply gets one legacy handshake within the same ten seconds.
+
+Only a complete answer can rule a server out. If `jobs` answers with Tasks and
+`clock` with no extension, Codex gets one Tasks bundle that skips `clock`. Each
+host gets its own selection. Installing the resulting plugin asks nothing extra.
+
+### Later runs
+
+A run never takes a bundle out because it found less than before. Without
+`--probe`, `--auto` also leaves the servers a bundle skips as they are, except
+that a server is served again once its code uses the extension or the evidence
+against it no longer holds. To take a bundle out, name it with `remove`, or let
+the servers decide:
+
+```sh
+npx agentpolyfill add --auto --probe --prune --check
+npx agentpolyfill add --auto --probe --prune
+```
+
+`--prune` needs a complete answer from every server. It removes only bundles
+that `--auto` added, and leaves the ones you named and any with edited settings.
+
+A plain `check` or `update` compares your servers' declarations, the code that
+was read and common package lockfiles with the last `--auto` run. It prints a
+note when they changed, or when the evidence for skipped servers is more than
+seven days old. The note does not change the exit code. It cannot see changes in
+accounts or remote services.
+
+### Skills on Codex
 
 Codex asks for a tool list during startup even when a publisher only serves
 skills. For a local publisher with a plugin-relative `cwd` and an argument
-list, `add --auto` installs a small stdio relay if discovery finds Skills
-and no tools capability. It turns an unsupported startup `tools/list` into
+list, `add --auto` installs a small stdio relay if the server's code, or its
+answer to `--probe`, shows Skills and no tools. It turns an unsupported startup `tools/list` into
 an empty list. Real tool lists and other errors pass through. The relay
 keeps the original working directory, arguments and environment. Run
 `update --auto` after adding tools to remove the relay. Removing Skills
 also restores the publisher command. A separate `--probe-config` cannot
 opt a production command into this change.
 
-Automatic exclusions expire after seven days. Once they expire, installed
+### Servers a bundle skips
+
+`--auto --probe` records which servers do not need a bundle. These automatic
+exclusions expire after seven days. Once they expire, installed
 families resume normal discovery under the host's existing permissions.
 Node and Hermes verify each new exclusion against that server's launch
 declaration, its local scripts and the set of shared lockfiles. Changing an
@@ -150,18 +188,9 @@ files and omits its launcher and hook. Rerun setup with an updated inventory
 to enable the launcher. Unknown servers remain eligible. Automatic exclusions
 retain a small startup check so stale hints can recover at the next launch.
 
-```sh
-npx agentpolyfill check
-npx agentpolyfill update --auto
-npx agentpolyfill add --auto --prune --check
-npx agentpolyfill add --auto --prune
-```
+Refresh with the same `--probe-config` if you used one.
 
-Refresh with the same `--probe-config` if you used one. By default, a refresh
-keeps existing bundles. Only `--auto --prune` removes obsolete automatic copies. It
-requires a complete result and leaves manual choices and edited settings in
-place. Review the preview before pruning. An incomplete probe can still
-confirm a family, but cannot rule out any families for that server.
+### Servers registered in code
 
 The installer can read local declarations for Claude Code, Codex, Copilot CLI,
 Antigravity, Hermes, Cursor / Grok Bot and Muse Code. Pi and OpenCode plugins
@@ -181,15 +210,13 @@ server names you register at runtime.
 npx agentpolyfill add --auto --probe-config dev.json
 ```
 
-The installer recognizes Tasks, Events, Skills, Files and Apps. It skips
-unavailable bundles. To choose the families yourself and use the probe just
-to narrow which servers each bundle checks, run `add --auto events tasks`.
+To choose the families yourself and ask the servers only to narrow which ones
+each bundle checks, run `add --auto --probe events tasks`.
 
-Remote servers, unresolved settings, changing tool catalogs and incomplete
-probes keep runtime discovery for installed families. The probe cannot predict
-what a different account will see. If access varies by account, leave that
-server out of the development file and name the families it may need. To
-avoid starting any servers, use `--source-only` or supply the inventory below.
+A bundle keeps checking at startup any server that gave no complete answer or
+whose tools can change. `--probe` cannot predict what a different account will
+see. If access varies by account, leave that server out of the development file
+and name the families it may need.
 
 ### Share one Codex launcher for Tasks and Files
 
@@ -372,6 +399,7 @@ Run these commands from the repository root with Node 22.18 or later.
 
 ```sh
 node --test --test-name-pattern='updates capability hints|--auto|--unified' examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+node --test examples/plugin-with-polyfill/test/auto-local.test.mjs
 npm ci --prefix polyfills/events/core --ignore-scripts
 npm ci --prefix polyfills/tasks/core --ignore-scripts
 npm ci --prefix polyfills/skills/core --ignore-scripts

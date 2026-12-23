@@ -32,7 +32,7 @@ const hint = computed(() => {
   if (props.auto) return 'Node.js\u00a018+'
   return bundle.value ? 'Plugin folder · Node.js\u00a018+' : requirements(props.host, props.preview?.id)
 })
-const discovery = 'Run in a trusted plugin folder. This may start or contact MCP servers.'
+const discovery = 'Run in your plugin folder. It reads your servers’ code and starts none of them.'
 const includes = computed(() => {
   if (bundle.value || !props.command) return ''
   const names = props.preview?.includes ?? props.host.includes

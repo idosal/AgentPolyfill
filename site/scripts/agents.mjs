@@ -209,7 +209,7 @@ function homeMarkdown() {
     '# AgentPolyfill',
     description('index'),
     '## Bundle in a plugin',
-    'Run `npx agentpolyfill add --auto` in a trusted plugin folder with Node.js 18 or later. Discovery may start MCP servers or contact HTTP endpoints. It reads local server code first. For guided setup without probing, run `npx agentpolyfill add` at a terminal.',
+    'Run `npx agentpolyfill add --auto` in a plugin folder with Node.js 18 or later. It reads the servers\' code in the repository and starts or contacts no MCP server. When it cannot read a server\'s code, it prints the command to run next. For guided setup, run `npx agentpolyfill add` at a terminal.',
     `[Plugin author guide](${markdownUrl('guide/plugin-authors')}) · [Try it and fix it](${markdownUrl('guide/try-and-fix')}) · [Install in an agent](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
     installGuide[0].trim(),
     videoLine(media.launch),

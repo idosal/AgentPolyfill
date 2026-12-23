@@ -59,7 +59,7 @@ jobs:
       - name: Install the packages the tests read
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix ../../polyfills/events/claude-code
       - name: Run the setup command's tests
-        run: node --test test/add-polyfill.test.mjs
+        run: node --test test/add-polyfill.test.mjs test/auto-local.test.mjs
       - name: See whether this version is on npm
         id: npm
         run: |
