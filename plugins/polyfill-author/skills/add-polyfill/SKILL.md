@@ -38,8 +38,7 @@ command without stopping to ask.
 The command adds a polyfill to the hosts the plugin already supports. It does
 not port the plugin to a new host.
 
-**The extensions.** Read the MCP server the plugin declares. If the CLI's
-`help` lists `--source-only`, preview with
+**The extensions.** Read the MCP server the plugin declares. Preview with
 `npx --yes agentpolyfill add --source-only --check`. The preview can exit 1
 when it would change files. Check the output for unresolved servers.
 
@@ -136,7 +135,14 @@ one. Run it:
 | Antigravity | `agy plugin validate --strict .` |
 | Hermes Agent | `hermes plugins validate runtime` and `hermes plugins validate mcp` |
 
-Then load the plugin in the host once and confirm the polyfill's tools are
+Then run `npx --yes agentpolyfill doctor`. It reads the plugin offline, says
+whether each copy is ready or will not run, and gives the reason and the fix.
+It exits 1 while a copy will not run.
+
+To load the plugin in a host, run `npx --yes agentpolyfill try`. It prints the
+commands for each host and runs none of them. They change the author's own
+host setup, so give them to the author unless they asked you to run them.
+Load the plugin once and confirm the polyfill's tools are
 listed for the plugin's server. The `README.md` inside each copy says what it
 runs, what it contacts and what it writes on the person's machine.
 
@@ -163,6 +169,7 @@ Tell the author:
 
 ```sh
 npx --yes agentpolyfill@latest update        # refresh every copy and offer, before a release
+npx --yes agentpolyfill doctor               # say why a copy will not run, exit 1 if one will not
 npx --yes agentpolyfill check                # change nothing, exit 1 if a run would change a file
 npx --yes agentpolyfill remove tasks@codex   # one pair; "remove all" takes out everything
 ```
@@ -186,8 +193,8 @@ curl -fsSL https://raw.githubusercontent.com/idosal/AgentPolyfill/main/examples/
 ```
 
 The commands it prints are written for the file: the polyfills follow its
-name, and `--list`, `--check` and `--remove` are flags. `help` lists every
-option.
+name, and `--list`, `--check` and `--remove` are flags. `--help --all`
+lists every option.
 
 ## Reference
 

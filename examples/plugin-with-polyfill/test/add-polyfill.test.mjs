@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
-import { accessSync, chmodSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, relative, resolve } from 'node:path'
 import { homedir, tmpdir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -1075,7 +1075,7 @@ test('a manifest cannot write through a directory link outside the plugin', () =
 
 // The bundle and authoring tools are separate from the extensions.
 test('the help table matches all eight catalogs', () => {
-  const help = ok(spawnSync(process.execPath, [SCRIPT, '--help'], { encoding: 'utf8' }))
+  const help = ok(spawnSync(process.execPath, [SCRIPT, '--help', '--all'], { encoding: 'utf8' }))
   const catalog = JSON.parse(ok(spawnSync(process.execPath, [SCRIPT, '--catalog'], { encoding: 'utf8' })))
   const actual = {}
   // The help names each host's extensions. The table behind it holds the plugin each one installs.
@@ -1451,7 +1451,7 @@ test('release files install, check, refresh and remove with their copy', async (
     data.version = '2.0.0'
     Object.assign(asset, { url: base + '/release/0', sha256: sha256(bytes), size: bytes.length })
     write(file, data)
-    assert.match(ok(await run(p, ...args)), /version 2.0.0/)
+    assert.match(ok(await run(p, ...args)), /version 1\.2\.3 → 2\.0\.0/)
     assert.deepEqual(readFileSync(helper), bytes)
     assert.equal(p.json(data.folder + '/.add-polyfill-files.json').files[asset.to], asset.sha256)
     requests.length = 0
@@ -2189,7 +2189,7 @@ test('a single native Hermes plugin gets the remaining collection steps', () => 
   // The version and description come along with the fields the author moves.
   assert.doesNotMatch(out, /Supply your plugin version/)
   assert.doesNotMatch(p.read('runtime/plugin.yaml'), /^(version|description):/m)
-  assert.match(out, /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n?$/)
+  assert.match(out, /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n\nTo try it/)
   assert.doesNotMatch(p.read('plugin.yaml'), /mcp-events/)
   assert.equal(p.read('__init__.py'), init)
 })
@@ -2218,7 +2218,7 @@ test('Hermes removal keeps the manifest the author\'s server list relies on, and
 test('a Hermes plugin whose only manifest is in mcp/ is checked there after removal', () => {
   const p = plugin(ownerFiles.hermes)
   const from = ['--from', EXAMPLES, '--host', 'hermes']
-  assert.match(ok(p.run(...from, 'server-cards')), /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n?$/)
+  assert.match(ok(p.run(...from, 'server-cards')), /Check it with: hermes plugins validate runtime, and hermes plugins validate mcp\n\nTo try it/)
   const gone = ok(p.run(...from, '--remove', 'all'))
   assert.equal(existsSync(join(p.dir, 'runtime/plugin.yaml')), false)
   assert.match(gone, /Check it with: hermes plugins validate mcp\n?$/)
@@ -2911,7 +2911,7 @@ test('Codex names a local server the copy cannot serve for want of a cwd', () =>
   const bare = { command: 'node', args: ['bare.mjs'] }
   const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio, bare, far: remote }) })
   const from = ['--from', bundleSource().source]
-  const note = /\n  bare: no "cwd" in \.mcp\.json, so Codex starts it in the session's folder and the copy does not serve it\. If the server can start in the plugin's folder, add "cwd": "\." to its entry\./
+  const note = /\n\nLeft for you: bare: no "cwd" in \.mcp\.json, so Codex starts it in the session's folder and the copy does not serve it\. If the server can start in the plugin's folder, add "cwd": "\." to its entry\./
   assert.match(ok(p.run(...from, 'events')), note)
   assert.match(ok(p.run(...from)), note)
   const servers = p.json('.mcp.json')
@@ -2992,7 +2992,7 @@ test('a run with no polyfill named refreshes what each host already has', () => 
   write(f.description('claude-code'), next)
   write(join(f.adapter('claude-code'), 'published', hookEntry), bundledHook + '// later\n')
   const out = ok(p.run('--from', f.source))
-  assert.match(out, /Claude Code: events bundled, version 0\.9\.1/)
+  assert.match(out, /Claude Code: events bundled, version 0\.9\.0 → 0\.9\.1/)
   assert.match(out, /Codex: mcp-skills offered/)
   assert.doesNotMatch(out, /Codex: events/)
   assert.equal(p.read('vendor/events/hooks/bundled.ts'), bundledHook + '// later\n')
@@ -3236,14 +3236,14 @@ test('Codex names the servers that differ between its own file and the one Claud
   shared.mcpServers.clock = { ...stdio, args: ['server.mjs', 'changed'] }
   shared.mcpServers.added = { command: 'node', args: ['added.mjs'], cwd: '.' }
   write(join(p.dir, '.mcp.json'), shared)
-  assert.match(ok(p.run(...from, 'events')), /Codex reads its servers from \.codex-plugin\/mcp-servers\.json, which no longer matches \.mcp\.json for clock, added\. Copy your change across/)
+  assert.match(ok(p.run(...from, 'events')), /\n\nLeft for you: Codex reads its servers from \.codex-plugin\/mcp-servers\.json, which no longer matches \.mcp\.json for clock, added\. Copy your change across/)
 })
 
 test('a cwd added to Codex\'s own list alone is the fix setup asks for, and is not reported as a difference', () => {
   const bare = { command: 'node', args: ['bare.mjs'] }
   const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ bare }) }, listing)
   const from = ['--from', bundleSource().source]
-  assert.match(ok(p.run(...from, 'events')), /\n  bare: no "cwd" in \.codex-plugin\/mcp-servers\.json/)
+  assert.match(ok(p.run(...from, 'events')), /\n\nLeft for you: bare: no "cwd" in \.codex-plugin\/mcp-servers\.json/)
   const own = p.json('.codex-plugin/mcp-servers.json')
   own.mcpServers.bare.cwd = '.'
   write(join(p.dir, '.codex-plugin/mcp-servers.json'), own)
@@ -4454,7 +4454,7 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
   const pkgFile = join(dir, 'node_modules/agentpolyfill/package.json')
   const packed = json(pkgFile)
   assert.equal(packed.setupRef, undefined)
-  assert.ok(npm(['exec', '--', 'agentpolyfill', 'help'], dir).startsWith('Usage: npx agentpolyfill add '))
+  assert.ok(npm(['exec', '--', 'agentpolyfill', 'help'], dir).startsWith('Usage: npx agentpolyfill <command>'))
   const p = plugin()
   const run = (args, extraEnv = {}) => spawnSync(bin, args, { cwd: p.dir, env: { ...env, ...extraEnv }, encoding: 'utf8', shell: process.platform === 'win32' })
   const local = ['--from', REPO]
@@ -4469,7 +4469,8 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
   assert.match(ok(run(['remove', 'events', ...local])), /events removed/)
   assert.deepEqual(contents(p.dir), before)
   for (const [npm_command, executable] of [['exec', 'npx agentpolyfill'], ['', 'agentpolyfill']]) {
-    const help = ok(run(['help'], { npm_command }))
+    assert.ok(ok(run(['help'], { npm_command })).startsWith('Usage: ' + executable + ' <command>'))
+    const help = ok(run(['help', '--all'], { npm_command }))
     assert.ok(help.startsWith('Usage: ' + executable + ' add '))
     assert.ok(help.includes(executable + ' remove <polyfill>'))
     assert.ok(help.includes(executable + ' list'))
@@ -4533,7 +4534,7 @@ test('npm packs the four CLI files and its installed bin uses the local checkout
     { cwd: p.dir, env: { ...env, ...offline }, encoding: 'utf8' }))
   direct(['--ref', 'main', '--offer'])
   assert.equal(p.json('.claude-plugin/.add-polyfill.json').ref, 'main')
-  assert.ok(direct(['help']).startsWith('Usage: agentpolyfill add '))
+  assert.ok(direct(['help']).startsWith('Usage: agentpolyfill <command>'))
   // The same standalone file falls back to main and clears either spelling of a pin.
   const standalone = join(dir, 'standalone.cjs')
   write(standalone, read(SCRIPT))
@@ -5227,6 +5228,164 @@ test('doctor reports drift offline, previews safe fixes and keeps custom setting
   assert.equal(doctor('--fix').repair, undefined)
 })
 
+/** What doctor says about each copy of one host, with its exit code. */
+function diagnosed(p, ...args) {
+  const run = spawnSync(process.execPath, [SCRIPT, 'doctor', ...args], { cwd: p.dir, encoding: 'utf8' })
+  const data = spawnSync(process.execPath, [SCRIPT, 'doctor', '--json', ...args], { cwd: p.dir, encoding: 'utf8' })
+  assert.equal(data.status, run.status, data.stderr)
+  return { status: run.status, output: run.stdout + run.stderr, copies: JSON.parse(data.stdout).flatMap(row => row.bundles) }
+}
+
+test('doctor says a complete copy is ready and exits 0', () => {
+  const p = plugin({ [claude]: manifest, [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  const before = snapshot(p.root)
+  const { status, output, copies } = diagnosed(p)
+  assert.equal(status, 0, output)
+  assert.match(output, /Claude Code\n  events · ready · files ok/)
+  assert.match(output, /Codex\n  events · ready · files ok/)
+  assert.deepEqual(copies.map(row => [row.ready, row.problems]), [[true, []], [true, []]])
+  assert.deepEqual(snapshot(p.root), before)
+})
+
+test('doctor names the missing files of a copy and the command that restores them', () => {
+  const f = bundleSource()
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', f.source, 'events'))
+  rmSync(join(p.dir, 'lib/events/helper.js'))
+  const { status, output, copies } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /events · will not run · files changed or missing/)
+  assert.match(output, /helper\.js is missing from lib\/events\.\n    To fix it: node add-polyfill\.cjs --host codex\n/)
+  assert.equal(copies[0].ready, false)
+  assert.deepEqual(copies[0].problems, [{ reason: 'helper.js is missing from lib/events.', fix: 'node add-polyfill.cjs --host codex' }])
+  ok(p.run('--from', f.source, '--host', 'codex'))
+  assert.equal(diagnosed(p).status, 0)
+})
+
+test('doctor names a copy whose whole folder is gone', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  rmSync(join(p.dir, 'lib/events'), { recursive: true })
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /Its folder lib\/events is gone\.\n    To fix it: node add-polyfill\.cjs events@codex\n/)
+})
+
+test('doctor mentions a locally changed file without calling the copy broken', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  write(join(p.dir, 'lib/events/helper.js'), '// mine\n')
+  const { status, output, copies } = diagnosed(p)
+  assert.equal(status, 0, output)
+  assert.match(output, /events · ready · files changed or missing/)
+  assert.match(output, /helper\.js in lib\/events differs from the published file\. An update replaces it\./)
+  assert.deepEqual(copies[0].problems, [])
+  assert.equal(copies[0].notes.length, 1)
+})
+
+test('doctor says which list a copy waits for and how to fill it', () => {
+  const f = bundleSource()
+  cardManifest(f, 'codex', { ask: true, lists: cardLists, required: ['origins'] })
+  cardManifest(f, 'codex', { ask: true, lists: cardLists, requiredAny: ['origins', 'registries'] }, 'ard')
+  const p = plugin(ownerFiles.codex)
+  const from = ['--from', f.source]
+  ok(p.run(...from, 'server-cards', 'ard'))
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /server-cards · will not run[^\n]*\n    The origins list in vendor\/codex\/server-cards\/bundle\.json is empty\.\n    To fix it: node add-polyfill\.cjs server-cards@codex --origin https:\/\/example\.com\n/)
+  assert.match(output, /ard · will not run[^\n]*\n    The origins and registries lists in vendor\/codex\/ard\/bundle\.json are empty\.\n    To fix it: node add-polyfill\.cjs ard@codex --origin https:\/\/example\.com\n/)
+  ok(p.run(...from, 'server-cards', 'ard', '--origin', 'https://cards.example'))
+  assert.equal(diagnosed(p).status, 0)
+})
+
+test('doctor finds a copy Claude Code no longer loads', () => {
+  const f = bundleSource()
+  const p = plugin(ownerFiles['claude-code'])
+  ok(p.run('--from', f.source, 'events'))
+  write(join(p.dir, 'hooks/hooks.json'), {})
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /hooks\/hooks\.json does not load the copy\.\n    To fix it: node add-polyfill\.cjs --host claude-code\n/)
+  ok(p.run('--from', f.source, '--host', 'claude-code'))
+  assert.equal(diagnosed(p).status, 0)
+})
+
+test('doctor finds a hooks module of the author’s that never got the copy’s lines', () => {
+  const p = plugin({ [claude]: manifest, 'hooks/hooks.json': { modules: ['./own.ts'] }, 'hooks/own.ts': 'export function register(on) {}\n' })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /Your hooks module hooks\/own\.ts does not load the copy\.\n    To see the lines to add: node add-polyfill\.cjs --host claude-code\n/)
+  write(join(p.dir, 'hooks/own.ts'), "import { register as events } from '../vendor/events/hooks/bundled'\nexport function register(on, options) { events(on, options) }\n")
+  assert.equal(diagnosed(p).status, 0)
+})
+
+test('doctor finds a registration someone took out of a shared file', () => {
+  const f = bundleSource()
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', f.source, 'events'))
+  write(join(p.dir, '.mcp.json'), mcp({ clock: stdio }))
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, new RegExp(`\\.mcp\\.json no longer has mcpServers\\.${ownerKey}, which the copy needs\\.\\n    To fix it: node add-polyfill\\.cjs --host codex\\n`))
+  ok(p.run('--from', f.source, '--host', 'codex'))
+  assert.equal(diagnosed(p).status, 0)
+})
+
+test('doctor names the Codex servers a copy cannot serve', () => {
+  const bare = { command: 'node', args: ['bare.mjs'] }
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio, bare }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  // One served server is enough for the copy to run.
+  const some = diagnosed(p)
+  assert.equal(some.status, 0, some.output)
+  assert.match(some.output, /events · ready[^\n]*\n    bare: no "cwd" in \.mcp\.json/)
+  const servers = p.json('.mcp.json')
+  delete servers.mcpServers.clock
+  write(join(p.dir, '.mcp.json'), servers)
+  const none = diagnosed(p)
+  assert.equal(none.status, 1)
+  assert.match(none.output, /events · will not run[^\n]*\n    bare: no "cwd" in \.mcp\.json, so Codex starts it in the session's folder and the copy does not serve it\. If the server can start in the plugin's folder, add "cwd": "\." to its entry\.\n/)
+})
+
+test('doctor reports a copy set to skip every server', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', bundleSource().source, 'events'))
+  write(join(p.dir, 'lib/events/bundle.json'), { skipServers: ['clock'] })
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 1)
+  assert.match(output, /skipServers in lib\/events\/bundle\.json leaves out every server of this plugin\.\n    To look at the servers again: node add-polyfill\.cjs --auto --host codex\n/)
+})
+
+test('doctor says when Hermes has no server for a copy to serve', { skip: !existsSync(join(REPO, 'polyfills/events/hermes/bundle-manifest.json')) }, () => {
+  const p = plugin({ 'mcp/plugin.json': { name: manifest.name }, 'mcp/mcp.json': hermesMcp({}) })
+  ok(p.run('--from', REPO, '--host', 'hermes', 'events'))
+  const { status, output } = diagnosed(p, '--host', 'hermes')
+  assert.equal(status, 1)
+  assert.match(output, /mcp\/mcp\.json lists no server for the copy to serve\./)
+  write(join(p.dir, 'mcp/mcp.json'), hermesMcp({ clock: stdio }))
+  assert.equal(diagnosed(p, '--host', 'hermes').status, 0)
+})
+
+test('doctor tells Copilot CLI authors to start it with --experimental', () => {
+  const p = plugin({ 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', REPO, 'events@copilot'))
+  const { status, output } = diagnosed(p)
+  assert.equal(status, 0, output)
+  assert.match(output, /events · ready[^\n]*\n    Copilot CLI loads it only when started with --experimental\.\n/)
+})
+
+for (const host of ['pi', 'opencode', 'muse', 'antigravity', 'hermes']) {
+  test('doctor says a fresh ' + host + ' copy is ready', () => {
+    const p = plugin(ownerFiles[host])
+    ok(p.run('--from', REPO, 'events@' + host))
+    const { status, output } = diagnosed(p, '--host', host)
+    assert.equal(status, 0, output)
+    assert.match(output, /events · ready · files ok/)
+  })
+}
+
 test('--auto isolates server changes and doctor explains effective exclusions without exposing secrets', async () => {
   const script = read(join(HERE, 'auto-server.mjs'))
   const local = file => ({ command: 'node', args: ['./' + file, 'empty'], env: { TOKEN: 'fixture-secret' }, cwd: '.' })
@@ -5397,6 +5556,201 @@ test('HTTP probes reject unsafe and unresolved targets before network access', a
     'https://example.org/$TOKEN', 'https://example.org/mcp#fragment', 'file:///mcp']) {
     await assert.rejects(probeServer({ url }), /Unsupported HTTP probe address/)
   }
+})
+
+test('a check of a plugin with a step left says so beside "Everything matches"', () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ bare: { command: 'node', args: ['bare.mjs'] } }) })
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  const out = ok(p.run(...from, '--check'))
+  assert.match(out, /^Everything matches\. A run would change no file\. What is left for you is below\.\n/)
+  assert.match(out, /Left for you: bare: no "cwd"/)
+  write(join(p.dir, '.mcp.json'), { mcpServers: { ...p.json('.mcp.json').mcpServers, bare: stdio } })
+  assert.match(ok(p.run(...from, '--check')), /^Everything matches\. A run would change no file\.\n/)
+})
+
+test('a refresh names the version it moves a copy from', () => {
+  const f = bundleSource()
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: stdio }) })
+  assert.match(ok(p.run('--from', f.source, 'events')), /events bundled, version 0\.9\.0, lib\/events/)
+  write(f.description('codex'), { ...json(f.description('codex')), version: '0.10.0' })
+  assert.match(p.run('--from', f.source, '--check').stdout, /events bundled, version 0\.9\.0 → 0\.10\.0, lib\/events/)
+  assert.match(ok(p.run('--from', f.source)), /events bundled, version 0\.9\.0 → 0\.10\.0, lib\/events/)
+  assert.match(ok(p.run('--from', f.source)), /events bundled, version 0\.10\.0, lib\/events/)
+})
+
+for (const host of Object.keys(ownerFiles)) test('a change for ' + host + ' ends with how to try it', () => {
+  const p = plugin(ownerFiles[host])
+  const from = ['--from', REPO]
+  const line = new RegExp(`\\n\\nTo try it in your own ${host === 'copilot' ? 'Copilot CLI' : '[A-Z][A-Za-z ]+'}, run:\\n\\n    node add-polyfill\\.cjs try --host ${host}\\n$`)
+  assert.match(ok(p.run(...from, '--host', host, 'events')), line)
+  // A run that changes nothing, a preview and a removal leave it out.
+  for (const args of [[], ['--check'], ['--remove', 'all']]) assert.doesNotMatch(p.run(...from, '--host', host, ...args).stdout, /To try it/)
+})
+
+/** Where try puts its files, for a plugin and a temporary folder of the test's own. */
+function trying(p, ...args) {
+  const tmp = p.dir + '-tmp'
+  mkdirSync(tmp, { recursive: true })
+  const run = spawnSync(process.execPath, [SCRIPT, 'try', ...args], { cwd: p.dir, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, TEMP: tmp, TMP: tmp } })
+  const [folder] = readdirSync(tmp)
+  return { ...run, folder: folder && join(realpathSync(tmp), folder), left: readdirSync(tmp) }
+}
+
+test('try links the plugin into a marketplace for hosts that install from one', () => {
+  const p = plugin({ [claude]: manifest, [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) }, listing)
+  const before = contents(p.dir)
+  const { stdout, stderr, status, folder } = trying(p, '--host', 'claude-code,codex,copilot')
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(contents(p.dir), before)
+  assert.match(folder, /agentpolyfill-try-[a-f0-9]{12}$/)
+  assert.equal(realpathSync(join(folder, 'acme-deploys')), realpathSync(p.dir))
+  const name = 'acme-deploys-try'
+  assert.deepEqual(json(join(folder, '.github/plugin/marketplace.json')),
+    { name, owner: { name: 'acme-deploys' }, plugins: [{ name: 'acme-deploys', source: './acme-deploys', description: 'Deploys', version: '1.0.0' }] })
+  assert.deepEqual(json(join(folder, '.agents/plugins/marketplace.json')), { name, plugins: [{ name: 'acme-deploys',
+    source: { source: 'local', path: './acme-deploys' }, category: 'Developer Tools', policy: { installation: 'AVAILABLE' } }] })
+  // Claude Code refuses a hooks module it reaches through a link out of the marketplace, so it opens the folder itself.
+  assert.equal(existsSync(join(folder, '.claude-plugin')), false)
+  for (const line of [`claude --plugin-dir ${realpathSync(p.dir)}`,
+    `codex plugin marketplace add ${folder}`, 'codex plugin add acme-deploys@acme-deploys-try',
+    `copilot plugin marketplace add ${folder}`, 'copilot plugin install acme-deploys@acme-deploys-try']) {
+    assert.ok(stdout.includes('\n    ' + line + '\n'), line + '\n' + stdout)
+  }
+  // Each host says how it takes an edit. What was installed can be taken out again.
+  assert.equal(stdout.match(/edit/g).length >= 3, true)
+  assert.equal(stdout.match(/To take it out again:/g).length, 2)
+  assert.match(stdout, /None of these commands has been run\./)
+})
+
+test('try gives Claude Code a copy to install when the plugin carries Apps', () => {
+  const p = plugin({ [claude]: manifest, '.git/HEAD': 'ref\n', 'server.mjs': 'one\n' })
+  const f = bundleSource()
+  writeClaudeFamily(f.source, 'apps')
+  ok(p.run('--from', f.source, 'apps'))
+  const { stdout, stderr, status, folder } = trying(p)
+  assert.equal(status, 0, stderr)
+  const market = join(folder, 'claude-code')
+  assert.deepEqual(json(join(market, '.claude-plugin/marketplace.json')).plugins[0].source, './acme-deploys')
+  assert.equal(lstatSync(join(market, 'acme-deploys')).isSymbolicLink(), false)
+  assert.equal(read(join(market, 'acme-deploys/server.mjs')), 'one\n')
+  assert.equal(existsSync(join(market, 'acme-deploys/.git')), false)
+  for (const line of [`claude plugin marketplace add ${market}`, 'claude plugin install acme-deploys@acme-deploys-try', 'claude plugin uninstall acme-deploys@acme-deploys-try']) {
+    assert.ok(stdout.includes('\n    ' + line + '\n'), line + '\n' + stdout)
+  }
+  assert.doesNotMatch(stdout, /--plugin-dir/)
+  assert.match(stdout, /After an edit, run this command again/)
+  write(join(p.dir, 'server.mjs'), 'two\n')
+  trying(p)
+  assert.equal(read(join(market, 'acme-deploys/server.mjs')), 'two\n')
+})
+
+test('try keeps one folder per plugin and follows the plugin’s name', () => {
+  const p = plugin({ [codex]: manifest })
+  const first = trying(p)
+  assert.equal(first.status, 0, first.stderr)
+  write(join(p.dir, codex), { ...manifest, name: 'renamed' })
+  const second = trying(p)
+  assert.equal(second.folder, first.folder)
+  assert.deepEqual(second.left.length, 1)
+  assert.equal(json(join(second.folder, '.agents/plugins/marketplace.json')).name, 'renamed-try')
+  assert.deepEqual(readdirSync(second.folder).sort(), ['.agents', 'renamed'])
+})
+
+test('try refuses a folder it did not make', { skip: process.platform === 'win32' }, () => {
+  const p = plugin({ [codex]: manifest })
+  const { folder } = trying(p)
+  const elsewhere = mkdtempSync(join(p.root, 'elsewhere-'))
+  rmSync(folder, { recursive: true })
+  symlinkSync(elsewhere, folder)
+  const again = trying(p)
+  assert.equal(again.status, 1)
+  assert.match(again.stderr, /is not a folder of yours/)
+  assert.deepEqual(readdirSync(elsewhere), [])
+})
+
+test('try prints the folder itself for hosts that load one, and writes nothing for them', () => {
+  for (const [host, lines] of Object.entries({
+    'claude-code': ['claude --plugin-dir DIR'], pi: ['pi -e DIR'], muse: ['muse plugins install DIR', 'muse plugins approve acme-deploys'], antigravity: ['agy plugin install DIR'],
+    opencode: ['{ "plugins": ["DIR"] }'], hermes: ['cp -R DIR/. "${HERMES_HOME:-$HOME/.hermes}/plugins/acme-deploys"', 'hermes plugins enable acme-deploys'],
+  })) {
+    const p = plugin(ownerFiles[host])
+    const { stdout, stderr, status, left } = trying(p, '--host', host)
+    assert.equal(status, 0, stderr)
+    assert.deepEqual(left, [], host)
+    if (process.platform !== 'win32') for (const line of lines) assert.ok(stdout.includes('\n    ' + line.replace('DIR', realpathSync(p.dir)) + '\n'), line + '\n' + stdout)
+  }
+})
+
+test('try says which copies will not run yet, and that Copilot CLI needs --experimental', () => {
+  const p = plugin({ [codex]: manifest, 'plugin.json': manifest, '.mcp.json': mcp({ clock: stdio }) })
+  ok(p.run('--from', REPO, 'events@copilot,codex'))
+  const ready = trying(p)
+  assert.match(ready.stdout, /\n    copilot --experimental\n/)
+  assert.doesNotMatch(ready.stdout, /will not run/)
+  rmSync(join(p.dir, p.json('.codex-plugin/.add-polyfill.json').bundles.events.folder), { recursive: true })
+  assert.match(trying(p).stdout, /The events copy for Codex will not run yet\. To see why, run:\n\n    node add-polyfill\.cjs doctor\n/)
+})
+
+test('try takes --plugin and --host only', () => {
+  for (const args of [['events'], ['--check'], ['--auto'], ['--from', REPO]]) {
+    const run = trying(plugin(), ...args)
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /Conflicting options/)
+  }
+})
+
+test('the first help is short, and --all has every option', () => {
+  const help = (...args) => ok(spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' }))
+  const short = help('help')
+  assert.ok(short.split('\n').length <= 32, short)
+  for (const word of ['--auto', 'try', 'doctor', 'list', 'check', 'update', 'remove', 'help --all']) assert.ok(short.includes(word), word)
+  assert.equal(short, help('--help'))
+  const every = help('help', '--all')
+  // The options the command reads are the ones it describes.
+  const source = read(SCRIPT)
+  const known = [...source.match(/^const (?:VALUES|SWITCHES|CHOICES|LIST_FLAGS) = .*$/gm).join('\n').matchAll(/'(--[a-z-]+)'/g)].map(match => match[1])
+  for (const flag of known) assert.ok(every.includes(flag), flag)
+  assert.match(help('help', '--host', 'copilot', '--from', REPO), /Copilot CLI\n  Can bundle: /)
+})
+
+test('a mistyped command or option names the one that was meant, before anything is read', () => {
+  const p = plugin({})
+  for (const [word, meant] of [['install', 'add'], ['upgrade', 'update'], ['status', 'doctor'], ['uninstall', 'remove'], ['ls', 'list'], ['test', 'try'], ['docter', 'doctor'], ['updat', 'update']]) {
+    fails(p, [word], new RegExp(`There is no "${word}" command\\. Did you mean ${meant}\\? See --help\\.`))
+  }
+  fails(p, ['--autoo'], /Unknown option --autoo\. Did you mean --auto\?/)
+  fails(p, ['--bundle', 'events'], /Unknown option --bundle\. See --help --all\./)
+})
+
+test('--offer without a name keeps the copies a plugin has', () => {
+  const p = plugin()
+  const from = ['--from', bundleSource().source]
+  ok(p.run(...from, 'events'))
+  fails(p, [...from, '--offer'], /--offer would replace the events copy with a question to install it\. Name what to offer, for example:\n\n    node add-polyfill\.cjs --offer events\n/)
+  ok(p.run(...from, '--offer', 'events'))
+  // With offers only, a run without names refreshes them.
+  assert.match(ok(p.run(...from, '--offer')), /Nothing changed/)
+})
+
+test('the guide starts from the polyfills the server code uses', { skip: !canDriveTerminal }, () => {
+  const p = plugin({ [codex]: manifest, '.mcp.json': mcp({ clock: sourceCommand('./clock.mjs'), jobs: sourceCommand('./jobs.mjs', 'job-started') }),
+    'clock.mjs': read(join(EXAMPLES, 'codex/server.mjs')), 'jobs.mjs': read(join(HERE, 'report-server.mjs')) })
+  const run = terminalRun(p, ['add', '--from', REPO], [[formQuestion, '\r'], [confirmQuestion, '\r']])
+  assert.equal(run.status, 0, run.output)
+  assert.match(run.output, /Your server code uses events, tasks, files, so they are selected\./)
+  assert.match(run.output, /\[x\] events \(Codex\)/)
+  assert.match(run.output, /\[ \] skills \(Codex\)/)
+  assert.deepEqual(Object.keys(p.json('.codex-plugin/.add-polyfill.json').bundles).sort(), ['events', 'files', 'tasks'])
+  // Reading the code starts no server.
+  assert.equal(existsSync(join(p.dir, 'job-started')), false)
+})
+
+test('Enter on an empty list of polyfills asks again', { skip: !canDriveTerminal }, () => {
+  const p = plugin()
+  const run = terminalRun(p, ['add', '--from', REPO], [[formQuestion, '\r'], ['Select at least one with Space.', ' \r'], [confirmQuestion, 'n\r']])
+  assert.equal(run.status, 0, run.output)
+  assert.match(run.output, /This run will set up:\n  events \(Claude Code\)/)
 })
 
 /** Run the command with a file loaded first, which can stand in for a clock or stop the process. */

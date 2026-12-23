@@ -31,7 +31,7 @@ const community = JSON.parse(readFileSync(join(site, '..', 'community', 'polyfil
 // In the order of the sidebar. The page's description (front matter) is its
 // line in llms.txt.
 const SECTIONS = [
-  ['Start', ['guide/introduction', 'guide/plugin-authors', 'guide/getting-started', 'compatibility']],
+  ['Start', ['guide/introduction', 'guide/plugin-authors', 'guide/try-and-fix', 'guide/getting-started', 'compatibility']],
   ['Polyfills', [...home.polyfills, ...home.beyond].map(({ link }) => link.slice(1))],
   ['Build', ['guide/build-a-polyfill', 'guide/spec-authors', 'guide/contributing', 'guide/community']],
   ['Reference', ['guide/how-it-works', 'guide/security', 'guide/bundled-events', 'guide/bundled-copies']],
@@ -209,8 +209,8 @@ function homeMarkdown() {
     '# AgentPolyfill',
     description('index'),
     '## Bundle in a plugin',
-    'Run `npx agentpolyfill add --auto` in a trusted plugin folder with Node.js 18 or later. Discovery may start MCP servers or contact HTTP endpoints. The repository CLI checks local server code first. For guided setup without probing, run `npx agentpolyfill add` at a terminal.',
-    `[Plugin author guide](${markdownUrl('guide/plugin-authors')}) · [Install in an agent](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
+    'Run `npx agentpolyfill add --auto` in a trusted plugin folder with Node.js 18 or later. Discovery may start MCP servers or contact HTTP endpoints. It reads local server code first. For guided setup without probing, run `npx agentpolyfill add` at a terminal.',
+    `[Plugin author guide](${markdownUrl('guide/plugin-authors')}) · [Try it and fix it](${markdownUrl('guide/try-and-fix')}) · [Install in an agent](${markdownUrl('guide/getting-started')}) · [Host support](${markdownUrl('compatibility')})`,
     installGuide[0].trim(),
     videoLine(media.launch),
     ...cards,

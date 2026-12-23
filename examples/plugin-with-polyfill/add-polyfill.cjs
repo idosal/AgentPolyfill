@@ -85,7 +85,7 @@ for (const host of Object.values(HOSTS)) {
 const EXTENSIONS = ['events', 'apps', 'skills', 'tasks', 'server-cards', 'ard', 'files'].filter(form => FORMS.has(form))
 for (const form of FORMS.values()) if (!EXTENSIONS.includes(form)) EXTENSIONS.push(form)
 
-const VERBS = ['doctor', 'add', 'list', 'check', 'update', 'remove', 'help', 'version']
+const VERBS = ['doctor', 'try', 'add', 'list', 'check', 'update', 'remove', 'help', 'version']
 // A program piped to Node can also import this file for probeServer.
 const fromStdin = __filename === '[stdin]'
 const pkg = (() => {
@@ -136,7 +136,7 @@ function command(verb, args = [], { fragment = false, syntax = false, exact = fa
       const relative = path.relative(fs.realpathSync(process.cwd()), __filename)
       file = quoted(relative.startsWith('..') || path.isAbsolute(relative) ? __filename : relative)
     }
-    words = [...(fragment ? [] : ['node ' + file]), ...(verb === 'doctor' ? [verb] : ['add', 'update'].includes(verb) ? [] : ['--' + verb])]
+    words = [...(fragment ? [] : ['node ' + file]), ...(['doctor', 'try'].includes(verb) ? [verb] : ['add', 'update'].includes(verb) ? [] : ['--' + verb])]
   }
   return words.concat(syntax ? args : args.map(quoted)).join(' ')
 }
@@ -148,8 +148,40 @@ function located(opts) {
 }
 
 const operand = '<polyfill>[@<host>[,<host>...]]...'
+const HELP = (() => {
+  const rows = [
+    ['add', ['--auto'], "read your servers' code and add the polyfills they use"],
+    ['add', ['events', 'tasks'], 'add the ones you name, on every host this plugin has'],
+    ['add', ['events@codex'], 'add one on one host'],
+    ['try', [], 'print the commands that load this plugin on this machine'],
+    ['doctor', [], 'say whether each copy will run, and what to do if not'],
+    ['list', [], 'show what this plugin has on each host'],
+    ['check', [], 'show what a refresh would change, and change nothing'],
+    ['update', [], 'refresh what is set up'],
+    ['remove', ['events'], 'take a polyfill out again, or "all" of them'],
+  ].map(([verb, args, what]) => [bin || !['check', 'update'].includes(verb) ? command(verb, args) : command('add', verb === 'check' ? ['--check'] : []), what])
+  const width = Math.max(...rows.map(([line]) => line.length))
+  return `Usage: ${bin ? launcher + ' <command> [options]' : 'node add-polyfill.cjs [options]'}
+
+Give this plugin's MCP servers an extension its hosts do not support yet.
+
+${rows.map(([line, what]) => '  ' + line.padEnd(width + 2) + what).join('\n')}
+
+  --host <hosts>     only these hosts. Name antigravity, copilot or opencode once
+  --plugin <folder>  the plugin's folder (default: the current folder)
+  --check            show what an add, update or removal would change
+
+Polyfills: ${EXTENSIONS.join(', ')}
+Hosts: ${Object.keys(HOSTS).join(', ')}
+
+What can be bundled on a host: ${command('help', ['--host', 'codex'])}
+Every option: ${command('help', ['--all'])}
+Guide: https://agentpolyfill.com/guide/try-and-fix
+`
+})()
 const USAGE = `Usage: ${command('add', ['[options]', operand], { syntax: true })}
        ${command('doctor', ['[--plugin dir] [--host host] [--json] [--explain] [--fix [--check]]'], { syntax: true })}
+       ${command('try', ['[--plugin dir] [--host host]'], { syntax: true })}
        ${command('remove', [operand], { syntax: true })}
        ${command('list')}${bin ? ['check', 'update', 'help', 'version'].map(verb => '\n       ' + command(verb)).join('') : ''}
 
@@ -205,7 +237,8 @@ ${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map
                       that are delivered only by webhook
   --remove-relay <url>     stop using that relay
                       Repeat a list option for each address.
-  --offer             offer the full install instead of bundling
+  --offer             offer the full install of the named polyfills instead of
+                      bundling them
   --no-offer          set up bundled copies only, and skip the rest
   --ref <ref>         read the files from this tag or commit of AgentPolyfill.
                       The plugin keeps the choice for later runs${keepMainPin ? '' : ' (main undoes it)'}
@@ -240,15 +273,23 @@ function hostIds(value) {
   return ids
 }
 
+/** What people type for a command that goes by another name here. */
+const MEANT = { install: 'add', init: 'add', setup: 'add', bundle: 'add', upgrade: 'update', refresh: 'update', status: 'doctor', diagnose: 'doctor',
+  uninstall: 'remove', rm: 'remove', delete: 'remove', ls: 'list', test: 'try', run: 'try', dev: 'try', preview: 'try' }
+
 /** Options can come before the command, as in --from <folder> doctor. */
 function commandFirst(args) {
+  const at = firstWord(args)
+  return at > 0 && VERBS.includes(args[at]) ? [args[at], ...args.slice(0, at), ...args.slice(at + 1)] : args
+}
+
+/** Where the first word that is neither an option nor an option's value stands. */
+function firstWord(args) {
   for (let i = 0; i < args.length; i++) {
     if (VALUES.includes(args[i])) i++
-    else if (!args[i].startsWith('-')) {
-      return i && VERBS.includes(args[i]) ? [args[i], ...args.slice(0, i), ...args.slice(i + 1)] : args
-    }
+    else if (!args[i].startsWith('-')) return i
   }
-  return args
+  return -1
 }
 
 function options(args, verb) {
@@ -281,7 +322,8 @@ function options(args, verb) {
     } else if (SWITCHES.includes(arg) || (verb === 'doctor' && ['--json', '--fix', '--explain'].includes(arg))) {
       opts[arg.slice(2)] = true
     } else if (arg.startsWith('-')) {
-      throw Error(`Unknown option ${arg}. See ${command('help', [], { fragment: true })}.`)
+      const near = closest(arg, [...VALUES, ...SWITCHES], 2)
+      throw Error(`Unknown option ${arg}. ${near ? `Did you mean ${near}? ` : ''}See ${command('help', ['--all'], { fragment: true })}.`)
     } else {
       const [name, hosts, more] = arg.split('@')
       if (more !== undefined || hosts === '' || !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
@@ -293,6 +335,8 @@ function options(args, verb) {
   const given = names => names.filter(name => opts[name] !== undefined)
   if (verb === 'doctor' && (opts.picks.length || opts.lists.length || opts.scoped.size ||
       Object.keys(opts).some(k => !['hosts', 'picks', 'scoped', 'lists', 'plugin', 'json', 'fix', 'explain', 'check', 'no-input'].includes(k)))) throw conflict()
+  if (verb === 'try' && (opts.picks.length || opts.lists.length || opts.scoped.size ||
+      Object.keys(opts).some(k => !['hosts', 'picks', 'scoped', 'lists', 'plugin', 'no-input'].includes(k)))) throw conflict()
   if (verb === 'update' && opts.picks.length) throw conflict()
   if (opts['source-only']) {
     if (opts.prune || opts.probe) throw conflict()
@@ -394,7 +438,7 @@ class Notes extends Map {
   }
 }
 
-function closest(name) {
+function closest(name, known = [...FORMS.keys()], most = Math.max(1, Math.floor(name.length / 3))) {
   function distance(a, b) {
     const row = Array.from({ length: b.length + 1 }, (_, i) => i)
     for (let i = 1; i <= a.length; i++) {
@@ -408,8 +452,8 @@ function closest(name) {
     }
     return row[b.length]
   }
-  const [best] = [...FORMS.keys()].map(known => [known, distance(name, known)]).sort((a, b) => a[1] - b[1])
-  return best && best[1] <= Math.max(1, Math.floor(name.length / 3)) ? best[0] : undefined
+  const [best] = known.map(word => [word, distance(name, word)]).sort((a, b) => a[1] - b[1])
+  return best && best[1] <= most ? best[0] : undefined
 }
 
 function missing(id, form, names = Object.keys(HOSTS[id].names)) {
@@ -1284,9 +1328,137 @@ function repairExclusions(ctx, form, value, config) {
   return true
 }
 
+/** A copy that looks up the author's lists serves none of the plugin's own servers. */
+function servesPlugin(ctx, record) {
+  const lists = ctx.files.json(withoutLinks(ctx.dir, bundlePath(record.folder, 'installed folder') + '/' + RECEIPT), {}).value.settings?.lists
+  return !lists?.origins && !lists?.registries
+}
+
+/** What setup wrote into the plugin's shared files for one copy, and no longer finds there or finds changed. */
+function lostEntries(ctx, record) {
+  const lost = new Map()
+  const changed = new Set()
+  const add = (file, what) => lost.set(file, [...(lost.get(file) ?? []), what])
+  for (const edit of array(record.edits, 'bundle entry record')) {
+    const file = destination(ctx, edit.file)
+    if (edit.hash) {
+      if (!ctx.files.entry(file).next) add(edit.file, undefined)
+      continue
+    }
+    if (!Array.isArray(edit.path) || !edit.path.length) continue
+    // Entries that name neither the copy nor its launcher hold the author's own values.
+    const appended = Object.hasOwn(edit, 'append')
+    const wanted = appended ? edit.append : edit.value
+    const text = JSON.stringify([edit.path, wanted ?? null])
+    if (![record.folder, ...(record.serverKeys ?? [])].some(name => text.includes(name))) continue
+    const at = keys => keys.reduce((node, key) => node && typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : undefined, registrationDoc(ctx, file).value)
+    // Setup for Codex moves the servers at the top of a shared file into an mcpServers object.
+    const value = at(edit.path) ?? (ctx.id === 'copilot' && edit.path.length === 1 ? at(['mcpServers', ...edit.path]) : undefined)
+    if (appended) {
+      const list = Array.isArray(value) ? value : []
+      if (list.some(item => isDeepStrictEqual(item, wanted))) continue
+      if (wanted?.id && list.some(item => item?.id === wanted.id)) changed.add(edit.file)
+      else add(edit.file, `the copy's entry in ${keyPath(edit.path)}`)
+    } else if (value === undefined) add(edit.file, keyPath(edit.path))
+    else if (!isDeepStrictEqual(value, wanted) && !extendedLauncher(ctx, record, edit, value)) changed.add(edit.file)
+  }
+  const { file, body } = record.register ?? record.manual ?? {}
+  if (file && !ctx.files.entry(destination(ctx, file)).next?.toString('utf8').replaceAll('\r\n', '\n').includes(body)) add(file, 'the lines that load the copy')
+  return { lost, changed }
+}
+
+/**
+ * Why one installed copy will not run as the plugin stands, each with the
+ * command that changes it, and what the author may want to know about a copy
+ * that will. Reads the plugin's files only.
+ */
+function diagnose(ctx, form, record, receipt, settings, opts) {
+  const { id, dir, files } = ctx
+  const problems = []
+  const notes = []
+  const there = located({ plugin: opts.plugin, hosts: [id] })
+  const refresh = command('update', there)
+  const file = shown(settings.file)
+  if (receipt.doc.text === undefined) {
+    problems.push({ reason: `Its folder ${record.folder} ${fs.existsSync(receipt.root) ? 'has lost its record' : 'is gone'}.`,
+      fix: command('add', [form + '@' + id, ...located({ plugin: opts.plugin, hosts: [] })]) })
+    return { problems, notes }
+  }
+  const absent = [], edited = []
+  for (const [name, hash] of Object.entries(receipt.owned)) {
+    const bytes = files.entry(withoutLinks(receipt.root, name)).next
+    if (!bytes) absent.push(name)
+    else if (!matchesHash(bytes, hash, !receipt.releaseFiles.has(name))) edited.push(name)
+  }
+  const some = names => names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')
+  // The attributes file only tells Git what is generated.
+  const needed = absent.filter(name => name !== ATTRIBUTES)
+  if (needed.length) problems.push({ reason: `${some(needed)} ${needed.length === 1 ? 'is' : 'are'} missing from ${record.folder}.`, fix: refresh })
+  if (edited.length) notes.push(`${some(edited)} in ${record.folder} ${edited.length === 1 ? 'differs from the published file. An update replaces it.' : 'differ from the published files. An update replaces them.'}`)
+
+  const rules = receipt.doc.value.settings
+  const listed = key => Array.isArray(settings.value[key]) && settings.value[key].length > 0
+  const fill = key => listCommand({ extension: form, host: id }, key, { plugin: opts.plugin })
+  for (const key of rules?.required ?? []) {
+    if (!listed(key)) problems.push({ reason: `The ${key} list in ${file} is empty.`, fix: fill(key) })
+  }
+  if (rules?.requiredAny && !rules.requiredAny.some(listed)) {
+    problems.push({ reason: `The ${rules.requiredAny.join(' and ')} lists in ${file} are empty.`, fix: fill(rules.requiredAny[0]) })
+  }
+
+  const { lost, changed } = lostEntries(ctx, record)
+  for (const [name, entries] of lost) {
+    const [first, ...rest] = entries.filter(Boolean)
+    problems.push({ reason: first ? `${name} no longer has ${first}${rest.length ? ` and ${rest.length} more ${rest.length === 1 ? 'entry' : 'entries'}` : ''}, which the copy needs.` : `${name}, which loads the copy, is gone.`, fix: refresh })
+  }
+  for (const name of changed) notes.push(`The copy's entry in ${name} differs from the one setup wrote.`)
+
+  if (record.hook) {
+    const { combined, file: hooks, inline, modules, own } = claudeHookFiles(ctx)
+    const entry = withoutLinks(dir, bundlePath(record.hook.file, 'hook'))
+    const loads = from => {
+      const text = files.entry(from).next?.toString('utf8') ?? ''
+      return text.includes(relative(path.dirname(from), entry).replace(/\.ts$/, ''))
+    }
+    const entries = modules.map(name => pluginPath(dir, path.resolve(path.dirname(hooks), name)))
+    if (own ? !loads(own) : !entries.some(name => name === entry || (name === combined && loads(combined)))) {
+      problems.push(own || inline ? { reason: own ? `Your hooks module ${shown(own)} does not load the copy.` : `The hooks in ${HOSTS[id].manifest} do not load the copy.`, how: 'To see the lines to add', fix: refresh } :
+        { reason: `${shown(hooks)} does not load the copy.`, fix: refresh })
+    }
+  }
+
+  if (servesPlugin(ctx, record)) {
+    if (id === 'codex') {
+      const { steps, all } = codexUnserved(ctx)
+      if (all) problems.push(...steps.map(reason => ({ reason })))
+      else notes.push(...steps)
+    }
+    if (id === 'hermes') {
+      const problem = hermesServerList(ctx)
+      if (problem) problems.push({ reason: problem === 'none' ? 'mcp/mcp.json lists no server for the copy to serve.' : 'Hermes does not read mcp/mcp.json as it is. ' + problem })
+    }
+    const skipped = new Set(effectiveExclusions(ctx, form, Array.isArray(settings.value.skipServers) ? settings.value.skipServers : [],
+      settings.value.autoDiscovery, undefined, record.probe?.config))
+    let servers = []
+    try { servers = probeEntries(ctx, record.probe?.config) } catch { /* A dynamic host may not have a static inventory. */ }
+    if (record.dormant || (servers.length && servers.every(([name]) => skipped.has(name)))) {
+      problems.push({ reason: `skipServers in ${file} leaves out every server of this plugin.`, how: 'To look at the servers again', fix: command('update', ['--auto', ...there]) })
+    }
+  }
+  if (id === 'cursor' && form === 'tasks' && !Object.keys(settings.value.tools ?? {}).length) {
+    notes.push(`It can start no job yet. Allow each one with: ${command('add', ['tasks@cursor', '--task-tool', 'server:tool'])}`)
+  }
+  if (id === 'copilot' && EXPERIMENTAL.includes(form)) notes.push('Copilot CLI loads it only when started with --experimental.')
+  return { problems, notes }
+}
+
+/** The copies Copilot CLI loads as extensions. */
+const EXPERIMENTAL = ['events', 'tasks', 'files']
+
 // Offline and deliberately independent of sourceFor, release downloads and server startup.
 function doctor(contexts, opts) {
   const report = []
+  const details = new Map()
   for (const ctx of contexts) {
     const { id, files, stateDoc, offers } = ctx
     const hashes = new Map()
@@ -1298,7 +1470,7 @@ function doctor(contexts, opts) {
       const altered = receipt.doc.text === undefined || Object.entries(receipt.owned).some(([name, hash]) =>
         !matchesHash(files.entry(withoutLinks(receipt.root, name)).next, hash, !receipt.releaseFiles.has(name)))
       const meta = record.probe
-      const info = { form, files: altered ? 'changed or missing' : 'ok', discovery: 'manual' }
+      const info = { form, ready: true, files: altered ? 'changed or missing' : 'ok', discovery: 'manual' }
       const exclusions = settings.value.skipServers
       const hint = settings.value.autoDiscovery
       if (meta) {
@@ -1340,23 +1512,134 @@ function doctor(contexts, opts) {
           return { server, discovery: skip ? 'skip' : 'check at runtime', reason }
         })
       }
+      const { problems, notes } = diagnose(ctx, form, record, receipt, settings, opts)
+      info.ready = !problems.length
+      info.problems = problems.map(({ reason, fix }) => ({ reason, fix }))
+      info.notes = notes
+      details.set(info, problems)
       bundles.push(info)
     }
     const native = opts.explain ? HOSTS[id].native : undefined
     report.push({ host: id, bundles, offers, native })
   }
   if (opts.fix && !opts.check) contexts[0].files.commit()
+  if (report.some(({ bundles }) => bundles.some(row => !row.ready))) process.exitCode = 1
   if (opts.json) return void console.log(JSON.stringify(report))
   for (const { host, bundles, offers, native } of report) {
     console.log(HOSTS[host].title + (bundles.length ? '' : ' (no bundled copies)'))
     for (const row of bundles) {
-      console.log('  ' + [row.form, 'files ' + row.files, row.discovery, row.settings,
+      console.log('  ' + [row.form, row.ready ? 'ready' : 'will not run', 'files ' + row.files, row.discovery, row.settings,
       row.excluded?.length ? 'skips ' + row.excluded.join(', ') : '', row.repair, row.action].filter(Boolean).join(' · '))
+      for (const { reason, how = 'To fix it', fix } of details.get(row)) {
+        console.log('    ' + reason)
+        if (fix) console.log(`    ${how}: ${fix}`)
+      }
+      for (const note of row.notes) console.log('    ' + note)
       for (const item of row.servers ?? []) console.log('    ' + item.server + ' · ' + item.discovery + ' · ' + item.reason)
     }
     for (const [name, reason] of Object.entries(native ?? {})) console.log('  ' + name + ' · host support · ' + reason)
     if (offers.length) console.log('  Offered on request: ' + offers.join(', '))
   }
+}
+
+/** A folder outside the plugin for the files that let a host install it, one for each plugin folder. */
+function tryFolder(dir) {
+  const folder = path.join(fs.realpathSync(os.tmpdir()), 'agentpolyfill-try-' + digest(dir).slice(0, 12))
+  if (!fs.lstatSync(folder, { throwIfNoEntry: false })) fs.mkdirSync(folder, { mode: 0o700 })
+  // The name can be guessed, and on some systems other people write to the same temporary folder.
+  const stat = fs.lstatSync(folder)
+  if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid())) throw Error(`${folder} is not a folder of yours. Remove it and run the command again.`)
+  // The folder holds small files and links, so it is written afresh. Removing a link leaves the plugin alone.
+  for (const name of fs.readdirSync(folder)) fs.rmSync(path.join(folder, name), { recursive: true, force: true })
+  return folder
+}
+
+/**
+ * Print the commands that load this plugin from the folder it is in, for each
+ * host. Some hosts install from a marketplace only, so those get one in a
+ * temporary folder, with a link to the plugin. Claude Code refuses a hooks
+ * module it reaches through such a link, so it opens the folder itself, or a
+ * copy when the plugin carries Apps, which works in installed plugins only.
+ * Nothing is run and the plugin is left as it is.
+ */
+function tryPlugin(contexts, opts, hints) {
+  let folder
+  const reports = []
+  for (const ctx of contexts) {
+    const { id, dir, files, manifest } = ctx
+    const host = HOSTS[id]
+    const portable = id === 'hermes' ? files.json(withoutLinks(dir, 'mcp/plugin.json'), {}).value.name : undefined
+    const name = portable || (host.manifest === 'plugin.yaml' ? yamlOwner(manifest.value) : manifest.value.name)
+    if (typeof name !== 'string' || !/^(?:@[\w.-]+\/)?[\w][\w.-]*$/.test(name)) throw Error(`${host.title} needs a plugin name in ${shown(manifest.file)}, using letters, digits, dots and hyphens.`)
+    const listed = name + '-try'
+    const lines = [host.title]
+    const broken = Object.entries(ctx.stateDoc.value.bundles ?? {}).filter(([form, record]) => {
+      const receipt = readReceipt(ctx, record.folder, id, form)
+      return diagnose(ctx, form, record, receipt, files.json(withoutLinks(receipt.root, 'bundle.json'), {}), opts).problems.length
+    }).map(([form]) => form)
+    if (broken.length) {
+      lines.push(`The ${broken.join(', ')} ${broken.length === 1 ? 'copy' : 'copies'} for ${host.title} will not run yet. To see why, run:\n\n    ${command('doctor', located({ plugin: opts.plugin, hosts: opts.hosts }))}\n`)
+    }
+    const run = (...commands) => lines.push('', ...commands.map(line => '    ' + line), '')
+    const place = to => windows ? `Copy ${dir} to ${to}` : undefined
+    if (id === 'claude-code' && !ctx.stateDoc.value.bundles?.apps) {
+      run('claude --plugin-dir ' + quoted(dir))
+      lines.push('This loads the plugin for one session and installs nothing. An edit applies from the next session.')
+    } else if (['claude-code', 'codex', 'copilot'].includes(id)) {
+      folder ??= tryFolder(dir)
+      const market = id === 'claude-code' ? path.join(folder, id) : folder
+      const at = path.join(market, name)
+      if (id === 'claude-code') {
+        fs.cpSync(dir, at, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE, filter: from => path.basename(from) !== '.git' })
+      } else if (!fs.lstatSync(at, { throwIfNoEntry: false })) fs.symlinkSync(dir, at, 'junction')
+      const { description, version } = manifest.value
+      const listing = id === 'codex' ?
+        { name: listed, plugins: [{ name, source: { source: 'local', path: './' + name }, category: 'Developer Tools', policy: { installation: 'AVAILABLE' } }] } :
+        { name: listed, owner: { name }, plugins: [{ name, source: './' + name, description, version }] }
+      const file = path.join(market, { 'claude-code': '.claude-plugin', codex: '.agents/plugins', copilot: '.github/plugin' }[id], 'marketplace.json')
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, JSON.stringify(listing, null, 2) + '\n')
+      const [cli, add, remove] = { 'claude-code': ['claude', 'install', 'uninstall'], codex: ['codex', 'add', 'remove'], copilot: ['copilot', 'install', 'uninstall'] }[id]
+      run(`${cli} plugin marketplace add ${quoted(market)}`, `${cli} plugin ${add} ${name}@${listed}`)
+      if (id === 'claude-code') lines.push('Then open a new session. Claude Code reads a copy of your plugin, made just now. After an edit, run this command again and open a new session.')
+      if (id === 'codex') lines.push('Then open a new session. Codex keeps a copy of the plugin. After an edit, run the second line again and open a new session.')
+      if (id === 'copilot') {
+        const extensions = EXPERIMENTAL.some(form => ctx.stateDoc.value.bundles?.[form])
+        lines.push(`Then open a new session${extensions ? ', with the option that loads plugin extensions:' : '.'}`)
+        if (extensions) run('copilot --experimental')
+        lines.push('Copilot CLI reads your folder, so an edit applies from the next session.')
+      }
+      lines.push('To take it out again:')
+      run(`${cli} plugin ${remove} ${name}@${listed}`, `${cli} plugin marketplace remove ${listed}`)
+    } else if (id === 'pi') {
+      run('pi -e ' + quoted(dir))
+      lines.push('This loads the plugin for one session and installs nothing. An edit applies from the next session.')
+    } else if (id === 'opencode') {
+      lines.push('In the opencode.json of a project you test in, name the folder:')
+      run(`{ "plugins": [${JSON.stringify(dir)}] }`)
+      lines.push('Then run opencode in that project. An edit applies once you open the project again. Take the line out when you are done.')
+    } else if (id === 'muse') {
+      run('muse plugins install ' + quoted(dir), 'muse plugins approve ' + name)
+      lines.push(`Then open a new session. Muse Code keeps a copy of the plugin. After an edit, run muse plugins update ${name} and approve it again.`, 'To take it out again:')
+      run('muse plugins remove ' + name)
+    } else if (id === 'antigravity') {
+      run('agy plugin install ' + quoted(dir))
+      lines.push('Then open a new conversation. Antigravity keeps a copy of the plugin, so run the line again after an edit.', 'To take it out again:')
+      run('agy plugin uninstall ' + name)
+    } else if (id === 'hermes') {
+      const plugins = '"${HERMES_HOME:-$HOME/.hermes}/plugins/' + name + '"'
+      run(...(windows ? [place('the plugins folder of your Hermes home, as ' + name)] : [`mkdir -p ${plugins}`, `cp -R ${quoted(dir)}/. ${plugins}`]), 'hermes plugins enable ' + name)
+      lines.push('Then open a new session. After an edit, copy the folder again.', 'To take it out again, run the line below and delete the copied folder:')
+      run('hermes plugins disable ' + name)
+    } else if (id === 'cursor') {
+      const local = '~/.cursor/plugins/local/' + name
+      run(...(windows ? [place(local)] : [`mkdir -p ${local}`, `cp -R ${quoted(dir)}/. ${local}/`]))
+      lines.push('Then restart Cursor. After an edit, copy the folder again. To take it out again, delete the copied folder.', 'Grok Bot installs a plugin from its Git repository.')
+    }
+    reports.push(lines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd())
+  }
+  const intro = 'None of these commands has been run.' + (folder ? ` The marketplace they name is in ${folder}, outside your plugin.` : '')
+  console.log([intro, ...reports, ...hints].join('\n\n'))
 }
 
 /** What to tell the author when the hints --auto left are out of date. Copies ignore such hints and ask every server themselves. */
@@ -1526,20 +1809,26 @@ async function main(input = process.argv.slice(2)) {
   const args = verb ? input.slice(1) : input
   if (verb) {
     // --check is also a dry run of an add, update or removal.
-    const modes = { doctor: [], add: [], update: [], list: ['--list'], check: ['--remove'], remove: ['--remove'], help: [], version: [] }
+    const modes = { doctor: [], try: [], add: [], update: [], list: ['--list'], check: ['--remove'], remove: ['--remove'], help: [], version: [] }
     if (args.includes('--catalog') || ['--list', '--remove'].some(flag => args.includes(flag) && !modes[verb].includes(flag)) ||
         (['list', 'help', 'version'].includes(verb) && args.includes('--check')) ||
         (verb !== 'version' && args.includes('--version'))) throw conflict()
     if (['list', 'check', 'remove', 'help', 'version'].includes(verb)) args.unshift('--' + verb)
+  } else {
+    const word = input[firstWord(input)] ?? ''
+    // A word that is closer to a polyfill's name is left for the check that knows the source's own.
+    const meant = !/^[a-z]+$/.test(word) || FORMS.has(word) ? undefined :
+      Object.hasOwn(MEANT, word) ? MEANT[word] : closest(word) ? undefined : closest(word, VERBS)
+    if (meant) throw Error(`There is no "${word}" command. Did you mean ${meant}? See ${command('help', [], { fragment: true })}.`)
   }
   if (args.includes('--version')) {
     if (args.some(arg => arg !== '--version' && arg !== '--no-input')) throw conflict()
     return void console.log(pkg?.version ?? 'This script is not installed from npm.')
   }
   if (args.includes('--help') || args.includes('-h')) {
-    process.stdout.write(USAGE)
+    process.stdout.write(args.includes('--all') ? USAGE : HELP)
     if (args.includes('--host')) {
-      const opts = options(args.filter(arg => arg !== '--help' && arg !== '-h'))
+      const opts = options(args.filter(arg => !['--help', '-h', '--all'].includes(arg)))
       for (const id of opts.hosts) {
         console.log('\n' + HOSTS[id].title + '\n' + (await availableForms(id, sourceFor(opts, id))).join('\n'))
       }
@@ -1575,7 +1864,7 @@ async function main(input = process.argv.slice(2)) {
     throw Error(`There is no folder ${opts.plugin}. Give --plugin your plugin's folder.`)
   }
   if (!fs.statSync(dir).isDirectory()) throw Error(`${opts.plugin} is a file. Give --plugin your plugin's folder.`)
-  const writes = verb === 'doctor' ? opts.fix && !opts.check : !opts.list && !opts.check
+  const writes = verb === 'doctor' ? opts.fix && !opts.check : verb !== 'try' && !opts.list && !opts.check
   if (writes || interrupted(dir)) await lockPlugin(dir)
   if (writes) recoverRun(dir)
   else {
@@ -1635,7 +1924,7 @@ async function main(input = process.argv.slice(2)) {
   const suggest = maybe.filter(id => !taken.has(HOSTS[id].manifest))
     .map(id => `Found ${HOSTS[id].manifest}. If this is also a plugin for ${HOSTS[id].title}, add --host ${id}.`)
   // The suggestion belongs with a run that adds a polyfill without saying where.
-  const hints = (opts.auto || opts.picks.some(pick => !pick.hosts)) && !opts.remove && !opts.hosts.length ? suggest : []
+  const hints = (opts.auto || verb === 'try' || opts.picks.some(pick => !pick.hosts)) && !opts.remove && !opts.hosts.length ? suggest : []
   const general = !opts.picks.length || opts.picks.some(pick => !pick.hosts)
   if (general && !base.length && !(mayGuide && unsure.length)) {
     // mcp_config.json is Antigravity's own file.
@@ -1672,9 +1961,9 @@ async function main(input = process.argv.slice(2)) {
       } catch { /* A run for that host reports what is wrong with its files. */ }
     }
   }
-  if (verb === 'doctor') {
+  if (verb === 'doctor' || verb === 'try') {
     const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), stateDoc: files.json(statePath(id, dir), {}), ...before.get(id), lender: lender(id) }))
-    return doctor(contexts, opts)
+    return verb === 'try' ? tryPlugin(contexts, opts, hints) : doctor(contexts, opts)
   }
   const hostSource = id => sourceFor(opts, id, before.get(id).state.ref)
   if (opts.list) {
@@ -1684,11 +1973,18 @@ async function main(input = process.argv.slice(2)) {
 
   const empty = [...before.values()].every(({ bundles, offers }) => !bundles.length && !offers.length)
   if (mayGuide && (verb === 'add' || empty)) {
-    const replay = await guided(dir, files, base, unsure, recorded, opts, args)
+    const context = id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: recorded(id).state, lender: lender(id) })
+    const replay = await guided(dir, files, base, unsure, recorded, opts, args, context)
     if (replay) return main(['add', ...replay])
     return
   }
   if (mayGuide) return main([...input, '--no-input'])
+  if (opts.offer && !opts.picks.length) {
+    const replaced = [...new Set([...before.values()].flatMap(({ bundles }) => bundles))]
+    if (replaced.length) {
+      throw Error(`--offer would replace the ${replaced.join(', ')} ${replaced.length === 1 ? 'copy' : 'copies'} with a question to install ${replaced.length === 1 ? 'it' : 'them'}. Name what to offer, for example:\n\n    ${command('add', ['--offer', replaced[0], ...located({ plugin: opts.plugin, hosts: opts.hosts })])}\n\nNothing was changed.`)
+    }
+  }
 
   const sources = new Map(selected.map(id => [id, hostSource(id)]))
   const contexts = selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state, lender: lender(id) }))
@@ -1835,6 +2131,8 @@ async function main(input = process.argv.slice(2)) {
   const reports = []
   let claudeReport
   let changed = false
+  let left = false
+  const tryable = []
   for (const id of selected) {
     const host = HOSTS[id]
     const forms = wanted.get(id)
@@ -1969,7 +2267,7 @@ async function main(input = process.argv.slice(2)) {
           applyBundleEntry(ctx, bundle.entry, record, previousLists, form, bundle.tools, !bundle.settings?.lists?.origins && !bundle.settings?.lists?.registries, bundle.sessionStart)
         }
         if (record.dormant) lines.push('Codex: the inventory excludes every declared server from ' + form + '. Its launcher is omitted until setup finds an eligible server.')
-        lines.push(`${host.title}: ${form} bundled, version ${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
+        lines.push(`${host.title}: ${form} bundled, version ${installed.from && installed.from !== bundle.version ? installed.from + ' → ' : ''}${bundle.version}, ${installed.folder}. ${asked(id, installed.ask)}.` +
           (installed.combine ? '' : ' It does not combine with other copies.') + installed.listSummary + pending())
         todo.push(...installed.listSteps)
         bundledLines.push(lines.length - 1)
@@ -2027,8 +2325,8 @@ async function main(input = process.argv.slice(2)) {
       if (!lines[index].endsWith('is done.')) lines[index] += ' It starts working once the step below is done.'
     }
     if (id === 'codex' && !opts.remove) {
-      codexDrift(ctx, lines)
-      codexUnserved(ctx, lines)
+      codexDrift(ctx, todo)
+      todo.push(...codexUnserved(ctx).steps)
     }
     if (skillServers?.size && bundles().skills?.serverKeys?.length) applySkillsStdio(ctx, skillServers, lines)
     if (id === 'codex' && !opts.remove) recordBareServers(ctx)
@@ -2080,6 +2378,8 @@ async function main(input = process.argv.slice(2)) {
     lines.push(...done.lines(opts.check))
     if (done.size) changed = true
     else lines.push('Nothing changed.')
+    if (todo.length) left = true
+    if (done.size && !opts.remove && !opts.check) tryable.push(host.title)
     for (const step of new Set(todo)) lines.push(`\nLeft for you: ${step}`)
     const has = file => files.entry(withoutLinks(dir, file)).next
     const split = id === 'hermes' && has('runtime/plugin.yaml')
@@ -2101,11 +2401,12 @@ async function main(input = process.argv.slice(2)) {
     if (changed) {
       reports.unshift(['This run would change the files below. Nothing was written.'])
       process.exitCode = 1
-    } else reports.unshift([opts.lists.length ? 'Everything matches. This check leaves your lists as they are.' : 'Everything matches. A run would change no file.'])
+    } else reports.unshift([opts.lists.length ? 'Everything matches. This check leaves your lists as they are.' : 'Everything matches. A run would change no file.' + (left ? ' What is left for you is below.' : '')])
   } else files.commit()
   const ignored = opts.remove ? undefined : ignoredFiles(dir, files, selected)
   if (ignored) reports.push([ignored])
-  console.log(reports.map(lines => lines.join('\n')).concat(opts.remove ? [] : hints).join('\n\n'))
+  const next = tryable.length ? [`To try it in your own ${tryable.join(', ').replace(/, ([^,]*)$/, ' and $1')}, run:\n\n    ${command('try', located({ plugin: opts.plugin, hosts: opts.hosts }))}`] : []
+  console.log(reports.map(lines => lines.join('\n')).concat(opts.remove ? [] : hints, next).join('\n\n'))
 }
 
 /** Keep input between prompts: a terminal can deliver several keystrokes in one read. */
@@ -2135,10 +2436,10 @@ async function withTerminal(ask) {
     return keys.shift()
   }
 
-  async function select(question, rows) {
+  async function select(question, rows, { chosen = [], needed = false } = {}) {
     console.log(question)
     console.log('Move with the arrow keys or j/k. Space selects, a selects all, and Enter confirms.')
-    const selected = new Set()
+    const selected = new Set(chosen)
     let focus = 0
     let height = 0
     for (;;) {
@@ -2153,7 +2454,11 @@ async function withTerminal(ask) {
         height += Math.ceil(line.length / (output.columns || 80))
       }
       const { text, key } = await next()
-      if (key.name === 'return' || key.name === 'enter') return rows.filter((_, index) => selected.has(index))
+      if (key.name === 'return' || key.name === 'enter') {
+        if (selected.size || !needed) return rows.filter((_, index) => selected.has(index))
+        console.log('Select at least one with Space.')
+        height++
+      }
       if (key.name === 'down' || text === 'j') focus = (focus + 1) % rows.length
       if (key.name === 'up' || text === 'k') focus = (focus + rows.length - 1) % rows.length
       if (text === ' ') {
@@ -2211,7 +2516,7 @@ async function withTerminal(ask) {
 
 class Cancelled extends Error {}
 
-async function guided(dir, files, base, unsure, recorded, opts, args) {
+async function guided(dir, files, base, unsure, recorded, opts, args, context) {
   const hosts = new Map()
   async function describe(id) {
     const { bundles, state } = recorded(id)
@@ -2219,6 +2524,18 @@ async function guided(dir, files, base, unsure, recorded, opts, args) {
     hosts.set(id, { ...info, state, bundles })
     console.log([HOSTS[id].title, ...info.lines,
       ...Object.entries(HOSTS[id].native || {}).map(([form, why]) => `  No polyfill needed for ${form}: ${why}.`)].join('\n'))
+  }
+  /** The polyfills one host's servers use, from their code alone. */
+  const read = new Map()
+  function found(id) {
+    if (!read.has(id)) {
+      const forms = new Set()
+      const sources = new Map()
+      try { probeFingerprint(context(id), undefined, undefined, undefined, undefined, sources) } catch { /* Nothing is selected for servers that cannot be read. */ }
+      for (const source of sources.values()) for (const form of source.found) forms.add(form)
+      read.set(id, forms)
+    }
+    return read.get(id)
   }
   console.log('Plugin folder: ' + dir)
   for (const id of base) await describe(id)
@@ -2238,8 +2555,9 @@ async function guided(dir, files, base, unsure, recorded, opts, args) {
       if (pairs.length) rows.push({ form, pairs, label: form + ' (' + pairs.map(([id]) => HOSTS[id].title).join(', ') + ')' })
     }
     if (!rows.length) throw Error('There are no polyfills to choose for these hosts and options. Nothing was changed.')
-    const chosen = await select("Which polyfills does your plugin's MCP server use?", rows)
-    if (!chosen.length) throw Error(`Name a polyfill to add it, for example:\n\n    ${command('add', ['events', ...located(opts)])}`)
+    const used = rows.filter(({ form, pairs }) => pairs.some(([id]) => found(id).has(form)))
+    if (used.length) console.log(`Your server code uses ${used.map(({ form }) => form).join(', ')}, so ${used.length === 1 ? 'it is' : 'they are'} selected.`)
+    const chosen = await select("Which polyfills does your plugin's MCP server use?", rows, { chosen: used.map(row => rows.indexOf(row)), needed: true })
     const replay = chosen.map(({ form, pairs }) => form + '@' + pairs.map(([id]) => id).join(','))
     replay.push(...args)
     const lists = new Map()
@@ -2763,7 +3081,8 @@ async function installBundle(ctx, bundle, source, opts, record) {
       prefetch.set(next, pending)
     }
   }
-  const sameVersion = receipt.doc.value.version === version
+  const from = receipt.doc.value.version
+  const sameVersion = from === version
   let moved = false
   let size = 0
   for (const item of bundle.files) {
@@ -2854,7 +3173,7 @@ async function installBundle(ctx, bundle, source, opts, record) {
   ctx.save(config, 'updated bundle settings')
   record.folder = folder
   ctx.bundleChanged = true
-  return { folder, ask: effectiveAsk(settings, bundle.settings), combine: settings.combine !== false, moved, corrected, ...lists }
+  return { folder, ask: effectiveAsk(settings, bundle.settings), combine: settings.combine !== false, moved, corrected, from, ...lists }
 }
 
 function effectiveAsk(config, defaults) {
@@ -5374,7 +5693,7 @@ async function codex(ctx) {
 }
 
 /** Codex reads its own server file once setup has split it from the one Claude Code reads. */
-function codexDrift(ctx, lines) {
+function codexDrift(ctx, todo) {
   const fork = './.codex-plugin/mcp-servers.json'
   const from = ctx.state.forkedFrom ?? (ctx.files.entry(pluginPath(ctx.dir, HOSTS['claude-code'].manifest)).next ? '.mcp.json' : undefined)
   if (ctx.manifest.value.mcpServers !== fork || !from) return
@@ -5402,21 +5721,24 @@ function codexDrift(ctx, lines) {
   const differs = [...new Set([...Object.keys(shared), ...Object.keys(own)])]
     .filter(key => !added.includes(key) && !matches(plain(shared[key]), plain(own[key])))
   if (differs.length) {
-    lines.push(`  Codex reads its servers from ${fork.slice(2)}, which no longer matches ${from} for ${differs.join(', ')}. Copy your change across so both hosts start the same servers.`)
+    todo.push(`Codex reads its servers from ${fork.slice(2)}, which no longer matches ${from} for ${differs.join(', ')}. Copy your change across so both hosts start the same servers.`)
   }
 }
 
-/** The copy serves a local server only when Codex starts it inside the plugin. */
-function codexUnserved(ctx, lines) {
-  if (!Object.values(ctx.state.bundles || {}).some(record => record.serverKeys?.length)) return
+/** The copies serve a local server only when Codex starts it inside the plugin. The steps that change that, and whether they cover every server. */
+function codexUnserved(ctx) {
+  if (!Object.values(ctx.state.bundles || {}).some(record => record.serverKeys?.length && servesPlugin(ctx, record))) return { steps: [], all: false }
   const { doc, servers } = codexConfig(ctx)
+  const steps = []
   const beside = strayServers(doc.value).map(([key]) => key)
-  if (beside.length) lines.push(`  ${beside.join(', ')}: listed beside the mcpServers object in ${shown(doc.file)}, where Codex does not look. Move ${beside.length === 1 ? 'it' : 'them'} inside that object.`)
+  if (beside.length) steps.push(`${beside.join(', ')}: listed beside the mcpServers object in ${shown(doc.file)}, where Codex does not look. Move ${beside.length === 1 ? 'it' : 'them'} inside that object.`)
   const bare = codexOfferServers(ctx.state, servers).filter(([, server]) => typeof server.cwd !== 'string').map(([key]) => key)
-  if (!bare.length) return
-  const one = bare.length === 1
-  lines.push(`  ${bare.join(', ')}: no "cwd" in ${shown(doc.file)}, so Codex starts ${one ? 'it' : 'them'} in the session's folder and the copy does not serve ${one ? 'it' : 'them'}. ` +
-    `If ${one ? 'the server' : 'each server'} can start in the plugin's folder, add "cwd": "." to ${one ? 'its entry' : 'their entries'}.`)
+  if (bare.length) {
+    const one = bare.length === 1
+    steps.push(`${bare.join(', ')}: no "cwd" in ${shown(doc.file)}, so Codex starts ${one ? 'it' : 'them'} in the session's folder and the copy does not serve ${one ? 'it' : 'them'}. ` +
+      `If ${one ? 'the server' : 'each server'} can start in the plugin's folder, add "cwd": "." to ${one ? 'its entry' : 'their entries'}.`)
+  }
+  return { steps, all: steps.length > 0 && probeEntries(ctx).every(([name]) => bare.includes(name)) }
 }
 
 /** With nothing of setup's left in it, Codex's own server file gives way to the shared one again. */
