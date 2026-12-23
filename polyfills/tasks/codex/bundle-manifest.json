@@ -2,11 +2,11 @@
   "extension": "tasks",
   "host": "codex",
   "sessionStart": true,
-  "version": "0.1.7",
+  "version": "0.1.8",
   "folder": "lib/tasks",
   "files": [
-    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "8d7c92939a38d71386775756e36aa66347bf171b1561bec9eaa0bb85176d72bc" },
-    { "from": "bundle/package.json", "to": "package.json", "sha256": "6aadece35a02e4149f938159f70e67a6bd6b20dd0e77bf8e0d43654031223ff9" },
+    { "from": "bundle/helper.js", "to": "helper.js", "sha256": "b349cfb41fec95fe4451036b8aa3dc98edec32f3fd829eaa87c57011ca87c452" },
+    { "from": "bundle/package.json", "to": "package.json", "sha256": "96ec6f4ac82dc2bd47dcae0b11c66c988c85e96bd59484bf3e9b8963e6ef8850" },
     { "from": "bundle/THIRD_PARTY_LICENSES.txt", "to": "THIRD_PARTY_LICENSES.txt", "sha256": "65af54daa26b4a8c57a1b01ca87e3b8f8911e6dd4a6724e3681829ca1e7ba383" },
     { "from": "LICENSE", "to": "LICENSE", "sha256": "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c" },
     { "from": "bundle/README.md", "to": "README.md", "sha256": "7a4690c97281fa37c993f09995100117a037a906676a35e29971f40d175d8826" }

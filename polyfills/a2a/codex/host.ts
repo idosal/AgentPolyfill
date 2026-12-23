@@ -13,7 +13,7 @@ import { isHttp, type UpstreamConfig } from '../../tasks/core/src/upstream.ts';
 const base = codexHome();
 const root = join(base, 'agentpolyfill-a2a');
 const runtime = join(root, '.runtime');
-const client = {name: 'agentpolyfill-a2a', version: '0.2.1'};
+const client = {name: 'agentpolyfill-a2a', version: '0.2.2'};
 type Json = Record<string, unknown>;
 
 function settings(action: string, args: Json = {}, review?: string) {

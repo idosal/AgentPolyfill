@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, mkdirSync, realpathSync, symlinkSync, wri
 import { delimiter, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { readCodexServers } from '../src/codex-config.ts';
-import { choose, FakeCodex, FIXTURE, TEST_PATH, newThread, temp, world } from './harness.ts';
+import { choose, FakeCodex, FIXTURE, TEST_PATH, newThread, temp, waitFor, world } from './harness.ts';
 
 import { pluginServers } from '../src/plugin-inventory.ts';
 
@@ -148,7 +148,11 @@ test('plugin tools need the same approval as personal tools', async () => {
     try {
         await c.initialize();
         const thread = newThread();
-        const listing = await c.call('list_task_servers', {}, thread);
+        // The first list can come before a slow server has answered: it says to ask again.
+        const listing = await waitFor(async () => {
+            const r = await c.call('list_task_servers', {}, thread);
+            return !/Still checking/.test(r.text) && r;
+        }, 20000, 'the finished list');
         assert.match(listing.text, /reports.*echo/s);
         assert.doesNotMatch(listing.text, /slow/);
         const args = { server: 'reports', tool: 'echo', arguments: { text: 'report' } };

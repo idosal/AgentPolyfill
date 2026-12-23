@@ -23,7 +23,7 @@ from .grok import GrokConnector
 
 REV = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
-INFO = {"name": "agentpolyfill-a2a", "version": "0.2.1"}
+INFO = {"name": "agentpolyfill-a2a", "version": "0.2.2"}
 CAPS = {"tools": {}, "extensions": {EXT: {}}}
 TOOL = {
     "name": "delegate",
