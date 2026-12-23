@@ -64,6 +64,12 @@ test('only an identified attended terminal can reserve a card', () => {
     assert.ok(terminalLaunch('agy', 'ttys01'));
     for (const cmd of ['agy -p hi', 'agy acp', 'agy --dangerously-skip-permissions', 'node', 'agy --print']) assert.equal(terminalLaunch(cmd, 'ttys01'), false);
     assert.equal(terminalLaunch('agy', '??'), false);
+    // ps joins the arguments with spaces, so a prompt arrives as several words.
+    for (const cmd of ['agy -i fix the login bug', 'agy --prompt-interactive fix the login bug --model gemini-neon', 'agy --model gemini-neon -i fix the login bug'])
+        assert.ok(terminalLaunch(cmd, 'ttys01'), cmd);
+    for (const cmd of ['agy -i', 'agy -i -p hi', 'agy -i fix the login bug --print', 'agy -i fix the login bug -p', 'agy -i fix it --dangerously-skip-permissions',
+        'agy -i fix it --settings {}', 'agy --model gemini-neon fix the login bug', 'agy fix the login bug'])
+        assert.equal(terminalLaunch(cmd, 'ttys01'), false, cmd);
 });
 test('overlapping App starts send one notice and a failed write can retry', async t => {
     const base = home(t), entry = join(base, 'server.mjs');

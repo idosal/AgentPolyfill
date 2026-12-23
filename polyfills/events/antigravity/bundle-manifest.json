@@ -1,18 +1,18 @@
 {
   "extension": "events",
   "host": "antigravity",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "folder": "lib/events",
   "files": [
     {
       "from": "plugin/dist/server.mjs",
       "to": "server.mjs",
-      "sha256": "641639a34399b2a85507f21910241a2ded75e3ed6a6d96c582bd2019d5bbb271"
+      "sha256": "12ca94bf3fde3bbcdb6694559da6fe672e934673b006446becd18df84437bff8"
     },
     {
       "from": "version.json",
       "to": "version.json",
-      "sha256": "f3cf85dd1c4e98f3fe6af06987786899bae6d5b050375c5b84e1947c387403b1"
+      "sha256": "f7c6aa13c68bfec9a59a7d2fb1cede1dcc285b63c3d1b5a36e086230cc114fef"
     },
     {
       "from": "plugin/THIRD_PARTY_LICENSES.txt",

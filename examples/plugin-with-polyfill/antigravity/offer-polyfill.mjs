@@ -45,7 +45,8 @@ function wantedPlugins() {
 }
 
 // ps flattens argv. Accept ordinary local session options only when their
-// boundaries are clear. An unknown launch leaves the offer for later.
+// boundaries are clear. A first prompt runs up to the next word that starts
+// with a dash. An unknown launch leaves the offer for later.
 function interactiveCommand(command, executable) {
   const words = (command === executable || command.startsWith(executable + ' ')
     ? ['agy', ...command.slice(executable.length).trim().split(/\s+/).filter(Boolean)]
@@ -58,6 +59,7 @@ function interactiveCommand(command, executable) {
     if (!match) return false
     const value = match[2] ?? words.shift()
     if (!value || value.startsWith('-')) return false
+    if (/^(?:-i|--prompt-interactive)(?:=|$)/.test(flag)) while (words.length && !words[0].startsWith('-')) words.shift()
   }
   return true
 }

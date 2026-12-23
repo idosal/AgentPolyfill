@@ -303,13 +303,14 @@ test('a local CLI terminal can offer; print, ACP and blanket approval cannot', a
 const args = process.argv.slice(2)
 console.log(args.includes('command=') ? process.env.LAUNCH : '1 ttys005 /usr/bin/agy')
 `, { mode: 0o700 })
-  for (const args of ['-p hi', '--print=hi', '--prompt hi', 'acp', '--dangerously-skip-permissions']) {
+  for (const args of ['-p hi', '--print=hi', '--prompt hi', 'acp', '--dangerously-skip-permissions',
+    '-i fix the login bug -p', '-i fix it --dangerously-skip-permissions', '--model current fix the login bug']) {
     w.env.LAUNCH = '/usr/bin/agy ' + args
     assert.deepEqual(await p.start(cli), {})
     assert.equal((await p.gate(cli)).decision, 'deny')
   }
   assert.equal(existsSync(w.state), false)
-  for (const args of ['', ' --continue', ' --mode auto', ' -i hello', ' --model current --effort high']) {
+  for (const args of ['', ' --continue', ' --mode auto', ' -i hello', ' -i fix the login bug', ' --prompt-interactive=fix the login bug --mode auto', ' --model current --effort high']) {
     w.env.LAUNCH = '/usr/bin/agy' + args
     assert.ok(hint(await p.start(cli)))
   }

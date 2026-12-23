@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
 
 // Only a local terminal with known interactive flags identifies a person at the CLI.
+// ps joins the arguments with spaces, so a first prompt arrives as several words:
+// they run up to the next word that starts with a dash, which must be a known flag.
 export function terminalLaunch(command: string, tty: string) {
     if (!tty || /^[?-]+$/.test(tty)) return false;
     const words = command.trim().split(/\s+/);
@@ -12,6 +14,7 @@ export function terminalLaunch(command: string, tty: string) {
         if (!['--add-dir', '--agent', '--conversation', '--effort', '--mode', '--model', '--project', '--prompt-interactive', '--resume', '-i', '-r'].includes(flag)) return false;
         const arg = words.shift();
         if (!arg || arg.startsWith('-')) return false;
+        if (flag === '-i' || flag === '--prompt-interactive') while (words.length && !words[0]!.startsWith('-')) words.shift();
     }
     return true;
 }

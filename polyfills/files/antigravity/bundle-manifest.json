@@ -1,18 +1,18 @@
 {
   "extension": "files",
   "host": "antigravity",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "folder": "lib/files",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "22f18564df80069a30e3f6754eed3bf1e17394859bb2751d2cf7f576cc21cc1e"
+      "sha256": "008eb94eb0d88752ea723aeb6c26fbfabdc398722efb73249f3d4d135de641b3"
     },
     {
       "from": "version.json",
       "to": "version.json",
-      "sha256": "b8cd13016faba0e3559bdf05a697d9a51329dc4f7ad2715b0fa3c32bb2b53459"
+      "sha256": "374006f22a3b85f82f944968cecec6866bccc83a8c576d248f121f179f6ee037"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",
