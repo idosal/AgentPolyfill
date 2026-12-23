@@ -99,6 +99,22 @@ test('after an answer, the wake about the same task does not wait out the gap', 
     assert.match(JSON.stringify(w.wakes()[1]), /has finished \(completed\)/);
 });
 
+test('an answer given while codex queue is still running clears the gap too', async () => {
+    const w = await world();
+    // The session is woken at once, and `codex queue` itself ends 2 s later.
+    const mode = join(w.dir, 'mode');
+    writeFileSync(mode, 'queueslow');
+    const c = await started(w, { MCP_TASKS_WAKE_GAP_S: '60', FAKE_CODEX_MODE: mode });
+    const thread = newThread();
+    const id = idOf((await c.call('start_task', { server: 'jobs', tool: 'ask' }, thread)).text)!;
+    await waitFor(() => w.wakes().length === 1, 10000, 'the question');
+    c.respond = () => ({ action: 'accept', content: { name: 'Ada' } });
+    assert.match((await c.call('provide_task_input', { task: id }, thread)).text, /Sent 1 answer/);
+    assert.doesNotMatch(w.helperLog(), /woke the session about/, 'the answer came before the first wake was over');
+    await waitFor(() => w.wakes().length === 2, 15000, 'the finish, well inside the gap');
+    assert.match(JSON.stringify(w.wakes()[1]), /has finished \(completed\)/);
+});
+
 test('a system-wide config.toml that names MCP servers means no connections', () => {
     const dir = temp();
     writeFileSync(join(dir, 'config.toml'), '[mcp_servers.x]\nurl = "http://x"\n');

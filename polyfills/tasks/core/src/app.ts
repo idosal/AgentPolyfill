@@ -453,6 +453,7 @@ export class TaskApp {
             return;
         }
         const text = wakeText(ready, this.#identity);
+        const answers = new Map(ready.map((t) => [t.id, t.answeredKeys.length]));
         s.announcing = true;
         let r: WakeResult;
         try {
@@ -477,7 +478,8 @@ export class TaskApp {
             s.store.update(t.id, (x) => {
                 x.announced = t.announce;
                 if (x.announce === t.announce) x.announce = undefined;
-                x.lastWakeAt = now;
+                // An answer given while the host was still taking the wake has already ended the gap.
+                if (x.answeredKeys.length === answers.get(t.id)) x.lastWakeAt = now;
             });
         s.store.recordWake(now);
         this.#log(`[${s.id.slice(0, 8)}] woke the session about ${ready.map((t) => t.id).join(', ')}`);
