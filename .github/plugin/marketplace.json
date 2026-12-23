@@ -15,7 +15,7 @@
     {
       "name": "mcp-tasks",
       "description": "MCP Tasks (SEP-2663): start long-running tools, follow their progress and answer task questions in an interactive Copilot terminal.",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "source": "./polyfills/tasks/copilot/plugin"
     },
     {

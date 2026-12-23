@@ -1,5 +1,5 @@
 name: mcp-tasks
-version: "0.2.3"
+version: "0.2.4"
 description: Run MCP tasks from chat or /mcp-tasks in the originating Hermes session.
 author: AgentPolyfill
 provides_tools:
