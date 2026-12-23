@@ -218,11 +218,12 @@ ${Object.entries(HOSTS).filter(([, host]) => Object.keys(host.names).length).map
                       These four options can name polyfills, as in --ask=ard,skills.
   --auto              read your servers' code in this repository (JavaScript,
                       TypeScript and Python) and add the polyfills it uses.
-                      No server is started or contacted
+                      No server is started or contacted. At a terminal, the run
+                      asks before it contacts a server that has only an address
   --probe             with --auto, also ask the servers. This starts the local ones
                       and contacts the others, even with --check. Use it on
                       plugins you trust
-  --source-only       the same as --auto alone
+  --source-only       the same as --auto alone, without that question
   --task-tool <server:tool>  allow this job in Cursor / Grok Bot. Repeat for each job.
                       Both --host cursor and --host grok-bot use .cursor-plugin/plugin.json.
   --unified           share one Codex helper for Tasks and Files on a single local server
@@ -3267,8 +3268,9 @@ function carryExclusions(settings, profile, extension) {
 }
 
 const inWords = items => items.join(', ').replace(/, ([^,]*)$/, ' and $1')
+const hostsOf = urls => [...new Set([...urls].map(url => new URL(url).hostname))]
 const asksWhom = launches => {
-  const hosts = [...new Set(launches.filter(({ url }) => url).map(({ url }) => new URL(url).hostname))]
+  const hosts = hostsOf(launches.filter(({ url }) => url).map(({ url }) => url))
   const names = [...new Set(launches.filter(({ url }) => !url).map(({ name }) => name))]
   return [names.length && 'starts ' + inWords(names), hosts.length && 'contacts ' + inWords(hosts)].filter(Boolean).join(names.length > 1 ? ', and ' : ' and ')
 }
@@ -3312,8 +3314,45 @@ function openQuestion({ source, gap, result, error, launch, asked }) {
 }
 
 /**
+ * The servers that have only an address here, by address, with their names.
+ * A list of servers that an earlier --auto run already chose copies for is not
+ * asked about again.
+ */
+function onlyAddresses(contexts, config) {
+  const found = new Map()
+  for (const ctx of contexts) {
+    try {
+      const gaps = new Map(), entries = probeEntries(ctx, config)
+      const { declarations } = probeFingerprint(ctx, config, { entries, gaps })
+      if (Object.values(ctx.state.bundles ?? {}).some(({ probe }) => probe?.declarations === declarations)) continue
+      for (const [name, server] of entries) {
+        if (gaps.get(name)?.why !== 'address' || !validServerName(name) || entries.filter(([other]) => other === name).length > 1) continue
+        const url = httpTarget(server)
+        if (url) found.set(url, (found.get(url) ?? new Set()).add(name))
+      }
+    } catch { /* The run itself says what is wrong. */ }
+  }
+  return found
+}
+
+/** Ask a person at a terminal whether this run may contact those servers. */
+function mayContact(servers) {
+  const names = [...new Set([...servers.values()].flatMap(set => [...set]))]
+  const one = names.length === 1
+  console.log(`${inWords(names)} ${one ? 'is only an address' : 'are only addresses'} here, and nothing in this repository says which code runs there.`)
+  return withTerminal(async ({ line }) => {
+    for (;;) {
+      const answer = (await line(`Contact ${inWords(hostsOf(servers.keys()))} once to see what ${one ? 'it supports' : 'they support'}? (y/N)`)).toLowerCase()
+      if (['y', 'yes'].includes(answer)) return true
+      if (['', 'n', 'no'].includes(answer)) return false
+    }
+  })
+}
+
+/**
  * Choose families for the plugin's servers from the author's own files. Only
- * --probe starts a server or sends it a request.
+ * --probe starts a server. A request goes out with --probe, or to an address
+ * the author just agreed to.
  */
 async function autoCapabilities(contexts, opts) {
   const override = opts['probe-config']
@@ -3350,16 +3389,19 @@ async function autoCapabilities(contexts, opts) {
         launch = url ? { url, owner: (lender ?? ctx).id, name } : probeLaunch(ctx, name, server, override)
       } catch { /* Needs host configuration. */ }
       // A shared manifest or several aliases can name the same process.
-      const key = asked && launch && JSON.stringify(launch)
+      const agreed = !asked && !!opts.contact?.has(launch?.url)
+      const key = asked ? launch && JSON.stringify(launch) : agreed && launch.url
       if (key && !jobs.has(key)) jobs.set(key, { launch, inspectApps: false })
       if (key && inspectApps) jobs.get(key).inspectApps = true
-      rows.push({ id: ctx.id, name, asked, launch: launch && { ...launch, name }, job: key ? jobs.get(key) : undefined, inspectApps,
+      rows.push({ id: ctx.id, name, asked: asked || agreed, launch: launch && { ...launch, name }, job: key ? jobs.get(key) : undefined, inspectApps,
         source: server && sources.get(name), gap: server ? gaps.get(name) : { why: 'duplicate' } })
     }
   }
   if (!rows.length) throw Error('No servers to inspect. Name the families without --auto to install them directly.')
-  if (!asked) console.log('Read your files only. No server was started or contacted.')
-  else if (jobs.size) console.error(`--probe asks your servers what they support, also with --check. It ${asksWhom(rows.filter(row => row.job).map(row => row.launch))}, and sends no sign-in.`)
+  if (!asked) {
+    console.log(jobs.size ? `Read your files. Asking ${inWords(hostsOf(jobs.keys()))} what ${jobs.size === 1 ? 'it supports' : 'they support'}. No server is started.` :
+      'Read your files only. No server was started or contacted.')
+  } else if (jobs.size) console.error(`--probe asks your servers what they support, also with --check. It ${asksWhom(rows.filter(row => row.job).map(row => row.launch))}, and sends no sign-in.`)
   const queue = jobs.values()
   async function worker() {
     for (const job of queue) {
@@ -3386,13 +3428,13 @@ async function autoCapabilities(contexts, opts) {
     const answered = !!result && !result.incomplete
     const found = new Set([...(result?.found ?? []), ...(answered ? [] : source?.found ?? [])])
     const read = !!source && source.server && !source.dynamic && !(inspectApps && source.tools && !source.listed)
-    const settled = asked ? answered && !result.dynamic : read
+    const settled = row.asked ? answered && !result.dynamic : read
     for (const form of found) profile.recommended.add(form)
     profile.uses.set(name, new Set([...found, ...(answered ? [] : source?.maybe ?? [])]))
     if (settled && !profile.lent) {
       profile.settled.add(name)
       if (asked) profile.inventory.set(name, result.found)
-      if (id === 'codex' && !override && found.has('skills') && (asked ? result.noTools : !source.tools && !source.listed)) profile.noTools.add(name)
+      if (id === 'codex' && !override && found.has('skills') && (row.asked ? result.noTools : !source.tools && !source.listed)) profile.noTools.add(name)
     }
     if (!asked && (source?.tools || source?.listed)) profile.withTools.add(name)
     if (!settled) profile.incomplete = true
@@ -3409,7 +3451,8 @@ async function autoCapabilities(contexts, opts) {
   if (!unread.length) return profiles
 
   // What is left for the author, with the exact commands for it.
-  const text = [(asked ? 'What your servers did not say:' : 'What your files do not say:') + '\n' + lines(open).join('\n')]
+  const heading = unread.every(row => row.asked) ? 'What your servers did not say:' : unread.some(row => row.asked) ? 'What is still open:' : 'What your files do not say:'
+  const text = [heading + '\n' + lines(open).join('\n')]
   const used = new Set([...rows.flatMap(row => [...(row.source?.files.keys() ?? [])])])
   const possible = !asked && unread.some(({ gap }) => gap?.why === 'address') ? possibleServers(repositoryOf(contexts[0].dir), used, new Map()) : []
   // Each host has a row for the same server.
@@ -3420,7 +3463,7 @@ async function autoCapabilities(contexts, opts) {
   }
   for (const scan of possible) text.push(`${shown(scan.entry)} uses ${inWords([...scan.found].sort())}. If that is the code at ${addresses === 1 ? 'that address' : 'one of these addresses'}, name what it uses.`)
   const more = override ? ['--probe-config', override] : []
-  const askable = asked ? [] : unread.filter(row => row.launch).map(row => row.launch)
+  const askable = unread.filter(row => !row.asked && row.launch)
   if (askable.length) {
     const picks = opts.picks.map(({ name, hosts }) => name + (hosts ? '@' + hosts.join(',') : ''))
     text.push(`To ask your servers, run the line below. It ${asksWhom(rows.filter(row => row.launch).map(row => row.launch))}:\n\n    ${command('add', [...picks, '--auto', '--probe', ...more, ...located(opts)])}`)
@@ -3470,11 +3513,12 @@ function keptBecause(ctx, profile, forms, opts) {
   if (profile.lent) return '. Its servers are registered in code, and the list --auto read can differ from them.'
   if (profile.asked) return ', because a server gave no complete answer or the copy changed.'
   if (profile.incomplete) return ", because your files do not say everything your servers support."
-  return `, which ${forms.length === 1 ? 'was' : 'were'} not found in your servers' code. To take ${forms.length === 1 ? 'it' : 'them'} out, run:\n\n    ` +
+  return `, which ${forms.length === 1 ? 'was' : 'were'} not found in your servers' code${opts.contact?.size ? ' or answers' : ''}. To take ${forms.length === 1 ? 'it' : 'them'} out, run:\n\n    ` +
     command('remove', [...forms.map(form => form + '@' + ctx.id), ...located({ plugin: opts.plugin, hosts: [] })])
 }
 
-async function main(input = process.argv.slice(2)) {
+/** `contact` holds the addresses a person let this run ask, once the question was put. */
+async function main(input = process.argv.slice(2), contact) {
   input = commandFirst(input)
   const verb = VERBS.includes(input[0]) ? input[0] : undefined
   const args = verb ? input.slice(1) : input
@@ -3650,6 +3694,15 @@ async function main(input = process.argv.slice(2)) {
     return
   }
   if (mayGuide) return main([...input, '--no-input'])
+  if (canAsk && opts.auto && !contact && !opts.probe && !opts['source-only'] && !opts.picks.length) {
+    const servers = onlyAddresses(selected.map(id => ({ id, dir, files, manifest: readManifest(HOSTS[id]), state: before.get(id).state, lender: lender(id) })), opts['probe-config'])
+    if (servers.size) {
+      // As in the guide, a question holds nobody up. The run after the answer takes the lock and reads the files again.
+      lock?.release()
+      return main(input, new Set(await mayContact(servers) ? servers.keys() : []))
+    }
+  }
+  opts.contact = contact
   if (opts.offer && !opts.picks.length) {
     const replaced = [...new Set([...before.values()].flatMap(({ bundles }) => bundles))]
     if (replaced.length) {

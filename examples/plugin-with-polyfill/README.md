@@ -11,7 +11,7 @@ npx agentpolyfill add events
 | Command | What it does |
 | --- | --- |
 | `add events` | Add Events on the hosts found in this plugin. Name a pair such as `events@codex` to choose a host. |
-| `add --auto` | Read your servers' code in this repository and add the polyfills it uses. It starts no server and contacts none. |
+| `add --auto` | Read your servers' code in this repository and add the polyfills it uses. It starts no server, and asks at a terminal before it contacts one. |
 | `add --auto --probe` | Also ask the servers what they support. This starts the local ones and contacts the others. |
 | `try` | Print the commands that load your plugin from its folder in each host. It runs none of them. |
 | `doctor` | Say whether each copy will run, why not and how to fix it. It works offline and exits 1 if a copy will not run. Add `--json` for machine-readable output. |
@@ -70,10 +70,11 @@ npx agentpolyfill add --auto
 ```
 
 `--auto` finds the code of each server your plugin declares, reads which
-extensions it uses, and adds their bundles for each host. **It starts no server
-and contacts none**, also with `--check`. It still downloads AgentPolyfill's own
-files. To avoid that too, use a local checkout with `--from` and local release
-files with `--assets`.
+extensions it uses, and adds their bundles for each host. **It starts no
+server**, also with `--check`, and contacts none unless you agree when it
+[asks at a terminal](#servers-with-only-an-address). It still downloads
+AgentPolyfill's own files. To avoid that too, use a local checkout with `--from`
+and local release files with `--assets`.
 
 ```text
 Read your files only. No server was started or contacted.
@@ -90,10 +91,10 @@ Python module, or a package that is in the same repository, and then follows
 that file's relative imports. When the command runs built files, it looks for
 the source they came from.
 
-**Servers with only an address.** `--auto` looks for a deployment file in the
-repository that names the address: the routes, custom domains and `workers.dev`
-name in a Wrangler file, the app in `fly.toml`, or the remotes in
-`server.json`. It reads the code that file deploys. If two files claim the
+**Code behind an address.** If your plugin lists only a server's address,
+`--auto` looks for a deployment file in the repository that names it: the
+routes, custom domains and `workers.dev` name in a Wrangler file, the app in
+`fly.toml`, or the remotes in `server.json`. It reads the code that file deploys. If two files claim the
 address equally, it uses neither. If other code in the repository looks like an
 MCP server, the run names the file and leaves the choice to you.
 
@@ -105,14 +106,31 @@ environment variable, is mentioned and not added. The run then says which server
 it is, what is missing, and the command to run next. If it could choose nothing
 at all, it changes nothing and exits 1.
 
+### Servers with only an address
+
 A plugin that declares only a remote server is the common case:
 
 ```json
 { "mcpServers": { "huggingface": { "url": "https://huggingface.co/mcp" } } }
 ```
 
-There is no code to read here, so `add --auto` adds nothing and says so. Name
-what the server uses, as in `add skills`, or ask the server with `--probe`.
+There is no code to read here. At a terminal, `add --auto` asks first:
+
+```text
+huggingface is only an address here, and nothing in this repository says which code runs there.
+Contact huggingface.co once to see what it supports? (y/N)
+```
+
+After a yes, the run asks that server what it supports and adds the polyfills
+it uses. It sends no sign-in, contacts no other server and starts none. The
+answer can add a bundle and never takes one out. After anything else, nothing
+is contacted. A plugin that `--auto` has already set up is asked about again
+only after its list of servers changes.
+
+The question never comes up in CI, in an agent's shell, or with `--no-input` or
+`--source-only`. There, `add --auto` adds nothing for this plugin, says why and
+exits 1. Name what the server uses, as in `add skills`, or ask the server with
+`--probe`.
 
 ### Ask the servers
 

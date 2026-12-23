@@ -24,8 +24,9 @@ It detects Apps, Events, Skills, Tasks and Files (experimental).
 Choose Server Cards and ARD [explicitly](#choose-polyfills-and-hosts) to
 configure their origins.
 
-**It reads files only.** No MCP server is started or contacted, unless you ask
-for that [with `--probe`](#ask-the-servers).
+**It reads files only.** No MCP server is started, and none is contacted unless
+you say yes when the command asks. To ask them all, use
+[`--probe`](#ask-the-servers).
 
 The CLI prints each change and flags any steps you need to finish by hand.
 Ship the generated files with your plugin so your users get the bundled
@@ -56,6 +57,15 @@ If your plugin lists only a server's address, the command looks for a Wrangler
 file, `fly.toml` or `server.json` in the repository that names that address,
 and reads the code it deploys. It uses no code that nothing ties to the
 address, but it names files that look like a match.
+
+If it finds no code for an address, it asks you at a terminal:
+
+```text
+Contact huggingface.co once to see what it supports? (y/N)
+```
+
+After a yes, it asks that server and adds the polyfills it uses. It sends no
+sign-in. In CI and in an agent's shell it never asks, and contacts nothing.
 
 It cannot read other languages, compiled programs, JSX and TSX, installed
 packages, or code in another repository. The run then names the server, says

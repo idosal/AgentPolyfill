@@ -2,7 +2,7 @@
 //   node --test examples/plugin-with-polyfill/test/auto-local.test.mjs
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -106,7 +106,6 @@ test('--probe is what contacts a server, and it names each one first', { timeout
   const root = mkdtempSync(join(scratch, 'probe-'))
   write(join(root, codex), manifest)
   write(join(root, '.mcp.json'), mcp({ docs: { url } }))
-  const { spawn } = await import('node:child_process')
   const run = async (...args) => {
     const child = spawn(process.execPath, [SCRIPT, '--from', REPO, ...args], { cwd: root })
     let text = ''
@@ -137,6 +136,117 @@ test('a plugin with only an address is told which server, why, and the next comm
   assert.match(ran.text, /\n    node add-polyfill\.cjs events --from \S+\n/)
   assert.match(ran.text, /Nothing was changed/)
   assert.deepEqual(snapshot(p.root), before)
+  untouched()
+})
+
+const canDriveTerminal = process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0
+const question = 'Contact 127.0.0.1 once to see what it supports? (y/N)'
+/** Run in a terminal. `locked` refuses every request and program, as in the runs above. */
+function terminal(p, args, steps, { locked = false, env = {} } = {}) {
+  const ran = spawnSync('python3', [join(HERE, 'cli-terminal.py'), process.execPath, ...(locked ? ['--require', deny] : []), SCRIPT, '--from', REPO, ...args], {
+    cwd: p.dir, input: JSON.stringify(steps), encoding: 'utf8',
+    env: { ...process.env, AI_AGENT: '', CLAUDECODE: '', CODEX_SANDBOX: '', CURSOR_AGENT: '', GEMINI_CLI: '', CI: '', TERM: 'dumb', ...env } })
+  assert.equal(ran.status, 0, ran.stderr)
+  const result = JSON.parse(ran.stdout)
+  assert.equal(result.restored, true, result.output)
+  return result
+}
+/** An MCP server in a process of its own, and the requests it got. */
+async function publisher(t, status = 200) {
+  const log = join(mkdtempSync(join(scratch, 'server-')), 'log')
+  write(log, '')
+  const child = spawn(process.execPath, ['-e', `
+    require('node:http').createServer(async (req, res) => {
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const { id, method } = JSON.parse(body)
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, method + ' ' + (req.headers.authorization ?? '') + '\\n')
+      res.writeHead(${status}, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id, result: {
+        supportedVersions: ['2026-07-28'], capabilities: { extensions: ${events} } } }))
+    }).listen(0, '127.0.0.1', function () { console.log(this.address().port) })`], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => child.kill())
+  const [port] = await once(child.stdout, 'data')
+  return { url: `http://127.0.0.1:${String(port).trim()}/secret-path`, requests: () => readFileSync(log, 'utf8').split('\n').filter(Boolean) }
+}
+
+test('at a terminal, --auto contacts a server that has only an address after a yes, and only then', { skip: !canDriveTerminal, timeout: 120000 }, async t => {
+  const server = await publisher(t)
+  const p = repository({ [codex]: manifest, [claude]: manifest, '.mcp.json': mcp({ acme: { type: 'http', url: server.url },
+    local: node('./local.mjs'), keyed: { type: 'http', url: 'https://keyed.example/mcp', headers: { 'x-key': 'SECRET' } } }),
+  'local.mjs': "import { writeFileSync } from 'node:fs'\nwriteFileSync('started', '')\nserver.registerCapabilities(await features())" })
+  const before = snapshot(p.root)
+  for (const answer of ['\r', 'n\r', 'No\r']) {
+    const ran = terminal(p, ['--auto'], [[question, answer]], { locked: true })
+    assert.equal(ran.status, 1, ran.output)
+    assert.match(ran.output, /acme is only an address here, and nothing in this repository says which code runs there/)
+    assert.match(ran.output, /Read your files only\. No server was started or contacted\./)
+    assert.match(ran.output, /--auto --probe/)
+    assert.match(ran.output, /Nothing was changed/)
+  }
+  const stopped = terminal(p, ['--auto'], [[question, '\x1b']], { locked: true })
+  assert.equal(stopped.status, 130, stopped.output)
+  untouched()
+  assert.deepEqual(server.requests(), [])
+  assert.deepEqual(snapshot(p.root), before)
+
+  const preview = terminal(p, ['--auto', '--check'], [[question, 'y\r']])
+  assert.equal(preview.status, 1, preview.output)
+  assert.match(preview.output, /acme uses events \(from its answer\)/)
+  assert.deepEqual(snapshot(p.root), before)
+  // Both hosts declare the server, and it is asked once, without a sign-in.
+  assert.deepEqual(server.requests(), ['server/discover '])
+
+  const ran = terminal(p, ['--auto'], [[question, 'what\r'], [question, 'Yes\r']])
+  assert.equal(ran.status, 0, ran.output)
+  assert.match(ran.output, /Read your files\. Asking 127\.0\.0\.1 what it supports\. No server is started\./)
+  assert.doesNotMatch(ran.output, /No server was started or contacted|SECRET|secret-path/)
+  assert.deepEqual([p.bundles(), p.bundles('claude')], [['events'], ['events']])
+  assert.equal(server.requests().length, 2)
+  assert.equal(existsSync(join(p.dir, 'started')), false)
+  // Only a run of --probe leaves a server out.
+  assert.equal(existsSync(join(p.dir, 'lib/events/bundle.json')) && 'skipServers' in p.json('lib/events/bundle.json'), false)
+
+  // The same servers are not asked about again, and another address is.
+  const again = terminal(p, ['--auto'], [], { locked: true })
+  assert.equal(again.status, 0, again.output)
+  assert.doesNotMatch(again.output, /once to see/)
+  write(join(p.dir, '.mcp.json'), mcp({ ...p.json('.mcp.json').mcpServers, more: { type: 'http', url: 'https://more.example/mcp' } }))
+  const more = terminal(p, ['--auto'], [['Contact 127.0.0.1 and more.example once to see what they support? (y/N)', 'n\r']], { locked: true })
+  assert.equal(more.status, 0, more.output)
+  untouched()
+  assert.equal(server.requests().length, 2)
+  assert.deepEqual(p.bundles(), ['events'])
+})
+
+test('a yes takes no copy out, and an answer that settles nothing is explained', { skip: !canDriveTerminal, timeout: 60000 }, async t => {
+  const server = await publisher(t)
+  const p = repository({ [codex]: manifest, '.mcp.json': mcp({ jobs: node('./jobs.mjs') }),
+    'jobs.mjs': "server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/tasks': {} } })" })
+  ok(p.run('--auto'))
+  write(join(p.dir, '.mcp.json'), mcp({ acme: { url: server.url } }))
+  const ran = terminal(p, ['--auto'], [[question, 'y\r']])
+  assert.equal(ran.status, 0, ran.output)
+  assert.match(ran.output, /kept tasks, which was not found in your servers' code or answers/)
+  assert.deepEqual(p.bundles(), ['events', 'tasks'])
+
+  const closed = await publisher(t, 401)
+  const q = repository({ [codex]: manifest, '.mcp.json': mcp({ acme: { url: closed.url } }) })
+  const refused = terminal(q, ['--auto'], [[question, 'y\r']])
+  assert.equal(refused.status, 1, refused.output)
+  assert.match(refused.output, /What your servers did not say:\n {2}acme: 127\.0\.0\.1 asks for a sign-in, and this command has none to give\./)
+  assert.match(refused.output, /If you know what it uses, name it/)
+  assert.doesNotMatch(refused.output, /--probe/)
+})
+
+test('a run that nobody watches is never asked', { skip: !canDriveTerminal }, () => {
+  const p = repository({ [codex]: manifest, '.mcp.json': mcp({ acme: { url: 'https://mcp.example.org/mcp' } }) })
+  for (const [args, env] of [[['--auto', '--no-input']], [['--auto'], { CI: '1' }], [['--auto'], { CLAUDECODE: '1' }], [['--source-only']]]) {
+    const ran = terminal(p, args, [], { locked: true, env })
+    assert.equal(ran.status, 1, ran.output)
+    assert.match(ran.output, /Read your files only/)
+    assert.doesNotMatch(ran.output, /once to see/)
+  }
+  assert.doesNotMatch(terminal(p, ['--auto', 'events', '--check'], [], { locked: true }).output, /once to see/)
   untouched()
 })
 

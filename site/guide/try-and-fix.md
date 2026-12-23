@@ -17,11 +17,11 @@ npx agentpolyfill add --auto
 ```
 
 It reads your servers' code, adds the polyfills they use and prints each file
-it changed. It starts no server and contacts none. When it cannot read a
-server's code, for example because the plugin has only an address, it says so
-and prints what to run instead. When a step needs your decision, the run ends
-with "Left for you" and what to do. To choose the polyfills yourself, run
-`npx agentpolyfill add` at a terminal.
+it changed. It starts no server. When the plugin has only a server's address, it
+asks at a terminal before it contacts that server. When it cannot tell what a
+server uses, it says so and prints what to run instead. When a step needs your
+decision, the run ends with "Left for you" and what to do. To choose the
+polyfills yourself, run `npx agentpolyfill add` at a terminal.
 
 ## Try it in your hosts
 
