@@ -55,6 +55,7 @@ export function createBundleKit(options: Options, host: Host) {
             }
             const appData = join(dirname(dirname(host.configPath())), 'antigravity', 'plugin_data');
             const reload = () => forSurface(!!process.env.PLUGIN_DATA && dirname(process.env.PLUGIN_DATA) === appData);
+            kit.startup.begin();
             const { view, reasons } = reload();
             if (view) return start(kit, service, view, reload, parent.attended);
             host.serve({

@@ -105,8 +105,26 @@ export function enabledFullInstallation(root: string, switches: Table, fullName:
     } catch { return false; }
 }
 
+// A starting server looks up its plugin several times before its first tools/list is answered, and each
+// `agy plugin list` takes longer than starting Node. Those lookups share one list, for two seconds at most.
+// Files are read each time. Hooks, later lists and every call run the command again.
+export function startupList(maxAge = 2000) {
+    let starting = false, held: { rows: unknown; at: number } | undefined;
+    return {
+        begin() { starting = true; },
+        end() { starting = false; held = undefined; },
+        read(list: () => unknown) {
+            const at = performance.now();
+            if (held && at - held.at < maxAge) return held.rows;
+            const rows = list();
+            held = starting ? { rows, at } : undefined;
+            return rows;
+        }
+    };
+}
+
 export function installedPlugins(file: string, personal: Table | undefined, self: string, env: NodeJS.ProcessEnv, fullName: string,
-    onFailure?: (why: string) => void): Inventory | undefined {
+    onFailure?: (why: string) => void, startup?: ReturnType<typeof startupList>): Inventory | undefined {
     const location = 'cannot read the installed plugins directory, so run agy plugin list --json to check the installation.';
     const policyFile = 'cannot read the plugin switches in config.json, so open that file and check its plugins object.';
     const listing = 'cannot read the plugin inventory, so run agy plugin list --json to check its output.';
@@ -126,9 +144,10 @@ export function installedPlugins(file: string, personal: Table | undefined, self
         const dirs = [...(env.PATH ?? '').split(delimiter), join(dirname(dirname(config)), '.local', 'bin')];
         const cli = dirs.filter(dir => isAbsolute(dir) && !inside(installs, dir)).map(dir => join(dir, exe)).find(path => existsSync(path) && !inside(installs, realpathSync(path)));
         if (!cli) return fail(listing);
-        const rows: unknown = JSON.parse(execFileSync(cli, ['plugin', 'list', '--json'], {
+        const list = (): unknown => JSON.parse(execFileSync(cli, ['plugin', 'list', '--json'], {
             cwd: config, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024
         }));
+        const rows = startup ? startup.read(list) : list();
         if (!Array.isArray(rows) || !rows.every(object)) return fail(listing);
         const counts = new Map<string, number>();
         for (const row of rows) if (typeof row.name === 'string') counts.set(row.name, (counts.get(row.name) ?? 0) + 1);

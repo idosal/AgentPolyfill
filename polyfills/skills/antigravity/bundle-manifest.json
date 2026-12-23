@@ -1,18 +1,18 @@
 {
   "extension": "skills",
   "host": "antigravity",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "folder": "lib/skills",
   "files": [
     {
       "from": "bundle/server.mjs",
       "to": "server.mjs",
-      "sha256": "73a8ca5a9db532cea8dba5e542060c4fbcd4742dbbd4cad5bafcd88f42e02ed2"
+      "sha256": "a00f93d75a3d96c840046bbc15ee3e53ac2e5395aa5677f1d7dc8f9039ac3bdf"
     },
     {
       "from": "version.json",
       "to": "version.json",
-      "sha256": "dc201f40e050626e457c84127b80d3f931a3a5affba83b1bc29f72f33d413389"
+      "sha256": "b1ace29bdd68ad0f77d427eb79e4a0858394e7b05c35b3e544932df5600806ea"
     },
     {
       "from": "bundle/THIRD_PARTY_LICENSES.txt",

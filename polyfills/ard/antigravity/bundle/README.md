@@ -8,6 +8,12 @@ of the card and notice is unconfirmed in a live session. The copy stays off
 in unattended CLI sessions, which include editors connected through `agy acp`,
 and in the IDE, which has no plugin hooks.
 
+A CLI session also counts as unattended when `agy` starts in print mode, with
+`--dangerously-skip-permissions` or with an option the copy doesn't recognize,
+such as `--settings`. After `agy -i "<prompt>"`, Antigravity can send that
+first prompt before the copy's tools are ready. They are there for your next
+message.
+
 ## What it does on this machine
 
 Antigravity starts a local Node.js server and runs short Node.js hooks at

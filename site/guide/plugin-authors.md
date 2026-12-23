@@ -465,6 +465,12 @@ helpers from the matching `mcp-apps-cli` release. The command verifies each
 download against the bundle manifest. Use `--assets <folder>` to read the
 release files from a local folder, or `--offer` to offer a separate install.
 
+To try your plugin before you publish it, add the folder that holds your
+marketplace file with `claude plugin marketplace add ./my-marketplace`, then
+install the plugin from it. Events, Server Cards and ARD also run in a plugin
+opened with `claude --plugin-dir`. Apps finds your servers in Claude Code's
+list of installed plugins, which leaves that plugin out, so no views open.
+
 Events serves the stdio and Streamable HTTP servers your plugin declares in
 `.mcp.json` or `plugin.json`, once Claude Code reports them connected. If your
 manifest declares `network.hosts`, add `127.0.0.1` for its helper, and
@@ -591,6 +597,11 @@ A marketplace added from a folder on the machine loads the plugin from that
 folder. One added from a repository or a URL keeps its own copy of the
 plugin in Copilot's folder, and the bundled copies run from there. They work
 the same way from either.
+
+Install from a folder to try your plugin before you publish it. ARD and
+Server Cards check Copilot's list of installed plugins before they start.
+That list leaves out a plugin opened with `copilot --plugin-dir`, so there
+they add no tools.
 
 ### Offering the full install
 
