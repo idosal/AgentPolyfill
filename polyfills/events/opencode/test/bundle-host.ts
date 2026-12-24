@@ -129,7 +129,7 @@ export function host(t: TestContext) {
                 if (old[k] === undefined) delete process.env[k];
                 else process.env[k] = old[k];
             }
-            rmSync(dir, { recursive: true, force: true });
+            rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         }
     });
     return { load, cfg, stop, added, context, call, asks, wakes, upstream, dir, inventory, reloads };
