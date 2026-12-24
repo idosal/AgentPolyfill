@@ -85,14 +85,18 @@ function automatic() {
         assert.equal(b.discovery, 'automatic', b.form);
     }
     if (!clockTest) {
+        assert.equal(counters().publisherProcesses, 0, 'choosing the bundles started the publisher');
+    }
+    setup('check');
+    assert.match(setup('update', '--auto', '--check', ...flags), /Everything matches/);
+    if (!clockTest) {
+        assert.equal(counters().publisherProcesses, 0, 'a check started the publisher');
+        // Asking the publisher starts it once and changes nothing its code already said.
+        assert.match(setup('update', '--auto', '--probe', '--check', ...flags), /Everything matches/);
         assert.equal(counters().publisherProcesses, 1, 'expected exactly one publisher probe');
         const methods = lines(requests).map(line => JSON.parse(line).method);
         assert.deepEqual(methods, ['pi', 'claude-code'].includes(host) ? ['server/discover', 'tools/list'] : ['server/discover']);
     }
-    setup('check');
-    if (!clockTest) assert.equal(counters().publisherProcesses, 1, 'check started the publisher');
-    assert.match(setup('update', '--auto', '--check', ...flags), /Everything matches/);
-    if (!clockTest) assert.equal(counters().publisherProcesses, 2, 'refresh must only probe the original publisher once');
     if (npmPlugin) {
         // A directory install can hide missing vendor files in the published tarball.
         mkdirSync(installed, { recursive: true });

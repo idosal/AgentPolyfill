@@ -94,7 +94,7 @@ jobs:
       # Its Claude Code result is checked with claude plugin validate; the
       # other hosts' own checks are skipped where the host is not installed.
       - name: The setup script's tests
-        run: node --test examples/plugin-with-polyfill/test/add-polyfill.test.mjs
+        run: node --test examples/plugin-with-polyfill/test/{add-polyfill,auto-local}.test.mjs
       - name: Exercise the Cursor and Grok Bot publisher commands
         run: |
           node --test tools/cursor/bundles.test.mjs

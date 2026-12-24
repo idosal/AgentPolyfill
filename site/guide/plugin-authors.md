@@ -13,21 +13,20 @@ installs, loads and does the rest of its work without it.
 
 ## Set your plugin up
 
-In a plugin folder you trust, run the following command with Node.js 18 or later.
+In your plugin's folder, run the following command with Node.js 18 or later.
 
 ```sh
 npx agentpolyfill add --auto
 ```
 
-The CLI reads your plugin manifests and selects available bundles for each
-host. It detects Apps, Events, Skills, Tasks and Files (experimental).
+The CLI reads your servers' code and adds the bundles they use for each host.
+It detects Apps, Events, Skills, Tasks and Files (experimental).
 Choose Server Cards and ARD [explicitly](#choose-polyfills-and-hosts) to
 configure their origins.
 
-**Discovery can start local MCP servers or contact configured HTTP endpoints**,
-even in a preview with `--check`. It never calls a tool. To choose without
-probing, run `npx agentpolyfill add` at a terminal or name a polyfill
-directly, such as `npx agentpolyfill add events`.
+**It reads files only.** No MCP server is started, and none is contacted unless
+you say yes when the command asks. To ask them all, use
+[`--probe`](#ask-the-servers).
 
 The CLI prints each change and flags any steps you need to finish by hand.
 Ship the generated files with your plugin so your users get the bundled
@@ -42,20 +41,55 @@ instructions.
 
 ### Detect protocols from code
 
-The command reads local JavaScript and TypeScript first. It recognizes
-MCP Apps from tool UI resources and Events from declared server extensions,
-for example. It labels matches `(source)` and probes unresolved servers with
-`--auto`.
+The command reads JavaScript, TypeScript and Python in the repository that
+holds your plugin. It starts from the command each server is declared with, and
+recognizes MCP Apps from tool UI resources and Events from declared server
+extensions, for example. For each server it prints what it found and the file
+it read:
 
-To preview without starting or contacting MCP servers, run the following
-command in your plugin folder.
-
-```sh
-npx agentpolyfill add --source-only --check
+```text
+Read your files only. No server was started or contacted.
+  clock uses events (clock.mjs)
+  acme uses skills (../worker/src/index.ts, which ../worker/wrangler.jsonc runs at mcp.acme.example)
 ```
 
-Review unresolved servers and name any missing polyfills explicitly. Omit
-`--check` to bundle the matches.
+If your plugin lists only a server's address, the command looks for a Wrangler
+file, `fly.toml` or `server.json` in the repository that names that address,
+and reads the code it deploys. It uses no code that nothing ties to the
+address, but it names files that look like a match.
+
+If it finds no code for an address, it asks you at a terminal:
+
+```text
+Contact huggingface.co once to see what it supports? (y/N)
+```
+
+After a yes, it asks that server and adds the polyfills it uses. It sends no
+sign-in. If the server is down, wants a sign-in or gives no answer within ten
+seconds, the run says so and prints what to do next. With `--check` it asks too,
+and writes nothing. In CI, with piped input and in an agent's shell it never
+asks, and contacts nothing.
+
+It cannot read other languages, compiled programs, JSX and TSX, installed
+packages, or code in another repository. The run then names the server, says
+what is missing and prints the command to run next. If you know what the
+server uses, name it, as in `npx agentpolyfill add skills`.
+
+### Ask the servers
+
+```sh
+npx agentpolyfill add --auto --probe
+```
+
+This starts your local servers and contacts the others to ask what they
+support, also with `--check`. Use it on a plugin you trust. The run first
+prints which servers it starts and contacts. It never calls a tool and sends no
+sign-in, so it cannot ask a server that needs one.
+
+A run that finds less than the last one keeps the copies you have. To take one
+out, use `npx agentpolyfill remove`, or add `--prune` to `--auto --probe` to
+drop the automatic copies that no server needs. `--prune` needs a complete
+answer from every server.
 
 ### Guided setup
 
@@ -181,13 +215,12 @@ write. That happens when a file of the setup was edited by hand, and also when
 the run reads a newer copy than the one in your plugin. `update` and a commit
 clear both.
 
-After `add --auto`, the copies also hold hints about which of your servers
-lack a protocol. The hints stop counting after seven days, or once your
-servers change, and the copies then ask each server at startup. `check` and
-`update` print a note when that has happened, and neither fails because of
-it. `npx agentpolyfill update --auto` looks at the servers again and renews
-the hints. `check --auto` does the same look without writing, and exits 1 if
-the hints would change. Adding a polyfill by name, without `--auto`, makes it
+After `add --auto`, `check` and `update` print a note when your servers have
+changed since, and neither fails because of it. `npx agentpolyfill update
+--auto` looks at the servers again. With `--probe`, the copies also hold hints
+about which of your servers lack a protocol. The hints stop counting after
+seven days, or once your servers change, and the copies then ask each server at
+startup. `npx agentpolyfill update --auto --probe` renews them. Adding a polyfill by name, without `--auto`, makes it
 your own choice, and the note no longer covers it.
 
 One run at a time works on a plugin. A second one waits up to 15 seconds for
@@ -212,10 +245,10 @@ command, until you give another `--ref` or clear it with `--no-ref`.
 
 | Option | What it does |
 | --- | --- |
-| `--auto` | Detects server capabilities and selects available bundles. It [reads local code first](#detect-protocols-from-code). |
-| `--source-only` | Detects protocols from local JavaScript and TypeScript without starting or contacting MCP servers. |
-| `--probe` | With `--auto`, requests a live inventory from every eligible server. |
-| `--probe-config <file>` | With `--auto`, reads server declarations from this file in the plugin folder. |
+| `--auto` | [Reads your servers' code](#detect-protocols-from-code) and adds the bundles they use. It starts and contacts no server. |
+| `--probe` | With `--auto`, also [asks the servers](#ask-the-servers). This starts the local ones and contacts the others. |
+| `--prune` | With `--auto --probe`, takes out automatic copies that no server needs. |
+| `--probe-config <file>` | With `--auto`, looks at the servers in this file of the plugin folder in place of the declared ones. |
 | `--plugin <folder>` | The plugin's folder, when you run the command from elsewhere. |
 | `--host <hosts>` | The hosts for polyfills named without `@`, separated by commas. |
 | `--ask` | Asks once before the copy starts. `--no-ask` starts it without the question where the copy allows it. |
@@ -946,7 +979,7 @@ or the path to one file containing a `mcpServers` map. Give Cursor a separate
 file if another host also reads `.mcp.json`. The helpers accept anonymous
 HTTPS endpoints and `node` with one script such as
 `${CLAUDE_PLUGIN_ROOT}/publisher.mjs`. They do not reuse account credentials.
-Only probe publishers you trust. Discovery may start the declared servers.
+Use `--probe` only on publishers you trust, because it starts them.
 
 - `--auto` detects Skills, Events, Tasks and Files. Skills reads verify the
   selected guide. Files transfers require an approval response from the host.

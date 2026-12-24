@@ -149,7 +149,7 @@ try {
       ...(!dual && { env: { FIXTURE_LOG: join(root, name + '.log') } }) } } })
     if (!auto) write(join(dir, 'capabilities.json'), { servers: { [key]: ['tasks'] } })
     exec(process.execPath, join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', dir,
-      '--host', 'codex', ...(unified ? ['--unified'] : []), ...(auto ? ['--auto'] : ['--capabilities', join(dir, 'capabilities.json'),
+      '--host', 'codex', ...(unified ? ['--unified'] : []), ...(auto ? ['--auto', '--probe'] : ['--capabilities', join(dir, 'capabilities.json'),
         'events', 'skills', 'tasks', 'files', 'ard', 'server-cards', '--origin', 'https://example.org']))
     if (auto) {
       const state = JSON.parse(readFileSync(join(dir, '.codex-plugin/.add-polyfill.json'), 'utf8'))

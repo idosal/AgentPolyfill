@@ -96,7 +96,7 @@ try {
         docs: { command: 'node', args: ['./publisher.mts'], cwd: '.', env: { FIXTURE_SCENARIO: 'scenario.json' } },
         alerts: { command: 'node', args: ['./alerts.mts'], cwd: '.', env: { FIXTURE_UPSTREAM: join(dir, 'alerts.jsonl') } }
     } });
-    exec(process.execPath, [join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', plugin, '--host', 'codex', 'events', 'skills', '--auto']);
+    exec(process.execPath, [join(repo, 'examples/plugin-with-polyfill/add-polyfill.cjs'), '--from', repo, '--plugin', plugin, '--host', 'codex', 'events', 'skills', '--auto', '--probe']);
     console.log(exec(binary, ['--version']).trim());
     exec(binary, ['plugin', 'marketplace', 'add', market]);
     exec(binary, ['plugin', 'add', owner + '@local-skills']);

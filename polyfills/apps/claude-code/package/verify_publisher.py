@@ -123,8 +123,11 @@ def verify(root, dist=None):
     require('Everything matches' in run(installer, 'update', '--auto', '--check', *flags, cwd=plugin),
             'Automatic refresh proposed changes')
     require(snapshot() == installed, 'Refresh modified the plugin')
+    require(not requests.exists(), 'Choosing the bundles started the publisher')
+    require('Everything matches' in run(installer, 'update', '--auto', '--probe', '--check', *flags, cwd=plugin),
+            'The publisher and its code disagree')
     require([json.loads(line)['method'] for line in requests.read_text().splitlines()] ==
-            ['server/discover', 'tools/list'] * 2, 'Setup exceeded metadata-only discovery')
+            ['server/discover', 'tools/list'], 'Setup exceeded metadata-only discovery')
     run(installer, 'remove', 'all', *flags, cwd=plugin)
     require(snapshot() == before, 'Removing the bundles changed publisher files')
     print('Verified five helpers, automatic selection, refresh and removal using the packed CLI.')

@@ -6,8 +6,8 @@ import { createInterface } from 'node:readline';
 
 const prefix = 'io.modelcontextprotocol/';
 const serverInfo = { name: 'orchard', version: '1.0.0' };
-const capabilities = { resources: {}, tools: {}, extensions: Object.fromEntries(
-    ['events', 'files', 'skills', 'tasks'].map(id => [prefix + id, {}])) };
+const capabilities = { resources: {}, tools: {}, extensions: {
+    [prefix + 'events']: {}, [prefix + 'files']: {}, [prefix + 'skills']: {}, [prefix + 'tasks']: {} } };
 const uri = 'skill://planting/SKILL.md';
 const text = '---\nname: planting\ndescription: Plant an orchard.\n---\n\nPlant in the spring.\n';
 const skill = { uri, frontmatter: { name: 'planting', description: 'Plant an orchard.' },
